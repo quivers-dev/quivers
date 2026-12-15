@@ -69,6 +69,7 @@ from __future__ import annotations
 import math
 from abc import abstractmethod
 from collections.abc import Callable
+from functools import cached_property
 
 import numpy as np
 import torch
@@ -76,6 +77,7 @@ from torch import Tensor
 from torch.distributions import Chi2, Distribution, constraints
 
 from quivers.continuous import sparse as sp
+from quivers.continuous._host_laws import LawArgument, host_log_prob, host_sample
 from quivers.continuous._sparse_factor import logdet as sparse_logdet
 from quivers.continuous._sparse_factor import solve as sparse_solve
 from quivers.continuous.sparse import SparseMatrix
@@ -647,7 +649,10 @@ class _SeriesLaw(Distribution):
     The observed mask and the segment starts may differ across the batch.
     Batch members are grouped by their masks; each group is scored with the
     segment structure its members share, so a mask is static structure
-    within a group and the cost is that of the distinct masks.
+    within a group and the cost is that of the distinct masks. The grouping
+    reads the masks on the host, so scoring and drawing run as one recorded
+    call that rebuilds the law from the arguments in ``_arguments``, which
+    every subclass sets to the keywords it was constructed with.
 
     Parameters
     ----------
@@ -707,12 +712,26 @@ class _SeriesLaw(Distribution):
         starts[..., 0] = True
         self.first = starts
         self.df = None if df is None else df.expand(batch)
+        self._arguments: dict[str, LawArgument] = {}
+        super().__init__(batch, torch.Size((n,)), validate_args=validate_args)
+
+    @cached_property
+    def _patterns(self) -> tuple[_Pattern, ...]:
+        """The distinct mask rows: observed mask, segments, members.
+
+        Returns
+        -------
+        tuple[_Pattern, ...]
+            Per distinct ``(observed, first)`` row, the observed mask, the
+            segment indices and the flat batch members having it.
+        """
+        n = self.length
         rows = (
             torch.cat([self.observed, self.first], -1).reshape(-1, 2 * n).cpu().numpy()
         )
         distinct, member = np.unique(rows, axis=0, return_inverse=True)
         member = member.reshape(-1)
-        self._patterns: tuple[_Pattern, ...] = tuple(
+        return tuple(
             (
                 distinct[group, :n],
                 np.cumsum(distinct[group, n:]) - 1,
@@ -720,7 +739,6 @@ class _SeriesLaw(Distribution):
             )
             for group in range(len(distinct))
         )
-        super().__init__(batch, torch.Size((n,)), validate_args=validate_args)
 
     @property
     def arg_constraints(self) -> dict[str, constraints.Constraint]:
@@ -883,6 +901,22 @@ class _SeriesLaw(Distribution):
                 f"a law of a length-{n} series scores (..., {n}), "
                 f"not {tuple(value.shape)}"
             )
+        return host_log_prob(type(self), self._arguments, value)
+
+    def _host_log_prob(self, value: Tensor) -> Tensor:
+        """Score eagerly, grouping the batch by mask on the host.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            Series ``(..., n)`` of the checked length.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(...)``.
+        """
+        n = self.length
         full = torch.broadcast_shapes(value.shape[:-1], self.batch_shape)
         residual = torch.where(
             self.observed,
@@ -907,6 +941,21 @@ class _SeriesLaw(Distribution):
 
     def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
         """Draw series, every sample included.
+
+        Parameters
+        ----------
+        sample_shape : torch.Size
+            Leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(*sample_shape, *batch, n)``.
+        """
+        return host_sample(type(self), self._arguments, torch.Size(sample_shape))
+
+    def _host_sample(self, sample_shape: torch.Size) -> Tensor:
+        """Draw eagerly, grouping the batch by mask on the host.
 
         Parameters
         ----------
@@ -1128,6 +1177,17 @@ class ArmaSeries(_SeriesLaw):
         df: Tensor | None = None,
         validate_args: bool | None = None,
     ) -> None:
+        arguments: dict[str, LawArgument] = {
+            "loc": loc,
+            "scale": scale,
+            "ar": ar,
+            "ma": ma,
+            "white": white,
+            "observed": observed,
+            "first": first,
+            "df": df,
+            "validate_args": validate_args,
+        }
         ar = scale.new_zeros(0) if ar is None else ar
         ma = scale.new_zeros(0) if ma is None else ma
         if ar.dim() < 1 or ma.dim() < 1:
@@ -1143,6 +1203,7 @@ class ArmaSeries(_SeriesLaw):
             df,
             validate_args,
         )
+        self._arguments = arguments
         batch = self.batch_shape
         self.ar = ar.expand(*batch, ar.shape[-1])
         self.ma = ma.expand(*batch, ma.shape[-1])
@@ -1401,6 +1462,14 @@ class CovarianceSeries(_SeriesLaw):
                 f"not {tuple(covariance.shape)}"
             )
         super().__init__(loc, covariance.shape[:-2], observed, first, df, validate_args)
+        self._arguments = {
+            "loc": loc,
+            "covariance": covariance,
+            "observed": observed,
+            "first": first,
+            "df": df,
+            "validate_args": validate_args,
+        }
         self.covariance = covariance.expand(*self.batch_shape, n, n)
 
     def _parameters(self) -> _Parameters:
@@ -1559,34 +1628,72 @@ class SarSeries(_SeriesLaw):
         validate_args: bool | None = None,
     ) -> None:
         n = loc.shape[-1] if loc.dim() else 0
-        triples = (rows, cols, values)
         if weights is None:
             if rows is None or cols is None or values is None:
                 raise ValueError(
                     "SAR weights are a sparse matrix or rows, cols and values"
                 )
-            weights = sp.sparse_coo(rows, cols, values, n, n)
-        elif any(item is not None for item in triples):
+            if values.dim() < 1:
+                raise ValueError("SAR weight values need a trailing entry axis")
+            weights_batch = torch.broadcast_shapes(rows.shape[:-1], values.shape[:-1])
+        elif any(item is not None for item in (rows, cols, values)):
             raise ValueError("SAR weights are given once, as a matrix or as triples")
-        if weights.shape != (n, n):
+        elif weights.shape != (n, n):
             raise ValueError(
                 f"SAR weights of a length-{n} series are ({n}, {n}), "
                 f"not {weights.shape}"
             )
+        else:
+            weights_batch = weights.batch_shape
         super().__init__(
             loc,
-            torch.broadcast_shapes(weights.batch_shape, rho.shape, scale.shape),
+            torch.broadcast_shapes(weights_batch, rho.shape, scale.shape),
             observed,
             None,
             df,
             validate_args,
         )
+        self._arguments = {
+            "loc": loc,
+            "rho": rho,
+            "scale": scale,
+            "weights": weights,
+            "rows": rows,
+            "cols": cols,
+            "values": values,
+            "observed": observed,
+            "df": df,
+            "validate_args": validate_args,
+        }
+        self._given_weights = weights
+        self._triples = (rows, cols, values)
         batch = self.batch_shape
-        self.weights = weights.with_values(
-            weights.values.expand(*batch, weights.pattern.nnz)
-        )
         self.rho = rho.expand(batch)
         self.scale = scale.expand(batch)
+
+    @cached_property
+    def weights(self) -> SparseMatrix:
+        """The spatial weights, broadcast to the batch.
+
+        Coordinate triples are assembled here, on first use, since reading
+        their indices is host work.
+
+        Returns
+        -------
+        SparseMatrix
+            ``W`` with values ``(*batch, nnz)``.
+        """
+        weights = self._given_weights
+        if weights is None:
+            rows, cols, values = self._triples
+            if rows is None or cols is None or values is None:
+                raise ValueError(
+                    "SAR weights are a sparse matrix or rows, cols and values"
+                )
+            weights = sp.sparse_coo(rows, cols, values, self.length, self.length)
+        return weights.with_values(
+            weights.values.expand(*self.batch_shape, weights.pattern.nnz)
+        )
 
     def operator(self) -> SparseMatrix:
         """``I - rho W``.

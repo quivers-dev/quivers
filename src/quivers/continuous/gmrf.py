@@ -55,6 +55,7 @@ Gaussian likelihood is written.
 from __future__ import annotations
 
 import math
+from functools import cached_property
 from typing import cast
 
 import numpy as np
@@ -65,6 +66,7 @@ from torch import Tensor
 from torch.distributions import constraints
 
 from quivers.continuous import sparse as sp
+from quivers.continuous._host_laws import LawArgument, host_log_prob, host_sample
 from quivers.continuous._sparse_factor import (
     factor_symmetric,
     logdet,
@@ -219,26 +221,43 @@ class GaussianMarkov(D.Distribution):
         validate_args: bool | None = None,
     ) -> None:
         n = loc.shape[-1]
+        self._arguments: dict[str, LawArgument] = {
+            "loc": loc,
+            "precision": precision,
+            "null_space": null_space,
+            "constraint_matrix": constraint_matrix,
+            "constraint_value": constraint_value,
+            "rows": rows,
+            "cols": cols,
+            "values": values,
+            "validate_args": validate_args,
+        }
         if precision is None:
             if rows is None or cols is None or values is None:
                 raise ValueError(
                     "a GaussianMarkov precision is a sparse matrix or rows, cols "
                     "and values"
                 )
-            precision = sp.sparse_coo(rows, cols, values, n, n)
+            if values.dim() < 1:
+                raise ValueError("precision values need a trailing entry axis")
+            precision_batch = torch.broadcast_shapes(rows.shape[:-1], values.shape[:-1])
         elif rows is not None or cols is not None or values is not None:
             raise ValueError(
                 "a GaussianMarkov precision is given once, as a matrix or as triples"
             )
+        elif precision.shape != (n, n):
+            raise SparseStructureError(
+                f"GaussianMarkov precision of shape {precision.shape} for {n} sites"
+            )
+        else:
+            precision_batch = precision.batch_shape
+        self._given_precision = precision
+        self._triples = (rows, cols, values)
         if null_space is not None:
             null_space = _shared_structure(null_space, "null space")
         if constraint_matrix is not None:
             constraint_matrix = _shared_structure(
                 constraint_matrix, "constraint matrix"
-            )
-        if precision.shape != (n, n):
-            raise SparseStructureError(
-                f"GaussianMarkov precision of shape {precision.shape} for {n} sites"
             )
         if null_space is not None and constraint_matrix is not None:
             raise ValueError(
@@ -248,12 +267,9 @@ class GaussianMarkov(D.Distribution):
         if (constraint_matrix is None) != (constraint_value is None):
             raise ValueError("constraint_matrix and constraint_value go together")
         self.loc = loc
-        self.precision = precision
         self.null_space = null_space
         self.constraint_matrix = constraint_matrix
         self.constraint_value = constraint_value
-        self._kept: tuple[int, ...] | None = None
-        self._null_log_volume = loc.new_zeros(())
         if null_space is not None:
             if null_space.requires_grad:
                 raise ValueError(
@@ -263,16 +279,6 @@ class GaussianMarkov(D.Distribution):
                 raise ValueError(
                     f"null space of shape {tuple(null_space.shape)} for {n} sites"
                 )
-            pivots = _pivot_indices(null_space)
-            self._kept = tuple(sorted(set(range(n)) - set(pivots)))
-            basis = null_space.to(dtype=loc.dtype, device=loc.device)
-            gram = basis.T @ basis
-            block = basis[list(pivots)]
-            self._null_log_volume = (
-                torch.logdet(gram) - 2.0 * torch.linalg.slogdet(block).logabsdet
-            )
-            self._basis = basis
-            self._gram = gram
         if constraint_matrix is not None:
             if constraint_matrix.dim() != 2 or constraint_matrix.shape[1] != n:
                 raise ValueError(
@@ -286,19 +292,131 @@ class GaussianMarkov(D.Distribution):
                 raise ValueError(
                     "constraint value must have one entry per constraint row"
                 )
-        batch = torch.broadcast_shapes(loc.shape[:-1], precision.batch_shape)
+        batch = torch.broadcast_shapes(loc.shape[:-1], precision_batch)
         if constraint_value is not None:
             batch = torch.broadcast_shapes(batch, constraint_value.shape[:-1])
         super().__init__(
             batch_shape=batch, event_shape=torch.Size((n,)), validate_args=validate_args
         )
-        if self._validate_args and null_space is not None:
-            residual = sp.matmul(precision, self._basis.to(precision.values.dtype))
+
+    @cached_property
+    def precision(self) -> SparseMatrix:
+        """The sparse precision.
+
+        Coordinate triples are assembled here, on first use, since reading
+        their indices is host work.
+
+        Returns
+        -------
+        SparseMatrix
+            The precision, with its own batch axes.
+
+        Raises
+        ------
+        ValueError
+            If the precision was given in neither form.
+        """
+        if self._given_precision is not None:
+            return self._given_precision
+        rows, cols, values = self._triples
+        if rows is None or cols is None or values is None:
+            raise ValueError(
+                "a GaussianMarkov precision is a sparse matrix or rows, cols and values"
+            )
+        n = self.event_shape[0]
+        return sp.sparse_coo(rows, cols, values, n, n)
+
+    @cached_property
+    def _null_structure(self) -> tuple[tuple[int, ...] | None, Tensor]:
+        """The kept sites and the null-space volume term of an intrinsic field.
+
+        The pivot choice reads the basis on the host, so it is made on first
+        use; so is the check that the precision annihilates the basis.
+
+        Returns
+        -------
+        tuple[tuple[int, ...] or None, torch.Tensor]
+            The sites outside the pivots, ``None`` for a field without a null
+            space, and ``log det(V^T V) - 2 log|det V_I|``.
+
+        Raises
+        ------
+        ValueError
+            If the basis does not have full column rank or, under argument
+            validation, the precision does not annihilate it.
+        """
+        loc = self.loc
+        if self.null_space is None:
+            return None, loc.new_zeros(())
+        n = self.event_shape[0]
+        pivots = _pivot_indices(self.null_space)
+        basis = self._basis
+        gram = basis.T @ basis
+        block = basis[list(pivots)]
+        if self._validate_args:
+            precision = self.precision
+            residual = sp.matmul(precision, basis.to(precision.values.dtype))
             scale_q = precision.values.detach().abs().max().clamp_min(1.0)
             if residual.detach().abs().max() > 1e-8 * scale_q * n:
                 raise ValueError(
                     "the declared null space is not annihilated by the precision"
                 )
+        return (
+            tuple(sorted(set(range(n)) - set(pivots))),
+            torch.logdet(gram) - 2.0 * torch.linalg.slogdet(block).logabsdet,
+        )
+
+    @property
+    def _kept(self) -> tuple[int, ...] | None:
+        """The sites outside the null-space pivots, ``None`` for no null space.
+
+        Returns
+        -------
+        tuple[int, ...] or None
+            Sorted site indices.
+        """
+        return self._null_structure[0]
+
+    @property
+    def _null_log_volume(self) -> Tensor:
+        """``log det(V^T V) - 2 log|det V_I|``, zero without a null space.
+
+        Returns
+        -------
+        torch.Tensor
+            The volume term of the pseudo-determinant.
+        """
+        return self._null_structure[1]
+
+    @property
+    def _basis(self) -> Tensor:
+        """The null-space basis in the location's dtype and device.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(n, k)``.
+
+        Raises
+        ------
+        ValueError
+            If the field has no null space.
+        """
+        if self.null_space is None:
+            raise ValueError("a proper field has no null-space basis")
+        return self.null_space.to(dtype=self.loc.dtype, device=self.loc.device)
+
+    @property
+    def _gram(self) -> Tensor:
+        """``V^T V``.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(k, k)``.
+        """
+        basis = self._basis
+        return basis.T @ basis
 
     @classmethod
     def from_canonical(
@@ -389,6 +507,21 @@ class GaussianMarkov(D.Distribution):
         """
         if self._validate_args:
             self._validate_sample(value)
+        return host_log_prob(type(self), self._arguments, value)
+
+    def _host_log_prob(self, value: Tensor) -> Tensor:
+        """Score eagerly, assembling and factoring the precision on the host.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            Points of shape ``(*sample, *batch, n)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Log densities of shape ``(*sample, *batch)``.
+        """
         residual = value - self.loc
         quadratic = sp.quadratic_form(self.precision, residual)
         # The unconditioned density of a constrained field has full rank; the
@@ -454,7 +587,21 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             Draws of shape ``(*sample_shape, *batch, n)``, without gradient.
         """
-        sample_shape = torch.Size(sample_shape)
+        return host_sample(type(self), self._arguments, torch.Size(sample_shape))
+
+    def _host_sample(self, sample_shape: torch.Size) -> Tensor:
+        """Draw eagerly, factoring the precision on the host.
+
+        Parameters
+        ----------
+        sample_shape : torch.Size
+            Leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            Draws of shape ``(*sample_shape, *batch, n)``, without gradient.
+        """
         n = self.event_shape[0]
         count = int(math.prod(sample_shape))
         precision = self.precision

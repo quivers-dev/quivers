@@ -227,13 +227,24 @@ def test_refusals():
             structure,
             null_space=basis.requires_grad_(True),
         )
+    # The basis is checked against the precision on first use, where the
+    # pivots are read on the host.
+    wrong_basis = GaussianMarkov(
+        torch.zeros(n, dtype=DTYPE),
+        structure,
+        null_space=sp.polynomial_null_space(n, 2, dtype=DTYPE)[:, 1:],
+        validate_args=True,
+    )
     with pytest.raises(ValueError, match="not annihilated"):
+        wrong_basis.log_prob(torch.zeros(n, dtype=DTYPE))
+    with pytest.raises(ValueError, match="not annihilated"):
+        wrong_basis.sample()
+    with pytest.raises(ValueError, match="full column rank"):
         GaussianMarkov(
             torch.zeros(n, dtype=DTYPE),
             structure,
-            null_space=sp.polynomial_null_space(n, 2, dtype=DTYPE)[:, 1:],
-            validate_args=True,
-        )
+            null_space=torch.ones(n, 2, dtype=DTYPE),
+        ).log_prob(torch.zeros(n, dtype=DTYPE))
     with pytest.raises(ValueError, match="proper fields"):
         GaussianMarkov(
             torch.zeros(n, dtype=DTYPE),
