@@ -1331,8 +1331,10 @@ the chain like data, so the joint of a simulated run is the density of what it d
 a sequence share the chain's states, so the sequence has no law per position: asking for one, as a
 per-row predictive mean does, raises
 [`ChainLawRefused`][quivers.continuous.chain_draws.ChainLawRefused] with
-`scan:marginal:law:<cell>`. A sequence that a value of the cell reads other than by observing it is
-not a draw given the states, and drawing it is refused with `scan:marginal:draw:<cell>`.
+`scan:marginal:law:<cell>`. A cell reads an observed name only by observing it: no value of the cell
+can name the sequence, since the scanning program cannot bind it, so every sequence the chain draws
+is a draw given the states. Drawing a sequence alone, apart from its chain, is refused with
+`scan:marginal:draw:<cell>`.
 
 #### Refusals
 

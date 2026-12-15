@@ -19,10 +19,12 @@ import math
 import pytest
 import torch
 
-from quivers.continuous.chain_draws import ChainLawRefused
+from quivers.continuous.chain_draws import ChainLawRefused, GaussianSequence
+from quivers.continuous.morphisms import MarginalizedFactor
 from quivers.continuous.program_steps import Observe
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference import Trace, trace
 
 _F64 = torch.float64
@@ -355,22 +357,42 @@ def test_a_chain_sequence_has_no_law_per_row(source: str, cell: str) -> None:
     assert refused.value.code == f"scan:marginal:law:{cell}"
 
 
-READS_RESPONSE = LGSSM.replace(
-    "observe w <- MultivariateNormal(loc=lw, covariance_matrix=spread)",
-    "observe w <- MultivariateNormal(loc=lw, covariance_matrix=spread) [weights=y_weight]",
-).replace(
+_READ_BEFORE = LGSSM.replace(
     "        let ly = matmul(loading, s) + level\n",
-    "        let ly = matmul(loading, s) + level\n        let y_weight = 1.0 + 0.0 * y[0]\n",
+    "        let ly = matmul(loading, s) + level + 0.0 * y\n",
 )
+_READ_AFTER = LGSSM.replace(
+    "        let lw = matmul(other, s)\n",
+    "        let lw = matmul(other, s) + 0.0 * y[0]\n",
+)
+_BOUND_BY_PROGRAM = _READ_BEFORE.replace(
+    "spread : Real[Fin 1, Fin 1]) : Tick",
+    "spread : Real[Fin 1, Fin 1], y : Real[Fin 2]) : Tick",
+).replace("other, spread]", "other, spread, y]")
 
 
-def test_a_sequence_the_cell_reads_is_not_drawn() -> None:
-    program = _program(READS_RESPONSE)
-    torch.manual_seed(6)
+@pytest.mark.parametrize("source", [_READ_BEFORE, _READ_AFTER])
+def test_a_cell_cannot_read_a_response_it_does_not_bind(source: str) -> None:
+    with pytest.raises(
+        QiecDiagnosticError, match="reads the input label 'y'"
+    ) as refused:
+        loads(source)
+    assert refused.value.code == "qiec-program"
+
+
+def test_a_scanning_program_cannot_bind_a_response_the_cell_observes() -> None:
+    with pytest.raises(
+        QiecDiagnosticError, match="observes 'y' at every position"
+    ) as refused:
+        loads(_BOUND_BY_PROGRAM)
+    assert refused.value.code == "qiec-program"
+
+
+def test_a_gaussian_sequence_has_no_draw_without_its_chain() -> None:
+    step = _response_law(_program(LGSSM), "y")
+    assert isinstance(step.morphism, MarginalizedFactor)
+    sequence = step.morphism.base
+    assert isinstance(sequence, GaussianSequence)
     with pytest.raises(ChainLawRefused) as refused:
-        trace(
-            program,
-            torch.zeros(1, LENGTH, 1, dtype=_F64),
-            observations=_observed(LG_VALUES),
-        )
+        sequence.rsample(torch.zeros(1, LENGTH, 1, dtype=_F64))
     assert refused.value.code == "scan:marginal:draw:lg_step"

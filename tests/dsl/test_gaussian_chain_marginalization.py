@@ -86,7 +86,7 @@ def _compiled(source: str) -> MonadicProgram:
 
 def _joint(run: EntryRun) -> float:
     assert run.log_joint is not None
-    return _joint(run)
+    return float(run.log_joint)
 
 
 def _learned(*, reverse: bool = False) -> str:
