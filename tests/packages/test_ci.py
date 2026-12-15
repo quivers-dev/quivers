@@ -22,6 +22,7 @@ import pytest
 from quivers.packages import atindex, ci
 from quivers.packages.atnames import (
     COLLECTION,
+    ENTRY_COLLECTION,
     PACKAGE_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
     package_uri,
@@ -411,7 +412,9 @@ def test_release_requires_every_source_check(grammars: Path, drop: str | None) -
         assert isinstance(first, dict)
         first["steps"] = [{"name": "another step", "conclusion": "success"}]
     elif drop is not None:
-        jobs = [job for job in jobs if isinstance(job, dict) and job["name"] != drop]
+        jobs = [
+            job for job in jobs if not (isinstance(job, dict) and job["name"] == drop)
+        ]
     seen: list[str] = []
 
     def api(path: str) -> JsonObject:
@@ -999,3 +1002,19 @@ def test_plan_records_the_package_record_shape(release: Release) -> None:
     assert record["package"]["uri"] == package_uri(DID, "grammar")
     assert record["name"] == "grammar" and record["version"] == "0.1.0"
     assert release.repository.get_record(PACKAGE_COLLECTION, "grammar") is None
+
+
+def test_grant_requests(release: Release) -> None:
+    """Ungranted members are requested; a member's name granted elsewhere refuses."""
+    granted = atindex.grant_record(
+        atindex.Grant(name="grammar", package=package_uri(DID, "grammar"))
+    )
+    release.repository.create_record(ENTRY_COLLECTION, "grammar", granted)
+    assert ci.request_grants(release.config, release.members) == ("categorial", "ccg")
+    assert release.actions == ["grant categorial", "grant ccg"]
+    other = atindex.grant_record(
+        atindex.Grant(name="ccg", package=package_uri(OTHER, "ccg"))
+    )
+    release.repository.create_record(ENTRY_COLLECTION, "ccg", other)
+    with pytest.raises(ci.CiError, match=f"already grants ccg to at://{OTHER}"):
+        ci.request_grants(release.config, release.members)

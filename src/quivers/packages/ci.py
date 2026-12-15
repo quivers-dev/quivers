@@ -1844,7 +1844,28 @@ def _planned_entry(
     return entry
 
 
-def _request_grants(config: CiConfig, members: Sequence[Member]) -> tuple[str, ...]:
+def request_grants(config: CiConfig, members: Sequence[Member]) -> tuple[str, ...]:
+    """Ask the configured index to grant each member's name that it has not granted.
+
+    Parameters
+    ----------
+    config : CiConfig
+        The configuration; ``[release].index`` names the index (the default
+        index when empty) and ``[release].publisher`` the members' publisher.
+    members : Sequence[Member]
+        The members, in the order to request them.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names requested; a name the index already grants to the
+        member's package is skipped.
+
+    Raises
+    ------
+    CiError
+        If the index grants a member's name to another package.
+    """
     index = (
         f"at://{config.release.index}" if config.release.index else DEFAULT_INDEX_URL
     )
@@ -1984,7 +2005,7 @@ def publish(
         _workspace_release(identity, public, cache, dry_run=True)
         result = _workspace_release(identity, owned, cache)
         print(f"{result['status']} {result['uri']}", flush=True)
-    for name in _request_grants(config, members):
+    for name in request_grants(config, members):
         print(f"requested a grant of {name}", flush=True)
     return tuple(written)
 
