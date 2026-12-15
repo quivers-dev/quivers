@@ -30,8 +30,10 @@ positions one at a time instead.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal
+from itertools import chain
+from typing import TYPE_CHECKING, Literal, cast
 
 import didactic.api as dx
 import torch
@@ -46,8 +48,6 @@ else:
     np = lazy_module("numpy")
 
 from quivers._positions import depends_on_position
-from quivers.qiec._models import QiecModel
-from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
 from quivers.core.exact import (
     NOMINAL_DTYPE,
     InexactOperation,
@@ -55,6 +55,8 @@ from quivers.core.exact import (
     entries_of,
     exact_scalar,
 )
+from quivers.qiec._models import QiecModel
+from quivers.qiec.canonical import LOG_WEIGHT, tensor_shape
 from quivers.qiec.types import (
     BOOL,
     COMPLEX,
@@ -180,6 +182,43 @@ class NumberDomain(QiecModel):
         dtype = (
             tensor.dtype if tensor.is_floating_point() else torch.get_default_dtype()
         )
+        return cls(real=_dtype_name(dtype), device=str(tensor.device))
+
+    @classmethod
+    def of_inputs(
+        cls, tensor: torch.Tensor, inputs: Sequence[torch.Tensor]
+    ) -> NumberDomain:
+        """The domain of a run, on a tensor's device, wide enough for its inputs.
+
+        The real dtype is the promotion of the tensor's floating dtype with
+        the floating dtypes of the inputs, so a run given ``float64`` data
+        computes in ``float64`` whatever its own input's dtype; with no
+        floating tensor among them it is torch's default floating dtype.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The run's own input, whose device the run takes.
+        inputs : Sequence[torch.Tensor]
+            The tensors the run is given.
+
+        Returns
+        -------
+        NumberDomain
+            The domain; an exact rational input gives the exact domain.
+        """
+        if isinstance(tensor, RationalTensor):
+            return cls.exact()
+        floating = [
+            item.dtype
+            for item in (tensor, *inputs)
+            if item.is_floating_point() and not isinstance(item, RationalTensor)
+        ]
+        if not floating:
+            return cls.of(tensor)
+        dtype = floating[0]
+        for other in floating[1:]:
+            dtype = torch.promote_types(dtype, other)
         return cls(real=_dtype_name(dtype), device=str(tensor.device))
 
     @classmethod
@@ -496,6 +535,45 @@ def _host_admits(kind: NumberKind, value: object) -> bool:
     return False
 
 
+_HOST_KINDS: dict[type, tuple[NumberKind, ...]] = {
+    bool: ("truth",),
+    int: ("real", "complex", "integer"),
+    float: ("real", "complex"),
+    complex: ("complex",),
+}
+"""The kinds each built-in host number type belongs to, by exact type."""
+
+
+def host_leaf_types(value: object) -> frozenset[type] | None:
+    """The exact types of the leaves of nested host sequences.
+
+    The sequences are read a level at a time, each level by C-level
+    iteration, so reading the types of a large array costs a few passes
+    rather than a Python step per entry.
+
+    Parameters
+    ----------
+    value : object
+        Nested lists or tuples, or a scalar.
+
+    Returns
+    -------
+    frozenset[type] | None
+        The types of the leaves (empty when there are none), or None when a
+        level holds both sequences and other values, whose entries are read
+        one at a time instead.
+    """
+    level: list[object] = [value]
+    while True:
+        types = set(map(type, level))
+        sequences = types & {list, tuple}
+        if not sequences:
+            return frozenset(types)
+        if types != sequences:
+            return None
+        level = list(chain.from_iterable(cast("Iterable[Iterable[object]]", level)))
+
+
 def _host_entries(value: object, kind: NumberKind) -> bool:
     """Whether nested host sequences hold only numbers of a kind.
 
@@ -511,6 +589,9 @@ def _host_entries(value: object, kind: NumberKind) -> bool:
     bool
         Whether every leaf is a host number of the kind.
     """
+    leaves = host_leaf_types(value)
+    if leaves is not None and leaves <= _HOST_KINDS.keys():
+        return all(kind in _HOST_KINDS[leaf] for leaf in leaves)
     pending = [value]
     while pending:
         item = pending.pop()
@@ -956,6 +1037,7 @@ def discrete_key(
 
 
 __all__ = [
+    "host_leaf_types",
     "Number",
     "NumberDomain",
     "complex_dtype",

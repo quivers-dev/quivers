@@ -42,7 +42,12 @@ from quivers.qiec._json import JsonValue
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord, RuntimeVariant
-from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
+from quivers.qiec.numbers import (
+    NumberDomain,
+    host_leaf_types,
+    machine_value,
+    number_kind,
+)
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.types import (
     RecordType,
@@ -168,6 +173,15 @@ def _complex_entries(value: object) -> object:
     return value
 
 
+_PLAIN_TYPES: dict[str, frozenset[type]] = {
+    "truth": frozenset({bool}),
+    "integer": frozenset({int}),
+    "real": frozenset({int, float}),
+    "complex": frozenset({int, float, complex}),
+}
+"""The built-in types whose every value is a number of each kind."""
+
+
 def _number(
     type_: TypeExpr,
     kind: str,
@@ -254,7 +268,11 @@ def _number(
     if kind == "complex" and not isinstance(value, torch.Tensor):
         value = _complex_entries(value)
     if not isinstance(value, torch.Tensor):
-        check(value, path)
+        leaves = host_leaf_types(value)
+        # entries of the built-in types of the kind are read by their types
+        # at once; any other entry is read on its own, and refused at its path
+        if leaves is None or not leaves <= _PLAIN_TYPES[kind]:
+            check(value, path)
     return value if numbers is None else machine_value(type_, value, numbers)
 
 
