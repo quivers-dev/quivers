@@ -694,6 +694,7 @@ def publish_derivation(
     interfaces: Mapping[str, tuple[InterfaceSymbol, ...]] | None = None,
     blobs: Mapping[str, str] | None = None,
     trust: Iterable[str] = (),
+    dry_run: bool = False,
 ) -> Derivation:
     """Check and publish a derivation claim under a fresh TID key.
 
@@ -713,11 +714,14 @@ def publish_derivation(
     trust : Iterable[str]
         The trusted indexes, whose established claims about the same
         sources count toward coverage.
+    dry_run : bool
+        Check the claim and return it without writing it; its URI then has
+        the record key ``draft`` and its CID is empty.
 
     Returns
     -------
     Derivation
-        The claim as written.
+        The claim as written (or as it would be written).
 
     Raises
     ------
@@ -766,8 +770,11 @@ def publish_derivation(
     if problems:
         raise ProvenanceAuthoringError(
             "the derivation would not hold: "
-            + "; ".join(item.render() for item in problems)
+            + "; ".join(item.render() for item in problems),
+            problems,
         )
+    if dry_run:
+        return draft
     stored = repository.create_record(DERIVATION_COLLECTION, new_tid(), value)
     view.forget(repository.did)
     return parse_derivation(
@@ -1145,6 +1152,7 @@ def publish_workspace_derivation(
     new: Iterable[StrongRef] = (),
     note: str = "",
     trust: Iterable[str] = (),
+    dry_run: bool = False,
 ) -> WorkspaceDerivation:
     """Check and publish a workspace derivation claim under a fresh TID key.
 
@@ -1170,11 +1178,14 @@ def publish_workspace_derivation(
         The author's note.
     trust : Iterable[str]
         The trusted indexes, which decide the witnesses and the lineages.
+    dry_run : bool
+        Check the claim and return it without writing it; its URI then has
+        the record key ``draft`` and its CID is empty.
 
     Returns
     -------
     WorkspaceDerivation
-        The claim as written.
+        The claim as written (or as it would be written).
 
     Raises
     ------
@@ -1217,7 +1228,8 @@ def publish_workspace_derivation(
     if problems:
         raise ProvenanceAuthoringError(
             "the workspace derivation would not hold: "
-            + "; ".join(item.render() for item in problems)
+            + "; ".join(item.render() for item in problems),
+            problems,
         )
     if record_members:
         relevant = [witness for witness in witness_values if witness.established]
@@ -1231,6 +1243,8 @@ def publish_workspace_derivation(
             new=new_refs,
             note=note,
         )
+    if dry_run:
+        return parse_workspace_derivation(draft.claim, value)
     stored = repository.create_record(WORKSPACE_DERIVATION_COLLECTION, new_tid(), value)
     view.forget(repository.did)
     return parse_workspace_derivation(

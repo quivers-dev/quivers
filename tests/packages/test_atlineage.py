@@ -390,3 +390,28 @@ def test_the_representation_of_moves_is_swappable(network: FakeNetwork) -> None:
         read_succession(view, claim.claim.uri, representation=swapped)
         == claim.succession()
     )
+
+
+def test_a_dry_run_checks_without_writing(network: FakeNetwork) -> None:
+    _publish(network, BOB, _entry("0.1.0"))
+    _publish(network, ALICE, _entry("0.2.0"))
+    draft = claim_succession(
+        network.repository(ALICE), ProvenanceView(), OLD, dry_run=True
+    )
+    assert draft.claim.cid == "" and draft.predecessor.uri == OLD
+    assert network.keys(ALICE, SUCCESSION_COLLECTION) == ()
+    stranger = StrongRef(
+        uri=f"at://{CAROL}/dev.quivers.package.version/x:1.0.0", cid="c"
+    )
+    with pytest.raises(ProvenanceAuthoringError) as refused:
+        claim_succession(
+            network.repository(ALICE),
+            ProvenanceView(),
+            OLD,
+            carried=[stranger],
+            dry_run=True,
+        )
+    assert {problem.code for problem in refused.value.problems} == {
+        "provenance-malformed",
+        "succession-stale-ref",
+    }

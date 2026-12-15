@@ -530,3 +530,30 @@ def test_a_recorded_member_map_must_be_the_computed_one(network: FakeNetwork) ->
     assert [problem.code for problem in found.problems] == [
         "workspace-members-mismatch"
     ]
+
+
+def test_a_dry_run_publishes_nothing(network: FakeNetwork) -> None:
+    split = Split(network)
+    draft = publish_derivation(
+        network.repository(ALICE),
+        ProvenanceView(),
+        sources=split.sources,
+        targets=split.targets,
+        pairs=split.pairs(),
+        dry_run=True,
+    )
+    assert draft.claim.cid == "" and len(draft.pairs) == 3
+    assert network.keys(ALICE, DERIVATION_COLLECTION) == ()
+    with pytest.raises(ProvenanceAuthoringError) as refused:
+        publish_derivation(
+            network.repository(ALICE),
+            ProvenanceView(),
+            sources=split.sources,
+            targets=split.targets,
+            pairs=split.pairs()[1:],
+            interfaces=split.interfaces,
+            dry_run=True,
+        )
+    assert [problem.code for problem in refused.value.problems] == [
+        "provenance-hidden-identity"
+    ]

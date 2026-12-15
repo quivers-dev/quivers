@@ -1355,7 +1355,19 @@ def read_succession(
 
 
 class ProvenanceAuthoringError(ValueError):
-    """A provenance record the commands refuse to write."""
+    """A provenance record the commands refuse to write.
+
+    Parameters
+    ----------
+    message : str
+        Why.
+    problems : tuple[Problem, ...]
+        The failed checks, when the refusal is a claim that would not hold.
+    """
+
+    def __init__(self, message: str, problems: tuple[Problem, ...] = ()) -> None:
+        super().__init__(message)
+        self.problems = problems
 
 
 def claim_parties(uri: str, value: JsonValue) -> tuple[str, ...]:
@@ -1431,6 +1443,7 @@ def claim_succession(
     carried: Iterable[StrongRef] | None = None,
     republished: Mapping[str, StrongRef] | None = None,
     note: str = "",
+    dry_run: bool = False,
 ) -> SuccessionClaim:
     """Publish a succession claim from a predecessor to this account's publication.
 
@@ -1450,11 +1463,14 @@ def claim_succession(
         carried release's version, by the carried release's URI.
     note : str
         A note for readers.
+    dry_run : bool
+        Check the claim and return it without writing it; its URI then
+        has the record key ``draft`` and its CID is empty.
 
     Returns
     -------
     SuccessionClaim
-        The claim as written.
+        The claim as written (or as it would be written).
 
     Raises
     ------
@@ -1500,8 +1516,11 @@ def claim_succession(
     if problems:
         raise ProvenanceAuthoringError(
             "the succession would not hold: "
-            + "; ".join(item.render() for item in problems)
+            + "; ".join(item.render() for item in problems),
+            problems,
         )
+    if dry_run:
+        return draft
     value = succession_record(draft.predecessor, draft.successor, items, note=note)
     ref = _create(repository, view, SUCCESSION_COLLECTION, value)
     return parse_succession(ref, value)
