@@ -31,7 +31,7 @@ from torch import Tensor
 from torch.distributions import Distribution, constraints
 from torch.distributions.utils import broadcast_all
 
-from quivers.special._exponential_integral import log_scaled_exp1
+from quivers.special._exponential_integral import log_scaled_exp1_half_square
 
 #: ``0.5 * log(2 pi^3)``.
 _HALF_LOG_TWO_PI_CUBED = 0.5 * math.log(2.0 * math.pi**3)
@@ -52,9 +52,8 @@ def horseshoe_log_prob(value: Tensor, scale: Tensor) -> Tensor:
     Tensor
         ``log p(value | scale)``; ``inf`` at zero.
     """
-    standardized = value / scale
     return (
-        log_scaled_exp1(0.5 * standardized * standardized)
+        log_scaled_exp1_half_square(value / scale)
         - torch.log(scale)
         - _HALF_LOG_TWO_PI_CUBED
     )

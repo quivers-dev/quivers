@@ -169,3 +169,61 @@ def log_scaled_exp1(u: Tensor) -> Tensor:
     value = _LogScaledExp1.apply(u)
     assert isinstance(value, Tensor)
     return value
+
+
+#: Below this ``u``, ``exp(u) E1(u) = -gamma - log(u)`` to Float64 rounding,
+#: and ``u`` itself may be subnormal or zero, so ``log u`` is taken from ``z``.
+_TINY_U = 1e-300
+
+
+def log_scaled_exp1_half_square_float(z: float) -> float:
+    """``log(exp(u) * E1(u))`` at ``u = z**2 / 2`` of one finite float.
+
+    Parameters
+    ----------
+    z : float
+        A finite real number.
+
+    Returns
+    -------
+    float
+        The value; ``inf`` at zero. Where ``u`` would underflow, the
+        value is ``log(-gamma - log u)`` with ``log u = 2 log|z| - log 2``.
+
+    Raises
+    ------
+    ValueError
+        If ``z`` is not finite.
+    """
+    if not math.isfinite(z):
+        raise ValueError(f"the scaled exponential integral needs a finite z, got {z!r}")
+    if z == 0.0:
+        return math.inf
+    u = 0.5 * z * z
+    if u < _TINY_U:
+        return math.log(-_EULER - (2.0 * math.log(abs(z)) - math.log(2.0)))
+    return log_scaled_exp1_float(u)
+
+
+def log_scaled_exp1_half_square(z: Tensor) -> Tensor:
+    """``log(exp(u) * E1(u))`` at ``u = z**2 / 2`` elementwise, differentiable.
+
+    Parameters
+    ----------
+    z : Tensor
+        Floating values.
+
+    Returns
+    -------
+    Tensor
+        The values; ``inf`` at zero. Where ``u`` would underflow, the
+        value is ``log(-gamma - log u)`` with ``log u = 2 log|z| - log 2``,
+        so every nonzero ``z`` has a finite value.
+    """
+    u = 0.5 * z * z
+    tiny = (u < _TINY_U) & (z != 0)
+    regular = log_scaled_exp1(torch.where(tiny, torch.ones_like(u), u))
+    safe = torch.where(tiny, z, torch.ones_like(z))
+    log_u = 2.0 * torch.log(torch.abs(safe)) - math.log(2.0)
+    small = torch.log(-_EULER - log_u)
+    return torch.where(tiny, small, regular)
