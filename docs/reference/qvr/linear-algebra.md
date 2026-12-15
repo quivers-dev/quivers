@@ -12,7 +12,7 @@ define whiten(cov : Real[Fin 4, Fin 4], x : Real[Fin 4]) : Real !{} =
 
 ## Types and batching
 
-Write `F` for the scalar field of the entries. Every rule is stated over `F`; the field is `Real` today, and the rules are written so that extending them to complex matrices does not change their statements. A result that is real for every field (the eigenvalues of a [self-adjoint](https://en.wikipedia.org/wiki/Self-adjoint_operator) matrix, singular values, norms, log absolute determinants) is typed `Real`.
+Write `F` for the scalar field of the entries, `Real` or [`Complex`](complex-numbers.md). Every rule is stated over `F`, and the operands of one call share it: a call mixing the fields is refused with `kernel:<name>:field`, and `complex(a, 0.0 * a)` converts a real operand. A result that is real for every field (the eigenvalues of a [self-adjoint](https://en.wikipedia.org/wiki/Self-adjoint_operator) matrix, singular values, norms, log absolute determinants) is typed `Real`.
 
 An operand of type `F[..., M, N]` is a tensor of `M`-by-`N` matrices; the axes `...` are its batch axes. Two operands' batch axes are aligned from the right and must be the same axis wherever both have one, so `solve` on `F[B, N, N]` and `F[N, K]` yields `F[B, N, K]`. An axis is an index term (a literal, a finite type's extent, or a static binder), and two axes match only when their terms are equal. Where a result axis is the shorter of two axes (the rank axis of `svd` and `qr`, and the axis of `diagonal`), the two must be equal or of known size. The Kronecker product's axes are product axes, `A * C`.
 
@@ -101,6 +101,35 @@ The `_spd` functions are defined for symmetric (Hermitian) positive-definite mat
 | `matrix_norm(a, ord="fro")` | `F[..., M, N] -> Real[...]` | the Frobenius (`"fro"`), nuclear (`"nuc"`), induced 1, 2 and infinity norms and their negative counterparts |
 | `cond(a, ord="2")` | `F[..., M, N] -> Real[...]` | the [condition number](https://en.wikipedia.org/wiki/Condition_number) $\lVert a \rVert \lVert a^{-1} \rVert$; the spectral one, $\sigma_1 / \sigma_K$, for any shape, and the others for square $a$ |
 
+### Gaussian messages
+
+These builtins are the steps of the [Kalman filter](https://doi.org/10.1115/1.3662552)
+[@kalman1960filtering] and the [Rauch-Tung-Striebel smoother](https://doi.org/10.2514/3.3166)
+[@rauch1965smoothing] on one Gaussian message $\mathcal{N}(m, P)$ over a state of dimension $D$,
+observed in dimension $K$. Each returns a record. The covariance forms carry $P$; the square-root
+(`_factor`) forms carry a lower Cholesky factor $S$ with $S S^\top = P$ and noise factors $L$ with
+$L L^\top = Q$ or $R$, so that every covariance they imply is symmetric positive semidefinite in
+floating point. [`std.statespace`](../stdlib/statespace.qvr.md) composes them into filters, smoothers,
+and log likelihoods, and a [marginalized chain](probabilistic-programs.md#gaussian-messages) runs
+them on its own.
+
+| Builtin | Operands | Result |
+| --- | --- | --- |
+| `kalman_predict(mean, covariance, transition, offset, noise)` | $m$, $P$, $F$, $c$, $Q$ | `{mean, covariance}` $= (F m + c,\ F P F^\top + Q)$ |
+| `kalman_update(mean, covariance, observation, loading, offset, noise, weight)` | $m$, $P$, $y$, $H$, $d$, $R$, $w$ | `{mean, covariance, log_evidence}`: the message conditioned on $y$, updated in Joseph form, and $\log \mathcal{N}(y; H m + d, H P H^\top + R)$ |
+| `kalman_predict_factor(mean, factor, transition, offset, noise_factor)` | $m$, $S$, $F$, $c$, $L_Q$ | `{mean, factor}`: $F m + c$ and the lower factor of $F S S^\top F^\top + L_Q L_Q^\top$, by QR of $[F S,\ L_Q]^\top$ |
+| `kalman_update_factor(mean, factor, observation, loading, offset, noise_factor, weight)` | $m$, $S$, $y$, $H$, $d$, $L_R$, $w$ | `{mean, factor, log_evidence}` by the QR array algorithm |
+| `rts_step(filtered_mean, filtered_covariance, predicted_mean, predicted_covariance, transition, smoothed_mean, smoothed_covariance)` | $m_t$, $P_t$, $m_{t+1}^-$, $P_{t+1}^-$, $F$, $m_{t+1}^s$, $P_{t+1}^s$ | `{mean, covariance}` $= (m_t + J (m_{t+1}^s - m_{t+1}^-),\ P_t + J (P_{t+1}^s - P_{t+1}^-) J^\top)$ with $J = P_t F^\top (P_{t+1}^-)^{-1}$ |
+
+The types are $m : $ `F[..., D]`, $P, S : $ `F[..., D, D]`, $F : $ `F[..., E, D]` with $E$ the next
+state's dimension, $c : $ `F[..., E]`, $y, d : $ `F[..., K]`, $H : $ `F[..., K, D]`, and
+$R, L_R : $ `F[..., K, K]`. The weight $w$ is optional, a `Real[...]`: it is $1$ when omitted; $0$
+leaves the message unchanged and the evidence $0$, for a missing observation; and any other value
+tempers the observation's density to the power $w$, adding
+$\tfrac12 \log\lvert 2\pi R / w\rvert - \tfrac{w}{2} \log\lvert 2\pi R\rvert$ to the evidence of the
+update with noise $R / w$. A weight of $1$ never factors $R$, so an exact observation ($R$ singular)
+is admitted.
+
 ## Failure
 
 A factorization or solve whose input has no unique answer raises a typed failure with the stable code `linalg:singular-system`; no builtin returns a NaN in its place. The failing inputs are:
@@ -109,7 +138,8 @@ A factorization or solve whose input has no unique answer raises a typed failure
 - `solve`, `inverse`, `slogdet`, and `matrix_power` with a negative exponent, at a singular matrix;
 - `triangular_solve` and `cholesky_solve` at a factor with a zero on its diagonal;
 - the `_spd` functions at a matrix with an eigenvalue that is not positive;
-- `eigh`, `eigvalsh`, `svd` and `svdvals` when their iteration does not converge, and `expm` when it overflows.
+- `eigh`, `eigvalsh`, `svd` and `svdvals` when their iteration does not converge, and `expm` when it overflows;
+- `kalman_update` and `kalman_update_factor` at an innovation covariance $H P H^\top + R$ that is not positive definite, or at a weight other than $0$ and $1$ with $R$ not positive definite, and `rts_step` at a predicted covariance that is not.
 
 On the reference machine the run fails with this code
 ([`ExecutionFailure`][quivers.qiec.execution.ExecutionFailure], whose `diagnostic.code` holds it). The compiled runtime raises

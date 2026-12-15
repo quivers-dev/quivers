@@ -1088,10 +1088,22 @@ same code.
 
 ### Marginalized chains
 
-A scan's state may be a finite latent that the cell marginalizes and returns. Returning the latent of
-a `marginalize` block carries it to the next position, so its sum extends over the rest of the chain:
-the scan sums out every path of states, which is the likelihood of a
-[hidden Markov model](https://en.wikipedia.org/wiki/Hidden_Markov_model) [@rabiner1989hmm].
+A scan's state may be a latent that the cell marginalizes and returns. Returning the latent of a
+`marginalize` block carries it to the next position, so its integral extends over the rest of the
+chain: the scan integrates out every path of states. How it does so is declared by the transition
+family, not by the program. A [`DistributionFamily`][quivers.qiec.families.DistributionFamily]
+declares a `chain_messages` algebra, the form of the message the chain passes from one position to
+the next, and the chain runs that algebra's recursion:
+
+| Algebra | Families | Message | Recursion | Model |
+| --- | --- | --- | --- | --- |
+| [`FiniteMessages`][quivers.qiec.chain_messages.FiniteMessages] | `Categorical` | log weights over a `FinSet` | forward algorithm | [hidden Markov model](https://en.wikipedia.org/wiki/Hidden_Markov_model) [@rabiner1989hmm] |
+| [`GaussianMessages`][quivers.qiec.chain_messages.GaussianMessages] | `Normal`, `MultivariateNormal` | a mean and covariance over a `Real` object | Kalman filter | [linear-Gaussian state-space model](../../examples/linear-gaussian-ssm.md) [@kalman1960filtering] |
+
+A family whose algebra is not declared is refused with `scan:marginal:family:<cell>`, whatever its
+name, and a family that declares one is admitted on the same terms as these.
+
+#### Finite messages
 
 <!-- compile: qiec -->
 ```qvr
@@ -1155,14 +1167,100 @@ under a handler that keeps one weight per state. Gradients reach every parameter
    and reading it later or returning it is refused with `scan:marginal:read:<name>`. A trace records
    it as the chain's log marginal likelihood, one value per run, and records no site per position.
 
-Forms outside the forward algorithm are refused where they are written, on both runtimes, with
+#### Gaussian messages
+
+A transition family declaring [`GaussianMessages`][quivers.qiec.chain_messages.GaussianMessages]
+names its location parameter and the spreads it accepts, each with its form: `Normal` takes `loc`
+and `scale`; `MultivariateNormal` takes `loc` and one of `covariance_matrix`, `precision_matrix`,
+and `scale_tril`. The state is a declared `Real` object of dimension $d$.
+
+<!-- compile: qiec -->
+```qvr
+object Tick : Real 1
+object State : Real 2
+object Obs : Real 2
+
+program lgssm_step(o, s_prev) : Obs * State -> State
+    let center = matmul(transition, s_prev) + shift
+    marginalize s : State <- MultivariateNormal(loc=center, scale_tril=noise)
+        let reading = matmul(loading, s) + level
+        observe o <- MultivariateNormal(loc=reading, scale_tril=readout)
+    return s
+
+define chain = scan(lgssm_step, init=s0)
+
+program lgssm(transition : Real[Fin 2, Fin 2], shift : Real[Fin 2], noise : Real[Fin 2, Fin 2], loading : Real[Fin 2, Fin 2], level : Real[Fin 2], readout : Real[Fin 2, Fin 2], s0 : Real[Fin 2]) : Obs -> Tick
+    let path <- apply chain [transition, shift, noise, loading, level, readout, s0]
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    return w
+
+export lgssm
+```
+
+The chain is
+$z_t \mid z_{t-1} \sim \mathcal{N}(F_t z_{t-1} + c_t, Q_t)$ and, for each observation $k$ of the
+block, $o_{t,k} \mid z_t \sim \mathcal{N}(H_{t,k} z_t + d_{t,k}, R_{t,k})$. The compiler does not ask
+for $F_t$, $c_t$, $H_{t,k}$, or $d_{t,k}$: it reads them from the cell, whose locations it checks are
+affine in the state, by evaluating each location at the state $0$ and at the $d$ unit vectors. The
+first message is the point $z_0$ given by `init=` (the zero vector without it), so
+$m_0 = z_0$ and $P_0 = 0$; a stationary or diffuse start is written as a first transition whose
+spread differs, read from the entry. The [Kalman filter](https://doi.org/10.1115/1.3662552)
+[@kalman1960filtering] then computes, for $t = 1, \dots, T$,
+
+$$
+\begin{aligned}
+m_{t}^{-} &= F_t m_{t-1} + c_t, & P_{t}^{-} &= F_t P_{t-1} F_t^\top + Q_t, \\
+S_t &= H_t P_t^{-} H_t^\top + R_t, & r_t &= o_t - H_t m_t^{-} - d_t, \\
+K_t &= P_t^{-} H_t^\top S_t^{-1}, & e_t &= \log \mathcal{N}(r_t; 0, S_t), \\
+m_t &= m_t^{-} + K_t r_t, & P_t &= (I - K_t H_t) P_t^{-} (I - K_t H_t)^\top + K_t R_t K_t^\top,
+\end{aligned}
+$$
+
+one update per observation of the block, in order, and adds $\sum_t e_t = \log p(o_1, \dots, o_T)$
+to the joint. $S_t$ is factored by Cholesky, $e_t$ is computed from the whitened residual, and the
+covariance update is the Joseph form, which stays symmetric positive semidefinite under rounding.
+Each step takes $O(d^3 + d^2 k + k^3)$ time.
+
+1. **Linearity.** The transition's location is affine in the previous state; each observation's
+   location is affine in the next state and reads no previous state; spreads and weights read no
+   state. The affine forms are sums, differences, scalings, `matmul`s, and calls of learned
+   functions that are affine maps. Anything else is refused with `scan:marginal:affine:<cell>`,
+   which names the subexpression that is not affine.
+2. **Parameters.** Each draw gives the location and exactly one declared spread, each a name, an
+   indexed name, or a number; a nested family or list is bound with a `let` first, and anything else
+   is refused with `scan:marginal:parameters:<cell>`. Every observation's family declares Gaussian
+   messages, so conditioning keeps the message Gaussian.
+3. **Time variation.** A coefficient that reads the entry or an observed sequence is re-read at each
+   position, so time-varying $F_t$, $Q_t$, $H_t$, and $R_t$ are written as values indexed by the
+   entry.
+4. **Missing and tempered observations.** An observation with `[weights=w]` contributes
+   $p(o_t \mid z_t)^{w_t}$. A weight of $0$ is a missing observation: its update is skipped, its
+   $R_t$ is never factored, and it adds nothing. A weight of $1$ is an ordinary observation, so an
+   exact observation ($R_t$ singular) is admitted. Any other weight scales the noise to $R_t / w_t$
+   and adds
+   $\kappa(w_t) = \tfrac12 \log\lvert 2\pi R_t / w_t\rvert - \tfrac{w_t}{2} \log\lvert 2\pi R_t\rvert$
+   to $e_t$, so that the tempered density is exact; it needs $R_t$ positive definite.
+
+A covariance that is not positive definite raises
+[`SingularSystem`][quivers.qiec.tensor_kernels.SingularSystem]. The tensor kernels the filter is made
+of, `kalman_predict`, `kalman_update`, their square-root forms `kalman_predict_factor` and
+`kalman_update_factor`, and `rts_step`, are also builtins of QVR, from which
+[`std.statespace`](../stdlib/statespace.qvr.md) writes the filter, the smoother, and the
+square-root and time-varying log likelihoods as QVR functions.
+
+#### Refusals
+
+Forms outside a declared algebra are refused where they are written, on both runtimes, with
 `scan:marginal:<reason>:<cell>`:
 
 | `<reason>` | Refused form |
 | --- | --- |
 | `state` | a cell of another type |
 | `step` | a step other than a `let` before the block, other than a `let` or an observation inside it, or any step after it |
-| `family` | a transition family other than `Categorical` |
+| `family` | a transition family that declares no message algebra, or a Gaussian chain's observation from a family that declares no Gaussian messages |
+| `affine` | a Gaussian location not affine in the state it reads, or a Gaussian spread or weight that reads a state |
+| `parameters` | a Gaussian draw that does not give its location and exactly one spread, or gives one in a nested form |
+| `init` | a chain with finite messages and no `init=` |
 | `grouped` | a grouped block |
 | `reduction` | a reduction other than `logsumexp` |
 | `observation` | an observation in a plate, grouped by an index map, or destructured |
