@@ -499,7 +499,15 @@ def _broadcast_along(
 
 
 def _full_direct(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
-    """Full linear convolution of matching rows by grouped ``conv1d``.
+    """Full linear convolution of matching rows as a sum of shifted products.
+
+    The result is $\\sum_j k_j \\, x_{t - j}$ accumulated over the $K$ taps,
+    one product of the zero-padded signal's shifted view with a column of
+    the kernel per tap. Its memory is that of the output, where
+    ``conv1d`` on a CPU unfolds the signal into a ``(B, K, T + K - 1)``
+    column buffer for every dtype its fused kernels do not cover; the
+    derivative of each product saves a view of the padded signal and one
+    kernel column.
 
     Parameters
     ----------
@@ -513,18 +521,14 @@ def _full_direct(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         ``(B, T + K - 1)``.
     """
-    rows, length = signal.shape
     taps = kernel.shape[-1]
-    weight = kernel.flip(-1)
-    if kernel.shape[0] == 1 and rows > 1:
-        out = torch.nn.functional.conv1d(
-            signal.unsqueeze(1), weight.unsqueeze(1), padding=taps - 1
-        )
-        return out.squeeze(1)
-    out = torch.nn.functional.conv1d(
-        signal.unsqueeze(0), weight.unsqueeze(1), padding=taps - 1, groups=rows
-    )
-    return out.squeeze(0)
+    total = signal.shape[-1] + taps - 1
+    padded = torch.nn.functional.pad(signal, (taps - 1, taps - 1))
+    out = kernel[:, :1] * padded[:, taps - 1 : taps - 1 + total]
+    for tap in range(1, taps):
+        start = taps - 1 - tap
+        out = out + kernel[:, tap : tap + 1] * padded[:, start : start + total]
+    return out
 
 
 def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
@@ -749,10 +753,11 @@ def _normalized(
         raise SignalError("the leading denominator coefficient a[0] must be nonzero")
     order = max(numerator.shape[-1], denominator.shape[-1])
     dtype = _dtype_of(numerator, denominator)
-    b = torch.nn.functional.pad(numerator.to(dtype), (0, order - numerator.shape[-1]))
-    a = torch.nn.functional.pad(
-        denominator.to(dtype), (0, order - denominator.shape[-1])
-    )
+    b, a = numerator.to(dtype), denominator.to(dtype)
+    if b.shape[-1] < order:
+        b = torch.nn.functional.pad(b, (0, order - b.shape[-1]))
+    if a.shape[-1] < order:
+        a = torch.nn.functional.pad(a, (0, order - a.shape[-1]))
     try:
         shape = torch.broadcast_shapes(b.shape, a.shape)
     except RuntimeError as error:
