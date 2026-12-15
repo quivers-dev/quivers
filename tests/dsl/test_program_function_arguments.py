@@ -61,3 +61,72 @@ def test_a_program_step_refuses_a_computation_of_another_type() -> None:
     with pytest.raises(QiecDiagnosticError, match="argument 0") as caught:
         loads(_PROGRAM.replace("FIELD", "doubled"))
     assert "Real[Fin 2]" in caught.value.message
+
+
+_SHADOWED = """\
+object Row : FinSet 1
+
+define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
+    return x * (1.0 - x)
+
+define total(x : Real[Fin 2]) : Real !{} =
+    return x[0] + 10.0 * x[1]
+
+program main HEADER: Row -> Row
+    BINDING
+    let s <- total(logistic)
+    return s
+
+export main
+"""
+
+
+def _shadowed_total(header: str, binding: str, **run: object) -> float:
+    source = _SHADOWED.replace("HEADER", header).replace("    BINDING\n", binding)
+    value = loads(source).run("main", seed=0, **run).value
+    assert isinstance(value, torch.Tensor)
+    return float(value)
+
+
+def test_a_let_binding_shadows_a_computation_of_its_name() -> None:
+    total = _shadowed_total("", "    let logistic = [0.25, 0.5]\n")
+    assert total == pytest.approx(5.25, abs=1e-12)
+
+
+def test_a_program_parameter_shadows_a_computation_of_its_name() -> None:
+    total = _shadowed_total(
+        "(logistic : Real[Fin 2]) ",
+        "",
+        data={"logistic": torch.tensor([0.25, 0.5], dtype=torch.float64)},
+    )
+    assert total == pytest.approx(5.25, abs=1e-12)
+
+
+def test_a_draw_shadows_a_computation_of_its_name() -> None:
+    source = """\
+object Row : FinSet 1
+
+define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
+    return x * (1.0 - x)
+
+define doubled(x : Real) : Real !{} =
+    return 2.0 * x
+
+program main : Row -> Row
+    let logistic <- sample Normal(loc=0.0, scale=1.0)
+    let s <- doubled(logistic)
+    return s
+
+export main
+"""
+    value = (
+        loads(source)
+        .run(
+            "main",
+            sites={"logistic": torch.tensor(0.75, dtype=torch.float64)},
+            seed=0,
+        )
+        .value
+    )
+    assert isinstance(value, torch.Tensor)
+    assert float(value) == pytest.approx(1.5, abs=1e-12)
