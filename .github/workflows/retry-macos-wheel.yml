@@ -1,0 +1,92 @@
+name: Retry unassigned macOS wheel test
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: retry-macos-wheel-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Retry the macOS job after a hosted runner acquisition failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          repo_api="repos/$GITHUB_REPOSITORY"
+          run_api="$repo_api/actions/runs/$CI_RUN"
+
+          is_finished_attempt() {
+            jq -e --argjson attempt "$CI_ATTEMPT" --arg sha "$CI_SHA" '
+              .run_attempt == $attempt and .status == "completed" and
+              .conclusion == "failure" and .head_sha == $sha and
+              .path == ".github/workflows/ci.yml"
+            ' <<< "$1" >/dev/null
+          }
+
+          run="$(gh api "$run_api")"
+          if ! is_finished_attempt "$run"; then
+            echo "This event no longer matches the completed CI attempt."
+            exit 0
+          fi
+
+          job="$(gh api --paginate "$run_api/attempts/$CI_ATTEMPT/jobs" --jq '
+            .jobs[] | select(
+              .name == "Test wheel (macos-latest)" and
+              (.labels | index("macos-latest") != null) and
+              .conclusion == "cancelled" and
+              (.runner_id // 0) == 0 and (.runner_name // "") == "" and
+              .steps == []
+            ) | [.id, (.check_run_url | split("/") | last)] | @tsv
+          ')"
+          if [[ -z "$job" ]]; then
+            echo "No macOS wheel job was cancelled before runner assignment."
+            exit 0
+          fi
+          IFS=$'\t' read -r job_id check_run_id <<< "$job"
+
+          acquisition_failure="$(gh api --paginate "$repo_api/check-runs/$check_run_id/annotations" --jq '
+            .[] | select(.annotation_level == "failure" and
+              (.message | startswith("The job was not acquired by Runner of type hosted"))) | .message
+          ')"
+          if [[ -z "$acquisition_failure" ]]; then
+            echo "GitHub did not record a hosted runner acquisition failure."
+            exit 0
+          fi
+
+          main_sha="$(gh api "$repo_api/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$main_sha" != "$CI_SHA" ]]; then
+            echo "Main has advanced past this CI run."
+            exit 0
+          fi
+
+          # GitHub reruns the selected job and its dependents on the original commit.
+          if gh api --method POST "$repo_api/actions/jobs/$job_id/rerun"; then
+            echo "Requested retry of macOS wheel job $job_id from attempt $CI_ATTEMPT."
+          else
+            run="$(gh api "$run_api")"
+            if is_finished_attempt "$run"; then
+              exit 1
+            fi
+            echo "CI advanced while the retry was being requested."
+          fi
