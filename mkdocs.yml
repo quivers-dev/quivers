@@ -397,6 +397,7 @@ nav:
       - std.math: reference/stdlib/math.qvr.md
       - std.ode: reference/stdlib/ode.qvr.md
       - std.sde: reference/stdlib/sde.qvr.md
+      - std.resampling: reference/stdlib/resampling.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
       - std.strings: reference/stdlib/strings.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
@@ -569,6 +570,8 @@ nav:
       - Unit likelihoods: api/inference/units.md
       - Prior sampling: api/inference/prior.md
       - Pathfinder: api/inference/pathfinder.md
+      - Proximal MAP: api/inference/proximal.md
+      - Simulation-based inference: api/inference/simulation.md
     - Data:
       - Overview: api/data/index.md
       - Dataset Schema: api/data/schema.md
