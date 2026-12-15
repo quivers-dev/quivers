@@ -58,6 +58,7 @@ from quivers.continuous._zero_inflated_asymmetric_laplace import (
     ZeroInflatedAsymmetricLaplace,
 )
 from quivers.continuous._asymmetric_laplace import AsymmetricLaplace
+from quivers.continuous._group_laplace import GroupLaplace
 from quivers.continuous._shape_families import (
     ShiftedLogNormal,
     Frechet,
@@ -911,6 +912,77 @@ class ConditionalDirichlet(ContinuousMorphism):
         concentration = self._get_concentration(x)
         dist = D.Dirichlet(concentration)
         return dist.rsample(sample_shape)
+
+
+class ConditionalGroupLaplace(ContinuousMorphism):
+    """Conditional group Laplace law on a real vector.
+
+    For each input x, produces a `GroupLaplace` with center mu(x) and one
+    positive radius scale b(x), whose density falls off with the Euclidean
+    norm of the deviation from the center.
+
+    Parameters
+    ----------
+    domain : SetObject or ContinuousSpace
+        Source space.
+    codomain : ContinuousSpace
+        Target real vector space.
+    hidden_dim : int or Sequence[int] or None
+        Hidden layer widths of the neural parameter source.
+    param_source : ParamSource or None
+        Reusable source emitting the center and one scale head.
+    param_source_option : str or None
+        Existing parameter-source strategy.
+    """
+
+    mappable: bool = True
+
+    def __init__(
+        self,
+        domain: AnySpace,
+        codomain: ContinuousSpace,
+        hidden_dim: int | Sequence[int] | None = None,
+        param_source: ParamSource | None = None,
+        param_source_option: str | None = None,
+    ) -> None:
+        super().__init__(domain, codomain)
+        self.param_source = _make_source(
+            domain,
+            codomain.dim + 1,
+            hidden_dim,
+            param_source=param_source,
+            param_source_option=param_source_option,
+        )
+
+    @property
+    def support(self) -> _constraints.Constraint:
+        return _constraints.real_vector
+
+    def _get_dist(self, x: torch.Tensor) -> GroupLaplace:
+        """The law at the parameters the source gives for ``x``.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Conditioning input.
+
+        Returns
+        -------
+        GroupLaplace
+            Center from the first heads, scale from the softplus of the last.
+        """
+        raw = self.param_source(x)
+        return GroupLaplace(raw[..., :-1], F.softplus(raw[..., -1]) + EPS)
+
+    def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        return self._get_dist(x).log_prob(y)
+
+    def rsample(
+        self,
+        x: torch.Tensor,
+        sample_shape: torch.Size = torch.Size(),
+    ) -> torch.Tensor:
+        return self._get_dist(x).rsample(sample_shape)
 
 
 class _ConditionalCountVector(ContinuousMorphism):
@@ -4171,6 +4243,21 @@ _register_family(
 
 _register_family(
     FamilySpec(
+        name="GroupLaplace",
+        dist_class=GroupLaplace,
+        params=(
+            ParamSpec(name="loc", transform="id", kind="vector"),
+            ParamSpec(name="scale", transform="softplus"),
+        ),
+        support=_constraints.real_vector,
+        output_kind="vector",
+        docstring="Conditional GroupLaplace(mu(x), b(x)) on a real vector.",
+        conditional_class_override=ConditionalGroupLaplace,
+    )
+)
+
+_register_family(
+    FamilySpec(
         name="Uniform",
         dist_class=D.Uniform,
         params=(
@@ -5100,6 +5187,8 @@ __all__ = [
     "ConditionalMultivariateNormal",
     "MultivariateStudentT",
     "ConditionalMultivariateStudentT",
+    "GroupLaplace",
+    "ConditionalGroupLaplace",
     "ConditionalLowRankMVN",
     "ConditionalRelaxedBernoulli",
     "ConditionalRelaxedOneHotCategorical",

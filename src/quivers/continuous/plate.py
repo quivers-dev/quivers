@@ -389,6 +389,35 @@ class PlateDraw(ContinuousMorphism):
     def family(self) -> ContinuousMorphism:
         return self._family
 
+    def row_distribution(
+        self, x: torch.Tensor | None
+    ) -> tuple[torch.distributions.Distribution, tuple[int, ...]]:
+        """The per-row law of every element, as `log_prob` scores them.
+
+        Parameters
+        ----------
+        x : torch.Tensor or None
+            The conditioning input, as `log_prob` reads it.
+
+        Returns
+        -------
+        tuple[torch.distributions.Distribution, tuple[int, ...]]
+            The family's native law at the parameters of each of the
+            ``|A|`` rows, and the shape ``(|A|, *B.shape)`` a plate value
+            takes when it is scored under that law.
+
+        Raises
+        ------
+        NotImplementedError
+            If the per-row family exposes no native distribution.
+        """
+        device = x.device if x is not None else None
+        row_input = self._row_conditioning(x, self._index_size, device)
+        return (
+            self._family.sampling_distribution(row_input),
+            (self._index_size, *self._per_row_shape),
+        )
+
     def _row_conditioning(
         self,
         x: torch.Tensor | None,

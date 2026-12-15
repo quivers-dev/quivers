@@ -2880,6 +2880,103 @@ def _mvstudent_density(a: Mapping[str, object], value: object) -> float:
     )
 
 
+def _group_laplace_parameters(a: Mapping[str, object]) -> tuple[Vector, float]:
+    """The center and radius scale of ``GroupLaplace``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters ``loc`` and ``scale``.
+
+    Returns
+    -------
+    tuple[Vector, float]
+        A nonempty finite center and a positive scale.
+
+    Raises
+    ------
+    DistributionError
+        If the center is empty or not finite, or the scale is not positive.
+    """
+    loc = vector_parameter(a, "loc", "GroupLaplace")
+    scale = _positive_parameter(a, "scale", "GroupLaplace")
+    if not loc or any(not math.isfinite(value) for value in loc):
+        raise DistributionError("GroupLaplace requires a nonempty finite location")
+    return loc, scale
+
+
+def _group_laplace_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw a gamma radius along a uniform direction about the center.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        Explicit host random stream.
+
+    Returns
+    -------
+    object
+        One vector draw.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are invalid.
+    """
+    loc, scale = _group_laplace_parameters(a)
+    direction = [rng.gauss(0.0, 1.0) for _ in loc]
+    norm = math.sqrt(math.fsum(value * value for value in direction))
+    while norm == 0.0:
+        direction = [rng.gauss(0.0, 1.0) for _ in loc]
+        norm = math.sqrt(math.fsum(value * value for value in direction))
+    radius = rng.gammavariate(float(len(loc)), 1.0) * scale
+    return tuple(
+        center + radius * value / norm
+        for center, value in zip(loc, direction, strict=True)
+    )
+
+
+def _group_laplace_density(a: Mapping[str, object], value: object) -> float:
+    """Score a point under ``GroupLaplace``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        A vector of the center's width.
+
+    Returns
+    -------
+    float
+        :math:`-\\lVert x - \\mu\\rVert_2 / b - \\log Z` with
+        :math:`Z = 2\\pi^{d/2}\\Gamma(d) b^d / \\Gamma(d/2)`.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are invalid or the point has the wrong width.
+    """
+    loc, scale = _group_laplace_parameters(a)
+    point = _as_vector(value, "GroupLaplace point")
+    if len(point) != len(loc):
+        raise DistributionError("GroupLaplace point has the wrong event width")
+    d = len(loc)
+    radius = math.sqrt(
+        math.fsum((x - center) ** 2 for x, center in zip(point, loc, strict=True))
+    )
+    return (
+        -radius / scale
+        - math.log(2.0)
+        - 0.5 * d * math.log(math.pi)
+        + math.lgamma(0.5 * d)
+        - math.lgamma(d)
+        - d * math.log(scale)
+    )
+
+
 def _lowrank_factor(a: Mapping[str, object]) -> tuple[Vector, Matrix]:
     """The mean and covariance Cholesky factor of ``LowRankMVN``.
 
@@ -4685,6 +4782,7 @@ SAMPLERS: Mapping[str, Sampler] = {
     "AdditiveLogRatioNormal": _alr_sample,
     "MultivariateNormal": _mvn_sample,
     "MultivariateStudentT": _mvstudent_sample,
+    "GroupLaplace": _group_laplace_sample,
     "LowRankMVN": _lowrankmvn_sample,
     "GP": _gp_sample,
     "Wishart": _wishart_sample,
@@ -4735,6 +4833,7 @@ DENSITIES: Mapping[str, Density] = {
     "AdditiveLogRatioNormal": _alr_density,
     "MultivariateNormal": _mvn_density,
     "MultivariateStudentT": _mvstudent_density,
+    "GroupLaplace": _group_laplace_density,
     "LowRankMVN": _lowrankmvn_density,
     "GP": _gp_density,
     "Wishart": _wishart_density,

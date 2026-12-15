@@ -52,6 +52,7 @@ _FAMILY_PARAMETERS: dict[str, tuple[str, ...]] = {
     "Uniform": ("low", "high"),
     "MultivariateNormal": ("loc", "scale_tril"),
     "MultivariateStudentT": ("df", "loc", "scale_tril"),
+    "GroupLaplace": ("loc", "scale"),
     "LowRankMVN": ("loc", "cov_factor", "cov_diag"),
     "RelaxedBernoulli": ("temperature", "probs"),
     "RelaxedOneHotCategorical": ("temperature", "probs"),

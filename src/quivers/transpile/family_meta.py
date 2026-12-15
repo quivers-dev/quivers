@@ -113,6 +113,8 @@ from quivers.continuous.families import (
     ConditionalMultivariateNormal,
     ConditionalMultivariateStudentT,
     MultivariateStudentT,
+    ConditionalGroupLaplace,
+    GroupLaplace,
     ConditionalNegativeBinomial,
     ConditionalNormal,
     ConditionalOneHotCategorical,
@@ -1088,6 +1090,13 @@ FAMILY_META: dict[str, FamilyMeta] = {
             event_axis_source=OverOrCodomainAxes(axis_count=1),
             sample_constraint_kind="real_vector",
         ),
+    ),
+    "GroupLaplace": FamilyMeta(
+        qvr_name="GroupLaplace",
+        event_rank=1,
+        distribution_class=GroupLaplace,
+        quivers_class=ConditionalGroupLaplace,
+        target_names={},
     ),
     "LowRankMVN": FamilyMeta(
         qvr_name="LowRankMVN",
