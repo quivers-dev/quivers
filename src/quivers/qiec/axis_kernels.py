@@ -1,0 +1,892 @@
+"""Axis-generic tensor kernels: reductions, scans, order statistics, indexing.
+
+Each kernel acts along one axis of a tensor, given as a negative ``dim``
+counted from the last axis, so that leading axes a caller adds (a batch
+of positions under [`torch.func.vmap`][torch.func.vmap], a plate) never
+shift it. Every kernel is written with PyTorch operations that carry
+reverse-mode derivatives and batching rules, makes no data-dependent
+shape, and never reads a tensor entry on the host: a check of the data
+is stated through [`demand`][quivers._positions.demand], which raises
+over many positions as over one. A failed check raises
+[`TensorKernelAbort`][quivers.qiec.axis_kernels.TensorKernelAbort] with a
+stable code.
+
+The kernels are the one implementation that the reference machine, the
+compiled runtime, and the Python transpile targets call.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from itertools import product
+from typing import Literal
+
+import torch
+
+from quivers._positions import demand
+from quivers.core.algebras import LOG_PROB
+
+type AxisReduction = Literal["sum", "mean", "prod", "max", "min", "logsumexp", "median"]
+"""The reductions of one axis to one number per remaining entry."""
+
+type AxisScan = Literal[
+    "cumsum",
+    "cumprod",
+    "cummax",
+    "cummin",
+    "softmax",
+    "log_softmax",
+    "normalize",
+    "sort",
+    "argsort",
+]
+"""The operations along one axis that keep the tensor's shape."""
+
+type SegmentReduction = Literal["sum", "max", "min"]
+"""The monoids a segment reduction combines its members with."""
+
+type Padding = Literal["border", "zeros"]
+"""How `interpolate` reads the grid outside its extent."""
+
+type InterpolationOrder = Literal["linear", "nearest"]
+"""The interpolation rule of `interpolate`."""
+
+
+class TensorKernelAbort(RuntimeError):
+    """A tensor kernel's operand failed a check of its data.
+
+    Parameters
+    ----------
+    code : str
+        The stable diagnostic code, such as ``"tensor-slice:range"``.
+    message : str
+        What failed, in words.
+
+    Attributes
+    ----------
+    code : str
+        The diagnostic code.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+def _check_dim(value: torch.Tensor, dim: int) -> None:
+    """Require ``dim`` to name an axis of ``value`` from the end.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The operand.
+    dim : int
+        A negative axis position.
+
+    Raises
+    ------
+    ValueError
+        If ``dim`` is not negative or names no axis of ``value``.
+    """
+    if dim >= 0 or -dim > value.dim():
+        raise ValueError(
+            f"axis {dim} is not a negative position of a rank-{value.dim()} tensor"
+        )
+
+
+def _abort_unless(valid: torch.Tensor, code: str, message: str) -> None:
+    """State a check of the data that aborts the run when it fails.
+
+    Parameters
+    ----------
+    valid : torch.Tensor
+        Whether each entry passes.
+    code : str
+        The diagnostic code.
+    message : str
+        What failed.
+
+    Raises
+    ------
+    TensorKernelAbort
+        When an entry fails.
+    """
+    demand(valid, lambda: TensorKernelAbort(code, message))
+
+
+def _index_dtype(index: torch.Tensor, what: str) -> None:
+    """Require an index operand to hold integers.
+
+    Parameters
+    ----------
+    index : torch.Tensor
+        The index operand.
+    what : str
+        The operation, for the diagnostic.
+
+    Raises
+    ------
+    TypeError
+        If the index holds reals or Booleans.
+    """
+    if index.dtype.is_floating_point or index.dtype == torch.bool:
+        raise TypeError(f"{what} takes an Int index tensor, not {index.dtype}")
+
+
+def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch.Tensor:
+    """Reduce one axis of a tensor.
+
+    Parameters
+    ----------
+    operator : AxisReduction
+        The reduction. ``median`` is the middle order statistic, or the mean
+        of the two middle ones when the extent is even, as
+        [`numpy.median`][numpy.median] computes it.
+    value : torch.Tensor
+        The operand.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        The tensor without the axis. An empty sum is zero, an empty product
+        one, and an empty log-sum-exp negative infinity, with zero gradient.
+        ``max`` and ``min`` pass the gradient to the first of tied entries.
+
+    Raises
+    ------
+    ValueError
+        If the axis is empty for ``mean``, ``max``, ``min``, or ``median``.
+    """
+    _check_dim(value, dim)
+    if operator == "sum":
+        return value.sum(dim)
+    if operator == "prod":
+        return value.prod(dim)
+    if operator == "logsumexp":
+        return LOG_PROB.join(value, dim)
+    extent = int(value.shape[dim])
+    if extent == 0:
+        raise ValueError(f"{operator} of an empty axis")
+    if operator == "mean":
+        return value.mean(dim)
+    if operator == "max":
+        return value.max(dim).values
+    if operator == "min":
+        return value.min(dim).values
+    if not value.is_floating_point():
+        raise ValueError("median takes a real operand")
+    ordered = torch.sort(value, dim=dim, stable=True).values
+    return ordered.narrow(dim, (extent - 1) // 2, 2 - extent % 2).mean(dim)
+
+
+def quantile(value: torch.Tensor, level: torch.Tensor, dim: int) -> torch.Tensor:
+    """Quantiles of one axis, by linear interpolation of order statistics.
+
+    For an axis of ``n`` entries sorted as ``x_(0) <= ... <= x_(n-1)``, the
+    ``q`` quantile is ``x_(j) + (h - j)(x_(j+1) - x_(j))`` with
+    ``h = q (n - 1)`` and ``j = floor(h)``, NumPy's ``linear`` method.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A real operand.
+    level : torch.Tensor
+        A real level ``q`` in ``[0, 1]``, or a vector of levels.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        For a scalar level, the tensor without the axis; for a vector of
+        ``m`` levels, the tensor with the axis replaced by one of extent
+        ``m``. Differentiable in the operand and the level.
+
+    Raises
+    ------
+    ValueError
+        If the axis is empty or the level has rank above one.
+    TensorKernelAbort
+        ``tensor-quantile:level`` if a level is outside ``[0, 1]``.
+    """
+    _check_dim(value, dim)
+    extent = int(value.shape[dim])
+    if extent == 0:
+        raise ValueError("quantile of an empty axis")
+    if level.dim() > 1:
+        raise ValueError("quantile takes a level or a vector of levels")
+    _abort_unless(
+        (level >= 0) & (level <= 1),
+        "tensor-quantile:level",
+        "a quantile level is outside [0, 1]",
+    )
+    ordered = torch.sort(value, dim=dim, stable=True).values.movedim(dim, -1)
+    levels = level.reshape(-1).to(ordered.dtype)
+    height = levels * (extent - 1)
+    lower = height.floor().clamp(0, extent - 1)
+    upper = (lower + 1).clamp(max=extent - 1)
+    weight = height - lower
+    below = ordered[..., lower.long()]
+    above = ordered[..., upper.long()]
+    result = below + weight * (above - below)
+    if level.dim() == 0:
+        return result.squeeze(-1)
+    position = value.dim() + dim
+    return result.movedim(-1, position)
+
+
+def scan_axis(
+    operator: AxisScan, value: torch.Tensor, dim: int, *, descending: bool = False
+) -> torch.Tensor:
+    """Apply an operation along one axis, keeping the shape.
+
+    Parameters
+    ----------
+    operator : AxisScan
+        The operation. ``sort`` and ``argsort`` are stable: equal entries
+        keep their order, in both directions.
+    value : torch.Tensor
+        The operand.
+    dim : int
+        The axis, negative.
+    descending : bool, optional
+        Whether ``sort`` and ``argsort`` order from largest to smallest.
+
+    Returns
+    -------
+    torch.Tensor
+        The result, of the operand's shape; ``argsort`` gives ``int64``
+        positions along the axis.
+
+    Raises
+    ------
+    ValueError
+        If ``descending`` is given for an operation that does not order.
+    """
+    _check_dim(value, dim)
+    if descending and operator not in ("sort", "argsort"):
+        raise ValueError(f"{operator} has no order to reverse")
+    if operator == "cumsum":
+        return torch.cumsum(value, dim=dim)
+    if operator == "cumprod":
+        return torch.cumprod(value, dim=dim)
+    if operator == "cummax":
+        return torch.cummax(value, dim=dim).values
+    if operator == "cummin":
+        return torch.cummin(value, dim=dim).values
+    if operator == "softmax":
+        return torch.softmax(value, dim=dim)
+    if operator == "log_softmax":
+        return torch.log_softmax(value, dim=dim)
+    if operator == "normalize":
+        return value / value.sum(dim=dim, keepdim=True)
+    ordered = torch.sort(value, dim=dim, descending=descending, stable=True)
+    return ordered.values if operator == "sort" else ordered.indices
+
+
+def topk(
+    value: torch.Tensor, count: int, dim: int, *, largest: bool = True
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The ``count`` largest (or smallest) entries along one axis, in order.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The operand.
+    count : int
+        How many entries to keep, at most the axis's extent.
+    dim : int
+        The axis, negative.
+    largest : bool, optional
+        Whether to keep the largest entries, ordered from the largest, or
+        the smallest, ordered from the smallest.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The kept entries and their ``int64`` positions along the axis, each
+        with the axis's extent replaced by ``count``. Ties keep the order of
+        their positions.
+
+    Raises
+    ------
+    ValueError
+        If ``count`` is negative or exceeds the extent.
+    """
+    _check_dim(value, dim)
+    if not 0 <= count <= int(value.shape[dim]):
+        raise ValueError(
+            f"topk keeps {count} of an axis of {int(value.shape[dim])} entries"
+        )
+    ordered = torch.sort(value, dim=dim, descending=largest, stable=True)
+    return ordered.values.narrow(dim, 0, count), ordered.indices.narrow(dim, 0, count)
+
+
+def gather(value: torch.Tensor, index: torch.Tensor, dim: int) -> torch.Tensor:
+    """Select entries along one axis at integer positions.
+
+    ``result[..., i, ...] = value[..., index[..., i, ...], ...]`` along the
+    axis, as [`torch.gather`][torch.gather] defines it.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The operand.
+    index : torch.Tensor
+        Integer positions, of the operand's rank, with every extent but the
+        axis's equal to the operand's.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        The selection, of the index's shape; the gradient adds into the
+        selected entries.
+
+    Raises
+    ------
+    ValueError
+        If the ranks or the other extents differ.
+    TypeError
+        If the index does not hold integers.
+    TensorKernelAbort
+        ``tensor-index:range`` if a position is outside the axis.
+    """
+    _check_dim(value, dim)
+    _index_dtype(index, "gather")
+    _same_frame(value, index, dim, "gather")
+    extent = int(value.shape[dim])
+    _abort_unless(
+        (index >= 0) & (index < extent),
+        "tensor-index:range",
+        f"a gather position is outside an axis of {extent} entries",
+    )
+    return torch.gather(value, dim, index.clamp(0, max(extent - 1, 0)))
+
+
+def scatter_add(
+    target: torch.Tensor, index: torch.Tensor, values: torch.Tensor, dim: int
+) -> torch.Tensor:
+    """Add values into a tensor at integer positions along one axis.
+
+    ``result = target`` with ``values[..., i, ...]`` added at
+    ``target[..., index[..., i, ...], ...]``, as
+    [`torch.Tensor.scatter_add`][torch.Tensor.scatter_add] defines it;
+    several values at one position add.
+
+    Parameters
+    ----------
+    target : torch.Tensor
+        The tensor added into.
+    index : torch.Tensor
+        Integer positions along the axis, of the values' shape.
+    values : torch.Tensor
+        The values, of the target's rank, with every extent but the axis's
+        equal to the target's.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        A new tensor of the target's shape, differentiable in the target
+        and the values.
+
+    Raises
+    ------
+    ValueError
+        If the shapes do not fit.
+    TypeError
+        If the index does not hold integers.
+    TensorKernelAbort
+        ``tensor-index:range`` if a position is outside the axis.
+    """
+    _check_dim(target, dim)
+    _index_dtype(index, "scatter_add")
+    if index.shape != values.shape:
+        raise ValueError("scatter_add takes an index of the values' shape")
+    _same_frame(target, values, dim, "scatter_add")
+    extent = int(target.shape[dim])
+    _abort_unless(
+        (index >= 0) & (index < extent),
+        "tensor-index:range",
+        f"a scatter position is outside an axis of {extent} entries",
+    )
+    return target.scatter_add(
+        dim, index.clamp(0, max(extent - 1, 0)), values.to(target.dtype)
+    )
+
+
+def segment_reduce(
+    operator: SegmentReduction,
+    values: torch.Tensor,
+    segments: torch.Tensor,
+    count: int,
+    dim: int,
+) -> torch.Tensor:
+    """Combine the entries of one axis that share a segment.
+
+    Entry ``i`` of the axis belongs to segment ``segments[i]``; segment
+    ``s`` of the result combines its members with ``operator``. An empty
+    segment holds the operator's identity: zero for ``sum``, the least
+    value of the element type for ``max`` (negative infinity for reals),
+    and the greatest for ``min``.
+
+    Parameters
+    ----------
+    operator : SegmentReduction
+        The combination.
+    values : torch.Tensor
+        The operand.
+    segments : torch.Tensor
+        A vector of integer segment ids, one per entry of the axis.
+    count : int
+        The number of segments.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        The operand with the axis replaced by one of ``count`` entries.
+        ``sum`` passes the gradient to every member; ``max`` and ``min``
+        share it equally among the members equal to the result.
+
+    Raises
+    ------
+    ValueError
+        If the ids are not one per entry or ``count`` is negative.
+    TypeError
+        If the ids are not integers.
+    TensorKernelAbort
+        ``tensor-index:range`` if an id is outside ``[0, count)``.
+    """
+    _check_dim(values, dim)
+    _index_dtype(segments, f"segment_{operator}")
+    if count < 0:
+        raise ValueError("a segment reduction has a nonnegative segment count")
+    if segments.dim() != 1 or int(segments.shape[0]) != int(values.shape[dim]):
+        raise ValueError(
+            f"segment_{operator} takes one segment id per entry of its axis"
+        )
+    if count == 0 and int(segments.shape[0]) > 0:
+        raise TensorKernelAbort(
+            "tensor-index:range", "an entry is assigned to one of no segments"
+        )
+    _abort_unless(
+        (segments >= 0) & (segments < count),
+        "tensor-index:range",
+        f"a segment id is outside {count} segments",
+    )
+    segments = segments.clamp(0, max(count - 1, 0))
+    position = values.dim() + dim
+    trailing = values.dim() - position - 1
+    index = segments.reshape((*segments.shape, *(1 for _ in range(trailing)))).expand(
+        values.shape[position:]
+    )
+    index = index.expand(values.shape)
+    shape = (*values.shape[:position], count, *values.shape[position + 1 :])
+    if operator == "sum":
+        return values.new_zeros(shape).scatter_add(position, index, values)
+    reduction = "amax" if operator == "max" else "amin"
+    identity = _extreme(values.dtype, least=operator == "max")
+    initial = values.new_full(shape, identity)
+    return initial.scatter_reduce(position, index, values, reduction, include_self=True)
+
+
+def _extreme(dtype: torch.dtype, *, least: bool) -> float | int | bool:
+    """The least or greatest value of an element type.
+
+    Parameters
+    ----------
+    dtype : torch.dtype
+        The element type.
+    least : bool
+        Whether the least value is wanted.
+
+    Returns
+    -------
+    float | int | bool
+        Negative or positive infinity for reals, the integer bound for
+        integers, and ``False`` or ``True`` for Booleans.
+    """
+    if dtype.is_floating_point:
+        return float("-inf") if least else float("inf")
+    if dtype == torch.bool:
+        return not least
+    bounds = torch.iinfo(dtype)
+    return bounds.min if least else bounds.max
+
+
+def window(
+    value: torch.Tensor, start: torch.Tensor, length: int, dim: int
+) -> torch.Tensor:
+    """Windows of a static length along one axis, at positions read at run time.
+
+    For a scalar ``start`` the result keeps ``value[..., start : start +
+    length, ...]`` along the axis. For a tensor of starts of shape ``S``,
+    the result holds one such window per start, with ``S`` leading.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The operand.
+    start : torch.Tensor
+        An integer first position, or a tensor of them.
+    length : int
+        The window's extent, at least one.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        ``S`` followed by the operand's shape with the axis's extent
+        replaced by ``length``; the gradient adds into the windowed entries.
+
+    Raises
+    ------
+    ValueError
+        If ``length`` is below one or exceeds the axis.
+    TypeError
+        If ``start`` does not hold integers.
+    TensorKernelAbort
+        ``tensor-slice:range`` if a window starts before the axis or ends
+        past it; checked before any entry is read.
+    """
+    _check_dim(value, dim)
+    _index_dtype(start, "slice")
+    extent = int(value.shape[dim])
+    if not 1 <= length <= extent:
+        raise ValueError(f"a slice of {length} entries of an axis of {extent}")
+    _abort_unless(
+        (start >= 0) & (start + length <= extent),
+        "tensor-slice:range",
+        f"a slice of {length} entries does not fit an axis of {extent}",
+    )
+    position = value.dim() + dim
+    offsets = torch.arange(length, device=value.device, dtype=start.dtype)
+    first = start.clamp(0, extent - length)
+    rows = (first.unsqueeze(-1) + offsets).long()
+    taken = value.movedim(position, 0)[rows]
+    return taken.movedim(start.dim(), start.dim() + position)
+
+
+def concat(parts: Sequence[torch.Tensor], dim: int) -> torch.Tensor:
+    """Join tensors along one axis.
+
+    Parameters
+    ----------
+    parts : Sequence[torch.Tensor]
+        Tensors of one rank whose other extents agree.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        The joined tensor, whose axis's extent is the sum of the parts'.
+
+    Raises
+    ------
+    ValueError
+        If fewer than two parts are given, or their ranks differ.
+    """
+    if len(parts) < 2 or len({part.dim() for part in parts}) != 1:
+        raise ValueError("concat joins two or more tensors of one rank")
+    _check_dim(parts[0], dim)
+    return torch.cat(tuple(parts), dim=dim)
+
+
+def interpolate(
+    grid: torch.Tensor,
+    coordinates: torch.Tensor,
+    *,
+    padding: Padding,
+    order: InterpolationOrder = "linear",
+) -> torch.Tensor:
+    """Read a grid of values at real coordinates.
+
+    The grid's first ``d`` axes are sampled, where ``d`` is the extent of
+    the coordinates' last axis; the remaining axes are carried as channels.
+    A coordinate counts in index units, so ``k`` is the ``k``-th grid point
+    of its axis. ``linear`` is the tensor-product (multilinear) rule
+    ``sum_c prod_i w_i(c) g[c]`` over the ``2^d`` corners ``c`` of the cell
+    holding the point, with ``w_i = 1 - t_i`` or ``t_i`` for the fractional
+    part ``t_i``; ``nearest`` reads the closest grid point, rounding a half
+    to even. ``border`` clamps each coordinate into the grid, and ``zeros``
+    reads every grid point outside it as zero.
+
+    Parameters
+    ----------
+    grid : torch.Tensor
+        A real tensor of rank at least ``d``.
+    coordinates : torch.Tensor
+        Real coordinates whose last axis has ``d`` entries.
+    padding : Padding
+        The rule outside the grid.
+    order : InterpolationOrder, optional
+        The interpolation rule.
+
+    Returns
+    -------
+    torch.Tensor
+        The coordinates' leading shape followed by the grid's channel shape.
+        ``linear`` is differentiable in the grid and in the coordinates
+        (piecewise linear, with the derivative of the cell to the right at
+        a grid point); ``nearest`` in the grid only.
+
+    Raises
+    ------
+    ValueError
+        If the coordinates have no axis, or more coordinates than the grid
+        has axes, or a sampled axis is empty.
+    """
+    if coordinates.dim() == 0:
+        raise ValueError("interpolate takes coordinates with a last axis")
+    rank = int(coordinates.shape[-1])
+    if rank == 0 or rank > grid.dim():
+        raise ValueError(
+            f"interpolate reads {rank} coordinates of a rank-{grid.dim()} grid"
+        )
+    extents = tuple(int(extent) for extent in grid.shape[:rank])
+    if 0 in extents:
+        raise ValueError("interpolate samples an empty grid axis")
+    channels = tuple(grid.shape[rank:])
+    flat = grid.reshape(-1, *channels)
+    points = coordinates.to(
+        grid.dtype if grid.is_floating_point() else coordinates.dtype
+    )
+    if padding == "border":
+        upper = points.new_tensor([extent - 1 for extent in extents])
+        points = torch.minimum(torch.clamp(points, min=0), upper)
+    strides = []
+    stride = 1
+    for extent in reversed(extents):
+        strides.append(stride)
+        stride *= extent
+    strides.reverse()
+    lead = (Ellipsis, *(None for _ in channels))
+
+    def read(corner: torch.Tensor) -> torch.Tensor:
+        """Grid values at integer corners, zero outside the grid.
+
+        Parameters
+        ----------
+        corner : torch.Tensor
+            Integer positions whose last axis has ``d`` entries.
+
+        Returns
+        -------
+        torch.Tensor
+            The values, with channels trailing.
+        """
+        inside = torch.ones(corner.shape[:-1], dtype=torch.bool, device=corner.device)
+        offset = torch.zeros(corner.shape[:-1], dtype=torch.long, device=corner.device)
+        for axis, (extent, step) in enumerate(zip(extents, strides, strict=True)):
+            position = corner[..., axis]
+            inside = inside & (position >= 0) & (position < extent)
+            offset = offset + position.clamp(0, extent - 1) * step
+        values = flat[offset]
+        return values * inside[lead].to(values.dtype)
+
+    if order == "nearest":
+        return read(torch.round(points).long())
+    base = torch.floor(points)
+    fraction = points - base
+    corners = base.long()
+    result: torch.Tensor | None = None
+    for choice in product((0, 1), repeat=rank):
+        shift = corners.new_tensor(choice)
+        weight = torch.ones_like(fraction[..., 0])
+        for axis, high in enumerate(choice):
+            part = fraction[..., axis]
+            weight = weight * (part if high else 1 - part)
+        term = weight[lead] * read(corners + shift)
+        result = term if result is None else result + term
+    assert result is not None
+    return result
+
+
+def compact(
+    mask: torch.Tensor, values: torch.Tensor, capacity: int
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Keep the entries a mask selects, in order, at a static capacity.
+
+    The mask's last axis names the entries; the values carry the mask's
+    shape followed by trailing axes of their own. The kept entries come
+    first, in their original order, and the remaining slots hold zeros.
+
+    Parameters
+    ----------
+    mask : torch.Tensor
+        A Boolean tensor whose last axis names the entries.
+    values : torch.Tensor
+        A tensor whose leading shape is the mask's.
+    capacity : int
+        The number of slots, nonnegative.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+        The kept values, with the entry axis of extent ``capacity``; the
+        ``int64`` number kept, of the mask's leading shape; and the Boolean
+        validity of each slot. The gradient passes to the kept values.
+
+    Raises
+    ------
+    ValueError
+        If the mask is not Boolean, has no axis, or does not lead the
+        values' shape, or the capacity is negative.
+    TensorKernelAbort
+        ``tensor-compact:capacity`` if more entries are kept than the
+        capacity holds.
+    """
+    if mask.dtype != torch.bool or mask.dim() == 0:
+        raise ValueError("compact takes a Boolean mask with an entry axis")
+    if tuple(values.shape[: mask.dim()]) != tuple(mask.shape):
+        raise ValueError("compact takes values whose leading shape is the mask's")
+    if capacity < 0:
+        raise ValueError("compact takes a nonnegative capacity")
+    trailing = values.dim() - mask.dim()
+    entries = int(mask.shape[-1])
+    kept = mask.sum(-1)
+    _abort_unless(
+        kept <= capacity,
+        "tensor-compact:capacity",
+        f"more entries are kept than a capacity of {capacity} holds",
+    )
+    order = torch.sort((~mask).to(torch.uint8), dim=-1, stable=True).indices
+    if capacity <= entries:
+        chosen = order.narrow(-1, 0, capacity)
+    else:
+        chosen = torch.cat(
+            (order, order.new_zeros((*order.shape[:-1], capacity - entries))), dim=-1
+        )
+    slots = torch.arange(capacity, device=mask.device)
+    valid = slots < kept.unsqueeze(-1)
+    if entries == 0:
+        shape = (*mask.shape[:-1], capacity, *values.shape[mask.dim() :])
+        return values.new_zeros(shape), kept, valid
+    index = chosen.reshape((*chosen.shape, *(1 for _ in range(trailing))))
+    index = index.expand((*chosen.shape, *values.shape[mask.dim() :]))
+    taken = torch.gather(values, -1 - trailing, index)
+    keep = valid.reshape((*valid.shape, *(1 for _ in range(trailing))))
+    return torch.where(keep, taken, torch.zeros_like(taken)), kept, valid
+
+
+def runs(
+    labels: torch.Tensor, capacity: int
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Run-length encoding of the last axis at a static capacity.
+
+    A run is a maximal stretch of equal consecutive labels. Real labels
+    compare with ``==``, so each NaN is a run of its own.
+
+    Parameters
+    ----------
+    labels : torch.Tensor
+        A tensor whose last axis holds the sequence; leading axes are
+        independent sequences.
+    capacity : int
+        The number of run slots, nonnegative.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+        Each run's ``int64`` first position, its ``int64`` length, and its
+        label, each with the last axis of extent ``capacity`` and zeros in
+        unused slots; the ``int64`` number of runs; and the Boolean validity
+        of each slot. The gradient of real labels passes to each run's
+        first entry.
+
+    Raises
+    ------
+    ValueError
+        If the labels have no axis or the capacity is negative.
+    TensorKernelAbort
+        ``tensor-runs:capacity`` if there are more runs than the capacity
+        holds.
+    """
+    if labels.dim() == 0:
+        raise ValueError("runs takes labels with a last axis")
+    if capacity < 0:
+        raise ValueError("runs takes a nonnegative capacity")
+    entries = int(labels.shape[-1])
+    first = torch.ones(
+        (*labels.shape[:-1], min(entries, 1)), dtype=torch.bool, device=labels.device
+    )
+    boundary = torch.cat((first, labels[..., 1:] != labels[..., :-1]), dim=-1)
+    _abort_unless(
+        boundary.sum(-1) <= capacity,
+        "tensor-runs:capacity",
+        f"more runs than a capacity of {capacity} holds",
+    )
+    positions = torch.arange(entries, device=labels.device).expand(labels.shape)
+    starts, count, valid = compact(boundary, positions, capacity)
+    values, _, _ = compact(boundary, labels, capacity)
+    following = torch.cat(
+        (
+            starts[..., 1:],
+            starts.new_full((*starts.shape[:-1], min(capacity, 1)), entries),
+        ),
+        dim=-1,
+    )[..., :capacity]
+    slots = torch.arange(capacity, device=labels.device)
+    following = torch.where(
+        slots + 1 < count.unsqueeze(-1), following, torch.full_like(following, entries)
+    )
+    lengths = torch.where(valid, following - starts, torch.zeros_like(starts))
+    return starts, lengths, values, count, valid
+
+
+def _same_frame(value: torch.Tensor, other: torch.Tensor, dim: int, what: str) -> None:
+    """Require two tensors to share a rank and every extent but one axis's.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The first tensor.
+    other : torch.Tensor
+        The second tensor.
+    dim : int
+        The axis whose extents may differ, negative.
+    what : str
+        The operation, for the diagnostic.
+
+    Raises
+    ------
+    ValueError
+        If the ranks or another extent differ.
+    """
+    if value.dim() != other.dim():
+        raise ValueError(f"{what} takes operands of one rank")
+    position = value.dim() + dim
+    for axis, (left, right) in enumerate(zip(value.shape, other.shape, strict=True)):
+        if axis != position and int(left) != int(right):
+            raise ValueError(f"{what} takes operands whose other extents agree")
+
+
+__all__ = [
+    "AxisReduction",
+    "AxisScan",
+    "InterpolationOrder",
+    "Padding",
+    "SegmentReduction",
+    "TensorKernelAbort",
+    "compact",
+    "concat",
+    "gather",
+    "interpolate",
+    "quantile",
+    "reduce_axis",
+    "runs",
+    "scan_axis",
+    "scatter_add",
+    "segment_reduce",
+    "topk",
+    "window",
+]

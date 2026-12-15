@@ -1,0 +1,449 @@
+"""The axis-generic tensor kernels against NumPy, SciPy, and finite differences."""
+
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+import pytest
+import scipy.ndimage
+from scipy.special import logsumexp
+import torch
+
+from quivers._positions import map_positions
+from quivers.qiec import axis_kernels as K
+
+#: Absolute tolerance for float64 agreement with NumPy and SciPy.
+ATOL = 1e-12
+
+_SEGMENT_REDUCTIONS: tuple[K.SegmentReduction, ...] = ("sum", "max", "min")
+_PADDINGS: tuple[K.Padding, ...] = ("border", "zeros")
+
+
+def _data(*shape: int, seed: int = 0) -> torch.Tensor:
+    generator = torch.Generator().manual_seed(seed)
+    return torch.randn(*shape, generator=generator, dtype=torch.float64)
+
+
+def _close(actual: torch.Tensor, expected: np.ndarray) -> None:
+    np.testing.assert_allclose(actual.detach().numpy(), expected, rtol=0, atol=ATOL)
+
+
+@pytest.mark.parametrize("dim", [-1, -2, -3])
+@pytest.mark.parametrize(
+    ("operator", "reference"),
+    [
+        ("sum", np.sum),
+        ("mean", np.mean),
+        ("prod", np.prod),
+        ("max", np.max),
+        ("min", np.min),
+        ("median", np.median),
+    ],
+)
+def test_reductions_match_numpy_on_every_axis(operator, reference, dim):
+    for shape in ((3, 4, 5), (3, 4, 6)):
+        value = _data(*shape)
+        expected = np.asarray(reference(value.numpy(), axis=dim))
+        _close(K.reduce_axis(operator, value, dim), expected)
+
+
+def test_logsumexp_matches_scipy_and_has_zero_gradient_on_empty_mass():
+    value = _data(3, 4, 5)
+    _close(
+        K.reduce_axis("logsumexp", value, -2),
+        np.asarray(logsumexp(value.numpy(), axis=-2)),
+    )
+    dead = torch.full((2, 3), float("-inf"), dtype=torch.float64, requires_grad=True)
+    total = K.reduce_axis("logsumexp", dead, -1)
+    assert torch.isneginf(total).all()
+    total.sum().backward()
+    assert dead.grad is not None
+    assert torch.equal(dead.grad, torch.zeros_like(dead))
+
+
+def test_median_of_even_axis_is_mean_of_middle_entries():
+    value = torch.tensor([[4.0, 1.0, 3.0, 2.0]], dtype=torch.float64)
+    assert K.reduce_axis("median", value, -1).item() == 2.5
+    with pytest.raises(ValueError, match="real"):
+        K.reduce_axis("median", torch.tensor([1, 2, 3]), -1)
+    with pytest.raises(ValueError, match="empty"):
+        K.reduce_axis("median", torch.zeros(2, 0, dtype=torch.float64), -1)
+
+
+@pytest.mark.parametrize("dim", [-1, -2])
+def test_quantile_matches_numpy_linear(dim):
+    value = _data(4, 7)
+    for level in (0.0, 0.1, 0.5, 0.73, 1.0):
+        expected = np.quantile(value.numpy(), level, axis=dim, method="linear")
+        _close(
+            K.quantile(value, torch.tensor(level, dtype=torch.float64), dim), expected
+        )
+    levels = torch.tensor([0.25, 0.5, 0.9], dtype=torch.float64)
+    expected = np.quantile(value.numpy(), levels.numpy(), axis=dim, method="linear")
+    _close(K.quantile(value, levels, dim), np.moveaxis(expected, 0, value.dim() + dim))
+
+
+def test_quantile_level_outside_unit_interval_aborts_with_code():
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        K.quantile(_data(5), torch.tensor(1.5, dtype=torch.float64), -1)
+    assert caught.value.code == "tensor-quantile:level"
+
+
+def test_quantile_gradients():
+    value = _data(3, 6).requires_grad_()
+    level = torch.tensor(0.37, dtype=torch.float64, requires_grad=True)
+    assert torch.autograd.gradcheck(lambda v, q: K.quantile(v, q, -1), (value, level))
+
+
+@pytest.mark.parametrize("dim", [-1, -2, -3])
+def test_scans_match_numpy(dim):
+    value = _data(3, 4, 5)
+    array = value.numpy()
+    _close(K.scan_axis("cumsum", value, dim), np.cumsum(array, axis=dim))
+    _close(K.scan_axis("cumprod", value, dim), np.cumprod(array, axis=dim))
+    _close(K.scan_axis("cummax", value, dim), np.maximum.accumulate(array, axis=dim))
+    _close(K.scan_axis("cummin", value, dim), np.minimum.accumulate(array, axis=dim))
+    _close(K.scan_axis("sort", value, dim), np.sort(array, axis=dim, kind="stable"))
+    shifted = np.exp(array - array.max(axis=dim, keepdims=True))
+    _close(
+        K.scan_axis("softmax", value, dim),
+        shifted / shifted.sum(axis=dim, keepdims=True),
+    )
+
+
+def test_sort_and_argsort_are_stable_in_both_directions():
+    value = torch.tensor([2.0, 1.0, 2.0, 1.0, 3.0])
+    ascending = K.scan_axis("argsort", value, -1)
+    descending = K.scan_axis("argsort", value, -1, descending=True)
+    assert ascending.tolist() == np.argsort(value.numpy(), kind="stable").tolist()
+    assert descending.tolist() == np.argsort(-value.numpy(), kind="stable").tolist()
+    assert K.scan_axis("sort", value, -1, descending=True).tolist() == [
+        3.0,
+        2.0,
+        2.0,
+        1.0,
+        1.0,
+    ]
+    with pytest.raises(ValueError, match="no order"):
+        K.scan_axis("cumsum", value, -1, descending=True)
+
+
+def test_topk_keeps_ordered_extremes_and_their_positions():
+    value = _data(3, 8)
+    values, indices = K.topk(value, 3, -1)
+    expected = np.argsort(-value.numpy(), axis=-1, kind="stable")[:, :3]
+    assert indices.tolist() == expected.tolist()
+    _close(values, np.take_along_axis(value.numpy(), expected, axis=-1))
+    low, low_indices = K.topk(value, 2, -2, largest=False)
+    expected = np.argsort(value.numpy(), axis=-2, kind="stable")[:2]
+    assert low_indices.tolist() == expected.tolist()
+    _close(low, np.take_along_axis(value.numpy(), expected, axis=-2))
+    with pytest.raises(ValueError, match="keeps 9"):
+        K.topk(value, 9, -1)
+
+
+@pytest.mark.parametrize("dim", [-1, -2])
+def test_gather_matches_take_along_axis_and_differentiates(dim):
+    value = _data(4, 5).requires_grad_()
+    generator = torch.Generator().manual_seed(1)
+    shape = (4, 7) if dim == -1 else (9, 5)
+    index = torch.randint(0, value.shape[dim], shape, generator=generator)
+    expected = np.take_along_axis(value.detach().numpy(), index.numpy(), axis=dim)
+    _close(K.gather(value, index, dim), expected)
+    assert torch.autograd.gradcheck(lambda v: K.gather(v, index, dim), (value,))
+
+
+def test_gather_refuses_out_of_range_positions_and_bad_operands():
+    value = _data(3, 4)
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        K.gather(value, torch.tensor([[0], [4], [1]]), -1)
+    assert caught.value.code == "tensor-index:range"
+    with pytest.raises(K.TensorKernelAbort):
+        K.gather(value, torch.tensor([[0], [-1], [1]]), -1)
+    with pytest.raises(TypeError, match="Int index"):
+        K.gather(value, torch.zeros(3, 1), -1)
+    with pytest.raises(ValueError, match="other extents"):
+        K.gather(value, torch.zeros(2, 1, dtype=torch.long), -1)
+    with pytest.raises(ValueError, match="one rank"):
+        K.gather(value, torch.zeros(3, dtype=torch.long), -1)
+
+
+@pytest.mark.parametrize("dim", [-1, -2])
+def test_scatter_add_matches_numpy_and_differentiates(dim):
+    target = _data(4, 5).requires_grad_()
+    values = _data(4, 5, seed=2)
+    values = values.narrow(dim, 0, 3).contiguous().requires_grad_()
+    generator = torch.Generator().manual_seed(3)
+    index = torch.randint(0, target.shape[dim], values.shape, generator=generator)
+    expected = target.detach().numpy().copy()
+    for position in itertools.product(*(range(extent) for extent in values.shape)):
+        destination = list(position)
+        destination[dim] = int(index[position])
+        expected[tuple(destination)] += values[position].item()
+    _close(K.scatter_add(target, index, values, dim), expected)
+    assert torch.autograd.gradcheck(
+        lambda t, v: K.scatter_add(t, index, v, dim), (target, values)
+    )
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        K.scatter_add(target, torch.full_like(index, 9), values, dim)
+    assert caught.value.code == "tensor-index:range"
+
+
+@pytest.mark.parametrize("operator", ["sum", "max", "min"])
+@pytest.mark.parametrize("dim", [-1, -2])
+def test_segment_reductions_match_loops(operator, dim):
+    values = _data(6, 7)
+    extent = values.shape[dim]
+    segments = torch.tensor([0, 2, 0, 3, 2, 0, 3][:extent])
+    count = 5
+    result = K.segment_reduce(operator, values, segments, count, dim)
+    moved = values.movedim(dim, 0).numpy()
+    combine = {"sum": np.sum, "max": np.max, "min": np.min}[operator]
+    identity = {"sum": 0.0, "max": -np.inf, "min": np.inf}[operator]
+    rows = []
+    for segment in range(count):
+        members = moved[segments.numpy() == segment]
+        rows.append(
+            combine(members, axis=0)
+            if len(members)
+            else np.full(moved.shape[1:], identity)
+        )
+    _close(result, np.moveaxis(np.stack(rows), 0, values.dim() + dim))
+
+
+def test_segment_reductions_differentiate_and_refuse_bad_ids():
+    values = _data(3, 6).requires_grad_()
+    segments = torch.tensor([1, 0, 1, 2, 2, 0])
+    for operator in _SEGMENT_REDUCTIONS:
+
+        def reduced(v: torch.Tensor, op: K.SegmentReduction = operator) -> torch.Tensor:
+            return K.segment_reduce(op, v, segments, 3, -1)
+
+        assert torch.autograd.gradcheck(reduced, (values,))
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        K.segment_reduce("sum", values, torch.tensor([0, 1, 2, 3, 0, 0]), 3, -1)
+    assert caught.value.code == "tensor-index:range"
+    with pytest.raises(ValueError, match="one segment id per entry"):
+        K.segment_reduce("sum", values, torch.tensor([0, 1]), 3, -1)
+    integers = torch.tensor([3, 1, 2])
+    assert K.segment_reduce(
+        "max", integers, torch.tensor([0, 0, 0]), 2, -1
+    ).tolist() == [
+        3,
+        torch.iinfo(torch.int64).min,
+    ]
+
+
+@pytest.mark.parametrize("dim", [-1, -2, -3])
+def test_window_matches_slicing_for_computed_starts(dim):
+    value = _data(5, 6, 7)
+    extent = value.shape[dim]
+    for start in range(extent - 3 + 1):
+        expected = np.take(value.numpy(), range(start, start + 3), axis=dim)
+        _close(K.window(value, torch.tensor(start), 3, dim), expected)
+    starts = torch.tensor([[0, 2], [1, extent - 3]])
+    stacked = K.window(value, starts, 3, dim)
+    assert stacked.shape[:2] == (2, 2)
+    for row, column in itertools.product(range(2), range(2)):
+        expected = K.window(value, starts[row, column], 3, dim)
+        assert torch.equal(stacked[row, column], expected)
+
+
+def test_window_refuses_out_of_range_bounds_before_indexing():
+    value = _data(4, 6)
+    for start in (-1, 4, 100):
+        with pytest.raises(K.TensorKernelAbort) as caught:
+            K.window(value, torch.tensor(start), 3, -1)
+        assert caught.value.code == "tensor-slice:range"
+    with pytest.raises(ValueError, match="slice of 0"):
+        K.window(value, torch.tensor(0), 0, -1)
+    with pytest.raises(ValueError, match="slice of 7"):
+        K.window(value, torch.tensor(0), 7, -1)
+    with pytest.raises(TypeError, match="Int index"):
+        K.window(value, torch.tensor(0.0), 2, -1)
+
+
+def test_window_differentiates():
+    value = _data(3, 8).requires_grad_()
+    starts = torch.tensor([0, 3, 5])
+    assert torch.autograd.gradcheck(lambda v: K.window(v, starts, 3, -1), (value,))
+
+
+def test_concat_along_any_axis():
+    parts = (_data(2, 3, 4), _data(2, 5, 4, seed=1))
+    _close(K.concat(parts, -2), np.concatenate([p.numpy() for p in parts], axis=-2))
+    with pytest.raises(RuntimeError):
+        K.concat(parts, -1)
+    with pytest.raises(ValueError, match="two or more"):
+        K.concat(parts[:1], -1)
+
+
+@pytest.mark.parametrize(
+    ("padding", "mode"), [("border", "nearest"), ("zeros", "grid-constant")]
+)
+@pytest.mark.parametrize("rank", [1, 2, 3])
+def test_multilinear_interpolation_matches_scipy(padding, mode, rank):
+    extents = (5, 4, 3)[:rank]
+    grid = _data(*extents)
+    generator = torch.Generator().manual_seed(4)
+    points = torch.rand(17, rank, generator=generator, dtype=torch.float64)
+    points = points * (torch.tensor(extents, dtype=torch.float64) + 2) - 1.5
+    expected = scipy.ndimage.map_coordinates(
+        grid.numpy(), points.numpy().T, order=1, mode=mode, cval=0.0
+    )
+    _close(K.interpolate(grid, points, padding=padding), expected)
+
+
+def test_interpolation_carries_channels_and_point_batches():
+    grid = _data(4, 5, 3)
+    points = torch.tensor([[[0.5, 1.25], [3.0, 4.0]]], dtype=torch.float64)
+    result = K.interpolate(grid, points, padding="zeros")
+    assert result.shape == (1, 2, 3)
+    for channel in range(3):
+        expected = scipy.ndimage.map_coordinates(
+            grid[..., channel].numpy(),
+            points.reshape(-1, 2).numpy().T,
+            order=1,
+            mode="grid-constant",
+        )
+        _close(result[..., channel].reshape(-1), expected)
+
+
+def test_nearest_interpolation_reads_closest_point():
+    grid = _data(6)
+    points = torch.tensor([[0.2], [2.7], [5.4], [7.0]], dtype=torch.float64)
+    result = K.interpolate(grid, points, padding="zeros", order="nearest")
+    assert result.tolist() == [grid[0].item(), grid[3].item(), grid[5].item(), 0.0]
+
+
+def test_interpolation_gradients_in_values_and_coordinates():
+    grid = _data(4, 5).requires_grad_()
+    points = torch.tensor(
+        [[0.3, 1.6], [2.2, 3.7], [1.5, 0.4]], dtype=torch.float64, requires_grad=True
+    )
+    for padding in _PADDINGS:
+
+        def read(
+            g: torch.Tensor, p: torch.Tensor, mode: K.Padding = padding
+        ) -> torch.Tensor:
+            return K.interpolate(g, p, padding=mode)
+
+        assert torch.autograd.gradcheck(read, (grid, points))
+
+
+def test_interpolation_refuses_bad_coordinates():
+    with pytest.raises(ValueError, match="3 coordinates of a rank-2"):
+        K.interpolate(
+            _data(3, 3), torch.zeros(2, 3, dtype=torch.float64), padding="zeros"
+        )
+    with pytest.raises(ValueError, match="last axis"):
+        K.interpolate(_data(3), torch.tensor(1.0), padding="zeros")
+
+
+def test_compact_equals_python_filter_on_random_masks():
+    generator = torch.Generator().manual_seed(5)
+    for _ in range(25):
+        mask = torch.rand(3, 9, generator=generator) < 0.4
+        values = _data(3, 9, 2)
+        kept, count, valid = K.compact(mask, values, 9)
+        for row in range(3):
+            expected = [
+                values[row, entry].tolist()
+                for entry in range(9)
+                if bool(mask[row, entry])
+            ]
+            assert int(count[row]) == len(expected)
+            assert kept[row, : len(expected)].tolist() == expected
+            assert not kept[row, len(expected) :].any()
+            assert valid[row].tolist() == [slot < len(expected) for slot in range(9)]
+
+
+def test_compact_overflow_aborts_and_gradient_reaches_kept_values():
+    mask = torch.tensor([True, False, True, True])
+    values = _data(4).requires_grad_()
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        K.compact(mask, values, 2)
+    assert caught.value.code == "tensor-compact:capacity"
+    kept, count, _ = K.compact(mask, values, 6)
+    assert kept.shape == (6,) and int(count) == 3
+    (kept * torch.arange(1, 7)).sum().backward()
+    assert values.grad is not None
+    assert values.grad.tolist() == [1.0, 0.0, 2.0, 3.0]
+    with pytest.raises(ValueError, match="Boolean"):
+        K.compact(mask.long(), values, 4)
+
+
+def test_runs_equal_groupby():
+    generator = torch.Generator().manual_seed(6)
+    labels = torch.randint(0, 3, (4, 12), generator=generator)
+    starts, lengths, values, count, valid = K.runs(labels, 12)
+    for row in range(4):
+        expected = []
+        position = 0
+        for label, group in itertools.groupby(labels[row].tolist()):
+            size = len(list(group))
+            expected.append((position, size, label))
+            position += size
+        assert int(count[row]) == len(expected)
+        got = list(
+            zip(
+                starts[row].tolist(),
+                lengths[row].tolist(),
+                values[row].tolist(),
+                strict=True,
+            )
+        )[: len(expected)]
+        assert got == expected
+        assert valid[row].tolist() == [slot < len(expected) for slot in range(12)]
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        K.runs(torch.tensor([0, 1, 0, 1]), 3)
+    assert caught.value.code == "tensor-runs:capacity"
+
+
+def test_kernels_under_many_positions_equal_one_position_at_a_time():
+    """Batching: a kernel evaluated at many positions under vmap equals the loop."""
+    positions = _data(6, 5, seed=7)
+    weights = _data(5, seed=8)
+
+    def statistic(point: torch.Tensor) -> torch.Tensor:
+        median = K.reduce_axis("median", point, -1)
+        start = (point[0] > 0).long()
+        window = K.window(point, start, 3, -1).sum()
+        kept, count, _ = K.compact(point > 0, point, 5)
+        spread = K.quantile(point, torch.tensor(0.75, dtype=point.dtype), -1)
+        surface = K.interpolate(
+            point.reshape(5, 1), point[:1].abs().unsqueeze(0), padding="border"
+        ).sum()
+        return median + window + (kept * weights).sum() + count + spread + surface
+
+    mapped = map_positions(statistic, positions)
+    looped = torch.stack([statistic(point) for point in positions])
+    assert torch.equal(mapped.accepted, torch.ones(6, dtype=torch.bool))
+    torch.testing.assert_close(mapped.values, looped, rtol=0, atol=ATOL)
+
+
+def test_data_checks_under_many_positions_abort_the_run():
+    positions = torch.tensor([[0], [7]])
+
+    def statistic(point: torch.Tensor) -> torch.Tensor:
+        return K.window(torch.arange(5.0), point[0], 2, -1).sum()
+
+    with pytest.raises(K.TensorKernelAbort):
+        map_positions(statistic, positions)
+
+
+def test_repeated_median_fixture():
+    """Siegel's repeated median: slope 1 and intercept 0 on an outlier."""
+    x = torch.tensor([0.0, 1.0, 2.0, 3.0, 4.0], dtype=torch.float64)
+    y = torch.tensor([0.0, 1.0, 2.0, 3.0, 40.0], dtype=torch.float64)
+    count = x.shape[0]
+    off_diagonal = ~torch.eye(count, dtype=torch.bool)
+    rise = y.unsqueeze(0) - y.unsqueeze(1)
+    run = x.unsqueeze(0) - x.unsqueeze(1)
+    slopes = torch.where(off_diagonal, rise / torch.where(off_diagonal, run, 1.0), 0.0)
+    others, _, _ = K.compact(off_diagonal, slopes, count - 1)
+    slope = K.reduce_axis("median", K.reduce_axis("median", others, -1), -1)
+    intercept = K.reduce_axis("median", y - slope * x, -1)
+    assert slope.item() == 1.0
+    assert intercept.item() == 0.0
