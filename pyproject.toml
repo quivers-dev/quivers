@@ -139,8 +139,9 @@ testpaths = ["tests"]
 markers = [
     "slow: deselected by default; run with `-m slow` or `--runslow`.",
     "probe: launches a probe container; deselected on the fast tier.",
+    "perf: times a QVR program against a direct reference; deselected by default, run with `-m perf`.",
 ]
-addopts = "-m 'not slow'"
+addopts = "-m 'not slow and not perf'"
 
 [tool.pyright]
 include = ["src/quivers"]
