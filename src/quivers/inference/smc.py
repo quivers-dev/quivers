@@ -68,6 +68,7 @@ from quivers.inference.mcmc.kernel import (
     _check_observed_support,
     _with_generator,
 )
+from quivers.inference.prior import PriorDraws, _ancestral_program
 from quivers.inference.registry import LatentRegistry, _require_one_run
 from quivers.inference.trace import trace
 from quivers.effects.observation_scoring import observation_scoring
@@ -485,6 +486,49 @@ class SMCResult(ValueModel):
         return int(self.ess.shape[0])
 
 
+class SMCDraws(PriorDraws):
+    """The final particles of an `SMC` run, read as posterior draws.
+
+    The particles are equally weighted after the last resampling, so they
+    are held on one draw axis, ``(1, particle, *event_shape)``, like other
+    independent draws. They are not a Markov chain and carry no chain
+    diagnostics.
+
+    Parameters
+    ----------
+    samples : Mapping[str, torch.Tensor]
+        Each site at ``(1, num_particles, *constrained_shape)``.
+    num_samples : int
+        The number of particles.
+    result : SMCResult
+        The run, with its evidence and tempering diagnostics.
+    """
+
+    result: SMCResult = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    @classmethod
+    def of(cls, result: SMCResult) -> SMCDraws:
+        """The particles of a run as draws.
+
+        Parameters
+        ----------
+        result : SMCResult
+            The run.
+
+        Returns
+        -------
+        SMCDraws
+            Its particles on one draw axis, and the run.
+        """
+        return cls(
+            samples={
+                name: value.unsqueeze(0) for name, value in result.samples.items()
+            },
+            num_samples=result.num_particles,
+            result=result,
+        )
+
+
 class SMC:
     """Adaptive likelihood-tempered sequential Monte Carlo sampler.
 
@@ -694,8 +738,6 @@ class SMC:
         _require_partitionable_joint(model)
         _require_one_run(x, "SMC.run")
         refuse_subsampling("SMC.run")
-        from quivers.inference.prior import _ancestral_program
-
         prior_program = _ancestral_program(model)
         _check_observed_support(model, observations, "SMC.run")
         base = self._run_seed()
@@ -984,6 +1026,7 @@ def _conditioned(potential: TemperedPotential, state: KernelState) -> PotentialF
 
 __all__ = [
     "SMC",
+    "SMCDraws",
     "SMCResult",
     "TemperedPotential",
     "ResamplingScheme",

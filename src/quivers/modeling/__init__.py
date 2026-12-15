@@ -12,7 +12,9 @@ if TYPE_CHECKING:
         save_fit,
     )
     from quivers.modeling.methods import (
+        LaplaceMethod,
         MCMCMethod,
+        ModeMethod,
         PathfinderMethod,
         SMCMethod,
         SourceChainWorker,
@@ -61,7 +63,9 @@ __all__ = [
     "RefitRecipe",
     "SnapshotPolicy",
     "refit_callback",
+    "LaplaceMethod",
     "MCMCMethod",
+    "ModeMethod",
     "PathfinderMethod",
     "SMCMethod",
     "VariationalMethod",

@@ -6,9 +6,9 @@ import math
 import pytest
 import torch
 
-from quivers.inference import SMC, SMCResult
+from quivers.inference import SMC, SMCDraws, SMCResult
 from quivers.inference.mcmc import MetropolisKernel, RandomWalkProposal
-from quivers.modeling import Model, SMCMethod
+from quivers.modeling import Model, ModelFit, SMCMethod
 
 SOURCE = """object Row:FinSet _
 object Out:Real 1
@@ -36,7 +36,10 @@ def _method(particles=512, seed=7):
 def test_checked_smc_matches_normal_conjugate_evidence_and_posterior(observations):
     y = torch.tensor(observations, dtype=torch.float64)
     before = torch.random.get_rng_state()
-    result = Model(SOURCE).fit({"y": y}, method=_method())
+    fit = Model(SOURCE).fit({"y": y}, method=_method())
+    assert isinstance(fit, ModelFit)
+    assert isinstance(fit.posterior, SMCDraws)
+    result = fit.posterior.result
     assert isinstance(result, SMCResult)
     assert torch.equal(before, torch.random.get_rng_state())
     n = len(observations)
@@ -55,6 +58,12 @@ def test_checked_smc_matches_normal_conjugate_evidence_and_posterior(observation
     assert result.log_evidence_increments.sum().item() == pytest.approx(
         result.log_evidence
     )
+    # the particles are the fit's draws, on one draw axis
+    draws = fit.draws()["mu"]
+    assert draws.shape == (1, 512)
+    torch.testing.assert_close(
+        draws.reshape(-1), result.samples["mu"].reshape(-1), rtol=0, atol=0
+    )
 
 
 def test_method_reuses_driver_and_preserves_result_and_random_stream():
@@ -64,7 +73,7 @@ def test_method_reuses_driver_and_preserves_result_and_random_stream():
     direct = method.sampler.run(
         bound.require_tensor_program(), bound.input, bound.tensor_data()
     )
-    adapted = bound.infer(method)
+    adapted = bound.infer(method).posterior.result
     assert adapted.log_evidence == direct.log_evidence
     assert adapted.num_evaluations == direct.num_evaluations
     for name in direct.samples:

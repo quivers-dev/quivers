@@ -172,8 +172,8 @@ instance when several methods should use the same initialized model. A method's
 `run(bound)` can also return its own result type: messages, optimization bounds,
 and certificates need not be converted into posterior draws.
 
-`SMCMethod` is a concrete instance of this result contract. It runs the
-existing likelihood-tempered sampler and returns `SMCResult` directly:
+`SMCMethod` runs the likelihood-tempered sampler and returns a `ModelFit` whose
+posterior holds the final particles as draws and the run's `SMCResult`:
 
 <!-- python: skip -->
 ```python
@@ -181,10 +181,11 @@ from quivers.inference import SMC
 from quivers.inference.mcmc import MetropolisKernel, RandomWalkProposal
 from quivers.modeling import SMCMethod
 
-particles = bound.infer(SMCMethod(sampler=SMC(
+fit = bound.infer(SMCMethod(sampler=SMC(
     MetropolisKernel(RandomWalkProposal(0.5)),
     num_particles=256, num_mcmc_steps=2, num_pilot_steps=0, seed=7,
 )))
+particles = fit.posterior.result
 print(particles.log_evidence)
 print(particles.temperatures, particles.ess, particles.acceptance)
 ```

@@ -64,6 +64,8 @@ from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
 from quivers.inference import MCMCResult
+from quivers.inference.modes import LaplaceDraws, ModeDraws, PosteriorMode
+from quivers.inference.smc import SMCDraws
 from quivers.modeling.model import ModelFit
 from quivers.learning.executor import run_plan
 from quivers.learning.qvr import check_qvr_plan
@@ -667,6 +669,32 @@ def _objects(names: tuple[str, ...]) -> str:
     return f"object {listed}" if len(names) == 1 else f"objects {listed}"
 
 
+def _mode_diagnostics(mode: PosteriorMode) -> dict[str, JsonValue]:
+    """What a mode search reports.
+
+    Parameters
+    ----------
+    mode : PosteriorMode
+        The search's result.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        The unconstrained position, the objective there, the largest
+        gradient entry, the iteration and evaluation counts, why the search
+        stopped, and whether the objective included the log-Jacobian.
+    """
+    return {
+        "position": _tensor_json(mode.position),
+        "log_density": mode.log_density,
+        "gradient_max": mode.gradient_max,
+        "iterations": mode.iterations,
+        "evaluations": mode.evaluations,
+        "termination": mode.termination,
+        "jacobian": mode.jacobian,
+    }
+
+
 def _fit_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
@@ -741,6 +769,26 @@ def _fit_outputs(
             "num_warmup": posterior.num_warmup,
             "num_samples": posterior.num_samples,
             "stopped_by": list(posterior.stopped_by),
+        }
+    elif isinstance(posterior, ModeDraws):
+        diagnostics = _mode_diagnostics(posterior.mode)
+    elif isinstance(posterior, LaplaceDraws):
+        approximation = posterior.approximation
+        diagnostics = {
+            **_mode_diagnostics(approximation.mode),
+            "log_evidence": approximation.log_evidence,
+            "covariance": _tensor_json(approximation.covariance),
+        }
+    elif isinstance(posterior, SMCDraws):
+        result = posterior.result
+        diagnostics = {
+            "log_evidence": result.log_evidence,
+            "temperatures": _tensor_json(result.temperatures),
+            "ess": _tensor_json(result.ess),
+            "acceptance": _tensor_json(result.acceptance),
+            "log_evidence_increments": _tensor_json(result.log_evidence_increments),
+            "num_particles": result.num_particles,
+            "num_evaluations": result.num_evaluations,
         }
     return {
         "kind": "fit",

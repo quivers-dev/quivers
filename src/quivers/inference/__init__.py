@@ -99,9 +99,26 @@ if TYPE_CHECKING:
         NUTSKernel,
     )
     from quivers.inference.svi import SVI
+    from quivers.inference.modes import (
+        LaplaceApproximation,
+        LaplaceCurvatureError,
+        LaplaceDraws,
+        ModeDraws,
+        ModeNotFound,
+        ModeSettings,
+        PosteriorMode,
+        fit_laplace,
+        fit_mode,
+        double_precision,
+        laplace_approximation,
+        observed_tensors,
+        posterior_mode,
+        program_potential,
+    )
     from quivers.inference.smc import (
         SMC,
         ResamplingScheme,
+        SMCDraws,
         SMCResult,
         TemperedPotential,
         resample,
@@ -154,6 +171,21 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "LaplaceApproximation",
+    "LaplaceCurvatureError",
+    "LaplaceDraws",
+    "ModeDraws",
+    "ModeNotFound",
+    "ModeSettings",
+    "PosteriorMode",
+    "SMCDraws",
+    "fit_laplace",
+    "fit_mode",
+    "double_precision",
+    "laplace_approximation",
+    "observed_tensors",
+    "posterior_mode",
+    "program_potential",
     "DiagonalRecovery",
     "NormalApproximation",
     "OptimizationPath",

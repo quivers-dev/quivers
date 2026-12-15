@@ -363,11 +363,40 @@ record it read, with the module that declares it.
 | `nuts` | a program's posterior, by the No-U-Turn sampler | `warmup` (500), `draws` (1000), `chains` (4) |
 | `svi` | a program's posterior, by a mean-field normal guide | `steps` (1000), `learning_rate` (0.01), `draws` (1000) |
 | `pathfinder` | a program's posterior, by multi-path Pathfinder | `paths` (4), `draws` (1000) |
+| `map` | a program's posterior mode, by L-BFGS | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0), `jacobian` (false) |
+| `laplace` | a program's posterior, by a Gaussian at the mode with the exact Hessian | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0), `draws` (1000) |
+| `smc` | a program's posterior, by likelihood-tempered sequential Monte Carlo | `particles` (1024), `steps` (5), `target_ess` (0.5), `pilot` (50) |
 
-An option the method does not have, a value of the wrong type, and a value below the option's
-minimum are refused at the option. An omitted option takes its default, and writing the default out
+An option the method does not have, a value of the wrong type, and a value outside the option's
+bounds are refused at the option. An omitted option takes its default, and writing the default out
 does not change the experiment's hash.
 [`register_method`][quivers.experiments.methods.register_method] adds a method.
+
+`map`, `laplace`, and `smc` work in the unconstrained coordinates $z$ of the program's continuous
+latents, $\theta = T(z)$, as `nuts` does. `map` maximizes the log joint
+$f(z) = \log p(T(z), y)$ of the parameters as declared, so its mode does not depend on the
+bijectors $T$; with `jacobian = true` it maximizes the density of $z$,
+$\tilde f(z) = f(z) + \log\lvert\det J_T(z)\rvert$, instead. The search runs in float64 and is
+accepted only when no entry of the gradient exceeds `tolerance`; a search that stops first is
+refused rather than reported. Its record holds the mode as one draw, with the unconstrained
+position, the objective there, the largest gradient entry, and the iteration count.
+
+`laplace` is the [Laplace approximation](https://en.wikipedia.org/wiki/Laplace%27s_method)
+([Tierney and Kadane, 1986](https://doi.org/10.1080/01621459.1986.10478240)) at the maximum
+$\hat z$ of $\tilde f$:
+
+$$
+p(z \mid y) \approx \mathcal{N}\bigl(z;\ \hat z,\ \Lambda^{-1}\bigr), \qquad
+\Lambda = -\nabla^2 \tilde f(\hat z), \qquad
+\log p(y) \approx \tilde f(\hat z) + \tfrac{D}{2}\log 2\pi - \tfrac12 \log\det\Lambda .
+$$
+
+The Hessian is exact, and a $\Lambda$ that is not positive definite is refused with no jitter
+added. The record holds `draws` independent draws of the Gaussian mapped through $T$, the
+covariance $\Lambda^{-1}$, and the log evidence. `smc` runs
+[`SMC`][quivers.inference.SMC] with NUTS rejuvenation; its draws are the final, equally weighted
+particles, and its record holds the temperature ladder, the effective sample size and acceptance
+at each step, and the estimated log evidence.
 
 `sample` and `exact` run the entry as [`qvr run`](execution-and-tooling.md) does: a computation
 needs a value for every parameter; a program's parameters are its data and a sample site given a

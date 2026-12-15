@@ -58,6 +58,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentDecl,
     ExperimentHandler,
     ExperimentLink,
+    ExperimentValue,
 )
 from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecRelationDecl
 from quivers.dsl.literate.tangle import module_stem, read_module_text
@@ -92,6 +93,7 @@ from quivers.experiments.errors import ExperimentError
 from quivers.experiments.methods import (
     ExperimentMethod,
     MethodKind,
+    MethodOption,
     OptionValue,
     experiment_method,
     experiment_methods,
@@ -745,23 +747,58 @@ def _options(
     Raises
     ------
     ExperimentError
-        With code ``experiment-option`` for an option the method does not
-        have, one given twice, or a value of the wrong type or below the
-        option's minimum.
+        With code ``experiment-option``, as `checked_options` raises.
     """
-    given: dict[str, OptionValue] = {}
-    for item in experiment.infer.options:
-        option = method.option(item.name)
+    return checked_options(method.name, method.options, experiment.infer.options, file)
+
+
+def checked_options(
+    owner: str,
+    declared: tuple[MethodOption, ...],
+    given: tuple[ExperimentValue, ...],
+    file: str,
+) -> tuple[PointValue, ...]:
+    """Options written in a clause, checked against their declarations.
+
+    Parameters
+    ----------
+    owner : str
+        What declares the options (a method, an evidence estimator, a
+        resampling null), for diagnostics.
+    declared : tuple[MethodOption, ...]
+        The declared options.
+    given : tuple[ExperimentValue, ...]
+        The options the clause writes, in source order.
+    file : str
+        The experiment's file.
+
+    Returns
+    -------
+    tuple[PointValue, ...]
+        Each declared option's value after defaults, as canonical JSON,
+        sorted by name; an optional bound left unset is ``null``.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-option`` for an option that is not declared,
+        one given twice, a value of the wrong type, a number outside the
+        option's bounds, or a string that is not one of its choices.
+    """
+    by_name = {option.name: option for option in declared}
+    values: dict[str, OptionValue] = {}
+    for item in given:
+        option = by_name.get(item.name)
         if option is None:
-            names = ", ".join(entry.name for entry in method.options) or "none"
+            names = ", ".join(entry.name for entry in declared) or "none"
             raise ExperimentError(
                 "experiment-option",
-                f"{method.name} has no option {item.name!r}; its options are {names}",
+                f"{owner} has no option {item.name!r}; its options are {names}",
                 file=file,
                 line=item.line,
                 column=item.col,
             )
-        if item.name in given:
+        if item.name in values:
             raise ExperimentError(
                 "experiment-option",
                 f"option {item.name!r} is given twice",
@@ -782,33 +819,41 @@ def _options(
                 and isinstance(value, int | float)
                 and not isinstance(value, bool)
             )
+            or (option.type == "string" and isinstance(value, str))
         )
         if not valid:
             raise ExperimentError(
                 "experiment-option",
-                f"option {item.name!r} of {method.name} is a {option.type}, not {item.value}",
+                f"option {item.name!r} of {owner} is a {option.type}, not {item.value}",
                 file=file,
                 line=item.line,
                 column=item.col,
             )
-        if (
-            option.minimum is not None
-            and not isinstance(value, bool)
-            and value < option.minimum
-        ):
+        if isinstance(value, str):
+            if option.choices and value not in option.choices:
+                raise ExperimentError(
+                    "experiment-option",
+                    f"option {item.name!r} of {owner} is one of "
+                    f"{', '.join(repr(choice) for choice in option.choices)}, "
+                    f"not {item.value}",
+                    file=file,
+                    line=item.line,
+                    column=item.col,
+                )
+        elif not isinstance(value, bool) and not option.admits(value):
             raise ExperimentError(
                 "experiment-option",
-                f"option {item.name!r} of {method.name} is at least "
-                f"{option.minimum:g}, not {item.value}",
+                f"option {item.name!r} of {owner} is {option.bounds()}, "
+                f"not {item.value}",
                 file=file,
                 line=item.line,
                 column=item.col,
             )
-        given[item.name] = (
+        values[item.name] = (
             float(value) if option.type == "float" else cast(OptionValue, value)
         )
     resolved = {
-        option.name: given.get(option.name, option.default) for option in method.options
+        option.name: values.get(option.name, option.default) for option in declared
     }
     return tuple(
         PointValue(name=name, value=json.dumps(resolved[name]))
