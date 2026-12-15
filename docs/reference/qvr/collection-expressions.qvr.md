@@ -330,18 +330,40 @@ the capability `loop`, and a program's own statements, which have no loop form, 
 step at a time. The differential equation integrators of [`std.ode`](../stdlib/ode.qvr.md) and
 [`std.sde`](../stdlib/sde.qvr.md) are scans.
 
-## Dynamic filtering
+## Filtering at a capacity
 
-The checked surface refuses `filter(xs, predicate)` with the stable diagnostic
-`qiec-collection:filter:dynamic-shape`. The length of a filtered tensor depends on runtime values,
-and every QIEC tensor has a fixed shape, so typing the result would need a length quantified
-existentially or a ragged tensor type. A Boolean mask with a reduction keeps the original shape and
-expresses the same computation. The eager PyTorch expression evaluator accepts `filter` outside
-the checked surface.
+The length of a filtered tensor depends on run-time values, and every QIEC tensor has a fixed
+shape, so `filter` states the most elements it keeps: `filter(xs, x -> p, capacity=c)` is
+[`compact(map(xs, x -> p), xs, capacity=c)`](axes-and-order-statistics.md#compaction). Its result
+is the record `{count, valid, values}`: `values` holds the kept elements in their order followed by
+zeros, `count` the number kept, and `valid` whether each of the `c` slots holds one. A run that
+keeps more than `c` elements aborts with the code `tensor-compact:capacity`. The gradient of
+`values` passes to the kept elements.
+
+```qvr
+define positives(xs : Real[Fin 5]) : Real[Fin 3] !{} =
+    let kept = filter(xs, x -> x > 0.0, capacity=3)
+    return kept.values
+
+define positive_count(xs : Real[Fin 5]) : Int !{} =
+    let kept = filter(xs, x -> x > 0.0, capacity=3)
+    return kept.count
+```
+
+```qvr example
+expect positives([1.0, -2.0, 3.0, -4.0, 5.0]) == [1, 3, 5] within 1e-12
+expect positives([-1.0, 2.0, -3.0, -4.0, -5.0]) == [2, 0, 0] within 1e-12
+expect positive_count([-1.0, 2.0, -3.0, -4.0, -5.0]) == 1 within 0
+```
+
+A `filter` without a capacity is refused with the stable diagnostic
+`qiec-collection:filter:dynamic-shape`, whose message suggests the capacity. A Boolean mask with a
+reduction keeps the original shape and is the other way to express a computation over the kept
+elements.
 
 <!-- compile: refused "qiec-collection:filter:dynamic-shape" -->
 ```qvr
-define positives(xs : Real[Fin 3]) : Real[Fin 3] !{} =
+define unbounded(xs : Real[Fin 3]) : Real[Fin 3] !{} =
     return filter(xs, x -> x > 0.0)
 ```
 

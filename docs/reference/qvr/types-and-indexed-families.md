@@ -455,10 +455,12 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 
 | Form | Result |
 | --- | --- |
-| `sum`, `mean`, `prod`, `max`, `min`, `logsumexp` | collapse the last axis, so shape `(n, k)` becomes `(n,)` and a vector becomes a number |
-| `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize` | act along the last axis and keep the shape |
-| `concat(a, b, ...)` | join tensors along the last axis, whose extents add, with the leading axes equal |
-| `slice(v, start, length)` | keep `length` entries of the last axis from `start`, with both bounds integer literals |
+| `sum`, `mean`, `prod`, `max`, `min`, `logsumexp` | collapse the last axis, so shape `(n, k)` becomes `(n,)` and a vector becomes a number, or the axis `axis=k` names |
+| `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize` | act along the last axis, or the one `axis=k` names, and keep the shape |
+| `median`, `quantile`, `var`, `std`, `argsort`, `topk`, `cummax`, ... | the [axis and order-statistic builtins](axes-and-order-statistics.md), along any axis |
+| `gather`, `scatter_add`, `segment_sum`, `interpolate`, `compact`, `runs` | the [indexing, segment, interpolation, and compaction builtins](axes-and-order-statistics.md#catalogue) |
+| `concat(a, b, ...)` | join tensors along the last axis, or the one `axis=k` names, whose extents add, with the other axes equal |
+| `slice(v, start, length)` | keep `length` entries of the last axis, or the one `axis=k` names, from `start`, an `Int` literal or one computed at run time and checked before any entry is read |
 | `select(c, a, b)` | `a` where the `Bool` `c` holds and `b` elsewhere, entry by entry, with both evaluated |
 | `real(c)`, `int(c)` | read a `Bool` as one or zero |
 | `matmul(a, b)` | sum the last axis of `a` against the first axis of a vector or matrix `b` |

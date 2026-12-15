@@ -233,6 +233,7 @@ nav:
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
         - Dense linear algebra: reference/qvr/linear-algebra.md
+        - Axes, order statistics, and compaction: reference/qvr/axes-and-order-statistics.md
       - Computations, effects, and programs:
         - Computations: reference/qvr/computations.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
@@ -391,6 +392,7 @@ nav:
     - Overview: api/index.md
     - Standard library:
       - Overview: reference/stdlib/index.md
+      - std.clusters: reference/stdlib/clusters.qvr.md
       - std.data: reference/stdlib/data.qvr.md
       - std.fn: reference/stdlib/fn.qvr.md
       - std.layers: reference/stdlib/layers.qvr.md
@@ -509,6 +511,7 @@ nav:
       - Sparse Matrices: api/continuous/sparse.md
       - Gaussian Markov Random Fields: api/continuous/gmrf.md
       - Stationary Series: api/continuous/stationary.md
+      - Kalman Steps: api/continuous/kalman.md
       - Scan: api/continuous/scan.md
       - Boundaries: api/continuous/boundaries.md
       - Flows: api/continuous/flows.md
@@ -707,7 +710,10 @@ nav:
       - Checking: api/qiec/checking.md
       - Canonical types: api/qiec/canonical.md
       - Families: api/qiec/families.md
+      - Chain messages: api/qiec/chain_messages.md
       - Primitives: api/qiec/primitives.md
+      - Tensor kernels: api/qiec/tensor_kernels.md
+      - Axis kernels: api/qiec/axis_kernels.md
       - Numbers: api/qiec/numbers.md
       - Scopes: api/qiec/scope.md
       - Distributions: api/qiec/distributions.md

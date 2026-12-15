@@ -630,20 +630,30 @@ definition in terms of others (`gelu(x)` as `0.5 * x * (1 + erf(x / sqrt(2)))`),
 primitive that a target cannot express is refused by name at transpilation
 ([Transpiler support](../transpile-support.md)).
 
-**Reductions over the last axis**: `sum`, `mean`, `min`, `max`, `prod`, `logsumexp`.
+**Reductions over an axis**: `sum`, `mean`, `min`, `max`, `prod`, `logsumexp`, and
+`median`, `var`, `std`, `amax`, `amin`, `argmax`, `argmin`. Each reduces the last axis,
+or the axis a named static argument picks: `sum(x, axis=0)` sums the first axis of `x`,
+and a negative axis counts from the end.
 
-**Operations along the last axis**: `softmax`, `log_softmax`, `cumsum`, `sort`,
-`normalize`.
+**Operations along an axis**: `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize`,
+`cumprod`, `cummax`, `cummin`, `flip`, `argsort`, `softmin`, each with an optional
+`axis`, and `sort(x, descending=true)`. The
+[axis and order-statistic builtins](../reference/qvr/axes-and-order-statistics.md) add
+`quantile`, `topk`, `gather`, `scatter_add`, the segment reductions, `interpolate`,
+`compact`, and `runs`.
 
-**Joining and cutting the last axis**: `concat(a, b, ...)` joins two or more tensors of
-one element type along their last axis. Their leading axes must agree and their last
-extents add, so `concat(h, c)` of two `Real 4` vectors has 8 entries and `concat` of two
-`(2, 3)` tables is `(2, 6)`. `slice(v, start, length)` keeps the `length` entries of
-the last axis from `start`, counted from zero. Both bounds are nonnegative integer
-literals, since the checked type states the slice's extent, and a position computed at
-run time is read with a gather, `v[i]`. A number joins as the vector with one entry `[x]`. A
-slice past the end of the axis, a zero length, a number where a tensor belongs, and
-tensors of different element types or leading axes are refused. This is how a scan
+**Joining and cutting an axis**: `concat(a, b, ...)` joins two or more tensors of
+one element type along their last axis, or along `axis=k`. Their other axes must agree
+and the joined extents add, so `concat(h, c)` of two `Real 4` vectors has 8 entries and
+`concat` of two `(2, 3)` tables is `(2, 6)`, or `(4, 3)` with `axis=0`.
+`slice(v, start, length)` keeps the `length` entries of the last axis, or of `axis=k`,
+from `start`, counted from zero. The length is a nonnegative integer literal, since the
+checked type states the slice's extent. The start is a literal or an `Int` computed at
+run time, which is checked against the axis before any entry is read; a window that
+starts before the axis or ends past it aborts the run with the code
+`tensor-slice:range`. A number joins as the vector with one entry `[x]`. A literal slice
+past the end of the axis, a zero length, a number where a tensor belongs, and tensors of
+different element types or other axes are refused. This is how a scan
 carries a state of several parts as one vector, such as the hidden and cell states of an
 LSTM, here updated from its forget, input, candidate, and output gates `f`, `i`, `g`, and `o`:
 

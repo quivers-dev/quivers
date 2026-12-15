@@ -1219,11 +1219,19 @@ A reduction (`sum`, `mean`, `min`, `max`, `prod`, `logsumexp`) collapses the las
 argument: a vector reduces to a number, and a tensor of shape $(n_1, \ldots, n_k)$ to the tensor of
 shape $(n_1, \ldots, n_{k-1})$ of its row reductions. A rowwise operation (`cumsum`, `sort`,
 `softmax`, `log_softmax`, `normalize`) acts along the last axis and keeps the shape. Nested
-reductions collapse one axis each, so `sum(sum(t))` sums the last two axes. The checker, the
+reductions collapse one axis each, so `sum(sum(t))` sums the last two axes. A named static argument
+`axis=k` applies a reduction or a rowwise operation to axis $k$ instead, counted from the end when
+negative: `sum(t, axis=0)` maps $t$ of shape $(n_1, \ldots, n_k)$ to
+$(\sum_{i} t_{i, j_2, \ldots, j_k})$ of shape $(n_2, \ldots, n_k)$. The checked term stores the axis
+in its negative form, so the denotation does not depend on how the axis was written. The order
+statistics, indexing, segment, interpolation, and compaction builtins denote the functions their
+[reference page](../reference/qvr/axes-and-order-statistics.md) states, each a measurable
+function of its operands; a check of the data, such as an index inside its axis, is part of the
+function's domain, and a run that leaves the domain aborts with the check's code. The checker, the
 [reference machine](../developer/qiec.md#reference-evaluator) (the library's interpreter for QIEC), the
 [compiled runtime](../guides/dsl-overview.md#compilation-pipeline) (its PyTorch implementation), and every transpilation target read the primitives this
 way, and a target that cannot express a reduction along the last axis of a given argument refuses the
-program. A reduction over a named axis is written as a [`contraction`](composition-rules.md#4-operadic-contractions).
+program. A reduction over a named axis of a finite type is written as a [`contraction`](composition-rules.md#4-operadic-contractions).
 The [let-expression guide](../guides/dsl-programs-and-lets.md#checked-primitive-reference) lists
 every primitive. The compiled runtime accepts further functions for programs that use PyTorch
 attachments, but a call to one of them makes elaboration to QIEC fail with `qiec-program-gap`.
@@ -1249,9 +1257,14 @@ a [left fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function)) elabor
 inside a lambda or a factor expression, each intermediate accumulator is bound once by a QIEC
 [`LetValue`](../api/qiec/terms.md) and read through that binding, so the elaborated term grows
 linearly in $n$. A source of `map` or `fold` that is not a variable, and the argument of a lambda
-whose body reads its parameter more than once, are bound the same way. `filter` has no checked
-denotation, because the length of its result depends on values, and only the compiled runtime
-evaluates it.
+whose body reads its parameter more than once, are bound the same way.
+
+The length of a filtered collection depends on values, so `filter` states a static capacity $c$:
+`filter(x, p, capacity=c)` denotes `compact(map(x, p), x, capacity=c)`, the record whose `values`
+holds the $m = |\{i : p(x_i)\}|$ kept elements in order followed by $c - m$ zeros, whose `count` is
+$m$, and whose `valid` marks the first $m$ slots. Its domain is $m \le c$; a run with $m > c$ aborts
+with the code `tensor-compact:capacity`. A `filter` without a capacity has no checked denotation
+and is refused.
 
 For a computation $k$ from $A$ to $B$ given by a lambda, `traverse(x, k)` runs $k$ on each element
 in order and collects the results. Its denotation is the composite of the kernels
