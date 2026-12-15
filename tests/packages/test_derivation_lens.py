@@ -25,6 +25,7 @@ from quivers.packages.derivation_lens import (
     DerivationSymbol,
     Relation,
     compose,
+    endpoint_label,
     followable,
     restrict,
     TargetDependency,
@@ -463,3 +464,48 @@ def test_a_target_already_at_its_minimum_or_from_a_path_is_left_alone() -> None:
     )
     assert edit.is_empty()
     assert edit.apply(MANIFEST, where="qvr.toml") == MANIFEST
+
+
+# -- the label function ---------------------------------------------------------
+
+
+def _endpoint(path: str, **facts: str | bool) -> InterfaceSymbol:
+    base: dict[str, str | bool] = {
+        "kind": "computation",
+        "identity": "i",
+        "body": "b",
+        "type": "t",
+    }
+    base.update(facts)
+    return InterfaceSymbol(
+        path=path,
+        module=path.rsplit(".", 1)[0],
+        kind=str(base["kind"]),
+        identity=str(base["identity"]),
+        body=str(base["body"]),
+        type=str(base["type"]),
+        fitted=bool(base.get("fitted", False)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        (_endpoint("q.m.f"), ("same", "none")),
+        (_endpoint("q.n.g"), ("renamed", "none")),
+        (_endpoint("q.m.f", identity="j", body="c"), ("adapted", "patch")),
+        (_endpoint("q.m.f", identity="j", type="u"), ("adapted", "major")),
+        (_endpoint("q.m.f", kind="family"), (None, "none")),
+    ],
+)
+def test_labels_are_functions_of_the_endpoints(
+    target: InterfaceSymbol, expected: tuple[Relation | None, ChangeLevel]
+) -> None:
+    # Mutation caught: a label that ignores the local name, the body, or the type.
+    assert endpoint_label(_endpoint("p.m.f"), target) == expected
+
+
+def test_a_fitted_program_body_change_is_minor() -> None:
+    source = _endpoint("p.m.fit", kind="program", fitted=True)
+    target = _endpoint("q.m.fit", kind="program", fitted=True, identity="j", body="c")
+    assert endpoint_label(source, target) == ("adapted", "minor")

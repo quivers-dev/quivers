@@ -40,6 +40,7 @@ import didactic.api as dx
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
+from quivers.packages.bump import diff_interfaces
 from quivers.packages.interface import InterfaceSymbol, PackageInterface
 from quivers.packages.lenses import DependencyLens
 from quivers.packages.manifest import (
@@ -66,6 +67,10 @@ type Relation = Literal["same", "renamed", "adapted"]
 """The label of a derivation pair."""
 
 FOLLOWABLE_LEVEL: ChangeLevel = "minor"
+
+_DIFF_VERSION = Version.parse("0.0.0")
+"""The version both sides of a one-symbol diff carry; a diff's level does
+not depend on it."""
 """The largest change of an ``adapted`` pair a dependent follows."""
 
 
@@ -414,6 +419,49 @@ type EndpointLabel = Callable[
 ]
 """The label function: a pair's relation (``None`` when the kinds differ)
 and, for ``adapted``, its change level, from the two built symbols."""
+
+
+def _local_name(symbol: InterfaceSymbol) -> str:
+    return symbol.path.rsplit(".", 1)[-1]
+
+
+def endpoint_label(
+    source: InterfaceSymbol, target: InterfaceSymbol
+) -> tuple[Relation | None, ChangeLevel]:
+    """The label of a pair, a function of its two endpoints.
+
+    ``same`` when kind, identity, body, and local name are equal;
+    ``renamed`` when only the local name differs; ``adapted`` for any
+    other pair of one kind, with the level `quivers.packages.bump` assigns
+    to the change from the source to the target as a one-symbol interface
+    diff; no relation when the kinds differ.
+
+    Parameters
+    ----------
+    source, target : InterfaceSymbol
+        The built endpoints.
+
+    Returns
+    -------
+    tuple[Relation | None, ChangeLevel]
+        The relation (``None`` for a kind change) and, for ``adapted``, the
+        change level (``none`` otherwise).
+    """
+    if source.kind != target.kind:
+        return None, "none"
+    if (source.identity, source.body) == (target.identity, target.body):
+        if _local_name(source) == _local_name(target):
+            return "same", "none"
+        return "renamed", "none"
+    old = PackageInterface(
+        package=source.path.split(".", 1)[0],
+        version=_DIFF_VERSION,
+        symbols=(source.with_(path=target.path, module=target.module),),
+    )
+    new = PackageInterface(
+        package=source.path.split(".", 1)[0], version=_DIFF_VERSION, symbols=(target,)
+    )
+    return "adapted", diff_interfaces(old, new).level
 
 
 class ChosenImage(dx.Model):
@@ -941,6 +989,7 @@ __all__ = [
     "Restriction",
     "UnmigratableSymbol",
     "compose",
+    "endpoint_label",
     "followable",
     "restrict",
     "restricted_lens",
