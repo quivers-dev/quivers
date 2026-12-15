@@ -19,6 +19,14 @@ Cover:
    data handed to NumPy, a result that is not a tensor.
 6. The potential of a compiled program evaluates its graph, not its plan,
    after the first call, and agrees with its exact path bit for bit.
+7. A recording that raises or whose graph the caller refuses restores the
+   generators it drew from.
+8. An SVI step replays its graph after the first step, and its losses,
+   gradients and updated parameters equal those of an objective that
+   keeps every step interpreted, draw for draw; a subclass that replaces a
+   method of the class declaring the graph state declares none.
+9. The objective of a posterior mode, with or without the Jacobian, replays
+   its graph and agrees with its own path bit for bit.
 """
 
 from __future__ import annotations
@@ -30,15 +38,21 @@ import torch
 from torch.distributions import Normal
 
 from quivers._aten_graph import (
+    AtenGraph,
     AtenGraphs,
     GraphRefused,
+    inherits_behaviour,
     record_graph,
     registration_epoch,
 )
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.effects.joint_plan import JointPlan
+from quivers.inference import ELBO, SVI, AutoNormalGuide, objectives
+from quivers.inference.estimators import GradientEstimator, ParticleLogDensities
+from quivers.inference.guides import Guide
 from quivers.inference.mcmc import PotentialFn
+from quivers.inference.modes import _Objective
 from quivers.inference.registry import LatentRegistry
 from quivers.inference.trace import trace
 
@@ -359,3 +373,123 @@ def test_inputs_at_other_offsets_of_their_storage_are_read_where_they_sit() -> N
         assert replayed is not None
         assert torch.equal(replayed[0], exact[0])
         assert torch.equal(replayed[1], exact[1])
+
+
+def test_a_refused_admission_restores_the_generator() -> None:
+    def function(location: torch.Tensor) -> tuple[torch.Tensor]:
+        return (location + torch.randn(4, dtype=torch.float64),)
+
+    def refuse(graph: AtenGraph) -> None:
+        raise GraphRefused(f"refused a graph of {graph.operations} calls")
+
+    torch.manual_seed(9)
+    state = torch.get_rng_state()
+    with pytest.raises(GraphRefused):
+        record_graph(function, [torch.zeros(4, dtype=torch.float64)], refuse)
+    assert torch.equal(torch.get_rng_state(), state)
+
+
+def test_a_raising_recording_restores_the_generator() -> None:
+    def function(location: torch.Tensor) -> tuple[torch.Tensor]:
+        noise = torch.randn(4, dtype=torch.float64)
+        raise ValueError(f"drew {noise.shape}")
+
+    torch.manual_seed(9)
+    state = torch.get_rng_state()
+    with pytest.raises(ValueError, match="drew"):
+        record_graph(function, [torch.zeros(4, dtype=torch.float64)])
+    assert torch.equal(torch.get_rng_state(), state)
+
+
+class _InterpretedELBO(ELBO):
+    """An ELBO whose own `forward` keeps every step interpreted."""
+
+    def forward(
+        self,
+        model: MonadicProgram,
+        guide: Guide,
+        x: torch.Tensor,
+        observations: dict[str, torch.Tensor],
+    ) -> torch.Tensor:
+        return super().forward(model, guide, x, observations)
+
+
+def test_a_subclass_that_replaces_a_method_declares_no_graph_state() -> None:
+    assert inherits_behaviour(ELBO, ELBO)
+    assert not inherits_behaviour(_InterpretedELBO, ELBO)
+    assert ELBO().graph_state() is not None
+    assert _InterpretedELBO().graph_state() is None
+
+
+def _svi(program: MonadicProgram, objective: ELBO) -> tuple[SVI, AutoNormalGuide]:
+    guide = AutoNormalGuide(program, observed_names={"y"}, init_scale=0.5)
+    optimizer = torch.optim.Adam(guide.parameters(), lr=0.05)
+    return SVI(program, guide, optimizer, objective), guide
+
+
+def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    generator = torch.Generator().manual_seed(12)
+    design = torch.randn(12, 3, generator=generator)
+    observations = {"design": design, "y": design @ torch.ones(3)}
+    x = torch.zeros(1, 1)
+    graphed, graphed_guide = _svi(program, ELBO())
+    exact, exact_guide = _svi(program, _InterpretedELBO())
+    drawn: list[int] = []
+    original = objectives._draw_particles
+
+    def counting(
+        model: MonadicProgram,
+        guide: Guide,
+        x: torch.Tensor,
+        observations: dict[str, torch.Tensor],
+        num_particles: int,
+        estimator: GradientEstimator,
+        power: float,
+    ) -> ParticleLogDensities:
+        drawn.append(1)
+        return original(model, guide, x, observations, num_particles, estimator, power)
+
+    monkeypatch.setattr(objectives, "_draw_particles", counting)
+    for step in range(6):
+        torch.manual_seed(step)
+        graph_loss = graphed.step(x, observations)
+        assert len(drawn) == (1 if step == 0 else 0)
+        torch.manual_seed(step)
+        exact_loss = exact.step(x, observations)
+        drawn.clear()
+        assert graph_loss == exact_loss
+        for ours, theirs in zip(
+            graphed_guide.parameters(), exact_guide.parameters(), strict=True
+        ):
+            assert torch.equal(ours, theirs)
+            assert ours.grad is not None and theirs.grad is not None
+            assert torch.equal(ours.grad, theirs.grad)
+
+
+@pytest.mark.parametrize("jacobian", [True, False])
+def test_a_mode_objective_replays_its_graph_and_agrees_with_its_own_path(
+    jacobian: bool,
+) -> None:
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    generator = torch.Generator().manual_seed(12)
+    design = torch.randn(12, 3, generator=generator, dtype=torch.float64)
+    observations = {"design": design, "y": design @ torch.ones(3, dtype=torch.float64)}
+    x = torch.zeros(1, 1)
+    recorded = trace(program, x, observations=dict[str, object](observations))
+    registry = LatentRegistry.from_trace(program, recorded)
+    objective = _Objective(PotentialFn(program, registry, x, observations), jacobian)
+    objective.value_and_grad(torch.zeros(4, dtype=torch.float64))
+    for position in _positions():
+        z = torch.cat([position, position])
+        graph_value, graph_gradient = objective.value_and_grad(z)
+        exact_value, exact_gradient = objective._interpreted_value_and_grad(z)
+        assert torch.equal(graph_value, exact_value)
+        assert torch.equal(graph_gradient, exact_gradient)
+    assert any(
+        isinstance(entry, AtenGraph) for entry in objective._graphs._graphs.values()
+    )

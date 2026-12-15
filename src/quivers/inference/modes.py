@@ -45,8 +45,10 @@ import math
 import didactic.api as dx
 import torch
 
+from quivers._aten_graph import AtenGraphs
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import MonadicProgram
+from quivers.effects.base import fixed_site_values
 from quivers.inference._latent_recording import latent_structure_recording
 from quivers.inference.mcmc.kernel import PotentialFn, _check_observed_support
 from quivers.inference.pathfinder import LBFGSSettings, lbfgs_path, stream
@@ -190,6 +192,8 @@ class _Objective:
     def __init__(self, potential: PotentialFn, jacobian: bool) -> None:
         self._potential = potential
         self._jacobian = jacobian
+        # The value and gradient recorded as an aten graph per layout.
+        self._graphs = AtenGraphs()
 
     @property
     def dtype(self) -> torch.dtype:
@@ -239,6 +243,35 @@ class _Objective:
 
     def value_and_grad(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """The objective and its gradient.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            Position, shape ``(D,)``.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            The scalar objective and its gradient, zero where the objective
+            is not finite.
+        """
+        key = self._potential.graph_key(z)
+        if key is not None and fixed_site_values() == {}:
+            # Later positions of the key replay the recorded aten calls of
+            # this method; a guard that fails, as at a position outside the
+            # support, sends the position to the method itself.
+            produced = self._graphs.run(
+                (key, self._jacobian), self._interpreted_value_and_grad, (z,)
+            )
+            if produced is not None:
+                value, gradient = produced
+                return value, gradient
+        return self._interpreted_value_and_grad(z)
+
+    def _interpreted_value_and_grad(
+        self, z: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The objective and its gradient, by the potential's own path.
 
         Parameters
         ----------

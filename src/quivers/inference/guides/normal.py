@@ -8,11 +8,12 @@ observed plate's leading batch axis.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 import torch
 import torch.distributions as D
 import torch.nn as nn
 
+from quivers._aten_graph import inherits_behaviour
 from quivers.inference.guides.base import _site_attribute
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference.guides.base import Guide
@@ -140,6 +141,23 @@ class AutoNormalGuide(Guide):
                     self._registry, initial_values
                 ).items():
                     self._loc(name).copy_(value)
+
+    def graph_state(self) -> Hashable | None:
+        """The guide's class, registry and training flag.
+
+        Sampling and scoring branch only on the registry's sites and the
+        module's mode; the parameters are read at every replay.
+
+        Returns
+        -------
+        Hashable | None
+            The values the guide's methods branch on; ``None`` when a
+            subclass replaces one of them, whose state this class cannot
+            vouch for.
+        """
+        if not inherits_behaviour(type(self), AutoNormalGuide):
+            return None
+        return (type(self), id(self._registry), self.training)
 
     # ------------------------------------------------------------------
     # Variational parameter access

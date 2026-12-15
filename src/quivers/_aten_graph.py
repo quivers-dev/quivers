@@ -204,6 +204,7 @@ class _Tape(TorchDispatchMode):
     def __init__(self, recording: _Recording) -> None:
         super().__init__()
         self.calls: list[_Call] = []
+        self.states: list[tuple[torch.Generator, torch.Tensor]] = []
         self._recording = recording
 
     def __torch_dispatch__(
@@ -233,6 +234,10 @@ class _Tape(TorchDispatchMode):
         """
         del types
         keywords = dict(kwargs or {})
+        if _draws(func):
+            generator = _generator(_Call(func, tuple(args), keywords, None))
+            if not any(seen is generator for seen, _ in self.states):
+                self.states.append((generator, generator.get_state()))
         result = func(*args, **keywords)
         self.calls.append(_Call(func, tuple(args), keywords, result))
         recording = self._recording
@@ -407,13 +412,14 @@ def _generator(call: _Call) -> torch.Generator:
     Parameters
     ----------
     call : _Call
-        A call of an overload that draws.
+        A call of an overload that draws, made or about to be made.
 
     Returns
     -------
     torch.Generator
         The generator passed to the call, or the default generator of the
-        device its result lives on.
+        device of its result, else of its tensor operands, else of its
+        ``device`` argument, else of the CPU.
 
     Raises
     ------
@@ -424,8 +430,14 @@ def _generator(call: _Call) -> torch.Generator:
     for value in (*call.args, *call.kwargs.values()):
         if isinstance(value, torch.Generator):
             return value
-    results = _tensors(call.result)
-    device = results[0].device if results else torch.device("cpu")
+    placed = _tensors(call.result) or _tensors(cast(Argument, (call.args, call.kwargs)))
+    named = call.kwargs.get("device")
+    if placed:
+        device = placed[0].device
+    elif isinstance(named, torch.device | str):
+        device = torch.device(named)
+    else:
+        device = torch.device("cpu")
     if device.type == "cpu":
         return torch.default_generator
     if device.type == "cuda":
@@ -732,6 +744,17 @@ class AtenGraph:
         self.operations = operations
         self.stale = False
 
+    @property
+    def live(self) -> tuple[torch.Tensor, ...]:
+        """The tensors that require a gradient, read by reference at every call.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            The tensors, in the order the generated function takes them.
+        """
+        return self._live
+
     def run(self, inputs: Sequence[torch.Tensor]) -> tuple[torch.Tensor, ...] | None:
         """The function's results at inputs of the recorded layout.
 
@@ -793,7 +816,9 @@ class AtenGraph:
 
 
 def record_graph(
-    function: TensorFunction, inputs: Sequence[torch.Tensor]
+    function: TensorFunction,
+    inputs: Sequence[torch.Tensor],
+    admit: Callable[[AtenGraph], None] | None = None,
 ) -> tuple[AtenGraph, tuple[torch.Tensor, ...]]:
     """Run a function once and compile its aten calls to an `AtenGraph`.
 
@@ -807,6 +832,10 @@ def record_graph(
         temperature held in a float, a counter) must not reach it.
     inputs : Sequence[torch.Tensor]
         The inputs to run it at.
+    admit : Callable[[AtenGraph], None] | None
+        A caller's own condition on the compiled graph, raising
+        `GraphRefused` when it fails; checked before the generators are
+        given up, so a refusal restores them as any other does.
 
     Returns
     -------
@@ -821,15 +850,27 @@ def record_graph(
         returns something other than tensors, or reads tensor data into
         Python through an operation other than a scalar read.
     Exception
-        Any error ``function`` raises; nothing is recorded then.
+        Any error ``function`` raises; nothing is recorded then. Whenever
+        this raises, the generators the run drew from are restored to
+        their states before it, so a caller that then runs ``function``
+        itself draws what the run drew.
     """
     recording = _Recording(inputs)
     tape = _Tape(recording)
-    with _Sources(recording), tape:
-        results = tuple(function(*inputs))
-    if not all(isinstance(result, torch.Tensor) for result in results):
-        raise GraphRefused("the function returns something other than tensors")
-    graph = _compile(tape.calls, recording, results)
+    try:
+        with _Sources(recording), tape:
+            results = tuple(function(*inputs))
+        if not all(isinstance(result, torch.Tensor) for result in results):
+            raise GraphRefused("the function returns something other than tensors")
+        graph = _compile(tape.calls, recording, results)
+        if admit is not None:
+            admit(graph)
+    except BaseException:
+        # The caller runs the function's own path next: it draws what the
+        # recording drew, as a function called once would.
+        for generator, state in tape.states:
+            generator.set_state(state)
+        raise
     return graph, results
 
 
@@ -1467,6 +1508,7 @@ class AtenGraphs:
         key: Hashable,
         function: TensorFunction,
         inputs: Sequence[torch.Tensor],
+        admit: Callable[[AtenGraph], None] | None = None,
     ) -> tuple[torch.Tensor, ...] | None:
         """The function's results by the key's graph, recording it on first use.
 
@@ -1482,6 +1524,9 @@ class AtenGraphs:
             The function a graph is recorded from.
         inputs : Sequence[torch.Tensor]
             Its inputs.
+        admit : Callable[[AtenGraph], None] | None
+            The caller's own condition on a newly recorded graph, as
+            `record_graph` takes it.
 
         Returns
         -------
@@ -1501,7 +1546,7 @@ class AtenGraphs:
                 return produced
             del self._graphs[key]
         try:
-            graph, results = record_graph(function, inputs)
+            graph, results = record_graph(function, inputs, admit)
         except GraphRefused as refusal:
             self._store(key, refusal.reason)
             return None
@@ -1631,3 +1676,130 @@ def registration_epoch() -> int:
         any module so far.
     """
     return _EPOCH[0]
+
+
+type TensorLayout = tuple[tuple[int, ...], tuple[int, ...], torch.dtype, torch.device]
+"""A tensor's shape, strides, dtype and device."""
+
+
+def tensor_layout(value: torch.Tensor) -> TensorLayout:
+    """The layout of a tensor a graph is keyed by.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    TensorLayout
+        Its shape, strides, dtype and device.
+    """
+    return (tuple(value.shape), value.stride(), value.dtype, value.device)
+
+
+def given_layout(
+    values: Mapping[str, torch.Tensor],
+) -> tuple[tuple[str, TensorLayout], ...] | None:
+    """The names and layouts of given values, in order.
+
+    Parameters
+    ----------
+    values : Mapping[str, torch.Tensor]
+        Observations, conditioned values, or handler-fixed values.
+
+    Returns
+    -------
+    tuple[tuple[str, TensorLayout], ...] | None
+        Each name with its value's layout, or ``None`` when a value is not
+        a tensor (a layout no graph describes).
+    """
+    layout: list[tuple[str, TensorLayout]] = []
+    for name, value in values.items():
+        if not isinstance(value, torch.Tensor):
+            return None
+        layout.append((name, tensor_layout(value)))
+    return tuple(layout)
+
+
+class ModuleStamp:
+    """The identities of a module's submodules, parameters and buffers.
+
+    A graph reads a module's tensors by reference, so it holds only while
+    the module keeps the same ones. The stamp recomputes the identities
+    only when `registration_epoch` has moved since it last read them.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module stamped.
+    """
+
+    def __init__(self, module: torch.nn.Module) -> None:
+        self.module = module
+        self.epoch = -1
+        self.identities: tuple[int, ...] = ()
+        self._parameters: tuple[torch.nn.Parameter, ...] = ()
+
+    def __call__(self) -> tuple[int, ...]:
+        """The identities, recomputed when any module's registrations changed.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The ids of the module's submodules, then of its parameters and
+            buffers, in traversal order.
+        """
+        epoch = _EPOCH[0]
+        if epoch != self.epoch:
+            module = self.module
+            self._parameters = tuple(module.parameters())
+            self.identities = (
+                *(id(child) for child in module.modules()),
+                *(id(tensor) for tensor in self._parameters),
+                *(id(tensor) for tensor in module.buffers()),
+            )
+            self.epoch = epoch
+        return self.identities
+
+    def parameters(self) -> tuple[torch.nn.Parameter, ...]:
+        """The module's parameters as of the identities last returned.
+
+        Returns
+        -------
+        tuple[torch.nn.Parameter, ...]
+            The parameters, in traversal order.
+        """
+        self()
+        return self._parameters
+
+
+def inherits_behaviour(kind: type, declarer: type) -> bool:
+    """Whether a class runs ``declarer``'s methods unchanged.
+
+    A class that declares the Python state its recorded graphs depend on
+    vouches for its own methods. A subclass that replaces one of them,
+    other than ``__init__``, may branch on state the declaration omits,
+    so the declaration does not hold for it.
+
+    Parameters
+    ----------
+    kind : type
+        The class of the instance whose graphs would be replayed.
+    declarer : type
+        The class that declares the state.
+
+    Returns
+    -------
+    bool
+        ``True`` when ``kind`` is a subclass of ``declarer`` and no class
+        between them in the method resolution order redefines a method
+        that ``declarer`` has.
+    """
+    for cls in kind.__mro__:
+        if cls is declarer:
+            return True
+        for name, value in vars(cls).items():
+            if name != "__init__" and callable(value) and hasattr(declarer, name):
+                return False
+    return False

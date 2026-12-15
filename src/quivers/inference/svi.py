@@ -8,11 +8,22 @@ parameter accepts any `Objective` subclass.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 
 import torch
 
+from quivers._aten_graph import (
+    AtenGraph,
+    AtenGraphs,
+    GraphRefused,
+    ModuleStamp,
+    given_layout,
+    tensor_layout,
+)
+from quivers._positions import evaluating
 from quivers.continuous.programs import MonadicProgram
+from quivers.effects.base import fixed_site_values
+from quivers.effects.subsample import active_subsets
 from quivers.inference.guides import Guide
 from quivers.inference.objectives import Objective
 
@@ -87,6 +98,12 @@ class SVI:
         self.guide = guide
         self.optim = optim
         self.objective = objective
+        # The objective and its gradient recorded as an aten graph per
+        # layout and Python state, with which of the step's trainable
+        # tensors each graph's gradient reaches.
+        self._graphs = AtenGraphs()
+        self._reached: dict[Hashable, tuple[torch.Tensor, ...]] = {}
+        self._stamps = (ModuleStamp(model), ModuleStamp(guide), ModuleStamp(objective))
 
     def step(
         self,
@@ -111,6 +128,18 @@ class SVI:
         """
         if self.optim is not None:
             self.optim.zero_grad()
+            recorded = self._graph_objective(x, observations)
+            if recorded is not None:
+                loss, reached, gradients = recorded
+                if not bool(torch.isfinite(loss).all()):
+                    raise _NonFiniteObjective("nonfinite variational objective")
+                for tensor, gradient in zip(reached, gradients, strict=True):
+                    if tensor.grad is None:
+                        tensor.grad = gradient
+                    else:
+                        tensor.grad.add_(gradient)
+                self.optim.step()
+                return loss.item()
         loss_val = self.objective(self.model, self.guide, x, observations)
         if not bool(torch.isfinite(loss_val).all()):
             raise _NonFiniteObjective("nonfinite variational objective")
@@ -118,6 +147,121 @@ class SVI:
             loss_val.backward()
             self.optim.step()
         return loss_val.item()
+
+    def _graph_objective(
+        self, x: torch.Tensor, observations: Mapping[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]] | None:
+        """The objective and its gradient by the step's aten graph.
+
+        The objective's value and its gradient with respect to the step's
+        trainable tensors are recorded once per layout of the input and
+        data, Python state of the objective, guide and estimator, and
+        identity of the modules' tensors (`quivers._aten_graph`); later
+        steps replay the recorded aten calls, random draws included, with
+        no Python in between. The step's own path runs instead where the
+        objective or guide declares no state (`Objective.graph_state`,
+        `Guide.graph_state`), a handler is on the stack, a plate is
+        subsampled, the data carry a gradient, a guard of the graph does
+        not hold, or the graph would read a tensor that requires a
+        gradient other than a trainable one.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Program input.
+        observations : Mapping[str, torch.Tensor]
+            Observed values and host data.
+
+        Returns
+        -------
+        tuple[torch.Tensor, tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]] | None
+            The loss, the trainable tensors the gradient reaches, and the
+            gradient of each; ``None`` when the step's own path must run.
+        """
+        objective_state = self.objective.graph_state()
+        guide_state = self.guide.graph_state()
+        if (
+            objective_state is None
+            or guide_state is None
+            or self.optim is None
+            or not torch.is_grad_enabled()
+            or evaluating()
+            or fixed_site_values() != {}
+            or active_subsets()
+        ):
+            return None
+        data = given_layout(observations)
+        if data is None or x.requires_grad:
+            return None
+        values = tuple(observations.values())
+        if any(value.requires_grad for value in values):
+            return None
+        optimized = tuple(
+            parameter
+            for group in self.optim.param_groups
+            for parameter in group["params"]
+        )
+        trainable = tuple(
+            {
+                id(tensor): tensor
+                for tensor in (
+                    *(
+                        tensor
+                        for stamp in self._stamps
+                        for tensor in stamp.parameters()
+                    ),
+                    *optimized,
+                )
+                if tensor.requires_grad
+            }.values()
+        )
+        key = (
+            tensor_layout(x),
+            data,
+            objective_state,
+            guide_state,
+            tuple(stamp() for stamp in self._stamps),
+            tuple(id(tensor) for tensor in trainable),
+            torch.get_default_dtype(),
+        )
+        names = tuple(observations)
+        reached = self._reached
+
+        def objective_and_gradient(
+            position: torch.Tensor, *given: torch.Tensor
+        ) -> tuple[torch.Tensor, ...]:
+            with torch.enable_grad():
+                loss = self.objective(
+                    self.model, self.guide, position, dict(zip(names, given))
+                )
+                gradients = torch.autograd.grad(loss, trainable, allow_unused=True)
+            reached[key] = tuple(
+                tensor
+                for tensor, gradient in zip(trainable, gradients, strict=True)
+                if gradient is not None
+            )
+            return (
+                loss.detach(),
+                *(gradient for gradient in gradients if gradient is not None),
+            )
+
+        known = {id(tensor) for tensor in trainable}
+
+        def admit(graph: AtenGraph) -> None:
+            # The step's own backward accumulates a gradient into every
+            # tensor the objective reads that requires one.
+            if any(id(tensor) not in known for tensor in graph.live):
+                raise GraphRefused(
+                    "the objective reads a tensor that requires a gradient "
+                    "and is not trainable"
+                )
+
+        produced = self._graphs.run(
+            key, objective_and_gradient, (x, *values), admit=admit
+        )
+        if produced is None:
+            return None
+        return produced[0], reached[key], produced[1:]
 
     def run(
         self,

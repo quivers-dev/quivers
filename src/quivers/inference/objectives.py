@@ -63,10 +63,12 @@ from __future__ import annotations
 import copy
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Hashable
 
 import torch
 import torch.nn as nn
 
+from quivers._aten_graph import inherits_behaviour
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.subsample import active_subsets
 from quivers.inference.estimators import (
@@ -114,6 +116,23 @@ class Objective(nn.Module, ABC):
             Scalar loss: the sum of the per-run losses.
         """
         ...
+
+    def graph_state(self) -> Hashable | None:
+        """The Python state an SVI step's recorded graph depends on.
+
+        `SVI.step` may record the tensor operations of one step and
+        replay them at later steps of the same layouts. The replay holds
+        only while every Python value the objective's `forward` branches
+        on is unchanged, so an objective that admits replay returns those
+        values here.
+
+        Returns
+        -------
+        Hashable | None
+            ``None``, which keeps every step interpreted, unless a
+            subclass declares its state.
+        """
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +353,21 @@ class _PowerMeanBound(Objective):
             self.power, int(particles.log_p.shape[0]), particles.stratified
         )
         return -self.estimator.surrogate(self.power, particles).sum()
+
+    def graph_state(self) -> Hashable | None:
+        """The bound's class, exponent, particle count and estimator state.
+
+        Returns
+        -------
+        Hashable | None
+            The values `forward` branches on; ``None`` when a subclass
+            replaces one of this class's methods, whose state this class
+            cannot vouch for, or when the estimator declares none.
+        """
+        estimator = self.estimator.graph_state()
+        if not inherits_behaviour(type(self), _PowerMeanBound) or estimator is None:
+            return None
+        return (type(self), self.power, self.num_particles, self.training, estimator)
 
 
 # ---------------------------------------------------------------------------
