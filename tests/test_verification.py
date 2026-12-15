@@ -715,3 +715,61 @@ def test_durations_of_a_run_with_another_number_of_jobs_are_recorded() -> None:
     recorded = record(suite, [report])
     assert recorded["slow"]["units"] == {"tests/test_slow.py::test_3": 400.0}
     assert recorded["library"] == DURATIONS["library"]
+
+
+# ---------------------------------------------------------------------------
+# A gate that measures time has a job of its own, in one process
+# ---------------------------------------------------------------------------
+
+
+def _timed(**changes: str | int | bool) -> Suite:
+    """The small suite with its slow gate measuring time."""
+    gates = copy.deepcopy(DECLARATION["gate"])
+    slow = next(gate for gate in gates if gate["name"] == "slow")
+    slow.update({"timing": True, "workers": 0, **changes})
+    return _suite(gate=gates)
+
+
+def test_a_timing_gate_has_a_matrix_of_its_own() -> None:
+    suite = _timed()
+    outputs = plan(suite, None)
+    timings = [entry["name"] for entry in verification.json.loads(outputs["timings"])]
+    tests = [entry["name"] for entry in verification.json.loads(outputs["tests"])]
+    index = suite.job_of("slow", "tests/test_slow.py")
+    assert timings == [f"slow {index}/2"]
+    assert not set(timings) & set(tests)
+    assert set(timings) <= set(verification.json.loads(outputs["jobs"]))
+    assert verification.json.loads(plan(suite, {"pages"})["timings"]) == []
+
+
+@pytest.mark.parametrize(("workers", "parallel"), [(0, False), (2, True)])
+def test_a_part_of_no_workers_runs_in_the_pytest_process(
+    monkeypatch: pytest.MonkeyPatch, workers: int, parallel: bool
+) -> None:
+    suite = _timed(workers=workers)
+    commands: list[list[str]] = []
+
+    def record(
+        command: list[str], **_: str | bool
+    ) -> verification.subprocess.CompletedProcess:
+        commands.append(command)
+        return verification.subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(verification.subprocess, "run", record)
+    index = suite.job_of("slow", "tests/test_slow.py")
+    assert verification.run(suite, f"slow {index}/2", ()) == 0
+    (command,) = commands
+    assert ("-n" in command) is parallel
+    assert ("--dist" in command) is parallel
+
+
+@pytest.mark.parametrize("change", [{"workers": 2}, {"images": ["pymc"]}])
+def test_a_timing_gate_with_workers_or_images_is_reported(
+    change: dict[str, int | list[str]],
+) -> None:
+    def mutate(declaration: dict, _: dict) -> None:
+        timed = [gate for gate in declaration["gate"] if gate.get("timing")]
+        assert timed, "the declaration has no gate that measures time"
+        timed[0].update(change)
+
+    assert any("measures time" in problem for problem in _mutated(mutate))

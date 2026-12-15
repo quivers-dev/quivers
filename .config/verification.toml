@@ -170,6 +170,19 @@ reads = ["README.md", "docs/*"]
 everything = true
 jobs = 1
 
+# The performance parity cases time each QVR program against a direct PyTorch
+# or SciPy implementation. `timing` gives the gate a job of its own, outside
+# the matrix of the other tests, and `workers = 0` runs its tests one after
+# another in the pytest process, so no other test shares the runner's cores
+# while a case is timed.
+[[gate]]
+name = "performance parity"
+marker = "perf"
+tests = ["tests/benchmarks/parity"]
+timing = true
+workers = 0
+jobs = 1
+
 # A selector `@name` stands for the files of the group of that name.
 
 [[group]]
