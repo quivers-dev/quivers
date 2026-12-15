@@ -1186,3 +1186,18 @@ def test_rewritten_history_declares_no_continuity(
     assert value["checks"] == ["records", "content"]
     status, out, _ = qvr(capsys, "verify", claim, "--source", *cache, *TRUST)
     assert status == 0 and "history does not continue" in out
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("attest", "at://did:plc:alice/dev.quivers.package.succession/x"),
+        ("revoke", "at://did:plc:alice/dev.quivers.package.succession/x"),
+        ("workspace", "--kind", "split", "--from", "a", "--to", "b"),
+        ("show", "@alice.test/timecourse", "--format", "yaml"),
+    ],
+)
+def test_malformed_invocations_exit_two(arguments: tuple[str, ...]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(["provenance", *arguments])
+    assert exited.value.code == 2
