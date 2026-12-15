@@ -10,10 +10,12 @@ parameter whose extents nothing fixes refuse the number at check time.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 import torch
-from scipy import stats
+from scipy import special
 
 from quivers.dsl import lower_flat_to_qiec, parse
 from quivers.dsl.modules import interpret_source
@@ -43,21 +45,44 @@ export student
 export lowrank
 """
 
-L = np.array([[1.0, 0.0, 0.0], [0.3, 1.2, 0.0], [-0.2, 0.1, 0.8]])
+L = np.array([[1.0, 0.0, 0.0], [0.3, 1.2, 0.0], [-0.2, 0.1, 0.8]], dtype=np.float64)
+COVARIANCE = np.asarray(L @ L.T, dtype=np.float64)
 Y = np.array([[0.1, 0.7, -0.3], [1.0, 0.2, 0.5]])
+
+
+def _mahalanobis(mean: float, covariance: np.ndarray) -> np.ndarray:
+    """Each row of ``Y``'s squared Mahalanobis distance from a constant mean."""
+    centered = Y - mean
+    return np.einsum("ri,ij,rj->r", centered, np.linalg.inv(covariance), centered)
+
+
+def _normal(mean: float, covariance: np.ndarray) -> float:
+    """The summed Gaussian log density of the rows of ``Y``, by NumPy."""
+    _, logdet = np.linalg.slogdet(covariance)
+    quadratic = _mahalanobis(mean, covariance)
+    return float(np.sum(-0.5 * (3 * math.log(2 * math.pi) + logdet + quadratic)))
+
+
+def _student(mean: float, shape: np.ndarray, df: float) -> float:
+    """The summed multivariate Student t log density of the rows of ``Y``."""
+    _, logdet = np.linalg.slogdet(shape)
+    quadratic = _mahalanobis(mean, shape)
+    constant = (
+        special.gammaln((df + 3) / 2)
+        - special.gammaln(df / 2)
+        - 1.5 * math.log(df * math.pi)
+        - 0.5 * logdet
+    )
+    return float(np.sum(constant - (df + 3) / 2 * np.log1p(quadratic / df)))
 
 
 def _expected(program: str) -> float:
     if program == "mvn":
-        return float(
-            stats.multivariate_normal(np.full(3, 0.5), L @ L.T).logpdf(Y).sum()
-        )
+        return _normal(0.5, COVARIANCE)
     if program == "student":
-        law = stats.multivariate_t(np.full(3, -0.25), L @ L.T, df=4.0)
-        return float(law.logpdf(Y).sum())
+        return _student(-0.25, COVARIANCE, 4.0)
     assert program == "lowrank"
-    covariance = L @ L.T + 2.0 * np.eye(3)
-    return float(stats.multivariate_normal(np.zeros(3), covariance).logpdf(Y).sum())
+    return _normal(0.0, COVARIANCE + 2.0 * np.eye(3))
 
 
 def _matrix_name(program: str) -> str:
@@ -78,7 +103,7 @@ PROGRAMS = ("mvn", "student", "lowrank")
 
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_reference_machine_spreads_the_number(module: QiecModule, program: str) -> None:
-    """The reference machine scores the constant tensor, as SciPy does."""
+    """The reference machine scores the constant tensor, as the NumPy closed form does."""
     data = {
         _matrix_name(program): tuple(map(tuple, L)),
         "y": tuple(map(tuple, Y)),
@@ -90,7 +115,7 @@ def test_reference_machine_spreads_the_number(module: QiecModule, program: str) 
 @pytest.mark.parametrize("program", PROGRAMS)
 def test_compiled_runtime_spreads_the_number(program: str) -> None:
     """The compiled runtime builds the constant tensor at the extents
-    the other arguments carry, and scores as SciPy does."""
+    the other arguments carry, and scores as the NumPy closed form does."""
     data = {
         _matrix_name(program): torch.tensor(L, dtype=torch.float64),
         "y": torch.tensor(Y, dtype=torch.float64),
