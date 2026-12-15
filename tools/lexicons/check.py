@@ -159,7 +159,7 @@ def main(
         0 when everything is published as in the tree, 1 on drift or when
         the account cannot be read.
     """
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT, help="the lexicon tree")
     parser.add_argument("--account", default=ACCOUNT, help="the publishing account")
     arguments = parser.parse_args(argv)

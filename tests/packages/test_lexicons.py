@@ -262,22 +262,45 @@ def test_valid_records_pass(nsid: str) -> None:
     assert record_problems(nsid, VALID[nsid]()) == ()
 
 
+def _step(node: JsonValue, key: str | int) -> JsonValue:
+    if isinstance(key, int):
+        assert isinstance(node, list)
+        return node[key]
+    assert isinstance(node, dict)
+    return node[key]
+
+
+def _parent(record: JsonObject, path: tuple[str | int, ...]) -> JsonValue:
+    node: JsonValue = record
+    for key in path[:-1]:
+        node = _step(node, key)
+    return node
+
+
 def _set(path: tuple[str | int, ...], value: JsonValue) -> Callable[[JsonObject], None]:
     def mutate(record: JsonObject) -> None:
-        node: JsonValue = record
-        for key in path[:-1]:
-            node = node[key]  # type: ignore[index]
-        node[path[-1]] = value  # type: ignore[index]
+        node = _parent(record, path)
+        key = path[-1]
+        if isinstance(key, int):
+            assert isinstance(node, list)
+            node[key] = value
+        else:
+            assert isinstance(node, dict)
+            node[key] = value
 
     return mutate
 
 
 def _delete(path: tuple[str | int, ...]) -> Callable[[JsonObject], None]:
     def mutate(record: JsonObject) -> None:
-        node: JsonValue = record
-        for key in path[:-1]:
-            node = node[key]  # type: ignore[index]
-        del node[path[-1]]  # type: ignore[arg-type]
+        node = _parent(record, path)
+        key = path[-1]
+        if isinstance(key, int):
+            assert isinstance(node, list)
+            del node[key]
+        else:
+            assert isinstance(node, dict)
+            del node[key]
 
     return mutate
 
@@ -399,81 +422,100 @@ def test_boolean_type_is_enforced() -> None:
 # -- evolution --------------------------------------------------------------
 
 
-def _version_lexicon() -> dict[str, JsonValue]:
+def _version_lexicon() -> JsonObject:
     return copy.deepcopy(lexicon("dev.quivers.package.version"))
 
 
-def _body(document: dict[str, JsonValue]) -> dict[str, JsonValue]:
-    return document["defs"]["main"]["record"]  # type: ignore[index,return-value]
+def _table(document: JsonObject, *path: str) -> JsonObject:
+    node: JsonValue = document
+    for key in path:
+        assert isinstance(node, dict)
+        node = node[key]
+    assert isinstance(node, dict)
+    return node
 
 
-def _make_required(document: dict[str, JsonValue]) -> None:
-    _body(document)["required"].append("subdir")  # type: ignore[union-attr]
+def _array(document: JsonObject, *path: str) -> list[JsonValue]:
+    node = _table(document, *path[:-1])[path[-1]]
+    assert isinstance(node, list)
+    return node
 
 
-def _add_required_field(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["license"] = {"type": "string"}  # type: ignore[index]
-    _body(document)["required"].append("license")  # type: ignore[union-attr]
+def _body(document: JsonObject) -> JsonObject:
+    return _table(document, "defs", "main", "record")
 
 
-def _make_optional(document: dict[str, JsonValue]) -> None:
-    _body(document)["required"].remove("commit")  # type: ignore[union-attr]
+def _property(document: JsonObject, name: str) -> JsonObject:
+    return _table(_body(document), "properties", name)
 
 
-def _remove_field(document: dict[str, JsonValue]) -> None:
-    del _body(document)["properties"]["subdir"]  # type: ignore[arg-type]
+def _make_required(document: JsonObject) -> None:
+    _array(_body(document), "required").append("subdir")
 
 
-def _rename_field(document: dict[str, JsonValue]) -> None:
-    properties = _body(document)["properties"]
-    properties["directory"] = properties.pop("subdir")  # type: ignore[union-attr]
+def _add_required_field(document: JsonObject) -> None:
+    _table(_body(document), "properties")["license"] = {"type": "string"}
+    _array(_body(document), "required").append("license")
 
 
-def _change_type(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["commit"] = {"type": "integer"}  # type: ignore[index]
+def _make_optional(document: JsonObject) -> None:
+    _array(_body(document), "required").remove("commit")
 
 
-def _change_max_length(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["name"]["maxLength"] = 512  # type: ignore[index]
+def _remove_field(document: JsonObject) -> None:
+    del _table(_body(document), "properties")["subdir"]
 
 
-def _add_max_length(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["quivers"]["maxLength"] = 64  # type: ignore[index]
+def _rename_field(document: JsonObject) -> None:
+    properties = _table(_body(document), "properties")
+    properties["directory"] = properties.pop("subdir")
 
 
-def _remove_max_length(document: dict[str, JsonValue]) -> None:
-    del _body(document)["properties"]["git"]["maxLength"]  # type: ignore[arg-type,index]
+def _change_type(document: JsonObject) -> None:
+    _table(_body(document), "properties")["commit"] = {"type": "integer"}
 
 
-def _change_format(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["createdAt"]["format"] = "uri"  # type: ignore[index]
+def _change_max_length(document: JsonObject) -> None:
+    _property(document, "name")["maxLength"] = 512
 
 
-def _change_reference(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["package"]["ref"] = "#module"  # type: ignore[index]
+def _add_max_length(document: JsonObject) -> None:
+    _property(document, "quivers")["maxLength"] = 64
 
 
-def _remove_definition(document: dict[str, JsonValue]) -> None:
-    del document["defs"]["data"]  # type: ignore[arg-type,index]
+def _remove_max_length(document: JsonObject) -> None:
+    del _property(document, "git")["maxLength"]
 
 
-def _change_item_type(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["modules"]["items"] = {"type": "string"}  # type: ignore[index]
+def _change_format(document: JsonObject) -> None:
+    _property(document, "createdAt")["format"] = "uri"
 
 
-def _change_key(document: dict[str, JsonValue]) -> None:
-    document["defs"]["main"]["key"] = "tid"  # type: ignore[index]
+def _change_reference(document: JsonObject) -> None:
+    _property(document, "package")["ref"] = "#module"
 
 
-def _close_union(document: dict[str, JsonValue]) -> None:
-    _body(document)["properties"]["variant"] = {  # type: ignore[index]
+def _remove_definition(document: JsonObject) -> None:
+    del _table(document, "defs")["data"]
+
+
+def _change_item_type(document: JsonObject) -> None:
+    _property(document, "modules")["items"] = {"type": "string"}
+
+
+def _change_key(document: JsonObject) -> None:
+    _table(document, "defs", "main")["key"] = "tid"
+
+
+def _close_union(document: JsonObject) -> None:
+    _table(_body(document), "properties")["variant"] = {
         "type": "union",
         "closed": True,
         "refs": ["#module", "#data"],
     }
 
 
-_BREAKING: dict[str, Callable[[dict[str, JsonValue]], None]] = {
+_BREAKING: dict[str, Callable[[JsonObject], None]] = {
     "a field made required": _make_required,
     "a new required field": _add_required_field,
     "a required field made optional": _make_optional,
@@ -505,23 +547,23 @@ def test_a_closed_union_keeps_its_members() -> None:
     old = _version_lexicon()
     _close_union(old)
     new = copy.deepcopy(old)
-    _body(new)["properties"]["variant"]["refs"].append("#dependency")  # type: ignore[index,union-attr]
+    _array(_property(new, "variant"), "refs").append("#dependency")
     assert evolution_problems(old, new)
 
 
 def test_optional_fields_and_descriptions_may_change() -> None:
     old = _version_lexicon()
     new = _version_lexicon()
-    _body(new)["properties"]["license"] = {"type": "string", "maxLength": 64}  # type: ignore[index]
+    _table(_body(new), "properties")["license"] = {"type": "string", "maxLength": 64}
     new["description"] = "Another description."
-    _body(new)["properties"]["name"]["description"] = "Changed."  # type: ignore[index]
-    data = new["defs"]["data"]["properties"]["source"]  # type: ignore[index]
-    data["knownValues"] = ["file", "layers", "url"]  # type: ignore[index]
-    new["defs"]["extra"] = {
+    _property(new, "name")["description"] = "Changed."
+    source = _table(new, "defs", "data", "properties", "source")
+    source["knownValues"] = ["file", "layers", "url"]
+    _table(new, "defs")["extra"] = {
         "type": "object",
         "required": ["a"],
         "properties": {"a": {"type": "string"}},
-    }  # type: ignore[index]
+    }
     assert evolution_problems(old, new) == ()
 
 
@@ -531,8 +573,8 @@ def test_panproto_classifies_the_breaking_mutations() -> None:
     new = _version_lexicon()
     _remove_field(new)
     report = panproto.diff_and_classify(
-        panproto.parse_atproto_lexicon(old),
-        panproto.parse_atproto_lexicon(new),
+        panproto.parse_atproto_lexicon(json.dumps(old)),
+        panproto.parse_atproto_lexicon(json.dumps(new)),
         protocol,
     )
     assert not report.compatible

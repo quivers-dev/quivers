@@ -42,6 +42,7 @@ from quivers.packages.provenance import (
     StrongRef,
     Succession,
     Symbol,
+    Verdict,
     WithinVersionPair,
     Witness,
     WorkspaceDerivation,
@@ -924,7 +925,7 @@ def _endorsement(
 
 def _attestation(
     index: str,
-    verdict: str = "attests",
+    verdict: Verdict = "attests",
     stands_for: tuple[str, ...] = (BOB,),
     rkey: str = "a1",
 ) -> Attestation:
@@ -933,7 +934,7 @@ def _attestation(
             uri=f"at://{index}/dev.quivers.index.attestation/{rkey}", cid=f"cid-{rkey}"
         ),
         subject=SUCCESSION_CLAIM,
-        verdict=verdict,  # type: ignore[arg-type]
+        verdict=verdict,
         stands_for=stands_for,
         reason="account-lost",
     )

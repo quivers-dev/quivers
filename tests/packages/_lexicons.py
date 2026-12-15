@@ -159,7 +159,10 @@ def definitions(nsid: str) -> dict[str, JsonValue]:
 
 @cache
 def _bundle() -> panproto.Schema:
-    documents = [STRONG_REF, *(lexicon(nsid) for nsid in nsids())]
+    documents = [
+        json.dumps(STRONG_REF),
+        *(json.dumps(lexicon(nsid)) for nsid in nsids()),
+    ]
     return panproto.parse_schema_bundle("atproto", documents)
 
 
@@ -295,7 +298,9 @@ def record_problems(nsid: str, value: JsonValue) -> tuple[str, ...]:
         problems.append(f"panproto: {error}")
     else:
         problems.extend(str(message) for message in report.messages)
-    problems.extend(_shape_problems(definitions(nsid)["main"], value, "$", nsid))
+    main = definitions(nsid)["main"]
+    assert isinstance(main, dict)
+    problems.extend(_shape_problems(main, value, "$", nsid))
     return tuple(problems)
 
 

@@ -271,7 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         0 on success, 1 when a change breaks the evolution rules or a
         repository refuses.
     """
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--account", default=ACCOUNT, help="the publishing account")
     parser.add_argument("--root", type=Path, default=ROOT, help="the lexicon tree")
     parser.add_argument(

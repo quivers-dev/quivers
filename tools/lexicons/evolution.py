@@ -365,7 +365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         0 when every rule holds, 1 when one is broken or the baseline cannot
         be read.
     """
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT, help="the lexicon tree")
     base = parser.add_mutually_exclusive_group(required=True)
     base.add_argument("--against", metavar="REV", help="a git revision")
