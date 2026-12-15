@@ -232,9 +232,12 @@ def _in_place(func: Callable[..., object], kwargs: Mapping[str, object]) -> bool
     Returns
     -------
     bool
-        True for in-place tensor methods (``add_``, ``__iadd__``) and
-        calls writing to ``out``.
+        True for in-place tensor methods (``add_``, ``__iadd__``),
+        operations whose schema mutates an argument, and calls writing
+        to ``out``.
     """
+    if isinstance(func, OpOverload):
+        return func._schema.is_mutable
     name = getattr(func, "__name__", "")
     return (
         "out" in kwargs
@@ -578,7 +581,11 @@ class _Recorder(TorchFunctionMode):
             leaves = pytree.tree_leaves(result)
             if self.seeded:
                 self.draws_from(arguments, leaves)
-            if func in _GUARDS:
+            if func in _GUARDS or (
+                isinstance(func, OpOverload)
+                and not effect
+                and not any(isinstance(leaf, torch.Tensor) for leaf in leaves)
+            ):
                 if not constant:
                     name = self.fresh("g")
                     code = f"{name} = {self.call_text(func, args, kwargs)}"
@@ -683,6 +690,119 @@ class _Provenance(TorchDispatchMode):
         return result
 
 
+class _Physical(TorchDispatchMode):
+    """Records the operations of one run below every transform.
+
+    Under ``torch.func.vmap`` the torch calls of a run act on batched
+    tensors, which a graph cannot replay; the operations the dispatcher
+    runs beneath the transforms act on the physical tensors, a batch of
+    positions at a time. This mode records those, into a recorder's
+    lines, so a mapped run replays as its physical operations.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder whose lines it writes.
+    """
+
+    def __init__(self, recorder: _Recorder) -> None:
+        super().__init__()
+        self.recorder = recorder
+
+    def __torch_dispatch__(
+        self,
+        func: OpOverload,
+        types: Sequence[type],
+        args: Sequence[object] = (),
+        kwargs: Mapping[str, object] | None = None,
+    ) -> object:
+        """Run and record one operation.
+
+        Parameters
+        ----------
+        func : OpOverload
+            The operation.
+        types : Sequence[type]
+            The tensor types among the arguments.
+        args : Sequence[object]
+            Its arguments.
+        kwargs : Mapping[str, object] | None
+            Its keyword arguments.
+
+        Returns
+        -------
+        object
+            What the operation returns.
+        """
+        del types
+        given = dict(kwargs or {})
+        recorder = self.recorder
+        if recorder.refusal is None and torch.is_grad_enabled():
+            if any(
+                isinstance(leaf, torch.Tensor) and leaf.requires_grad
+                for leaf in pytree.tree_leaves((args, given))
+            ):
+                recorder.refusal = (
+                    "the run's operations carry gradients, which a graph of "
+                    "operations beneath autograd does not record"
+                )
+
+        def run() -> object:
+            if torch.Tag.dynamic_output_shape in func.tags:
+                recorder.dynamic = True
+            if torch.Tag.nondeterministic_seeded in func.tags:
+                recorder.seeded = True
+            return func(*args, **given)
+
+        return recorder.record(func, args, given, run)
+
+
+class _Exits(TorchFunctionMode):
+    """Refuses a physical trace of a run that hands tensor data to NumPy.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder to refuse.
+    """
+
+    def __init__(self, recorder: _Recorder) -> None:
+        super().__init__()
+        self.recorder = recorder
+
+    def __torch_function__(
+        self,
+        func: Callable[..., T],
+        types: Sequence[type],
+        args: Sequence[object] = (),
+        kwargs: Mapping[str, object] | None = None,
+    ) -> T:
+        """Run one torch call, refusing the trace at an exit.
+
+        Parameters
+        ----------
+        func : Callable[..., T]
+            The torch function or tensor method.
+        types : Sequence[type]
+            The tensor types among the arguments.
+        args : Sequence[object]
+            Its arguments.
+        kwargs : Mapping[str, object] | None
+            Its keyword arguments.
+
+        Returns
+        -------
+        T
+            What the call returns.
+        """
+        del types
+        if func in _EXITS and self.recorder.refusal is None:
+            self.recorder.refusal = (
+                f"the run hands tensor data to {getattr(func, '__name__', func)}"
+            )
+        return func(*args, **(kwargs or {}))
+
+
 def _leaf_paths(value: object, root: str) -> list[str]:
     """The source text that reads each leaf of a nested result.
 
@@ -757,19 +877,26 @@ def _recorded_apply(
 
 
 @contextmanager
-def _recording(recorder: _Recorder) -> Iterator[None]:
+def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
     """Record the torch calls of the enclosed run.
 
     Parameters
     ----------
     recorder : _Recorder
         The recorder.
+    physical : bool
+        Whether to record the operations beneath every transform instead
+        of the torch calls.
 
     Yields
     ------
     None
         While the run is recorded.
     """
+    if physical:
+        with _Physical(recorder), _Exits(recorder):
+            yield
+        return
     with _PATCH:
         Function.apply = classmethod(_recorded_apply)  # type: ignore[method-assign,assignment]
         _ACTIVE.append(recorder)
@@ -842,9 +969,48 @@ class TracedGraph:
         leaves = pytree.tree_leaves(args)
         return self.graph(*(leaves[position] for position in self.tensors))
 
+    def call(
+        self,
+        tensors: Sequence[torch.Tensor],
+        fn: Callable[..., T],
+        args: tuple[object, ...],
+    ) -> T:
+        """Run the graph, or the function where the graph's run would differ.
+
+        Parameters
+        ----------
+        tensors : Sequence[torch.Tensor]
+            The tensors among the arguments, in order.
+        fn : Callable[..., T]
+            The function the graph was traced from.
+        args : tuple[object, ...]
+            Its arguments, of which ``tensors`` are the tensors.
+
+        Returns
+        -------
+        T
+            What ``fn(*args)`` returns.
+
+        Raises
+        ------
+        Exception
+            Whatever ``fn(*args)`` raises.
+        """
+        generators = self.generators
+        states = [generator.get_state() for generator in generators]
+        try:
+            return cast(T, self.graph(*tensors))
+        except Exception:  # noqa: BLE001
+            # A guard differs or a replayed call raises: the function takes
+            # the path the graph did not, or raises its error, drawing
+            # from the generators as they were before the graph drew.
+            for generator, state in zip(generators, states, strict=True):
+                generator.set_state(state)
+            return fn(*args)
+
 
 def trace(
-    fn: Callable[..., T], args: tuple[object, ...]
+    fn: Callable[..., T], args: tuple[object, ...], physical: bool = False
 ) -> tuple[T, TracedGraph | str]:
     """Run a function once and compile its torch calls to a graph.
 
@@ -854,6 +1020,11 @@ def trace(
         The function.
     args : tuple[object, ...]
         Its arguments: a pytree of tensors and Python values.
+    physical : bool
+        Record the operations beneath every transform rather than the
+        torch calls: for a function that maps a run over positions with
+        ``torch.func.vmap``. A physical graph replays beneath autograd,
+        so a run whose operations carry gradients is refused.
 
     Returns
     -------
@@ -872,7 +1043,7 @@ def trace(
     )
     inputs = [cast(torch.Tensor, leaves[index]) for index in positions]
     recorder = _Recorder(inputs)
-    with _recording(recorder):
+    with _recording(recorder, physical):
         result = fn(*args)
     if recorder.refusal is not None:
         return result, recorder.refusal
@@ -881,6 +1052,9 @@ def trace(
         output = recorder.text(result)
     except TraceRefused as refusal:
         return result, refusal.reason
+    held = _aliased_constant(recorder, inputs)
+    if held is not None:
+        return result, held
     roots = set(recorder.uses) | {_base(name) for name, _ in recorder.guards}
     lines = _live(recorder.lines, roots)
     body = [line.code for line in lines]
@@ -898,6 +1072,50 @@ def trace(
     calls = len(lines)
     generators = tuple(recorder.generators.values())
     return result, TracedGraph(graph, tree, positions, source, calls, generators)
+
+
+def _aliased_constant(
+    recorder: _Recorder, inputs: Sequence[torch.Tensor]
+) -> str | None:
+    """Why a graph cannot hold its constants, if one shares an argument's memory.
+
+    A constant that shares memory with an argument was made from it by
+    an operation the recorder did not see (a view taken inside a
+    transform); held by reference, it would keep the traced argument's
+    data.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder.
+    inputs : Sequence[torch.Tensor]
+        The argument tensors.
+
+    Returns
+    -------
+    str | None
+        The refusal, or ``None`` when no constant shares an argument's
+        memory.
+    """
+    memory = {
+        tensor.untyped_storage().data_ptr()
+        for tensor in inputs
+        if tensor.layout == torch.strided and tensor.untyped_storage().nbytes()
+    }
+    for name in recorder.constants.values():
+        value = recorder.namespace[name]
+        if (
+            isinstance(value, torch.Tensor)
+            and id(value) not in recorder.folded
+            and value.layout == torch.strided
+            and value.untyped_storage().nbytes()
+            and value.untyped_storage().data_ptr() in memory
+        ):
+            return (
+                "a tensor the run made from an argument, outside the recorded "
+                "calls, is used by a later call"
+            )
+    return None
 
 
 def _layout(value: torch.Tensor) -> Layout:
@@ -997,6 +1215,7 @@ class GraphCache:
         key: Hashable,
         fn: Callable[..., T],
         args: tuple[object, ...],
+        physical: bool = False,
     ) -> T:
         """Call a function through the graph of its key.
 
@@ -1014,6 +1233,8 @@ class GraphCache:
             The function.
         args : tuple[object, ...]
             Its arguments.
+        physical : bool
+            Record the operations beneath every transform (see `trace`).
 
         Returns
         -------
@@ -1025,6 +1246,79 @@ class GraphCache:
         Exception
             Whatever ``fn(*args)`` raises.
         """
+        entry = self._entry(owner, key)
+        if entry is None:
+            result, traced = trace(fn, args, physical)
+            self._graphs[owner][key] = traced
+            return result
+        if isinstance(entry, str):
+            return fn(*args)
+        leaves = pytree.tree_leaves(args)
+        return entry.call([leaves[index] for index in entry.tensors], fn, args)
+
+    def call_flat(
+        self,
+        owner: _Owner,
+        key: Hashable,
+        fn: Callable[..., T],
+        tensors: tuple[torch.Tensor, ...],
+        physical: bool = False,
+    ) -> T:
+        """Call a function of tensors alone through the graph of its key.
+
+        `call` for a function whose arguments are all tensors, without
+        flattening them; the caller's key must fix everything else the
+        run reads, as `signature` does.
+
+        Parameters
+        ----------
+        owner : _Owner
+            What the graphs are kept with; they go when it goes.
+        key : Hashable
+            The key.
+        fn : Callable[..., T]
+            The function.
+        tensors : tuple[torch.Tensor, ...]
+            Its arguments.
+        physical : bool
+            Record the operations beneath every transform (see `trace`).
+
+        Returns
+        -------
+        T
+            What ``fn(*tensors)`` returns.
+
+        Raises
+        ------
+        Exception
+            Whatever ``fn(*tensors)`` raises.
+        """
+        entry = self._entry(owner, key)
+        if entry is None:
+            result, traced = trace(fn, tensors, physical)
+            self._graphs[owner][key] = traced
+            return result
+        if isinstance(entry, str):
+            return fn(*tensors)
+        return entry.call(tensors, fn, tensors)
+
+    def _entry(self, owner: _Owner, key: Hashable) -> TracedGraph | str | None:
+        """The graph or refusal of a key, made most recent, or room for one.
+
+        Parameters
+        ----------
+        owner : _Owner
+            The owner.
+        key : Hashable
+            The key.
+
+        Returns
+        -------
+        TracedGraph | str | None
+            The entry, or ``None`` when the key has none yet, in which
+            case the least recently used key is dropped if the owner is
+            at capacity.
+        """
         graphs = self._graphs.get(owner)
         if graphs is None:
             graphs = {}
@@ -1033,22 +1327,9 @@ class GraphCache:
         if entry is None:
             if len(graphs) >= self.capacity:
                 del graphs[next(iter(graphs))]
-            result, traced = trace(fn, args)
-            graphs[key] = traced
-            return result
+            return None
         graphs[key] = entry
-        if isinstance(entry, str):
-            return fn(*args)
-        states = [generator.get_state() for generator in entry.generators]
-        try:
-            return cast(T, entry.replay(args))
-        except Exception:  # noqa: BLE001
-            # A guard differs or a replayed call raises: the function takes
-            # the path the graph did not, or raises its error, drawing
-            # from the generators as they were before the graph drew.
-            for generator, state in zip(entry.generators, states, strict=True):
-                generator.set_state(state)
-            return fn(*args)
+        return entry
 
 
 __all__ = [
