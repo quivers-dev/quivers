@@ -1,0 +1,296 @@
+"""Aten graphs replay a recorded run exactly, and refuse what they cannot replay.
+
+Every comparison with the function itself is exact (``torch.equal``): a
+graph replays the same aten calls on the same operands in the same order,
+so a tolerance would hide a wrong replay.
+
+Cover:
+
+1. Values and gradients equal the function's at new inputs; calls reading
+   no input are folded and not replayed.
+2. Guards: a branch on data, a support check that raises, and a numeric
+   read each send an input taking another path to the caller.
+3. Held tensors: an in-place update of a datum makes the graph stale and
+   `AtenGraphs` records again; a tensor that requires a gradient is read
+   at every call, so an optimizer's update is seen.
+4. Random draws are replayed from the generator, drawing what the
+   function draws.
+5. Refusals: an in-place update of an input or a datum, input-dependent
+   data handed to NumPy, a result that is not a tensor.
+6. The potential of a compiled program evaluates its graph, not its plan,
+   after the first call, and agrees with its exact path bit for bit.
+"""
+
+from __future__ import annotations
+
+import pytest
+import torch
+from torch.distributions import Normal
+
+from quivers._aten_graph import (
+    AtenGraphs,
+    GraphRefused,
+    record_graph,
+    registration_epoch,
+)
+from quivers.continuous.programs import MonadicProgram
+from quivers.dsl import loads
+from quivers.effects.joint_plan import JointPlan
+from quivers.inference.mcmc import PotentialFn
+from quivers.inference.registry import LatentRegistry
+from quivers.inference.trace import trace
+
+DATA = torch.linspace(-1.0, 2.0, 7, dtype=torch.float64)
+
+
+def _density_and_gradient(
+    position: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """A validated normal likelihood of the data at a location and log scale.
+
+    Parameters
+    ----------
+    position : torch.Tensor
+        ``(loc, log_scale)``.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The log density and its gradient.
+    """
+    with torch.enable_grad():
+        leaf = position.detach().clone().requires_grad_(True)
+        scale = leaf[1].exp()
+        prior = Normal(0.0, 1.0, validate_args=True).log_prob(leaf).sum()
+        value = Normal(leaf[0], scale, validate_args=True).log_prob(DATA).sum()
+        total = prior + value
+        (gradient,) = torch.autograd.grad(total, leaf)
+    return total.detach(), gradient
+
+
+def _positions() -> list[torch.Tensor]:
+    generator = torch.Generator().manual_seed(7)
+    return [torch.randn(2, generator=generator, dtype=torch.float64) for _ in range(6)]
+
+
+def test_replay_equals_the_function_at_new_inputs() -> None:
+    start = torch.tensor([0.1, -0.2], dtype=torch.float64)
+    graph, results = record_graph(_density_and_gradient, [start])
+    expected = _density_and_gradient(start)
+    assert torch.equal(results[0], expected[0])
+    assert torch.equal(results[1], expected[1])
+    for position in _positions():
+        replayed = graph.run([position])
+        assert replayed is not None
+        exact = _density_and_gradient(position)
+        assert torch.equal(replayed[0], exact[0])
+        assert torch.equal(replayed[1], exact[1])
+
+
+def test_calls_reading_no_input_are_folded() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        constant = (DATA.exp() * 3.0).log().sum()
+        return (position * constant,)
+
+    graph, _ = record_graph(function, [torch.ones(2, dtype=torch.float64)])
+    assert graph.operations == 1
+    position = torch.tensor([2.0, -1.0], dtype=torch.float64)
+    replayed = graph.run([position])
+    assert replayed is not None
+    assert torch.equal(replayed[0], function(position)[0])
+
+
+def test_a_branch_on_data_is_guarded() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        if bool(position.sum() > 0):
+            return (position.exp(),)
+        return (-position,)
+
+    graph, _ = record_graph(function, [torch.ones(3)])
+    assert graph.run([torch.full((3,), 2.0)]) is not None
+    assert graph.run([torch.full((3,), -2.0)]) is None
+
+
+def test_a_numeric_read_is_guarded() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        count = int(position.round().sum().item())
+        return (position * count,)
+
+    graph, _ = record_graph(function, [torch.tensor([1.0, 2.0])])
+    same = graph.run([torch.tensor([1.2, 1.9])])
+    assert same is not None and torch.equal(same[0], torch.tensor([1.2, 1.9]) * 3)
+    assert graph.run([torch.tensor([5.0, 2.0])]) is None
+
+
+def test_a_support_check_that_would_raise_is_guarded() -> None:
+    def function(scale: torch.Tensor) -> tuple[torch.Tensor]:
+        return (Normal(0.0, scale, validate_args=True).log_prob(DATA).sum(),)
+
+    graph, _ = record_graph(function, [torch.tensor(1.0, dtype=torch.float64)])
+    assert graph.run([torch.tensor(2.0, dtype=torch.float64)]) is not None
+    assert graph.run([torch.tensor(0.0, dtype=torch.float64)]) is None
+    with pytest.raises(ValueError):
+        function(torch.tensor(0.0, dtype=torch.float64))
+
+
+def test_an_updated_datum_makes_the_graph_stale_and_is_recorded_again() -> None:
+    datum = torch.arange(4.0)
+
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        return (position * datum.sum(),)
+
+    graphs = AtenGraphs()
+    first = graphs.run("key", function, [torch.ones(4)])
+    assert first is not None and torch.equal(first[0], torch.full((4,), 6.0))
+    datum.add_(1.0)
+    again = graphs.run("key", function, [torch.ones(4)])
+    assert again is not None and torch.equal(again[0], torch.full((4,), 10.0))
+    entry = graphs.entry("key")
+    assert entry is not None and not isinstance(entry, str) and not entry.stale
+
+
+def test_a_parameter_is_read_at_every_call() -> None:
+    weight = torch.ones(3, requires_grad=True)
+
+    def function(position: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        with torch.enable_grad():
+            loss = (weight * position).square().sum()
+            (gradient,) = torch.autograd.grad(loss, weight)
+        return loss.detach(), gradient
+
+    graph, _ = record_graph(function, [torch.ones(3)])
+    with torch.no_grad():
+        weight.mul_(2.0)
+    replayed = graph.run([torch.ones(3)])
+    assert replayed is not None
+    exact = function(torch.ones(3))
+    assert torch.equal(replayed[0], exact[0]) and replayed[0].item() == 12.0
+    assert torch.equal(replayed[1], exact[1])
+
+
+def test_random_draws_are_replayed_from_their_generator() -> None:
+    def function(location: torch.Tensor) -> tuple[torch.Tensor]:
+        return (location + torch.randn(5, dtype=torch.float64),)
+
+    location = torch.zeros(5, dtype=torch.float64)
+    torch.manual_seed(3)
+    graph, first = record_graph(function, [location])
+    replays = [graph.run([location]) for _ in range(3)]
+    torch.manual_seed(3)
+    exact = [function(location) for _ in range(4)]
+    assert torch.equal(first[0], exact[0][0])
+    for replayed, expected in zip(replays, exact[1:], strict=True):
+        assert replayed is not None and torch.equal(replayed[0], expected[0])
+
+
+def test_an_in_place_update_of_an_input_is_refused() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        position.mul_(2.0)
+        return (position,)
+
+    with pytest.raises(GraphRefused, match="in place"):
+        record_graph(function, [torch.ones(2)])
+
+
+def test_an_in_place_update_of_a_datum_is_refused() -> None:
+    datum = torch.zeros(2)
+
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        datum.add_(position)
+        return (datum * 1.0,)
+
+    with pytest.raises(GraphRefused, match="in place"):
+        record_graph(function, [torch.ones(2)])
+
+
+def test_dependent_data_handed_to_numpy_is_refused() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        doubled = position * 2.0
+        return (torch.as_tensor(doubled.numpy().copy()),)
+
+    with pytest.raises(GraphRefused, match="numpy"):
+        record_graph(function, [torch.ones(2)])
+
+
+def test_a_result_that_is_not_a_tensor_is_refused() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor, float]:
+        return position * 2.0, 1.0
+
+    with pytest.raises(GraphRefused, match="other than tensors"):
+        record_graph(function, [torch.ones(2)])  # type: ignore[arg-type]
+
+
+def test_a_refused_or_raising_key_leaves_the_exact_path_to_the_caller() -> None:
+    graphs = AtenGraphs()
+
+    def refused(position: torch.Tensor) -> tuple[torch.Tensor]:
+        position.add_(1.0)
+        return (position,)
+
+    def raising(position: torch.Tensor) -> tuple[torch.Tensor]:
+        raise ValueError(f"no value at {position}")
+
+    assert graphs.run("refused", refused, [torch.ones(1)]) is None
+    assert isinstance(graphs.entry("refused"), str)
+    assert graphs.run("raising", raising, [torch.ones(1)]) is None
+    assert graphs.entry("raising") is None
+
+
+def test_assigning_a_parameter_advances_the_registration_epoch() -> None:
+    module = torch.nn.Linear(2, 2)
+    before = registration_epoch()
+    module.weight = torch.nn.Parameter(torch.zeros(2, 2))
+    assert registration_epoch() > before
+
+
+_SOURCE = """
+object Row : FinSet 12
+object Column : FinSet 3
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+    let beta : Column <- sample Normal(loc=0.0, scale=1.0)
+    let sigma <- sample HalfNormal(scale=1.0)
+    let mean = matmul(design, beta)
+    observe y : Row <- Normal(loc=mean, scale=sigma)
+    return y
+
+export regression
+"""
+
+
+def test_a_potential_replays_its_graph_and_agrees_with_its_exact_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    generator = torch.Generator().manual_seed(12)
+    design = torch.randn(12, 3, generator=generator)
+    observations = {"design": design, "y": design @ torch.ones(3)}
+    x = torch.zeros(1, 1)
+    recorded = trace(program, x, observations=dict[str, object](observations))
+    registry = LatentRegistry.from_trace(program, recorded)
+    potential = PotentialFn(program, registry, x, observations)
+    exact = PotentialFn(program, registry, x, observations)
+    exact._own_density = False
+    potential.value_and_grad(torch.zeros(4))
+    scored: list[int] = []
+    original = JointPlan.score
+
+    def counting(self: JointPlan, *args: object, **kwargs: object) -> object:
+        scored.append(1)
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(JointPlan, "score", counting)
+    for position in _positions():
+        z = torch.cat([position.float(), position[:2].float()])
+        graph_value, graph_gradient = potential.value_and_grad(z)
+        assert not scored
+        exact_value, exact_gradient = exact.value_and_grad(z)
+        assert scored
+        scored.clear()
+        assert torch.equal(graph_value, exact_value)
+        assert torch.equal(graph_gradient, exact_gradient)
+    rejected = torch.tensor([0.0, 0.0, 0.0, -200.0])
+    value, gradient = potential.value_and_grad(rejected)
+    assert torch.equal(value, exact.value_and_grad(rejected)[0])
+    assert torch.equal(gradient, torch.zeros(4))
