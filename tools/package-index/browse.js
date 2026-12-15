@@ -27,7 +27,7 @@ export function pagination({ count, page, total }, move) {
     return row;
 }
 
-export function packageRows(items, { nodes, summary, publisherLink, open, versionState }) {
+export function packageRows(items, { nodes, summary, publisherLink, publisherName, open, versionState }) {
     const table = el("ul", null, "qv-catalog");
     for (const item of items) {
         const newest = latestRelease(item);
@@ -39,6 +39,9 @@ export function packageRows(items, { nodes, summary, publisherLink, open, versio
         by.classList.add("qv-by");
         const heading = el("div", null, "qv-list-heading");
         heading.append(title, by);
+        // One row per lineage: the head, with the publications it moved from.
+        const moved = item.lineage?.publications.slice(0, -1) ?? [];
+        if (moved.length) heading.append(el("small", "moved from " + moved.map(p => publisherName(p.did)).join(", "), "qv-moved-from-row"));
         main.append(heading);
         const description = item.metadata?.description || (newest && summary(newest));
         if (description) main.append(el("p", description));

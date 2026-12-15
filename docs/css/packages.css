@@ -518,13 +518,16 @@
 }
 
 /* The views share a release. The arrow runs from an importer to its import. */
+/* The views stay on one row; a narrow screen scrolls the row. */
 .qv-views {
     display: flex;
-    flex-wrap: wrap;
     gap: 0 min(2.25vw, 1.45rem);
     margin: .8rem 0;
     border-bottom: 1px solid var(--qv-rail);
+    overflow-x: auto;
+    scrollbar-width: none;
 }
+.qv-views::-webkit-scrollbar { display: none; }
 #qv-packages .qv-views a {
     color: var(--qv-muted);
     white-space: nowrap;
@@ -700,3 +703,93 @@
 #qv-packages .qv-network-list > summary::before { display: none; }
 #qv-packages .qv-network-list section h3 { margin: .55rem 0 .3rem; font-size: .83rem; }
 .qv-network-list small { display: block; color: var(--qv-muted); overflow-wrap: anywhere; }
+
+/* Provenance. A succession is a double stroke, a derivation an arrow; a
+   claim not yet established is dashed, a withdrawn one dashed and muted. */
+.qv-network [data-direction="derived-from"] { --edge: var(--qv-network-incoming); }
+.qv-network [data-direction="derived-into"] { --edge: var(--qv-network-outgoing); }
+.qv-network [data-direction="same-package"] { --edge: var(--qv-success); }
+.qv-network [data-direction="sources"] { --edge: var(--qv-witness); }
+.qv-network [data-direction="members"] { --edge: var(--qv-network-context); }
+.qv-network-plot path[data-kind="succession"] { stroke-width: 4.5; }
+.qv-network-plot path.qv-edge-gap { stroke: var(--qv-surface); stroke-width: 1.5; }
+.qv-network-plot path[data-kind="membership"] { stroke-width: 1; }
+.qv-network-plot path[data-state="claimed"] { stroke-dasharray: 6 4; }
+.qv-network-plot path:is([data-state="disputed"], [data-state="revoked"]) { stroke-dasharray: 2 4; opacity: .45; }
+.qv-network-plot path.qv-edge-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.qv-network-node[data-kind="workspace"] .qv-network-dot { border-radius: 3px; }
+.qv-network-node[data-kind="file"] .qv-network-dot { border-radius: 2px; border-style: dashed; background: var(--qv-surface); }
+#qv-packages .qv-network-plot[data-graph="modules"] .qv-network-node[data-kind="source-module"] {
+    grid-template-areas: "dot" "name" "version";
+}
+#qv-packages .qv-network-plot[data-graph="modules"] .qv-network-node[data-kind="source-module"][data-label-above] {
+    grid-template-areas: "version" "name" "dot";
+}
+.qv-network-node[data-identical] small { color: var(--qv-success); }
+#qv-packages .qv-claim-details { margin-inline-start: .5rem; padding: .1rem .4rem; font-size: .66rem; }
+.qv-network-list li[data-state="claimed"] > a { text-decoration-style: dashed; }
+
+.qv-chip {
+    display: inline-block;
+    padding: 0 .4rem;
+    border: 1px solid var(--qv-rail);
+    border-radius: 999px;
+    color: var(--qv-ink);
+    font-size: .66rem;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+.qv-chip:is([data-state="established"], [data-state="verified"], [data-state="same"]) { border-color: var(--qv-success); color: var(--qv-success); }
+.qv-chip:is([data-state="claimed"], [data-state="renamed"]) { border-style: dashed; }
+.qv-chip:is([data-state="adapted"], [data-state="dropped"]) { border-color: var(--qv-witness); color: var(--qv-witness); }
+.qv-chip:is([data-state="disputed"], [data-state="revoked"], [data-state="inconsistent"]) { color: var(--qv-muted); }
+
+.qv-provenance-notices:empty { display: none; }
+#qv-packages :is(.qv-moved-from, .qv-developed-in) { margin: .15rem 0; color: var(--qv-muted); font-size: .73rem; overflow-wrap: anywhere; }
+#qv-packages .qv-banner {
+    margin: .55rem 0;
+    padding: .5rem .75rem;
+    border-inline-start: 3px solid var(--qv-witness);
+    background: var(--qv-surface);
+    font-size: .75rem;
+    overflow-wrap: anywhere;
+}
+#qv-packages .qv-banner p { margin: 0 0 .2rem; }
+#qv-packages .qv-claimed-note { border-inline-start-style: dashed; color: var(--qv-muted); }
+#qv-packages .qv-moved-from-row { color: var(--qv-muted); font-size: .66rem; }
+#qv-packages .qv-orphans h2 { margin: 1rem 0 .3rem; font-size: 1rem; }
+#qv-packages .qv-orphans p { margin: 0 0 .3rem; color: var(--qv-muted); font-size: .72rem; }
+
+.qv-claim { display: grid; gap: .35rem; }
+#qv-packages .qv-claim :is(h4, p) { margin: .3rem 0 .1rem; }
+#qv-packages .qv-claim h4 { font-size: .75rem; }
+#qv-packages .qv-edge-label { color: var(--qv-ink); font-weight: 600; }
+.qv-claim-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem .7rem; margin: 0; font-size: .72rem; }
+.qv-claim-facts dt { color: var(--qv-muted); }
+#qv-packages .qv-claim-facts dd { margin: 0; overflow-wrap: anywhere; }
+#qv-packages :is(.qv-evidence, .qv-coverage, .qv-carried, .qv-drops, .qv-member-map) { margin: 0; padding-inline-start: 1rem; font-size: .72rem; }
+.qv-evidence li { display: flex; flex-wrap: wrap; gap: .1rem .5rem; }
+#qv-packages .qv-evidence code { font-size: .64rem; overflow-wrap: anywhere; }
+.qv-evidence time { color: var(--qv-muted); }
+.qv-drops li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; }
+.qv-drops small { flex-basis: 100%; color: var(--qv-muted); }
+.qv-component-table { overflow-x: auto; }
+#qv-packages .qv-components table { width: 100%; margin: .2rem 0 .5rem; border-collapse: collapse; font-size: .7rem; }
+#qv-packages .qv-components caption { text-align: start; color: var(--qv-muted); font: .68rem var(--md-code-font-family); }
+#qv-packages .qv-components :is(th, td) { padding: .2rem .4rem; border-bottom: 1px solid var(--qv-faint); text-align: start; vertical-align: top; }
+#qv-packages .qv-components td code { font-size: .66rem; overflow-wrap: anywhere; }
+.qv-components td small { display: block; color: var(--qv-muted); }
+#qv-packages .qv-problems { margin: .65rem 0; font-size: .72rem; }
+#qv-packages .qv-problems ul { margin: .2rem 0; padding-inline-start: 1rem; }
+#qv-packages .qv-problems code { font-size: .64rem; overflow-wrap: anywhere; }
+
+#qv-packages .qv-workspace-provenance h2 { margin: 1rem 0 .45rem; font-size: 1.1rem; }
+#qv-packages .qv-workspace-claims { margin: 0; padding: 0; list-style: none; }
+#qv-packages .qv-workspace-claims > li { margin: 0 0 .5rem; padding: .45rem .6rem; border-inline-start: 2px solid var(--qv-success); background: var(--qv-surface); }
+#qv-packages .qv-workspace-claims > li[data-state="claimed"] { border-inline-start-style: dashed; }
+#qv-packages .qv-workspace-claims > li.qv-withdrawn { border-color: var(--qv-rail); color: var(--qv-muted); }
+#qv-packages .qv-workspace-claims p { margin: 0; overflow-wrap: anywhere; }
+#qv-packages .qv-workspace-claims h4 { margin: .3rem 0 .1rem; font-size: .72rem; color: var(--qv-muted); }
+#qv-packages .qv-workspace-graph { margin: .55rem 0 0; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--qv-ink); }
+#qv-packages .qv-workspace-graph > summary { margin: 0; background: var(--qv-surface); color: var(--qv-ink); cursor: pointer; }
+#qv-packages .qv-workspace-graph > summary::before { display: none; }

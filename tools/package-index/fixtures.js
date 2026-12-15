@@ -78,6 +78,7 @@ export const tid = n => "3mbx2c7xkqk" + ALPHABET[Math.floor(n / 32) % 32] + ALPH
 const hash = (seed, size = 64) => createHash("sha256").update(seed).digest("hex").slice(0, size);
 export const OLD_COMMIT = "0bd7cb77621116ded5a517a7471ad67082e7e4b9";
 export const NEW_COMMIT = "c".repeat(40);
+export const ORPHAN_COMMIT = "d".repeat(40);
 export const OLD_GIT = "https://github.com/example/parser-linking";
 export const NEW_GIT = "https://github.com/example/recordings";
 
@@ -132,7 +133,7 @@ export function provenanceNetwork() {
     const fresh = { git: NEW_GIT, commit: NEW_COMMIT };
     const newTimecourse = publish(INDEX, "timecourse", "0.1.0", { ...fresh, subdir: "packages/timecourse", modules: moved });
     // Published by the predecessor after the move: an orphan, not a version of the package.
-    const orphan = publish(MOVER, "timecourse", "0.2.0", { ...old, subdir: "packages/timecourse", modules: moved });
+    const orphan = publish(MOVER, "timecourse", "0.2.0", { ...old, commit: ORPHAN_COMMIT, subdir: "packages/timecourse", modules: moved });
     const targets = {
         eeg: ["eeg", "eeg.forward"], meg: ["meg", "meg.forward"], fmri: ["fmri", "fmri.hrf", "fmri.balloon"],
         reading: ["reading", "reading.durations"], response_core: ["response_core", "response_core.kernels"],

@@ -58,7 +58,22 @@ export function workspaceRelease(item, release, options) {
     commit.append("Commit ", el("code", release.commit));
     sources.append(commit);
     header.append(sources);
-    page.append(options.anchor("‹ Workspaces", "?view=workspaces"), header, el("h2", "Pinned members"));
+    page.append(options.anchor("‹ Workspaces", "?view=workspaces"), header);
+    if (options.provenance) {
+        page.append(options.provenance);
+        // The workspace graph draws the claims above as edges between
+        // workspace releases, and the pinned members on request.
+        const toggle = el("details", null, "qv-workspace-graph");
+        toggle.append(el("summary", "Workspace graph"), el("div"));
+        // Opening the details, by the reader or here, fires its toggle event.
+        toggle.ontoggle = () => {
+            options.toggleGraph(toggle.open);
+            if (toggle.open) void options.graph(toggle.lastElementChild);
+        };
+        toggle.open = Boolean(options.graphOpen);
+        page.append(toggle);
+    }
+    page.append(el("h2", "Pinned members"));
 
     const list = el("ul", null, "qv-members");
     for (const member of release.members) {

@@ -1,6 +1,10 @@
 import { avatarIcon, editButton, el } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
-import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA } from "./catalog.js";
+import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA,
+    INDEX, SUCCESSION, DERIVATION, WORKSPACE_DERIVATION, ENDORSEMENT, REVOCATION } from "./catalog.js";
+import { evaluateClaims, parseClaims, parseEvidence, provenanceGraph, recordView } from "./provenance.js";
+import { edgeDetails, labelEdges, orphanSection, packageNotices, provenancePane, sourceModules, versionLabel,
+    workspaceGraph, workspaceProvenance } from "./provenance-view.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
 import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
 import { latestRelease, packageConnections, packageOrder, profileFields, shortDescription } from "./discovery.js";
@@ -105,7 +109,7 @@ function releaseData(entries) {
     return section;
 }
 
-function releaseDetails(item, release, publisherLink) {
+function releaseDetails(item, release, publisherLink, accountName) {
     const details = el("details", null, "qv-release");
     const body = el("div", null, "qv-release-body");
     const dependencies = el("section");
@@ -136,9 +140,14 @@ function releaseDetails(item, release, publisherLink) {
         else pins.lastElementChild.textContent = value;
     }
     if (release.quivers) field("Quivers", release.quivers);
+    if (release.subdir) field("Directory", release.subdir, true);
     field("Commit", release.commit, true);
+    // A version of a lineage names the publication that published it, and
+    // any within-version republication with the same content.
+    if (release.publisher && release.publisher !== item.did) field("Published by", accountName(release.publisher));
     field("Version record", release.uri, true);
     field("Record CID", release.cid, true);
+    for (const pair of release.pairs ?? []) field("Republished by " + accountName(pair.publisher), pair.uri, true);
     sources.append(resources, pins);
     body.append(dependencies, sources);
     if (release.data?.length) body.append(releaseData(release.data));
@@ -183,12 +192,12 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const client = registry(fetch, signal);
     const results = new Map(), grants = new Map(), failed = new Set(), finished = new Map();
     const editedMetadata = new Map();
-    const graphMemory = { catalog: {}, packages: {}, moduleKey: "", modules: {} };
+    const graphMemory = { catalog: {}, packages: {}, provenance: {}, workspaces: {}, moduleKey: "", modules: {} };
     const workspaceResults = new Map(), workspacesByPublisher = new Map(), workspaceFailures = new Set();
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
     let query, selected, workspace, publisher, topic, catalogView, selection = 0, pageController, position, displayedSearch;
     let pageNumber = 1, editing, pendingEditor, pendingDescription, graphController, resolvedSearch = null;
-    let drawCatalogGraph;
+    let drawCatalogGraph, workspaceGraphOpen = false, workspaceGraphController;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
     const search = root.querySelector("input[type=search]");
@@ -204,12 +213,72 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     document.body.classList.add("qv-index-active");
 
     let frame, view, firstGrantPage = false, catalogDirty = true, catalogItems, catalogNodes;
+    // Provenance records by repository, and the index's attestations. The
+    // claims are evaluated together whenever a record arrives.
+    const provenanceRecords = new Map(), requestedRepositories = new Set();
+    let indexAttestations = [], provenanceDirty = true, provenanceState;
+    function provenance() {
+        if (provenanceDirty) {
+            const items = [...results.values()];
+            const claims = [];
+            const evidence = { endorsements: [], revocations: [], attestations: parseEvidence(INDEX, indexAttestations).attestations };
+            for (const [did, records] of provenanceRecords) {
+                claims.push(...parseClaims(did, [SUCCESSION, DERIVATION, WORKSPACE_DERIVATION].flatMap(c => records[c] ?? [])));
+                const parsed = parseEvidence(did, [ENDORSEMENT, REVOCATION].flatMap(c => records[c] ?? []));
+                evidence.endorsements.push(...parsed.endorsements);
+                evidence.revocations.push(...parsed.revocations);
+            }
+            const view = recordView(items, [...workspaceResults.values()]);
+            const evaluated = evaluateClaims(claims, evidence, { indexes: [INDEX], view, packages: items });
+            const joined = evaluated.lineages;
+            provenanceState = { view, results: evaluated.results, lineages: joined,
+                lineageOf: uri => joined.byURI.get(uri)?.head.uri ?? uri };
+            provenanceDirty = false;
+        }
+        return provenanceState;
+    }
+    // Read a repository a claim names: its packages and its provenance.
+    function readRepository(did) {
+        if (requestedRepositories.has(did) || !identity(did)) return;
+        requestedRepositories.add(did);
+        void client.publisher(did).then(items => items.forEach(item => update({ kind: "package", item }))).catch(() => {});
+        void client.provenance(did).then(records => update({ kind: "provenance", did, records })).catch(() => {});
+    }
+    // The parties of every claim about a package are read, so that their
+    // endorsements and records can establish it.
+    function readParties(uri) {
+        const { results: claims } = provenance();
+        for (const { claim } of claims.values()) {
+            const publications = claim.kind === "succession" ? [claim.predecessor.uri, claim.successor.uri] :
+                claim.kind === "derivation" ? [...claim.sources, ...claim.targets].map(item => item.publication) :
+                    [claim.target, ...claim.sources].map(item => item.publication);
+            if (!publications.includes(uri)) continue;
+            for (const did of [claim.author, ...claim.parties]) readRepository(did);
+        }
+    }
+    function lineageItem(lineage, base) {
+        const head = base.get(lineage.head.uri) ?? lineage.head;
+        const grant = lineage.publications.map(publication => base.get(publication.uri)).find(item => item?.status);
+        return { ...head, status: grant?.status, versions: lineage.versions, lineage };
+    }
+    // One item per lineage: the head carries every version of the package.
+    function pageItem(uri) {
+        const lineage = provenance().lineages.byURI.get(uri);
+        if (!lineage || lineage.publications.length < 2 || lineage.head.uri !== uri) return results.get(uri);
+        return lineageItem(lineage, new Map([...results].map(([key, item]) => [key, { ...grants.get(key), ...item }])));
+    }
     function catalog() {
         if (catalogDirty) {
-            catalogItems = [...new Set([...grants.keys(), ...results.keys()])].map(uri => ({
+            const base = new Map([...new Set([...grants.keys(), ...results.keys()])].map(uri => [uri, {
                 ...grants.get(uri), ...results.get(uri),
-            }));
-            catalogNodes = packageConnections(catalogItems);
+            }]));
+            const { lineages: joined, lineageOf } = provenance();
+            catalogItems = [...base.values()].flatMap(item => {
+                const lineage = joined.byURI.get(item.uri);
+                if (!lineage || lineage.publications.length < 2) return [item];
+                return lineage.head.uri === item.uri ? [lineageItem(lineage, base)] : [];
+            });
+            catalogNodes = packageConnections(catalogItems, lineageOf);
             catalogDirty = false;
         }
         return { items: catalogItems, nodes: catalogNodes };
@@ -278,7 +347,12 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     }
 
     function rowOptions(nodes) {
-        return { nodes, summary, publisherLink, versionState, open: item => link(item.name, route(item.uri)) };
+        return { nodes, summary, publisherLink, publisherName: accountName, versionState, open: item => link(item.name, route(item.uri)) };
+    }
+
+    // A publisher as prose names it: its handle without the at sign, or its DID.
+    function accountName(did) {
+        return publisherName(did).replace(/^@/, "");
     }
 
     function movePage(number) {
@@ -314,13 +388,50 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             unavailable.append(empty("This workspace version is unavailable."), openWorkspace(item));
             return unavailable;
         }
+        const state = provenance();
+        const context = {
+            name: accountName, workspaceRoute, packageRoute: (uri, version) => route(uri, version),
+        };
+        const section = workspaceProvenance(release, state, context);
         return workspaceRelease(item, release, {
+            provenance: section,
+            graphOpen: workspaceGraphOpen,
+            toggleGraph: open => { workspaceGraphOpen = open; },
+            graph: section && (async container => {
+                workspaceGraphController?.abort();
+                workspaceGraphController = new AbortController();
+                const signal = AbortSignal.any([pageController.signal, workspaceGraphController.signal]);
+                const { showWorkspaceGraph } = await import("./graph.js");
+                if (signal.aborted) return;
+                showWorkspaceGraph(container, workspaceGraph(item, release, state, context), {
+                    memory: graphMemory.workspaces,
+                    focus: node => node.href,
+                    read: () => workspaceRoute(item.uri, release.version),
+                    publisher: publisherName,
+                }, signal, node => edgeDetails(node, state.results, provenanceContext(state)));
+            }),
             anchor: link, publisherLink, finished: finished.has("selected-packages"),
             packageRecord: uri => results.get(uri),
             memberLink: (member, owner, version) =>
                 link(member.name, route(member.uri, member.version, "", "", "", { uri: owner.uri, version: version.version })),
             changeVersion: version => navigate(workspaceRoute(item.uri, version), ".qv-workspace-head select"),
         });
+    }
+
+    // A file a derivation names, at its commit.
+    function fileURL(file) {
+        const url = publicURL(file.git);
+        if (url?.hostname === "github.com" || url?.hostname === "tangled.org")
+            return url.origin + url.pathname.replace(/\.git$/, "").replace(/\/$/, "") + "/blob/" + file.commit + "/" +
+                file.path.split("/").map(encodeURIComponent).join("/");
+        return url?.href;
+    }
+
+    function provenanceContext(state) {
+        return {
+            name: accountName, view: state.view, fileURL,
+            moduleRoute: target => route(target.publication, target.version, "", "", "modules") + "&sources=1",
+        };
     }
 
     function topicListing(container, items, nodes) {
@@ -389,12 +500,14 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 empty(needle ? "No publishers match this search." : "No publishers found yet."));
             withPagination(container, page);
         } else {
+            // A lineage matches through any of its publications.
+            const publicationsOf = item => item.lineage?.publications.map(publication => results.get(publication.uri) ?? publication) ?? [item];
             const list = available.filter(item =>
                 (scope.value === "all" || (scope.value === "official") === Boolean(item.status)) &&
-                (!needle || nameMatches(item.did) || [
-                    item.name, item.metadata?.description || "", ...(latestRelease(item)?.modules ?? []),
-                    ...(item.metadata?.tags ?? []).flatMap(tag => [tag.label, tag.uri || ""]),
-                ].some(value => value.toLowerCase().includes(needle)))).sort(packageOrder(nodes, sort.value));
+                (!needle || publicationsOf(item).some(publication => nameMatches(publication.did) || [
+                    publication.name, publication.metadata?.description || "", ...(latestRelease(item)?.modules ?? []),
+                    ...(publication.metadata?.tags ?? []).flatMap(tag => [tag.label, tag.uri || ""]),
+                ].some(value => value.toLowerCase().includes(needle))))).sort(packageOrder(nodes, sort.value));
             if (catalogView === "graph") drawGraph = graphListing(container, list, nodes);
             else if (list.length) {
                 const page = pageSlice(list, pageNumber);
@@ -449,12 +562,28 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const intent = position;
         function draw(render) {
             if (signal.aborted) return;
+            const state = provenance();
             render(graph, { ...center, release: exactRelease }, nodes, {
                 memory: graphMemory.catalog,
                 focus: node => graphRoute(node.uri, node.version),
                 read: node => route(node.uri, node.version),
                 publisher: publisherName,
                 transition: takeTransition(intent),
+                lineageOf: state.lineageOf,
+                provenance: (item, release) => {
+                    const graph = labelEdges(provenanceGraph(item, release, { lineages: state.lineages, records: state.view },
+                        state.results), state.results, accountName);
+                    // Derived packages are catalog nodes through their lineage
+                    // heads; another publication of the center's own lineage
+                    // is not, so it opens that publication's page.
+                    for (const [side, nodes] of Object.entries(graph.sides)) for (const node of nodes) {
+                        if (node.kind === "file") node.href = fileURL(node.file);
+                        else if (side === "same-package") node.href = route(node.uri, node.version, "", "", "provenance");
+                        else node.uri = state.lineageOf(node.uri);
+                    }
+                    return graph;
+                },
+                inspect: node => edgeDetails(node, state.results, provenanceContext(state)),
             }, signal);
             if (intent?.focus === ".qv-center" && document.activeElement === document.body)
                 graph.querySelector(".qv-center")?.focus({ preventScroll: true });
@@ -568,9 +697,24 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         }
     }
 
+    // A lineage, its successions and the claims about a release decide what
+    // the page shows; when they change, the page is drawn again.
+    function provenanceSignature(item) {
+        const state = provenance();
+        const lineage = state.lineages.byURI.get(item.uri);
+        const claims = [...state.results.values()].filter(({ claim }) => claim.kind === "succession" &&
+            (claim.predecessor.uri === item.uri || claim.successor.uri === item.uri)).map(({ claim, state }) => [claim.uri, state]);
+        return JSON.stringify([lineage?.publications.map(p => p.uri), lineage?.versions.map(v => [v.uri, v.pairs.length]),
+            [...(lineage?.orphans.values() ?? [])].flat().map(v => v.uri), claims]);
+    }
+    let renders = 0;
     async function detail(item) {
         const ticket = selection;
+        const render = ++renders;
         const signal = pageController.signal;
+        const signature = provenanceSignature(item);
+        const lineage = provenance().lineages.byURI.get(item.uri);
+        const joined = lineage && lineage.publications.length > 1;
         const intent = position;
         const pane = query.get("view");
         const current = query.get("version");
@@ -596,7 +740,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const versions = el("select");
         versions.setAttribute("aria-label", "Package version");
         for (const v of item.versions) {
-            const option = el("option", v.version + (v.yanked ? " · yanked" : ""));
+            const option = el("option", item.lineage ? versionLabel(v, item, accountName) : v.version + (v.yanked ? " · yanked" : ""));
             option.value = v.version;
             option.selected = release === v;
             versions.append(option);
@@ -612,7 +756,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         head.append(title, versions);
         const install = el("div");
         const go = (path, hash) => localRoute(release.version, path, hash);
-        const graphView = pane === "modules" || pane === "packages";
+        const graphView = pane === "modules" || pane === "packages" || pane === "provenance";
         const tabs = el("nav", null, "qv-views");
         tabs.setAttribute("aria-label", "Package views");
         const show = (label, mode, module) => {
@@ -623,7 +767,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         show("Documentation", "", name);
         show("Module graph", "modules", release.modules.includes(name) ? name : "");
         show("Package graph", "packages", "");
-        const meta = releaseDetails(item, release, publisherLink);
+        show("Provenance", "provenance", "");
+        const meta = releaseDetails(item, release, publisherLink, accountName);
         const previous = output.querySelector(".qv-package");
         if (previous?.dataset.release === release.uri)
             meta.open = previous.querySelector(".qv-release").open;
@@ -643,13 +788,19 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             pendingDescription = undefined;
             void description.open();
         }
-        function present(render) {
+        function present(draw) {
+            if (render !== renders) return;
             output.replaceChildren(page);
-            render?.();
+            // A narrow row of views scrolls; keep the current view in sight.
+            const current = tabs.querySelector("[aria-current]");
+            if (current && tabs.scrollWidth > tabs.clientWidth)
+                tabs.scrollLeft = current.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - current.offsetWidth) / 2;
+            draw?.();
             settle(null, intent);
             resumeDescription();
         }
-        page.append(back, head, label, description.element);
+        const notices = el("div", null, "qv-provenance-notices");
+        page.append(back, head, label, notices, description.element);
         const topics = el("ul", null, "qv-package-topics");
         topics.setAttribute("aria-label", "Package topics");
         page.append(topics);
@@ -670,7 +821,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const membership = el("nav", null, "qv-package-workspaces");
         membership.setAttribute("aria-label", "Workspaces containing this release");
         membership.hidden = true;
-        page.append(membership, install, meta, tabs);
+        page.append(membership, install, meta);
+        const orphans = orphanSection(item, provenance().lineages, (uri, version) => route(uri, version));
+        if (orphans) page.append(orphans);
+        page.append(tabs);
         if (!graphView) {
             const navigation = el("nav", null, "qv-modules");
             navigation.setAttribute("aria-label", "Published modules");
@@ -687,23 +841,54 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             page.append(navigation);
         }
         page.append(article);
-        let refreshGraph, installed, renderedMembership;
+        let refreshGraph, refreshProvenance, installed, renderedMembership, renderedNotices;
+        // The publication that published the selected release: a lineage
+        // lists releases of its predecessors beside the head's own.
+        const publication = results.get(release.publication ?? item.uri) ?? item;
         view = () => {
+            if (render !== renders) return;
+            if (provenanceSignature(item) !== signature && results.has(item.uri)) {
+                void detail(pageItem(item.uri));
+                return;
+            }
             updateMetadata();
             resumeDescription();
-            const grant = grants.get(item.uri);
-            const state = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
-            label.replaceChildren(state + " · ", publisherLink(item.did));
-            const ref = grant ? item.name : "@" + item.did + "/" + item.name;
-            if (installed !== ref) {
-                installed = ref;
-                install.replaceChildren(release.yanked ?
-                    el("p", "Yanked release. A locked build can still use this version.") :
-                    command("qvr add " + ref + "@" + release.version));
+            const grant = grants.get(item.uri) ?? (item.status ? { status: item.status } : undefined);
+            const standing = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
+            label.replaceChildren(standing + " · ", publisherLink(item.did));
+            const state = provenance();
+            // Handles arrive after the page; the notices and the version
+            // labels name accounts by them.
+            const noticeKey = signature + JSON.stringify([[...handles], [...state.results.values()].map(r => [r.claim.uri, r.state, r.verified])]);
+            if (noticeKey !== renderedNotices) {
+                renderedNotices = noticeKey;
+                if (item.lineage) for (const option of versions.options) {
+                    const entry = item.versions.find(v => v.version === option.value);
+                    option.textContent = versionLabel(entry, item, accountName);
+                }
+                notices.replaceChildren(...packageNotices(item, {
+                    results: state.results, lineages: state.lineages, name: accountName,
+                    route: mode => localRoute(release.version, "", "", mode),
+                    packageRoute: (uri, version) => route(uri, version),
+                    metadata: results.get(item.uri)?.metadata,
+                }));
+                notices.hidden = !notices.hasChildNodes();
             }
-            const memberships = workspacesFor(item.did).flatMap(work => {
+            // A predecessor's page installs the package where it moved.
+            const moved = joined && lineage.head.uri !== item.uri ? pageItem(lineage.head.uri) : undefined;
+            const target = moved ?? item;
+            const targetGrant = moved ? moved.status : grant?.status;
+            const ref = targetGrant ? target.name : "@" + target.did + "/" + target.name;
+            const version = moved ? (moved.versions.find(v => !v.yanked) ?? moved.versions[0]).version : release.version;
+            if (installed !== ref + "@" + version) {
+                installed = ref + "@" + version;
+                install.replaceChildren(release.yanked && !moved ?
+                    el("p", "Yanked release. A locked build can still use this version.") :
+                    command("qvr add " + ref + "@" + version));
+            }
+            const memberships = workspacesFor(publication.did).flatMap(work => {
                 const pinned = work.versions.filter(candidate => candidate.members.some(member =>
-                    member.uri === item.uri && member.version === release.version && verifyMember(member, item).release));
+                    member.uri === publication.uri && member.version === release.version && verifyMember(member, publication).release));
                 const exact = context?.uri === work.uri ? pinned.find(candidate => candidate.version === context.version) : undefined;
                 return pinned.length ? [{ work, version: exact || pinned[0] }] : [];
             });
@@ -714,6 +899,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 membership.replaceChildren(el("span", "Workspaces"), ...memberships.map(({ work, version }) =>
                     link((work.displayName || work.name) + " " + version.version, workspaceRoute(work.uri, version.version))));
             }
+            refreshProvenance?.(provenance());
             if (refreshGraph) {
                 const sources = ["official", "relay", "backlinks"];
                 const incomplete = failed.size || sources.some(s => finished.get(s) === false);
@@ -732,7 +918,21 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     read: node => route(node.uri, node.version),
                     publisher: publisherName,
                     transition: takeTransition(intent),
+                    lineageOf: provenance().lineageOf,
                 }, signal);
+                present(view);
+                return;
+            }
+            if (pane === "provenance") {
+                const transition = takeTransition(intent);
+                refreshProvenance = provenancePane(article, item, release, { ...provenanceContext(provenance()), signal },
+                    (container, diagram, drawSignal, inspect) => graph.showProvenance(container, diagram, {
+                        memory: graphMemory.provenance,
+                        focus: node => route(node.uri, node.version, "", "", "provenance"),
+                        read: node => route(node.uri, node.version),
+                        publisher: publisherName,
+                        transition,
+                    }, drawSignal, inspect));
                 present(view);
                 return;
             }
@@ -743,11 +943,18 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                     graphMemory.moduleKey = release.uri;
                     graphMemory.modules = {};
                 }
+                // "Open as module graph" from a derivation turns the sources on.
+                if (query.get("sources") === "1") {
+                    graphMemory.modules.enabled ??= new Set(["outgoing", "incoming"]);
+                    graphMemory.modules.enabled.add("sources");
+                }
                 await graph.showModules(article, release, name, docs, parse, {
                     memory: graphMemory.modules,
                     focus: node => localRoute(release.version, node.name, "", "modules"),
                     read: node => go(node.name),
                     transition: takeTransition(intent),
+                    sources: sourceModules(release, provenance()),
+                    sourceHref: row => route(row.release.publication, row.release.version, row.module),
                 }, signal, navigate, present);
                 return;
             }
@@ -806,7 +1013,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             if (output.hasAttribute("aria-busy")) settle(null, position);
         }
         else if (view) view();
-        else if (results.has(selected.uri)) void detail(results.get(selected.uri));
+        else if (results.has(selected.uri)) void detail(pageItem(selected.uri));
         else if (finished.has("selected")) {
             const unavailable = el("div");
             unavailable.append(el("p", "This package is unavailable."), link("Browse packages", pathname));
@@ -819,9 +1026,21 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (event.kind === "package") {
             const metadata = editedMetadata.get(event.item.uri);
             results.set(event.item.uri, metadata ? { ...event.item, metadata } : event.item);
-            catalogDirty = true;
+            catalogDirty = provenanceDirty = true;
+        }
+        if (event.kind === "provenance") {
+            requestedRepositories.add(event.did);
+            provenanceRecords.set(event.did, event.records);
+            catalogDirty = provenanceDirty = true;
+            const page = selected?.uri ?? workspace?.uri;
+            if (page) readParties(page);
+        }
+        if (event.kind === "attestations") {
+            indexAttestations = event.records;
+            catalogDirty = provenanceDirty = true;
         }
         if (event.kind === "workspace") {
+            provenanceDirty = true;
             const { item } = event;
             workspaceResults.set(item.uri, item);
             if (!workspacesByPublisher.has(item.did)) workspacesByPublisher.set(item.did, new Map());
@@ -911,6 +1130,17 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 .catch(() => profiles.set(did, { error: true })).finally(schedule);
         }
         const owner = publisher || workspace?.did || selected?.did;
+        if (owner && !provenanceRecords.has(owner)) {
+            void client.provenance(owner).then(records => update({ kind: "provenance", did: owner, records })).catch(() => {});
+        }
+        // Claims by others name this package as a predecessor or a source.
+        // Backlinks find their authors; the records are read from them.
+        if (selected) {
+            const target = selected.uri;
+            void client.linking(target, SUCCESSION, ".predecessor.uri").then(dids => dids.forEach(readRepository)).catch(() => {});
+            void client.linking(target.replace("/dev.quivers.package.package/", "/dev.quivers.package.version/"), DERIVATION,
+                ".sources[].ref.uri").then(dids => dids.forEach(readRepository)).catch(() => {});
+        }
         if (owner) {
             void client.workspaces(owner).then(items => items.forEach(item => update({ kind: "workspace", item })))
                 .catch(() => workspaceFailures.add(owner)).finally(() => {
