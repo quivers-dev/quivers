@@ -17,13 +17,15 @@ compiled runtime, and the Python transpile targets call.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from itertools import product
 from typing import Literal
 
 import torch
+import torch.nn.functional as F
 
-from quivers._positions import demand
+from quivers._positions import demand, depends_on_position
 from quivers.core.algebras import LOG_PROB
 from quivers.qiec.tensor_kernels import KernelAbort
 
@@ -125,6 +127,49 @@ def _index_dtype(index: torch.Tensor, what: str) -> None:
         raise TypeError(f"{what} takes an Int index tensor, not {index.dtype}")
 
 
+def _within(
+    index: torch.Tensor, low: int, high: int, code: str, message: str
+) -> torch.Tensor:
+    """Require integer positions to lie in ``[low, high]``, before they are read.
+
+    A tensor that every position of an evaluation shares is checked
+    through its least and greatest entries, one pass over the data. A
+    tensor that depends on the position is checked entry by entry, and the
+    check is deferred to the end of the evaluation, so the positions are
+    clamped into the range for the reads that precede it.
+
+    Parameters
+    ----------
+    index : torch.Tensor
+        Integer positions.
+    low : int
+        The least admitted position.
+    high : int
+        The greatest admitted position, at least ``low``.
+    code : str
+        The diagnostic code of a failure.
+    message : str
+        What failed.
+
+    Returns
+    -------
+    torch.Tensor
+        The positions, safe to read at.
+
+    Raises
+    ------
+    TensorKernelAbort
+        When a position is outside the range.
+    """
+    if depends_on_position(index):
+        _abort_unless((index >= low) & (index <= high), code, message)
+        return index.clamp(low, high)
+    if index.numel() > 0:
+        least, greatest = torch.aminmax(index)
+        _abort_unless((least >= low) & (greatest <= high), code, message)
+    return index
+
+
 def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch.Tensor:
     """Reduce one axis of a tensor.
 
@@ -169,8 +214,7 @@ def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch
         return value.min(dim).values
     if not value.is_floating_point():
         raise ValueError("median takes a real operand")
-    ordered = torch.sort(value, dim=dim, stable=True).values
-    return ordered.narrow(dim, (extent - 1) // 2, 2 - extent % 2).mean(dim)
+    return _interpolated_order_statistics(value, value.new_tensor(0.5), dim)
 
 
 def quantile(value: torch.Tensor, level: torch.Tensor, dim: int) -> torch.Tensor:
@@ -214,18 +258,53 @@ def quantile(value: torch.Tensor, level: torch.Tensor, dim: int) -> torch.Tensor
         "tensor-quantile:level",
         "a quantile level is outside [0, 1]",
     )
-    ordered = torch.sort(value, dim=dim, stable=True).values.movedim(dim, -1)
-    levels = level.reshape(-1).to(ordered.dtype)
-    height = levels * (extent - 1)
+    levels = level.to(value.dtype)
+    if depends_on_position(levels):
+        levels = levels.clamp(0, 1)
+    return _interpolated_order_statistics(value, levels, dim)
+
+
+def _interpolated_order_statistics(
+    value: torch.Tensor, level: torch.Tensor, dim: int
+) -> torch.Tensor:
+    """The linear interpolation of order statistics at levels in ``[0, 1]``.
+
+    A value shared by every position of an evaluation is read by
+    [`torch.quantile`][torch.quantile], which selects the two order
+    statistics in linear time. A value that depends on the position is
+    sorted along the axis, since sorting maps over positions as one call
+    where a selection runs once per position; both compute
+    ``x_(j) + (h - j)(x_(j+1) - x_(j))``.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A real operand with a nonempty axis.
+    level : torch.Tensor
+        A level or a vector of levels, of the operand's dtype.
+    dim : int
+        The axis, negative.
+
+    Returns
+    -------
+    torch.Tensor
+        For a scalar level, the tensor without the axis; for a vector of
+        levels, the tensor with the axis replaced by the levels' axis.
+    """
+    position = value.dim() + dim
+    if not (depends_on_position(value) or depends_on_position(level)):
+        result = torch.quantile(value, level, dim=dim)
+        return result if level.dim() == 0 else result.movedim(0, position)
+    extent = int(value.shape[dim])
+    ordered = torch.sort(value, dim=dim).values.movedim(dim, -1)
+    height = level.reshape(-1) * (extent - 1)
     lower = height.floor().clamp(0, extent - 1)
     upper = (lower + 1).clamp(max=extent - 1)
-    weight = height - lower
     below = ordered[..., lower.long()]
     above = ordered[..., upper.long()]
-    result = below + weight * (above - below)
+    result = torch.lerp(below, above, height - lower)
     if level.dim() == 0:
         return result.squeeze(-1)
-    position = value.dim() + dim
     return result.movedim(-1, position)
 
 
@@ -351,12 +430,14 @@ def gather(value: torch.Tensor, index: torch.Tensor, dim: int) -> torch.Tensor:
     _index_dtype(index, "gather")
     _same_frame(value, index, dim, "gather")
     extent = int(value.shape[dim])
-    _abort_unless(
-        (index >= 0) & (index < extent),
+    safe = _within(
+        index,
+        0,
+        extent - 1,
         "tensor-index:range",
         f"a gather position is outside an axis of {extent} entries",
     )
-    return torch.gather(value, dim, index.clamp(0, max(extent - 1, 0)))
+    return torch.gather(value, dim, safe)
 
 
 def scatter_add(
@@ -402,14 +483,14 @@ def scatter_add(
         raise ValueError("scatter_add takes an index of the values' shape")
     _same_frame(target, values, dim, "scatter_add")
     extent = int(target.shape[dim])
-    _abort_unless(
-        (index >= 0) & (index < extent),
+    safe = _within(
+        index,
+        0,
+        extent - 1,
         "tensor-index:range",
         f"a scatter position is outside an axis of {extent} entries",
     )
-    return target.scatter_add(
-        dim, index.clamp(0, max(extent - 1, 0)), values.to(target.dtype)
-    )
+    return target.scatter_add(dim, safe, values.to(target.dtype))
 
 
 def segment_reduce(
@@ -468,21 +549,22 @@ def segment_reduce(
         raise TensorKernelAbort(
             "tensor-index:range", "an entry is assigned to one of no segments"
         )
-    _abort_unless(
-        (segments >= 0) & (segments < count),
+    segments = _within(
+        segments,
+        0,
+        count - 1,
         "tensor-index:range",
         f"a segment id is outside {count} segments",
     )
-    segments = segments.clamp(0, max(count - 1, 0))
     position = values.dim() + dim
+    shape = (*values.shape[:position], count, *values.shape[position + 1 :])
+    if operator == "sum":
+        return values.new_zeros(shape).index_add(position, segments, values)
     trailing = values.dim() - position - 1
     index = segments.reshape((*segments.shape, *(1 for _ in range(trailing)))).expand(
         values.shape[position:]
     )
     index = index.expand(values.shape)
-    shape = (*values.shape[:position], count, *values.shape[position + 1 :])
-    if operator == "sum":
-        return values.new_zeros(shape).scatter_add(position, index, values)
     reduction = "amax" if operator == "max" else "amin"
     identity = _extreme(values.dtype, least=operator == "max")
     initial = values.new_full(shape, identity)
@@ -554,15 +636,16 @@ def window(
     extent = int(value.shape[dim])
     if not 1 <= length <= extent:
         raise ValueError(f"a slice of {length} entries of an axis of {extent}")
-    _abort_unless(
-        (start >= 0) & (start + length <= extent),
+    first = _within(
+        start,
+        0,
+        extent - length,
         "tensor-slice:range",
         f"a slice of {length} entries starts outside 0 to {extent - length} "
         f"on an axis of {extent}",
     )
     position = value.dim() + dim
     offsets = torch.arange(length, device=value.device, dtype=start.dtype)
-    first = start.clamp(0, extent - length)
     rows = (first.unsqueeze(-1) + offsets).long()
     taken = value.movedim(position, 0)[rows]
     return taken.movedim(start.dim(), start.dim() + position)
@@ -653,6 +736,8 @@ def interpolate(
     points = coordinates.to(
         grid.dtype if grid.is_floating_point() else coordinates.dtype
     )
+    if order == "linear" and rank <= _FUSED_SAMPLER_RANK and grid.is_floating_point():
+        return _fused_linear(grid, points, extents, channels, padding)
     if padding == "border":
         upper = points.new_tensor([extent - 1 for extent in extents])
         points = torch.minimum(torch.clamp(points, min=0), upper)
@@ -704,6 +789,77 @@ def interpolate(
     return result
 
 
+_FUSED_SAMPLER_RANK = 3
+"""The most sampled axes PyTorch's fused grid samplers read."""
+
+
+def _fused_linear(
+    grid: torch.Tensor,
+    points: torch.Tensor,
+    extents: tuple[int, ...],
+    channels: tuple[int, ...],
+    padding: Padding,
+) -> torch.Tensor:
+    """Multilinear interpolation by PyTorch's fused grid sampler.
+
+    [`torch.nn.functional.grid_sample`][torch.nn.functional.grid_sample]
+    with aligned corners reads a coordinate ``k`` of an axis of ``n``
+    points at the normalized position ``2k / (n - 1) - 1``, and its
+    ``border`` and ``zeros`` padding are the rules of `interpolate`. An
+    axis of one point has no normalized scale, so it is first widened to
+    two points: a copy of the point under ``border``, which the clamp
+    reads alone, and a zero under ``zeros``, the value beyond the grid. A
+    single sampled axis is read as the second axis of a grid one point
+    high. The normalization rounds, so a coordinate equal to a grid point
+    reads the same value to rounding but may take the derivative of the
+    cell on either side of it.
+
+    Parameters
+    ----------
+    grid : torch.Tensor
+        A real grid whose leading axes are sampled.
+    points : torch.Tensor
+        Coordinates of the grid's dtype, at most three per point.
+    extents : tuple[int, ...]
+        The sampled axes' extents, each at least one.
+    channels : tuple[int, ...]
+        The grid's remaining axes.
+    padding : Padding
+        The rule outside the grid.
+
+    Returns
+    -------
+    torch.Tensor
+        The points' leading shape followed by the channel shape.
+    """
+    rank = len(extents)
+    sampled = grid
+    widened = list(extents)
+    for axis, extent in enumerate(extents):
+        if extent == 1:
+            beside = sampled if padding == "border" else torch.zeros_like(sampled)
+            sampled = torch.cat((sampled, beside), dim=axis)
+            widened[axis] = 2
+    width = math.prod(channels)
+    planes = sampled.reshape(*widened, width).movedim(-1, 0)
+    scale = points.new_tensor([2.0 / (extent - 1) for extent in widened])
+    normalized = (points * scale - 1.0).flip(-1).reshape(-1, rank)
+    count = int(normalized.shape[0])
+    if rank == 1:
+        planes = planes.unsqueeze(1)
+        normalized = torch.cat((normalized, -torch.ones_like(normalized)), dim=-1)
+    layout = (1,) * (max(rank, 2) - 1)
+    read = F.grid_sample(
+        planes.unsqueeze(0),
+        normalized.reshape(1, *layout, count, max(rank, 2)),
+        mode="bilinear",
+        padding_mode=padding,
+        align_corners=True,
+    )
+    values = read.reshape(width, count).transpose(0, 1)
+    return values.reshape(*points.shape[:-1], *channels)
+
+
 def compact(
     mask: torch.Tensor, values: torch.Tensor, capacity: int
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -744,31 +900,36 @@ def compact(
         raise ValueError("compact takes values whose leading shape is the mask's")
     if capacity < 0:
         raise ValueError("compact takes a nonnegative capacity")
-    trailing = values.dim() - mask.dim()
     entries = int(mask.shape[-1])
-    kept = mask.sum(-1)
+    leading = tuple(mask.shape[:-1])
+    trailing = tuple(values.shape[mask.dim() :])
+    slots = torch.arange(capacity, device=mask.device)
+    if entries == 0:
+        kept = mask.new_zeros(leading, dtype=torch.long)
+        shape = (*leading, capacity, *trailing)
+        return values.new_zeros(shape), kept, slots < kept.unsqueeze(-1)
+    # Each kept entry's slot is the number of kept entries before it; a
+    # dropped entry is written to one spare slot past the capacity, which
+    # the result leaves out.
+    rank = torch.cumsum(mask, dim=-1)
+    kept = rank[..., -1]
     _abort_unless(
         kept <= capacity,
         "tensor-compact:capacity",
         f"more entries are kept than a capacity of {capacity} holds",
     )
-    order = torch.sort((~mask).to(torch.uint8), dim=-1, stable=True).indices
-    if capacity <= entries:
-        chosen = order.narrow(-1, 0, capacity)
-    else:
-        chosen = torch.cat(
-            (order, order.new_zeros((*order.shape[:-1], capacity - entries))), dim=-1
-        )
-    slots = torch.arange(capacity, device=mask.device)
-    valid = slots < kept.unsqueeze(-1)
-    if entries == 0:
-        shape = (*mask.shape[:-1], capacity, *values.shape[mask.dim() :])
-        return values.new_zeros(shape), kept, valid
-    index = chosen.reshape((*chosen.shape, *(1 for _ in range(trailing))))
-    index = index.expand((*chosen.shape, *values.shape[mask.dim() :]))
-    taken = torch.gather(values, -1 - trailing, index)
-    keep = valid.reshape((*valid.shape, *(1 for _ in range(trailing))))
-    return torch.where(keep, taken, torch.zeros_like(taken)), kept, valid
+    slot = torch.where(mask, rank - 1, capacity)
+    if depends_on_position(slot):
+        slot = slot.clamp(max=capacity)
+    rows = math.prod(leading)
+    flat_slot = slot.reshape(rows, entries)
+    row = torch.arange(rows, device=mask.device).unsqueeze(-1).expand(rows, entries)
+    flat = values.reshape(rows, entries, *trailing)
+    placed = flat.new_zeros((rows, capacity + 1, *trailing)).index_put(
+        (row, flat_slot), flat
+    )
+    result = placed.narrow(1, 0, capacity).reshape(*leading, capacity, *trailing)
+    return result, kept, slots < kept.unsqueeze(-1)
 
 
 def runs(

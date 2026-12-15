@@ -282,9 +282,11 @@ def test_concat_along_any_axis():
 @pytest.mark.parametrize(
     ("padding", "mode"), [("border", "nearest"), ("zeros", "grid-constant")]
 )
-@pytest.mark.parametrize("rank", [1, 2, 3])
-def test_multilinear_interpolation_matches_scipy(padding, mode, rank):
-    extents = (5, 4, 3)[:rank]
+@pytest.mark.parametrize(
+    "extents", [(5,), (5, 4), (5, 4, 3), (5, 4, 3, 2), (1,), (1, 4), (3, 1, 2)]
+)
+def test_multilinear_interpolation_matches_scipy(padding, mode, extents):
+    rank = len(extents)
     grid = _data(*extents)
     generator = torch.Generator().manual_seed(4)
     points = torch.rand(17, rank, generator=generator, dtype=torch.float64)
@@ -317,11 +319,14 @@ def test_nearest_interpolation_reads_closest_point():
     assert result.tolist() == [grid[0].item(), grid[3].item(), grid[5].item(), 0.0]
 
 
-def test_interpolation_gradients_in_values_and_coordinates():
-    grid = _data(4, 5).requires_grad_()
-    points = torch.tensor(
-        [[0.3, 1.6], [2.2, 3.7], [1.5, 0.4]], dtype=torch.float64, requires_grad=True
-    )
+@pytest.mark.parametrize("extents", [(6,), (4, 5), (3, 4, 2), (3, 2, 2, 3), (1, 4)])
+def test_interpolation_gradients_in_values_and_coordinates(extents):
+    grid = _data(*extents).requires_grad_()
+    generator = torch.Generator().manual_seed(len(extents))
+    points = torch.rand(3, len(extents), generator=generator, dtype=torch.float64)
+    points = (
+        points * (torch.tensor(extents, dtype=torch.float64) + 1) - 1.0
+    ).requires_grad_()
     for padding in _PADDINGS:
 
         def read(
