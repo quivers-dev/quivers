@@ -67,7 +67,7 @@ IMPORT_TIME_EFFECTS = frozenset(
     {
         "quivers.dsl.parser.core",
         "quivers.dsl.parser.qiec",
-        "quivers.effects.interpreter",
+        "quivers.effects.joint_plan",
         "quivers.qiec.effects",
     }
 )
@@ -76,8 +76,8 @@ IMPORT_TIME_EFFECTS = frozenset(
 The parse entry module completes the type and expression walker tables,
 and imports the QIEC walker module, which adds its own; every parse enters
 the first. ``bind_effect_rows`` completes the row type its own module
-defines, and the continuous programs import the interpreter that installs
-the reference evaluator when they first need one. Any other registration
+defines, and the continuous programs import the module that installs the
+compiled evaluator when they first need one. Any other registration
 in a lazy package would take effect only for callers that happened to
 import its module, so the set is exact.
 """

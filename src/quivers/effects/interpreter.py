@@ -48,7 +48,7 @@ from quivers.continuous.program_steps import (
     Scan,
     Score,
 )
-from quivers.continuous.programs import install_evaluator, _lookup_arg
+from quivers.continuous.programs import _lookup_arg
 
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.base import (
@@ -3595,11 +3595,10 @@ class _ReferenceEvaluator:
         return log_joint(program, x, intermediates)
 
 
-#: The reference machine as installed: the evaluator a prepared joint
-#: (`quivers.effects.joint_plan`) reproduces.
+#: The reference machine: the meaning of a program's runs, which the
+#: compiled evaluator (`quivers.effects.joint_plan`) reproduces and
+#: defers to for the runs it does not compile.
 REFERENCE_EVALUATOR = _ReferenceEvaluator()
-
-install_evaluator(REFERENCE_EVALUATOR)
 
 __all__ = [
     "run_program",

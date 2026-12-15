@@ -37,6 +37,7 @@ machine, or by the override.
 from __future__ import annotations
 
 import operator
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import cast
@@ -45,7 +46,11 @@ import torch
 
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.program_steps import Draw, Let, Observe, Score
-from quivers.continuous.programs import MonadicProgram, _evaluator
+from quivers.continuous.programs import (
+    MonadicProgram,
+    _evaluator,
+    install_evaluator,
+)
 from quivers.effects.base import RunContext, fixed_site_values
 from quivers.effects.batching import (
     BatchingObstacle,
@@ -945,7 +950,7 @@ def _machine_obstacle(program: MonadicProgram) -> str | None:
         return f"the model is a {type(program).__name__}, not a MonadicProgram"
     if _has_custom_joint(program):
         return "the program's log_joint is overridden"
-    if _evaluator() is not REFERENCE_EVALUATOR:
+    if _evaluator() is not COMPILED_EVALUATOR:
         return "another evaluator is installed"
     return None
 
@@ -1216,5 +1221,163 @@ class JointPlans:
             return plan.evaluate(self._x, values)[1]
         return self._program.log_joint(self._x, dict(values))
 
+
+#: The most layouts of one program the compiled evaluator keeps prepared;
+#: past it the least recently scored layout is dropped.
+LAYOUTS_PER_PROGRAM = 16
+
+_PREPARED: weakref.WeakKeyDictionary[
+    MonadicProgram, dict[JointSignature, JointPlan | str]
+] = weakref.WeakKeyDictionary()
+"""The plans the compiled evaluator prepared, by program and layout, with
+the reason a layout is scored on the reference machine in place of a plan."""
+
+
+def _named_values(
+    program: MonadicProgram, intermediates: Mapping[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """The values of a scoring call, a return label read as its variable.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    intermediates : Mapping[str, torch.Tensor]
+        The values given, by variable name or return label.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        The values, with each return variable given under its label also
+        given under its name.
+    """
+    values = dict(intermediates)
+    if program._return_labels:
+        for label, name in zip(
+            program._return_labels, program._return_vars, strict=True
+        ):
+            if label in values and name not in values:
+                values[name] = values[label]
+    return values
+
+
+def compiled_joint(
+    program: MonadicProgram, x: torch.Tensor, values: Mapping[str, torch.Tensor]
+) -> JointPlan | str:
+    """The compiled evaluator's plan for a scoring call.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The program input.
+    values : Mapping[str, torch.Tensor]
+        The values given, return labels already read as their variables.
+
+    Returns
+    -------
+    JointPlan | str
+        The plan of the call's layout, prepared on first use and kept;
+        or why the call is scored on the reference machine.
+
+    Raises
+    ------
+    ValueError
+        If the values are refused as `prepare_joint` refuses them.
+    TypeError
+        If host data has the wrong element type.
+    """
+    reason = _machine_obstacle(program)
+    if reason is not None:
+        return reason
+    for name, value in values.items():
+        if not isinstance(value, torch.Tensor):
+            return f"{name!r} is a {type(value).__name__}, not a tensor"
+    signature = joint_signature(x, values)
+    prepared = _PREPARED.get(program)
+    if prepared is None:
+        prepared = {}
+        _PREPARED[program] = prepared
+    plan = prepared.pop(signature, None)
+    if plan is None:
+        plan = prepare_joint(program, x, values)
+        if len(prepared) >= LAYOUTS_PER_PROGRAM:
+            del prepared[next(iter(prepared))]
+    prepared[signature] = plan
+    return plan
+
+
+class _CompiledEvaluator:
+    """The evaluator programs run through: compiled plans, else the machine.
+
+    A scoring call whose layout `prepare_joint` compiles is evaluated by
+    the layout's plan, which reproduces the reference machine's joint and
+    gradient exactly; any other call, and every forward run, runs on the
+    reference machine under the handler stack.
+    """
+
+    def sample_program(
+        self,
+        program: MonadicProgram,
+        x: torch.Tensor,
+        sample_shape: torch.Size,
+        observations: Mapping[str, torch.Tensor] | None,
+    ) -> torch.Tensor | dict[str, torch.Tensor]:
+        """Run the program forward on the reference machine.
+
+        Parameters
+        ----------
+        program : MonadicProgram
+            The program.
+        x : torch.Tensor
+            Program input.
+        sample_shape : torch.Size
+            Leading sample dimensions.
+        observations : Mapping[str, torch.Tensor] or None
+            Values to clamp observed variables to, and host data.
+
+        Returns
+        -------
+        torch.Tensor or dict[str, torch.Tensor]
+            The program's return value.
+        """
+        return REFERENCE_EVALUATOR.sample_program(
+            program, x, sample_shape, observations
+        )
+
+    def log_joint(
+        self,
+        program: MonadicProgram,
+        x: torch.Tensor,
+        intermediates: Mapping[str, torch.Tensor],
+    ) -> torch.Tensor:
+        """Score the program by its layout's plan, or on the machine.
+
+        Parameters
+        ----------
+        program : MonadicProgram
+            The program.
+        x : torch.Tensor
+            Program input.
+        intermediates : Mapping[str, torch.Tensor]
+            A value for every draw, and host data.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density of each run, shape ``(B,)``.
+        """
+        values = _named_values(program, intermediates)
+        plan = compiled_joint(program, x, values)
+        if isinstance(plan, JointPlan):
+            return plan.evaluate(x, values)[1]
+        return REFERENCE_EVALUATOR.log_joint(program, x, values)
+
+
+#: The evaluator every program runs through once this module is imported.
+COMPILED_EVALUATOR = _CompiledEvaluator()
+
+install_evaluator(COMPILED_EVALUATOR)
 
 __all__: list[str] = []
