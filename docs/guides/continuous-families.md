@@ -1027,14 +1027,22 @@ $$
 \end{aligned}
 $$
 
-The marginal density of $\beta_d$ after integrating the local scale
-$\lambda_d$ has no elementary closed form.
-[`ConditionalHorseshoe`](../api/continuous/families.md#quivers.continuous.families.ConditionalHorseshoe)
-approximates the marginal with 16-point
-[Gauss-Legendre quadrature](https://en.wikipedia.org/wiki/Gauss%E2%80%93Legendre_quadrature)
-after the change of variables $\lambda = \tan(\pi t / 2)$ which
-maps $(0, \infty)$ to $(0, 1)$ with Jacobian
-$(\pi / 2) \sec^2(\pi t / 2)$.
+Integrating the local scale $\lambda_d$ out gives the marginal density of
+$\beta_d$ in terms of the
+[exponential integral](https://en.wikipedia.org/wiki/Exponential_integral)
+$E_1(u) = \int_u^\infty e^{-t} t^{-1} \, dt$:
+
+$$
+p(\beta_d \mid \tau) = \frac{e^{u} E_1(u)}{\tau \sqrt{2\pi^3}},
+\qquad u = \frac{\beta_d^2}{2\tau^2},
+$$
+
+which is unbounded at $\beta_d = 0$.
+[`ConditionalHorseshoe`](../api/continuous/families.md#quivers.continuous.families.ConditionalHorseshoe),
+the `Horseshoe` family of QVR programs, and the reference machine score this
+density, with $\log(e^{u} E_1(u))$ evaluated by its power series for
+$u \le 1$ and by its continued fraction for $u > 1$, to within a few units in
+the last place of Float64.
 
 ```python
 import torch

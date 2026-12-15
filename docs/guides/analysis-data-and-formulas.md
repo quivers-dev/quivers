@@ -2940,7 +2940,7 @@ These hierarchies follow the released brms
 [horseshoe and R2D2 definitions](https://github.com/cran/brms/blob/b124949c14067aa658b176d26477ccf715881bf9/R/priors.R),
 using existing QVR distribution primitives. They differ from the native
 `Horseshoe` marginal kernel, whose global scale is a learnable module parameter
-and whose local scales are integrated numerically.
+and whose local scales are integrated out in closed form.
 
 ## brms hypothesis strings
 
