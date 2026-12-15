@@ -41,17 +41,19 @@ python -m pytest tests/path/to/test_file.py # run specific file
 
 ### Test tiers
 
-Two independent markers govern runtime. Tests marked `probe` drive a real
+Three independent markers govern runtime. Tests marked `probe` drive a real
 probabilistic programming language inside a Docker container to compare its
 log density against the reference. Recovery and benchmark tests are marked
-`slow` and are deselected by the default `pyproject.toml` configuration.
+`slow`, and performance parity tests are marked `perf`; the default
+`pyproject.toml` configuration deselects both.
 
 Use these commands for the common tiers:
 
 ```bash
-python -m pytest tests/ -m "not slow and not probe"  # fast, no Docker
-python -m pytest tests/ -m "not slow and probe"      # container probes
+python -m pytest tests/ -m "not slow and not probe and not perf"  # fast, no Docker
+python -m pytest tests/ -m "not slow and not perf and probe"      # container probes
 python -m pytest tests/ -m slow                       # recovery + benchmarks
+python -m pytest tests/ -m perf -p no:xdist          # performance parity
 python -m pytest tests/ --runslow                     # the complete suite
 ```
 
@@ -81,6 +83,42 @@ The tensors of the suite are small, so a process gains nothing from
 several threads, and several workers with several threads each slow one
 another down.
 
+### Performance parity
+
+Tests marked `perf` time a QVR program against a direct PyTorch or SciPy
+implementation of the same computation and fail when the program is slower
+than its reference by more than a pinned factor. They live in
+`tests/benchmarks/parity/`, one `test_<feature family>.py` file per family,
+are deselected by default, and run alone in the `Timing` job of CI, one test
+after another in the pytest process, at one thread. Run them with
+
+```bash
+python -m pytest -m perf tests/benchmarks/parity -p no:xdist
+QUIVERS_PARITY_REPORT=parity-report python -m pytest -m perf tests/benchmarks/parity/test_matmul.py
+```
+
+The second form also writes `parity.json` and `parity.md` into
+`parity-report/`. A case is one test that compiles its program once through
+[`quivers.dsl.loads`](https://quivers.dev/api/dsl/) in a module-scoped fixture, builds
+its inputs from a fixed seed at realistic sizes, and calls
+`parity.check(...)` (the `parity` fixture is a `ParityRecorder` from
+`tests/benchmarks/parity/harness.py`) with the QVR computation, the reference,
+the inputs, pinned value and gradient tolerances, and the inputs to
+differentiate. The check compares the values and gradients, then times the
+computation alone (under `torch.no_grad`) and with its gradient: three
+warm-up calls of each, then fifteen interleaved repeats of each, every repeat
+running enough calls to last 50 ms, with the garbage collector paused. It
+fails when `median(qvr) > factor * median(reference)` in either mode, naming
+both medians, their ratio, and the factor.
+
+The factor of every case is 1.2 unless `ABOVE_PARITY` in
+`tests/benchmarks/parity/factors.py` names the case and mode. An entry there
+records the ratio measured when it was written, a factor of at most one and a
+half times that ratio, and the reason the compiled path is slower and the
+work that closes the gap. `test_harness.py`, which runs with the ordinary
+tests, refuses an entry that names no case, sits within parity, leaves more
+room than that, or gives no reason.
+
 ### What CI verifies
 
 [`.config/verification.toml`](.config/verification.toml) declares it, and
@@ -88,7 +126,8 @@ another down.
 
 - **Buckets** hold the ordinary tests, which run on every change. A file that no
   bucket lists belongs to the last one, so a new test file needs no entry.
-- **Gates** hold the slow tests, the probes, and the documentation blocks. A gate
+- **Gates** hold the slow tests, the probes, the performance parity cases, and
+  the documentation blocks. A gate
   runs on a change that can affect it: one that touches a module its tests can
   import, a file it declares in `reads`, or a file that nothing accounts for. The
   modules come from the import graph of the checkout
@@ -98,7 +137,7 @@ another down.
   daily run on `main` uses the newest version of every dependency instead of the
   versions of `uv.lock`.
 
-Every test has exactly one job. A test marked `slow` or `probe` that no gate claims
+Every test has exactly one job. A test marked `slow`, `probe` or `perf` that no gate claims
 stops the job that collects it, and the `Suite coverage` job compares what every
 job collected, ran, and skipped: a test that did not run, that ran twice, or that
 was skipped for a reason the declaration does not list fails the run.

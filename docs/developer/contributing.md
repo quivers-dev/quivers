@@ -55,17 +55,19 @@ python -m pytest tests/path/to/test_file.py # run specific file
 
 ### Test tiers
 
-Two independent markers govern runtime. Tests marked `probe` drive a real
+Three independent markers govern runtime. Tests marked `probe` drive a real
 probabilistic programming language inside a Docker container to compare its
 log density against the reference. Recovery and benchmark tests are marked
-`slow` and are deselected by the default `pyproject.toml` configuration.
+`slow`, and performance parity tests are marked `perf`; the default
+`pyproject.toml` configuration deselects both.
 
 Use these commands for the common tiers:
 
 ```bash
-python -m pytest tests/ -m "not slow and not probe"  # fast, no Docker
-python -m pytest tests/ -m "not slow and probe"      # container probes
+python -m pytest tests/ -m "not slow and not probe and not perf"  # fast, no Docker
+python -m pytest tests/ -m "not slow and not perf and probe"      # container probes
 python -m pytest tests/ -m slow                       # recovery + benchmarks
+python -m pytest tests/ -m perf -p no:xdist          # performance parity
 python -m pytest tests/ --runslow                     # the complete suite
 ```
 
@@ -93,11 +95,48 @@ to a worker costs, so whole files are distributed rather than single tests.
 Set `OMP_NUM_THREADS=1` with either: the tensors of the suite are small, and several workers with
 several threads each slow one another down.
 
+### Performance parity
+
+Tests marked `perf` time a QVR program against a direct PyTorch or SciPy
+implementation of the same computation and fail when the program is slower
+than its reference by more than a pinned factor. They live in
+`tests/benchmarks/parity/`, one `test_<feature family>.py` file per family,
+are deselected by default, and run alone in the `Timing` job of CI, one test
+after another in the pytest process, at one thread. Run them with
+
+```bash
+python -m pytest -m perf tests/benchmarks/parity -p no:xdist
+QUIVERS_PARITY_REPORT=parity-report python -m pytest -m perf tests/benchmarks/parity/test_matmul.py
+```
+
+The second form also writes `parity.json` and `parity.md` into
+`parity-report/`. A case is one test that compiles its program once through
+[`quivers.dsl.loads`][quivers.dsl.loads] in a module-scoped fixture, builds
+its inputs from a fixed seed at realistic sizes, and calls
+`parity.check(...)` (the `parity` fixture is a `ParityRecorder` from
+`tests/benchmarks/parity/harness.py`) with the QVR computation, the reference,
+the inputs, pinned value and gradient tolerances, and the inputs to
+differentiate. The check compares the values and gradients, then times the
+computation alone (under `torch.no_grad`) and with its gradient: three
+warm-up calls of each, then fifteen interleaved repeats of each, every repeat
+running enough calls to last 50 ms, with the garbage collector paused. It
+fails when `median(qvr) > factor * median(reference)` in either mode, naming
+both medians, their ratio, and the factor.
+
+The factor of every case is 1.2 unless `ABOVE_PARITY` in
+`tests/benchmarks/parity/factors.py` names the case and mode. An entry there
+records the ratio measured when it was written, a factor of at most one and a
+half times that ratio, and the reason the compiled path is slower and the
+work that closes the gap. `test_harness.py`, which runs with the ordinary
+tests, refuses an entry that names no case, sits within parity, leaves more
+room than that, or gives no reason.
+
 ### What CI verifies
 
 [`.config/verification.toml`](https://github.com/quivers-dev/quivers/blob/main/.config/verification.toml)
 declares it, and `tools/verification.py` derives every CI job from it. Ordinary tests run on every
-change. The slow tests, the probes, and the documentation blocks form gates, and a gate runs on a
+change. The slow tests, the probes, the performance parity cases, and the documentation blocks form
+gates, and a gate runs on a
 change that can affect it: one that touches a module its tests can import, a file it declares, or a
 file that nothing accounts for. A push to `main` runs every gate, and a release publishes only a
 commit on which that run passed. After a run, the `Suite coverage` job checks that every collected
