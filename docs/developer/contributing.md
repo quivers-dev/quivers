@@ -97,12 +97,17 @@ several threads each slow one another down.
 
 ### Performance parity
 
-Tests marked `perf` time a QVR program against a direct PyTorch or SciPy
-implementation of the same computation and fail when the program is slower
-than its reference by more than a pinned factor. They live in
-`tests/benchmarks/parity/`, one `test_<feature family>.py` file per family,
-are deselected by default, and run alone in the `Timing` job of CI, one test
-after another in the pytest process, at one thread. Run them with
+Tests marked `perf` time a QVR program against the same computation written
+directly in PyTorch or SciPy, as a competent user writes it (vectorized calls,
+`torch.distributions` with `validate_args=False`, a hand-written loop only
+where the recursion has no closed form), and fail when QVR is slower beyond
+measurement noise. They live in `tests/benchmarks/parity/`, one
+`test_<feature family>.py` file per family, cover every compiled surface
+(`log_joint` and its gradient, sampling, potentials and leapfrog trajectories,
+SVI steps, marginalized chains, folds and scans, kernel builtins, constrained
+families) at realistic sizes and at small sizes where per-call overhead
+dominates, are deselected by default, and run in the `Timing` jobs of CI, one
+test after another in the pytest process, at one thread. Run them with
 
 ```bash
 python -m pytest -m perf tests/benchmarks/parity -p no:xdist
@@ -111,25 +116,28 @@ QUIVERS_PARITY_REPORT=parity-report python -m pytest -m perf tests/benchmarks/pa
 
 The second form also writes `parity.json` and `parity.md` into
 `parity-report/`. A case is one test that compiles its program once through
-[`quivers.dsl.loads`][quivers.dsl.loads] in a module-scoped fixture, builds
-its inputs from a fixed seed at realistic sizes, and calls
-`parity.check(...)` (the `parity` fixture is a `ParityRecorder` from
+[`quivers.dsl.loads`][quivers.dsl.loads] in a module-scoped fixture, builds its inputs from a fixed seed,
+and calls `parity.check(...)` (the `parity` fixture is a `ParityRecorder` from
 `tests/benchmarks/parity/harness.py`) with the QVR computation, the reference,
-the inputs, pinned value and gradient tolerances, and the inputs to
-differentiate. The check compares the values and gradients, then times the
-computation alone (under `torch.no_grad`) and with its gradient: three
-warm-up calls of each, then fifteen interleaved repeats of each, every repeat
-running enough calls to last 50 ms, with the garbage collector paused. It
-fails when `median(qvr) > factor * median(reference)` in either mode, naming
-both medians, their ratio, and the factor.
+the inputs, pinned value and gradient tolerances, the inputs to differentiate,
+and, for a random computation, the seed both sides draw from in the agreement
+check. The check compares the values and gradients, then times the
+computation alone (under `torch.no_grad`) and with its gradient: five warm-up
+calls of each, then pairs of repeats taken back to back in alternating order,
+every repeat running enough calls to last 50 ms, with the garbage collector
+paused.
 
-The factor of every case is 1.2 unless `ABOVE_PARITY` in
-`tests/benchmarks/parity/factors.py` names the case and mode. An entry there
-records the ratio measured when it was written, a factor of at most one and a
-half times that ratio, and the reason the compiled path is slower and the
-work that closes the gap. `test_harness.py`, which runs with the ordinary
-tests, refuses an entry that names no case, sits within parity, leaves more
-room than that, or gives no reason.
+The verdict of each mode is a statistic over the pairs: the exponential of
+the 20% trimmed mean of `log(qvr_time / reference_time)`, with a 99.9%
+percentile bootstrap interval from a fixed seed. A mode fails when the lower
+bound of the interval exceeds 1.05 and passes when the upper bound is at most
+1.05; otherwise it takes half as many pairs again (from 31 up to 481, or ten
+minutes), and a mode still undecided is reported as inconclusive and does not
+fail. The factor 1.05 holds for every case and mode: there is no table of
+exceptions. `test_statistic.py` proves the rule on simulated timings of a
+loaded machine (two equally fast computations are never failed, one ten
+percent slower is failed every time) and, in the timing jobs, on real
+computations. The gate runs on every change, and `CI status` requires it.
 
 ### What CI verifies
 
