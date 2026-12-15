@@ -84,6 +84,7 @@ type HostValue = (
     | bool
     | int
     | float
+    | complex
     | Fraction
     | str
     | torch.Tensor

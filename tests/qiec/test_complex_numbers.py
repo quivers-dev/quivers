@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import Compiler, loads, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
@@ -168,17 +169,17 @@ def test_reference_machine_evaluates_complex_computations():
     compiled = loads(_COMPUTATIONS)
     x = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
     t = torch.tensor(0.5, dtype=torch.float64)
-    value = compiled.run("f", [1.0, 2.0, 3.0], 0.5).value
+    value = _tensor(compiled.run("f", (1.0, 2.0, 3.0), 0.5).value)
     assert value.dtype == torch.complex128
     torch.testing.assert_close(value, _direct_f(x, t), rtol=1e-14, atol=0)
-    got = compiled.run("g", [1 + 1j, 2j, 3.0]).value
+    got = _tensor(compiled.run("g", (1 + 1j, 2j, 3.0)).value)
     assert float(got) == pytest.approx(math.sqrt(2) + 5 + 1 + math.pi / 2, abs=1e-14)
-    promoted = compiled.run("promote", 3, 0.5, 1 - 2j).value
+    promoted = _tensor(compiled.run("promote", 3, 0.5, 1 - 2j).value)
     assert complex(promoted) == pytest.approx(
         3 + 0.5 * (1 - 2j) - 3 / (1 - 2j), abs=1e-14
     )
     z = (1 + 1j, -2.0, 0.5j)
-    reduced = compiled.run("means", list(z)).value
+    reduced = _tensor(compiled.run("means", z).value)
     expected = sum(z) / 3 + z[0] * z[1] * z[2]
     assert complex(reduced) == pytest.approx(expected, abs=1e-14)
 
@@ -214,7 +215,7 @@ export p
     assert float(reference.log_joint) == pytest.approx(float(direct(x)), abs=1e-14)
     leaf = x.clone().requires_grad_()
     native = trace(
-        loads(source).morphism, torch.zeros(1, 1, dtype=torch.long), {"x": leaf, "y": y}
+        _program(source), torch.zeros(1, 1, dtype=torch.long), {"x": leaf, "y": y}
     )
     assert native.log_joint is not None
     torch.testing.assert_close(
@@ -261,10 +262,21 @@ def test_an_exact_run_refuses_complex_arithmetic():
     ).qiec_module
     with pytest.raises(ExecutionFailure):
         run_named(module, "f", (Fraction(1, 2),), numbers=NumberDomain.exact())
-    assert complex(run_named(module, "f", (0.5,)).value) == 0.5 + 0.5j
+    assert complex(_tensor(run_named(module, "f", (0.5,)).value)) == 0.5 + 0.5j
 
 
 def test_a_complex_argument_must_be_a_number():
     compiled = loads(_COMPUTATIONS)
     with pytest.raises(Exception, match="complex number"):
-        compiled.run("g", [1 + 1j, "two", 3.0])
+        compiled.run("g", (1 + 1j, "two", 3.0))
+
+
+def _program(source: str) -> MonadicProgram:
+    program = loads(source).morphism
+    assert isinstance(program, MonadicProgram)
+    return program
+
+
+def _tensor(value: object) -> torch.Tensor:
+    assert isinstance(value, torch.Tensor)
+    return value

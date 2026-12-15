@@ -40,6 +40,7 @@ from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
+    COMPLEX,
     AxisExtent,
     IndexLiteral,
     IndexTerm,
@@ -370,7 +371,7 @@ class TensorKernelSpec(QiecModel):
 #: every such kernel; a kernel whose result is real whatever the field
 #: (eigenvalues of a self-adjoint matrix, singular values, norms) types
 #: that result ``Real`` explicitly.
-SCALAR_FIELDS: frozenset[TypeExpr] = frozenset({REAL})
+SCALAR_FIELDS: frozenset[TypeExpr] = frozenset({REAL, COMPLEX})
 
 
 def split_tensor(
