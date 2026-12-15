@@ -1,0 +1,1392 @@
+"""Axis-generic tensor operations as tensor kernels.
+
+Every kernel here acts along one axis of its first operand, named by the
+``axis`` option: a position counted from the outermost axis (``0``) or,
+when negative, from the innermost (``-1``, the default). The rule checks
+the position against the operand's rank and the call's canonical options
+store it counted from the innermost axis, so ``axis=0`` and ``axis=-3`` of
+a rank-three operand are one term, and leading axes a runtime adds (a
+batch of runs, positions under [`torch.func.vmap`][torch.func.vmap]) never
+shift it. Each implementation is one function of
+[`quivers.qiec.axis_kernels`][quivers.qiec.axis_kernels].
+
+Two kinds of kernel are declared:
+
+* source builtins of their own name: ``median``, ``quantile``, ``argsort``,
+  ``topk``, ``gather``, ``scatter_add``, ``segment_sum``, ``segment_max``,
+  ``segment_min``, ``interpolate``, ``compact`` and ``runs``;
+* kernels without a builtin entry (``surface=False``) that the checked
+  lowering builds when an existing builtin is called with an ``axis``
+  (``sum(x, axis=0)`` is the kernel ``sum_axis``), when ``slice`` reads a
+  start computed at run time (``window``), and when ``concat`` joins along
+  another axis (``concat_axis``). An existing builtin called without an
+  axis keeps its own term.
+
+A check of the data (an index outside its axis, a quantile level outside
+``[0, 1]``, more entries than a capacity holds) aborts the run with a
+[`KernelAbort`][quivers.qiec.tensor_kernels.KernelAbort] and a stable code,
+stated before any entry is read.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import cast
+
+import torch
+
+from quivers.qiec import axis_kernels as K
+from quivers.qiec.kinds import NAT
+from quivers.qiec.tensor_kernels import (
+    KernelCall,
+    KernelOutput,
+    KernelTypeError,
+    KernelTyping,
+    OperandSpec,
+    OptionSpec,
+    TensorKernelSpec,
+    literal_extent,
+    record,
+    require_axis,
+    split_tensor,
+    tensor,
+)
+from quivers.qiec.terms import KernelOptionValue
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    IndexLiteral,
+    IndexTerm,
+    TypeExpr,
+    render_static,
+)
+
+_FAMILY = "axis"
+
+_AXIS = OptionSpec(name="axis", kind="int", default=-1)
+"""The axis an operation acts along; the last by default."""
+
+_NUMBERS: frozenset[TypeExpr] = frozenset({REAL, INT})
+"""The element types an order or sum operation admits."""
+
+
+# ---------------------------------------------------------------------------
+# Rule helpers
+# ---------------------------------------------------------------------------
+
+
+def _elements(
+    kernel: str, operand: str, element: TypeExpr, admitted: frozenset[TypeExpr]
+) -> TypeExpr:
+    """Require an element type to be admitted.
+
+    Parameters
+    ----------
+    kernel, operand : str
+        For the diagnostic.
+    element : TypeExpr
+        The element type.
+    admitted : frozenset[TypeExpr]
+        The admitted element types.
+
+    Returns
+    -------
+    TypeExpr
+        The element type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the element is not admitted.
+    """
+    if element not in admitted:
+        names = " or ".join(sorted(render_static(item) for item in admitted))
+        raise KernelTypeError(
+            f"kernel:{kernel}:element",
+            f"{kernel} takes {operand} with {names} entries, not "
+            f"{render_static(element)}",
+        )
+    return element
+
+
+def _position(kernel: str, axis: KernelOptionValue, rank: int) -> int:
+    """The outermost-first position of an ``axis`` option.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    axis : KernelOptionValue
+        The option, counted from the outermost axis, or from the innermost
+        when negative.
+    rank : int
+        The operand's rank.
+
+    Returns
+    -------
+    int
+        The position, in ``range(rank)``.
+
+    Raises
+    ------
+    KernelTypeError
+        If the option names no axis of the operand.
+    """
+    if not isinstance(axis, int) or isinstance(axis, bool) or not -rank <= axis < rank:
+        raise KernelTypeError(
+            f"kernel:{kernel}:axis",
+            f"{kernel} acts along axis {axis!r}, which a tensor of {rank} axes "
+            f"does not have",
+        )
+    return axis % rank
+
+
+def _axis_of(
+    kernel: str, typing: KernelTyping, operand: str = "x", index: int = 0
+) -> tuple[TypeExpr, tuple[IndexTerm, ...], int]:
+    """Split an operand and locate its ``axis``.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel.
+    typing : KernelTyping
+        The call.
+    operand : str
+        The operand's name.
+    index : int
+        The operand's position.
+
+    Returns
+    -------
+    tuple[TypeExpr, tuple[IndexTerm, ...], int]
+        The element type, the axes, and the axis position.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand is not a tensor or has no such axis.
+    """
+    element, axes = split_tensor(kernel, operand, typing.operands[index], rank=1)
+    return element, axes, _position(kernel, typing.options["axis"], len(axes))
+
+
+def _canonical_axis(
+    kernel: str, index: int = 0
+) -> Callable[[KernelTyping], Mapping[str, KernelOptionValue]]:
+    """The canonical options of an axis kernel: the axis counted from the end.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel.
+    index : int
+        The position of the operand the axis belongs to.
+
+    Returns
+    -------
+    Callable[[KernelTyping], Mapping[str, KernelOptionValue]]
+        Maps a checked call to its options with ``axis`` negative.
+    """
+
+    def canonical(typing: KernelTyping) -> Mapping[str, KernelOptionValue]:
+        _, axes = split_tensor(kernel, "x", typing.operands[index], rank=1)
+        rank = len(axes)
+        position = _position(kernel, typing.options["axis"], rank)
+        return {**typing.options, "axis": position - rank}
+
+    return canonical
+
+
+def _dim(call: KernelCall) -> int:
+    """The canonical axis an implementation acts along.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    int
+        The axis counted from the end, negative.
+
+    Raises
+    ------
+    ValueError
+        If the axis is not canonical.
+    """
+    axis = call.options["axis"]
+    if not isinstance(axis, int) or isinstance(axis, bool) or axis >= 0:
+        raise ValueError(
+            f"an axis kernel reads a canonical negative axis, not {axis!r}"
+        )
+    return axis
+
+
+def _operand(call: KernelCall, index: int) -> torch.Tensor:
+    """A required operand of a call.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+    index : int
+        The operand's position.
+
+    Returns
+    -------
+    torch.Tensor
+        The operand.
+
+    Raises
+    ------
+    ValueError
+        If the operand is absent.
+    """
+    operand = call.operands[index]
+    if operand is None:
+        raise ValueError(f"operand {index} of an axis kernel is absent")
+    return operand
+
+
+def _extent_option(call: KernelCall, name: str) -> int:
+    """An index option as an integer.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+    name : str
+        The option.
+
+    Returns
+    -------
+    int
+        Its value.
+
+    Raises
+    ------
+    ValueError
+        If the option is not an integer.
+    """
+    value = call.options[name]
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"the option {name!r} is not an extent")
+    return value
+
+
+def _without(axes: tuple[IndexTerm, ...], position: int) -> tuple[IndexTerm, ...]:
+    """Axes with one position removed.
+
+    Parameters
+    ----------
+    axes : tuple[IndexTerm, ...]
+        The axes.
+    position : int
+        The position removed.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The remaining axes.
+    """
+    return (*axes[:position], *axes[position + 1 :])
+
+
+def _replaced(
+    axes: tuple[IndexTerm, ...], position: int, *replacement: IndexTerm
+) -> tuple[IndexTerm, ...]:
+    """Axes with one position replaced.
+
+    Parameters
+    ----------
+    axes : tuple[IndexTerm, ...]
+        The axes.
+    position : int
+        The position replaced.
+    *replacement : IndexTerm
+        The axes written in its place.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The new axes.
+    """
+    return (*axes[:position], *replacement, *axes[position + 1 :])
+
+
+def _extent(typing: KernelTyping, name: str) -> IndexTerm:
+    """An index option of a checked call.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+    name : str
+        The option.
+
+    Returns
+    -------
+    IndexTerm
+        The option's index term.
+
+    Raises
+    ------
+    KernelTypeError
+        If the option is not an index term.
+    """
+    value = typing.options[name]
+    if isinstance(value, bool | int | float | str):
+        raise KernelTypeError(f"kernel:axis:{name}", f"{name} is an extent")
+    return value
+
+
+def _same_frame(
+    kernel: str,
+    left: tuple[IndexTerm, ...],
+    right: tuple[IndexTerm, ...],
+    position: int,
+    what: str,
+) -> None:
+    """Require two operands to share their axes except one.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    left, right : tuple[IndexTerm, ...]
+        The operands' axes.
+    position : int
+        The axis whose extents may differ.
+    what : str
+        The operands, for the diagnostic.
+
+    Raises
+    ------
+    KernelTypeError
+        If the ranks or another axis differ.
+    """
+    if len(left) != len(right):
+        raise KernelTypeError(
+            f"kernel:{kernel}:rank",
+            f"{kernel} takes {what} of one rank, not {len(left)} and {len(right)}",
+        )
+    for axis, (first, second) in enumerate(zip(left, right, strict=True)):
+        if axis != position:
+            require_axis(kernel, f"{what} to agree on axis {axis}", second, first)
+
+
+# ---------------------------------------------------------------------------
+# Reductions and scans along an axis
+# ---------------------------------------------------------------------------
+
+_REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
+    "sum": (_NUMBERS, None),
+    "prod": (_NUMBERS, None),
+    "max": (_NUMBERS, None),
+    "min": (_NUMBERS, None),
+    "mean": (frozenset({REAL}), None),
+    "logsumexp": (frozenset({REAL}), None),
+    "var": (frozenset({REAL}), None),
+    "std": (frozenset({REAL}), None),
+    "argmax": (_NUMBERS, INT),
+    "argmin": (_NUMBERS, INT),
+    "median": (frozenset({REAL}), None),
+}
+"""Each reduction's admitted elements and its result element (``None``: the operand's)."""
+
+_SCAN_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
+    "cumsum": (_NUMBERS, None),
+    "cumprod": (_NUMBERS, None),
+    "cummax": (_NUMBERS, None),
+    "cummin": (_NUMBERS, None),
+    "flip": (frozenset({REAL, INT, BOOL}), None),
+    "sort": (_NUMBERS, None),
+    "argsort": (_NUMBERS, INT),
+    "softmax": (frozenset({REAL}), None),
+    "log_softmax": (frozenset({REAL}), None),
+    "normalize": (frozenset({REAL}), None),
+}
+"""Each shape-keeping operation's admitted elements and result element."""
+
+
+def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], TypeExpr]:
+    """The rule of a reduction along an axis.
+
+    Parameters
+    ----------
+    operator : str
+        The reduction.
+    kernel : str
+        The kernel's name.
+
+    Returns
+    -------
+    Callable[[KernelTyping], TypeExpr]
+        The rule: the operand without the axis.
+    """
+    admitted, result = _REDUCTION_ELEMENTS[operator]
+
+    def rule(typing: KernelTyping) -> TypeExpr:
+        element, axes, position = _axis_of(kernel, typing)
+        _elements(kernel, "x", element, admitted)
+        if operator in ("mean", "max", "min", "argmax", "argmin", "median") and (
+            literal_extent(axes[position]) == 0
+        ):
+            raise KernelTypeError(
+                f"kernel:{kernel}:empty",
+                f"{kernel} of an empty axis has no value",
+            )
+        return tensor(result or element, _without(axes, position))
+
+    return rule
+
+
+def _reduction_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
+    """The implementation of a reduction along an axis.
+
+    Parameters
+    ----------
+    operator : str
+        The reduction.
+
+    Returns
+    -------
+    Callable[[KernelCall], KernelOutput]
+        The implementation.
+    """
+
+    def implementation(call: KernelCall) -> KernelOutput:
+        value = _operand(call, 0)
+        dim = _dim(call)
+        if operator in ("var", "std"):
+            correction = _extent_option(call, "correction")
+            reduce = torch.var if operator == "var" else torch.std
+            return reduce(value, dim=dim, correction=correction)
+        if operator == "argmax":
+            return torch.argmax(value, dim=dim)
+        if operator == "argmin":
+            return torch.argmin(value, dim=dim)
+        return K.reduce_axis(cast(K.AxisReduction, operator), value, dim)
+
+    return implementation
+
+
+def _scan_rule(operator: str, kernel: str) -> Callable[[KernelTyping], TypeExpr]:
+    """The rule of a shape-keeping operation along an axis.
+
+    Parameters
+    ----------
+    operator : str
+        The operation.
+    kernel : str
+        The kernel's name.
+
+    Returns
+    -------
+    Callable[[KernelTyping], TypeExpr]
+        The rule: the operand's shape, with the result element.
+    """
+    admitted, result = _SCAN_ELEMENTS[operator]
+
+    def rule(typing: KernelTyping) -> TypeExpr:
+        element, axes, _ = _axis_of(kernel, typing)
+        _elements(kernel, "x", element, admitted)
+        return tensor(result or element, axes)
+
+    return rule
+
+
+def _scan_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
+    """The implementation of a shape-keeping operation along an axis.
+
+    Parameters
+    ----------
+    operator : str
+        The operation.
+
+    Returns
+    -------
+    Callable[[KernelCall], KernelOutput]
+        The implementation.
+    """
+
+    def implementation(call: KernelCall) -> KernelOutput:
+        value = _operand(call, 0)
+        dim = _dim(call)
+        if operator == "flip":
+            return torch.flip(value, dims=(dim,))
+        descending = bool(call.options.get("descending", False))
+        return K.scan_axis(
+            cast(K.AxisScan, operator), value, dim, descending=descending
+        )
+
+    return implementation
+
+
+def _axis_kernel(
+    name: str,
+    operator: str,
+    *,
+    reduction: bool,
+    surface: bool,
+    summary: str,
+    gradient: str = "",
+) -> TensorKernelSpec:
+    """Declare one reduction or shape-keeping operation along an axis.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+    operator : str
+        The operation.
+    reduction : bool
+        Whether it removes the axis.
+    surface : bool
+        Whether it is a source builtin of its own name.
+    summary : str
+        One sentence for completion and documentation.
+    gradient : str
+        Where the derivative is undefined, or empty.
+
+    Returns
+    -------
+    TensorKernelSpec
+        The declaration.
+    """
+    options = [_AXIS]
+    if operator in ("var", "std"):
+        options.append(OptionSpec(name="correction", kind="int", default=1))
+    if operator in ("sort", "argsort"):
+        options.append(OptionSpec(name="descending", kind="bool", default=False))
+    return TensorKernelSpec(
+        name=name,
+        family=_FAMILY,
+        summary=summary,
+        operands=(OperandSpec(name="x"),),
+        options=tuple(sorted(options, key=lambda option: option.name)),
+        rule=(_reduction_rule if reduction else _scan_rule)(operator, name),
+        implementation=(
+            _reduction_implementation if reduction else _scan_implementation
+        )(operator),
+        canonical=_canonical_axis(name),
+        gradient=gradient,
+        surface=surface,
+    )
+
+
+_TIES = "ties pass the gradient to the first tied entry"
+
+_REDUCTION_KERNELS = tuple(
+    _axis_kernel(
+        f"{operator}_axis",
+        operator,
+        reduction=True,
+        surface=False,
+        summary=f"the {operator} along one axis, which the result drops",
+        gradient=_TIES if operator in ("max", "min") else "",
+    )
+    for operator in (
+        "sum",
+        "prod",
+        "max",
+        "min",
+        "mean",
+        "logsumexp",
+        "var",
+        "std",
+        "argmax",
+        "argmin",
+    )
+)
+
+_SCAN_KERNELS = tuple(
+    _axis_kernel(
+        f"{operator}_axis",
+        operator,
+        reduction=False,
+        surface=False,
+        summary=f"the {operator} along one axis, keeping the shape",
+    )
+    for operator in (
+        "cumsum",
+        "cumprod",
+        "cummax",
+        "cummin",
+        "flip",
+        "sort",
+        "softmax",
+        "log_softmax",
+        "normalize",
+    )
+)
+
+_MEDIAN = _axis_kernel(
+    "median",
+    "median",
+    reduction=True,
+    surface=True,
+    summary=(
+        "the median along one axis: the middle order statistic, or the mean of "
+        "the two middle ones for an even extent"
+    ),
+    gradient="the gradient passes to the middle order statistics",
+)
+
+_ARGSORT = _axis_kernel(
+    "argsort",
+    "argsort",
+    reduction=False,
+    surface=True,
+    summary="the positions that sort one axis, stably",
+)
+
+
+# ---------------------------------------------------------------------------
+# Quantiles and order selection
+# ---------------------------------------------------------------------------
+
+
+def _quantile_rule(typing: KernelTyping) -> TypeExpr:
+    """``Real[..., A, ...]`` at a ``Real`` level, or ``Real[Fin m]`` levels.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        The operand without the axis for one level, or with the axis
+        replaced by the levels' axis.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand or the level is not real, or the levels are not a
+        vector.
+    """
+    element, axes, position = _axis_of("quantile", typing)
+    _elements("quantile", "x", element, frozenset({REAL}))
+    level = typing.operands[1]
+    if level == REAL:
+        return tensor(REAL, _without(axes, position))
+    level_element, level_axes = split_tensor("quantile", "q", level, rank=1)
+    _elements("quantile", "q", level_element, frozenset({REAL}))
+    if len(level_axes) != 1:
+        raise KernelTypeError(
+            "kernel:quantile:level",
+            "quantile takes a Real level or a vector of Real levels",
+        )
+    return tensor(REAL, _replaced(axes, position, level_axes[0]))
+
+
+def _quantile(call: KernelCall) -> KernelOutput:
+    """Run ``quantile``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The quantiles.
+    """
+    value = _operand(call, 0)
+    level = torch.as_tensor(_operand(call, 1), dtype=value.dtype, device=value.device)
+    return K.quantile(value, level, _dim(call))
+
+
+def _topk_rule(typing: KernelTyping) -> TypeExpr:
+    """The ``k`` extreme entries along an axis and their positions.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        ``{indices : Int[...], values : T[...]}`` with the axis replaced by
+        ``Fin k``.
+
+    Raises
+    ------
+    KernelTypeError
+        If ``k`` exceeds a statically known extent.
+    """
+    element, axes, position = _axis_of("topk", typing)
+    _elements("topk", "x", element, _NUMBERS)
+    count = _extent(typing, "k")
+    known, available = literal_extent(count), literal_extent(axes[position])
+    if known is not None and available is not None and known > available:
+        raise KernelTypeError(
+            "kernel:topk:k",
+            f"topk keeps {known} of an axis of {available} entries",
+        )
+    kept = _replaced(axes, position, count)
+    return record(indices=tensor(INT, kept), values=tensor(element, kept))
+
+
+def _topk(call: KernelCall) -> KernelOutput:
+    """Run ``topk``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The kept values and their positions.
+    """
+    return K.topk(
+        _operand(call, 0),
+        _extent_option(call, "k"),
+        _dim(call),
+        largest=bool(call.options["largest"]),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Indexing
+# ---------------------------------------------------------------------------
+
+
+def _gather_rule(typing: KernelTyping) -> TypeExpr:
+    """Entries of ``x`` along an axis at ``index``, shaped like ``index``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        ``x``'s element over ``index``'s axes.
+
+    Raises
+    ------
+    KernelTypeError
+        If the index is not an Int tensor of ``x``'s rank whose other axes
+        are ``x``'s.
+    """
+    element, axes, position = _axis_of("gather", typing)
+    index_element, index_axes = split_tensor("gather", "index", typing.operands[1])
+    _elements("gather", "index", index_element, frozenset({INT}))
+    _same_frame("gather", axes, index_axes, position, "x and index")
+    return tensor(element, index_axes)
+
+
+def _gather(call: KernelCall) -> KernelOutput:
+    """Run ``gather``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The selection.
+    """
+    return K.gather(_operand(call, 0), _operand(call, 1), _dim(call))
+
+
+def _scatter_rule(typing: KernelTyping) -> TypeExpr:
+    """``target`` with ``values`` added along an axis at ``index``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        ``target``'s type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the index and the values differ in shape, the index is not of
+        Int, or the values' other axes or element differ from the target's.
+    """
+    element, axes, position = _axis_of("scatter_add", typing, "target")
+    _elements("scatter_add", "target", element, _NUMBERS)
+    index_element, index_axes = split_tensor("scatter_add", "index", typing.operands[1])
+    _elements("scatter_add", "index", index_element, frozenset({INT}))
+    value_element, value_axes = split_tensor(
+        "scatter_add", "values", typing.operands[2]
+    )
+    if value_element != element:
+        raise KernelTypeError(
+            "kernel:scatter_add:element",
+            f"scatter_add adds {render_static(value_element)} values into a "
+            f"{render_static(element)} target",
+        )
+    if index_axes != value_axes:
+        raise KernelTypeError(
+            "kernel:scatter_add:index",
+            "scatter_add takes an index of the values' shape",
+        )
+    _same_frame("scatter_add", axes, value_axes, position, "target and values")
+    operand = typing.operands[0]
+    assert operand is not None
+    return operand
+
+
+def _scatter(call: KernelCall) -> KernelOutput:
+    """Run ``scatter_add``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The target with the values added.
+    """
+    return K.scatter_add(
+        _operand(call, 0), _operand(call, 1), _operand(call, 2), _dim(call)
+    )
+
+
+def _segment_rule(operator: str) -> Callable[[KernelTyping], TypeExpr]:
+    """The rule of a segment reduction.
+
+    Parameters
+    ----------
+    operator : str
+        The combination.
+
+    Returns
+    -------
+    Callable[[KernelTyping], TypeExpr]
+        The rule: ``values`` with the axis replaced by ``Fin count``.
+    """
+    kernel = f"segment_{operator}"
+
+    def rule(typing: KernelTyping) -> TypeExpr:
+        element, axes, position = _axis_of(kernel, typing, "values")
+        _elements(kernel, "values", element, _NUMBERS)
+        id_element, id_axes = split_tensor(kernel, "ids", typing.operands[1], rank=1)
+        _elements(kernel, "ids", id_element, frozenset({INT}))
+        if len(id_axes) != 1:
+            raise KernelTypeError(
+                f"kernel:{kernel}:ids",
+                f"{kernel} takes a vector of segment ids, one per entry of its axis",
+            )
+        require_axis(kernel, "one segment id per entry", id_axes[0], axes[position])
+        return tensor(element, _replaced(axes, position, _extent(typing, "count")))
+
+    return rule
+
+
+def _segment_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
+    """The implementation of a segment reduction.
+
+    Parameters
+    ----------
+    operator : str
+        The combination.
+
+    Returns
+    -------
+    Callable[[KernelCall], KernelOutput]
+        The implementation.
+    """
+
+    def implementation(call: KernelCall) -> KernelOutput:
+        return K.segment_reduce(
+            cast(K.SegmentReduction, operator),
+            _operand(call, 0),
+            _operand(call, 1),
+            _extent_option(call, "count"),
+            _dim(call),
+        )
+
+    return implementation
+
+
+def _window_rule(typing: KernelTyping) -> TypeExpr:
+    """Windows of ``length`` entries along an axis at run-time starts.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        The starts' axes, then ``x``'s axes with the axis replaced by
+        ``Fin length``.
+
+    Raises
+    ------
+    KernelTypeError
+        If the start is not of Int, the length is zero, or a statically
+        known length or start exceeds the axis.
+    """
+    element, axes, position = _axis_of("window", typing)
+    start = typing.operands[1]
+    if start == INT:
+        start_axes: tuple[IndexTerm, ...] = ()
+    else:
+        start_element, start_axes = split_tensor("window", "start", start)
+        _elements("window", "start", start_element, frozenset({INT}))
+    length = _extent(typing, "length")
+    size, available = literal_extent(length), literal_extent(axes[position])
+    if size == 0:
+        raise KernelTypeError(
+            "kernel:window:length", "a slice keeps at least one entry"
+        )
+    if size is not None and available is not None and size > available:
+        raise KernelTypeError(
+            "kernel:window:length",
+            f"a slice of {size} entries does not fit an axis of {available}",
+        )
+    return tensor(element, (*start_axes, *_replaced(axes, position, length)))
+
+
+def _window(call: KernelCall) -> KernelOutput:
+    """Run ``window``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The windows.
+    """
+    return K.window(
+        _operand(call, 0), _operand(call, 1), _extent_option(call, "length"), _dim(call)
+    )
+
+
+_PARTS = 64
+"""The most tensors one ``concat`` joins."""
+
+
+def _concat_rule(typing: KernelTyping) -> TypeExpr:
+    """Join tensors along an axis whose extents add.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        The first part's type with the axis's extent the sum of the parts'.
+
+    Raises
+    ------
+    KernelTypeError
+        If the parts differ in element, rank, or another axis, or an
+        extent along the axis is not known statically.
+    """
+    element, axes, position = _axis_of("concat_axis", typing, "part0")
+    total = 0
+    for index, operand in enumerate(typing.operands):
+        if operand is None:
+            continue
+        part_element, part_axes = split_tensor("concat_axis", f"part{index}", operand)
+        if part_element != element:
+            raise KernelTypeError(
+                "kernel:concat_axis:element",
+                "concat joins tensors of one element type, not "
+                f"{render_static(element)} and {render_static(part_element)}",
+            )
+        _same_frame("concat_axis", axes, part_axes, position, "the parts")
+        extent = literal_extent(part_axes[position])
+        if extent is None:
+            raise KernelTypeError(
+                "kernel:concat_axis:extent",
+                f"concat adds the extents along its axis, and "
+                f"{render_static(part_axes[position])} is not a literal extent",
+            )
+        total += extent
+    return tensor(
+        element, _replaced(axes, position, IndexLiteral(value=total, sort=NAT))
+    )
+
+
+def _concat(call: KernelCall) -> KernelOutput:
+    """Run ``concat_axis``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The joined tensor.
+    """
+    parts = tuple(part for part in call.operands if part is not None)
+    return K.concat(parts, _dim(call))
+
+
+# ---------------------------------------------------------------------------
+# Interpolation
+# ---------------------------------------------------------------------------
+
+
+def _interpolate_rule(typing: KernelTyping) -> TypeExpr:
+    """A grid read at real coordinates.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        The coordinates' leading axes followed by the grid's channel axes.
+
+    Raises
+    ------
+    KernelTypeError
+        If the grid or the coordinates are not real, the coordinates' last
+        extent is not a literal, or it exceeds the grid's rank.
+    """
+    grid_element, grid_axes = split_tensor(
+        "interpolate", "grid", typing.operands[0], rank=1
+    )
+    _elements("interpolate", "grid", grid_element, frozenset({REAL}))
+    point_element, point_axes = split_tensor(
+        "interpolate", "coords", typing.operands[1], rank=1
+    )
+    _elements("interpolate", "coords", point_element, frozenset({REAL}))
+    rank = literal_extent(point_axes[-1])
+    if rank is None or not 1 <= rank <= len(grid_axes):
+        raise KernelTypeError(
+            "kernel:interpolate:coords",
+            f"interpolate reads coordinates whose last axis is a literal number of "
+            f"grid axes, at most {len(grid_axes)}, not "
+            f"{render_static(point_axes[-1])}",
+        )
+    return tensor(REAL, (*point_axes[:-1], *grid_axes[rank:]))
+
+
+def _interpolate(call: KernelCall) -> KernelOutput:
+    """Run ``interpolate``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The values at the coordinates.
+    """
+    padding = call.options["padding"]
+    order = call.options["order"]
+    assert padding in ("border", "zeros") and order in ("linear", "nearest")
+    return K.interpolate(
+        _operand(call, 0), _operand(call, 1), padding=padding, order=order
+    )
+
+
+# ---------------------------------------------------------------------------
+# Compaction
+# ---------------------------------------------------------------------------
+
+
+def _compact_rule(typing: KernelTyping) -> TypeExpr:
+    """The masked entries in order, at a static capacity.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        ``{count : Int[S...], valid : Bool[S..., Fin c], values :
+        T[S..., Fin c, R...]}`` for a mask ``Bool[S..., Fin n]`` and values
+        ``T[S..., Fin n, R...]``.
+
+    Raises
+    ------
+    KernelTypeError
+        If the mask is not Boolean or does not lead the values' axes.
+    """
+    mask_element, mask_axes = split_tensor(
+        "compact", "mask", typing.operands[0], rank=1
+    )
+    _elements("compact", "mask", mask_element, frozenset({BOOL}))
+    element, axes = split_tensor("compact", "values", typing.operands[1], rank=1)
+    if axes[: len(mask_axes)] != mask_axes:
+        raise KernelTypeError(
+            "kernel:compact:mask",
+            "compact takes values whose leading axes are the mask's",
+        )
+    capacity = _extent(typing, "capacity")
+    lead = mask_axes[:-1]
+    return record(
+        count=tensor(INT, lead),
+        valid=tensor(BOOL, (*lead, capacity)),
+        values=tensor(element, (*lead, capacity, *axes[len(mask_axes) :])),
+    )
+
+
+def _compact(call: KernelCall) -> KernelOutput:
+    """Run ``compact``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The kept values, the count, and the validity.
+    """
+    values, count, valid = K.compact(
+        _operand(call, 0), _operand(call, 1), _extent_option(call, "capacity")
+    )
+    return values, count, valid
+
+
+def _runs_rule(typing: KernelTyping) -> TypeExpr:
+    """The runs of equal labels along the last axis, at a static capacity.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        ``{count, lengths, starts, valid, values}`` over the labels' leading
+        axes and ``Fin capacity``.
+
+    Raises
+    ------
+    KernelTypeError
+        If the labels are not a tensor of Int, Real, or Bool.
+    """
+    element, axes = split_tensor("runs", "labels", typing.operands[0], rank=1)
+    _elements("runs", "labels", element, frozenset({INT, REAL, BOOL}))
+    capacity = _extent(typing, "capacity")
+    slots = (*axes[:-1], capacity)
+    return record(
+        count=tensor(INT, axes[:-1]),
+        lengths=tensor(INT, slots),
+        starts=tensor(INT, slots),
+        valid=tensor(BOOL, slots),
+        values=tensor(element, slots),
+    )
+
+
+def _runs(call: KernelCall) -> KernelOutput:
+    """Run ``runs``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The starts, lengths, values, count, and validity.
+    """
+    return K.runs(_operand(call, 0), _extent_option(call, "capacity"))
+
+
+# ---------------------------------------------------------------------------
+# The catalogue
+# ---------------------------------------------------------------------------
+
+
+def _segment_kernel(operator: str, identity: str) -> TensorKernelSpec:
+    """Declare one segment reduction.
+
+    Parameters
+    ----------
+    operator : str
+        The combination.
+    identity : str
+        The value of an empty segment, in words.
+
+    Returns
+    -------
+    TensorKernelSpec
+        The declaration.
+    """
+    return TensorKernelSpec(
+        name=f"segment_{operator}",
+        family=_FAMILY,
+        summary=(
+            f"the {operator} of the entries of one axis sharing a segment id, "
+            f"{identity} for an empty segment"
+        ),
+        operands=(OperandSpec(name="values"), OperandSpec(name="ids")),
+        options=(_AXIS, OptionSpec(name="count", kind="index")),
+        rule=_segment_rule(operator),
+        implementation=_segment_implementation(operator),
+        canonical=_canonical_axis(f"segment_{operator}"),
+        gradient=(
+            ""
+            if operator == "sum"
+            else "the gradient is shared equally among members equal to the result"
+        ),
+    )
+
+
+KERNELS: tuple[TensorKernelSpec, ...] = (
+    *_REDUCTION_KERNELS,
+    *_SCAN_KERNELS,
+    _MEDIAN,
+    _ARGSORT,
+    TensorKernelSpec(
+        name="quantile",
+        family=_FAMILY,
+        summary="quantiles along one axis by linear interpolation of order statistics",
+        operands=(OperandSpec(name="x"), OperandSpec(name="q")),
+        options=(_AXIS,),
+        rule=_quantile_rule,
+        implementation=_quantile,
+        canonical=_canonical_axis("quantile"),
+    ),
+    TensorKernelSpec(
+        name="topk",
+        family=_FAMILY,
+        summary="the k largest or smallest entries along one axis, in order, stably",
+        operands=(OperandSpec(name="x"),),
+        options=(
+            _AXIS,
+            OptionSpec(name="k", kind="index"),
+            OptionSpec(name="largest", kind="bool", default=True),
+        ),
+        rule=_topk_rule,
+        implementation=_topk,
+        outputs=("values", "indices"),
+        canonical=_canonical_axis("topk"),
+        gradient="the gradient passes to the kept entries",
+    ),
+    TensorKernelSpec(
+        name="gather",
+        family=_FAMILY,
+        summary="entries of x along one axis at integer positions",
+        operands=(OperandSpec(name="x"), OperandSpec(name="index")),
+        options=(_AXIS,),
+        rule=_gather_rule,
+        implementation=_gather,
+        canonical=_canonical_axis("gather"),
+    ),
+    TensorKernelSpec(
+        name="scatter_add",
+        family=_FAMILY,
+        summary="target with values added along one axis at integer positions",
+        operands=(
+            OperandSpec(name="target"),
+            OperandSpec(name="index"),
+            OperandSpec(name="values"),
+        ),
+        options=(_AXIS,),
+        rule=_scatter_rule,
+        implementation=_scatter,
+        canonical=_canonical_axis("scatter_add"),
+    ),
+    _segment_kernel("sum", "zero"),
+    _segment_kernel("max", "the least value of the element type"),
+    _segment_kernel("min", "the greatest value of the element type"),
+    TensorKernelSpec(
+        name="window",
+        family=_FAMILY,
+        summary="windows of a static length along one axis at run-time starts",
+        operands=(OperandSpec(name="x"), OperandSpec(name="start")),
+        options=(_AXIS, OptionSpec(name="length", kind="index")),
+        rule=_window_rule,
+        implementation=_window,
+        canonical=_canonical_axis("window"),
+        surface=False,
+    ),
+    TensorKernelSpec(
+        name="concat_axis",
+        family=_FAMILY,
+        summary="tensors joined along one axis",
+        operands=tuple(
+            OperandSpec(name=f"part{index}", optional=index >= 2)
+            for index in range(_PARTS)
+        ),
+        options=(_AXIS,),
+        rule=_concat_rule,
+        implementation=_concat,
+        canonical=_canonical_axis("concat_axis"),
+        surface=False,
+    ),
+    TensorKernelSpec(
+        name="interpolate",
+        family=_FAMILY,
+        summary="a grid read at real coordinates by multilinear or nearest interpolation",
+        operands=(OperandSpec(name="grid"), OperandSpec(name="coords")),
+        options=(
+            OptionSpec(
+                name="order",
+                kind="str",
+                choices=("linear", "nearest"),
+                default="linear",
+            ),
+            OptionSpec(name="padding", kind="str", choices=("border", "zeros")),
+        ),
+        rule=_interpolate_rule,
+        implementation=_interpolate,
+        gradient=(
+            "linear: piecewise linear in the coordinates, one-sided at grid points; "
+            "nearest: no gradient in the coordinates"
+        ),
+    ),
+    TensorKernelSpec(
+        name="compact",
+        family=_FAMILY,
+        summary="the entries a mask keeps, in order, at a static capacity",
+        operands=(OperandSpec(name="mask"), OperandSpec(name="values")),
+        options=(OptionSpec(name="capacity", kind="index"),),
+        rule=_compact_rule,
+        implementation=_compact,
+        outputs=("values", "count", "valid"),
+    ),
+    TensorKernelSpec(
+        name="runs",
+        family=_FAMILY,
+        summary="the runs of equal labels along the last axis, at a static capacity",
+        operands=(OperandSpec(name="labels"),),
+        options=(OptionSpec(name="capacity", kind="index"),),
+        rule=_runs_rule,
+        implementation=_runs,
+        outputs=("starts", "lengths", "values", "count", "valid"),
+    ),
+)
+"""The axis catalogue."""
+
+
+__all__ = ["KERNELS"]

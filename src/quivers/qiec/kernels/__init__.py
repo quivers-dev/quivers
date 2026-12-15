@@ -13,10 +13,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from quivers.qiec.kernels import linalg
+from quivers.qiec.kernels import axis, linalg
 from quivers.qiec.tensor_kernels import TensorKernelSpec
 
-_CATALOGUES: tuple[tuple[TensorKernelSpec, ...], ...] = (linalg.KERNELS,)
+_CATALOGUES: tuple[tuple[TensorKernelSpec, ...], ...] = (
+    axis.KERNELS,
+    linalg.KERNELS,
+)
 
 
 def _merge(

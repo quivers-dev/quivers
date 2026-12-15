@@ -25,6 +25,7 @@ import torch
 
 from quivers._positions import demand
 from quivers.core.algebras import LOG_PROB
+from quivers.qiec.tensor_kernels import KernelAbort
 
 type AxisReduction = Literal["sum", "mean", "prod", "max", "min", "logsumexp", "median"]
 """The reductions of one axis to one number per remaining entry."""
@@ -52,7 +53,7 @@ type InterpolationOrder = Literal["linear", "nearest"]
 """The interpolation rule of `interpolate`."""
 
 
-class TensorKernelAbort(RuntimeError):
+class TensorKernelAbort(KernelAbort):
     """A tensor kernel's operand failed a check of its data.
 
     Parameters
@@ -61,16 +62,7 @@ class TensorKernelAbort(RuntimeError):
         The stable diagnostic code, such as ``"tensor-slice:range"``.
     message : str
         What failed, in words.
-
-    Attributes
-    ----------
-    code : str
-        The diagnostic code.
     """
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(f"{code}: {message}")
-        self.code = code
 
 
 def _check_dim(value: torch.Tensor, dim: int) -> None:
