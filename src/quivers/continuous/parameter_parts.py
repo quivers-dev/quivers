@@ -17,6 +17,7 @@ parameter holds the same values in the same shape either way.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
@@ -66,6 +67,82 @@ def parameter_dtype(parts: Sequence[torch.Tensor]) -> torch.dtype:
     return dtype
 
 
+def _parameter_blocks(
+    parts: Sequence[torch.Tensor],
+    event_ranks: Sequence[int],
+    dims: Sequence[int | None],
+) -> tuple[torch.dtype, list[torch.Tensor], int]:
+    """Lay each parameter out as rows, each row in the parameter's own shape.
+
+    Each block is ``(rows, *entry)``, a view of the parameter wherever
+    one exists, with ``prod(entry)`` the parameter's per-row width: a
+    shared parameter (no leading batch: a scalar ``()``/``(1,)`` or a
+    vector ``(dim,)``) is one row, which broadcasts against per-row
+    parameters.
+
+    Parameters
+    ----------
+    parts : Sequence[torch.Tensor]
+        The parameters, in order.
+    event_ranks : Sequence[int]
+        The event rank of each.
+    dims : Sequence[int | None]
+        The declared per-row width of each, ``None`` where unknown.
+
+    Returns
+    -------
+    tuple[torch.dtype, list[torch.Tensor], int]
+        The dtype the parameters are carried in, each parameter's block,
+        and the row count the blocks broadcast to.
+
+    Raises
+    ------
+    RuntimeError
+        If a parameter of declared width holds no whole number of rows,
+        or the blocks have row counts that do not broadcast.
+    """
+    dtype = parameter_dtype(parts)
+    blocks: list[torch.Tensor] = []
+    for t, rank, dim in zip(parts, event_ranks, dims, strict=True):
+        tf = t.to(dtype)
+        if rank >= 1:
+            # Vector feature of size ``dim``. A tensor holding exactly
+            # one such vector (a ``(dim,)`` vector, or a plate of
+            # ``dim`` scalar rows) is shared by every row.
+            if tf.dim() <= 1 or (dim is not None and dim > 1 and tf.numel() == dim):
+                blocks.append(tf.reshape(1, -1) if tf.dim() == 0 else tf.unsqueeze(0))
+            else:
+                blocks.append(tf)
+        elif dim is not None:
+            # A parameter of declared per-row width: its entries are
+            # rows of that width, however many leading axes carry them
+            # (a value drawn under the program's batch axis arrives as
+            # ``(1, N)`` for ``N`` rows of one column).
+            if tf.numel() % dim != 0:
+                raise RuntimeError(
+                    f"_stack_params: a parameter of declared width {dim} "
+                    f"holds {tf.numel()} entries, which are no whole "
+                    f"number of rows of that width"
+                )
+            blocks.append(tf.reshape(-1, dim))
+        elif tf.dim() == 0:
+            # Per-row scalar.
+            blocks.append(tf.reshape(1, 1))
+        elif tf.dim() == 1:
+            blocks.append(tf.unsqueeze(-1))
+        else:
+            blocks.append(tf)
+    batch = max((t.shape[0] for t in blocks), default=1)
+    for t in blocks:
+        if t.shape[0] not in (1, batch):
+            raise RuntimeError(
+                "_stack_params: incompatible batch sizes "
+                f"{[t.shape[0] for t in blocks]}; expected each to be "
+                f"1 (shared) or {batch} (per-row)"
+            )
+    return dtype, blocks, batch
+
+
 def parameter_rows(
     parts: Sequence[torch.Tensor],
     event_ranks: Sequence[int],
@@ -99,46 +176,8 @@ def parameter_rows(
         If a parameter of declared width holds no whole number of rows,
         or the blocks have row counts that do not broadcast.
     """
-    dtype = parameter_dtype(parts)
-    shaped: list[torch.Tensor] = []
-    for t, rank, dim in zip(parts, event_ranks, dims, strict=True):
-        tf = t.to(dtype)
-        if rank >= 1:
-            # Vector feature of size ``dim``. A tensor holding exactly
-            # one such vector (a ``(dim,)`` vector, or a plate of
-            # ``dim`` scalar rows) is shared by every row.
-            if tf.dim() <= 1 or (dim is not None and dim > 1 and tf.numel() == dim):
-                shaped.append(tf.reshape(1, -1))
-            else:
-                shaped.append(tf.reshape(tf.shape[0], -1))
-        elif dim is not None:
-            # A parameter of declared per-row width: its entries are
-            # rows of that width, however many leading axes carry them
-            # (a value drawn under the program's batch axis arrives as
-            # ``(1, N)`` for ``N`` rows of one column).
-            if tf.numel() % dim != 0:
-                raise RuntimeError(
-                    f"_stack_params: a parameter of declared width {dim} "
-                    f"holds {tf.numel()} entries, which are no whole "
-                    f"number of rows of that width"
-                )
-            shaped.append(tf.reshape(-1, dim))
-        elif tf.dim() == 0:
-            # Per-row scalar.
-            shaped.append(tf.reshape(1, 1))
-        elif tf.dim() == 1:
-            shaped.append(tf.unsqueeze(-1))
-        else:
-            shaped.append(tf.reshape(tf.shape[0], -1))
-    batch = max((t.shape[0] for t in shaped), default=1)
-    for t in shaped:
-        if t.shape[0] not in (1, batch):
-            raise RuntimeError(
-                "_stack_params: incompatible batch sizes "
-                f"{[t.shape[0] for t in shaped]}; expected each to be "
-                f"1 (shared) or {batch} (per-row)"
-            )
-    return dtype, shaped, batch
+    dtype, blocks, batch = _parameter_blocks(parts, event_ranks, dims)
+    return dtype, [block.reshape(block.shape[0], -1) for block in blocks], batch
 
 
 def stack_parameters(
@@ -149,9 +188,10 @@ def stack_parameters(
     """Pack a family's parameters into one input.
 
     The blocks of `parameter_rows` are broadcast to the common row count
-    and concatenated along the feature axis. When every parameter is
-    shared, the result is a single row; the response batch is supplied
-    downstream by the observed value.
+    and laid side by side along the feature axis, each written once
+    into its columns. When every parameter is shared, the result is a
+    single row; the response batch is supplied downstream by the
+    observed value.
 
     Parameters
     ----------
@@ -172,11 +212,16 @@ def stack_parameters(
     RuntimeError
         As `parameter_rows` raises.
     """
-    _, shaped, batch = parameter_rows(parts, event_ranks, dims)
-    return torch.cat(
-        [t if t.shape[0] == batch else t.expand(batch, *t.shape[1:]) for t in shaped],
-        dim=-1,
-    )
+    dtype, blocks, batch = _parameter_blocks(parts, event_ranks, dims)
+    widths = [math.prod(block.shape[1:]) for block in blocks]
+    device = blocks[0].device if blocks else None
+    packed = torch.empty(batch, sum(widths), dtype=dtype, device=device)
+    start = 0
+    for block, width in zip(blocks, widths, strict=True):
+        columns = packed[:, start : start + width]
+        columns.unflatten(-1, block.shape[1:]).copy_(block)
+        start += width
+    return packed
 
 
 @runtime_checkable
