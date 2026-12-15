@@ -248,3 +248,70 @@ def test_refusals():
         GaussianMarkov(torch.zeros(n, dtype=DTYPE), structure).log_prob(
             torch.zeros(n, dtype=DTYPE)
         )
+
+
+def test_coordinate_triples_equal_the_sparse_precision():
+    torch.manual_seed(20)
+    precision = _proper_car(3, 4)
+    pattern = precision.pattern
+    loc = torch.randn(12, dtype=DTYPE)
+    value = torch.randn(2, 12, dtype=DTYPE)
+    # Whole-number floating indices, the form integer data takes in a program.
+    rows = torch.as_tensor(pattern.rows, dtype=DTYPE)
+    cols = torch.as_tensor(pattern.cols, dtype=DTYPE)
+    field = GaussianMarkov(loc, rows=rows, cols=cols, values=precision.values)
+    torch.testing.assert_close(
+        field.log_prob(value),
+        GaussianMarkov(loc, precision).log_prob(value),
+        rtol=0,
+        atol=0,
+    )
+    # Members with different coordinates share the union pattern.
+    other = sp.add_diagonal(sp.identity(12, dtype=DTYPE), 1.0)
+    padding = pattern.nnz - other.pattern.nnz
+    batch_rows = torch.stack(
+        [
+            rows,
+            torch.as_tensor(np.r_[other.pattern.rows, np.zeros(padding)], dtype=DTYPE),
+        ]
+    )
+    batch_cols = torch.stack(
+        [
+            cols,
+            torch.as_tensor(np.r_[other.pattern.cols, np.zeros(padding)], dtype=DTYPE),
+        ]
+    )
+    batch_values = torch.stack(
+        [precision.values, torch.cat([other.values, torch.zeros(padding, dtype=DTYPE)])]
+    )
+    batched = GaussianMarkov(
+        loc, rows=batch_rows, cols=batch_cols, values=batch_values
+    ).log_prob(value)
+    expected = torch.stack(
+        [
+            GaussianMarkov(loc, precision).log_prob(value[0]),
+            GaussianMarkov(loc, other).log_prob(value[1]),
+        ]
+    )
+    torch.testing.assert_close(batched, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_null_space_copies_along_the_batch():
+    n = 8
+    precision = sp.random_walk_precision(n, 1, dtype=DTYPE)
+    basis = sp.polynomial_null_space(n, 1, dtype=DTYPE)
+    value = torch.randn(3, n, dtype=DTYPE)
+    loc = torch.zeros(3, n, dtype=DTYPE)
+    single = GaussianMarkov(loc, precision, null_space=basis).log_prob(value)
+    copies = GaussianMarkov(loc, precision, null_space=basis.expand(3, n, 1)).log_prob(
+        value
+    )
+    torch.testing.assert_close(single, copies, rtol=0, atol=0)
+    different = basis.expand(3, n, 1).clone()
+    different[1] = -different[1]
+    with pytest.raises(ValueError, match="copies differ"):
+        GaussianMarkov(loc, precision, null_space=different)
+    with pytest.raises(ValueError, match="given once"):
+        GaussianMarkov(loc, precision, rows=torch.zeros(1))
+    with pytest.raises(ValueError, match="rows, cols and values"):
+        GaussianMarkov(loc, rows=torch.zeros(1))

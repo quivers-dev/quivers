@@ -110,6 +110,45 @@ def _pivot_indices(null_space: Tensor) -> tuple[int, ...]:
     return tuple(sorted(int(index) for index in pivots[:k]))
 
 
+def _shared_structure(structure: Tensor, subject: str) -> Tensor:
+    """The one matrix of fixed structure that leading axes may repeat.
+
+    A program supplies a field's null space or constraint matrix as data,
+    which arrives broadcast along the batch of the field; every copy must
+    then be the same matrix.
+
+    Parameters
+    ----------
+    structure : torch.Tensor
+        A matrix ``(r, c)`` or copies of it ``(*lead, r, c)``.
+    subject : str
+        What the matrix is, for the diagnostic.
+
+    Returns
+    -------
+    torch.Tensor
+        The matrix ``(r, c)``.
+
+    Raises
+    ------
+    ValueError
+        If the tensor is not a matrix or its copies differ.
+    """
+    if structure.dim() < 2:
+        raise ValueError(
+            f"the {subject} is a matrix, not shape {tuple(structure.shape)}"
+        )
+    if structure.dim() == 2:
+        return structure
+    copies = structure.reshape(-1, *structure.shape[-2:])
+    if not bool((copies == copies[0]).all()):
+        raise ValueError(
+            f"the {subject} is structure shared by the whole batch, "
+            "but its copies differ"
+        )
+    return copies[0]
+
+
 class GaussianMarkov(D.Distribution):
     """A Gaussian Markov random field with a sparse precision.
 
@@ -117,19 +156,25 @@ class GaussianMarkov(D.Distribution):
     ----------
     loc : torch.Tensor
         Means of shape ``(*batch, n)``.
-    precision : SparseMatrix
+    precision : SparseMatrix or None
         Symmetric precisions of order ``n``, with their own batch axes;
         positive definite, or positive semidefinite with the declared null
         space.
     null_space : torch.Tensor or None
         For an intrinsic field, a fixed ``(n, k)`` basis of the null space of
-        every precision in the batch. None for a proper field.
+        every precision in the batch, or copies of it along leading batch
+        axes. None for a proper field.
     constraint_matrix : torch.Tensor or None
         For a proper field conditioned on ``A x = e``, the fixed ``(k, n)``
-        matrix ``A`` of full row rank.
+        matrix ``A`` of full row rank, or copies of it along leading axes.
     constraint_value : torch.Tensor or None
         The right-hand sides ``e`` of shape ``(*batch, k)``; required with
         ``constraint_matrix``.
+    rows, cols, values : torch.Tensor or None
+        The precision as coordinate triples, in place of ``precision``:
+        indices of shape ``(m,)`` or ``(*batch, m)`` and values of shape
+        ``(*batch, m)``, repeated positions summed; coordinates that differ
+        across the batch share the union of their positions.
     validate_args : bool or None
         Torch argument validation; when on, the null space is checked to be
         annihilated by the precision.
@@ -139,8 +184,9 @@ class GaussianMarkov(D.Distribution):
     SparseStructureError
         If the precision is not square of order ``n``.
     ValueError
-        If a null space and constraints are both given, the null space
-        requires a gradient, has the wrong shape or is not annihilated by the
+        If the precision is given in neither or both forms, a null space and
+        constraints are both given, copies of the null space or constraint
+        matrix differ across the batch, the null space requires a gradient, has the wrong shape or is not annihilated by the
         precision, or the constraint arguments are incomplete.
     """
 
@@ -171,13 +217,34 @@ class GaussianMarkov(D.Distribution):
     def __init__(
         self,
         loc: Tensor,
-        precision: SparseMatrix,
+        precision: SparseMatrix | None = None,
         null_space: Tensor | None = None,
         constraint_matrix: Tensor | None = None,
         constraint_value: Tensor | None = None,
+        *,
+        rows: Tensor | None = None,
+        cols: Tensor | None = None,
+        values: Tensor | None = None,
         validate_args: bool | None = None,
     ) -> None:
         n = loc.shape[-1]
+        if precision is None:
+            if rows is None or cols is None or values is None:
+                raise ValueError(
+                    "a GaussianMarkov precision is a sparse matrix or rows, cols "
+                    "and values"
+                )
+            precision = sp.sparse_coo(rows, cols, values, n, n)
+        elif rows is not None or cols is not None or values is not None:
+            raise ValueError(
+                "a GaussianMarkov precision is given once, as a matrix or as triples"
+            )
+        if null_space is not None:
+            null_space = _shared_structure(null_space, "null space")
+        if constraint_matrix is not None:
+            constraint_matrix = _shared_structure(
+                constraint_matrix, "constraint matrix"
+            )
         if precision.shape != (n, n):
             raise SparseStructureError(
                 f"GaussianMarkov precision of shape {precision.shape} for {n} sites"
