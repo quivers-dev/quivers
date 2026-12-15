@@ -1693,8 +1693,12 @@ class _HostSteps:
             return env[spec.value]
         if callable(spec.value):
             stripped, carried = self._one_run(step, env)
-            conditions = self._conditions(step)
-            if spec.under is not None and not conditions.unconditioned:
+            conditions = None if spec.under is None else self._conditions(step)
+            if (
+                spec.under is not None
+                and conditions is not None
+                and not conditions.unconditioned
+            ):
                 value = spec.under(conditions)(stripped)
             elif spec.batched:
                 value = lift(spec.value, f"let step {spec.name!r}", stripped)
@@ -1734,8 +1738,12 @@ class _HostSteps:
             self.axis.record(step.program, spec.name, True)
             return torch.zeros(self.x.shape[0], device=self.x.device)
         stripped, carried = self._one_run(step, _environment(step, argument))
-        conditions = self._conditions(step)
-        if spec.under is not None and not conditions.unconditioned:
+        conditions = None if spec.under is None else self._conditions(step)
+        if (
+            spec.under is not None
+            and conditions is not None
+            and not conditions.unconditioned
+        ):
             value = spec.under(conditions)(stripped)
         elif spec.batched:
             value = lift(spec.score, f"score step {spec.name!r}", stripped)

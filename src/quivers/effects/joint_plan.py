@@ -63,6 +63,7 @@ from quivers.effects.interpreter import (
     _canonical,
     _cached_kernel,
     _HostSteps,
+    _ParameterizedMorphism,
     _run_slice,
     _RunAxis,
     _site_carries,
@@ -71,7 +72,7 @@ from quivers.effects.interpreter import (
     check_host_data,
     host_value,
 )
-from quivers.effects.program_module import HostStep, ProgramKernel
+from quivers.effects.program_module import INPUT_NAME, HostStep, ProgramKernel
 from quivers.qiec.builtins import COMPUTE_APPLY, RANDOM_SAMPLE, SCORE_ADD
 from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch
 from quivers.qiec.terms import (
@@ -297,6 +298,137 @@ class _Compute(_Instruction):
         slots[self.target] = _checked(result, f"host step {step.position}")
         if self.traced:
             state.events.append(("step", step, result))
+
+
+class _BoundDraw:
+    """A draw's morphism at its resolved input, scored as a sampleable.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism
+        The morphism the site draws from.
+    input : torch.Tensor
+        The input it is conditioned on.
+    """
+
+    __slots__ = ("morphism", "input")
+
+    def __init__(self, morphism: ContinuousMorphism, input: torch.Tensor) -> None:
+        self.morphism = morphism
+        self.input = input
+
+    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
+        """Score a value under the morphism at the input.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The value.
+
+        Returns
+        -------
+        torch.Tensor
+            The log density per batch row.
+        """
+        return self.morphism.log_prob(self.input, value)
+
+
+def _plain_draw(step: HostStep) -> bool:
+    """Whether a draw step's sampleable is its morphism at its input alone.
+
+    A draw builds its sampleable from the morphism at the resolved input,
+    under the parameters the ``param`` handlers answer; an observation
+    with a law, a recorded event, or weights wraps it further. Under no
+    handler but those that fix sites, the parameter handlers answer each
+    morphism's own parameters, no plate is subsampled, and observations
+    are scored, so a step with none of the wrappers is scored by the
+    morphism at its input.
+
+    Parameters
+    ----------
+    step : HostStep
+        A draw step.
+
+    Returns
+    -------
+    bool
+        Whether the step declares none of the wrappers.
+    """
+    spec = step.spec
+    if not isinstance(spec, Draw | Observe):
+        return False
+    if isinstance(spec, Observe):
+        return spec.law is None and spec.event is None and spec.weights is None
+    return True
+
+
+class _Draw(_Instruction):
+    """A plain draw step: its morphism at its resolved input.
+
+    The morphism, whether it reads parameters, and where its input comes
+    from are read once when the plan is compiled. A program whose module
+    for the step is replaced afterwards is served by the general host
+    function, as the machine serves it.
+
+    Parameters
+    ----------
+    target : int
+        The slot of the sampleable.
+    step : HostStep
+        The step.
+    reads : tuple[int, ...]
+        The slots of its environment tuple, in order.
+    """
+
+    __slots__ = ("step", "reads", "spec", "program", "key", "morphism", "learned")
+
+    def __init__(self, target: int, step: HostStep, reads: tuple[int, ...]) -> None:
+        super().__init__(target)
+        spec = step.spec
+        assert isinstance(spec, Draw | Observe)
+        self.step = step
+        self.reads = reads
+        self.spec = spec
+        self.program = step.program
+        morphism = step.program.step_module(spec)
+        assert isinstance(morphism, ContinuousMorphism)
+        self.morphism = morphism
+        self.learned = any(True for _ in morphism.parameters())
+
+    def execute(self, state: _Evaluation) -> None:
+        """Resolve the step's input and bind the morphism at it.
+
+        Parameters
+        ----------
+        state : _Evaluation
+            The evaluation.
+        """
+        slots = state.slots
+        argument = tuple(slots[read] for read in self.reads)
+        step = self.step
+        program = self.program
+        if program.step_module(self.spec) is not self.morphism:
+            slots[self.target] = _checked(
+                state.steps.draw(step, argument, state.parameters),
+                f"host step {step.position}",
+            )
+            return
+        env = dict(zip(step.environment, argument, strict=True))
+        axis = state.steps.axis
+        spec = self.spec
+        inp = program._resolve_input(
+            spec,
+            env[INPUT_NAME] if spec.args is None else state.steps.x,
+            env,
+            lambda name: axis.carries(program, name),
+        )
+        morphism = self.morphism
+        if self.learned:
+            assert step.site is not None
+            morphism = _ParameterizedMorphism(
+                morphism, state.parameters(step.site, morphism)
+            )
+        slots[self.target] = _BoundDraw(morphism, inp)
 
 
 class _Sample(_Instruction):
@@ -591,11 +723,11 @@ class _Compiler:
             reads = tuple(self.read(item) for item in environment.items)
             if any(read is None for read in reads):
                 return f"host step {step.position} reads a value outside the chain"
-            self.instructions.append(
-                _Compute(
-                    self.slot(binder), step, tuple(r for r in reads if r is not None)
-                )
-            )
+            slots = tuple(r for r in reads if r is not None)
+            if step.kind == "draw" and _plain_draw(step):
+                self.instructions.append(_Draw(self.slot(binder), step, slots))
+            else:
+                self.instructions.append(_Compute(self.slot(binder), step, slots))
             return None
         if (
             request.operation == RANDOM_SAMPLE
@@ -707,11 +839,6 @@ class JointPlan:
         self._sites = sites
         self._supplied = supplied
         self._axis = axis
-        self._draws = tuple(
-            step
-            for step in kernel.steps
-            if step.kind == "draw" and step.site is not None
-        )
 
     @property
     def signature(self) -> JointSignature:
@@ -762,6 +889,35 @@ class JointPlan:
                 f"JointPlan.evaluate: {reason}; the plan reproduces the reference "
                 "machine under no handler but those that fix sites"
             )
+        return self.score(x, values)
+
+    def score(
+        self, x: torch.Tensor, values: Mapping[str, torch.Tensor]
+    ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
+        """Score values the caller has checked are of the prepared layout.
+
+        `evaluate` without its checks, for a caller that has already
+        matched the layout and found no handler but those that fix sites
+        on the stack, as the compiled evaluator has.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The program input, one run.
+        values : Mapping[str, torch.Tensor]
+            A value for every site and host datum, by name, of the layout
+            prepared for.
+
+        Returns
+        -------
+        tuple[dict[str, torch.Tensor], torch.Tensor]
+            As `evaluate` returns them.
+
+        Raises
+        ------
+        Exception
+            Any error a host step or a site's density raises.
+        """
         fixed = fixed_site_values() or {}
         kernel = self._kernel
         run_sites = {
@@ -780,18 +936,15 @@ class JointPlan:
             carries_run_axis=axis.carries,
             site_carries_run_axis=axis.site,
         )
-        store = run.parameters
-        for step in self._draws:
-            assert isinstance(step.spec, Draw | Observe)
-            morphism = step.program.step_module(step.spec)
-            assert isinstance(morphism, ContinuousMorphism)
-            for name, parameter in morphism.named_parameters():
-                store[f"{step.site}.{name}"] = parameter
 
         def parameters(
             site: str, morphism: ContinuousMorphism
         ) -> dict[str, torch.Tensor]:
-            """Read a draw's parameters from the run's store.
+            """Read a draw's parameters, as the run's parameter store holds them.
+
+            With no handler but those that fix sites, the store holds each
+            site's morphism's own parameters, so they are read from the
+            morphism when the site asks for them.
 
             Parameters
             ----------
@@ -805,6 +958,9 @@ class JointPlan:
             dict[str, torch.Tensor]
                 Its parameters, by its own names.
             """
+            store = run.parameters
+            for name, parameter in morphism.named_parameters():
+                store[f"{site}.{name}"] = parameter
             return {
                 name: _parameter(store, f"{site}.{name}")
                 for name, _ in morphism.named_parameters()
@@ -1371,7 +1527,7 @@ class _CompiledEvaluator:
         values = _named_values(program, intermediates)
         plan = compiled_joint(program, x, values)
         if isinstance(plan, JointPlan):
-            return plan.evaluate(x, values)[1]
+            return plan.score(x, values)[1]
         return REFERENCE_EVALUATOR.log_joint(program, x, values)
 
 
