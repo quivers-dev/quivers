@@ -141,7 +141,8 @@ program model(rows : Int[Fin 10], cols : Int[Fin 10], vals : Real[Fin 10], r : R
     let ar = pacf_to_ar([pacf])
     score noise = arma_log_density(r, obs, fst, ar, [0.0], s)
     score field = gmrf_log_density(r, 0.0 * r, rows, cols, vals)
-    observe y : Time <- Normal(loc=sparse_matvec(rows, cols, vals, r), scale=s)
+    let m = sparse_matvec(rows, cols, vals, r)
+    observe y : Time <- Normal(loc=m, scale=s)
     return y
 
 export model
