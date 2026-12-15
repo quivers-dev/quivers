@@ -46,7 +46,7 @@ from typing import cast
 import torch
 
 from quivers._positions import evaluating
-from quivers._traced import GraphCache, signature
+from quivers._traced import GraphCache
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     ParameterParts,
@@ -1591,40 +1591,58 @@ class _CompiledEvaluator:
         if evaluating():
             # Values carry a position axis the graph's guards cannot read.
             return plan.score(x, values, fixed)[1]
-        arguments = (x, values, fixed)
-        key = signature(arguments, plan.state())
-        return _JOINT_GRAPHS.call(plan, key, _plan_joint, (plan, *arguments))
+        names = tuple(values)
+        fixed_names = tuple(fixed)
+        tensors = (x, *values.values(), *fixed.values())
+        key = (
+            names,
+            fixed_names,
+            tuple(
+                (tensor.shape, tensor.dtype, tensor.device, tensor.requires_grad)
+                for tensor in tensors
+            ),
+            torch.is_grad_enabled(),
+            torch.get_default_dtype(),
+            plan.state(),
+        )
+        return _JOINT_GRAPHS.call_flat(
+            plan, key, _flat_joint(plan, names, fixed_names), tensors
+        )
 
 
 #: The traced graph of each plan's scoring run, by layout and program state.
 _JOINT_GRAPHS = GraphCache()
 
 
-def _plan_joint(
-    plan: JointPlan,
-    x: torch.Tensor,
-    values: Mapping[str, torch.Tensor],
-    fixed: Mapping[str, torch.Tensor],
-) -> torch.Tensor:
-    """A plan's joint at values and fixed sites, the function graphs trace.
+def _flat_joint(
+    plan: JointPlan, names: tuple[str, ...], fixed: tuple[str, ...]
+) -> Callable[..., torch.Tensor]:
+    """A plan's joint as a function of its tensors alone, which graphs trace.
 
     Parameters
     ----------
     plan : JointPlan
         The plan.
-    x : torch.Tensor
-        The program input.
-    values : Mapping[str, torch.Tensor]
-        The values of the plan's layout.
-    fixed : Mapping[str, torch.Tensor]
-        The sites the handlers on the stack fix.
+    names : tuple[str, ...]
+        The names of the values, in the order the tensors give them.
+    fixed : tuple[str, ...]
+        The names of the sites the handlers on the stack fix, in the
+        order the tensors give their values after the values.
 
     Returns
     -------
-    torch.Tensor
-        The joint, shape ``(1,)``.
+    Callable[..., torch.Tensor]
+        The joint, shape ``(1,)``, of the program input, then the values,
+        then the fixed sites' values.
     """
-    return plan.score(x, values, fixed)[1]
+    count = len(names)
+
+    def joint(x: torch.Tensor, *tensors: torch.Tensor) -> torch.Tensor:
+        values = dict(zip(names, tensors[:count], strict=True))
+        held = dict(zip(fixed, tensors[count:], strict=True))
+        return plan.score(x, values, held)[1]
+
+    return joint
 
 
 _FORWARD_MODULE = "quivers.effects.forward_plan"
