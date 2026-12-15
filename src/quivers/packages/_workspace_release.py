@@ -26,12 +26,10 @@ from quivers.packages.index import IndexEntry, PackageIndexError, documentation_
 from quivers.packages.manifest import package_directory, package_subdir, read_manifest
 from quivers.packages.metadata import _line
 from quivers.packages.projects import workspace_members
-from quivers.packages.lineage import content_differences
 from quivers.packages.release import (
     ReleaseError,
     _hosted_readme,
-    content_entry,
-    record_pin,
+    release_content_differences,
 )
 from quivers.packages.versions import Version
 from quivers.packages.workspace_versions import WorkspaceDiff, diff_workspace_members
@@ -182,8 +180,8 @@ def _check_member_content(
 
     A release published from another repository, another directory, or a
     different tree is the member's release when its content is what the
-    member directory at the workspace's commit would publish: the same
-    module pins, data pins, Quivers constraint, and dependencies.
+    member directory at the workspace's commit would publish
+    (`release_content_differences`).
 
     Parameters
     ----------
@@ -206,10 +204,9 @@ def _check_member_content(
         If the contents differ, naming each difference.
     """
     try:
-        built = content_entry(url, commit, path, cache, pin=record_pin)
+        differences = release_content_differences(entry, url, commit, path, cache)
     except ReleaseError as error:
         raise PackageIndexError(f"{path or '.'} at {commit}: {error}") from error
-    differences = content_differences(built, entry, lambda package: package)
     if differences:
         raise PackageIndexError(
             f"{uri} differs from {path or '.'} at {commit}: "

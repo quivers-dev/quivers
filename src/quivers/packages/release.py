@@ -797,6 +797,55 @@ def content_entry(
     return _built_entry(manifest, resolution, built, url, commit, subdir, pin=pin)
 
 
+def release_content_differences(
+    entry: IndexEntry, url: str, commit: str, subdir: str, cache: GitCache
+) -> tuple[str, ...]:
+    """How a published release differs in content from a package directory.
+
+    The directory's entry is built with `content_entry` and compared with
+    `content_differences`: module pins, data pins, the Quivers constraint,
+    and the dependencies by name, minimum, and lineage. A dependency's
+    lineage is read from the successions established for the directory's
+    trusted indexes, so a release naming a predecessor's publication equals
+    one naming its successor's.
+
+    Parameters
+    ----------
+    entry : IndexEntry
+        The published release.
+    url : str
+        The directory's repository.
+    commit : str
+        The commit.
+    subdir : str
+        The package's directory in the repository.
+    cache : GitCache
+        The project cache.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One line per difference; empty when the release is the content the
+        directory would publish.
+
+    Raises
+    ------
+    ReleaseError
+        If the directory cannot be built.
+    """
+    built = content_entry(url, commit, subdir, cache, pin=record_pin)
+    directory = package_directory(cache.checkout(url, commit), package_subdir(subdir))
+    view = ProvenanceView()
+    trust = trust_set(read_manifest(directory), view)
+
+    def lineage_key(uri: str) -> str:
+        if not uri.startswith(SCHEME):
+            return uri
+        return lineage_of(uri, lineages(successions(uri, view, trust))).head
+
+    return content_differences(built, entry, lineage_key)
+
+
 def _built_entry(
     manifest: Manifest,
     resolution: Resolution,
@@ -841,10 +890,9 @@ def _built_entry(
     """
     directory = Path(resolution.root.directory)
     crossed = lineages(resolution.successions)
-    reached = pin
 
-    def pin(package: Package) -> str:
-        found = reached(package)
+    def head_pin(package: Package) -> str:
+        found = pin(package)
         return lineage_of(found, crossed).head if found else found
 
     try:
@@ -861,10 +909,12 @@ def _built_entry(
         assert isinstance(source, IndexSource | PackageSource) and resolved is not None
         requirements.append(
             IndexRequirement(
-                name=dependency.name, minimum=source.minimum, package=pin(resolved)
+                name=dependency.name, minimum=source.minimum, package=head_pin(resolved)
             )
         )
-    used, requirements = _expand_workspaces(manifest, resolution, requirements, pin)
+    used, requirements = _expand_workspaces(
+        manifest, resolution, requirements, head_pin
+    )
     return IndexEntry(
         name=manifest.name,
         version=manifest.version,
@@ -1397,6 +1447,7 @@ __all__ = [
     "publish_record",
     "read_emitted_lens",
     "record_pin",
+    "release_content_differences",
     "repository_of",
     "set_manifest_version",
 ]

@@ -31,6 +31,7 @@ from quivers.packages.atrepo import JsonObject, JsonValue, StoredRecord
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, IndexRequirement
 from quivers.packages.lockfile import LockedModule
+from quivers.packages.release import content_entry, record_pin
 from quivers.packages.versions import Version
 
 from tests.packages._support import commit_all, git, isolate_git
@@ -958,8 +959,38 @@ def test_existing_records_must_match_the_source(release: Release) -> None:
     publisher = atindex.Publisher(release.repository)
     entry = _entry(release.identity, member)
     release.publish(entry.with_(subdir="packages/other"))
-    with pytest.raises(ci.CiError, match="another source"):
+    with pytest.raises(ci.CiError, match="differs from packages/grammar") as raised:
         ci.check_existing(release.root, release.identity, member, publisher)
+    assert "module grammar: core" in str(raised.value)
+
+
+def test_a_content_equal_record_from_another_repository_is_reused(
+    release: Release, tmp_path: Path
+) -> None:
+    member = release.members[0]
+    publisher = atindex.Publisher(release.repository)
+    built = content_entry(
+        str(release.root),
+        release.identity.commit,
+        member.subdir(),
+        GitCache(tmp_path / "cache"),
+        pin=record_pin,
+    )
+    elsewhere = built.with_(
+        name=member.name,
+        version=Version.parse(member.version),
+        url="https://github.com/someone/grammar.git",
+        commit="f" * 40,
+        subdir="",
+    )
+    release.publish(elsewhere)
+    found = ci.check_existing(release.root, release.identity, member, publisher)
+    assert found is not None and found.entry.url == elsewhere.url
+    exact = release.identity.with_(
+        settings=release.identity.settings.with_(exact_members=True)
+    )
+    with pytest.raises(ci.CiError, match="must be at the release commit"):
+        ci.check_existing(release.root, exact, member, publisher)
 
 
 def test_reuse_needs_an_equal_member_tree(release: Release) -> None:

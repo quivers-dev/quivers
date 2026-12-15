@@ -81,7 +81,11 @@ from quivers.packages.atrepo import JsonObject, JsonValue, RecordRepository
 from quivers.packages.git import GitCache, GitError, run_git
 from quivers.packages.index import IndexEntry
 from quivers.packages.manifest import DEFAULT_INDEX_URL
-from quivers.packages.release import publish_record
+from quivers.packages.release import (
+    ReleaseError,
+    publish_record,
+    release_content_differences,
+)
 from quivers.packages.versions import Version, VersionError, parse_requirement
 from quivers.packages.workspace_versions import diff_workspace_members
 
@@ -1568,10 +1572,14 @@ def check_existing(
 ) -> atindex.PublishedVersion | None:
     """The member's version record, when the publisher already wrote it.
 
-    A record is reused only when it is available, comes from the release's
-    repository and the member's directory, pins the member's modules and
-    dependencies, and is at the release commit or (unless ``exact_members``)
-    at a commit whose member tree equals the release commit's.
+    A record is reused only when it is available and is the member's content.
+    With ``exact_members`` it must come from the release's repository, the
+    member's directory, and the release commit. Otherwise a record from the
+    member's directory at a commit whose member tree equals the release
+    commit's is reused when it pins the member's modules and dependencies,
+    and a record from any other source is reused when its content equals
+    what the member directory at the release commit would publish
+    (`release_content_differences`, built from the checkout).
 
     Parameters
     ----------
@@ -1592,7 +1600,8 @@ def check_existing(
     Raises
     ------
     CiError
-        If the version exists but is yanked or pins other content.
+        If the version exists but is yanked or pins other content, naming
+        each difference.
     """
     version = Version.parse(member.version)
     if version not in publisher.versions(member.name):
@@ -1601,14 +1610,63 @@ def check_existing(
     entry = record.entry
     if version not in publisher.available(member.name):
         raise CiError(f"{record.uri} is yanked; release a new version of {member.name}")
-    if (
-        entry.url.removesuffix(".git") != identity.git.removesuffix(".git")
-        or entry.subdir != member.subdir()
-        or tuple(sorted(module.path for module in entry.modules)) != member.modules
+    same_source = (
+        entry.url.removesuffix(".git") == identity.git.removesuffix(".git")
+        and entry.subdir == member.subdir()
+    )
+    if identity.settings.exact_members and (
+        not same_source or entry.commit != identity.commit
     ):
         raise CiError(
-            f"{record.uri} was published from another source or pins other modules; "
-            f"release a new version of {member.name}"
+            f"{record.uri} must be at the release commit {identity.commit} of "
+            f"{identity.git}"
+        )
+    if same_source and (
+        entry.commit == identity.commit
+        or _tree(root, entry.commit, member) == _tree(root, identity.commit, member)
+    ):
+        _check_pins(record, member)
+        return record
+    try:
+        differences = release_content_differences(
+            entry,
+            str(root),
+            identity.commit,
+            member.subdir(),
+            GitCache(root / ".qvr" / "publish"),
+        )
+    except ReleaseError as error:
+        raise CiError(f"{member.path} at {identity.commit[:12]}: {error}") from error
+    if differences:
+        raise CiError(
+            f"{record.uri} differs from {member.path} at {identity.commit[:12]}: "
+            + "; ".join(differences)
+            + f"; release a new version of {member.name}"
+        )
+    return record
+
+
+def _check_pins(record: atindex.PublishedVersion, member: Member) -> None:
+    """Refuse a same-source record whose modules or dependencies differ.
+
+    Parameters
+    ----------
+    record : atindex.PublishedVersion
+        The record, from the member's directory at a commit whose member
+        tree equals the release commit's.
+    member : Member
+        The member.
+
+    Raises
+    ------
+    CiError
+        If the record pins other modules or dependencies than the member's
+        manifest.
+    """
+    entry = record.entry
+    if tuple(sorted(module.path for module in entry.modules)) != member.modules:
+        raise CiError(
+            f"{record.uri} pins other modules; release a new version of {member.name}"
         )
     expected = {
         dependency.name: (
@@ -1628,17 +1686,6 @@ def check_existing(
         raise CiError(
             f"{record.uri} pins other dependencies than {member.name}'s manifest"
         )
-    if entry.commit != identity.commit:
-        if identity.settings.exact_members:
-            raise CiError(
-                f"{record.uri} must be at the release commit {identity.commit}"
-            )
-        if _tree(root, entry.commit, member) != _tree(root, identity.commit, member):
-            raise CiError(
-                f"{record.uri} differs from {member.path} at {identity.commit[:12]}; "
-                f"release a new version of {member.name}"
-            )
-    return record
 
 
 def _did_of(dependency: MemberDependency) -> str:
