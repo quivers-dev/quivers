@@ -577,7 +577,7 @@ def _operand(call: KernelCall, position: int) -> torch.Tensor:
         The operand.
     """
     operand = call.operands[position]
-    assert operand is not None
+    assert isinstance(operand, torch.Tensor)
     return operand
 
 
