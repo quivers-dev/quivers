@@ -138,6 +138,11 @@ symbol. An `adapted` pair also carries the level $c(s, t) \in \{\mathtt{patch}, 
 \mathtt{major}\}$ that the [interface diff rules](../reference/qvr/packages.md#versions-from-interface-diffs)
 assign to the change from $s$ to $t$ considered as a one-symbol interface.
 
+A declaration of a [nominal kind](content-identity.md#structure-declarations), whose content hash
+includes its own name (a category, a morphism, an encoder, a decoder, a relation, a theory),
+changes its key when renamed, so it is never `renamed`: under
+another local name it is `adapted`.
+
 Since a reference enters a content hash as the hash of its target, `same` is a deep statement. A
 family whose constructor mentions a family of another package is `same` in a target only if that
 other family is still the identical declaration; if it was adapted, the family is truthfully
