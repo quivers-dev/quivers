@@ -47,6 +47,7 @@ from quivers.qiec import (
     Var,
     tensor_shape,
 )
+from quivers.qiec.types import IndexProduct, index_variables
 
 
 def _shape(value: object, name: str) -> tuple[int, ...]:
@@ -166,10 +167,8 @@ def _shape_equations(
             continue
         for dimension, size in zip(shape[1], supplied, strict=True):
             terms = (
-                (dimension,)
-                if isinstance(dimension, IndexVariable)
-                else dimension.terms
-                if isinstance(dimension, IndexSum)
+                index_variables(dimension)
+                if isinstance(dimension, IndexVariable | IndexSum | IndexProduct)
                 else ()
             )
             if terms and all(

@@ -81,7 +81,7 @@ from quivers.qiec.scoped_elaboration import (
     _elaborate_static_scope,
     _validate_static_scope_signature,
 )
-from quivers.qiec.types import render_static
+from quivers.qiec.types import IndexProduct, multiply_indices, render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
@@ -638,6 +638,11 @@ _ATOMIC_LET_EXPRESSIONS = (
 )
 
 _WEIGHTED_TOTAL_LIMIT = 32
+_SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
+    "nat_add": add_indices,
+    "nat_mul": multiply_indices,
+}
+"""The size operations a Nat index is written with, by name."""
 _CONTEXTUAL_LIFTS = frozenset({"lift_first", "lift_second"})
 
 
@@ -2255,6 +2260,16 @@ class _DidacticGadtProjection:
                 self._sort_for(term.sort)(),
             )
             return operation()
+        if isinstance(term, IndexProduct):
+            operation = self._code_operation(
+                "nat_product",
+                len(term.factors),
+                tuple(self._sort_for(NAT)() for _ in term.factors),
+                self._sort_for(NAT)(),
+            )
+            return operation(
+                *(self._static_term(factor, scope) for factor in term.factors)
+            )
         if isinstance(term, IndexSum):
             arguments = (*term.terms, IndexLiteral(value=term.constant, sort=NAT))
             operation = self._code_operation(
@@ -4591,6 +4606,7 @@ class _Elaborator(
                     | IndexLiteral
                     | IndexConstructor
                     | IndexSum
+                    | IndexProduct
                     | ShapeIndex,
                 ):
                     if index_sort(bound) != expected:
@@ -4648,12 +4664,15 @@ class _Elaborator(
             except (TypeError, ValueError, dx.ValidationError) as error:
                 self._fail_kernel(authored, error, fallback="qiec-index")
         if isinstance(authored, surface.QiecIndexApplication):
-            if authored.constructor == "nat_add" and expected == NAT:
+            size_operation = _SIZE_OPERATIONS.get(authored.constructor)
+            if size_operation is not None and expected == NAT:
                 if len(authored.arguments) != 2:
                     self._fail(
-                        authored, "nat_add expects two Nat indices", code="qiec-index"
+                        authored,
+                        f"{authored.constructor} expects two Nat indices",
+                        code="qiec-index",
                     )
-                return add_indices(
+                return size_operation(
                     *(
                         self._lower_index(argument, NAT, scope, static_bindings)
                         for argument in authored.arguments
@@ -6494,7 +6513,7 @@ class _Elaborator(
         ):
             numeric = (
                 parameter.constraint
-                not in ("boolean", "sampleable", "transform", "numeric")
+                not in ("boolean", "sampleable", "bijection", "numeric")
                 and "integer" not in parameter.constraint
             )
             if (

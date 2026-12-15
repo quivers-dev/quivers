@@ -45,6 +45,7 @@ from quivers.qiec.terms import Call, Local, Var
 from quivers.qiec.types import (
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexVariable,
     FunctionType,
@@ -264,7 +265,14 @@ def _match(
     ):
         if not isinstance(
             actual,
-            (IndexVariable, IndexConstructor, IndexLiteral, IndexSum, ShapeIndex),
+            (
+                IndexVariable,
+                IndexConstructor,
+                IndexLiteral,
+                IndexSum,
+                IndexProduct,
+                ShapeIndex,
+            ),
         ):
             return False
         return (

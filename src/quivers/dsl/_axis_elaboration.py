@@ -103,6 +103,7 @@ from quivers.qiec.types import (
     AxisType,
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
@@ -132,7 +133,14 @@ _REDUCTIONS: Mapping[str, ReductionOperator] = {
 _PRIMITIVE_TYPES = frozenset({*SCALAR_TYPES, "LogWeight"})
 """The builtin types a tensor's element may be named by."""
 
-_INDEX_TERMS = (IndexVariable, IndexLiteral, IndexConstructor, IndexSum, ShapeIndex)
+_INDEX_TERMS = (
+    IndexVariable,
+    IndexLiteral,
+    IndexConstructor,
+    IndexSum,
+    IndexProduct,
+    ShapeIndex,
+)
 """The classes of static index terms."""
 
 

@@ -87,7 +87,7 @@ _ALGEBRA_NAMES = frozenset(
 _COMPOSITION_LEVEL_NAMES = frozenset({"algebra", "semigroupoid", "magmoid", "rule"})
 
 _KEYWORD_TOKENS = _GRAMMAR_KEYWORDS
-_STATIC_INDEX_FUNCTION_TOKENS = frozenset({"nat_add"})
+_STATIC_INDEX_FUNCTION_TOKENS = frozenset({"nat_add", "nat_mul"})
 _BUILTIN_FUNCTION_TOKENS = frozenset(
     (
         *_GRAMMAR_BUILTIN_FUNCTIONS,
