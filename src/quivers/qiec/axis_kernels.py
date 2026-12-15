@@ -557,7 +557,8 @@ def window(
     _abort_unless(
         (start >= 0) & (start + length <= extent),
         "tensor-slice:range",
-        f"a slice of {length} entries does not fit an axis of {extent}",
+        f"a slice of {length} entries starts outside 0 to {extent - length} "
+        f"on an axis of {extent}",
     )
     position = value.dim() + dim
     offsets = torch.arange(length, device=value.device, dtype=start.dtype)

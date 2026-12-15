@@ -391,6 +391,8 @@ _REDUCTION_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] =
     "logsumexp": (frozenset({REAL}), None),
     "var": (frozenset({REAL}), None),
     "std": (frozenset({REAL}), None),
+    "amax": (_NUMBERS, None),
+    "amin": (_NUMBERS, None),
     "argmax": (_NUMBERS, INT),
     "argmin": (_NUMBERS, INT),
     "median": (frozenset({REAL}), None),
@@ -406,10 +408,17 @@ _SCAN_ELEMENTS: Mapping[str, tuple[frozenset[TypeExpr], TypeExpr | None]] = {
     "sort": (_NUMBERS, None),
     "argsort": (_NUMBERS, INT),
     "softmax": (frozenset({REAL}), None),
+    "softmin": (frozenset({REAL}), None),
     "log_softmax": (frozenset({REAL}), None),
     "normalize": (frozenset({REAL}), None),
 }
 """Each shape-keeping operation's admitted elements and result element."""
+
+
+_NONEMPTY = frozenset(
+    {"mean", "max", "min", "amax", "amin", "argmax", "argmin", "median"}
+)
+"""The reductions that have no value over an empty axis."""
 
 
 def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], TypeExpr]:
@@ -432,9 +441,7 @@ def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], Type
     def rule(typing: KernelTyping) -> TypeExpr:
         element, axes, position = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
-        if operator in ("mean", "max", "min", "argmax", "argmin", "median") and (
-            literal_extent(axes[position]) == 0
-        ):
+        if operator in _NONEMPTY and (literal_extent(axes[position]) == 0):
             raise KernelTypeError(
                 f"kernel:{kernel}:empty",
                 f"{kernel} of an empty axis has no value",
@@ -469,6 +476,10 @@ def _reduction_implementation(operator: str) -> Callable[[KernelCall], KernelOut
             return torch.argmax(value, dim=dim)
         if operator == "argmin":
             return torch.argmin(value, dim=dim)
+        if operator == "amax":
+            return torch.amax(value, dim=dim)
+        if operator == "amin":
+            return torch.amin(value, dim=dim)
         return K.reduce_axis(cast(K.AxisReduction, operator), value, dim)
 
     return implementation
@@ -518,6 +529,8 @@ def _scan_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
         dim = _dim(call)
         if operator == "flip":
             return torch.flip(value, dims=(dim,))
+        if operator == "softmin":
+            return torch.softmax(-value, dim=dim)
         descending = bool(call.options.get("descending", False))
         return K.scan_axis(
             cast(K.AxisScan, operator), value, dim, descending=descending
@@ -568,81 +581,158 @@ def _axis_kernel(
         summary=summary,
         operands=(OperandSpec(name="x"),),
         options=tuple(sorted(options, key=lambda option: option.name)),
-        rule=(_reduction_rule if reduction else _scan_rule)(operator, name),
+        rule=(_reduction_rule if reduction else _scan_rule)(operator, operator),
         implementation=(
             _reduction_implementation if reduction else _scan_implementation
         )(operator),
-        canonical=_canonical_axis(name),
+        canonical=_canonical_axis(operator),
         gradient=gradient,
         surface=surface,
     )
 
 
-_TIES = "ties pass the gradient to the first tied entry"
+_FIRST_TIE = "ties pass the gradient to one tied entry"
+_SHARED_TIE = "ties share the gradient equally"
+
+_REDUCTIONS: tuple[tuple[str, bool, str, str], ...] = (
+    ("sum", False, "the sum", ""),
+    ("prod", False, "the product", ""),
+    ("max", False, "the greatest entry", _FIRST_TIE),
+    ("min", False, "the least entry", _FIRST_TIE),
+    ("mean", False, "the mean", ""),
+    ("logsumexp", False, "the log of the sum of exponentials", ""),
+    ("var", True, "the variance with a correction to the count", ""),
+    ("std", True, "the standard deviation with a correction to the count", ""),
+    ("amax", True, "the greatest entry", _SHARED_TIE),
+    ("amin", True, "the least entry", _SHARED_TIE),
+    ("argmax", True, "the position of the first greatest entry", ""),
+    ("argmin", True, "the position of the first least entry", ""),
+    (
+        "median",
+        True,
+        "the middle order statistic, or the mean of the two middle ones for an "
+        "even extent",
+        "the gradient passes to the middle order statistics",
+    ),
+)
+"""Each reduction: its operator, whether it is a builtin of its own name, what
+it computes, and how its gradient treats ties. A reduction that is not its own
+builtin is the ``axis`` form of the builtin of its operator's name, whose
+call without an axis keeps its own term."""
+
+_SCANS: tuple[tuple[str, bool, str], ...] = (
+    ("cumsum", False, "the running sum"),
+    ("cumprod", True, "the running product"),
+    ("cummax", True, "the running greatest entry"),
+    ("cummin", True, "the running least entry"),
+    ("flip", True, "the entries in reverse order"),
+    ("sort", False, "the entries in ascending order, or descending, stably"),
+    ("argsort", True, "the positions that sort the entries, stably"),
+    ("softmax", False, "the softmax"),
+    ("softmin", True, "the softmax of the negated entries"),
+    ("log_softmax", False, "the log of the softmax"),
+    ("normalize", False, "the entries divided by their sum"),
+)
+"""Each shape-keeping operation: its operator, whether it is a builtin of its
+own name, and what it computes."""
+
+
+def axis_kernel_name(operator: str) -> str:
+    """The kernel of an operator along an explicit axis.
+
+    Parameters
+    ----------
+    operator : str
+        A reduction or shape-keeping operation.
+
+    Returns
+    -------
+    str
+        The kernel's name: the operator itself when it is a builtin of its
+        own name, else ``<operator>_axis``.
+    """
+    own = {name for name, surface, *_ in (*_REDUCTIONS, *_SCANS) if surface}
+    return operator if operator in own else f"{operator}_axis"
+
 
 _REDUCTION_KERNELS = tuple(
     _axis_kernel(
-        f"{operator}_axis",
+        axis_kernel_name(operator),
         operator,
         reduction=True,
-        surface=False,
-        summary=f"the {operator} along one axis, which the result drops",
-        gradient=_TIES if operator in ("max", "min") else "",
+        surface=surface,
+        summary=f"{meaning} along one axis, which the result drops",
+        gradient=gradient,
     )
-    for operator in (
-        "sum",
-        "prod",
-        "max",
-        "min",
-        "mean",
-        "logsumexp",
-        "var",
-        "std",
-        "argmax",
-        "argmin",
-    )
+    for operator, surface, meaning, gradient in _REDUCTIONS
 )
 
 _SCAN_KERNELS = tuple(
     _axis_kernel(
-        f"{operator}_axis",
+        axis_kernel_name(operator),
         operator,
         reduction=False,
-        surface=False,
-        summary=f"the {operator} along one axis, keeping the shape",
+        surface=surface,
+        summary=f"{meaning} along one axis",
     )
-    for operator in (
-        "cumsum",
-        "cumprod",
-        "cummax",
-        "cummin",
-        "flip",
-        "sort",
-        "softmax",
-        "log_softmax",
-        "normalize",
-    )
+    for operator, surface, meaning in _SCANS
 )
 
-_MEDIAN = _axis_kernel(
-    "median",
-    "median",
-    reduction=True,
-    surface=True,
-    summary=(
-        "the median along one axis: the middle order statistic, or the mean of "
-        "the two middle ones for an even extent"
-    ),
-    gradient="the gradient passes to the middle order statistics",
-)
+#: The builtins whose call with an ``axis`` applies another kernel, by name.
+AXIS_FORMS: Mapping[str, str] = {
+    operator: axis_kernel_name(operator)
+    for operator, surface, *_ in (*_REDUCTIONS, *_SCANS)
+    if not surface
+}
 
-_ARGSORT = _axis_kernel(
-    "argsort",
-    "argsort",
-    reduction=False,
-    surface=True,
-    summary="the positions that sort one axis, stably",
-)
+
+def _glu_rule(typing: KernelTyping) -> TypeExpr:
+    """``Real[..., Fin 2m, ...]`` to ``Real[..., Fin m, ...]``.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The call.
+
+    Returns
+    -------
+    TypeExpr
+        The operand with the axis halved.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand is not real or the axis's extent is not an even
+        literal.
+    """
+    element, axes, position = _axis_of("glu", typing)
+    _elements("glu", "x", element, frozenset({REAL}))
+    extent = literal_extent(axes[position])
+    if extent is None or extent % 2:
+        raise KernelTypeError(
+            "kernel:glu:extent",
+            f"glu halves its axis, whose extent {render_static(axes[position])} "
+            "is not an even literal",
+        )
+    return tensor(
+        REAL, _replaced(axes, position, IndexLiteral(value=extent // 2, sort=NAT))
+    )
+
+
+def _glu(call: KernelCall) -> KernelOutput:
+    """Run ``glu``.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+
+    Returns
+    -------
+    KernelOutput
+        The first half gated by the sigmoid of the second.
+    """
+    return torch.nn.functional.glu(_operand(call, 0), dim=_dim(call))
 
 
 # ---------------------------------------------------------------------------
@@ -941,22 +1031,20 @@ def _window_rule(typing: KernelTyping) -> TypeExpr:
         If the start is not of Int, the length is zero, or a statically
         known length or start exceeds the axis.
     """
-    element, axes, position = _axis_of("window", typing)
+    element, axes, position = _axis_of("slice", typing)
     start = typing.operands[1]
     if start == INT:
         start_axes: tuple[IndexTerm, ...] = ()
     else:
-        start_element, start_axes = split_tensor("window", "start", start)
-        _elements("window", "start", start_element, frozenset({INT}))
+        start_element, start_axes = split_tensor("slice", "start", start)
+        _elements("slice", "start", start_element, frozenset({INT}))
     length = _extent(typing, "length")
     size, available = literal_extent(length), literal_extent(axes[position])
     if size == 0:
-        raise KernelTypeError(
-            "kernel:window:length", "a slice keeps at least one entry"
-        )
+        raise KernelTypeError("kernel:slice:length", "a slice keeps at least one entry")
     if size is not None and available is not None and size > available:
         raise KernelTypeError(
-            "kernel:window:length",
+            "kernel:slice:length",
             f"a slice of {size} entries does not fit an axis of {available}",
         )
     return tensor(element, (*start_axes, *_replaced(axes, position, length)))
@@ -1003,23 +1091,23 @@ def _concat_rule(typing: KernelTyping) -> TypeExpr:
         If the parts differ in element, rank, or another axis, or an
         extent along the axis is not known statically.
     """
-    element, axes, position = _axis_of("concat_axis", typing, "part0")
+    element, axes, position = _axis_of("concat", typing, "part0")
     total = 0
     for index, operand in enumerate(typing.operands):
         if operand is None:
             continue
-        part_element, part_axes = split_tensor("concat_axis", f"part{index}", operand)
+        part_element, part_axes = split_tensor("concat", f"part{index}", operand)
         if part_element != element:
             raise KernelTypeError(
-                "kernel:concat_axis:element",
+                "kernel:concat:element",
                 "concat joins tensors of one element type, not "
                 f"{render_static(element)} and {render_static(part_element)}",
             )
-        _same_frame("concat_axis", axes, part_axes, position, "the parts")
+        _same_frame("concat", axes, part_axes, position, "the parts")
         extent = literal_extent(part_axes[position])
         if extent is None:
             raise KernelTypeError(
-                "kernel:concat_axis:extent",
+                "kernel:concat:extent",
                 f"concat adds the extents along its axis, and "
                 f"{render_static(part_axes[position])} is not a literal extent",
             )
@@ -1264,8 +1352,19 @@ def _segment_kernel(operator: str, identity: str) -> TensorKernelSpec:
 KERNELS: tuple[TensorKernelSpec, ...] = (
     *_REDUCTION_KERNELS,
     *_SCAN_KERNELS,
-    _MEDIAN,
-    _ARGSORT,
+    TensorKernelSpec(
+        name="glu",
+        family=_FAMILY,
+        summary=(
+            "the gated linear unit along one axis: its first half times the "
+            "sigmoid of its second"
+        ),
+        operands=(OperandSpec(name="x"),),
+        options=(_AXIS,),
+        rule=_glu_rule,
+        implementation=_glu,
+        canonical=_canonical_axis("glu"),
+    ),
     TensorKernelSpec(
         name="quantile",
         family=_FAMILY,
@@ -1327,7 +1426,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         options=(_AXIS, OptionSpec(name="length", kind="index")),
         rule=_window_rule,
         implementation=_window,
-        canonical=_canonical_axis("window"),
+        canonical=_canonical_axis("slice"),
         surface=False,
     ),
     TensorKernelSpec(
@@ -1341,7 +1440,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         options=(_AXIS,),
         rule=_concat_rule,
         implementation=_concat,
-        canonical=_canonical_axis("concat_axis"),
+        canonical=_canonical_axis("concat"),
         surface=False,
     ),
     TensorKernelSpec(
@@ -1389,4 +1488,4 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
 """The axis catalogue."""
 
 
-__all__ = ["KERNELS"]
+__all__ = ["AXIS_FORMS", "KERNELS", "axis_kernel_name"]
