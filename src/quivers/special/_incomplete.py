@@ -1,0 +1,360 @@
+"""The regularized incomplete gamma and beta functions as differentiable tensors.
+
+Every function here broadcasts its arguments, evaluates in binary64 whatever
+the argument dtype, returns the arguments' promoted floating dtype, and has
+derivatives of every order in every argument. Arguments outside the domain
+give NaN, as in [`scipy.special`](https://docs.scipy.org/doc/scipy/reference/special.html);
+the checked QIEC primitives refuse them before evaluation.
+"""
+
+from __future__ import annotations
+
+import math
+
+import torch
+
+from quivers.special._beta import BetaKind, incomplete_beta_jet
+from quivers.special._derivatives import (
+    BoundaryRule,
+    JetKernel,
+    make_derivative_function,
+)
+from quivers.special._gamma import GammaKind, incomplete_gamma_jet
+from quivers.special._jets import Jet, MultiIndex
+
+
+def _floating(*arguments: torch.Tensor | float) -> tuple[torch.Tensor, ...]:
+    """Broadcast arguments to one floating shape and dtype.
+
+    Parameters
+    ----------
+    *arguments : torch.Tensor | float
+        Tensors or Python numbers.
+
+    Returns
+    -------
+    tuple[torch.Tensor, ...]
+        The broadcast tensors, of the promoted floating dtype (the default
+        dtype when no argument is a floating tensor).
+    """
+    tensors = [
+        argument
+        if isinstance(argument, torch.Tensor)
+        else torch.as_tensor(argument, dtype=torch.float64)
+        for argument in arguments
+    ]
+    floating = [tensor.dtype for tensor in tensors if tensor.is_floating_point()]
+    dtype = torch.get_default_dtype()
+    if any(
+        isinstance(argument, torch.Tensor) and argument.is_floating_point()
+        for argument in arguments
+    ):
+        dtype = floating[0]
+        for other in floating[1:]:
+            dtype = torch.promote_types(dtype, other)
+    device = next(
+        (
+            argument.device
+            for argument in arguments
+            if isinstance(argument, torch.Tensor)
+        ),
+        torch.device("cpu"),
+    )
+    converted = [tensor.to(dtype=dtype, device=device) for tensor in tensors]
+    return tuple(torch.broadcast_tensors(*converted))
+
+
+def _gamma_boundary(kind: GammaKind) -> BoundaryRule:
+    def boundary(
+        arguments: tuple[torch.Tensor, ...], index: MultiIndex
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        shape, point = arguments
+        invalid = (
+            shape.isnan() | point.isnan() | (shape <= 0) | shape.isinf() | (point < 0)
+        )
+        zero = (point == 0) & ~invalid
+        infinite = point.isinf() & ~invalid
+        mask = invalid | zero | infinite
+        value = torch.full_like(shape, math.nan)
+        order_a, order_x = index
+        lower = kind in ("p", "log_p")
+        if order_a == 0 and order_x == 0:
+            at_zero = {"p": 0.0, "q": 1.0, "log_p": -math.inf, "log_q": 0.0}[kind]
+            at_infinity = {"p": 1.0, "q": 0.0, "log_p": 0.0, "log_q": -math.inf}[kind]
+            value = torch.where(zero, torch.full_like(shape, at_zero), value)
+            value = torch.where(infinite, torch.full_like(shape, at_infinity), value)
+            return mask, value
+        # Derivatives at the infinite end vanish, except those of log Q.
+        if kind != "log_q":
+            value = torch.where(infinite, torch.zeros_like(shape), value)
+        if kind == "log_p":
+            # log P has a logarithmic singularity at x = 0.
+            return mask, value
+        sign = 1.0 if lower else -1.0
+        if order_x == 0:
+            limit = torch.zeros_like(shape)
+        elif order_a == 0 and order_x == 1:
+            limit = (
+                torch.where(
+                    shape > 1,
+                    torch.zeros_like(shape),
+                    torch.where(
+                        shape == 1,
+                        torch.ones_like(shape),
+                        torch.full_like(shape, math.inf),
+                    ),
+                )
+                * sign
+            )
+        else:
+            limit = torch.where(
+                shape > order_x,
+                torch.zeros_like(shape),
+                torch.full_like(shape, math.nan),
+            )
+        value = torch.where(zero, limit, value)
+        return mask, value
+
+    return boundary
+
+
+def _gamma_kernel(kind: GammaKind) -> JetKernel:
+    def kernel(order: MultiIndex, arguments: tuple[torch.Tensor, ...]) -> Jet:
+        shape, point = arguments
+        return incomplete_gamma_jet(kind, shape, point, order)
+
+    return kernel
+
+
+_GAMMA = {
+    kind: make_derivative_function(
+        f"IncompleteGamma{kind.title().replace('_', '')}",
+        _gamma_kernel(kind),
+        _gamma_boundary(kind),
+        2,
+    )
+    for kind in ("p", "q", "log_p", "log_q")
+}
+
+
+def gammainc(a: torch.Tensor | float, x: torch.Tensor | float) -> torch.Tensor:
+    """The regularized lower incomplete gamma function ``P(a, x)``.
+
+    Parameters
+    ----------
+    a : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points, nonnegative (``inf`` gives one).
+
+    Returns
+    -------
+    torch.Tensor
+        ``P(a, x)``, differentiable to every order in both arguments; NaN
+        outside the domain.
+    """
+    return _GAMMA["p"]((0, 0), _floating(a, x), None)
+
+
+def gammaincc(a: torch.Tensor | float, x: torch.Tensor | float) -> torch.Tensor:
+    """The regularized upper incomplete gamma function ``Q(a, x) = 1 - P(a, x)``.
+
+    Parameters
+    ----------
+    a : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points, nonnegative.
+
+    Returns
+    -------
+    torch.Tensor
+        ``Q(a, x)``, computed without cancellation where it is small.
+    """
+    return _GAMMA["q"]((0, 0), _floating(a, x), None)
+
+
+def log_gammainc(a: torch.Tensor | float, x: torch.Tensor | float) -> torch.Tensor:
+    """The logarithm of ``P(a, x)``, finite where ``P`` underflows.
+
+    Parameters
+    ----------
+    a : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points, nonnegative.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log P(a, x)``.
+    """
+    return _GAMMA["log_p"]((0, 0), _floating(a, x), None)
+
+
+def log_gammaincc(a: torch.Tensor | float, x: torch.Tensor | float) -> torch.Tensor:
+    """The logarithm of ``Q(a, x)``, finite where ``Q`` underflows.
+
+    Parameters
+    ----------
+    a : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points, nonnegative.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log Q(a, x)``.
+    """
+    return _GAMMA["log_q"]((0, 0), _floating(a, x), None)
+
+
+def _beta_boundary(kind: BetaKind) -> BoundaryRule:
+    def boundary(
+        arguments: tuple[torch.Tensor, ...], index: MultiIndex
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        a, b, x = arguments
+        invalid = (
+            a.isnan()
+            | b.isnan()
+            | x.isnan()
+            | (a <= 0)
+            | (b <= 0)
+            | a.isinf()
+            | b.isinf()
+            | (x < 0)
+            | (x > 1)
+        )
+        low = (x == 0) & ~invalid
+        high = (x == 1) & ~invalid
+        mask = invalid | low | high
+        value = torch.full_like(a, math.nan)
+        if index == (0, 0, 0):
+            ends = {
+                "i": (0.0, 1.0),
+                "ic": (1.0, 0.0),
+                "log_i": (-math.inf, 0.0),
+                "log_ic": (0.0, -math.inf),
+            }[kind]
+            value = torch.where(low, torch.full_like(a, ends[0]), value)
+            value = torch.where(high, torch.full_like(a, ends[1]), value)
+            return mask, value
+        if index[2] == 0 and kind in ("i", "ic"):
+            # The ends are fixed at 0 and 1 for every shape.
+            value = torch.where(low | high, torch.zeros_like(a), value)
+        return mask, value
+
+    return boundary
+
+
+def _beta_kernel(kind: BetaKind) -> JetKernel:
+    def kernel(order: MultiIndex, arguments: tuple[torch.Tensor, ...]) -> Jet:
+        a, b, x = arguments
+        return incomplete_beta_jet(kind, a, b, x, order)
+
+    return kernel
+
+
+_BETA = {
+    kind: make_derivative_function(
+        f"IncompleteBeta{kind.title().replace('_', '')}",
+        _beta_kernel(kind),
+        _beta_boundary(kind),
+        3,
+    )
+    for kind in ("i", "ic", "log_i", "log_ic")
+}
+
+
+def betainc(
+    a: torch.Tensor | float, b: torch.Tensor | float, x: torch.Tensor | float
+) -> torch.Tensor:
+    """The regularized incomplete beta function ``I_x(a, b)``.
+
+    Parameters
+    ----------
+    a, b : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points in ``[0, 1]``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``I_x(a, b)``, differentiable to every order in all three arguments;
+        NaN outside the domain.
+    """
+    return _BETA["i"]((0, 0, 0), _floating(a, b, x), None)
+
+
+def betaincc(
+    a: torch.Tensor | float, b: torch.Tensor | float, x: torch.Tensor | float
+) -> torch.Tensor:
+    """The complement ``1 - I_x(a, b) = I_{1-x}(b, a)``, without cancellation.
+
+    Parameters
+    ----------
+    a, b : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points in ``[0, 1]``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``1 - I_x(a, b)``.
+    """
+    return _BETA["ic"]((0, 0, 0), _floating(a, b, x), None)
+
+
+def log_betainc(
+    a: torch.Tensor | float, b: torch.Tensor | float, x: torch.Tensor | float
+) -> torch.Tensor:
+    """The logarithm of ``I_x(a, b)``, finite where it underflows.
+
+    Parameters
+    ----------
+    a, b : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points in ``[0, 1]``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log I_x(a, b)``.
+    """
+    return _BETA["log_i"]((0, 0, 0), _floating(a, b, x), None)
+
+
+def log_betaincc(
+    a: torch.Tensor | float, b: torch.Tensor | float, x: torch.Tensor | float
+) -> torch.Tensor:
+    """The logarithm of ``1 - I_x(a, b)``, finite where it underflows.
+
+    Parameters
+    ----------
+    a, b : torch.Tensor | float
+        Shapes, positive and finite.
+    x : torch.Tensor | float
+        Points in ``[0, 1]``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log(1 - I_x(a, b))``.
+    """
+    return _BETA["log_ic"]((0, 0, 0), _floating(a, b, x), None)
+
+
+__all__ = [
+    "betainc",
+    "betaincc",
+    "gammainc",
+    "gammaincc",
+    "log_betainc",
+    "log_betaincc",
+    "log_gammainc",
+    "log_gammaincc",
+]
