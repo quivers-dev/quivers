@@ -77,6 +77,17 @@ type WindowName = Literal["hann", "hamming", "blackman", "bartlett", "boxcar"]
 #: the rounding, depends on the shapes alone.
 DIRECT_CONVOLUTION_LIMIT = 48
 
+#: A direct convolution of real rows is one ``conv1d`` call when its column
+#: buffer of ``B * K * (T + K - 1)`` entries (``B`` rows, ``K`` taps, ``T``
+#: samples) is at most this many, and a sum of ``K`` shifted products
+#: otherwise. One fused call costs one dispatch where the sum costs about
+#: ``3 K``, which dominates at small sizes; but ``conv1d`` on a CPU unfolds
+#: the signal into that buffer for every dtype its fused kernels do not
+#: cover, ``K`` times the output's memory, while the sum needs only the
+#: output's. The bound keeps the buffer within a core's cache (8 MiB of
+#: ``float64``), past which the sum's memory traffic is the smaller cost.
+UNFOLDED_CONVOLUTION_LIMIT = 1 << 20
+
 
 class SignalError(ValueError):
     """A signal operation was given arguments outside its domain."""
@@ -531,6 +542,35 @@ def _full_direct(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     return out
 
 
+def _full_unfolded(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
+    """Full linear convolution of matching real rows by one ``conv1d`` call.
+
+    ``conv1d`` correlates, so the kernel is reversed along its taps. Rows
+    sharing one kernel are a batch of one-channel signals; rows with their
+    own kernels are one signal of ``B`` channels convolved group by group.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        ``(B, T)`` real rows, ``B >= 1``.
+    kernel : torch.Tensor
+        ``(B, K)`` real rows, or ``(1, K)`` shared by every row.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(B, T + K - 1)``.
+    """
+    taps = kernel.shape[-1]
+    padded = torch.nn.functional.pad(signal, (taps - 1, taps - 1))
+    weight = kernel.flip(-1).unsqueeze(1)
+    if kernel.shape[0] == 1:
+        return torch.nn.functional.conv1d(padded.unsqueeze(1), weight).squeeze(1)
+    return torch.nn.functional.conv1d(
+        padded.unsqueeze(0), weight, groups=signal.shape[0]
+    ).squeeze(0)
+
+
 def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     """Full linear convolution of matching rows through the FFT.
 
@@ -627,6 +667,9 @@ def _full_convolution(
             signal.imag, kernel.real
         )
         return torch.complex(real, imaginary)
+    rows, taps = signal.shape[0], kernel.shape[-1]
+    if 0 < rows * taps * (signal.shape[-1] + taps - 1) <= UNFOLDED_CONVOLUTION_LIMIT:
+        return _full_unfolded(signal, kernel)
     return _full_direct(signal, kernel)
 
 
