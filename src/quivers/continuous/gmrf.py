@@ -203,16 +203,7 @@ class GaussianMarkov(D.Distribution):
         """
         return {"loc": constraints.real_vector}
 
-    @property
-    def support(self) -> constraints.Constraint:
-        """Real vectors.
-
-        Returns
-        -------
-        Constraint
-            The real-vector constraint.
-        """
-        return constraints.real_vector
+    support = constraints.real_vector  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
 
     def __init__(
         self,

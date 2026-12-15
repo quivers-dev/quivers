@@ -41,7 +41,7 @@ from quivers.qiec.chain_messages import (
 )
 from quivers.qiec.identifiers import DistributionId
 from quivers.qiec.terms import LiteralData
-from quivers.qiec.types import BOOL, INT, REAL, TypeExpr
+from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, TypeExpr
 from quivers.qiec.family_shapes import (
     FamilyShapeSignature,
     legacy_family_shape_signature,
@@ -61,6 +61,17 @@ samples."""
 type SupportKind = str
 """A symbolic description of where samples live, in the same vocabulary as
 the parameter constraints."""
+
+COMPLEX_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
+    {
+        "complex",
+        "complex_lower_cholesky",
+        "complex_symmetric",
+        "hermitian_positive_definite",
+    }
+)
+"""The constraints whose values are complex: a parameter under one takes a
+``Complex`` element, or a ``Real`` one read as complex."""
 
 
 @lru_cache(maxsize=512)
@@ -820,6 +831,198 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         targets={},
     ),
     DistributionFamily(
+        name="GaussianMarkov",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="rows",
+                constraint="nonnegative_integer",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="cols",
+                constraint="nonnegative_integer",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="values",
+                constraint="real",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="null_space",
+                constraint="real",
+                rank=2,
+                event_dims=(0, None),
+                scalar_broadcast=False,
+            ),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="ArmaSeries",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+            FamilyParameter(
+                name="ar",
+                constraint="real",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="ma",
+                constraint="real",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="white", constraint="nonnegative", rank=0),
+            FamilyParameter(
+                name="observed",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="first",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="df", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="CovarianceSeries",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="covariance",
+                constraint="positive_definite",
+                rank=2,
+                event_dims=(0, 0),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="observed",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="first",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="df", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="SarSeries",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="rho", constraint="real", rank=0),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+            FamilyParameter(
+                name="rows",
+                constraint="nonnegative_integer",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="cols",
+                constraint="nonnegative_integer",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="values",
+                constraint="real",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="observed",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="df", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
         name="Gumbel",
         parameters=(
             FamilyParameter(name="loc", constraint="real", rank=0),
@@ -1489,6 +1692,62 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "stan": "wishart",
             "turing": "Wishart",
         },
+    ),
+    DistributionFamily(
+        name="ComplexNormal",
+        parameters=(
+            FamilyParameter(name="loc", constraint="complex", rank=1, event_dims=(0,)),
+            FamilyParameter(
+                name="covariance_matrix",
+                constraint="hermitian_positive_definite",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+            FamilyParameter(
+                name="scale_tril",
+                constraint="complex_lower_cholesky",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+            FamilyParameter(
+                name="pseudo_covariance",
+                constraint="complex_symmetric",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+        ),
+        support="complex",
+        element=COMPLEX,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=True,
+        compositional=False,
+    ),
+    DistributionFamily(
+        name="ComplexWishart",
+        parameters=(
+            FamilyParameter(name="df", constraint="positive", rank=0),
+            FamilyParameter(
+                name="covariance_matrix",
+                constraint="hermitian_positive_definite",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+            FamilyParameter(
+                name="scale_tril",
+                constraint="complex_lower_cholesky",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+        ),
+        support="hermitian_positive_definite",
+        element=COMPLEX,
+        event_rank=2,
+        event_sources=("covariance_matrix", "scale_tril"),
+        discrete=False,
+        reparameterizable=True,
+        compositional=False,
     ),
     DistributionFamily(
         name="InverseWishart",
@@ -2348,6 +2607,7 @@ def family(name: str) -> DistributionFamily:
 
 
 __all__ = [
+    "COMPLEX_CONSTRAINTS",
     "DistributionFamily",
     "FAMILIES",
     "FamilyParameter",

@@ -185,7 +185,12 @@ from quivers.qiec.canonical import (
     tensor_shape,
     tensor_type,
 )
-from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
+from quivers.qiec.families import (
+    COMPLEX_CONSTRAINTS,
+    FAMILIES,
+    DistributionFamily,
+    FamilyParameter,
+)
 from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
@@ -2164,7 +2169,7 @@ def _parameter_expectation(
         parameter takes. A ``"sampleable"`` parameter takes any
         ``Sampleable``; a ``"transform"`` parameter takes a ``String``;
         an integer constraint takes ``Int`` and a Boolean one ``Bool``,
-        otherwise ``Real``; a parameter of rank ``r`` takes that element
+        a complex one ``Complex`` or ``Real``, otherwise ``Real``; a parameter of rank ``r`` takes that element
         under ``r`` dimensions, or, over a plate, a scalar broadcast to
         every position or a tensor whose leading dimensions are a
         suffix of the plate's axes.
@@ -2193,18 +2198,21 @@ def _parameter_expectation(
         element: TypeApplication = BOOL
     elif "integer" in parameter.constraint:
         element = INT
+    elif parameter.constraint in COMPLEX_CONSTRAINTS:
+        element = COMPLEX
     else:
         element = REAL
+    fields = (COMPLEX, REAL) if element == COMPLEX else (element,)
     native = min(event_rank, len(plate.event))
     event_batch = plate.event[:-native] if native else plate.event
     axes = tuple(axis.size for axis in (*plate.batch, *event_batch))
-    if actual == element and (
+    if actual in fields and (
         parameter.rank == 0
         or (parameter.scalar_broadcast and (plate.batch or plate.event))
     ):
         return None
     shape = tensor_shape(actual)
-    if shape is not None and shape[0] == element:
+    if shape is not None and shape[0] in fields:
         leading = len(shape[1]) - parameter.rank
         if leading == 0:
             return None

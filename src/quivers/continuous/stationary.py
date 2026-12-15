@@ -733,16 +733,7 @@ class _SeriesLaw(Distribution):
         """
         return {}
 
-    @property
-    def support(self) -> constraints.Constraint:
-        """Real series.
-
-        Returns
-        -------
-        Constraint
-            Real vectors.
-        """
-        return constraints.real_vector
+    support = constraints.real_vector  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
 
     @property
     def mean(self) -> Tensor:

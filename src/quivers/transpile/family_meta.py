@@ -39,6 +39,9 @@ from quivers.continuous._shape_families import (
     GeneralizedExtremeValue,
 )
 from quivers.continuous._skew_normal import SkewNormal
+from quivers.continuous.gmrf import GaussianMarkov
+from quivers.continuous.stationary import ArmaSeries, CovarianceSeries, SarSeries
+from quivers.continuous._complex import ComplexNormal, ComplexWishart
 from quivers.continuous._matrix import InverseWishart, MatrixNormal
 from quivers.continuous._com_poisson import COMPoisson
 from quivers.continuous._bernstein_hazard import BernsteinHazard
@@ -96,6 +99,8 @@ from quivers.continuous.families import (
     ConditionalHorseshoe,
     ConditionalIndependent,
     ConditionalInverseGamma,
+    ConditionalComplexNormal,
+    ConditionalComplexWishart,
     ConditionalInverseWishart,
     ConditionalKumaraswamy,
     ConditionalLKJCholesky,
@@ -1098,6 +1103,30 @@ FAMILY_META: dict[str, FamilyMeta] = {
         quivers_class=ConditionalGroupLaplace,
         target_names={},
     ),
+    "GaussianMarkov": FamilyMeta(
+        qvr_name="GaussianMarkov",
+        event_rank=1,
+        distribution_class=GaussianMarkov,
+        target_names={},
+    ),
+    "ArmaSeries": FamilyMeta(
+        qvr_name="ArmaSeries",
+        event_rank=1,
+        distribution_class=ArmaSeries,
+        target_names={},
+    ),
+    "CovarianceSeries": FamilyMeta(
+        qvr_name="CovarianceSeries",
+        event_rank=1,
+        distribution_class=CovarianceSeries,
+        target_names={},
+    ),
+    "SarSeries": FamilyMeta(
+        qvr_name="SarSeries",
+        event_rank=1,
+        distribution_class=SarSeries,
+        target_names={},
+    ),
     "LowRankMVN": FamilyMeta(
         qvr_name="LowRankMVN",
         event_rank=1,
@@ -1159,6 +1188,20 @@ FAMILY_META: dict[str, FamilyMeta] = {
             },
             "pymc": {"df": "nu", "covariance_matrix": "V"},
         },
+    ),
+    "ComplexNormal": FamilyMeta(
+        qvr_name="ComplexNormal",
+        event_rank=1,
+        distribution_class=ComplexNormal,
+        quivers_class=ConditionalComplexNormal,
+        target_names={},
+    ),
+    "ComplexWishart": FamilyMeta(
+        qvr_name="ComplexWishart",
+        event_rank=2,
+        distribution_class=ComplexWishart,
+        quivers_class=ConditionalComplexWishart,
+        target_names={},
     ),
     "InverseWishart": FamilyMeta(
         qvr_name="InverseWishart",

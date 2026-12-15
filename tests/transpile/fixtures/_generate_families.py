@@ -92,6 +92,22 @@ _INLINE_OBSERVE: dict[str, str] = {
 # Existing curated sources are literal snapshots: regeneration must not
 # rewrite a valid measured fixture just to change its presentation.
 _SPECIAL_SOURCES: dict[str, str] = {
+    "ComplexNormal": """object Dim : FinSet 2
+object Obs : Real 2
+program complexnormal_fixture : Obs -> Obs
+    let mu = [complex(0.0, 1.0), complex(1.0, -0.5)]
+    let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
+    return z
+export complexnormal_fixture
+""",
+    "ComplexWishart": """object Row : FinSet 2
+object Col : FinSet 2
+object Obs : Real 4
+program complexwishart_fixture : Obs -> Obs
+    let w <- sample ComplexWishart(df=3.0, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=[Row, Col]]
+    return w
+export complexwishart_fixture
+""",
     "MultivariateStudentT": """object Row : FinSet 3
 object Dim : FinSet 2
 program model : Row -> Row

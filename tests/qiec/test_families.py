@@ -18,9 +18,16 @@ import pytest
 import torch.distributions.constraints as c
 
 from quivers.qiec import BOOL, INT, REAL
+from quivers.continuous._complex import ComplexConstraint
 from quivers.continuous._zip_hurdle import _OpenUnitInterval
 from quivers.continuous._closed_probability import _PositiveUnitInterval
-from quivers.qiec.families import FAMILIES, DistributionFamily, family
+from quivers.qiec.families import (
+    COMPLEX_CONSTRAINTS,
+    FAMILIES,
+    DistributionFamily,
+    family,
+)
+from quivers.qiec.types import COMPLEX
 from quivers.qiec.identifiers import DistributionId
 from quivers.transpile.family_meta import FAMILY_META
 
@@ -35,6 +42,10 @@ _MANUAL_PARAMETERS = {
     "Uniform": ("low", "high"),
     "Wiener": ("boundary", "ndt", "bias", "drift"),
     "Wishart": ("df", "covariance_matrix", "precision_matrix", "scale_tril"),
+    "GaussianMarkov": ("loc", "rows", "cols", "values", "null_space"),
+    "ArmaSeries": ("loc", "scale", "ar", "ma", "white", "observed", "first", "df"),
+    "CovarianceSeries": ("loc", "covariance", "observed", "first", "df"),
+    "SarSeries": ("loc", "rho", "scale", "rows", "cols", "values", "observed", "df"),
 }
 
 #: Families whose torch classes constrain only some of their parameters:
@@ -77,6 +88,8 @@ def _symbolic(constraint: object) -> tuple[str, int]:
         base, rank = _symbolic(constraint.base_constraint)
         return base, rank + constraint.reinterpreted_batch_ndims
     rank = getattr(constraint, "event_dim", 0) or 0
+    if isinstance(constraint, ComplexConstraint):
+        return constraint.symbol, rank
     if isinstance(constraint, c._Real):
         return "real", rank
     if isinstance(constraint, c._Boolean):
@@ -191,6 +204,8 @@ def test_sample_elements_follow_discreteness() -> None:
             assert record.finite_support == (False, True)
         elif record.discrete:
             assert record.element == INT, record.name
+        elif record.support in COMPLEX_CONSTRAINTS:
+            assert record.element == COMPLEX, record.name
         else:
             assert record.element == REAL, record.name
         for source in record.event_sources:
