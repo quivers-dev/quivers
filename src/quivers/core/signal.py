@@ -904,7 +904,12 @@ class _RecursiveFilter(torch.autograd.Function):
     @staticmethod
     def backward(
         ctx: torch.autograd.function.FunctionCtx, *grad_outputs: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[
+        torch.Tensor | None,
+        torch.Tensor | None,
+        torch.Tensor | None,
+        torch.Tensor | None,
+    ]:
         """The adjoint recursion and the coefficient correlations.
 
         Parameters
@@ -916,26 +921,39 @@ class _RecursiveFilter(torch.autograd.Function):
 
         Returns
         -------
-        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
-            Gradients of ``b``, ``a``, the rows and the initial states.
+        tuple[torch.Tensor | None, ...]
+            Gradients of ``b``, ``a``, the rows and the initial states, each
+            ``None`` when autograd does not ask for it.
         """
         (grad,) = grad_outputs
         b, a, rows, out = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
+        needs_b, needs_a, needs_rows, needs_initial = ctx.needs_input_grad  # pyright: ignore[reportAttributeAccessIssue]
         order = b.shape[-1]
-        unit = torch.zeros_like(b)
-        unit[..., 0] = 1.0
         rest = torch.zeros(
             grad.shape[0], order - 1, dtype=grad.dtype, device=grad.device
         )
         reversed_grad = grad.flip(-1)
-        adjoint = _recursive_filter(unit, a.conj(), reversed_grad, rest).flip(-1)
-        grad_rows = _recursive_filter(b.conj(), a.conj(), reversed_grad, rest).flip(-1)
-        grad_b = _lags(adjoint, rows, order)
-        grad_a = -_lags(adjoint, out, order)
-        if b.shape[0] == 1 and grad.shape[0] != 1:
-            grad_b = grad_b.sum(0, keepdim=True)
-            grad_a = grad_a.sum(0, keepdim=True)
-        return grad_b, grad_a, grad_rows, adjoint[..., : order - 1]
+        grad_b = grad_a = grad_rows = grad_initial = None
+        if needs_rows:
+            grad_rows = _recursive_filter(b.conj(), a.conj(), reversed_grad, rest).flip(
+                -1
+            )
+        if needs_b or needs_a or needs_initial:
+            # The response of the all-pole part alone, whose correlations
+            # with the input and the output are the coefficient gradients.
+            unit = torch.zeros_like(b)
+            unit[..., 0] = 1.0
+            adjoint = _recursive_filter(unit, a.conj(), reversed_grad, rest).flip(-1)
+            shared = b.shape[0] == 1 and grad.shape[0] != 1
+            if needs_b:
+                grad_b = _lags(adjoint, rows, order)
+                grad_b = grad_b.sum(0, keepdim=True) if shared else grad_b
+            if needs_a:
+                grad_a = -_lags(adjoint, out, order)
+                grad_a = grad_a.sum(0, keepdim=True) if shared else grad_a
+            if needs_initial:
+                grad_initial = adjoint[..., : order - 1]
+        return grad_b, grad_a, grad_rows, grad_initial
 
 
 def _recursive_filter(
