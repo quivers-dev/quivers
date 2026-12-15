@@ -152,6 +152,11 @@ class FamilyParameter(dx.Model):
     scalar_broadcast
         Whether a scalar may broadcast over a plated tensor parameter. False
         for structural tables whose dimensions must be supplied explicitly.
+    unit_trailing_axis
+        Whether a value one rank short fills the parameter as if it had a
+        trailing axis of extent 1. A ``GP``'s ``inputs`` are one row of
+        features per location, and a vector of locations is the one-feature
+        case.
     """
 
     name: str
@@ -159,6 +164,7 @@ class FamilyParameter(dx.Model):
     rank: int
     event_dims: tuple[int | None, ...] = ()
     scalar_broadcast: bool = True
+    unit_trailing_axis: bool = False
 
     @dx.model_validator()
     def _validate_parameter(self) -> None:
@@ -169,12 +175,16 @@ class FamilyParameter(dx.Model):
         ValueError
             If rank is not a nonnegative integer.
         TypeError
-            If scalar_broadcast is not Boolean.
+            If scalar_broadcast or unit_trailing_axis is not Boolean.
         """
         if type(self.rank) is not int or self.rank < 0:
             raise ValueError("family parameter rank must be a nonnegative integer")
         if type(self.scalar_broadcast) is not bool:
             raise TypeError("scalar_broadcast must be Boolean")
+        if type(self.unit_trailing_axis) is not bool:
+            raise TypeError("unit_trailing_axis must be Boolean")
+        if self.unit_trailing_axis and self.rank < 1:
+            raise ValueError("only a tensor parameter has a trailing axis")
 
 
 class DistributionFamily(ValueModel):
@@ -431,6 +441,18 @@ class DistributionFamily(ValueModel):
             if name in self.event_sources:
                 return (name, value)
         return None
+
+
+GAUSSIAN_PROCESS_JITTER: float = 1e-6
+"""The diagonal every machine adds to a ``GP`` covariance.
+
+A ``GP`` law over input locations ``x_1, ..., x_K`` is the multivariate
+normal with mean zero and covariance
+``amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2)) + jitter I``.
+The jitter keeps the matrix positive definite when two locations
+coincide; the reference machine, the compiled runtime and every
+transpile target add this one value.
+"""
 
 
 _FAMILIES: tuple[DistributionFamily, ...] = (
@@ -869,7 +891,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 name="loc",
                 constraint="real",
                 rank=1,
-                scalar_broadcast=False,
+                scalar_broadcast=True,
             ),
             FamilyParameter(
                 name="rows",
@@ -895,6 +917,18 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 rank=2,
                 scalar_broadcast=False,
             ),
+            FamilyParameter(
+                name="constraint_matrix",
+                constraint="real",
+                rank=2,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="constraint_value",
+                constraint="real",
+                rank=1,
+                scalar_broadcast=False,
+            ),
         ),
         shape_signature=_named_axes(
             (
@@ -903,6 +937,8 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 ("cols", ("entries",)),
                 ("values", ("entries",)),
                 ("null_space", ("dim", "null")),
+                ("constraint_matrix", ("k", "dim")),
+                ("constraint_value", ("k",)),
             ),
             event=("dim",),
         ),
@@ -923,7 +959,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 constraint="real",
                 rank=1,
                 event_dims=(0,),
-                scalar_broadcast=False,
+                scalar_broadcast=True,
             ),
             FamilyParameter(name="scale", constraint="positive", rank=0),
             FamilyParameter(
@@ -974,7 +1010,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 constraint="real",
                 rank=1,
                 event_dims=(0,),
-                scalar_broadcast=False,
+                scalar_broadcast=True,
             ),
             FamilyParameter(
                 name="covariance",
@@ -1015,7 +1051,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
                 name="loc",
                 constraint="real",
                 rank=1,
-                scalar_broadcast=False,
+                scalar_broadcast=True,
             ),
             FamilyParameter(name="rho", constraint="real", rank=0),
             FamilyParameter(name="scale", constraint="positive", rank=0),
@@ -1870,10 +1906,33 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     DistributionFamily(
         name="GP",
         parameters=(
-            FamilyParameter(name="mean", constraint="real", rank=1, event_dims=(0,)),
+            FamilyParameter(name="length_scale", constraint="positive", rank=0),
+            FamilyParameter(name="amplitude", constraint="positive", rank=0),
             FamilyParameter(
-                name="kernel", constraint="positive_definite", rank=2, event_dims=(0, 0)
+                name="inputs",
+                constraint="real",
+                rank=2,
+                scalar_broadcast=False,
+                unit_trailing_axis=True,
             ),
+        ),
+        shape_signature=FamilyShapeSignature(
+            telescope=(
+                IndexBinder(name="points", sort=NAT),
+                IndexBinder(name="features", sort=NAT),
+            ),
+            parameter_shapes=(
+                ("length_scale", ()),
+                ("amplitude", ()),
+                (
+                    "inputs",
+                    (
+                        IndexVariable(name="points", sort=NAT),
+                        IndexVariable(name="features", sort=NAT),
+                    ),
+                ),
+            ),
+            event_shape=(IndexVariable(name="points", sort=NAT),),
         ),
         support="real",
         element=REAL,

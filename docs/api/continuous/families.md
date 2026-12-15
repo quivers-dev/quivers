@@ -395,3 +395,14 @@ positive-definite matrices; their densities and samplers are stated in the
 ::: quivers.continuous.families.ComplexNormal
 
 ::: quivers.continuous.families.ComplexWishart
+
+## Gaussian processes
+
+[`GaussianProcess`][quivers.continuous._gaussian_process.GaussianProcess] is the
+`GP(length_scale, amplitude, inputs)` law: the zero-mean normal at the input
+locations whose covariance is the squared-exponential kernel plus the jitter every
+machine adds, as the
+[Gaussian-process guide](../../guides/continuous-families.md#conditionalgaussianprocess)
+states it.
+
+::: quivers.continuous._gaussian_process

@@ -38,7 +38,7 @@ from quivers.qiec._count_mixtures import (
     _validate_beta_concentrations,
     _log_gamma_increment,
 )
-from quivers.qiec.families import FAMILIES
+from quivers.qiec.families import FAMILIES, GAUSSIAN_PROCESS_JITTER
 from quivers.qiec.host_bijectors import HostBijector, HostPoint
 from quivers.qiec.reference_support import (
     Density,
@@ -3130,27 +3130,76 @@ def _lowrankmvn_density(a: Mapping[str, object], value: object) -> float:
     return _mvn_log_prob(_as_vector(value, "LowRankMVN point"), loc, factor)
 
 
+def _gp_factor(a: Mapping[str, object]) -> Matrix:
+    """The Cholesky factor of a ``GP`` covariance at its input locations.
+
+    The covariance is
+    ``amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))`` plus
+    `GAUSSIAN_PROCESS_JITTER` on the diagonal.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters: the positive ``length_scale`` and
+        ``amplitude``, and the ``inputs``, one row of features per
+        location.
+
+    Returns
+    -------
+    Matrix
+        The lower Cholesky factor of the covariance.
+
+    Raises
+    ------
+    DistributionError
+        If a hyperparameter is not positive, the inputs are not a matrix
+        of numbers, or the covariance has no Cholesky factor.
+    """
+    length_scale = _positive_parameter(a, "length_scale", "GP")
+    amplitude = _positive_parameter(a, "amplitude", "GP")
+    inputs = _matrix_parameter(a, "inputs", "GP")
+    variance = amplitude * amplitude
+    covariance = tuple(
+        tuple(
+            variance
+            * math.exp(
+                -0.5
+                * math.fsum(
+                    ((left - right) / length_scale) ** 2
+                    for left, right in zip(row, column, strict=True)
+                )
+            )
+            + (GAUSSIAN_PROCESS_JITTER if i == j else 0.0)
+            for j, column in enumerate(inputs)
+        )
+        for i, row in enumerate(inputs)
+    )
+    return _cholesky(covariance, "covariance of GP")
+
+
 def _gp_sample(a: Mapping[str, object], rng: random.Random) -> object:
     """Draw one value from ``GP``.
 
     Parameters
     ----------
     a : Mapping[str, object]
-        The family's named parameters: the ``mean`` at the input
-        locations and the ``kernel`` matrix over them.
+        The family's named parameters: the ``length_scale``, the
+        ``amplitude`` and the ``inputs``.
     rng : random.Random
         The generator to draw from.
 
     Returns
     -------
     object
-        The drawn function values.
+        The drawn function values, one per input location.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters admit no covariance.
     """
-    return _draw_mvn(
-        vector_parameter(a, "mean", "GP"),
-        _cholesky(_matrix_parameter(a, "kernel", "GP"), "kernel of GP"),
-        rng,
-    )
+    factor = _gp_factor(a)
+    return _draw_mvn(tuple(0.0 for _ in factor), factor, rng)
 
 
 def _gp_density(a: Mapping[str, object], value: object) -> float:
@@ -3159,19 +3208,25 @@ def _gp_density(a: Mapping[str, object], value: object) -> float:
     Parameters
     ----------
     a : Mapping[str, object]
-        The family's named parameters.
+        The family's named parameters: the ``length_scale``, the
+        ``amplitude`` and the ``inputs``.
     value : object
-        The function values evaluated.
+        The function values evaluated, one per input location.
 
     Returns
     -------
     float
-        The multivariate normal log density under the kernel.
+        The zero-mean multivariate normal log density under the
+        covariance the parameters build.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters admit no covariance.
     """
+    factor = _gp_factor(a)
     return _mvn_log_prob(
-        _as_vector(value, "GP point"),
-        vector_parameter(a, "mean", "GP"),
-        _cholesky(_matrix_parameter(a, "kernel", "GP"), "kernel of GP"),
+        _as_vector(value, "GP point"), tuple(0.0 for _ in factor), factor
     )
 
 
@@ -5475,6 +5530,57 @@ def _gmrf_structure(
     return loc, precision, kept, basis, volume - 2.0 * log_block
 
 
+def _gmrf_constraint(
+    a: Mapping[str, object], precision: Matrix, size: int
+) -> tuple[Matrix, Vector, Matrix, Matrix] | None:
+    """The linear constraint ``A x = e`` of a field and its kriging terms.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    precision : Matrix
+        The dense precision ``Q``.
+    size : int
+        The number of sites.
+
+    Returns
+    -------
+    tuple[Matrix, Vector, Matrix, Matrix] or None
+        ``A``, ``e``, the gain ``Q^{-1} A^T`` and the Cholesky factor of
+        ``S = A Q^{-1} A^T``; None for an unconstrained field.
+
+    Raises
+    ------
+    DistributionError
+        If the constraint is incomplete, malformed, or given with a null
+        space.
+    """
+    given = ("constraint_matrix" in a, "constraint_value" in a)
+    if given == (False, False):
+        return None
+    if given != (True, True):
+        raise DistributionError(
+            "GaussianMarkov constraint_matrix and constraint_value go together"
+        )
+    if "null_space" in a:
+        raise DistributionError(
+            "an intrinsic GaussianMarkov field is constrained by its null space; "
+            "linear constraints apply to proper fields"
+        )
+    matrix = _as_matrix(a["constraint_matrix"], "GaussianMarkov constraint_matrix")
+    value = vector_parameter(a, "constraint_value", "GaussianMarkov")
+    if len(matrix[0]) != size or len(matrix) != len(value) or len(matrix) >= size:
+        raise DistributionError(
+            "GaussianMarkov constraint_matrix must be k by n with one value per row"
+        )
+    factor = _cholesky(precision, "GaussianMarkov precision")
+    columns = tuple(_spd_solve(factor, row) for row in matrix)
+    gain = _transpose(columns)
+    system = _matmul(matrix, gain)
+    return matrix, value, gain, _cholesky(system, "GaussianMarkov constraint system")
+
+
 def _gmrf_density(a: Mapping[str, object], value: object) -> float:
     """Score a point under ``GaussianMarkov``.
 
@@ -5511,7 +5617,29 @@ def _gmrf_density(a: Mapping[str, object], value: object) -> float:
     log_det = (
         _log_det_from_cholesky(_cholesky(minor, "GaussianMarkov precision")) + volume
     )
-    return -0.5 * len(kept) * math.log(2.0 * math.pi) + 0.5 * log_det - 0.5 * quadratic
+    result = (
+        -0.5 * len(kept) * math.log(2.0 * math.pi) + 0.5 * log_det - 0.5 * quadratic
+    )
+    constraint = _gmrf_constraint(a, precision, len(loc))
+    if constraint is None:
+        return result
+    matrix, target, _, system = constraint
+    # The density on the affine subspace: the full density, less the
+    # Gaussian law of A x at e, less the volume of the map A.
+    misfit = tuple(
+        value - math.fsum(row[i] * loc[i] for i in range(len(loc)))
+        for row, value in zip(matrix, target, strict=True)
+    )
+    whitened = _spd_solve(system, misfit)
+    constraint_density = (
+        -0.5 * len(target) * math.log(2.0 * math.pi)
+        - 0.5 * _log_det_from_cholesky(system)
+        - 0.5 * math.fsum(m * w for m, w in zip(misfit, whitened, strict=True))
+    )
+    volume_map = _log_det_from_cholesky(
+        _cholesky(_matmul(matrix, _transpose(matrix)), "constraint Gram matrix")
+    )
+    return result - constraint_density - 0.5 * volume_map
 
 
 def _gmrf_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -5556,7 +5684,20 @@ def _gmrf_sample(a: Mapping[str, object], rng: random.Random) -> object:
             draw[i] - math.fsum(basis[i][j] * c for j, c in enumerate(coefficients))
             for i in range(len(loc))
         ]
-    return tuple(mean + value for mean, value in zip(loc, draw, strict=True))
+    point = tuple(mean + value for mean, value in zip(loc, draw, strict=True))
+    constraint = _gmrf_constraint(a, precision, len(loc))
+    if constraint is None:
+        return point
+    matrix, target, gain, system = constraint
+    misfit = tuple(
+        math.fsum(row[i] * point[i] for i in range(len(loc))) - value
+        for row, value in zip(matrix, target, strict=True)
+    )
+    weights = _spd_solve(system, misfit)
+    return tuple(
+        point[i] - math.fsum(gain[i][j] * w for j, w in enumerate(weights))
+        for i in range(len(loc))
+    )
 
 
 def _series_masks(

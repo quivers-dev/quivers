@@ -3962,6 +3962,7 @@ def _inline_parameter_layout(
     param_spec: list[tuple[str, int | float | torch.Tensor | None]] = []
     param_shapes: list[tuple[int, ...] | None] = []
     var_name_order: list[StepArgument] = []
+    unit_axes = _registry_unit_trailing_axes(family, param_names)
     for i, arg in enumerate(args):
         kind, value = _inline_argument(arg)
         param_shapes.append(None)
@@ -3989,11 +3990,20 @@ def _inline_parameter_layout(
                 not isinstance(arg, Indexed)
                 and event_rank >= 1
                 and checked is not None
-                and len(checked) >= event_rank
+                and (
+                    len(checked) >= event_rank
+                    or (unit_axes[i] and len(checked) == event_rank - 1)
+                )
             ):
                 # A vector or matrix parameter's own axes are the trailing
                 # ones of its checked value; any leading axis is a plate's.
-                own = tuple(checked[len(checked) - event_rank :])
+                # A parameter with a unit trailing axis reads a value one
+                # rank short as having that axis of extent 1.
+                own = (
+                    tuple(checked[len(checked) - event_rank :])
+                    if len(checked) >= event_rank
+                    else (*checked, 1)
+                )
                 var_dim = math.prod(own)
                 if event_rank >= 2:
                     param_shapes[-1] = own
@@ -4524,6 +4534,36 @@ def _registry_event_ranks(
             else 0
         )
     return tuple(ranks)
+
+
+def _registry_unit_trailing_axes(
+    family: str, parameters: tuple[str, ...]
+) -> tuple[bool, ...]:
+    """Whether each parameter reads a value one rank short, as the registry says.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The parameter names the call supplies, in order, as the source
+        spells them.
+
+    Returns
+    -------
+    tuple[bool, ...]
+        One flag per parameter: the registry's ``unit_trailing_axis``,
+        through the family's surface aliases, and ``False`` for a
+        parameter the registry does not record.
+    """
+    record = FAMILIES.get(FAMILY_ALIASES.get(family, family))
+    aliases = PARAMETER_ALIASES.get(family, {})
+    return tuple(
+        record is not None
+        and aliases.get(name, name) in record.parameter_names
+        and record.parameter(aliases.get(name, name)).unit_trailing_axis
+        for name in parameters
+    )
 
 
 def _make_fixed_selected_parameters(

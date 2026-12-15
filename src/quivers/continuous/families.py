@@ -26,7 +26,6 @@ implemented as standalone classes.
 
 from __future__ import annotations
 
-from quivers._positions import demand, largest
 
 import math
 from collections.abc import Callable, Sequence
@@ -39,6 +38,7 @@ from torch.distributions import constraints as _constraints
 
 from quivers.continuous._com_poisson import COMPoisson
 from quivers.continuous._bernstein_hazard import BernsteinHazard
+from quivers.continuous._gaussian_process import GaussianProcess
 from quivers.continuous._extended_beta import ExtendedBeta
 from quivers.continuous._cox import CoxPH
 from quivers._splines import MSplineBasis
@@ -113,6 +113,7 @@ from quivers.continuous.log_space import LogGamma, LogitBeta
 from quivers.continuous.bijectors import Bijector
 from quivers.continuous.family_spec import (
     FamilySpec,
+    KernelHead,
     ParamSpec,
     register_family as _register_family,
 )
@@ -3900,53 +3901,28 @@ class ConditionalLKJCholesky(ContinuousMorphism):
 # ============================================================================
 
 
-class _GPCholeskyError(RuntimeError):
-    """Raised when the jittered GP kernel matrix fails Cholesky.
-
-    The kernel matrix `K + jitter * I` should be positive definite by
-    construction; failure indicates that the chosen length scale,
-    amplitude, or input locations have produced a numerically
-    degenerate covariance (e.g. duplicate locations with near-zero
-    length scale). The error surfaces the diagnostic moments rather
-    than silently inflating the jitter, which would corrupt the
-    log-density without notice.
-    """
-
-
-_GP_KERNEL_CHOICES = ("rbf", "matern52", "linear")
-
-
-def _gp_squared_distance(x: torch.Tensor) -> torch.Tensor:
-    """Pairwise squared Euclidean distance over the last-but-one axis.
-
-    Parameters
-    ----------
-    x : torch.Tensor
-        Tensor of shape ``(..., N, D)``.
-
-    Returns
-    -------
-    torch.Tensor
-        Tensor of shape ``(..., N, N)`` whose ``[i, j]`` entry is
-        ``||x[..., i, :] - x[..., j, :]||^2``.
-    """
-    norms = (x * x).sum(dim=-1, keepdim=True)
-    cross = x @ x.transpose(-1, -2)
-    sq = norms + norms.transpose(-1, -2) - 2.0 * cross
-    return sq.clamp(min=0.0)
+_GP_HYPERPARAMETER_TRANSFORM = "softplus"
+"""The transform from a ``GP`` hyperparameter's raw value to its value."""
 
 
 class ConditionalGaussianProcess(ContinuousMorphism):
-    """Gaussian process prior with mean zero and a chosen covariance kernel.
+    """The ``GP`` law as a kernel from input locations to function values.
 
     A [Gaussian process](https://en.wikipedia.org/wiki/Gaussian_process)
-    is a Markov kernel ``X^N -> G(R^N)`` whose value at a finite set
-    of input locations ``x_1, ..., x_N`` follows a multivariate
-    Normal with covariance matrix ``K(x_i, x_j)``. Unlike the
-    parametric families that derive their distribution parameters
-    from a neural network on the input, the GP's "parameters" are
-    the input locations themselves: the kernel function evaluated
-    on the inputs produces the covariance directly.
+    gives its values at input locations ``x_1, ..., x_N`` in
+    ``R^D`` the multivariate normal law with mean zero and covariance
+    ``amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))`` plus
+    [`GAUSSIAN_PROCESS_JITTER`][quivers.qiec.families.GAUSSIAN_PROCESS_JITTER]
+    on the diagonal, the law
+    [`GaussianProcess`][quivers.continuous._gaussian_process.GaussianProcess]
+    builds. As a morphism it maps the ``N`` locations, one row of ``D``
+    features each, to that law on ``R^N``.
+
+    The length scale and amplitude are learned: each is the registered
+    ``softplus`` transform of a raw parameter, ``param_length_scale``
+    and ``param_amplitude``, which are the values a program's
+    ``{name}_param_length_scale`` and ``{name}_param_amplitude`` inputs
+    hold on the reference machine.
 
     Reference: Rasmussen & Williams (2006),
     [Gaussian Processes for Machine Learning](http://www.gaussianprocess.org/gpml/).
@@ -3954,24 +3930,20 @@ class ConditionalGaussianProcess(ContinuousMorphism):
     Parameters
     ----------
     domain : SetObject or ContinuousSpace
-        Source space. Its ``dim`` is the per-location feature
-        dimensionality ``D`` of the inputs.
+        Source space. Its ``dim`` is the number of features ``D`` of
+        one location.
     codomain : ContinuousSpace
         Target space. Its ``dim`` is the number of input locations
-        ``N`` at which the GP is evaluated.
-    kernel : {"rbf", "matern52", "linear"}
-        Covariance kernel. ``"rbf"`` is the squared-exponential
-        kernel; ``"matern52"`` is the Matern kernel with smoothness
-        ``nu = 5/2``; ``"linear"`` is the inner-product kernel.
+        ``N`` at which the process is evaluated.
     length_scale : float
-        Initial length scale of the kernel (positive; learnable).
-        Ignored by the linear kernel.
+        The initial length scale, positive.
     amplitude : float
-        Initial amplitude (positive; learnable). Multiplies the
-        kernel by ``amplitude^2``.
-    jitter : float
-        Diagonal regulariser added to ``K`` for numerical
-        positive-definiteness of the Cholesky factorisation.
+        The initial amplitude, positive.
+
+    Raises
+    ------
+    ValueError
+        If an initial hyperparameter is not positive.
     """
 
     mappable: bool = True
@@ -3980,130 +3952,99 @@ class ConditionalGaussianProcess(ContinuousMorphism):
         self,
         domain: AnySpace,
         codomain: ContinuousSpace,
-        kernel: str = "rbf",
         length_scale: float = 1.0,
         amplitude: float = 1.0,
-        jitter: float = 1e-6,
     ) -> None:
         super().__init__(domain, codomain)
-        if kernel not in _GP_KERNEL_CHOICES:
-            raise ValueError(
-                f"ConditionalGaussianProcess: unknown kernel {kernel!r}; "
-                f"valid choices: {_GP_KERNEL_CHOICES}"
-            )
-        if length_scale <= 0.0:
-            raise ValueError(
-                f"ConditionalGaussianProcess: length_scale must be > 0, got {length_scale!r}"
-            )
-        if amplitude <= 0.0:
-            raise ValueError(
-                f"ConditionalGaussianProcess: amplitude must be > 0, got {amplitude!r}"
-            )
-        self._kernel = kernel
-        self._jitter = jitter
+        for label, value in (("length_scale", length_scale), ("amplitude", amplitude)):
+            if not value > 0.0:
+                raise ValueError(
+                    f"ConditionalGaussianProcess: {label} must be > 0, got {value!r}"
+                )
+        self._transform = resolve_transform(_GP_HYPERPARAMETER_TRANSFORM)
         self._n = codomain.dim
-        self._d = getattr(domain, "dim", None)
-        # Store raw (pre-softplus) parameters so the transformed value
-        # is strictly positive and the optimiser sees unconstrained
-        # variables.
-        inv_softplus_ls = math.log(math.expm1(length_scale))
-        inv_softplus_amp = math.log(math.expm1(amplitude))
-        self._raw_length_scale = torch.nn.Parameter(
-            torch.tensor(inv_softplus_ls, dtype=torch.get_default_dtype())
+        dtype = torch.get_default_dtype()
+        self.param_length_scale = torch.nn.Parameter(
+            self._transform.inverse(torch.tensor(float(length_scale), dtype=dtype))
         )
-        self._raw_amplitude = torch.nn.Parameter(
-            torch.tensor(inv_softplus_amp, dtype=torch.get_default_dtype())
+        self.param_amplitude = torch.nn.Parameter(
+            self._transform.inverse(torch.tensor(float(amplitude), dtype=dtype))
         )
 
     @property
     def length_scale(self) -> torch.Tensor:
-        """Current (positive) length scale of the kernel."""
-        return F.softplus(self._raw_length_scale) + EPS
+        """The current length scale, the transform of its raw parameter."""
+        return self._transform.forward(self.param_length_scale)
 
     @property
     def amplitude(self) -> torch.Tensor:
-        """Current (positive) amplitude of the kernel."""
-        return F.softplus(self._raw_amplitude) + EPS
+        """The current amplitude, the transform of its raw parameter."""
+        return self._transform.forward(self.param_amplitude)
 
-    def _kernel_matrix(self, x: torch.Tensor) -> torch.Tensor:
-        """Compute the kernel matrix ``K(x, x)`` of shape ``(..., N, N)``."""
-        amp2 = self.amplitude * self.amplitude
-        if self._kernel == "linear":
-            inner = x @ x.transpose(-1, -2)
-            return amp2 * inner
-        ls = self.length_scale
-        sq = _gp_squared_distance(x)
-        if self._kernel == "rbf":
-            return amp2 * torch.exp(-0.5 * sq / (ls * ls))
-        # matern52
-        r = torch.sqrt(sq + EPS)
-        sqrt5_r_over_l = math.sqrt(5.0) * r / ls
-        poly = 1.0 + sqrt5_r_over_l + (5.0 / 3.0) * sq / (ls * ls)
-        return amp2 * poly * torch.exp(-sqrt5_r_over_l)
+    def law(self, x: torch.Tensor) -> GaussianProcess:
+        """The ``GP`` law at input locations.
 
-    def _jittered_cholesky(self, x: torch.Tensor) -> torch.Tensor:
-        K = self._kernel_matrix(x)
-        n = K.shape[-1]
-        eye = torch.eye(n, dtype=K.dtype, device=K.device)
-        K_j = K + self._jitter * eye
-        factor, info = torch.linalg.cholesky_ex(K_j)
+        Parameters
+        ----------
+        x : torch.Tensor
+            The locations, of shape ``(..., N, D)``.
 
-        def refusal() -> _GPCholeskyError:
-            """The error of a kernel matrix with no factor.
+        Returns
+        -------
+        GaussianProcess
+            The law of the function values at the locations.
 
-            Returns
-            -------
-            _GPCholeskyError
-                The error.
-            """
-            diagonal = K_j.diagonal(dim1=-2, dim2=-1)
-            return _GPCholeskyError(
-                "ConditionalGaussianProcess: Cholesky failed on the "
-                f"jittered kernel matrix (kernel={self._kernel!r}, "
-                f"length_scale={largest(self.length_scale, math.nan):.6g}, "
-                f"amplitude={largest(self.amplitude, math.nan):.6g}, "
-                f"jitter={self._jitter:.3g}, N={n}, "
-                f"diag(K_j) in [{-largest(-diagonal, math.nan):.3g}, "
-                f"{largest(diagonal, math.nan):.3g}]). "
-                "Check for duplicate input locations or an excessively "
-                "small length scale."
-            )
-
-        demand(info == 0, refusal)
-        return factor
-
-    def _validate_input_shape(self, x: torch.Tensor) -> torch.Tensor:
-        """Reshape ``x`` to ``(..., N, D)`` and validate dims."""
-        if x.dim() < 2:
+        Raises
+        ------
+        ValueError
+            If ``x`` is not ``N`` rows of features.
+        """
+        if x.dim() < 2 or x.shape[-2] != self._n:
             raise ValueError(
                 "ConditionalGaussianProcess: input must have shape "
                 f"(..., N, D) with N={self._n}; got tensor of shape {tuple(x.shape)}"
             )
-        if x.shape[-2] != self._n:
-            raise ValueError(
-                "ConditionalGaussianProcess: input location count "
-                f"x.shape[-2] = {x.shape[-2]} does not match codomain dim "
-                f"N = {self._n}"
-            )
-        return x
+        return GaussianProcess(
+            self.length_scale.to(x.dtype), self.amplitude.to(x.dtype), x
+        )
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        x = self._validate_input_shape(x)
-        L = self._jittered_cholesky(x)
-        loc = torch.zeros(x.shape[:-1], dtype=x.dtype, device=x.device)
-        mvn = D.MultivariateNormal(loc, scale_tril=L)
-        return mvn.log_prob(y)
+        """The log density of function values at input locations.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The locations, of shape ``(..., N, D)``.
+        y : torch.Tensor
+            The function values, of shape ``(..., N)``.
+
+        Returns
+        -------
+        torch.Tensor
+            The log density, of the batch shape.
+        """
+        return self.law(x).log_prob(y)
 
     def rsample(
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
     ) -> torch.Tensor:
-        x = self._validate_input_shape(x)
-        L = self._jittered_cholesky(x)
-        loc = torch.zeros(x.shape[:-1], dtype=x.dtype, device=x.device)
-        mvn = D.MultivariateNormal(loc, scale_tril=L)
-        return mvn.rsample(sample_shape)
+        """Draw function values at input locations.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The locations, of shape ``(..., N, D)``.
+        sample_shape : torch.Size
+            The leading shape of the draws.
+
+        Returns
+        -------
+        torch.Tensor
+            The draws, of shape ``sample_shape + batch + (N,)``.
+        """
+        return self.law(x).rsample(sample_shape)
 
 
 # ============================================================================
@@ -4413,6 +4354,10 @@ _register_family(
         output_kind="independent",
         docstring="Conditional Normal(loc(x), scale(x)).",
         conditional_class_override=ConditionalNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale", transform="exp_floor"),
+        ),
     )
 )
 
@@ -4428,6 +4373,10 @@ _register_family(
         output_kind="independent",
         docstring="LogitNormal(mu(x), sigma(x)) — Normal pushed through sigmoid.",
         conditional_class_override=ConditionalLogitNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale", transform="exp_floor"),
+        ),
     )
 )
 
@@ -4502,6 +4451,8 @@ _register_family(
             ParamSpec(name="cols", transform="id", kind="vector"),
             ParamSpec(name="values", transform="id", kind="vector"),
             ParamSpec(name="null_space", transform="id", kind="vector"),
+            ParamSpec(name="constraint_matrix", transform="id", kind="vector"),
+            ParamSpec(name="constraint_value", transform="id", kind="vector"),
         ),
         support=_constraints.real_vector,
         output_kind="vector",
@@ -4526,6 +4477,11 @@ _register_family(
         support=_constraints.real_vector,
         output_kind="vector",
         conditional_class_override=ConditionalArmaSeries,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale", transform="softplus"),
+            KernelHead(parameter="ar", transform="tanh", extent=1),
+        ),
     )
 )
 
@@ -4543,6 +4499,10 @@ _register_family(
         support=_constraints.real_vector,
         output_kind="vector",
         conditional_class_override=ConditionalCovarianceSeries,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="covariance", transform="softplus"),
+        ),
     )
 )
 
@@ -4563,6 +4523,27 @@ _register_family(
         support=_constraints.real_vector,
         output_kind="vector",
         conditional_class_override=ConditionalSarSeries,
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="MatrixNormal",
+        dist_class=MatrixNormal,
+        params=(
+            ParamSpec(name="loc", transform="id"),
+            ParamSpec(name="row_covariance", transform="id"),
+            ParamSpec(name="col_covariance", transform="id"),
+        ),
+        support=_constraints.independent(_constraints.real, 2),
+        output_kind="mvn",
+        docstring="Conditional MatrixNormal(loc(x), U(x), V(x)) with Kronecker covariance.",
+        conditional_class_override=ConditionalMatrixNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="row_scale_tril", transform="softplus"),
+            KernelHead(parameter="col_scale_tril", transform="softplus"),
+        ),
     )
 )
 
@@ -4593,6 +4574,10 @@ _register_family(
         output_kind="mvn",
         docstring="Conditional MultivariateNormal(loc(x), scale_tril(x)).",
         conditional_class_override=ConditionalMultivariateNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale_tril", transform="softplus"),
+        ),
     )
 )
 
@@ -4608,6 +4593,11 @@ _register_family(
         support=_constraints.real_vector,
         output_kind="mvn",
         conditional_class_override=ConditionalMultivariateStudentT,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale_tril", transform="softplus"),
+            KernelHead(parameter="df", transform="softplus"),
+        ),
     )
 )
 
@@ -4622,6 +4612,10 @@ _register_family(
         support=_constraints.simplex,
         output_kind="mvn",
         conditional_class_override=ConditionalAdditiveLogRatioNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale_tril", transform="softplus"),
+        ),
     )
 )
 
@@ -4638,6 +4632,11 @@ _register_family(
         output_kind="mvn",
         docstring="Conditional LowRankMVN(loc(x), W(x), D(x)) — Σ = W W^T + diag(D).",
         conditional_class_override=ConditionalLowRankMVN,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="cov_factor", extent=2, extent_option="rank"),
+            KernelHead(parameter="cov_diag", transform="softplus"),
+        ),
     )
 )
 
@@ -4730,6 +4729,7 @@ _register_family(
         output_kind="categorical",
         docstring="Conditional Bernoulli(probs(x)).",
         conditional_class_override=ConditionalBernoulli,
+        kernel_heads=(KernelHead(parameter="logits"),),
     )
 )
 
@@ -4743,6 +4743,7 @@ _register_family(
         output_kind="categorical",
         docstring="Conditional Categorical(probs(x)) over {0, ..., k-1}.",
         conditional_class_override=ConditionalCategorical,
+        kernel_heads=(KernelHead(parameter="logits"),),
     )
 )
 
@@ -4816,10 +4817,11 @@ _register_family(
 _register_family(
     FamilySpec(
         name="GP",
-        dist_class=D.MultivariateNormal,
+        dist_class=GaussianProcess,
         params=(
             ParamSpec(name="length_scale", transform="softplus"),
             ParamSpec(name="amplitude", transform="softplus"),
+            ParamSpec(name="inputs", transform="id", kind="vector"),
         ),
         support=_constraints.real_vector,
         output_kind="mvn",

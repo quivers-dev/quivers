@@ -61,7 +61,7 @@ _FAMILY_PARAMETERS: dict[str, tuple[str, ...]] = {
     "ComplexNormal": ("loc", "covariance_matrix"),
     "ComplexWishart": ("df", "covariance_matrix"),
     "MatrixNormal": ("loc", "row_covariance", "col_covariance"),
-    "GP": ("length_scale", "amplitude"),
+    "GP": ("length_scale", "amplitude", "inputs"),
     "Horseshoe": ("scale",),
     "Bernoulli": ("probs",),
     "Categorical": ("probs",),
@@ -102,7 +102,15 @@ _FAMILY_PARAMETERS: dict[str, tuple[str, ...]] = {
     "Logistic": ("loc", "scale"),
     "GeneralizedPareto": ("loc", "scale", "concentration"),
     "HalfStudentT": ("df", "scale"),
-    "GaussianMarkov": ("loc", "rows", "cols", "values", "null_space"),
+    "GaussianMarkov": (
+        "loc",
+        "rows",
+        "cols",
+        "values",
+        "null_space",
+        "constraint_matrix",
+        "constraint_value",
+    ),
     "ArmaSeries": ("loc", "scale", "ar", "ma", "white", "observed", "first", "df"),
     "CovarianceSeries": ("loc", "covariance", "observed", "first", "df"),
     "SarSeries": ("loc", "rho", "scale", "rows", "cols", "values", "observed", "df"),
@@ -143,6 +151,7 @@ _ALTERNATIVE_SCHEMAS: dict[str, tuple[tuple[str, ...], ...]] = {
     "GaussianMarkov": (
         ("loc", "rows", "cols", "values"),
         ("loc", "rows", "cols", "values", "null_space"),
+        ("loc", "rows", "cols", "values", "constraint_matrix", "constraint_value"),
     ),
     "ArmaSeries": _with_optional(
         ("loc", "scale"), ("ar", "ma", "white", "observed", "first", "df")
@@ -322,12 +331,8 @@ def _semantic_parameterizations(
     Returns
     -------
     tuple[tuple[str, ...], ...]
-        Complete constructor alternatives using semantic names. GP's surface
-        kernel hyperparameters are elaborated to a mean vector and kernel
-        matrix before this boundary.
+        Complete constructor alternatives using semantic names.
     """
-    if family == "GP":
-        return (canonical,)
     aliases = PARAMETER_ALIASES.get(family, {})
     return tuple(
         tuple(aliases.get(name, name) for name in schema)

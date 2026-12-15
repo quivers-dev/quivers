@@ -11,6 +11,7 @@ from quivers.continuous.families import (
     ConditionalGaussianProcess,
     ConditionalHorseshoe,
 )
+from quivers.qiec.families import GAUSSIAN_PROCESS_JITTER
 
 
 class TestConditionalGaussianProcess:
@@ -19,7 +20,6 @@ class TestConditionalGaussianProcess:
         gp = ConditionalGaussianProcess(
             Euclidean(name="X", dim=D),
             Euclidean(name="Y", dim=N),
-            kernel="rbf",
         )
         x = torch.randn(N, D)
         s = gp.rsample(x)
@@ -30,7 +30,6 @@ class TestConditionalGaussianProcess:
         gp = ConditionalGaussianProcess(
             Euclidean(name="X", dim=D),
             Euclidean(name="Y", dim=N),
-            kernel="rbf",
         )
         x = torch.randn(B, N, D)
         s = gp.rsample(x)
@@ -42,7 +41,6 @@ class TestConditionalGaussianProcess:
         gp = ConditionalGaussianProcess(
             Euclidean(name="X", dim=D),
             Euclidean(name="Y", dim=N),
-            kernel="rbf",
         )
         x = torch.randn(N, D)
         y = gp.rsample(x)
@@ -55,7 +53,6 @@ class TestConditionalGaussianProcess:
         gp = ConditionalGaussianProcess(
             Euclidean(name="X", dim=D),
             Euclidean(name="Y", dim=N),
-            kernel="matern52",
         )
         x = torch.randn(B, N, D)
         y = gp.rsample(x)
@@ -63,41 +60,50 @@ class TestConditionalGaussianProcess:
         assert lp.shape == (B,)
         assert torch.isfinite(lp).all()
 
-    @pytest.mark.parametrize("kernel", ["rbf", "matern52", "linear"])
-    def test_kernel_choices_run(self, kernel):
+    def test_log_prob_is_the_squared_exponential_normal(self):
         D, N = 2, 4
+        torch.manual_seed(1)
         gp = ConditionalGaussianProcess(
             Euclidean(name="X", dim=D),
             Euclidean(name="Y", dim=N),
-            kernel=kernel,
+            length_scale=0.7,
+            amplitude=1.3,
         )
-        x = torch.randn(N, D)
-        y = gp.rsample(x)
-        lp = gp.log_prob(x, y)
-        assert torch.isfinite(lp).all()
+        x = torch.randn(N, D, dtype=torch.float64)
+        y = torch.randn(N, dtype=torch.float64)
+        squared = ((x[:, None, :] - x[None, :, :]) ** 2).sum(-1)
+        length_scale = gp.length_scale.double()
+        amplitude = gp.amplitude.double()
+        covariance = amplitude**2 * torch.exp(
+            -squared / (2 * length_scale**2)
+        ) + GAUSSIAN_PROCESS_JITTER * torch.eye(N, dtype=torch.float64)
+        expected = torch.distributions.MultivariateNormal(
+            torch.zeros(N, dtype=torch.float64), covariance_matrix=covariance
+        ).log_prob(y)
+        assert torch.allclose(gp.log_prob(x, y), expected, rtol=1e-12, atol=0.0)
 
     def test_gradient_flow_kernel_params(self):
         D, N = 2, 5
         gp = ConditionalGaussianProcess(
             Euclidean(name="X", dim=D),
             Euclidean(name="Y", dim=N),
-            kernel="rbf",
         )
         x = torch.randn(N, D)
         y = gp.rsample(x)
         loss = -gp.log_prob(x, y).sum()
         loss.backward()
-        assert gp._raw_length_scale.grad is not None
-        assert gp._raw_amplitude.grad is not None
-        assert gp._raw_length_scale.grad.abs().item() > 0
-        assert gp._raw_amplitude.grad.abs().item() > 0
+        assert gp.param_length_scale.grad is not None
+        assert gp.param_amplitude.grad is not None
+        assert gp.param_length_scale.grad.abs().item() > 0
+        assert gp.param_amplitude.grad.abs().item() > 0
 
-    def test_invalid_kernel_rejected(self):
-        with pytest.raises(ValueError):
+    @pytest.mark.parametrize("hyper", ["length_scale", "amplitude"])
+    def test_nonpositive_hyperparameter_rejected(self, hyper):
+        with pytest.raises(ValueError, match=hyper):
             ConditionalGaussianProcess(
                 Euclidean(name="X", dim=2),
                 Euclidean(name="Y", dim=3),
-                kernel="bogus",
+                **{hyper: 0.0},
             )
 
     def test_input_shape_mismatch_rejected(self):

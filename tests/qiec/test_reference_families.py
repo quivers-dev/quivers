@@ -21,6 +21,7 @@ import scipy.stats as st
 import torch
 import torch.distributions as td
 
+from quivers.continuous._gaussian_process import GaussianProcess
 from quivers.qiec.distributions import (
     ReferenceBackend,
     HostLaw,
@@ -241,8 +242,8 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
         # The marginal exp(u) E1(u) / (tau sqrt(2 pi^3)), u = x^2 / (2 tau^2).
         tau = float(arguments["scale"])  # type: ignore[arg-type]
         u = 0.5 * (float(point) / tau) ** 2  # type: ignore[arg-type]
-        return u + math.log(sp.exp1(u)) - math.log(tau) - 0.5 * math.log(
-            2.0 * math.pi**3
+        return (
+            u + math.log(sp.exp1(u)) - math.log(tau) - 0.5 * math.log(2.0 * math.pi**3)
         )
     if family == "InverseWishart":
         df, scale_tril = _tensor(arguments["df"]), _tensor(arguments["scale_tril"])
@@ -267,10 +268,13 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
             td.MultivariateNormal(flat(loc), covariance).log_prob(flat(_tensor(point)))
         )
     if family == "GP":
-        distribution = td.MultivariateNormal(
-            _tensor(arguments["mean"]), _tensor(arguments["kernel"])
+        return float(
+            GaussianProcess(
+                _tensor(arguments["length_scale"]),
+                _tensor(arguments["amplitude"]),
+                _tensor(arguments["inputs"]),
+            ).log_prob(_tensor(point))
         )
-        return float(distribution.log_prob(_tensor(point)))
     if family == "Mixture":
         component = arguments["component"]
         assert isinstance(component, HostLaw)
@@ -583,7 +587,7 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
         (((0.3, 0.8, 0.1), (-1.0, 2.0, 0.4)),),
     ),
     "GP": (
-        {"mean": (0.0, 0.5), "kernel": ((1.0, 0.6), (0.6, 1.0))},
+        {"length_scale": 0.7, "amplitude": 1.3, "inputs": ((0.0, 1.0), (0.5, -0.2))},
         ((0.3, 0.8), (-1.0, 2.0)),
     ),
     "Horseshoe": ({"scale": 1.5}, (0.0, 0.7, -2.0)),

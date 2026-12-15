@@ -980,15 +980,26 @@ wishart = ConditionalWishart(
 
 A [Gaussian process](https://en.wikipedia.org/wiki/Gaussian_process) on $\mathbb R^D$
 gives the function values at any finite set of inputs $x_1, \dots, x_N \in \mathbb R^D$
-a joint multivariate normal distribution with covariance $K(x_i, x_j)$
-[@rasmussen2006gp]. As a family it is a kernel from the $N$ input locations to
-distributions on $\mathbb R^N$, and each evaluation builds the covariance matrix from
-all the locations at once, so moving one location changes its covariance with the
-others. With an RBF covariance kernel, nearby inputs get more strongly correlated
-values, and the length scale sets how fast the correlation decays.
+a joint multivariate normal distribution with mean zero and covariance
+$K(x_i, x_j)$ [@rasmussen2006gp]. Quivers uses the squared-exponential kernel
+
+$$
+K(x_i, x_j) = a^2 \exp\!\left(-\frac{\lVert x_i - x_j \rVert^2}{2 \ell^2}\right)
++ \varepsilon \, [i = j],
+$$
+
+with length scale $\ell$, amplitude $a$, and the fixed jitter
+$\varepsilon$ =
+[`GAUSSIAN_PROCESS_JITTER`](../api/qiec/families.md#quivers.qiec.families.GAUSSIAN_PROCESS_JITTER),
+which keeps the matrix positive definite when two inputs coincide. Every
+machine adds the same jitter: the reference evaluator, the compiled runtime and
+each transpile target. Each evaluation builds the covariance from all the
+locations at once, so moving one location changes its covariance with the
+others, and the length scale sets how fast the correlation between nearby
+inputs decays.
 [`ConditionalGaussianProcess`](../api/continuous/families.md#quivers.continuous.families.ConditionalGaussianProcess)
-exposes three covariance kernels (RBF, Matern 5/2, linear) with
-learnable length scale and amplitude.
+is that law as a kernel from the $N$ locations, one row of $D$ features each,
+to $\mathbb R^N$, with a learned length scale and amplitude:
 
 ```python
 from quivers.continuous.families import ConditionalGaussianProcess
@@ -999,17 +1010,31 @@ D, N = 2, 8
 gp = ConditionalGaussianProcess(
     Euclidean(name="X", dim=D),
     Euclidean(name="Y", dim=N),
-    kernel="rbf",
     length_scale=0.5,
     amplitude=1.0,
 )
 x = torch.randn(N, D)            # N input locations in R^D
 f = gp.rsample(x)                # one GP draw at those inputs, shape (N,)
-log_p = gp.log_prob(x, f)        # MVN(0, K(x, x) + jitter * I) density
+log_p = gp.log_prob(x, f)        # MVN(0, K(x, x)) density
 ```
 
-QVR registers the family as `GP`, with one event dimension: the axis of the $N$ input
-locations carries the joint distribution.
+QVR registers the family as `GP(length_scale, amplitude, inputs)`, with one event
+dimension: the axis of the $N$ input locations carries the joint distribution. The
+`inputs` are a `Real[Fin N, Fin D]` tensor of locations, and a `Real[Fin N]` vector
+is read as one feature per location:
+
+```qvr
+object K : FinSet 3
+
+program model(x : Real[Fin K]) : K -> K
+    let ell <- sample LogNormal(loc=0.0, scale=1.0)
+    let f <- sample GP(length_scale=ell, amplitude=1.0, inputs=x) [over=K]
+    return f
+```
+
+A `~ GP` morphism from a real object of $D$ features to one of $N$ coordinates is
+the same law with a learned length scale and amplitude; a draw through it reads its
+conditioning value as the $N$ locations.
 
 ### ConditionalHorseshoe
 

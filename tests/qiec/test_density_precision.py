@@ -32,6 +32,9 @@ from quivers.inference import trace
 from quivers.qiec import reference_families as rf
 from quivers.program import Program
 from quivers.qiec.distributions import _family_log_prob
+from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.families import GAUSSIAN_PROCESS_JITTER
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.trace_types import SampleSite
 from quivers.qiec.entries import HostValue
 from quivers.special._exponential_integral import (
@@ -1343,14 +1346,135 @@ def test_vector_families_match_fifty_digits(
         assert abs(float(compiled.squeeze()) - expected) <= _tolerance(expected)
 
 
+def _gp_log_density(
+    length_scale: str,
+    amplitude: str,
+    inputs: list[list[float]],
+    values: list[float],
+) -> float:
+    """The GP log density at 50 digits, the jitter included."""
+    ls = mp.mpf(length_scale)
+    variance = mp.mpf(amplitude) ** 2
+    points = len(inputs)
+    covariance = mp.matrix(points, points)
+    for i, left in enumerate(inputs):
+        for j, right in enumerate(inputs):
+            squared = mp.fsum((mp.mpf(a) - mp.mpf(b)) ** 2 for a, b in zip(left, right))
+            covariance[i, j] = variance * mp.exp(-squared / (2 * ls * ls)) + (
+                mp.mpf(GAUSSIAN_PROCESS_JITTER) if i == j else 0
+            )
+    point = mp.matrix([mp.mpf(v) for v in values])
+    quadratic = (point.T * mp.inverse(covariance) * point)[0]
+    return float(
+        -points * mp.log(2 * mp.pi) / 2 - mp.log(mp.det(covariance)) / 2 - quadratic / 2
+    )
+
+
+_GP_LOCATIONS = {
+    "features": ("Real[Fin K, Fin 2]", [[0.0, 1.0], [0.5, -0.2], [1.5, 0.4]]),
+    "one feature": ("Real[Fin K]", [0.0, 0.5, 1.5]),
+}
+
+
+def _gp_program(locations: str, hyper: str, draws: str = "") -> Program:
+    return loads(f"""
+object K : FinSet 3
+program model(x : {locations}) : K -> K
+{draws}    let f <- sample GP({hyper}, inputs=x) [over=K]
+    return f
+export model
+""")
+
+
+def _rows(inputs: list[float] | list[list[float]]) -> list[list[float]]:
+    return [row if isinstance(row, list) else [row] for row in inputs]
+
+
+@pytest.mark.parametrize("layout", sorted(_GP_LOCATIONS))
+def test_a_gp_draw_scores_its_fifty_digit_density_on_both_machines(layout):
+    locations, inputs = _GP_LOCATIONS[layout]
+    values = [0.3, 0.8, -0.4]
+    exact = _gp_log_density("0.7", "1.3", _rows(inputs), values)
+    program = _gp_program(locations, "length_scale=0.7, amplitude=1.3")
+    reference = _reference_joint(program, {"x": _host(inputs)}, {"f": values})
+    assert abs(reference - exact) <= _tolerance(exact), (reference, exact)
+    compiled = _monadic(program).log_joint(
+        torch.zeros(1, dtype=torch.long),
+        {
+            "x": torch.tensor(inputs, dtype=torch.float64),
+            "f": torch.tensor([values], dtype=torch.float64),
+        },
+    )
+    assert compiled.dtype == torch.float64
+    assert abs(float(compiled.squeeze()) - exact) <= _tolerance(exact)
+
+
+def test_a_gp_with_drawn_hyperparameters_scores_on_both_machines():
+    locations, inputs = _GP_LOCATIONS["features"]
+    values = [0.3, 0.8, -0.4]
+    scale, amplitude = "0.45", "1.7"
+    length = mp.mpf(scale)
+    priors = (
+        -mp.log(length) - mp.log(2 * mp.pi) / 2 - mp.log(length) ** 2 / 2
+    ) + mp.log(mp.npdf(mp.mpf(amplitude), 1, mp.mpf("0.5")))
+    exact = float(priors + mp.mpf(_gp_log_density(scale, amplitude, inputs, values)))
+    program = _gp_program(
+        locations,
+        "length_scale=l, amplitude=a",
+        "    let l <- sample LogNormal(loc=0.0, scale=1.0)\n"
+        "    let a <- sample Normal(loc=1.0, scale=0.5)\n",
+    )
+    sites = {"l": float(scale), "a": float(amplitude), "f": values}
+    reference = _reference_joint(program, {"x": _host(inputs)}, sites)
+    assert abs(reference - exact) <= _tolerance(exact), (reference, exact)
+    compiled = _monadic(program).log_joint(
+        torch.zeros(1, dtype=torch.long),
+        {
+            "x": torch.tensor(inputs, dtype=torch.float64),
+            "l": torch.tensor([[float(scale)]], dtype=torch.float64),
+            "a": torch.tensor([[float(amplitude)]], dtype=torch.float64),
+            "f": torch.tensor([values], dtype=torch.float64),
+        },
+    )
+    assert abs(float(compiled.squeeze()) - exact) <= _tolerance(exact)
+
+
+@pytest.mark.parametrize(
+    ("locations", "refusal"),
+    [
+        ("Real[Fin 4, Fin 2]", "extent 4"),
+        ("Real[Fin K, Fin 2, Fin 2]", "inputs"),
+    ],
+    ids=["locations off the event axis", "inputs of rank 3"],
+)
+def test_gp_inputs_that_do_not_span_the_event_axis_are_refused(locations, refusal):
+    with pytest.raises(QiecDiagnosticError, match=refusal):
+        _gp_program(locations, "length_scale=0.7, amplitude=1.3")
+
+
+def test_a_gp_with_a_negative_length_scale_is_refused_on_both_machines():
+    locations, inputs = _GP_LOCATIONS["features"]
+    program = _gp_program(locations, "length_scale=-0.7, amplitude=1.3")
+    with pytest.raises(ExecutionFailure, match="positive length_scale"):
+        _reference_joint(program, {"x": _host(inputs)}, {"f": [0.3, 0.8, -0.4]})
+    with pytest.raises(ValueError, match="positive parameter"):
+        _monadic(program).log_joint(
+            torch.zeros(1, dtype=torch.long),
+            {
+                "x": torch.tensor(inputs, dtype=torch.float64),
+                "f": torch.tensor([[0.3, 0.8, -0.4]], dtype=torch.float64),
+            },
+        )
+
+
 def test_reference_gp_and_lkj_factor_densities_match_fifty_digits():
-    mean = [mp.mpf("0.0"), mp.mpf("0.5")]
-    kernel = mp.matrix([[mp.mpf("1.0"), mp.mpf("0.6")], [mp.mpf("0.6"), mp.mpf("1.0")]])
-    point = mp.matrix([mp.mpf("0.3") - mean[0], mp.mpf("0.8") - mean[1]])
-    quadratic = (point.T * mp.inverse(kernel) * point)[0]
-    gp = float(-mp.log(2 * mp.pi) - mp.log(mp.det(kernel)) / 2 - quadratic / 2)
+    inputs = [[0.0, 1.0], [0.5, -0.2], [1.5, 0.4]]
+    values = [0.3, 0.8, -0.4]
+    gp = _gp_log_density("0.7", "1.3", inputs, values)
     actual = _family_log_prob(
-        "GP", {"mean": [0.0, 0.5], "kernel": [[1.0, 0.6], [0.6, 1.0]]}, [0.3, 0.8]
+        "GP",
+        {"length_scale": 0.7, "amplitude": 1.3, "inputs": inputs},
+        values,
     )
     assert abs(actual - gp) <= _tolerance(gp)
     factor = [[float(mp.mpf(v)) for v in row] for row in _L3]
