@@ -130,8 +130,11 @@ def _real(
     Raises
     ------
     KernelTypeError
-        If the operand is not a real tensor of at least that rank.
+        If the operand is not a real tensor of at least that rank (a real
+        scalar is a tensor of rank zero).
     """
+    if rank == 0 and type_ == REAL:
+        return (), ()
     element, axes = split_tensor(kernel, operand, type_, rank=rank)
     field_of(kernel, operand, element)
     if element != REAL:
