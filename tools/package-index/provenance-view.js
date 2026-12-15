@@ -44,6 +44,7 @@ export function evidencePhrase(result, name) {
     for (const row of attested)
         parts.push("attested by " + joinNames([...new Set(row.attestations.map(record => name(record.author)))]) + " for " + name(row.party));
     if (result.verified) parts.push("verified by " + name(INDEX));
+    if (result.continues && claim.kind !== "derivation") parts.push("history continues");
     return parts.join(" · ");
 }
 
@@ -177,6 +178,7 @@ function claimHeader(result, name) {
     const stateValue = el("span");
     stateValue.append(chip(STATE_LABELS[state], state));
     if (result.verified) stateValue.append(" ", chip("verified by " + name(INDEX), "verified"));
+    if (result.continues && claim.kind !== "derivation") stateValue.append(" ", chip("history continues", "verified"));
     return facts([
         ["Claim", el("code", claim.uri)],
         ["Author", name(claim.author)],
@@ -388,7 +390,7 @@ function memberMap(result, view) {
     }
     for (const edges of bySource.values()) {
         const row = el("li");
-        const via = edges[0].via === "lineage" ? "same package" : "derivation";
+        const via = edges[0].via === "lineage" ? "same package" + (result.continues ? " · history continues" : "") : "derivation";
         row.append(el("span", label(edges[0].source)), " → ",
             el("span", edges.map(edge => label(edge.target)).join(", ")), " ", el("small", "(" + via + ")"));
         list.append(row);

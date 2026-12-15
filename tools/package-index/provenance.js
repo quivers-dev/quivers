@@ -553,6 +553,9 @@ export function establish(claim, evidence, revocations, attestations, trust) {
         evidence: [...endorsements.filter(live), ...attesting],
         revocation: revokedBy(claim, revocations),
         verified: attesting.some(record => record.checks.includes("content")),
+        // Evidence only: the history continues across every lineage edge the
+        // index checked. It never decides the state.
+        continues: attesting.some(record => record.checks.includes("continuity")),
     };
     if (problems.length) result.state = "inconsistent";
     else if (result.revocation) result.state = "revoked";

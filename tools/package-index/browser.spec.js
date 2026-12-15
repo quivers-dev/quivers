@@ -1333,9 +1333,13 @@ test("a succession its predecessor has not endorsed is only noted", async ({ pag
 });
 
 test("a workspace page shows where the workspace came from and draws it as a graph", async ({ page }, testInfo) => {
-    const { provenanceNetwork } = await import("./fixtures.js");
+    const { provenanceNetwork, attestation } = await import("./fixtures.js");
+    const { INDEX, ATTESTATION } = await import("./catalog.js");
     const network = provenanceNetwork();
-    const { recordings, parserLinking, grammarWorkspace } = network.records;
+    const { recordings, parserLinking, grammarWorkspace, factored, succession, oldPackage } = network.records;
+    // The index checked that the history continues across the lineage edges.
+    for (const [n, subject] of [[30, factored], [31, succession]])
+        network.put(INDEX, ATTESTATION, attestation(n, subject, "attests", { standsFor: [], checks: ["records", "content", "continuity"] }));
     await page.setViewportSize({ width: 1280, height: 900 });
     await serveProvenance(page, network);
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: recordings.value.workspace.uri, version: "0.1.0" }));
@@ -1344,7 +1348,7 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     const claim = section.locator(".qv-workspace-claims > li");
     await expect(claim.locator("p").first()).toHaveText("Factored out of parser_linking 0.1.0 (aaronstevenwhite.io) · endorsed");
     await expect(claim.locator(".qv-member-map li")).toHaveText([
-        /^timecourse 0\.1\.0 → timecourse 0\.1\.0 \(same package\)$/,
+        /^timecourse 0\.1\.0 → timecourse 0\.1\.0 \(same package · history continues\)$/,
         /^response_models 0\.1\.0 → eeg 0\.1\.0, meg 0\.1\.0, fmri 0\.1\.0, reading 0\.1\.0, response_core 0\.1\.0 \(derivation\)$/,
     ]);
     // The section stands above the pinned members.
@@ -1360,6 +1364,9 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     await expect(page.locator('.qv-network-node[data-direction="members"]')).toHaveCount(6);
     await expect(page.locator('.qv-network-plot path[data-kind="factored"]:not(.qv-edge-hit)')).toHaveAttribute("data-state", "established");
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-provenance.png"), fullPage: true });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace(oldPackage.uri.split("/")[2], INDEX) }));
+    await expect(page.locator(".qv-moved-from")).toHaveText(
+        "Moved from aaronstevenwhite.io at 0.1.0 · endorsed by both accounts · verified by quivers.dev · history continues");
 
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: parserLinking.value.workspace.uri, version: "0.1.0" }));
     await expect(page.locator(".qv-workspace-claims > li p").first()).toHaveText("Factored into recordings 0.1.0 (quivers.dev) · endorsed");

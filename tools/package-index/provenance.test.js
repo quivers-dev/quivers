@@ -450,3 +450,28 @@ test("dependency edges to a predecessor are drawn to the head of its lineage", (
     assert.deepEqual(packageGraph(source, source.versions[0], loaded.items, lineageOf).outgoing.map(edge => edge.uri), [newPackage.uri]);
     assert.deepEqual(packageGraph(source, source.versions[0], loaded.items).outgoing.map(edge => edge.uri), [oldPackage.uri]);
 });
+
+test("continuity is shown from a live trusted attestation and never decides the state", () => {
+    const network = provenanceNetwork();
+    const { succession, factored } = network.records;
+    const attest = (n, subject, checks) => attestation(n, subject, "attests", { standsFor: [], checks });
+    const continuity = attest(20, succession, ["records", "content", "continuity"]);
+    const content = attest(21, factored, ["records", "content"]);
+    const extra = { [INDEX]: { [ATTESTATION]: [continuity, content] } };
+    const loaded = load(network, { extra });
+    assert.equal(loaded.results.get(succession.uri).continues, true);
+    assert.equal(loaded.results.get(factored.uri).continues, false);
+    assert.equal(loaded.results.get(factored.uri).verified, true);
+    // An index outside the trust set, or a revoked attestation, shows nothing.
+    assert.equal(load(network, { extra, trust: [] }).results.get(succession.uri).continues, false);
+    const revoked = load(network, { extra: { [INDEX]: { [ATTESTATION]: [continuity],
+        [REVOCATION]: [revocation(INDEX, 22, continuity)] } } });
+    assert.equal(revoked.results.get(succession.uri).continues, false);
+    // Without its predecessor's endorsement the claim stays claimed.
+    const unendorsed = provenanceNetwork();
+    const rows = unendorsed.repositories.get(MOVER);
+    rows.set(ENDORSEMENT, rows.get(ENDORSEMENT).filter(record => record.value.subject.uri !== unendorsed.records.succession.uri));
+    const alone = load(unendorsed, { extra: { [INDEX]: { [ATTESTATION]: [attest(20, unendorsed.records.succession, ["continuity"])] } } });
+    assert.equal(alone.results.get(unendorsed.records.succession.uri).continues, true);
+    assert.equal(alone.results.get(unendorsed.records.succession.uri).state, "claimed");
+});
