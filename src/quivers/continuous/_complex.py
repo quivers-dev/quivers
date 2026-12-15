@@ -47,16 +47,49 @@ from __future__ import annotations
 
 import math
 
+from collections.abc import Callable
+from typing import cast
+
 import torch
 import torch.distributions as D
 from torch import Tensor
 from torch.distributions import constraints
+from torch.distributions.utils import lazy_property
 
 
-class _ComplexVector(constraints.Constraint):
+def _tensor_lazy_property[Owner](getter: Callable[[Owner], Tensor]) -> Tensor:
+    """Expose a Torch lazy Tensor property with its instance-facing type.
+
+    Parameters
+    ----------
+    getter : Callable
+        Computation cached by Torch's lazy descriptor.
+
+    Returns
+    -------
+    torch.Tensor
+        Descriptor whose instance access returns the computed Tensor.
+    """
+    return cast(Tensor, lazy_property(getter))
+
+
+class ComplexConstraint(constraints.Constraint):
+    """A constraint on complex values, named in the registry's vocabulary.
+
+    Attributes
+    ----------
+    symbol : str
+        The symbolic constraint the family registry writes for it.
+    """
+
+    symbol: str = ""
+    is_discrete = False
+
+
+class _ComplexVector(ComplexConstraint):
     """Complex vectors with finite entries."""
 
-    is_discrete = False
+    symbol = "complex"
     event_dim = 1
 
     def check(self, value: Tensor) -> Tensor:
@@ -75,14 +108,14 @@ class _ComplexVector(constraints.Constraint):
         return value.is_complex() & torch.isfinite(value).all(-1)
 
 
-class _ComplexMatrix(constraints.Constraint):
-    """Complex matrices with finite entries."""
+class _ComplexSymmetric(ComplexConstraint):
+    """Finite complex symmetric matrices, ``M = M^T``."""
 
-    is_discrete = False
+    symbol = "complex_symmetric"
     event_dim = 2
 
     def check(self, value: Tensor) -> Tensor:
-        """Whether every entry is a finite complex number.
+        """Whether every matrix is finite and equals its transpose.
 
         Parameters
         ----------
@@ -94,13 +127,15 @@ class _ComplexMatrix(constraints.Constraint):
         torch.Tensor
             One truth value per matrix.
         """
-        return value.is_complex() & torch.isfinite(value).all(-1).all(-1)
+        finite = torch.isfinite(value).all(-1).all(-1)
+        symmetric = torch.isclose(value, value.mT, rtol=1e-6, atol=1e-8).all(-1).all(-1)
+        return value.is_complex() & finite & symmetric
 
 
-class _HermitianPositiveDefinite(constraints.Constraint):
+class _HermitianPositiveDefinite(ComplexConstraint):
     """Hermitian positive-definite complex matrices."""
 
-    is_discrete = False
+    symbol = "hermitian_positive_definite"
     event_dim = 2
 
     def check(self, value: Tensor) -> Tensor:
@@ -121,10 +156,10 @@ class _HermitianPositiveDefinite(constraints.Constraint):
         return hermitian & (info == 0)
 
 
-class _ComplexLowerCholesky(constraints.Constraint):
+class _ComplexLowerCholesky(ComplexConstraint):
     """Complex lower-triangular matrices with a positive real diagonal."""
 
-    is_discrete = False
+    symbol = "complex_lower_cholesky"
     event_dim = 2
 
     def check(self, value: Tensor) -> Tensor:
@@ -148,9 +183,8 @@ class _ComplexLowerCholesky(constraints.Constraint):
 
 #: Finite complex vectors.
 complex_vector = _ComplexVector()
-#: Finite complex matrices (a pseudo-covariance must also be symmetric,
-#: which its joint check with the covariance enforces).
-complex_matrix = _ComplexMatrix()
+#: Finite complex symmetric matrices, such as a pseudo-covariance.
+complex_symmetric = _ComplexSymmetric()
 #: Hermitian positive-definite matrices.
 hermitian_positive_definite = _HermitianPositiveDefinite()
 #: Lower-triangular complex matrices with a positive real diagonal.
@@ -248,18 +282,16 @@ class ComplexNormal(D.Distribution):
         singular.
     """
 
+    # torch declares these as properties and documents class attributes
+    # as the way a distribution overrides them.
+    arg_constraints: dict[str, constraints.Constraint] = {  # pyright: ignore[reportIncompatibleMethodOverride]
+        "loc": complex_vector,
+        "covariance_matrix": hermitian_positive_definite,
+        "scale_tril": complex_lower_cholesky,
+        "pseudo_covariance": complex_symmetric,
+    }
+    support: constraints.Constraint = complex_vector  # pyright: ignore[reportIncompatibleMethodOverride]
     has_rsample = True
-
-    @property
-    def support(self) -> constraints.Constraint:
-        """Complex vectors.
-
-        Returns
-        -------
-        constraints.Constraint
-            The support.
-        """
-        return complex_vector
 
     def __init__(
         self,
@@ -287,11 +319,9 @@ class ComplexNormal(D.Distribution):
                     "ComplexNormal covariance_matrix is not Hermitian positive definite"
                 )
             self.scale_tril = factor
-        self.pseudo_covariance = (
-            None if pseudo_covariance is None else pseudo_covariance.to(dtype)
-        )
         self._embedded: Tensor | None = None
-        if self.pseudo_covariance is not None:
+        if pseudo_covariance is not None:
+            self.pseudo_covariance = pseudo_covariance.to(dtype)
             embedded = _embedding(self.covariance_matrix, self.pseudo_covariance)
             factor, info = torch.linalg.cholesky_ex(embedded)
             if bool((info != 0).any()):
@@ -310,24 +340,16 @@ class ComplexNormal(D.Distribution):
             validate_args=validate_args,
         )
 
-    @property
-    def arg_constraints(self) -> dict[str, constraints.Constraint]:
-        """The constraints of the parameters this law was given.
+    @_tensor_lazy_property
+    def pseudo_covariance(self) -> Tensor:
+        """The pseudo-covariance, zero for the circular law.
 
         Returns
         -------
-        dict[str, constraints.Constraint]
-            The location, both covariance forms, and the pseudo-covariance
-            when there is one.
+        torch.Tensor
+            ``E[(z - mu)(z - mu)^T]``, ``(..., n, n)``.
         """
-        given: dict[str, constraints.Constraint] = {
-            "loc": complex_vector,
-            "covariance_matrix": hermitian_positive_definite,
-            "scale_tril": complex_lower_cholesky,
-        }
-        if self.__dict__.get("pseudo_covariance") is not None:
-            given["pseudo_covariance"] = complex_matrix
-        return given
+        return torch.zeros_like(self.covariance_matrix)
 
     @property
     def mean(self) -> Tensor:
@@ -442,33 +464,13 @@ class ComplexWishart(D.Distribution):
         definite, or ``df`` is not above ``p - 1``.
     """
 
+    arg_constraints: dict[str, constraints.Constraint] = {  # pyright: ignore[reportIncompatibleMethodOverride]
+        "df": constraints.positive,
+        "covariance_matrix": hermitian_positive_definite,
+        "scale_tril": complex_lower_cholesky,
+    }
+    support: constraints.Constraint = hermitian_positive_definite  # pyright: ignore[reportIncompatibleMethodOverride]
     has_rsample = True
-
-    @property
-    def arg_constraints(self) -> dict[str, constraints.Constraint]:
-        """The constraints of the degrees of freedom and both scale forms.
-
-        Returns
-        -------
-        dict[str, constraints.Constraint]
-            The parameters' constraints.
-        """
-        return {
-            "df": constraints.positive,
-            "covariance_matrix": hermitian_positive_definite,
-            "scale_tril": complex_lower_cholesky,
-        }
-
-    @property
-    def support(self) -> constraints.Constraint:
-        """Hermitian positive-definite matrices.
-
-        Returns
-        -------
-        constraints.Constraint
-            The support.
-        """
-        return hermitian_positive_definite
 
     def __init__(
         self,
@@ -495,9 +497,15 @@ class ComplexWishart(D.Distribution):
                 )
             self.scale_tril = factor
         size = self.covariance_matrix.shape[-1]
-        self.df = torch.as_tensor(df, device=self.covariance_matrix.device).to(
-            dtype.to_real()
-        )
+        degrees = torch.as_tensor(df, device=self.covariance_matrix.device)
+        if degrees.is_complex():
+            # Parameters packed beside complex ones arrive complex; the
+            # degrees of freedom are real, so a nonzero imaginary part is
+            # refused rather than discarded.
+            if bool((degrees.imag != 0).any()):
+                raise ValueError("ComplexWishart df must be real")
+            degrees = degrees.real
+        self.df = degrees.to(dtype.to_real())
         if bool((self.df <= size - 1).any()):
             raise ValueError(f"ComplexWishart df must exceed p - 1 = {size - 1}")
         batch = torch.broadcast_shapes(self.df.shape, self.covariance_matrix.shape[:-2])
@@ -586,7 +594,8 @@ __all__ = [
     "ComplexNormal",
     "ComplexWishart",
     "complex_lower_cholesky",
-    "complex_matrix",
+    "ComplexConstraint",
+    "complex_symmetric",
     "complex_vector",
     "hermitian_positive_definite",
     "log_complex_multivariate_gamma",

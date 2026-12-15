@@ -77,6 +77,7 @@ from quivers.continuous.program_steps import (
     reads_of,
 )
 from quivers.continuous.programs import MonadicProgram, _lookup_arg, _parameter_dtype
+from quivers.continuous._complex import hermitian_positive_definite
 from quivers.effects.checked_program import CheckedProgram
 from quivers.continuous.param_source import (
     AttentionSource,
@@ -88,6 +89,7 @@ from quivers.continuous.spaces import (
     CholeskyFactor,
     ContinuousSpace,
     Covariance,
+    HermitianCovariance,
     Euclidean,
     LowerTriangular,
     PositiveReals,
@@ -8495,13 +8497,14 @@ class _ProgramsMixin:
         var_name: str,
         line: int,
         col: int,
-    ) -> CholeskyFactor | Covariance | LowerTriangular:
+    ) -> CholeskyFactor | Covariance | HermitianCovariance | LowerTriangular:
         """The codomain manifold a matrix-valued family draws on.
 
         The family's ``support`` constraint, not its name, fixes the
         manifold: a correlation Cholesky factor lands on
         `CholeskyFactor`, a positive-definite
-        variate on `Covariance`, a general
+        variate on `Covariance`, a Hermitian positive-definite one on
+        `HermitianCovariance`, a general
         lower-triangular one on `LowerTriangular`.
         A matrix family advertising some other support has no space to
         map onto, so it raises rather than defaulting to a Euclidean
@@ -8518,6 +8521,8 @@ class _ProgramsMixin:
             return Covariance(name=f"_{var_name}", dim=dim)
         if support is _constraints.lower_cholesky:
             return LowerTriangular(name=f"_{var_name}", dim=dim)
+        if support is hermitian_positive_definite:
+            return HermitianCovariance(name=f"_{var_name}", dim=dim)
         raise CompileError(
             f"matrix-valued family {spec.name!r} advertises support "
             f"{support!r}, which no continuous space represents; the "
@@ -8645,6 +8650,7 @@ class _ProgramsMixin:
                     _constraints.positive_definite,
                     _constraints.positive_semidefinite,
                     _constraints.lower_cholesky,
+                    hermitian_positive_definite,
                 )
             )
             if (

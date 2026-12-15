@@ -12,7 +12,7 @@ point of a reference.
 
 from __future__ import annotations
 
-from quivers._quadrature_constants import _NODES_16, _WEIGHTS_16
+from quivers.special._exponential_integral import log_scaled_exp1_float
 
 from collections.abc import Callable, Mapping, Sequence
 import math
@@ -90,7 +90,7 @@ def relaxation_temperature(a: Mapping[str, object], family: str) -> float:
 
 #: Standard Gauss-Legendre nodes and weights on ``[-1, 1]`` for the
 #: horseshoe marginal, mapped to ``[0, 1]`` where they are used.
-_GAUSS_LEGENDRE_16 = tuple(zip(_NODES_16, _WEIGHTS_16, strict=True))
+_HALF_LOG_TWO_PI_CUBED = 0.5 * math.log(2.0 * math.pi**3)
 
 
 # ---------------------------------------------------------------------------
@@ -1944,27 +1944,18 @@ def _horseshoe_density(a: Mapping[str, object], value: object) -> float:
     Returns
     -------
     float
-        The marginal log density over the half-Cauchy local scale, by
-        the sixteen-point Gauss-Legendre rule on ``lambda = tan(pi t /
-        2)``, which is the rule the torch runtime applies.
+        The marginal log density over the half-Cauchy local scale,
+        ``log(exp(u) E1(u)) - log(scale) - log(2 pi^3) / 2`` with
+        ``u = value^2 / (2 scale^2)``; ``inf`` at zero.
     """
     point = finite_value(value, "Horseshoe")
     tau = real_parameter(a, "scale", "Horseshoe")
-    terms: list[float] = []
-    for node, weight in _GAUSS_LEGENDRE_16:
-        t = (1.0 + node) * 0.5
-        half_pi_t = 0.5 * math.pi * t
-        lam = math.tan(half_pi_t)
-        jacobian = 0.5 * math.pi / math.cos(half_pi_t) ** 2
-        sigma = tau * lam
-        terms.append(
-            normal_log_prob(point, 0.0, sigma)
-            + math.log(2.0 / math.pi)
-            - math.log1p(lam * lam)
-            + math.log(jacobian)
-            + math.log(weight * 0.5)
-        )
-    return _logsumexp(terms)
+    standardized = point / tau
+    return (
+        log_scaled_exp1_float(0.5 * standardized * standardized)
+        - math.log(tau)
+        - _HALF_LOG_TWO_PI_CUBED
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3212,6 +3203,498 @@ def _wishart_density(a: Mapping[str, object], value: object) -> float:
         real_parameter(a, "df", "Wishart"),
         _covariance_factor(a, "Wishart"),
         _as_matrix(value, "Wishart point"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# complex families
+#
+# A complex normal is the real normal of ``(Re z, Im z)``, and a Hermitian
+# matrix ``W`` is carried by its real representation
+# ``R(W) = [[Re W, -Im W], [Im W, Re W]]``, for which
+# ``det R(W) = det(W)^2`` and ``tr R(A) R(B) = 2 Re tr(A B)``. The complex
+# families thus reuse the real Cholesky, solve, and determinant above.
+
+type ComplexVector = tuple[complex, ...]
+type ComplexMatrix = tuple[tuple[complex, ...], ...]
+
+
+def _as_complex_vector(value: object, subject: str) -> ComplexVector:
+    """Read a host value as a complex vector.
+
+    Parameters
+    ----------
+    value : object
+        The value: a sequence of real or complex numbers.
+    subject : str
+        What the value is, for the diagnostic.
+
+    Returns
+    -------
+    ComplexVector
+        The components.
+
+    Raises
+    ------
+    DistributionError
+        If the value is not a sequence of finite numbers.
+    """
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes):
+        raise DistributionError(f"{subject} is not a vector")
+    components: list[complex] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int | float | complex):
+            raise DistributionError(f"{subject} is not a vector of numbers")
+        number = complex(item)
+        if not (math.isfinite(number.real) and math.isfinite(number.imag)):
+            raise DistributionError(f"{subject} has a non-finite entry")
+        components.append(number)
+    return tuple(components)
+
+
+def _as_complex_matrix(value: object, subject: str) -> ComplexMatrix:
+    """Read a host value as a square complex matrix.
+
+    Parameters
+    ----------
+    value : object
+        The value: a sequence of rows of real or complex numbers.
+    subject : str
+        What the value is, for the diagnostic.
+
+    Returns
+    -------
+    ComplexMatrix
+        The rows.
+
+    Raises
+    ------
+    DistributionError
+        If the value is not a square matrix of finite numbers.
+    """
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes):
+        raise DistributionError(f"{subject} is not a matrix")
+    rows = tuple(_as_complex_vector(row, subject) for row in value)
+    if any(len(row) != len(rows) for row in rows):
+        raise DistributionError(f"{subject} is not square")
+    return rows
+
+
+def _complex_sum(terms: Sequence[complex]) -> complex:
+    """Sum complex numbers with compensated real and imaginary parts.
+
+    Parameters
+    ----------
+    terms : Sequence[complex]
+        The summands.
+
+    Returns
+    -------
+    complex
+        The sum.
+    """
+    return complex(
+        math.fsum(term.real for term in terms), math.fsum(term.imag for term in terms)
+    )
+
+
+def _complex_adjoint_product(
+    left: ComplexMatrix, right: ComplexMatrix
+) -> ComplexMatrix:
+    """The product ``left right^H``.
+
+    Parameters
+    ----------
+    left : ComplexMatrix
+        The left factor.
+    right : ComplexMatrix
+        The factor whose conjugate transpose multiplies on the right.
+
+    Returns
+    -------
+    ComplexMatrix
+        The product.
+    """
+    return tuple(
+        tuple(
+            _complex_sum([a * b.conjugate() for a, b in zip(row, other, strict=True)])
+            for other in right
+        )
+        for row in left
+    )
+
+
+def _complex_matmul(left: ComplexMatrix, right: ComplexMatrix) -> ComplexMatrix:
+    """The product of two square complex matrices.
+
+    Parameters
+    ----------
+    left : ComplexMatrix
+        The left factor.
+    right : ComplexMatrix
+        The right factor.
+
+    Returns
+    -------
+    ComplexMatrix
+        The product.
+    """
+    size = len(right)
+    return tuple(
+        tuple(
+            _complex_sum([row[k] * right[k][j] for k in range(size)])
+            for j in range(size)
+        )
+        for row in left
+    )
+
+
+def _realified(matrix: ComplexMatrix) -> Matrix:
+    """The real representation ``[[Re M, -Im M], [Im M, Re M]]``.
+
+    Parameters
+    ----------
+    matrix : ComplexMatrix
+        The complex matrix.
+
+    Returns
+    -------
+    Matrix
+        Its real ``2n x 2n`` representation.
+    """
+    top = tuple(
+        tuple(entry.real for entry in row) + tuple(-entry.imag for entry in row)
+        for row in matrix
+    )
+    bottom = tuple(
+        tuple(entry.imag for entry in row) + tuple(entry.real for entry in row)
+        for row in matrix
+    )
+    return top + bottom
+
+
+def _complex_scale(a: Mapping[str, object], family: str) -> ComplexMatrix:
+    """The Hermitian covariance or scale a complex family was given.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The named parameters, holding ``covariance_matrix`` or a
+        ``scale_tril`` ``L`` standing for ``L L^H``.
+    family : str
+        The family, for the diagnostic.
+
+    Returns
+    -------
+    ComplexMatrix
+        The covariance.
+
+    Raises
+    ------
+    DistributionError
+        If neither form is given, or the factor is not lower triangular
+        with a positive real diagonal.
+    """
+    if "covariance_matrix" in a:
+        return _as_complex_matrix(
+            a["covariance_matrix"], f"parameter 'covariance_matrix' of {family}"
+        )
+    if "scale_tril" not in a:
+        raise DistributionError(
+            f"reference backend needs 'covariance_matrix' or 'scale_tril' of {family}"
+        )
+    factor = _as_complex_matrix(a["scale_tril"], f"parameter 'scale_tril' of {family}")
+    size = len(factor)
+    if any(factor[i][j] != 0 for i in range(size) for j in range(i + 1, size)) or any(
+        factor[i][i].imag != 0 or factor[i][i].real <= 0 for i in range(size)
+    ):
+        raise DistributionError(
+            f"parameter 'scale_tril' of {family} is not lower triangular with a "
+            "positive real diagonal"
+        )
+    return _complex_adjoint_product(factor, factor)
+
+
+def _complex_normal_embedding(
+    a: Mapping[str, object],
+) -> tuple[ComplexVector, Matrix]:
+    """The mean and the real covariance factor of a complex normal.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The named parameters: ``loc``, the covariance as
+        ``covariance_matrix`` or ``scale_tril``, and optionally
+        ``pseudo_covariance``.
+
+    Returns
+    -------
+    tuple[ComplexVector, Matrix]
+        The mean and the lower Cholesky factor of the covariance of
+        ``(Re z, Im z)``.
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed or of the wrong size, the
+        pseudo-covariance is not symmetric, or the real covariance is not
+        positive definite.
+    """
+    if "loc" not in a:
+        raise DistributionError(
+            "reference backend needs parameter 'loc' of ComplexNormal"
+        )
+    loc = _as_complex_vector(a["loc"], "parameter 'loc' of ComplexNormal")
+    covariance = _complex_scale(a, "ComplexNormal")
+    size = len(loc)
+    pseudo: ComplexMatrix = tuple((0j,) * size for _ in range(size))
+    if "pseudo_covariance" in a:
+        pseudo = _as_complex_matrix(
+            a["pseudo_covariance"], "parameter 'pseudo_covariance' of ComplexNormal"
+        )
+    if len(covariance) != size or len(pseudo) != size:
+        raise DistributionError("ComplexNormal parameters disagree on the dimension")
+    if any(
+        abs(pseudo[i][j] - pseudo[j][i]) > 1e-6 * (1.0 + abs(pseudo[i][j]))
+        for i in range(size)
+        for j in range(i)
+    ):
+        raise DistributionError(
+            "parameter 'pseudo_covariance' of ComplexNormal is not symmetric"
+        )
+    embedded = tuple(
+        tuple(0.5 * value for value in row)
+        for row in (
+            tuple((covariance[i][j] + pseudo[i][j]).real for j in range(size))
+            + tuple((pseudo[i][j] - covariance[i][j]).imag for j in range(size))
+            for i in range(size)
+        )
+    ) + tuple(
+        tuple(0.5 * value for value in row)
+        for row in (
+            tuple((covariance[i][j] + pseudo[i][j]).imag for j in range(size))
+            + tuple((covariance[i][j] - pseudo[i][j]).real for j in range(size))
+            for i in range(size)
+        )
+    )
+    return loc, _cholesky(embedded, "the real covariance of ComplexNormal")
+
+
+def _complex_normal_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw one value from ``ComplexNormal``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        The generator to draw from.
+
+    Returns
+    -------
+    object
+        The drawn complex vector.
+    """
+    loc, factor = _complex_normal_embedding(a)
+    size = len(loc)
+    zero = (0.0,) * (2 * size)
+    draw = _draw_mvn(zero, factor, rng)
+    return tuple(loc[i] + complex(draw[i], draw[size + i]) for i in range(size))
+
+
+def _complex_normal_density(a: Mapping[str, object], value: object) -> float:
+    """The log density of ``ComplexNormal`` at a point.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        The complex vector evaluated.
+
+    Returns
+    -------
+    float
+        The log density with respect to Lebesgue measure on
+        ``(Re z, Im z)``.
+    """
+    loc, factor = _complex_normal_embedding(a)
+    point = _as_complex_vector(value, "ComplexNormal point")
+    if len(point) != len(loc):
+        raise DistributionError("a ComplexNormal is scored at the wrong length")
+    residual = tuple(p - m for p, m in zip(point, loc, strict=True))
+    stacked = tuple(r.real for r in residual) + tuple(r.imag for r in residual)
+    return _mvn_log_prob(stacked, (0.0,) * len(stacked), factor)
+
+
+def _log_complex_multivariate_gamma(a: float, dimension: int) -> float:
+    """The log of the complex multivariate gamma function.
+
+    Parameters
+    ----------
+    a : float
+        The argument, above ``dimension - 1``.
+    dimension : int
+        The dimension ``p``.
+
+    Returns
+    -------
+    float
+        ``p (p - 1) / 2 log(pi) + sum_{k=0}^{p-1} log Gamma(a - k)``.
+    """
+    return dimension * (dimension - 1) / 2 * math.log(math.pi) + math.fsum(
+        math.lgamma(a - k) for k in range(dimension)
+    )
+
+
+def _complex_wishart_parameters(
+    a: Mapping[str, object],
+) -> tuple[float, ComplexMatrix, Matrix]:
+    """The degrees of freedom and scale of a complex Wishart.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The named parameters: ``df`` and the scale as ``covariance_matrix``
+        or ``scale_tril``.
+
+    Returns
+    -------
+    tuple[float, ComplexMatrix, Matrix]
+        ``df``, the scale ``Sigma``, and the real Cholesky factor of
+        ``R(Sigma)``.
+
+    Raises
+    ------
+    DistributionError
+        If the scale is not Hermitian positive definite, or ``df`` does
+        not exceed ``p - 1``.
+    """
+    df = real_parameter(a, "df", "ComplexWishart")
+    scale = _complex_scale(a, "ComplexWishart")
+    factor = _cholesky(_realified(scale), "the scale of ComplexWishart")
+    if not df > len(scale) - 1:
+        raise DistributionError(
+            f"ComplexWishart df must exceed p - 1 = {len(scale) - 1}"
+        )
+    return df, scale, factor
+
+
+def _complex_cholesky(matrix: ComplexMatrix) -> ComplexMatrix:
+    """The lower Cholesky factor of a Hermitian positive-definite matrix.
+
+    Parameters
+    ----------
+    matrix : ComplexMatrix
+        A matrix already known to be Hermitian positive definite.
+
+    Returns
+    -------
+    ComplexMatrix
+        The lower triangular ``L`` with positive real diagonal and
+        ``L L^H`` the matrix.
+    """
+    size = len(matrix)
+    factor = [[0j] * size for _ in range(size)]
+    for i in range(size):
+        for j in range(i + 1):
+            total = matrix[i][j] - _complex_sum(
+                [factor[i][k] * factor[j][k].conjugate() for k in range(j)]
+            )
+            if i == j:
+                factor[i][j] = complex(math.sqrt(total.real), 0.0)
+            else:
+                factor[i][j] = total / factor[j][j].real
+    return tuple(tuple(row) for row in factor)
+
+
+def _complex_wishart_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw one value from ``ComplexWishart`` by the complex Bartlett decomposition.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        The generator to draw from.
+
+    Returns
+    -------
+    object
+        The drawn Hermitian matrix ``L A A^H L^H``, with ``A`` lower
+        triangular, ``|A_kk|^2 ~ Gamma(df - k, 1)`` and standard circular
+        normal entries below the diagonal.
+    """
+    df, scale, _ = _complex_wishart_parameters(a)
+    size = len(scale)
+    root = math.sqrt(0.5)
+    bartlett = tuple(
+        tuple(
+            complex(math.sqrt(rng.gammavariate(df - i, 1.0)), 0.0)
+            if i == j
+            else complex(rng.gauss(0.0, root), rng.gauss(0.0, root))
+            if j < i
+            else 0j
+            for j in range(size)
+        )
+        for i in range(size)
+    )
+    product = _complex_matmul(_complex_cholesky(scale), bartlett)
+    draw = _complex_adjoint_product(product, product)
+    return tuple(
+        tuple(
+            complex(draw[i][i].real, 0.0)
+            if i == j
+            else draw[i][j]
+            if j < i
+            else draw[j][i].conjugate()
+            for j in range(size)
+        )
+        for i in range(size)
+    )
+
+
+def _complex_wishart_density(a: Mapping[str, object], value: object) -> float:
+    """The log density of ``ComplexWishart`` at a point.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        The Hermitian matrix evaluated.
+
+    Returns
+    -------
+    float
+        Goodman's log density with respect to Lebesgue measure on the
+        diagonal and the real and imaginary parts of the strict lower
+        triangle, ``-inf`` at a matrix that is not Hermitian positive
+        definite.
+
+    Raises
+    ------
+    DistributionError
+        If the matrix is not of the scale's size.
+    """
+    df, scale, factor = _complex_wishart_parameters(a)
+    point = _as_complex_matrix(value, "ComplexWishart point")
+    size = len(scale)
+    if len(point) != size:
+        raise DistributionError(
+            "a ComplexWishart is scored at a matrix of the wrong size"
+        )
+    realified = _realified(point)
+    try:
+        point_factor = _cholesky(realified, "ComplexWishart point")
+    except DistributionError:
+        return -math.inf
+    inverse_scale = _spd_inverse(factor)
+    return (
+        (df - size) / 2 * _log_det_from_cholesky(point_factor)
+        - 0.5 * _trace(_matmul(inverse_scale, realified))
+        - df / 2 * _log_det_from_cholesky(factor)
+        - _log_complex_multivariate_gamma(df, size)
     )
 
 
@@ -4786,6 +5269,8 @@ SAMPLERS: Mapping[str, Sampler] = {
     "LowRankMVN": _lowrankmvn_sample,
     "GP": _gp_sample,
     "Wishart": _wishart_sample,
+    "ComplexNormal": _complex_normal_sample,
+    "ComplexWishart": _complex_wishart_sample,
     "InverseWishart": _inversewishart_sample,
     "MatrixNormal": _matrixnormal_sample,
     "LKJCholesky": _lkjcholesky_sample,
@@ -4837,6 +5322,8 @@ DENSITIES: Mapping[str, Density] = {
     "LowRankMVN": _lowrankmvn_density,
     "GP": _gp_density,
     "Wishart": _wishart_density,
+    "ComplexNormal": _complex_normal_density,
+    "ComplexWishart": _complex_wishart_density,
     "InverseWishart": _inversewishart_density,
     "MatrixNormal": _matrixnormal_density,
     "LKJCholesky": _lkjcholesky_density,

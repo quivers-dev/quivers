@@ -36,7 +36,10 @@ def parameter_dtype(parts: Sequence[torch.Tensor]) -> torch.dtype:
     The widest floating dtype among the parts, with integer parameters
     carried in float64 so packing them beside a floating probability
     does not round trial counts to float32. Boolean parameters use the
-    default floating dtype when no floating parameter is present.
+    default floating dtype when no floating parameter is present. A
+    complex part makes the common dtype complex, so a complex family's
+    real parameters travel beside its complex ones with zero imaginary
+    part instead of the complex ones losing theirs.
 
     Parameters
     ----------
@@ -48,7 +51,7 @@ def parameter_dtype(parts: Sequence[torch.Tensor]) -> torch.dtype:
     torch.dtype
         The dtype every part is converted to.
     """
-    floating = [t.dtype for t in parts if t.is_floating_point()]
+    floating = [t.dtype for t in parts if t.is_floating_point() or t.is_complex()]
     integer = any(
         not part.is_floating_point()
         and not part.is_complex()
