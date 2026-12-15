@@ -40,7 +40,7 @@ import didactic.api as dx
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
-from quivers.packages.bump import diff_interfaces
+from quivers.packages.bump import symbol_change_level
 from quivers.packages.interface import InterfaceSymbol, PackageInterface
 from quivers.packages.lenses import DependencyLens
 from quivers.packages.manifest import (
@@ -51,6 +51,7 @@ from quivers.packages.manifest import (
     parse_manifest,
 )
 from quivers.packages.project import dependency_edit
+from quivers.packages.provenance import Export, label
 from quivers.packages.versions import CHANGE_LEVELS, ChangeLevel, Version
 
 type DerivationMigrationCode = Literal[
@@ -68,9 +69,6 @@ type Relation = Literal["same", "renamed", "adapted"]
 
 FOLLOWABLE_LEVEL: ChangeLevel = "minor"
 
-_DIFF_VERSION = Version.parse("0.0.0")
-"""The version both sides of a one-symbol diff carry; a diff's level does
-not depend on it."""
 """The largest change of an ``adapted`` pair a dependent follows."""
 
 
@@ -421,20 +419,17 @@ type EndpointLabel = Callable[
 and, for ``adapted``, its change level, from the two built symbols."""
 
 
-def _local_name(symbol: InterfaceSymbol) -> str:
-    return symbol.path.rsplit(".", 1)[-1]
-
-
 def endpoint_label(
     source: InterfaceSymbol, target: InterfaceSymbol
 ) -> tuple[Relation | None, ChangeLevel]:
     """The label of a pair, a function of its two endpoints.
 
-    ``same`` when kind, identity, body, and local name are equal;
-    ``renamed`` when only the local name differs; ``adapted`` for any
-    other pair of one kind, with the level `quivers.packages.bump` assigns
-    to the change from the source to the target as a one-symbol interface
-    diff; no relation when the kinds differ.
+    The relation is `quivers.packages.provenance.label`: ``same`` when
+    kind, identity, body, and local name are equal, ``renamed`` when only
+    the local name differs, ``adapted`` for any other pair of one kind, and
+    none when the kinds differ. An ``adapted`` pair carries the level
+    `quivers.packages.bump.symbol_change_level` assigns to the change from
+    the source to the target.
 
     Parameters
     ----------
@@ -447,21 +442,10 @@ def endpoint_label(
         The relation (``None`` for a kind change) and, for ``adapted``, the
         change level (``none`` otherwise).
     """
-    if source.kind != target.kind:
-        return None, "none"
-    if (source.identity, source.body) == (target.identity, target.body):
-        if _local_name(source) == _local_name(target):
-            return "same", "none"
-        return "renamed", "none"
-    old = PackageInterface(
-        package=source.path.split(".", 1)[0],
-        version=_DIFF_VERSION,
-        symbols=(source.with_(path=target.path, module=target.module),),
-    )
-    new = PackageInterface(
-        package=source.path.split(".", 1)[0], version=_DIFF_VERSION, symbols=(target,)
-    )
-    return "adapted", diff_interfaces(old, new).level
+    relation = label(Export.of(source), Export.of(target))
+    if relation != "adapted":
+        return relation, "none"
+    return relation, symbol_change_level(source, target)
 
 
 class ChosenImage(dx.Model):
