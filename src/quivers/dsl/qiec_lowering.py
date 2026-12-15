@@ -5103,6 +5103,19 @@ class _Elaborator(
                 return self._lower_family_application(
                     authored, scope, context, static_bindings, path, expected
                 )
+            # A local function shadows every builtin of its name.
+            macro = self._lambda_macros.get(authored.func)
+            if macro is not None:
+                if authored.arg_names:
+                    self._fail(
+                        authored,
+                        "named arguments are only admitted for distribution "
+                        "families and tensor kernels",
+                        code="qiec-distribution",
+                    )
+                return self._lower_macro_application(
+                    macro, authored, scope, context, static_bindings, path, expected
+                )
             if authored.func in KERNEL_BUILTINS:
                 return self._lower_kernel_application(
                     authored, scope, context, static_bindings, path
@@ -5142,11 +5155,6 @@ class _Elaborator(
             if authored.func == "log_mass":
                 return self._lower_log_mass(
                     authored, scope, context, static_bindings, path
-                )
-            macro = self._lambda_macros.get(authored.func)
-            if macro is not None:
-                return self._lower_macro_application(
-                    macro, authored, scope, context, static_bindings, path, expected
                 )
             if authored.func in _COLLECTION_BUILTINS:
                 return self._lower_collection_value(
