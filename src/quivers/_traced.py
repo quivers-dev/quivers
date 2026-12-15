@@ -876,6 +876,43 @@ def _recorded_apply(
     return recorder.record(_apply_function, (function, *args), kwargs, run)
 
 
+def opaque_call(fn: Callable[..., T], *args: object, **kwargs: object) -> T:
+    """Call a function that a recorded run records as one call.
+
+    The calls inside ``fn`` are not recorded: a graph replays ``fn``
+    itself on the replayed arguments, under autograd. For a function
+    whose torch calls would make a long graph (a compiled loop) and that
+    depends only on its arguments. Outside a recorded run it is
+    ``fn(*args, **kwargs)``.
+
+    Parameters
+    ----------
+    fn : Callable[..., T]
+        The function, a pure function of its arguments.
+    *args : object
+        Its arguments.
+    **kwargs : object
+        Its keyword arguments.
+
+    Returns
+    -------
+    T
+        What ``fn`` returns.
+    """
+    if not _ACTIVE:
+        return fn(*args, **kwargs)
+    recorder = _ACTIVE[-1]
+
+    def run() -> T:
+        recorder.opaque += 1
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            recorder.opaque -= 1
+
+    return recorder.record(fn, args, kwargs, run)
+
+
 @contextmanager
 def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
     """Record the torch calls of the enclosed run.
@@ -1336,6 +1373,7 @@ __all__ = [
     "GraphCache",
     "TraceRefused",
     "TracedGraph",
+    "opaque_call",
     "signature",
     "trace",
 ]
