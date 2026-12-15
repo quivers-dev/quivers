@@ -15,6 +15,7 @@ for readers and never a condition of consistency.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+import re
 from typing import Literal
 
 from quivers.packages.atindex import PublishedVersion
@@ -139,27 +140,124 @@ def release_interfaces(
     return found
 
 
-def _blob(source: FileSource, cache: GitCache) -> str | None:
-    if not cache.has_commit(source.git, source.commit):
+type FileStatus = Literal["found", "absent", "unreachable"]
+"""Whether a file source was read: found, absent at its commit, or unreachable."""
+
+
+def file_blob(
+    git: str, commit: str, path: str, cache: GitCache
+) -> tuple[FileStatus, str]:
+    """The git blob id a file has at a commit.
+
+    Parameters
+    ----------
+    git : str
+        The repository URL.
+    commit : str
+        A full commit id.
+    path : str
+        The file's path in the repository.
+    cache : GitCache
+        Where the repository is fetched.
+
+    Returns
+    -------
+    tuple[FileStatus, str]
+        ``("found", blob)``; ``("absent", "")`` when the commit has no file
+        at the path; ``("unreachable", why)`` when the repository cannot be
+        fetched or has no such commit.
+    """
+    if not cache.has_commit(git, commit):
         try:
-            cache.fetch(source.git)
-        except GitError:
-            return None
-        if not cache.has_commit(source.git, source.commit):
-            return None
-    mirror = cache.mirror_path(source.git)
+            cache.fetch(git)
+        except GitError as error:
+            return "unreachable", f"{git} cannot be fetched ({error})"
+        if not cache.has_commit(git, commit):
+            return "unreachable", f"{git} has no commit {commit}"
+    listed = run_git(["ls-tree", commit, "--", path], cwd=cache.mirror_path(git))
+    for line in listed.decode().splitlines():
+        meta, _, found = line.partition("\t")
+        kind, _, blob = meta.partition(" ")[2].partition(" ")
+        if found == path and kind == "blob":
+            return "found", blob
+    return "absent", ""
+
+
+def unreachable_files(claim: Derivation, cache: GitCache) -> tuple[str, ...]:
+    """The file sources of a claim whose repository or commit cannot be read.
+
+    Parameters
+    ----------
+    claim : Derivation
+        The claim.
+    cache : GitCache
+        Where the repositories are fetched.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One line per unreachable file source, naming it and why.
+    """
+    found: list[str] = []
+    for source in claim.file_sources:
+        status, detail = file_blob(source.git, source.commit, source.path, cache)
+        if status == "unreachable":
+            found.append(f"{source.key}: {detail}")
+    return tuple(found)
+
+
+_FILE_REFERENCE = re.compile(r"^(?P<git>.+)@(?P<revision>[^@:/]+):(?P<path>[^:]+)$")
+
+
+def resolve_file_source(text: str, cache: GitCache) -> FileSource:
+    """Read a file source written ``GIT@COMMIT:PATH``.
+
+    Parameters
+    ----------
+    text : str
+        The repository URL, a commit (or any revision naming one), and the
+        file's path in the repository.
+    cache : GitCache
+        Where the repository is fetched.
+
+    Returns
+    -------
+    FileSource
+        The file with its full commit id and blob id.
+
+    Raises
+    ------
+    DraftError
+        ``provenance-file-unresolved`` when the text is not of that form,
+        or the repository, the commit, or the file does not resolve.
+    """
+    matched = _FILE_REFERENCE.fullmatch(text)
+    if matched is None:
+        raise DraftError(
+            "provenance-file-unresolved",
+            f"{text!r} is not a file source: write GIT@COMMIT:PATH",
+        )
+    git, revision, path = matched["git"], matched["revision"], matched["path"]
     try:
-        listed = run_git(
-            ["ls-tree", source.commit, "--", source.path], cwd=mirror
-        ).decode()
-    except GitError:
-        return None
-    for line in listed.splitlines():
-        meta, _, path = line.partition("\t")
-        kind, _, rest = meta.partition(" ")[2].partition(" ")
-        if path == source.path and kind == "blob":
-            return rest
-    return None
+        cache.fetch(git)
+        commit = cache.resolve(git, revision)
+    except GitError as error:
+        raise DraftError(
+            "provenance-file-unresolved",
+            f"{git} at {revision} does not resolve: {error}",
+        ) from error
+    status, blob = file_blob(git, commit, path, cache)
+    if status != "found":
+        raise DraftError(
+            "provenance-file-unresolved",
+            blob or f"{git} at {commit} has no file {path}",
+        )
+    return FileSource(git=git, commit=commit, path=path, blob=blob)
+
+
+def _blob(source: FileSource, cache: GitCache) -> str | None:
+    status, blob = file_blob(source.git, source.commit, source.path, cache)
+    return blob if status == "found" else None
 
 
 def file_blobs(claim: Derivation, cache: GitCache) -> dict[str, str]:
@@ -360,6 +458,7 @@ type DraftCode = Literal[
     "provenance-draft-unaccounted",
     "provenance-draft-unknown-path",
     "provenance-draft-ambiguous-path",
+    "provenance-file-unresolved",
 ]
 """The code of a derivation draft that cannot be completed into a record."""
 
@@ -390,6 +489,7 @@ def unaccounted_section(
     sources: Iterable[tuple[str, tuple[InterfaceSymbol, ...]]],
     targets: Iterable[tuple[str, tuple[InterfaceSymbol, ...]]],
     pairs: Iterable[tuple[int, str, int, str]],
+    derived: Iterable[tuple[int, str]] = (),
 ) -> JsonObject:
     """The draft section of the symbols the inferred pairs leave unaccounted.
 
@@ -402,6 +502,9 @@ def unaccounted_section(
     pairs : Iterable[tuple[int, str, int, str]]
         The pairs as ``(source release, source path, target release,
         target path)``.
+    derived : Iterable[tuple[int, str]]
+        Target symbols the draft derives from file sources, as ``(target
+        release, path)``.
 
     Returns
     -------
@@ -411,6 +514,7 @@ def unaccounted_section(
         accounted for once a pair relates it or a drop names it.
     """
     used = list(pairs)
+    from_files = list(derived)
     section: JsonObject = {}
     for side, releases, index_of in (
         ("sources", sources, 0),
@@ -419,6 +523,8 @@ def unaccounted_section(
         entries: list[JsonValue] = []
         for index, (name, symbols) in enumerate(releases):
             taken = {pair[index_of + 1] for pair in used if pair[index_of] == index}
+            if side == "targets":
+                taken |= {path for release, path in from_files if release == index}
             paths: list[JsonValue] = [
                 path for path in sorted({item.path for item in symbols} - taken)
             ]
@@ -633,7 +739,11 @@ __all__ = [
     "unaccounted_section",
     "ProvenanceSourceError",
     "edge_continuity",
+    "FileStatus",
+    "file_blob",
     "file_blobs",
+    "resolve_file_source",
+    "unreachable_files",
     "interfaces_of",
     "lineage_continuity",
     "published_release",

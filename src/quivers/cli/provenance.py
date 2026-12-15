@@ -65,6 +65,7 @@ from quivers.packages.atnames import (
     package_uri,
 )
 from quivers.packages.atprovenance import (
+    read_derivation,
     derivation_establishment,
     derivation_record,
     derivation_statuses,
@@ -102,6 +103,8 @@ from quivers.packages.lineage import (
 )
 from quivers.packages.manifest import DEFAULT_INDEX_URL, ManifestError
 from quivers.packages.provenance import (
+    FromFile,
+    Symbol,
     ClaimRelease,
     Component,
     Derivation,
@@ -115,6 +118,8 @@ from quivers.packages.provenance import (
     prov_document,
 )
 from quivers.packages.provenance_sources import (
+    resolve_file_source,
+    unreachable_files,
     UNACCOUNTED_KEY,
     DraftError,
     complete_draft,
@@ -338,12 +343,15 @@ class Verdict(dx.Model):
         Its state and evidence.
     continuity : tuple[Continuity, ...]
         History evidence across repositories, at source level.
+    notes : tuple[str, ...]
+        What the check left unchecked, printed as warnings.
     """
 
     claim: str
     kind: str
     establishment: Establishment
     continuity: tuple[Continuity, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 def _with_problems(
@@ -406,6 +414,16 @@ def _succession_continuity(
     return list({item.model_dump_json(): item for item in found}.values())
 
 
+def _require_files(claim: Derivation, cache: GitCache) -> None:
+    unreachable = unreachable_files(claim, cache)
+    if unreachable:
+        raise CommandError(
+            "provenance-file-unreachable",
+            "a file source cannot be read, so its blob cannot be checked: "
+            + "; ".join(unreachable),
+        )
+
+
 def _derivation_verdict(context: _Context, uri: str, source: bool) -> Verdict:
     interfaces = None
     blobs = None
@@ -415,10 +433,20 @@ def _derivation_verdict(context: _Context, uri: str, source: bool) -> Verdict:
             raise CommandError("provenance-reference", f"{uri} does not exist")
         parsed = parse_derivation(StrongRef(uri=uri, cid=claim.cid), claim.value)
         interfaces = interfaces_of(context.view, parsed, context.cache)
+        _require_files(parsed, context.cache)
         blobs = file_blobs(parsed, context.cache)
+    notes: tuple[str, ...] = ()
+    if not source:
+        claim = read_derivation(context.view, uri)
+        if claim.file_sources:
+            notes = (
+                f"{len(claim.file_sources)} file sources not checked at record "
+                "level; verify --source reads their blobs",
+            )
     return Verdict(
         claim=uri,
         kind="derivation",
+        notes=notes,
         establishment=derivation_establishment(
             context.view, uri, context.trust, interfaces=interfaces, blobs=blobs
         ),
@@ -482,6 +510,7 @@ def _verdict_lines(context: _Context, verdict: Verdict) -> list[str]:
     lines += [f"  revoked: {item.uri}" for item in found.revoked]
     lines += [f"  {problem.render()}" for problem in found.problems]
     lines += [f"  {item.render()}" for item in verdict.continuity]
+    lines += [f"  warning: {note}" for note in verdict.notes]
     return lines
 
 
@@ -641,8 +670,18 @@ def _claim_release(
 
 def _derive(context: _Context) -> Outcome:
     args = context.args
+    if not args.sources and not args.files:
+        raise CommandError(
+            "provenance-no-sources",
+            "a derivation needs a source: name releases with --from, files with "
+            "--from-file, or both",
+        )
     sources = [context.release(text) for text in args.sources]
     targets = [context.release(text) for text in args.targets]
+    try:
+        files = [resolve_file_source(text, context.cache) for text in args.files]
+    except DraftError as error:
+        raise CommandError(error.code, error.message) from error
     built_sources = [_claim_release(item, context.cache) for item in sources]
     built_targets = [_claim_release(item, context.cache) for item in targets]
     interfaces = {
@@ -653,10 +692,23 @@ def _derive(context: _Context) -> Outcome:
         tuple(interfaces[item.uri] for item in sources),
         tuple(interfaces[item.uri] for item in targets),
     )
+    paired = {(pair.target.release, pair.target.path) for pair in pairs}
+    from_files = (
+        [
+            FromFile(file=0, target=Symbol.of(index, Export.of(symbol)))
+            for index, item in enumerate(targets)
+            for symbol in interfaces[item.uri]
+            if (index, symbol.path) not in paired
+        ]
+        if len(files) == 1
+        else []
+    )
     value = derivation_record(
         sources=[item for item, _ in built_sources],
         targets=[item for item, _ in built_targets],
         pairs=pairs,
+        file_sources=files,
+        from_files=from_files,
     )
     draft = parse_derivation(
         StrongRef(
@@ -681,6 +733,16 @@ def _derive(context: _Context) -> Outcome:
                 shown.append("...")
             lines.append("  unaccounted: " + ", ".join(shown))
         summary.append(_dump(found))
+    for source in files:
+        drafted = len(from_files)
+        lines.append(
+            f"{source.key}: blob {source.blob[:12]}, "
+            + (
+                f"{drafted} target symbols drafted as derived from it"
+                if drafted
+                else "add a fromFiles entry for each target symbol derived from it"
+            )
+        )
     written: JsonObject = {
         **value,
         UNACCOUNTED_KEY: unaccounted_section(
@@ -695,6 +757,7 @@ def _derive(context: _Context) -> Outcome:
                 )
                 for pair in pairs
             ],
+            [(item.target.release, item.target.path) for item in from_files],
         ),
     }
     if args.draft:
@@ -732,6 +795,7 @@ def _publish(context: _Context) -> Outcome:
         )
     except PackageIndexError as error:
         raise CommandError("provenance-malformed", str(error)) from error
+    _require_files(draft, context.cache)
     blobs = file_blobs(draft, context.cache)
     try:
         claim = publish_derivation(

@@ -1222,3 +1222,184 @@ def test_malformed_invocations_exit_two(arguments: tuple[str, ...]) -> None:
     with pytest.raises(SystemExit) as exited:
         main(["provenance", *arguments])
     assert exited.value.code == 2
+
+
+# -- file sources --------------------------------------------------------------------
+
+
+def _notes(tmp_path: Path) -> tuple[str, str]:
+    """A repository holding a file the targets were derived from."""
+    working = tmp_path / "notes-src"
+    working.mkdir()
+    (working / "rules.md").write_text("# Rules\n\nkeep, tweak, fwd\n")
+    commit = commit_all(working, "rules")
+    return bare_clone(working, tmp_path / "notes.git"), commit
+
+
+def test_a_claim_from_files_only(
+    session: Session,
+    network: FakeNetwork,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    core, target = _release(network, tmp_path, BOB, "core", CORE)
+    url, commit = _notes(tmp_path)
+    cache = ("--cache", str(tmp_path / "builds"))
+    draft = tmp_path / "files.json"
+    status, out, _ = qvr(
+        capsys,
+        "derive",
+        "--from-file",
+        f"{url}@{commit}:rules.md",
+        "--to",
+        "@bob.test/core@0.1.0",
+        "--draft",
+        str(draft),
+        *cache,
+    )
+    assert status == 0
+    blob = git(tmp_path / "notes-src", "rev-parse", f"{commit}:rules.md").strip()
+    assert out.startswith(
+        f"{url}@{commit}:rules.md: blob {blob[:12]}, "
+        f"{len(target)} target symbols drafted as derived from it\n"
+    )
+    value = json.loads(draft.read_text())
+    assert value["sources"] == []
+    assert value["fileSources"] == [
+        {"git": url, "commit": commit, "path": "rules.md", "blob": blob}
+    ]
+    assert sorted(item["target"]["path"] for item in value["fromFiles"]) == sorted(
+        item.path for item in target
+    )
+    assert {item["file"] for item in value["fromFiles"]} == {0}
+    assert value["unaccounted"] == {
+        "sources": [],
+        "targets": [{"release": 0, "name": "core 0.1.0", "paths": []}],
+    }
+    session.did = BOB
+    status, out, _ = qvr(capsys, "publish", str(draft), *cache, *TRUST)
+    assert status == 0
+    claim = _only(network, BOB, DERIVATION_COLLECTION)
+    assert out == f"claimed {claim}\n"
+    assert qvr(capsys, "verify", claim, "--source", *cache, *TRUST) == (
+        0,
+        f"{claim}: established\n",
+        "",
+    )
+    status, out, _ = qvr(capsys, "verify", claim, *TRUST)
+    assert (status, out) == (
+        0,
+        f"{claim}: established\n  warning: 1 file sources not checked at record "
+        "level; verify --source reads their blobs\n",
+    )
+    rkey = rkey_of(claim)
+    value = network.value(BOB, DERIVATION_COLLECTION, rkey)
+    files = value["fileSources"]
+    assert isinstance(files, list) and isinstance(files[0], dict)
+    network.put(
+        BOB,
+        DERIVATION_COLLECTION,
+        rkey,
+        {**value, "fileSources": [{**files[0], "blob": "0" * 40}]},
+    )
+    status, out, _ = qvr(capsys, "verify", claim, "--source", *cache, *TRUST)
+    assert status == 1
+    assert f"  provenance-stale-ref: {url}@{commit}:rules.md is blob {blob}" in out
+    network.put(
+        BOB,
+        DERIVATION_COLLECTION,
+        rkey,
+        {**value, "fileSources": [{**files[0], "git": str(tmp_path / "gone.git")}]},
+    )
+    status, _, err = qvr(capsys, "verify", claim, "--source", *cache, *TRUST)
+    assert status == 1
+    assert err.startswith("qvr provenance: provenance-file-unreachable: ")
+
+
+def test_a_claim_from_releases_and_files(
+    session: Session,
+    network: FakeNetwork,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _release(network, tmp_path, ALICE, "models", MODELS)
+    _release(network, tmp_path, BOB, "core", CORE)
+    url, commit = _notes(tmp_path)
+    cache = ("--cache", str(tmp_path / "builds"))
+    draft = tmp_path / "both.json"
+    status, _, _ = qvr(
+        capsys,
+        "derive",
+        "--from",
+        "@alice.test/models@0.1.0",
+        "--from-file",
+        f"{url}@{commit}:rules.md",
+        "--to",
+        "@bob.test/core@0.1.0",
+        "--draft",
+        str(draft),
+        *cache,
+    )
+    assert status == 0
+    value = json.loads(draft.read_text())
+    assert [pair["target"]["path"] for pair in value["pairs"]] == ["core.main.keep"]
+    assert sorted(item["target"]["path"] for item in value["fromFiles"]) == [
+        "core.main.fwd",
+        "core.main.tweak",
+    ]
+    assert value["unaccounted"]["targets"] == [
+        {"release": 0, "name": "core 0.1.0", "paths": []}
+    ]
+    session.did = BOB
+    status, _, err = qvr(capsys, "publish", str(draft), *cache, *TRUST)
+    assert status == 1 and "provenance-draft-unaccounted" in err
+    draft.write_text(
+        json.dumps({**value, "unaccounted": {"sources": [], "targets": []}})
+    )
+    status, out, _ = qvr(capsys, "publish", str(draft), *cache, *TRUST)
+    assert status == 0
+    claim = _only(network, BOB, DERIVATION_COLLECTION)
+    assert out == (
+        f"claimed {claim}\nalice.test endorses it with:\n"
+        f"  qvr provenance endorse {claim}\n"
+    )
+    assert qvr(capsys, "verify", claim, "--source", *cache, *TRUST)[0] == 3
+
+
+def test_a_derivation_needs_a_source(
+    session: Session, network: FakeNetwork, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, _, err = qvr(capsys, "derive", "--to", "@bob.test/core@0.1.0")
+    assert status == 1
+    assert err.startswith("qvr provenance: provenance-no-sources: ")
+
+
+def test_an_unresolvable_file_source(
+    session: Session,
+    network: FakeNetwork,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _release(network, tmp_path, BOB, "core", CORE)
+    url, commit = _notes(tmp_path)
+    cache = ("--cache", str(tmp_path / "builds"))
+    for text in (
+        f"{url}@{commit}:missing.md",
+        f"{url}@{'f' * 40}:rules.md",
+        f"{tmp_path / 'gone.git'}@{commit}:rules.md",
+        f"{url}:rules.md",
+    ):
+        status, _, err = qvr(
+            capsys,
+            "derive",
+            "--from-file",
+            text,
+            "--to",
+            "@bob.test/core@0.1.0",
+            *cache,
+        )
+        assert status == 1, text
+        assert err.startswith("qvr provenance: provenance-file-unresolved: "), (
+            text,
+            err,
+        )

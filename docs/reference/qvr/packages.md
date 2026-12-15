@@ -765,13 +765,13 @@ names the git cache releases are built through.
 | Command | What it does |
 | --- | --- |
 | `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/OTHER`) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
-| `derive --from REL... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
+| `derive [--from REL]... [--from-file GIT@COMMIT:PATH]... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. Each `--from-file` names a file at a commit and is recorded under `fileSources` with its git blob id; with a single file source, every target export no pair uses is drafted under `fromFiles` as derived from it. A claim needs at least one `--from` or `--from-file`. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
 | `publish FILE` | Completes the draft's symbols from the built releases, checks it at source level (D1 to D8, against the established claims about the same sources), and publishes it. |
 | `workspace --kind factored\|gathered\|merged --from REL... --to WSREL [--witness URI]... [--new REL]... [--note TEXT]` | Computes the member relation from the witnesses and the lineages, checks W1 to W5, and publishes the claim with its `members`. The sources are workspace releases, or package releases for `gathered`. |
 | `endorse URI [--note TEXT] [--source]` | Run as a party (an account whose releases the claim uses as sources). Prints the claim's state, checks it at record level, or at source level with `--source`, and endorses it, pinning its CID. |
 | `revoke URI --reason TEXT` | Withdraws a claim, endorsement, or attestation of the signed-in account. |
 | `attest URI --verdict attests\|disputes [--for DID]... [--reason R] [--check-content] [--index at://INDEX]` | Run as an index account. Records an attestation standing for each `--for` party, or a dispute. `--check-content` checks the claim at source level first and records `content` among its checks, and `continuity` when every lineage edge across repositories that it checked continues its history. |
-| `verify URI\|REL [--source]` | Prints a claim's state with its evidence and each failed check, or the state of every claim naming a release. `--source` builds the releases, compares within-version pairs, and reports continuity. |
+| `verify URI\|REL [--source]` | Prints a claim's state with its evidence and each failed check, or the state of every claim naming a release. `--source` builds the releases, reads the blob of each file source at its commit, compares within-version pairs, and reports continuity; without it, a claim with file sources prints a warning that they were not checked. |
 | `show REL\|@PUBLISHER/NAME [--components] [--format text\|json\|prov-json]` | Prints a package's lineage (publications, carried and paired versions, orphans, and the successions joining them) and its derivations in both directions with coverage. `--components` adds the component table, composite relations included; `prov-json` prints a [PROV-JSON](https://www.w3.org/submissions/prov-json/) document. |
 
 A move, run by the successor and endorsed by the predecessor:
@@ -864,6 +864,9 @@ and 3 for a claim that is claimed, disputed, or revoked, so a CI job can tell
 | `provenance-draft-unaccounted` | the draft's `unaccounted` section still lists a path |
 | `provenance-draft-unknown-path` | a draft symbol's release does not export its path, or of its kind |
 | `provenance-draft-ambiguous-path` | several exports of one release share a draft symbol's path; add its `kind` |
+| `provenance-no-sources` | `derive` was given neither `--from` nor `--from-file` |
+| `provenance-file-unresolved` | a `--from-file` repository, commit, or path does not resolve |
+| `provenance-file-unreachable` | `publish` or `verify --source` cannot fetch a file source's repository or commit |
 
 A workspace claim refused by W1 to W5 reports `workspace-witness-unestablished`,
 `workspace-witness-irrelevant`, `workspace-not-an-image`, `workspace-kind`, or
@@ -1274,8 +1277,8 @@ major  lib.model.model.prior: the site:sample was renamed to lib.model.model.cen
 lib: a major change from 1.0.0; the next version is 2.0.0
 ```
 
-The interface of a package version lists every exported declaration, constructor, sample site of an
-exported program, and data parameter. Each change is classified:
+The interface of a package version lists every exported declaration, the exports of every exported
+module, and every constructor, sample site of an exported program, and data parameter. Each change is classified:
 
 | Change | Level |
 | --- | --- |
@@ -1299,6 +1302,16 @@ name dropped, each local binder replaced by the ordinal of its first binding, an
 replaced by the identity of the declaration it resolves to. Neither its name, nor its module, nor
 the import aliases it is written through enter, so a record moved to another module or package
 keeps its identity, while a changed field type, or a change to a family it names, changes it.
+
+An exported module's exports are symbols under its path, at any depth. A module defined by
+applying a functor, as in `export module Classic = Scale(Fast)`, lists the declarations the
+application produces: `Classic.rates` is identified by the content hash of the specialized
+`rates`, in which the argument `Fast`'s declarations enter by their hashes. Applying one functor to
+equal arguments in two packages thus gives equal identities, changing an argument's declaration
+changes them, and a hand-written `rates` with the same content is `same` or `renamed` to the
+applied one in a [derivation](#splits-and-merges). A member the core does not keep, such as a record, is
+identified by its name and the content of the application: the functor's resolved syntax and its
+arguments' contents. A functor lists no members, since they cannot be named until it is applied.
 
 The leftmost nonzero component is the one a breaking change moves: on `1.x` a major change bumps
 the major version, a minor change the minor one, and a patch the patch; on `0.3.x` a breaking

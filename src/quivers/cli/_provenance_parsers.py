@@ -84,9 +84,17 @@ def add_provenance_parser(
         "--from",
         dest="sources",
         action="append",
-        required=True,
+        default=[],
         metavar="REL",
         help="A source release, @<publisher>/<name>@<version> or an AT-URI.",
+    )
+    derive.add_argument(
+        "--from-file",
+        dest="files",
+        action="append",
+        default=[],
+        metavar="GIT@COMMIT:PATH",
+        help="A file at a commit the targets were derived from (repeatable).",
     )
     derive.add_argument(
         "--to",

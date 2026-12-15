@@ -163,6 +163,32 @@ A declaration identical in both sources becomes two `same` pairs into one target
 declarations combined into one become two `adapted` pairs. Complete and publish the draft as for a
 split; every source account then endorses the claim.
 
+## Derive a package from files
+
+When a package's declarations were written from files that are not a published release (a
+grammar fragment, a table, another program's source), name each file at a commit with
+`--from-file GIT@COMMIT:PATH`, alone or beside `--from` releases:
+
+```bash
+qvr provenance derive --from-file https://github.com/bob-example/notes@4c1e9a7:rules.md \
+    --to @bob.example/rules@0.1.0 --draft rules.json
+```
+
+`derive` resolves the commit, reads the file's git blob id there, and records it under
+`fileSources`. With one file source, every target export that no pair uses is drafted as derived
+from it under `fromFiles`; with several, add a `fromFiles` entry for each such export, naming the
+file by its index and the export by its release and path:
+
+```json
+{"file": 1, "target": {"release": 0, "path": "rules.core.attach"}}
+```
+
+A file that does not resolve at its commit is refused with `provenance-file-unresolved`. A
+derivation from files alone has no other party, so it is established once published.
+`qvr provenance verify --source` reads each file's blob again and reports a different one as
+`provenance-stale-ref`, and a repository it cannot reach as `provenance-file-unreachable`; without
+`--source`, `verify` warns that the file sources were not checked.
+
 ## Gather packages into a workspace
 
 When packages published separately become members of one workspace, publish a workspace release
