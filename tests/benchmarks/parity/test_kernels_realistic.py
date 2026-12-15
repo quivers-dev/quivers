@@ -18,8 +18,9 @@ in ``test_dense_linalg.py``, ``test_spectral.py`` and ``test_axis_kernels.py``.
 - ``realistic_sparse_solve``: a 10^4 x 10^4 grid Laplacian system;
 - ``realistic_pointwise``: a chain of pointwise builtins over 10^5 samples;
 - ``realistic_gammainc`` and ``realistic_betainc``: the regularized
-  incomplete gamma and beta functions at 10^5 points, against SciPy's,
-  differentiated in the integration limit.
+  incomplete gamma and beta functions at 10^5 points, against
+  ``torch.special.gammainc`` and SciPy's ``betainc``, differentiated in the
+  integration limit.
 
 Tolerances follow from conditioning: the covariances and the shifted grid
 Laplacian have condition numbers below 1e2, so values agree to about 1e-10

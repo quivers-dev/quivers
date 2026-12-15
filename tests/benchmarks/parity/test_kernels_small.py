@@ -23,8 +23,8 @@ for the sparse family, SciPy) calls:
 - ``small_pointwise``: a chain of pointwise builtins (``softplus``, ``exp``,
   ``log1p``, ``lgamma``) over 32 samples;
 - ``small_gammainc`` and ``small_betainc``: the regularized incomplete gamma
-  and beta functions at 32 points, against SciPy's, differentiated in the
-  integration limit.
+  and beta functions at 32 points, against ``torch.special.gammainc`` and
+  SciPy's ``betainc``, differentiated in the integration limit.
 
 Tolerances follow from conditioning: every matrix has a condition number below
 1e2, so values agree to about 1e-10 relative and gradients to 1e-8.

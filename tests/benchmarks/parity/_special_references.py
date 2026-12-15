@@ -1,10 +1,15 @@
-"""SciPy's regularized incomplete gamma and beta functions, with their gradients.
+"""Regularized incomplete gamma and beta functions, with their gradients.
 
-torch has no regularized incomplete beta function, and its incomplete gamma
-function lacks the uniform asymptotic expansion that keeps SciPy's accurate
-near ``x = a`` for large ``a``, so the expert's routine is SciPy's, wrapped in
-an autograd function whose backward is the closed-form derivative in the
-integration limit: the density of the gamma or beta law at that limit.
+The incomplete gamma reference is torch's native ``torch.special.gammainc``.
+torch has no regularized incomplete beta function, so that reference is
+SciPy's. Each is wrapped in an autograd function whose backward is the
+closed-form derivative in the integration limit: the density of the gamma or
+beta law at that limit.
+
+torch's incomplete gamma function lacks the uniform asymptotic expansion
+near ``x = a`` for large ``a``; there (``a >= 20``, ``|x - a| < 0.4 a``) it is
+accurate to about 2e-9 relative rather than to rounding. The cases compare
+summed log densities, which agree with the kernel's to about 1e-11.
 """
 
 from __future__ import annotations
@@ -21,9 +26,7 @@ class GammaInc(torch.autograd.Function):
     @staticmethod
     def forward(ctx: FunctionCtx, a: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
         ctx.save_for_backward(a, x)
-        return torch.from_numpy(
-            np.asarray(scipy.special.gammainc(a.numpy(), x.detach().numpy()))
-        )
+        return torch.special.gammainc(a, x.detach())
 
     @staticmethod
     def backward(
