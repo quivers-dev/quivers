@@ -2,28 +2,34 @@
 
 These tests carry no ``perf`` marker: they run with the ordinary suite, on
 computations whose speeds differ by construction (sleeps several times
-apart), so that a broken comparison, a lost failure or a silently widened
-factor shows up on every change.
+apart), so that a broken comparison or a lost failure shows up on every
+change. The properties of the statistic itself are proved in
+``test_statistic.py``.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import torch
 
-from tests.benchmarks.parity import factors
-from tests.benchmarks.parity.factors import ABOVE_PARITY, KEY, PARITY, factor_of
+from tests.benchmarks.parity import harness
 from tests.benchmarks.parity.harness import (
+    PARITY,
     THREADS,
     Inputs,
     ParityFailure,
     ParityRecorder,
     Tolerance,
+    calibrate,
+    collect_pairs,
+    estimate_ratio,
     summary,
     time_pair,
 )
@@ -33,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 EXACT = Tolerance(rtol=0.0, atol=0.0)
 
 
-def _sleeping(seconds: float, scale: float = 1.0):
+def _sleeping(seconds: float, scale: float = 1.0) -> Callable[[Inputs], torch.Tensor]:
     """A computation that sleeps and then doubles its input.
 
     Parameters
@@ -60,6 +66,19 @@ def _inputs() -> dict[str, torch.Tensor]:
     return {"x": torch.arange(3.0, dtype=torch.float64)}
 
 
+def test_the_parity_factor_is_one_point_zero_five_with_no_exceptions() -> None:
+    assert PARITY == 1.05
+    assert not (HERE / "factors.py").exists()
+    for path in HERE.glob("*.py"):
+        tree = ast.parse(path.read_text())
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)} | {
+            node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+        }
+        assert not names & {"ABOVE_PARITY", "Allowance", "factor_of"}, (
+            f"{path.name} names a per-case allowance; parity has no exceptions"
+        )
+
+
 def test_a_case_faster_than_its_reference_passes_and_is_recorded() -> None:
     recorder = ParityRecorder()
     result = recorder.check(
@@ -71,21 +90,18 @@ def test_a_case_faster_than_its_reference_passes_and_is_recorded() -> None:
         tolerance=EXACT,
         differentiate=("x",),
         gradient_tolerance=EXACT,
-        repeats=5,
+        min_pairs=5,
     )
     assert recorder.results == [result]
     assert [timing.mode for timing in result.timings] == ["forward", "backward"]
     for timing in result.timings:
-        assert timing.passed
-        assert timing.factor == PARITY
-        assert timing.ratio == pytest.approx(
-            timing.qvr_median / timing.reference_median
-        )
+        assert timing.passed and timing.estimate.verdict == "pass"
         assert timing.ratio < 1.0
-        assert timing.repeats == 5
+        assert timing.estimate.lower <= timing.ratio <= timing.estimate.upper
+        assert timing.estimate.pairs == 5
 
 
-def test_a_slow_case_fails_naming_both_medians_the_ratio_and_the_factor() -> None:
+def test_a_slow_case_fails_naming_both_medians_the_ratio_and_its_interval() -> None:
     recorder = ParityRecorder()
     with pytest.raises(ParityFailure) as raised:
         recorder.check(
@@ -95,42 +111,18 @@ def test_a_slow_case_fails_naming_both_medians_the_ratio_and_the_factor() -> Non
             inputs=_inputs(),
             sizes="three entries",
             tolerance=EXACT,
-            repeats=5,
+            min_pairs=5,
         )
     message = str(raised.value)
     assert re.search(
         r"harness_slow \[forward\]: qvr median [\d.]+ ms, reference median [\d.]+ ms, "
-        r"ratio [\d.]+ exceeds factor 1\.20",
+        r"ratio [\d.]+ \(99\.9% interval [\d.]+ to [\d.]+\) fail against parity 1\.05",
         message,
     )
     (result,) = recorder.results
     (timing,) = result.timings
     assert not timing.passed and not result.passed
-    assert timing.ratio > 3.0
-
-
-def test_the_factor_of_a_named_case_comes_from_the_table(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        factors,
-        "ABOVE_PARITY",
-        {
-            "harness_slow:forward": factors.Allowance(
-                factor=50.0, measured=40.0, reason="a test of the lookup"
-            )
-        },
-    )
-    result = ParityRecorder().check(
-        "harness_slow",
-        qvr=_sleeping(0.012),
-        reference=_sleeping(0.002),
-        inputs=_inputs(),
-        sizes="three entries",
-        tolerance=EXACT,
-        repeats=5,
-    )
-    assert result.timings[0].factor == 50.0 and result.passed
+    assert timing.estimate.lower > 3.0
 
 
 def test_disagreeing_values_fail_before_any_timing() -> None:
@@ -164,7 +156,55 @@ def test_disagreeing_gradients_fail() -> None:
             tolerance=EXACT,
             differentiate=("x",),
             gradient_tolerance=Tolerance(rtol=0.0, atol=1e-9),
-            repeats=5,
+            min_pairs=5,
+        )
+
+
+def test_a_seed_makes_random_computations_agree_without_reseeding_the_timing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seeded: list[int] = []
+    manual_seed = torch.manual_seed
+
+    def recording(seed: int) -> torch.Generator:
+        seeded.append(seed)
+        return manual_seed(seed)
+
+    def draw(inputs: Inputs) -> torch.Tensor:
+        return inputs["x"] + torch.randn(3, dtype=torch.float64)
+
+    calls = [0]
+
+    def counted(inputs: Inputs) -> torch.Tensor:
+        calls[0] += 1
+        return draw(inputs)
+
+    monkeypatch.setattr(torch, "manual_seed", recording)
+    ParityRecorder().check(
+        "harness_seeded",
+        qvr=counted,
+        reference=draw,
+        inputs=_inputs(),
+        sizes="three entries",
+        tolerance=EXACT,
+        differentiate=("x",),
+        gradient_tolerance=EXACT,
+        seed=11,
+        min_pairs=5,
+    )
+    # Two agreement calls of the value and two of the gradient, and none of
+    # the many timed calls.
+    assert seeded == [11, 11, 11, 11]
+    assert calls[0] > 10
+    monkeypatch.undo()
+    with pytest.raises(AssertionError, match="harness_unseeded: values disagree"):
+        ParityRecorder().check(
+            "harness_unseeded",
+            qvr=draw,
+            reference=draw,
+            inputs=_inputs(),
+            sizes="three entries",
+            tolerance=EXACT,
         )
 
 
@@ -191,9 +231,66 @@ def test_a_malformed_case_is_refused(
         )
 
 
-def test_fewer_than_five_repeats_are_refused() -> None:
-    with pytest.raises(ValueError, match="at least 5 repeats"):
-        time_pair(lambda: torch.zeros(()), lambda: torch.zeros(()), repeats=4)
+def test_too_few_or_unpaired_repeats_are_refused() -> None:
+    with pytest.raises(ValueError, match="at least 5 pairs"):
+        time_pair(lambda: torch.zeros(()), lambda: torch.zeros(()), min_pairs=4)
+    with pytest.raises(ValueError, match="at least 5 pairs"):
+        estimate_ratio([1.0] * 4, [1.0] * 4)
+    with pytest.raises(ValueError, match="differ in number"):
+        estimate_ratio([1.0] * 6, [1.0] * 5)
+    with pytest.raises(ValueError, match="lasted no time"):
+        estimate_ratio([1.0] * 4 + [0.0], [1.0] * 5)
+    with pytest.raises(ValueError, match="fewer than the least"):
+        collect_pairs(lambda index: (1.0, 1.0), min_pairs=9, max_pairs=8)
+
+
+def test_an_undecided_mode_takes_more_pairs_until_the_budget_is_spent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Ratios alternating 0.95 and 1.15 never narrow to a decision.
+    taken: list[int] = []
+
+    def pair(index: int) -> tuple[float, float]:
+        taken.append(index)
+        return (0.95 if index % 2 else 1.15), 1.0
+
+    estimates: list[int] = []
+    estimate_ratio_ = harness.estimate_ratio
+
+    def counting(qvr: list[float], reference: list[float]) -> harness.RatioEstimate:
+        estimates.append(len(qvr))
+        return estimate_ratio_(qvr, reference)
+
+    monkeypatch.setattr(harness, "estimate_ratio", counting)
+    qvr_times, _, estimate = collect_pairs(pair, min_pairs=21, max_pairs=61)
+    assert estimate.verdict == "inconclusive" and estimate.pairs == 61
+    assert taken == list(range(61)) and len(qvr_times) == 61
+    # The pairs grow by half again before each estimate.
+    assert estimates == [21, 32, 48, 61]
+    ticks = iter(range(100))
+    _, _, timed_out = collect_pairs(
+        pair, min_pairs=21, max_pairs=121, max_seconds=1.5, clock=lambda: next(ticks)
+    )
+    assert timed_out.verdict == "inconclusive" and timed_out.pairs == 32
+
+
+def test_a_decided_mode_stops_at_the_least_pairs() -> None:
+    _, _, failed = collect_pairs(lambda index: (2.0, 1.0))
+    _, _, passed = collect_pairs(lambda index: (1.0, 1.0))
+    assert (failed.verdict, failed.pairs) == ("fail", harness.MIN_PAIRS)
+    assert (passed.verdict, passed.pairs) == ("pass", harness.MIN_PAIRS)
+
+
+def test_short_calls_are_timed_over_many_calls() -> None:
+    assert calibrate(lambda: torch.zeros(())) > 1000
+    assert calibrate(lambda: torch.tensor(time.sleep(0.06) or 0.0)) == 1
+
+
+def test_the_verdict_is_a_function_of_the_timings() -> None:
+    generator = torch.Generator().manual_seed(3)
+    qvr = (1.0 + 0.1 * torch.rand(31, generator=generator)).tolist()
+    reference = (1.0 + 0.1 * torch.rand(31, generator=generator)).tolist()
+    assert estimate_ratio(qvr, reference) == estimate_ratio(qvr, reference)
 
 
 def test_timings_run_at_the_pinned_thread_count() -> None:
@@ -211,7 +308,7 @@ def test_timings_run_at_the_pinned_thread_count() -> None:
         inputs=_inputs(),
         sizes="three entries",
         tolerance=EXACT,
-        repeats=5,
+        min_pairs=5,
     )
     assert seen and set(seen) == {THREADS}
     assert torch.get_num_threads() == before
@@ -227,7 +324,7 @@ def test_the_report_names_every_mode_with_its_verdict() -> None:
         tolerance=EXACT,
         differentiate=("x",),
         gradient_tolerance=EXACT,
-        repeats=5,
+        min_pairs=5,
     )
     table = summary([result]).splitlines()
     assert len(table) == 4
@@ -237,24 +334,4 @@ def test_the_report_names_every_mode_with_its_verdict() -> None:
     encoded = json.loads(json.dumps(result.as_json()))
     assert [timing["mode"] for timing in encoded["timings"]] == ["forward", "backward"]
     assert all(timing["passed"] == 1 for timing in encoded["timings"])
-
-
-def test_the_default_factor_is_parity_and_a_mode_is_checked() -> None:
-    assert factor_of("harness_unlisted", "forward") == PARITY == 1.2
-    with pytest.raises(ValueError, match="parity mode"):
-        factor_of("harness_unlisted", "sideways")
-
-
-@pytest.mark.parametrize("key", sorted(ABOVE_PARITY))
-def test_every_allowance_names_a_case_and_justifies_its_factor(key: str) -> None:
-    match = KEY.match(key)
-    assert match is not None, f"{key} is not `case:forward` or `case:backward`"
-    cases = "".join(path.read_text() for path in HERE.glob("test_*.py"))
-    assert f'"{match["case"]}"' in cases, f"{key} names no parity case"
-    allowance = ABOVE_PARITY[key]
-    assert allowance.factor > PARITY, f"{key} is within parity and needs no entry"
-    assert allowance.measured <= allowance.factor <= 1.5 * allowance.measured, (
-        f"{key}: factor {allowance.factor} is not the measured ratio "
-        f"{allowance.measured} with at most half of it again as room"
-    )
-    assert len(allowance.reason.split()) >= 20, f"{key} does not say why"
+    assert all(timing["parity"] == PARITY for timing in encoded["timings"])

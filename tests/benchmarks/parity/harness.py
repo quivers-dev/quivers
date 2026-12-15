@@ -3,23 +3,42 @@
 A parity case hands :meth:`ParityRecorder.check` two computations of one
 value: ``qvr``, which runs a program compiled once through the public API
 (:func:`quivers.dsl.loads`), and ``reference``, which computes the same value
-with direct PyTorch or SciPy calls. Both receive the same named input tensors.
-The check
+as a competent PyTorch or SciPy user writes it directly. Both receive the same
+named input tensors. The check
 
 1. compares the two values, and the gradients with respect to the inputs the
    case names, at the case's pinned tolerances;
 2. times the computation alone (``forward``, under :func:`torch.no_grad`) and,
    when the case names inputs to differentiate, the computation followed by
    its gradient (``backward``);
-3. records both medians, their ratio, and the factor the case may show; and
-4. fails when ``median(qvr) > factor * median(reference)`` in either mode.
+3. estimates, in each mode, the ratio of the QVR time to the reference time
+   with a confidence interval; and
+4. fails when the lower bound of that interval exceeds :data:`PARITY`.
 
-The timings are made to be stable on a shared runner: the thread count is
-pinned, both computations are warmed up, each repeat runs enough calls to
-last at least :data:`MIN_REPEAT_SECONDS`, the repeats of the two computations
-are interleaved (in alternating order) so that a slow stretch of the machine
-falls on both, the garbage collector is paused while a repeat runs, and the
-medians of the repeats are compared.
+There is one factor for every case and mode, and no exceptions.
+
+The statistic
+-------------
+The repeats of the two computations are taken in pairs, the two members of a
+pair back to back in alternating order, so that whatever the machine is doing
+during a pair weighs on both members. The estimate of the ratio is the
+exponential of the trimmed mean (:data:`TRIM` cut from each end) of the log
+paired ratios ``log(qvr_time / reference_time)``: trimming keeps a stalled
+repeat from moving it, and the mean of what remains uses the data better than
+a median. Its confidence interval is the percentile bootstrap of that
+statistic over resampled pairs, at level :data:`CONFIDENCE`, from a fixed
+seed, so the same timings always give the same verdict. A mode is decided when
+the interval lies wholly above :data:`PARITY` (``fail``) or wholly at or below
+it (``pass``). An undecided mode grows its pairs by :data:`PAIR_GROWTH` and
+estimates again, up to :data:`MAX_PAIRS` or :data:`MAX_SECONDS`; a mode still
+undecided then is ``inconclusive``, which does not fail, since noise alone must
+never fail a case. A real slowdown of ten percent narrows to a decided
+``fail`` within that budget (``test_statistic.py`` proves both properties).
+
+The timings are made to be stable on a shared runner: the intra-op thread
+count is pinned, both computations are warmed up, the calls per repeat are
+calibrated so that a repeat lasts at least :data:`MIN_REPEAT_SECONDS`, and the
+garbage collector runs before and is paused during each repeat.
 """
 
 from __future__ import annotations
@@ -32,13 +51,13 @@ import statistics
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from typing import Literal
 
 import didactic.api as dx
 import torch
 
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
-from tests.benchmarks.parity.factors import factor_of
 
 type Inputs = Mapping[str, torch.Tensor]
 """The named input tensors of a case."""
@@ -46,19 +65,52 @@ type Inputs = Mapping[str, torch.Tensor]
 type Computation = Callable[[Inputs], torch.Tensor]
 """One way to compute a case's value from its inputs."""
 
+type Call = Callable[[], torch.Tensor | tuple[torch.Tensor, ...]]
+"""One timed call of a computation, its inputs bound."""
+
+type Verdict = Literal["pass", "fail", "inconclusive"]
+"""The outcome of one mode: decided within parity, decided above it, or neither."""
+
+type PairSource = Callable[[int], tuple[float, float]]
+"""Takes pair ``index`` and returns its QVR and reference seconds per call."""
+
+PARITY = 1.05
+"""The largest ratio of QVR time to reference time that passes, in every case and mode."""
+
+CONFIDENCE = 0.999
+"""The level of the two-sided bootstrap interval of the ratio."""
+
+BOOTSTRAP_RESAMPLES = 10_000
+"""Bootstrap resamples of the pairs."""
+
+BOOTSTRAP_SEED = 20261215
+"""The seed of the bootstrap, so that a verdict is a function of the timings."""
+
 THREADS = int(os.environ.get("QUIVERS_PARITY_THREADS", "1"))
 """The intra-op thread count every timing runs at."""
 
-WARMUP = 3
+WARMUP = 5
 """Calls of each computation before any is timed."""
 
-REPEATS = 15
-"""Timed repeats of each computation, whose median is compared."""
+MIN_PAIRS = 31
+"""The pairs of repeats a mode takes before it may be decided."""
+
+PAIR_GROWTH = 1.5
+"""How much an undecided mode grows its pairs by before the next estimate."""
+
+MAX_PAIRS = 481
+"""The most pairs a mode takes."""
+
+TRIM = 0.2
+"""The fraction of the log ratios trimmed from each end before they are averaged."""
+
+MAX_SECONDS = 600.0
+"""The longest a mode keeps adding pairs once it has :data:`MIN_PAIRS`."""
 
 MIN_REPEAT_SECONDS = 0.05
-"""The shortest a repeat of the reference may last; short calls run several times."""
+"""The shortest a repeat of the reference may last; short calls run many times."""
 
-MAX_CALLS = 1000
+MAX_CALLS = 200_000
 """The most calls one repeat makes."""
 
 
@@ -103,6 +155,32 @@ class Tolerance(dx.Model):
     atol: float
 
 
+class RatioEstimate(dx.Model):
+    """The ratio of QVR time to reference time, with its interval and verdict.
+
+    Attributes
+    ----------
+    ratio : float
+        The exponential of the trimmed mean of the log paired ratios
+        ``log(qvr_time / reference_time)``.
+    lower : float
+        The lower bound of the bootstrap interval of that ratio.
+    upper : float
+        The upper bound of the bootstrap interval of that ratio.
+    verdict : str
+        ``fail`` when ``lower > PARITY``, ``pass`` when ``upper <= PARITY``,
+        ``inconclusive`` otherwise.
+    pairs : int
+        The pairs the estimate is computed from.
+    """
+
+    ratio: float
+    lower: float
+    upper: float
+    verdict: str
+    pairs: int
+
+
 class Timing(dx.Model):
     """The timings of one mode of a case.
 
@@ -114,43 +192,48 @@ class Timing(dx.Model):
         The median seconds of one call of the QVR program.
     reference_median : float
         The median seconds of one call of the reference.
-    ratio : float
-        ``qvr_median / reference_median``.
-    factor : float
-        The largest ratio that passes.
+    estimate : RatioEstimate
+        The paired ratio, its interval and the verdict.
     qvr_spread : float
         The interquartile range of the QVR repeats over their median.
     reference_spread : float
         The interquartile range of the reference repeats over their median.
     calls : int
         The calls of each computation in one repeat.
-    repeats : int
-        The timed repeats of each computation.
     """
 
     mode: str
     qvr_median: float
     reference_median: float
-    ratio: float
-    factor: float
+    estimate: RatioEstimate
     qvr_spread: float
     reference_spread: float
     calls: int
-    repeats: int
+
+    @property
+    def ratio(self) -> float:
+        """The estimated ratio.
+
+        Returns
+        -------
+        float
+            The exponential of the trimmed mean of the log paired ratios.
+        """
+        return self.estimate.ratio
 
     @property
     def passed(self) -> bool:
-        """Whether the QVR program is within the factor of the reference.
+        """Whether the mode did not fail.
 
         Returns
         -------
         bool
-            ``qvr_median <= factor * reference_median``.
+            Whether the lower bound of the interval is at most :data:`PARITY`.
         """
-        return self.qvr_median <= self.factor * self.reference_median
+        return self.estimate.verdict != "fail"
 
     def describe(self, case: str) -> str:
-        """One line naming both medians, the ratio and the factor.
+        """One line naming both medians, the ratio, its interval and the verdict.
 
         Parameters
         ----------
@@ -162,12 +245,14 @@ class Timing(dx.Model):
         str
             The line.
         """
-        verdict = "within" if self.passed else "exceeds"
+        estimate = self.estimate
         return (
-            f"{case} [{self.mode}]: qvr median {self.qvr_median * 1e3:.3f} ms, "
-            f"reference median {self.reference_median * 1e3:.3f} ms, "
-            f"ratio {self.ratio:.3f} {verdict} factor {self.factor:.2f} "
-            f"({self.repeats} repeats of {self.calls} calls, spread "
+            f"{case} [{self.mode}]: qvr median {self.qvr_median * 1e3:.4f} ms, "
+            f"reference median {self.reference_median * 1e3:.4f} ms, "
+            f"ratio {estimate.ratio:.3f} "
+            f"({CONFIDENCE:.1%} interval {estimate.lower:.3f} to {estimate.upper:.3f}) "
+            f"{estimate.verdict} against parity {PARITY:.2f} "
+            f"({estimate.pairs} pairs of repeats of {self.calls} calls, spread "
             f"{self.qvr_spread:.2f} / {self.reference_spread:.2f})"
         )
 
@@ -194,7 +279,7 @@ class ParityResult(dx.Model):
 
     @property
     def passed(self) -> bool:
-        """Whether every mode is within its factor.
+        """Whether no mode failed.
 
         Returns
         -------
@@ -220,12 +305,15 @@ class ParityResult(dx.Model):
                     "mode": timing.mode,
                     "qvr_median_seconds": timing.qvr_median,
                     "reference_median_seconds": timing.reference_median,
-                    "ratio": timing.ratio,
-                    "factor": timing.factor,
+                    "ratio": timing.estimate.ratio,
+                    "lower": timing.estimate.lower,
+                    "upper": timing.estimate.upper,
+                    "parity": PARITY,
+                    "verdict": timing.estimate.verdict,
+                    "pairs": timing.estimate.pairs,
                     "qvr_spread": timing.qvr_spread,
                     "reference_spread": timing.reference_spread,
                     "calls": timing.calls,
-                    "repeats": timing.repeats,
                     "passed": int(timing.passed),
                 }
                 for timing in self.timings
@@ -234,7 +322,7 @@ class ParityResult(dx.Model):
 
 
 class ParityFailure(AssertionError):
-    """A QVR program is slower than its reference by more than its factor."""
+    """A QVR program is slower than its reference beyond measurement noise."""
 
 
 @contextmanager
@@ -276,14 +364,136 @@ def _spread(times: Sequence[float]) -> float:
     return (third - first) / statistics.median(times)
 
 
-def _repeat(
-    run: Callable[[], torch.Tensor | tuple[torch.Tensor, ...]], calls: int
-) -> float:
+def estimate_ratio(
+    qvr_times: Sequence[float], reference_times: Sequence[float]
+) -> RatioEstimate:
+    """The paired ratio of two series of repeats, its interval and the verdict.
+
+    Parameters
+    ----------
+    qvr_times : Sequence[float]
+        The seconds per call of each QVR repeat.
+    reference_times : Sequence[float]
+        The seconds per call of each reference repeat, pair by pair with
+        ``qvr_times``.
+
+    Returns
+    -------
+    RatioEstimate
+        The trimmed paired ratio, the percentile bootstrap interval of that
+        ratio at level :data:`CONFIDENCE`, and the verdict against
+        :data:`PARITY`.
+
+    Raises
+    ------
+    ValueError
+        If the series differ in length, hold fewer than five pairs, or hold a
+        time that is not positive.
+    """
+    if len(qvr_times) != len(reference_times):
+        raise ValueError(
+            f"paired repeats differ in number: {len(qvr_times)} against "
+            f"{len(reference_times)}"
+        )
+    if len(qvr_times) < 5:
+        raise ValueError(
+            f"a parity estimate needs at least 5 pairs, not {len(qvr_times)}"
+        )
+    if min(qvr_times) <= 0.0 or min(reference_times) <= 0.0:
+        raise ValueError("a repeat lasted no time, so its ratio is undefined")
+    logs = torch.log(torch.tensor(qvr_times, dtype=torch.float64)) - torch.log(
+        torch.tensor(reference_times, dtype=torch.float64)
+    )
+    count = len(logs)
+    cut = int(TRIM * count)
+    generator = torch.Generator().manual_seed(BOOTSTRAP_SEED)
+    resampled = torch.randint(count, (BOOTSTRAP_RESAMPLES, count), generator=generator)
+    kept = slice(cut, count - cut)
+    resampled_ratios = logs[resampled].sort(dim=1).values[:, kept].mean(dim=1).exp()
+    tail = (1.0 - CONFIDENCE) / 2.0
+    lower = float(torch.quantile(resampled_ratios, tail))
+    upper = float(torch.quantile(resampled_ratios, 1.0 - tail))
+    verdict: Verdict = (
+        "fail" if lower > PARITY else "pass" if upper <= PARITY else "inconclusive"
+    )
+    return RatioEstimate(
+        ratio=float(logs.sort().values[kept].mean().exp()),
+        lower=lower,
+        upper=upper,
+        verdict=verdict,
+        pairs=count,
+    )
+
+
+def collect_pairs(
+    pair: PairSource,
+    *,
+    min_pairs: int = MIN_PAIRS,
+    max_pairs: int = MAX_PAIRS,
+    max_seconds: float = MAX_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[list[float], list[float], RatioEstimate]:
+    """Take pairs of repeats until the verdict is decided or the budget is spent.
+
+    Parameters
+    ----------
+    pair : PairSource
+        Takes one pair.
+    min_pairs : int
+        The pairs taken before the first estimate.
+    max_pairs : int
+        The most pairs taken.
+    max_seconds : float
+        The longest pairs are added after the first estimate.
+    clock : Callable[[], float]
+        The clock the budget is measured on.
+
+    Returns
+    -------
+    tuple[list[float], list[float], RatioEstimate]
+        The QVR and reference seconds per call of each pair, and the estimate
+        over all of them.
+
+    Raises
+    ------
+    ValueError
+        If fewer than five pairs are asked for, or a maximum below the minimum.
+    """
+    if min_pairs < 5:
+        raise ValueError(f"a parity timing needs at least 5 pairs, not {min_pairs}")
+    if max_pairs < min_pairs:
+        raise ValueError(
+            f"the most pairs ({max_pairs}) is fewer than the least ({min_pairs})"
+        )
+    qvr_times: list[float] = []
+    reference_times: list[float] = []
+
+    def take(count: int) -> None:
+        for _ in range(count):
+            qvr_time, reference_time = pair(len(qvr_times))
+            qvr_times.append(qvr_time)
+            reference_times.append(reference_time)
+
+    take(min_pairs)
+    started = clock()
+    estimate = estimate_ratio(qvr_times, reference_times)
+    while (
+        estimate.verdict == "inconclusive"
+        and len(qvr_times) < max_pairs
+        and clock() - started < max_seconds
+    ):
+        grown = min(max_pairs, math.ceil(len(qvr_times) * PAIR_GROWTH))
+        take(grown - len(qvr_times))
+        estimate = estimate_ratio(qvr_times, reference_times)
+    return qvr_times, reference_times, estimate
+
+
+def _repeat(run: Call, calls: int) -> float:
     """Time one repeat.
 
     Parameters
     ----------
-    run : Callable[[], torch.Tensor | tuple[torch.Tensor, ...]]
+    run : Call
         One call.
     calls : int
         The calls of the repeat.
@@ -304,52 +514,78 @@ def _repeat(
         gc.enable()
 
 
+def calibrate(run: Call) -> int:
+    """The calls a repeat makes so that it lasts :data:`MIN_REPEAT_SECONDS`.
+
+    The count doubles until a run of that many calls lasts a tenth of the
+    target, then scales to the target, so that a call of microseconds is
+    timed over many calls rather than read off one.
+
+    Parameters
+    ----------
+    run : Call
+        One call of the reference.
+
+    Returns
+    -------
+    int
+        The calls, at least one and at most :data:`MAX_CALLS`.
+    """
+    calls = 1
+    while True:
+        elapsed = _repeat(run, calls) * calls
+        if elapsed >= MIN_REPEAT_SECONDS / 10.0 or calls >= MAX_CALLS:
+            break
+        calls *= 2
+    per_call = max(elapsed / calls, 1e-9)
+    return max(1, min(MAX_CALLS, math.ceil(MIN_REPEAT_SECONDS / per_call)))
+
+
 def time_pair(
-    qvr: Callable[[], torch.Tensor | tuple[torch.Tensor, ...]],
-    reference: Callable[[], torch.Tensor | tuple[torch.Tensor, ...]],
-    *,
-    repeats: int = REPEATS,
-) -> tuple[list[float], list[float], int]:
+    qvr: Call, reference: Call, *, min_pairs: int = MIN_PAIRS
+) -> tuple[list[float], list[float], int, RatioEstimate]:
     """Time two calls against each other.
 
     Parameters
     ----------
-    qvr : Callable[[], torch.Tensor | tuple[torch.Tensor, ...]]
+    qvr : Call
         One call of the QVR program.
-    reference : Callable[[], torch.Tensor | tuple[torch.Tensor, ...]]
+    reference : Call
         One call of the reference.
-    repeats : int
-        The timed repeats of each.
+    min_pairs : int
+        The pairs of repeats taken before the first estimate.
 
     Returns
     -------
-    tuple[list[float], list[float], int]
+    tuple[list[float], list[float], int, RatioEstimate]
         The seconds per call of each QVR repeat and of each reference repeat,
-        and the calls per repeat.
+        the calls per repeat, and the paired estimate.
 
     Raises
     ------
     ValueError
-        If fewer than five repeats are asked for, too few for a median and
-        quartiles to mean anything.
+        If fewer than five pairs are asked for.
     """
-    if repeats < 5:
-        raise ValueError(f"a parity timing needs at least 5 repeats, not {repeats}")
+    if min_pairs < 5:
+        raise ValueError(f"a parity timing needs at least 5 pairs, not {min_pairs}")
     for _ in range(WARMUP):
         qvr()
         reference()
-    single = _repeat(reference, 1)
-    calls = max(1, min(MAX_CALLS, math.ceil(MIN_REPEAT_SECONDS / max(single, 1e-9))))
-    qvr_times: list[float] = []
-    reference_times: list[float] = []
-    for index in range(repeats):
+    calls = calibrate(reference)
+    # One untimed repeat of each at the calibrated count, so that caches and
+    # allocator pools are in their steady state before the first pair.
+    _repeat(qvr, calls)
+    _repeat(reference, calls)
+
+    def pair(index: int) -> tuple[float, float]:
         if index % 2 == 0:
-            qvr_times.append(_repeat(qvr, calls))
-            reference_times.append(_repeat(reference, calls))
-        else:
-            reference_times.append(_repeat(reference, calls))
-            qvr_times.append(_repeat(qvr, calls))
-    return qvr_times, reference_times, calls
+            qvr_time = _repeat(qvr, calls)
+            return qvr_time, _repeat(reference, calls)
+        reference_time = _repeat(reference, calls)
+        return _repeat(qvr, calls), reference_time
+
+    qvr_times, reference_times, estimate = collect_pairs(pair, min_pairs=min_pairs)
+    return qvr_times, reference_times, calls, estimate
 
 
 def _leaves(inputs: Inputs, differentiate: Sequence[str]) -> dict[str, torch.Tensor]:
@@ -399,9 +635,7 @@ def _gradient(
 
 
 def _timing(
-    mode: str,
-    case: str,
-    measured: tuple[list[float], list[float], int],
+    mode: str, measured: tuple[list[float], list[float], int, RatioEstimate]
 ) -> Timing:
     """Summarize the repeats of one mode.
 
@@ -409,9 +643,7 @@ def _timing(
     ----------
     mode : str
         The mode.
-    case : str
-        The case.
-    measured : tuple[list[float], list[float], int]
+    measured : tuple[list[float], list[float], int, RatioEstimate]
         What :func:`time_pair` returned.
 
     Returns
@@ -419,20 +651,35 @@ def _timing(
     Timing
         The summary.
     """
-    qvr_times, reference_times, calls = measured
-    qvr_median = statistics.median(qvr_times)
-    reference_median = statistics.median(reference_times)
+    qvr_times, reference_times, calls, estimate = measured
     return Timing(
         mode=mode,
-        qvr_median=qvr_median,
-        reference_median=reference_median,
-        ratio=qvr_median / reference_median,
-        factor=factor_of(case, mode),
+        qvr_median=statistics.median(qvr_times),
+        reference_median=statistics.median(reference_times),
+        estimate=estimate,
         qvr_spread=_spread(qvr_times),
         reference_spread=_spread(reference_times),
         calls=calls,
-        repeats=len(qvr_times),
     )
+
+
+@contextmanager
+def _seeded(seed: int | None) -> Iterator[None]:
+    """Seed the global generator for a block, when a seed is given.
+
+    Parameters
+    ----------
+    seed : int | None
+        The seed, or ``None`` to leave the generator alone.
+
+    Yields
+    ------
+    None
+        While the block runs.
+    """
+    if seed is not None:
+        torch.manual_seed(seed)
+    yield
 
 
 class ParityRecorder:
@@ -458,15 +705,15 @@ class ParityRecorder:
         tolerance: Tolerance,
         differentiate: Sequence[str] = (),
         gradient_tolerance: Tolerance | None = None,
-        repeats: int = REPEATS,
+        seed: int | None = None,
+        min_pairs: int = MIN_PAIRS,
     ) -> ParityResult:
         """Check that a QVR program agrees with its reference and keeps pace with it.
 
         Parameters
         ----------
         case : str
-            The case's name, the key of its factors in
-            :data:`tests.benchmarks.parity.factors.ABOVE_PARITY`.
+            The case's name, unique across the suite.
         qvr : Computation
             The value computed by the compiled QVR program.
         reference : Computation
@@ -483,8 +730,12 @@ class ParityRecorder:
         gradient_tolerance : Tolerance | None
             How closely the gradients must agree; required when
             ``differentiate`` names an input.
-        repeats : int
-            The timed repeats of each computation.
+        seed : int | None
+            For a random computation: the seed of the global generator before
+            each call of the agreement checks, so that both computations draw
+            the same numbers. The timed calls are never reseeded.
+        min_pairs : int
+            The pairs of repeats taken before the first estimate.
 
         Returns
         -------
@@ -499,8 +750,9 @@ class ParityRecorder:
         AssertionError
             If the values or the gradients disagree.
         ParityFailure
-            If the QVR program is slower than its reference by more than the
-            case's factor in either mode.
+            If the QVR program is slower than its reference beyond the noise
+            of the measurement in either mode: the lower bound of the
+            interval of the ratio exceeds :data:`PARITY`.
         """
         missing = [name for name in differentiate if name not in inputs]
         if missing:
@@ -509,54 +761,61 @@ class ParityRecorder:
             raise ValueError(
                 f"{case}: a differentiated case needs a gradient tolerance"
             )
+        qvr_leaves = _leaves(inputs, differentiate)
+        reference_leaves = _leaves(inputs, differentiate)
         with pinned_threads(THREADS):
             with torch.no_grad():
+                with _seeded(seed):
+                    actual = qvr(inputs)
+                with _seeded(seed):
+                    expected = reference(inputs)
                 torch.testing.assert_close(
-                    qvr(inputs),
-                    reference(inputs),
+                    actual,
+                    expected,
                     rtol=tolerance.rtol,
                     atol=tolerance.atol,
                     msg=lambda message: f"{case}: values disagree\n{message}",
                 )
-                timings = [
-                    _timing(
-                        "forward",
-                        case,
-                        time_pair(
-                            lambda: qvr(inputs),
-                            lambda: reference(inputs),
-                            repeats=repeats,
-                        ),
-                    )
-                ]
             if differentiate and gradient_tolerance is not None:
-                qvr_leaves = _leaves(inputs, differentiate)
-                reference_leaves = _leaves(inputs, differentiate)
-                for name, actual, expected in zip(
-                    differentiate,
-                    _gradient(qvr, qvr_leaves, differentiate),
-                    _gradient(reference, reference_leaves, differentiate),
-                    strict=True,
+                with _seeded(seed):
+                    actual_gradients = _gradient(qvr, qvr_leaves, differentiate)
+                with _seeded(seed):
+                    expected_gradients = _gradient(
+                        reference, reference_leaves, differentiate
+                    )
+                for name, actual_gradient, expected_gradient in zip(
+                    differentiate, actual_gradients, expected_gradients, strict=True
                 ):
                     torch.testing.assert_close(
-                        actual,
-                        expected,
+                        actual_gradient,
+                        expected_gradient,
                         rtol=gradient_tolerance.rtol,
                         atol=gradient_tolerance.atol,
                         msg=lambda message, name=name: (
                             f"{case}: gradients with respect to {name} disagree\n{message}"
                         ),
                     )
+            with torch.no_grad():
+                timings = [
+                    _timing(
+                        "forward",
+                        time_pair(
+                            lambda: qvr(inputs),
+                            lambda: reference(inputs),
+                            min_pairs=min_pairs,
+                        ),
+                    )
+                ]
+            if differentiate:
                 timings.append(
                     _timing(
                         "backward",
-                        case,
                         time_pair(
                             lambda: _gradient(qvr, qvr_leaves, differentiate),
                             lambda: _gradient(
                                 reference, reference_leaves, differentiate
                             ),
-                            repeats=repeats,
+                            min_pairs=min_pairs,
                         ),
                     )
                 )
@@ -569,20 +828,21 @@ class ParityRecorder:
         ]
         if failures:
             raise ParityFailure(
-                "QVR is slower than its reference by more than the pinned factor:\n"
+                "QVR is slower than its reference beyond measurement noise:\n"
                 + "\n".join(failures)
             )
         return result
 
 
-def machine() -> dict[str, str | int]:
-    """The facts about the machine a report needs.
+def machine() -> dict[str, str | int | float]:
+    """The facts about the machine and the protocol a report needs.
 
     Returns
     -------
-    dict[str, str | int]
+    dict[str, str | int | float]
         The torch version, the Python version, the platform, the processor
-        count, and the pinned thread count.
+        count, the pinned thread count, the parity factor and the confidence
+        level.
     """
     return {
         "torch": torch.__version__,
@@ -590,6 +850,8 @@ def machine() -> dict[str, str | int]:
         "platform": platform.platform(),
         "processors": os.cpu_count() or 0,
         "threads": THREADS,
+        "parity": PARITY,
+        "confidence": CONFIDENCE,
     }
 
 
@@ -607,14 +869,17 @@ def summary(results: Sequence[ParityResult]) -> str:
         One row per case and mode.
     """
     lines = [
-        "| Case | Mode | Sizes | QVR median (ms) | Reference median (ms) | Ratio | Factor | Result |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | --- |",
+        "| Case | Mode | Sizes | QVR median (ms) | Reference median (ms) | Ratio | "
+        f"{CONFIDENCE:.1%} interval | Pairs | Verdict |",
+        "| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |",
     ]
     lines += [
         f"| {result.case} | {timing.mode} | {result.sizes} | "
-        f"{timing.qvr_median * 1e3:.3f} | {timing.reference_median * 1e3:.3f} | "
-        f"{timing.ratio:.3f} | {timing.factor:.2f} | "
-        f"{'pass' if timing.passed else 'FAIL'} |"
+        f"{timing.qvr_median * 1e3:.4f} | {timing.reference_median * 1e3:.4f} | "
+        f"{timing.estimate.ratio:.3f} | "
+        f"{timing.estimate.lower:.3f} to {timing.estimate.upper:.3f} | "
+        f"{timing.estimate.pairs} | "
+        f"{'FAIL' if timing.estimate.verdict == 'fail' else timing.estimate.verdict} |"
         for result in results
         for timing in result.timings
     ]
