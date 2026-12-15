@@ -59,12 +59,13 @@ from quivers.experiments._nulls import INDEX_LOCAL, UNIFORM_LOCAL, PlannedNull
 from quivers.experiments.errors import ExperimentError
 from quivers.inference.pathfinder import stream
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
-from quivers.qiec.entries import HostValue, aligned_arguments
+from quivers.qiec.entries import HostValue
 from quivers.qiec.execution import run_named
 from quivers.qiec.host_values import HostValueError, typed_host_value
 from quivers.qiec.module import QiecModule, declaration_registry
 from quivers.qiec.numbers import NumberDomain, machine_value
 from quivers.qiec.serialization import JsonValue
+from quivers.qiec.types import TypeExpr
 
 _TIE_EPSILONS = 100.0
 """Machine epsilons of relative tolerance in each comparison with ``t``."""
@@ -79,100 +80,105 @@ def _refuse(item: PlannedNull, message: str) -> ExperimentError:
     )
 
 
-def _arguments(
-    module: QiecModule,
-    entry: str,
-    values: Mapping[str, HostValue],
-    extra: Mapping[str, HostValue],
-) -> tuple[HostValue, ...]:
-    """A null computation's arguments, aligned to its parameters.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The checked module.
-    entry : str
-        The computation.
-    values : Mapping[str, HostValue]
-        The experiment's values.
-    extra : Mapping[str, HostValue]
-        The element index or uniform variates, by parameter name.
-
-    Returns
-    -------
-    tuple[HostValue, ...]
-        The arguments in parameter order, aligned to their types.
-    """
-    computation = next(item for item in module.computations if item.name == entry)
-    given = {**values, **extra}
-    return aligned_arguments(
-        module,
-        entry,
-        tuple(given[parameter.name] for parameter in computation.parameters),
-    )
-
-
-def _machine_values(
-    module: QiecModule,
-    entry: str,
-    values: Mapping[str, HostValue],
-    item: PlannedNull,
-) -> dict[str, HostValue]:
-    """A computation's fixed arguments, read once into machine form.
+class _Reader:
+    """The experiment's values, read into machine form once per type.
 
     Every element of the group is evaluated with the same data; reading it
-    once into tensors, aligned to its parameters' axes, leaves each run to
+    once into tensors, aligned to its parameter's axes, leaves each run to
     check a tensor's dtype instead of every entry of nested host sequences.
+    A value is read once for each parameter type it is passed at, so the
+    null's computations share the reading wherever their types agree.
 
     Parameters
     ----------
     module : QiecModule
-        The checked module.
-    entry : str
-        The exact or random computation.
+        The checked module holding the null's computations.
     values : Mapping[str, HostValue]
         The experiment's values.
     item : PlannedNull
         The null, for diagnostics.
-
-    Returns
-    -------
-    dict[str, HostValue]
-        ``values`` with each of the computation's parameters aligned to its
-        axes and in machine form, to be passed by position without being
-        aligned again.
-
-    Raises
-    ------
-    ExperimentError
-        If a value does not inhabit its parameter's type.
     """
-    computation = next(each for each in module.computations if each.name == entry)
-    declarations = ModuleDeclarations(module)
-    registry = declaration_registry(module)
-    domain = NumberDomain()
-    held = dict(values)
-    for parameter in computation.parameters:
-        if parameter.name not in values:
-            continue
+
+    def __init__(
+        self,
+        module: QiecModule,
+        values: Mapping[str, HostValue],
+        item: PlannedNull,
+    ) -> None:
+        self._module = module
+        self._values = values
+        self._item = item
+        self._declarations = ModuleDeclarations(module)
+        self._registry = declaration_registry(module)
+        self._domain = NumberDomain()
+        self._read: dict[str, list[tuple[TypeExpr, HostValue]]] = {}
+
+    def _value(self, name: str, type_: TypeExpr) -> HostValue:
+        """One value, aligned to a type's axes and read at it.
+
+        Parameters
+        ----------
+        name : str
+            The value's name.
+        type_ : TypeExpr
+            The parameter type it is passed at.
+
+        Returns
+        -------
+        HostValue
+            The value in machine form.
+
+        Raises
+        ------
+        ExperimentError
+            If the value does not inhabit the type.
+        """
+        readings = self._read.setdefault(name, [])
+        for held_type, held in readings:
+            if held_type == type_:
+                return held
         try:
             aligned = align_value(
-                values[parameter.name],
-                parameter.type,
-                declarations,
-                name=parameter.name,
+                self._values[name], type_, self._declarations, name=name
             )
             read = typed_host_value(
-                registry, parameter.type, aligned, f"${parameter.name}", domain
+                self._registry, type_, aligned, f"${name}", self._domain
             )
         except (AxisDataError, HostValueError) as error:
             raise _refuse(
-                item, f"{parameter.name} does not inhabit its type: {error}"
+                self._item, f"{name} does not inhabit its type: {error}"
             ) from error
-        held[parameter.name] = cast(
-            HostValue, machine_value(parameter.type, read, domain)
+        held = cast(HostValue, machine_value(type_, read, self._domain))
+        readings.append((type_, held))
+        return held
+
+    def arguments(
+        self, entry: str, extra: Mapping[str, HostValue]
+    ) -> tuple[HostValue, ...]:
+        """A null computation's arguments, in parameter order.
+
+        Parameters
+        ----------
+        entry : str
+            The computation.
+        extra : Mapping[str, HostValue]
+            The element index or uniform variates, by parameter name,
+            passed as given.
+
+        Returns
+        -------
+        tuple[HostValue, ...]
+            The arguments, the experiment's values in machine form.
+        """
+        computation = next(
+            each for each in self._module.computations if each.name == entry
         )
-    return held
+        return tuple(
+            extra[parameter.name]
+            if parameter.name in extra
+            else self._value(parameter.name, parameter.type)
+            for parameter in computation.parameters
+        )
 
 
 def _real(value: object) -> torch.Tensor:
@@ -194,7 +200,7 @@ def _real(value: object) -> torch.Tensor:
 def _batched(
     module: QiecModule,
     entry: str,
-    values: Mapping[str, HostValue],
+    reader: _Reader,
     name: str,
     positions: torch.Tensor,
     chunk: int,
@@ -208,8 +214,8 @@ def _batched(
         The checked module.
     entry : str
         The exact or random computation.
-    values : Mapping[str, HostValue]
-        The experiment's values.
+    reader : _Reader
+        The experiment's values, read into machine form.
     name : str
         The parameter the positions fill.
     positions : torch.Tensor
@@ -229,9 +235,9 @@ def _batched(
     ExperimentError
         If the statistic refuses an element.
     """
-
-    held = _machine_values(module, entry, values, item)
-    computation = next(each for each in module.computations if each.name == entry)
+    # the data are read before the mapped evaluation, which then passes
+    # the same tensors at every position
+    reader.arguments(entry, {name: positions[0]})
 
     def at(position: torch.Tensor) -> torch.Tensor:
         """The statistic at one position.
@@ -246,8 +252,7 @@ def _batched(
         torch.Tensor
             The statistic, float64.
         """
-        given = {**held, name: position}
-        arguments = tuple(given[parameter.name] for parameter in computation.parameters)
+        arguments = reader.arguments(entry, {name: position})
         return _real(run_named(module, entry, arguments, record_trace=False).value)
 
     parts: list[torch.Tensor] = []
@@ -330,12 +335,13 @@ def run_null(
         and isinstance(keep, str)
     ):
         raise _refuse(item, "its options are not checked")
+    reader = _Reader(module, values, item)
     size = float(
         _real(
             run_named(
                 module,
                 item.size,
-                _arguments(module, item.size, values, {}),
+                reader.arguments(item.size, {}),
                 record_trace=False,
             ).value
         )
@@ -346,7 +352,7 @@ def run_null(
         run_named(
             module,
             item.observed,
-            _arguments(module, item.observed, values, {}),
+            reader.arguments(item.observed, {}),
             record_trace=False,
         ).value
     )
@@ -357,7 +363,7 @@ def run_null(
         null = _batched(
             module,
             item.exact,
-            values,
+            reader,
             INDEX_LOCAL,
             torch.arange(int(size), dtype=torch.int64),
             chunk,
@@ -368,7 +374,7 @@ def run_null(
             draws, item.dimension, generator=stream(seed, 0), dtype=torch.float64
         )
         null = _batched(
-            module, item.random, values, UNIFORM_LOCAL, uniforms, chunk, item
+            module, item.random, reader, UNIFORM_LOCAL, uniforms, chunk, item
         )
     sign = 1.0 if tail == "greater" else -1.0
     extreme, signed_null = sign * observed, sign * null
