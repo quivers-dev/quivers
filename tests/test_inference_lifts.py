@@ -215,16 +215,16 @@ def test_monte_carlo_log_joint_draws_step_site():
     observed ``y``: the wrapper MC-draws ``h`` and the resulting
     log_joint accepts only ``{"y": ...}``."""
 
-    def _prior(b, device):
+    def _prior(b, device, dtype):
         return D.Normal(
-            torch.zeros(b, 1, device=device),
-            torch.ones(b, 1, device=device),
+            torch.zeros(b, 1, device=device, dtype=dtype),
+            torch.ones(b, 1, device=device, dtype=dtype),
         )
 
-    def _likelihood(b, device):
+    def _likelihood(b, device, dtype):
         return D.Normal(
-            torch.zeros(b, 1, device=device),
-            torch.ones(b, 1, device=device),
+            torch.zeros(b, 1, device=device, dtype=dtype),
+            torch.ones(b, 1, device=device, dtype=dtype),
         )
 
     h_morph = FixedDistribution(Euclidean(name="R", dim=1), _prior, discrete=False)

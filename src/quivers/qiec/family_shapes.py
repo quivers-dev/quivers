@@ -22,6 +22,29 @@ from quivers.qiec.types import (
 )
 
 
+ENTRYWISE_CONSTRAINTS: frozenset[str] = frozenset(
+    {
+        "boolean",
+        "complex",
+        "nonnegative",
+        "nonnegative_integer",
+        "numeric",
+        "positive",
+        "real",
+        "unit_interval",
+        "unit_interval_half_open",
+        "unit_interval_open",
+        "unit_interval_open_left",
+    }
+)
+"""Parameter constraints a tensor meets exactly when each entry meets them.
+
+One number meeting such a constraint, written for a parameter of positive
+rank, denotes the tensor with that number at every entry. A simplex or a
+matrix constraint is a property of the tensor as a whole, which a constant
+tensor does not meet in general, so a single number never fills it."""
+
+
 def _variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
     """Collect nominal variables from a canonical Nat dimension.
 
@@ -470,3 +493,63 @@ __all__ = [
     "match_family_shapes",
     "validate_family_shape_dimensions",
 ]
+
+
+def literal_extent_sources(
+    signature: FamilyShapeSignature, parameter: str, sources: Sequence[str]
+) -> tuple[tuple[str, int], ...]:
+    """Where each axis of a number spread over a tensor parameter takes its extent.
+
+    A single number written for a parameter of positive rank fills a
+    tensor whose extents the family's shape signature ties to the other
+    parameters: each axis of the parameter's pattern is a telescope index
+    some other parameter's pattern also carries.
+
+    Parameters
+    ----------
+    signature : FamilyShapeSignature
+        The family's dependent shape signature.
+    parameter : str
+        The parameter the number fills.
+    sources : Sequence[str]
+        The parameters whose values carry their intrinsic axes, in the
+        order to search.
+
+    Returns
+    -------
+    tuple[tuple[str, int], ...]
+        For each axis of the parameter, the source parameter and the
+        negative position of the source's intrinsic axis of the same
+        extent.
+
+    Raises
+    ------
+    ValueError
+        If an axis is not a telescope index, or no source carries it.
+    """
+    found: list[tuple[str, int]] = []
+    for term in signature.parameter_shape(parameter):
+        if not isinstance(term, IndexVariable):
+            raise ValueError(
+                f"parameter {parameter!r} has an axis of extent {term!r}, "
+                "which no other parameter's axis fixes alone"
+            )
+        source = next(
+            (
+                (name, position - len(pattern))
+                for name in sources
+                if name != parameter
+                for pattern in (signature.parameter_shape(name),)
+                for position, other in enumerate(pattern)
+                if other == term
+            ),
+            None,
+        )
+        if source is None:
+            raise ValueError(
+                f"parameter {parameter!r} has an axis of extent {term.name!r}, "
+                "which no other argument's axes fix; write the parameter as a "
+                "tensor"
+            )
+        found.append(source)
+    return tuple(found)

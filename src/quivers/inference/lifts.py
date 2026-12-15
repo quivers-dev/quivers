@@ -152,10 +152,14 @@ def _make_normal_prior_morphism(scale: float, dim: int = 1) -> "FixedDistributio
     cod = Euclidean(name=f"R{dim}" if dim > 1 else "R", dim=dim)
 
     def _make(
-        batch: int, device: torch.device, _scale: float = scale, _dim: int = dim
+        batch: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        _scale: float = scale,
+        _dim: int = dim,
     ) -> D.Distribution:
-        loc = torch.zeros(batch, _dim, device=device)
-        sc = torch.full((batch, _dim), float(_scale), device=device)
+        loc = torch.zeros(batch, _dim, device=device, dtype=dtype)
+        sc = torch.full((batch, _dim), float(_scale), device=device, dtype=dtype)
         return D.Normal(loc, sc)
 
     return FixedDistribution(

@@ -143,7 +143,7 @@ def test_actual_elbo_default_matches_checked_actions_at_same_noise(monkeypatch):
     model_scale = torch.nn.Parameter(torch.tensor(s, dtype=dtype))
     line = Euclidean(name="normal-elbo-test-line", dim=1)
 
-    def distribution(batch, _device):
+    def distribution(batch, _device, _dtype):
         return D.Normal(model_location.expand(batch, 1), model_scale.expand(batch, 1))
 
     model = MonadicProgram(

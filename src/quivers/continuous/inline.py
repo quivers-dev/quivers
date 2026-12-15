@@ -85,6 +85,7 @@ from quivers.continuous.parameter_parts import (
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -236,6 +237,48 @@ def _fixed_coordinate_shape(codomain: AnySpace) -> tuple[int, ...]:
     return (int(getattr(codomain, "dim", 1)),)
 
 
+def literal_dtype_for(
+    *dtypes: torch.dtype | None, absent: torch.dtype | None = None
+) -> torch.dtype:
+    """The floating dtype at which a family's literal parameters are built.
+
+    A literal parameter is an exact double-precision number. Built at
+    the promotion of the floating dtypes it meets (the parameter input
+    and the value being scored), it never rounds below the precision
+    of the density it enters, and it widens nothing the computation
+    did not already carry. When none of them is floating, nothing
+    fixes a working precision: a density is then scored at float64,
+    where the literal is exact, and a draw takes the default dtype.
+
+    Parameters
+    ----------
+    *dtypes : torch.dtype or None
+        The dtypes of the tensors the literal meets; ``None`` for a
+        tensor that is absent.
+    absent : torch.dtype or None
+        The dtype when no floating dtype is met: ``torch.float64`` for
+        scoring; ``None`` (the default dtype) for drawing.
+
+    Returns
+    -------
+    torch.dtype
+        The promotion of the floating dtypes among ``dtypes``, or
+        ``absent`` (the default dtype when it is ``None``) when there
+        is none.
+    """
+    floating = [
+        candidate
+        for candidate in dtypes
+        if candidate is not None and candidate.is_floating_point
+    ]
+    if not floating:
+        return absent if absent is not None else torch.get_default_dtype()
+    result = floating[0]
+    for candidate in floating[1:]:
+        result = torch.promote_types(result, candidate)
+    return result
+
+
 class FixedDistribution(ContinuousMorphism):
     """A distribution with all parameters fixed at construction time.
 
@@ -251,7 +294,10 @@ class FixedDistribution(ContinuousMorphism):
     codomain : AnySpace
         The output space.
     make_dist : callable
-        ``(batch_size: int, device: torch.device) -> Distribution``.
+        ``(batch_size: int, device: torch.device, dtype: torch.dtype)
+        -> Distribution``. The dtype is the one `literal_dtype_for`
+        derives from the input and, when scoring, the scored value;
+        a builder makes its literal parameters at that dtype.
     discrete : bool
         Whether the output is discrete (returns LongTensor).
     support : _constraints.Constraint, optional
@@ -316,16 +362,20 @@ class FixedDistribution(ContinuousMorphism):
         Parameters
         ----------
         x : torch.Tensor
-            Input, used only for its batch size and device.
+            Input, used only for its batch size, device and dtype.
 
         Returns
         -------
         torch.distributions.Distribution
             The distribution, with a batch shape of the input's rows.
         """
-        return self._fixed_distribution(x.shape[0], x.device)
+        return self._fixed_distribution(
+            x.shape[0], x.device, literal_dtype_for(x.dtype)
+        )
 
-    def _fixed_distribution(self, batch: int, device: torch.device) -> D.Distribution:
+    def _fixed_distribution(
+        self, batch: int, device: torch.device, dtype: torch.dtype
+    ) -> D.Distribution:
         """Apply explicit event ownership at the shared fixed-constructor boundary.
 
         Parameters
@@ -334,6 +384,8 @@ class FixedDistribution(ContinuousMorphism):
             Number of native execution rows.
         device : torch.device
             Device on which literal parameters are constructed.
+        dtype : torch.dtype
+            Floating dtype at which literal parameters are constructed.
 
         Returns
         -------
@@ -345,7 +397,7 @@ class FixedDistribution(ContinuousMorphism):
         ValueError
             If the constructor's intrinsic event disagrees with the carrier.
         """
-        dist = self._make_dist_fn(batch, device)
+        dist = self._make_dist_fn(batch, device, dtype)
         codomain = self.codomain
         if not isinstance(codomain, Euclidean) or codomain.intrinsic_shape is None:
             return dist
@@ -441,7 +493,9 @@ class FixedDistribution(ContinuousMorphism):
         # shared prior across the program's response count, or read an
         # event coordinate as a batch row.
         device = value.device if value.dim() >= 1 else x.device
-        dist = self._fixed_distribution(1, device)
+        dist = self._fixed_distribution(
+            1, device, literal_dtype_for(x.dtype, y.dtype, absent=torch.float64)
+        )
         # A `Measure` (an operator-algebra sub-distribution such as
         # the `Restrict` a desugared half-family produces) carries its
         # residual mass symbolically in ``log_normalizer``; the
@@ -529,6 +583,12 @@ class MixedInlineDistribution(ContinuousMorphism):
     structural_batch_ndims : int
         Intrinsic base batch rank proved by a compositional constructor,
         separate from the conditioning input's leading run axis.
+    literal_axes : tuple[tuple[tuple[int, int], ...] | None, ...] or None
+        For each literal filling a parameter of positive rank, where each
+        of its axes takes its extent: the position of another parameter
+        and the negative position of that parameter's axis. The literal
+        is that number at every entry of the tensor so shaped. ``None``
+        elsewhere, and by default everywhere.
     """
 
     mappable: bool = True
@@ -547,9 +607,13 @@ class MixedInlineDistribution(ContinuousMorphism):
         param_constraints: tuple[str | None, ...] | None = None,
         param_batch_ndims: tuple[int | None, ...] | None = None,
         structural_batch_ndims: int = 0,
+        literal_axes: tuple[tuple[tuple[int, int], ...] | None, ...] | None = None,
     ) -> None:
         super().__init__(domain, codomain)
         self._param_spec = param_spec
+        self._literal_axes = literal_axes or (None,) * len(param_spec)
+        if len(self._literal_axes) != len(param_spec):
+            raise ValueError("literal axes must match the parameter packing")
         self._dist_builder = dist_builder
         self._discrete = discrete
         self._support = support if support is not None else _constraints.real
@@ -656,6 +720,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             param_constraints=self._param_constraints,
             param_batch_ndims=self._param_batch_ndims,
             structural_batch_ndims=self._structural_batch_ndims,
+            literal_axes=self._literal_axes,
         )
 
     def validate_parameter(self, position: int, value: object) -> None:
@@ -706,7 +771,9 @@ class MixedInlineDistribution(ContinuousMorphism):
                 ),
             )
 
-    def _resolve_params(self, x: torch.Tensor) -> list[torch.Tensor]:
+    def _resolve_params(
+        self, x: torch.Tensor, point_dtype: torch.dtype | None = None
+    ) -> list[torch.Tensor]:
         """Reconstruct full parameter list from input + stored literals.
 
         Parameters
@@ -716,6 +783,10 @@ class MixedInlineDistribution(ContinuousMorphism):
             May be ``(batch,)`` if total variable dimension is 1. When
             the family declares a vector-typed final parameter, the
             trailing columns of ``x`` are the vector values.
+        point_dtype : torch.dtype or None
+            The dtype of the value being scored, when there is one. A
+            literal is materialized at a floating dtype wide enough for
+            it and for ``x``.
 
         Returns
         -------
@@ -753,7 +824,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             batch_ranks.append(variables[-1].dim() - event_rank)
             var_offset += dim
         return self._with_literals(
-            variables, batch_ranks, int(x.shape[0]), x.dtype, x.device
+            variables, batch_ranks, int(x.shape[0]), x.dtype, x.device, point_dtype
         )
 
     def _with_literals(
@@ -763,8 +834,15 @@ class MixedInlineDistribution(ContinuousMorphism):
         rows: int,
         dtype: torch.dtype,
         device: torch.device,
+        point_dtype: torch.dtype | None = None,
     ) -> list[torch.Tensor]:
         """Complete the variable parameters with the literal ones.
+
+        A literal is an exact double-precision number. It is
+        materialized at the promotion of the floating dtypes among the
+        parameter input and the scored value, so a literal never rounds
+        below the precision of the density it enters; only when neither
+        is floating does it take the default dtype.
 
         Parameters
         ----------
@@ -778,6 +856,8 @@ class MixedInlineDistribution(ContinuousMorphism):
             The dtype of that input.
         device : torch.device
             Its device.
+        point_dtype : torch.dtype or None
+            The dtype of the value being scored, when there is one.
 
         Returns
         -------
@@ -790,19 +870,17 @@ class MixedInlineDistribution(ContinuousMorphism):
         # its value's, which a literal does not broadcast along.
         rank = max(batch_ranks, default=1)
         literal_shape = (rows,) + (1,) * (rank - 1)
-        floating = dtype.is_floating_point
+        literal_dtype = literal_dtype_for(
+            dtype,
+            point_dtype,
+            absent=torch.float64 if point_dtype is not None else None,
+        )
         params: list[torch.Tensor] = []
         supplied = iter(variables)
         for (kind, value), integer in zip(
             self._param_spec, self._param_integers, strict=True
         ):
-            dtype_ = (
-                torch.float64
-                if integer
-                else dtype
-                if floating
-                else torch.get_default_dtype()
-            )
+            dtype_ = torch.float64 if integer else literal_dtype
             if kind == "lit":
                 assert isinstance(value, int | float)
                 params.append(
@@ -810,13 +888,22 @@ class MixedInlineDistribution(ContinuousMorphism):
                 )
             elif kind == "const":
                 assert isinstance(value, torch.Tensor)
-                constant_dtype = (
-                    value.dtype if value.is_floating_point() and not integer else dtype_
-                )
-                constant = value.to(device=device, dtype=constant_dtype)
+                constant = value.to(device=device, dtype=dtype_)
                 params.append(constant.expand(rows, *constant.shape))
             else:
                 params.append(next(supplied))
+        # A literal filling a tensor parameter is that number at every
+        # entry, at the extents the parameters its axes are tied to carry.
+        for position, axes in enumerate(self._literal_axes):
+            if axes is not None:
+                params[position] = (
+                    params[position]
+                    .reshape(*literal_shape, *(1 for _ in axes))
+                    .expand(
+                        *literal_shape,
+                        *(params[source].shape[axis] for source, axis in axes),
+                    )
+                )
         return [
             value.to(torch.bool)
             if constraint == "boolean"
@@ -828,7 +915,9 @@ class MixedInlineDistribution(ContinuousMorphism):
             )
         ]
 
-    def _parts_params(self, parts: ParameterParts) -> list[torch.Tensor]:
+    def _parts_params(
+        self, parts: ParameterParts, point_dtype: torch.dtype | None = None
+    ) -> list[torch.Tensor]:
         """The parameters `_resolve_params` reads from the packed parts.
 
         Each variable parameter is read from its own argument, at the
@@ -842,23 +931,29 @@ class MixedInlineDistribution(ContinuousMorphism):
         ----------
         parts : ParameterParts
             The variable parameters, as a draw step passes them.
+        point_dtype : torch.dtype or None
+            The dtype of the value being scored, when there is one.
 
         Returns
         -------
         list of torch.Tensor
             One tensor per parameter, equal to
-            ``_resolve_params(stack_parameters(*parts))``.
+            ``_resolve_params(stack_parameters(*parts), point_dtype)``.
         """
         tensors, ranks, dims = parts
         positions = [
             pos for pos, (kind, _) in enumerate(self._param_spec) if kind == "var"
         ]
         if not tensors or len(tensors) != len(positions):
-            return self._resolve_params(stack_parameters(tensors, ranks, dims))
+            return self._resolve_params(
+                stack_parameters(tensors, ranks, dims), point_dtype
+            )
         dtype, shaped, rows = parameter_rows(tensors, ranks, dims)
         widths = [int(block.shape[-1]) for block in shaped]
         if self._variable_widths(sum(widths)) != widths:
-            return self._resolve_params(stack_parameters(tensors, ranks, dims))
+            return self._resolve_params(
+                stack_parameters(tensors, ranks, dims), point_dtype
+            )
         variables: list[torch.Tensor] = []
         batch_ranks: list[int] = []
         for pos, tensor, block, width in zip(
@@ -877,7 +972,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             variables.append(value)
             batch_ranks.append(value.dim() - event_rank)
         return self._with_literals(
-            variables, batch_ranks, rows, dtype, shaped[0].device
+            variables, batch_ranks, rows, dtype, shaped[0].device, point_dtype
         )
 
     def _is_shared_vector(self, x: torch.Tensor) -> bool:
@@ -1095,7 +1190,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             distribution's batch shape with ``y``'s shape, with any
             event dimension summed out.
         """
-        return self._log_prob_at(self._resolve_params(x), y)
+        return self._log_prob_at(self._resolve_params(x, y.dtype), y)
 
     def log_prob_parts(self, parts: ParameterParts, y: torch.Tensor) -> torch.Tensor:
         """Log-probability at the parameters given as parts.
@@ -1112,7 +1207,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             ``log_prob`` at the parameters packed by `stack_parameters`.
         """
-        return self._log_prob_at(self._parts_params(parts), y)
+        return self._log_prob_at(self._parts_params(parts, y.dtype), y)
 
     def _log_prob_at(self, params: list[torch.Tensor], y: torch.Tensor) -> torch.Tensor:
         """Log-probability at resolved parameters.
@@ -1225,9 +1320,11 @@ def make_fixed_logitnormal(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        mu_t = torch.full((batch, *coordinate_shape), mu, device=device)
-        sigma_t = torch.full((batch, *coordinate_shape), sigma, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        mu_t = torch.full((batch, *coordinate_shape), mu, device=device, dtype=dtype)
+        sigma_t = torch.full(
+            (batch, *coordinate_shape), sigma, device=device, dtype=dtype
+        )
         return _logitnormal_builder([mu_t, sigma_t])
 
     return FixedDistribution(
@@ -1256,9 +1353,11 @@ def make_fixed_uniform(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        low_t = torch.full((batch, *coordinate_shape), low, device=device)
-        high_t = torch.full((batch, *coordinate_shape), high, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        low_t = torch.full((batch, *coordinate_shape), low, device=device, dtype=dtype)
+        high_t = torch.full(
+            (batch, *coordinate_shape), high, device=device, dtype=dtype
+        )
         return D.Uniform(low_t, high_t)
 
     return FixedDistribution(
@@ -1287,9 +1386,11 @@ def make_fixed_normal(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        loc_t = torch.full((batch, *coordinate_shape), loc, device=device)
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        loc_t = torch.full((batch, *coordinate_shape), loc, device=device, dtype=dtype)
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.Normal(loc_t, scale_t)
 
     return FixedDistribution(codomain, builder, mappable=True)
@@ -1311,8 +1412,8 @@ def make_fixed_bernoulli(prob: float, codomain: AnySpace) -> FixedDistribution:
         Distribution morphism sampling from Bernoulli(prob).
     """
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        probs_t = torch.full((batch,), prob, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        probs_t = torch.full((batch,), prob, device=device, dtype=dtype)
         return ClosedBernoulli(probs=probs_t)
 
     return FixedDistribution(
@@ -1341,9 +1442,13 @@ def make_fixed_beta(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        a = torch.full((batch, *coordinate_shape), concentration1, device=device)
-        b = torch.full((batch, *coordinate_shape), concentration0, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        a = torch.full(
+            (batch, *coordinate_shape), concentration1, device=device, dtype=dtype
+        )
+        b = torch.full(
+            (batch, *coordinate_shape), concentration0, device=device, dtype=dtype
+        )
         return D.Beta(a, b)
 
     return FixedDistribution(
@@ -1385,9 +1490,13 @@ def make_fixed_logit_beta(
     _require_positive("LogitBeta", concentration0=concentration0)
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        a = torch.full((batch, *coordinate_shape), concentration1, device=device)
-        b = torch.full((batch, *coordinate_shape), concentration0, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        a = torch.full(
+            (batch, *coordinate_shape), concentration1, device=device, dtype=dtype
+        )
+        b = torch.full(
+            (batch, *coordinate_shape), concentration0, device=device, dtype=dtype
+        )
         return LogitBeta(a, b)
 
     return FixedDistribution(
@@ -1429,9 +1538,13 @@ def make_fixed_log_gamma(
     _require_positive("LogGamma", rate=rate)
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        conc_t = torch.full((batch, *coordinate_shape), concentration, device=device)
-        rate_t = torch.full((batch, *coordinate_shape), rate, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        conc_t = torch.full(
+            (batch, *coordinate_shape), concentration, device=device, dtype=dtype
+        )
+        rate_t = torch.full(
+            (batch, *coordinate_shape), rate, device=device, dtype=dtype
+        )
         return LogGamma(conc_t, rate_t)
 
     return FixedDistribution(
@@ -1476,8 +1589,10 @@ def make_fixed_exponential(rate: float, codomain: AnySpace) -> FixedDistribution
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        rate_t = torch.full((batch, *coordinate_shape), rate, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        rate_t = torch.full(
+            (batch, *coordinate_shape), rate, device=device, dtype=dtype
+        )
         return D.Exponential(rate_t)
 
     return FixedDistribution(
@@ -1502,8 +1617,10 @@ def make_fixed_halfcauchy(scale: float, codomain: AnySpace) -> FixedDistribution
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.HalfCauchy(scale_t)
 
     return FixedDistribution(
@@ -1528,8 +1645,10 @@ def make_fixed_halfnormal(scale: float, codomain: AnySpace) -> FixedDistribution
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.HalfNormal(scale_t)
 
     return FixedDistribution(
@@ -1558,9 +1677,11 @@ def make_fixed_lognormal(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        loc_t = torch.full((batch, *coordinate_shape), loc, device=device)
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        loc_t = torch.full((batch, *coordinate_shape), loc, device=device, dtype=dtype)
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.LogNormal(loc_t, scale_t)
 
     return FixedDistribution(
@@ -1589,9 +1710,13 @@ def make_fixed_gamma(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        conc_t = torch.full((batch, *coordinate_shape), concentration, device=device)
-        rate_t = torch.full((batch, *coordinate_shape), rate, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        conc_t = torch.full(
+            (batch, *coordinate_shape), concentration, device=device, dtype=dtype
+        )
+        rate_t = torch.full(
+            (batch, *coordinate_shape), rate, device=device, dtype=dtype
+        )
         return D.Gamma(conc_t, rate_t)
 
     return FixedDistribution(
@@ -1646,8 +1771,8 @@ def make_fixed_dirichlet(
         )
     conc_tuple = tuple(conc_values)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        conc_t = torch.tensor(conc_tuple, device=device).expand(batch, d)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        conc_t = torch.tensor(conc_tuple, device=device, dtype=dtype).expand(batch, d)
         return D.Dirichlet(conc_t)
 
     return FixedDistribution(
@@ -1665,9 +1790,9 @@ def make_fixed_truncated_normal(
     """Create a fixed truncated normal with literal parameters."""
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
         params = [
-            torch.full((batch, *coordinate_shape), value, device=device)
+            torch.full((batch, *coordinate_shape), value, device=device, dtype=dtype)
             for value in (mu, sigma, low, high)
         ]
         return _truncated_normal_builder(params)
@@ -1718,8 +1843,10 @@ def make_fixed_categorical(
     else:
         vector = [float(_literal_scalar(values, "Categorical"))] * cardinality
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        parameter = torch.tensor(vector, device=device).expand(batch, cardinality)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        parameter = torch.tensor(vector, device=device, dtype=dtype).expand(
+            batch, cardinality
+        )
         if parameterization == "logits":
             return _ValidatedCategorical(logits=parameter)
         return _ValidatedCategorical(probs=parameter)
@@ -1766,8 +1893,8 @@ def make_fixed_lkj_cholesky(
     if dim < 2:
         raise ValueError(f"LKJCholesky needs a matrix size of at least 2, got {dim}")
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        shape = torch.full((batch,), float(concentration), device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        shape = torch.full((batch,), float(concentration), device=device, dtype=dtype)
         return OnionLKJCholesky(dim, shape)
 
     return FixedDistribution(
@@ -2542,7 +2669,7 @@ def _inline_argument(
     if isinstance(arg, int | float) and not isinstance(arg, bool):
         return "lit", arg
     if isinstance(arg, DrawArgList):
-        return "const", torch.tensor(_list_values(arg))
+        return "const", torch.tensor(_list_values(arg), dtype=torch.float64)
     if isinstance(arg, DrawArgName):
         return "var", arg.text
     if isinstance(arg, DrawArgIndex):
@@ -3796,8 +3923,87 @@ def make_inline_distribution(
         )
         if custom and families is not None
         else None,
+        literal_axes=_literal_axes(
+            family, param_names, param_spec, fam_event_ranks, families
+        ),
     )
     return (morph, tuple(var_name_order) if var_name_order else None)
+
+
+def _literal_axes(
+    family: str,
+    parameters: tuple[str, ...],
+    param_spec: list[tuple[str, int | float | torch.Tensor | None]],
+    event_ranks: tuple[int, ...],
+    families: FamilyCatalog | None = None,
+) -> tuple[tuple[tuple[int, int], ...] | None, ...]:
+    """Where each literal filling a tensor parameter takes its extents.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The parameter names, in argument order, as the source spells them.
+    param_spec : list[tuple[str, int | float | torch.Tensor | None]]
+        The packing of each argument.
+    event_ranks : tuple[int, ...]
+        The intrinsic rank of each parameter.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    tuple[tuple[tuple[int, int], ...] | None, ...]
+        For each literal of a parameter of positive rank, the position
+        of the parameter each of its axes takes its extent from and the
+        negative position of that axis; ``None`` elsewhere.
+
+    Raises
+    ------
+    ValueError
+        If such a literal fills a parameter whose constraint holds only
+        of the tensor as a whole, or one whose extents no other argument
+        fixes.
+    """
+    spread = [
+        position
+        for position, ((kind, _), rank) in enumerate(
+            zip(param_spec, event_ranks, strict=True)
+        )
+        if kind == "lit" and rank >= 1
+    ]
+    if not spread:
+        return (None,) * len(param_spec)
+    record = (families if families is not None else FAMILIES)[
+        FAMILY_ALIASES.get(family, family)
+    ]
+    aliases = PARAMETER_ALIASES.get(family, {})
+    semantic = tuple(aliases.get(name, name) for name in parameters)
+    sources = [
+        semantic[position]
+        for position, (kind, _) in enumerate(param_spec)
+        if kind != "lit"
+    ]
+    axes: list[tuple[tuple[int, int], ...] | None] = [None] * len(param_spec)
+    for position in spread:
+        parameter = record.parameter(semantic[position])
+        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+            raise ValueError(
+                f"{family} takes its {parameters[position]!r} as a tensor under "
+                f"the constraint {parameter.constraint!r}, which holds of the "
+                "tensor as a whole; a single number does not fill it"
+            )
+        try:
+            located = literal_extent_sources(
+                record.effective_shape_signature, semantic[position], sources
+            )
+        except ValueError as error:
+            raise ValueError(f"{family}: {error}") from error
+        axes[position] = tuple(
+            (semantic.index(source), axis) for source, axis in located
+        )
+    return tuple(axes)
 
 
 def _registry_integer_parameters(
@@ -3917,19 +4123,21 @@ def _make_fixed_selected_parameters(
             )
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
         values: dict[str, torch.Tensor] = {}
         for name, value, integer in zip(parameters, evaluated, integers, strict=True):
-            dtype = torch.float64 if integer else torch.get_default_dtype()
+            parameter_dtype = torch.float64 if integer else dtype
             if isinstance(value, (list, tuple)):
-                literal = torch.as_tensor(value, device=device, dtype=dtype)
+                literal = torch.as_tensor(value, device=device, dtype=torch.float64).to(
+                    parameter_dtype
+                )
                 tensor = literal.expand(batch, *literal.shape)
             else:
                 tensor = torch.full(
                     (batch, *coordinate_shape),
                     float(_literal_scalar(value, family)),
                     device=device,
-                    dtype=dtype,
+                    dtype=parameter_dtype,
                 )
             values[name] = _selected_clamp(spec, name, tensor)
         alternative = _ALTERNATIVE_BUILDERS.get((family, parameters))
@@ -4129,16 +4337,16 @@ def _build_generic_fixed_factory(spec: FamilySpec) -> Callable:
                 float(param.inline_clamp(torch.tensor(f, dtype=torch.float64)).item())
             )
 
-        def builder(batch: int, device: torch.device) -> D.Distribution:
+        def builder(
+            batch: int, device: torch.device, dtype: torch.dtype
+        ) -> D.Distribution:
             kwargs = {}
             for param, val in zip(spec.params, clamped_floats):
                 kwargs[param.name] = torch.full(
                     (batch, *coordinate_shape),
                     val,
                     device=device,
-                    dtype=torch.float64
-                    if param.kind == "integer"
-                    else torch.get_default_dtype(),
+                    dtype=torch.float64 if param.kind == "integer" else dtype,
                 )
             return spec.dist_class(**kwargs)
 
