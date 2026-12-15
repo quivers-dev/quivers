@@ -12,12 +12,15 @@ import pytest
 import scipy.linalg
 import torch
 
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads, parse
+from quivers.program import HostValue, Program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelNative, KernelRefused, SingularSystem
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
 
 _PROGRAM = """
 object Resp : FinSet 3
@@ -71,6 +74,20 @@ def _closed_form_mean() -> torch.Tensor:
     )
 
 
+def _compiled(program: Program) -> MonadicProgram:
+    """The compiled runtime of a loaded program."""
+    morphism = program.morphism
+    assert isinstance(morphism, MonadicProgram)
+    return morphism
+
+
+def _host(value: torch.Tensor) -> HostValue:
+    """A tensor as nested host tuples."""
+    if value.dim() == 0:
+        return float(value)
+    return tuple(_host(row) for row in value)
+
+
 def _log_joints(
     program_text: str, data: dict[str, torch.Tensor]
 ) -> tuple[float, float]:
@@ -78,13 +95,14 @@ def _log_joints(
     program = loads(program_text)
     run = program.run(
         "model",
-        data={name: value.tolist() for name, value in {**data, "y": _Y}.items()},
+        data={name: _host(value) for name, value in {**data, "y": _Y}.items()},
         sites={"s": _S},
     )
-    compiled = program.morphism.log_joint(
+    compiled = _compiled(program).log_joint(
         torch.zeros(1, dtype=torch.long),
         {**data, "y": _Y, "s": torch.tensor(_S, dtype=torch.float64)},
     )
+    assert run.log_joint is not None
     return float(run.log_joint), float(compiled.squeeze())
 
 
@@ -160,7 +178,7 @@ def test_a_singular_system_aborts_the_run_on_both_machines():
         )
     assert failed.value.diagnostic.code == "linalg:singular-system"
     with pytest.raises(SingularSystem) as raised:
-        program.morphism.log_joint(
+        _compiled(program).log_joint(
             torch.zeros(1, dtype=torch.long),
             {
                 "a": torch.tensor(singular, dtype=torch.float64),
@@ -249,7 +267,10 @@ def test_each_target_renders_a_declared_spelling_or_refuses_by_declaration(
     module = parse(_TRANSPILED.replace("{expr}", call).replace("{use}", use))
     spec = TENSOR_KERNELS[name]
     spelling = spec.spelling(target)
-    if isinstance(spelling, KernelNative) and not spec.options and not spec.outputs:
+    if isinstance(spelling, KernelNative) and (
+        target in KEYWORD_CALL_TARGETS
+        or not (spelling.keywords or spelling.constants or spec.outputs)
+    ):
         rendered = _rendered(transpile(module, target=target))
         assert ".".join(spelling.path) in rendered
         if spelling.import_path:

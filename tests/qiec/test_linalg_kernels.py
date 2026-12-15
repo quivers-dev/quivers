@@ -41,8 +41,36 @@ _LINALG = sorted(
 )
 
 
-def _kernel(name: str) -> Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]:
-    """The eager callable of a kernel."""
+def _kernel(name: str) -> Callable[..., torch.Tensor]:
+    """The eager callable of a kernel with one tensor result."""
+    call = eager_kernel(name)
+
+    def single(
+        *operands: torch.Tensor | float, **options: bool | int | float | str
+    ) -> torch.Tensor:
+        result = call(*operands, **options)
+        assert isinstance(result, torch.Tensor)
+        return result
+
+    return single
+
+
+def _record(name: str) -> Callable[..., tuple[torch.Tensor, ...]]:
+    """The eager callable of a kernel with a record result, fields in label order."""
+    call = eager_kernel(name)
+
+    def fields(
+        *operands: torch.Tensor | float, **options: bool | int | float | str
+    ) -> tuple[torch.Tensor, ...]:
+        result = call(*operands, **options)
+        assert isinstance(result, tuple)
+        return result
+
+    return fields
+
+
+def _any(name: str) -> Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]:
+    """The eager callable of any kernel."""
     return eager_kernel(name)
 
 
@@ -72,8 +100,21 @@ def _np(tensor: torch.Tensor) -> np.ndarray:
     return tensor.detach().numpy()
 
 
+def _scipy_function(
+    function: Callable[
+        [np.ndarray], np.ndarray | tuple[np.ndarray, float | np.floating]
+    ],
+    matrix: torch.Tensor,
+) -> np.ndarray:
+    """The real part of a SciPy matrix function, which may return an error estimate too."""
+    result = function(_np(matrix))
+    assert isinstance(result, np.ndarray)
+    return np.real(result)
+
+
 def _close(
-    actual: torch.Tensor | np.ndarray, expected: torch.Tensor | np.ndarray
+    actual: torch.Tensor | np.ndarray | float | np.floating,
+    expected: torch.Tensor | np.ndarray | float | np.floating,
 ) -> None:
     torch.testing.assert_close(
         torch.as_tensor(actual, dtype=torch.float64),
@@ -145,7 +186,7 @@ def test_determinants_agree_with_numpy():
     spd = _spd(5)
     _close(_kernel("det")(a), np.linalg.det(_np(a)))
     sign, logabs = np.linalg.slogdet(_np(flipped))
-    result = _kernel("slogdet")(flipped)
+    result = _record("slogdet")(flipped)
     assert isinstance(result, tuple)
     # The record's fields come in label order: logabs, sign.
     _close(result[0], logabs)
@@ -156,7 +197,7 @@ def test_determinants_agree_with_numpy():
 def test_spectral_decompositions_agree_with_numpy():
     spd = _spd(5)
     values, vectors = (torch.as_tensor(part) for part in np.linalg.eigh(_np(spd)))
-    eigh = _kernel("eigh")(spd)
+    eigh = _record("eigh")(spd)
     assert isinstance(eigh, tuple)
     # Labels in order: values, vectors. Eigenvectors are compared up to sign.
     _close(eigh[0], values)
@@ -165,14 +206,14 @@ def test_spectral_decompositions_agree_with_numpy():
     for rows, columns in ((5, 3), (3, 5)):
         a = _matrix(rows, columns, seed=rows)
         u, s, vh = np.linalg.svd(_np(a), full_matrices=False)
-        svd = _kernel("svd")(a)
+        svd = _record("svd")(a)
         assert isinstance(svd, tuple)
         # Labels in order: s, u, v.
         _close(svd[0], s)
         _close(svd[1].abs(), np.abs(u))
         _close(svd[2].abs(), np.abs(vh.T))
         _close(svd[1] @ torch.diag(svd[0]) @ svd[2].mT, a)
-        full = _kernel("svd")(a, full=True)
+        full = _record("svd")(a, full=True)
         assert isinstance(full, tuple)
         assert full[1].shape == (rows, rows) and full[2].shape == (columns, columns)
         _close(_kernel("svdvals")(a), s)
@@ -182,7 +223,7 @@ def test_spectral_decompositions_agree_with_numpy():
 @pytest.mark.parametrize("shape", [(5, 3), (3, 5)])
 def test_qr_reconstructs_with_an_orthonormal_factor(mode, shape):
     a = _matrix(*shape)
-    result = _kernel("qr")(a, mode=mode)
+    result = _record("qr")(a, mode=mode)
     assert isinstance(result, tuple)
     q, r = result
     expected_q, expected_r = np.linalg.qr(_np(a), mode=mode)
@@ -209,7 +250,13 @@ def test_pseudo_inverses_and_least_squares_agree_with_numpy():
         np.linalg.lstsq(_np(a), _np(b[:, 0]), rcond=1e-12)[0],
     )
     rank = _kernel("matrix_rank")(deficient, 1e-10)
-    assert int(rank) == 3 == np.linalg.matrix_rank(_np(deficient), rtol=1e-10)
+    assert (
+        int(rank)
+        == 3
+        == np.linalg.matrix_rank(
+            _np(deficient), tol=1e-10 * float(torch.linalg.svdvals(deficient)[0])
+        )
+    )
 
 
 def test_pinv_cuts_singular_values_below_the_given_tolerance():
@@ -231,14 +278,14 @@ def test_matrix_functions_agree_with_scipy():
     _close(_kernel("matrix_power")(a, n=-2), np.linalg.matrix_power(_np(a), -2))
     _close(_kernel("matrix_power")(a, n=0), np.eye(4))
     _close(_kernel("expm")(a), scipy.linalg.expm(_np(a)))
-    _close(_kernel("logm_spd")(spd), scipy.linalg.logm(_np(spd)).real)
-    _close(_kernel("sqrtm_spd")(spd), scipy.linalg.sqrtm(_np(spd)).real)
+    _close(_kernel("logm_spd")(spd), _scipy_function(scipy.linalg.logm, spd))
+    _close(_kernel("sqrtm_spd")(spd), _scipy_function(scipy.linalg.sqrtm, spd))
     # SciPy's fractional_matrix_power (a Schur-Pade method) is accurate to
     # about 1e-8 here, so the reference is the spectral definition in NumPy.
     values, vectors = np.linalg.eigh(_np(spd))
     _close(_kernel("powm_spd")(spd, 0.3), (vectors * values**0.3) @ vectors.T)
     _close(_kernel("powm_spd")(spd, 1.0), spd)
-    _close(_kernel("powm_spd")(spd, 0.5), scipy.linalg.sqrtm(_np(spd)).real)
+    _close(_kernel("powm_spd")(spd, 0.5), _scipy_function(scipy.linalg.sqrtm, spd))
     root = _kernel("sqrtm_spd")(spd)
     assert isinstance(root, torch.Tensor)
     _close(root @ root, spd)
@@ -350,14 +397,14 @@ _GRADIENT_CASES: dict[
     ),
     "inverse": ((_general(3),), lambda a: (_kernel("inverse")(a),)),
     "det": ((_general(3),), lambda a: (_kernel("det")(a),)),
-    "slogdet": ((_general(3),), lambda a: (_scalar_outputs(_kernel("slogdet")(a))[0],)),
+    "slogdet": ((_general(3),), lambda a: (_scalar_outputs(_record("slogdet")(a))[0],)),
     "logdet_pd": ((_spd(3),), lambda a: (_kernel("logdet_pd")(_symmetric(a)),)),
     "eigh": (
         (_spd(3),),
         lambda a: tuple(
             part if index == 0 else part * part
             for index, part in enumerate(
-                _scalar_outputs(_kernel("eigh")(_symmetric(a)))
+                _scalar_outputs(_record("eigh")(_symmetric(a)))
             )
         ),
     ),
@@ -366,11 +413,11 @@ _GRADIENT_CASES: dict[
         (_matrix(4, 3),),
         lambda a: tuple(
             part if index == 0 else part * part
-            for index, part in enumerate(_scalar_outputs(_kernel("svd")(a)))
+            for index, part in enumerate(_scalar_outputs(_record("svd")(a)))
         ),
     ),
     "svdvals": ((_matrix(4, 3),), lambda a: (_kernel("svdvals")(a),)),
-    "qr": ((_matrix(4, 3),), lambda a: _scalar_outputs(_kernel("qr")(a))),
+    "qr": ((_matrix(4, 3),), lambda a: _scalar_outputs(_record("qr")(a))),
     "pinv": ((_matrix(4, 3),), lambda a: (_kernel("pinv")(a, 1e-12),)),
     "lstsq": (
         (_matrix(4, 3), _matrix(4, 2)),
@@ -480,11 +527,11 @@ def _batched_case(
 @pytest.mark.parametrize("name", _LINALG)
 def test_batched_calls_equal_looped_calls(name):
     operands, options = _batched_case(name)
-    batched = _scalar_outputs(_kernel(name)(*operands, **options))
+    batched = _scalar_outputs(_any(name)(*operands, **options))
     for i in range(2):
         for j in range(3):
             looped = _scalar_outputs(
-                _kernel(name)(*(operand[i, j] for operand in operands), **options)
+                _any(name)(*(operand[i, j] for operand in operands), **options)
             )
             for whole, single in zip(batched, looped, strict=True):
                 if name in ("eigh", "svd"):
@@ -628,7 +675,7 @@ _RHS = torch.tensor([1.0, 1.0], dtype=torch.float64)
 )
 def test_singular_and_indefinite_inputs_raise_a_typed_failure(name, operands, options):
     with pytest.raises(SingularSystem) as raised:
-        _kernel(name)(*operands, **options)
+        _any(name)(*operands, **options)
     assert raised.value.code == "linalg:singular-system"
     assert name in str(raised.value)
 
@@ -667,7 +714,7 @@ def test_kernels_run_at_many_positions_and_refuse_a_failing_one(
         return sum(
             (
                 part.sum()
-                for part in _scalar_outputs(_kernel(name)(matrix, *operands, **options))
+                for part in _scalar_outputs(_any(name)(matrix, *operands, **options))
             ),
             start=torch.zeros((), dtype=torch.float64),
         )
@@ -689,7 +736,7 @@ def test_kernel_results_are_plain_tensors_without_a_conjugate_view():
     assert isinstance(adjoint, torch.Tensor)
     assert not adjoint.is_conj() and not adjoint.is_neg()
     np.testing.assert_array_equal(adjoint.numpy(), a.numpy().conj().T)
-    svd = _kernel("svd")(a)
+    svd = _record("svd")(a)
     assert isinstance(svd, tuple)
     assert not any(part.is_conj() or part.is_neg() for part in svd)
     reconstructed = svd[1] @ torch.diag(svd[0]).to(a.dtype) @ svd[2].mH

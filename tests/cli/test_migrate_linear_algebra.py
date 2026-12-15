@@ -46,14 +46,14 @@ def test_the_feature_declares_every_new_builtin_as_a_contextual_keyword() -> Non
 def test_a_computation_named_solve_is_still_called() -> None:
     program = loads(_PROBES["computation-named-like-a-builtin"].source.decode())
     # The user's solve divides; the builtin would refuse two scalars.
-    assert float(program.run("use", 3.0).value) == 1.5
+    assert torch.as_tensor(program.run("use", 3.0).value).item() == 1.5
 
 
 def test_parameters_locals_and_local_functions_shadow_the_builtins() -> None:
     source = _PROBES["parameters-and-locals-named-like-builtins"].source.decode()
     program = loads(source)
     # inverse = sum(det) = 6, outer(6) = 6 * trace, diagonal = 3.
-    assert float(program.run("use", 0.5, (1.0, 2.0, 3.0)).value) == 3.0
+    assert torch.as_tensor(program.run("use", 0.5, (1.0, 2.0, 3.0)).value).item() == 3.0
 
 
 def test_the_new_calls_compute_their_documented_values() -> None:
