@@ -303,7 +303,8 @@ def test_realistic_sparse_solve(parity: ParityRecorder) -> None:
 def test_realistic_pointwise(parity: ParityRecorder) -> None:
     program = _program(
         "x : Real[Fin Long]",
-        "    let m = softplus(x) * exp(-x * x) + log1p(x * x) + lgamma(x * x + 1.0)",
+        "    let q = x * x\n"
+        "    let m = softplus(x) * exp(-q) + log1p(q) + lgamma(q + 1.0)",
         "Long",
     )
     generator = _generator()
