@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 from abc import abstractmethod
 import math
+import operator
 from collections.abc import (
     Callable,
     Collection,
@@ -1461,6 +1462,90 @@ def _builtin_applied(
             ) from error
 
     return _builtin_call
+
+
+def _divide(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Tensor:
+    """Divide, truncating toward zero when both operands are integral.
+
+    Parameters
+    ----------
+    left, right : torch.Tensor | float
+        The operands; at least one is a tensor.
+
+    Returns
+    -------
+    torch.Tensor
+        The quotient: exact for real operands, truncated for integers.
+    """
+    if (isinstance(left, torch.Tensor) and not left.is_floating_point()) and (
+        isinstance(right, torch.Tensor) and not right.is_floating_point()
+    ):
+        return torch.div(left, right, rounding_mode="trunc")
+    return cast("torch.Tensor", left / right)
+
+
+def _tensor_operator(
+    operation: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
+) -> Callable[[torch.Tensor | float, torch.Tensor | float], torch.Tensor]:
+    """An operation of two tensors applied to a tensor and a number too.
+
+    Parameters
+    ----------
+    operation : Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+        A torch operation whose first operand must be a tensor.
+
+    Returns
+    -------
+    Callable[[torch.Tensor | float, torch.Tensor | float], torch.Tensor]
+        The operation, a number operand read as a tensor.
+    """
+
+    def apply(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Tensor:
+        return operation(torch.as_tensor(left), torch.as_tensor(right))
+
+    return apply
+
+
+#: The operation of each binary operator of a let expression, on two tensors
+#: or a tensor and a number; each broadcasts its operands.
+_LET_OPERATORS: Mapping[
+    str, Callable[[torch.Tensor | float, torch.Tensor | float], torch.Tensor]
+] = cast(
+    "Mapping[str, Callable[[torch.Tensor | float, torch.Tensor | float], torch.Tensor]]",
+    {
+        "+": operator.add,
+        "-": operator.sub,
+        "*": operator.mul,
+        "/": _divide,
+        "%": _tensor_operator(torch.fmod),
+        "==": operator.eq,
+        "!=": operator.ne,
+        "<": operator.lt,
+        "<=": operator.le,
+        ">": operator.gt,
+        ">=": operator.ge,
+        "&&": _tensor_operator(torch.logical_and),
+        "||": _tensor_operator(torch.logical_or),
+    },
+)
+
+
+def _real_literal(node: LetExprNode) -> float | None:
+    """The value of a real (non-integral) number literal.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        A let expression.
+
+    Returns
+    -------
+    float | None
+        The literal's value, or ``None`` for any other expression.
+    """
+    if isinstance(node, LetExprLiteral) and not node.integral:
+        return float(node.value)
+    return None
 
 
 def _family_log_prob(arguments: list[LetValue]) -> torch.Tensor:
@@ -9347,49 +9432,35 @@ class _ProgramsMixin:
         if isinstance(node, LetExprBinOp):
             left_fn = _ProgramsMixin._compile_let_expr(node.left, globals_=globals_)
             right_fn = _ProgramsMixin._compile_let_expr(node.right, globals_=globals_)
-            op = node.op
+            apply_operator = _LET_OPERATORS.get(node.op)
+            if apply_operator is None:
+                raise CompileError(f"unknown operator: {node.op}")
+            left_scalar = _real_literal(node.left)
+            right_scalar = _real_literal(node.right)
 
             def _binop(env: dict) -> torch.Tensor:
-                l = left_fn(env)
-                r = right_fn(env)
+                # A real literal beside a floating tensor applies as a
+                # number, which takes the tensor's dtype exactly as a
+                # dimensionless tensor of the literal would.
+                if left_scalar is not None and right_scalar is None:
+                    r = right_fn(env)
+                    if isinstance(r, torch.Tensor) and r.is_floating_point():
+                        return apply_operator(left_scalar, r)
+                    l = left_fn(env)
+                elif right_scalar is not None and left_scalar is None:
+                    l = left_fn(env)
+                    if isinstance(l, torch.Tensor) and l.is_floating_point():
+                        return apply_operator(l, right_scalar)
+                    r = right_fn(env)
+                else:
+                    l = left_fn(env)
+                    r = right_fn(env)
                 # Promote scalar / int values to tensors.
                 if not isinstance(l, torch.Tensor):
                     l = torch.tensor(float(l))
                 if not isinstance(r, torch.Tensor):
                     r = torch.tensor(float(r))
-                l, r = torch.broadcast_tensors(l, r)
-                if op == "+":
-                    return l + r
-                elif op == "-":
-                    return l - r
-                elif op == "*":
-                    return l * r
-                elif op == "/":
-                    # Integer division truncates toward zero; real
-                    # division is exact.
-                    if not (l.is_floating_point() or r.is_floating_point()):
-                        return torch.div(l, r, rounding_mode="trunc")
-                    return l / r
-                elif op == "%":
-                    # The remainder of the truncating division.
-                    return torch.fmod(l, r)
-                elif op == "==":
-                    return l == r
-                elif op == "!=":
-                    return l != r
-                elif op == "<":
-                    return l < r
-                elif op == "<=":
-                    return l <= r
-                elif op == ">":
-                    return l > r
-                elif op == ">=":
-                    return l >= r
-                elif op == "&&":
-                    return torch.logical_and(l, r)
-                elif op == "||":
-                    return torch.logical_or(l, r)
-                raise ValueError(f"unknown operator: {op}")
+                return apply_operator(l, r)
 
             return _binop
         if isinstance(node, LetExprUnaryOp):
