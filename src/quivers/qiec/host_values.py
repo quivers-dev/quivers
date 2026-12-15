@@ -134,6 +134,40 @@ def _tensor_reads_as(item: torch.Tensor, kind: str) -> bool:
     return kind in ("real", "complex")
 
 
+def _complex_entries(value: object) -> object:
+    """Read the JSON form of complex numbers in a value.
+
+    JSON has no complex number, so a complex entry is written as the
+    object ``{"re": x, "im": y}`` of two real numbers; a real number is
+    the complex number with zero imaginary part as it stands. Arrays are
+    read entry by entry, and anything else is left for the kind check to
+    refuse.
+
+    Parameters
+    ----------
+    value : object
+        The host value at a complex type.
+
+    Returns
+    -------
+    object
+        The value with each ``{"re", "im"}`` object read as a Python
+        ``complex``.
+    """
+    if isinstance(value, list | tuple):
+        return tuple(_complex_entries(item) for item in value)
+    if (
+        isinstance(value, Mapping)
+        and set(value) == {"re", "im"}
+        and all(
+            isinstance(value[part], Real) and not isinstance(value[part], bool)
+            for part in ("re", "im")
+        )
+    ):
+        return complex(float(value["re"]), float(value["im"]))
+    return value
+
+
 def _number(
     type_: TypeExpr,
     kind: str,
@@ -217,6 +251,8 @@ def _number(
     if shape is not None and shape[1]:
         # an entry is refused at its own type, the tensor's element
         expected = render_static(shape[0])
+    if kind == "complex" and not isinstance(value, torch.Tensor):
+        value = _complex_entries(value)
     if not isinstance(value, torch.Tensor):
         check(value, path)
     return value if numbers is None else machine_value(type_, value, numbers)

@@ -3331,7 +3331,8 @@ def _json_value(value: object) -> object:
     -------
     object
         JSON scalars unchanged; an exact rational as its ``p/q`` text, so it
-        is never rounded; bytes as a hex object; tuples and lists as
+        is never rounded; a complex number as the object ``{"re", "im"}``
+        of its parts, the form a complex argument is read from; bytes as a hex object; tuples and lists as
         lists; mappings and runtime records as objects with string keys;
         runtime variants as objects with one key, the label, holding the
         payload; runtime constructors as objects naming their constructor, static
@@ -3342,6 +3343,8 @@ def _json_value(value: object) -> object:
         return value
     if isinstance(value, Fraction):
         return str(value)
+    if isinstance(value, complex):
+        return {"re": value.real, "im": value.imag}
     if isinstance(value, torch.Tensor):
         return _json_value(host_value(value))
     if isinstance(value, bytes):
