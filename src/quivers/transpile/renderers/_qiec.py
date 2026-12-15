@@ -1457,6 +1457,8 @@ def _free_runtime_capture(
             value(item.value, locally_bound)
         elif isinstance(item, IRQiecKernelMatrix):
             value(item.inputs, locally_bound)
+            value(item.length_scale, locally_bound)
+            value(item.amplitude, locally_bound)
         elif isinstance(item, IRQiecAffineMap):
             value(item.weight, locally_bound)
             value(item.bias, locally_bound)
@@ -1566,6 +1568,8 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
             value(item.value)
         elif isinstance(item, IRQiecKernelMatrix):
             value(item.inputs)
+            value(item.length_scale)
+            value(item.amplitude)
         elif isinstance(item, IRQiecAffineMap):
             value(item.weight)
             value(item.bias)

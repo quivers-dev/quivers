@@ -882,7 +882,8 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
         return KernelMatrix(
             inputs=substitute_value(value.inputs, substitution),
             kernel=value.kernel,
-            length_scale=value.length_scale,
+            length_scale=substitute_value(value.length_scale, substitution),
+            amplitude=substitute_value(value.amplitude, substitution),
             jitter=value.jitter,
             result_type=substitute_type(value.result_type, substitution),
         )

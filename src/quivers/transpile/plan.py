@@ -2015,7 +2015,15 @@ class _ProgramWalk:
                 return IRArgRef(name=base.name, indices=(*base.indices, index))
         if isinstance(value, KernelMatrix):
             inputs = value.inputs
-            if isinstance(inputs, Var):
+            length_scale = value.length_scale
+            amplitude = value.amplitude
+            if (
+                isinstance(inputs, Var)
+                and isinstance(length_scale, LiteralValue)
+                and isinstance(length_scale.value, int | float)
+                and isinstance(amplitude, LiteralValue)
+                and amplitude.value == 1
+            ):
                 shape = tensor_shape(inputs.local.type)
                 size = (
                     shape[1][0].value
@@ -2027,7 +2035,7 @@ class _ProgramWalk:
                 )
                 return IRArgKernel(
                     kernel=value.kernel,
-                    length_scale=value.length_scale,
+                    length_scale=float(length_scale.value),
                     x_name=inputs.local.name,
                     grid_size=size,
                     jitter=value.jitter,

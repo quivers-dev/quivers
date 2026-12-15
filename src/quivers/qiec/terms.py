@@ -470,6 +470,10 @@ class SegmentSum(QiecModel):
 class KernelMatrix(QiecModel):
     """A positive-definite covariance over input locations.
 
+    The ``rbf`` matrix has entries
+    ``amplitude^2 exp(-(x_i - x_j)^2 / (2 length_scale^2))``, with
+    ``jitter`` added on the diagonal.
+
     Parameters
     ----------
     inputs
@@ -477,7 +481,10 @@ class KernelMatrix(QiecModel):
     kernel
         The kernel's name; ``"rbf"`` is the squared-exponential kernel.
     length_scale
-        The kernel's length scale.
+        The kernel's length scale, a positive ``Real``.
+    amplitude
+        The kernel's amplitude, a positive ``Real`` whose square scales
+        the matrix.
     jitter
         The diagonal added for numerical positive definiteness.
     result_type
@@ -488,7 +495,8 @@ class KernelMatrix(QiecModel):
 
     inputs: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     kernel: str
-    length_scale: float
+    length_scale: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    amplitude: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     jitter: float
     result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["kernel_matrix"] = "kernel_matrix"

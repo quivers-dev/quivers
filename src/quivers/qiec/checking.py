@@ -3235,11 +3235,28 @@ def infer_value(
                 f"unknown kernel {value.kernel!r}; the kernels are rbf",
                 "qiec-distribution",
             )
-        if not value.length_scale > 0 or value.jitter < 0:
+        for role, hyperparameter in (
+            ("length scale", value.length_scale),
+            ("amplitude", value.amplitude),
+        ):
+            hyper = infer_value(hyperparameter, registry, context)
+            if hyper != REAL:
+                raise KernelError(
+                    f"a kernel matrix's {role} is a Real, not {hyper!r}",
+                    "qiec-distribution",
+                )
+            if isinstance(hyperparameter, LiteralValue) and not (
+                isinstance(hyperparameter.value, int | float)
+                and hyperparameter.value > 0
+            ):
+                raise KernelError(
+                    f"a kernel matrix needs a positive {role}, not "
+                    f"{hyperparameter.value!r}",
+                    "qiec-distribution",
+                )
+        if value.jitter < 0:
             raise KernelError(
-                "a kernel matrix needs a positive length scale and a "
-                "nonnegative jitter",
-                "qiec-distribution",
+                "a kernel matrix needs a nonnegative jitter", "qiec-distribution"
             )
         expected = tensor_type(REAL, (shape[1][0], shape[1][0]))
         if value.result_type != expected:

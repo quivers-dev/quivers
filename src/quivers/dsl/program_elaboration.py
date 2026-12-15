@@ -14476,7 +14476,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     KernelMatrix(
                         inputs=Var(local=inputs),
                         kernel="rbf",
-                        length_scale=float(length_scale),
+                        length_scale=LiteralValue(value=float(length_scale), type=REAL),
+                        amplitude=LiteralValue(value=1.0, type=REAL),
                         jitter=1e-8,
                         result_type=tensor_type(REAL, (grid.size, grid.size)),
                     ),

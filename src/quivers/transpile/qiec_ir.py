@@ -1203,6 +1203,8 @@ class IRQiecKernelMatrix(IRQiecValue):
         The kernel's name.
     length_scale
         Its length scale.
+    amplitude
+        Its amplitude, whose square scales the matrix.
     jitter
         The diagonal jitter.
     result_type
@@ -1213,7 +1215,8 @@ class IRQiecKernelMatrix(IRQiecValue):
 
     inputs: IRQiecValue
     kernel: str
-    length_scale: float
+    length_scale: IRQiecValue
+    amplitude: IRQiecValue
     jitter: float
     result_type: IRQiecStatic
     kind: Literal["kernel_matrix"] = "kernel_matrix"
@@ -2673,7 +2676,8 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return IRQiecKernelMatrix(
             inputs=cast(IRQiecValue, _convert(value.inputs)),
             kernel=value.kernel,
-            length_scale=value.length_scale,
+            length_scale=cast(IRQiecValue, _convert(value.length_scale)),
+            amplitude=cast(IRQiecValue, _convert(value.amplitude)),
             jitter=value.jitter,
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
@@ -3476,7 +3480,10 @@ _GENERIC_RUNTIME = QiecTargetCapabilities(
 )
 _PYRO_RUNTIME = _GENERIC_RUNTIME.with_(
     features=_GENERIC_RUNTIME.features
-    | {"strict-scalar-comparison", "strict-scalar-division"}
+    | {"strict-scalar-comparison", "strict-scalar-division", "complex"}
+)
+_NUMPYRO_RUNTIME = _GENERIC_RUNTIME.with_(
+    features=_GENERIC_RUNTIME.features | {"complex"}
 )
 _STAN_STATIC = QiecTargetCapabilities(
     features=frozenset(
@@ -3511,7 +3518,8 @@ def capabilities_for_target(target: str) -> QiecTargetCapabilities:
 
     The eight host-language backends lower the shared core through the
     QIEC runtime ABI. Pyro additionally supports partial scalar comparison
-    and division.
+    and division, and Pyro and NumPyro, whose hosts have complex dtypes,
+    complex numbers.
     Stan admits closed, monomorphic, effect-free scalar
     computations as user-defined functions: binds, shared value bindings,
     scalar primitives, conditionals, calls, and recursion. BUGS and JAGS admit only
@@ -3531,8 +3539,9 @@ def capabilities_for_target(target: str) -> QiecTargetCapabilities:
     normalized = target.removeprefix("qvr-").lower()
     if normalized == "pyro":
         return _PYRO_RUNTIME
+    if normalized == "numpyro":
+        return _NUMPYRO_RUNTIME
     if normalized in {
-        "numpyro",
         "pymc",
         "edward2",
         "turing",
@@ -3671,6 +3680,8 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecKernelMatrix):
             required.add("kernel-matrix")
             value(item.inputs)
+            value(item.length_scale)
+            value(item.amplitude)
         elif isinstance(item, IRQiecAffineMap):
             required.add("affine-map")
             value(item.weight)
