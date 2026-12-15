@@ -1,0 +1,1001 @@
+"""``qvr ci``: repository layout, source staging, and the release gates.
+
+Every gate is shown refusing its mutation: a member outside the members
+directory, a member named unlike its directory, a sibling declared by short
+name or by another publisher, an unsatisfied sibling minimum, a cycle, an
+understated workspace version, a member tag or another version's tag on the
+release, a bootstrap path naming another package, an unused pin, and a
+required-job set missing one member or one system. The release functions
+run against an in-memory record repository; nothing reaches the network.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+
+import pytest
+
+from quivers.packages import atindex, ci
+from quivers.packages.atnames import (
+    COLLECTION,
+    PACKAGE_COLLECTION,
+    WORKSPACE_RELEASE_COLLECTION,
+    package_uri,
+)
+from quivers.packages.atrepo import JsonObject, JsonValue, StoredRecord
+from quivers.packages.git import GitCache
+from quivers.packages.index import IndexEntry, IndexRequirement
+from quivers.packages.lockfile import LockedModule
+from quivers.packages.versions import Version
+
+from tests.packages._support import commit_all, git, isolate_git
+
+DID = "did:plc:" + "a" * 24
+OTHER = "did:plc:" + "b" * 24
+SLUG = "example/grammars"
+URL = f"https://github.com/{SLUG}.git"
+
+
+@pytest.fixture(autouse=True)
+def _git_identity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    isolate_git(monkeypatch, tmp_path)
+
+
+def _member(
+    root: Path,
+    name: str,
+    version: str = "0.1.0",
+    dependencies: Mapping[str, str] | None = None,
+    *,
+    directory: str = "",
+) -> Path:
+    path = root / (directory or f"packages/{name}")
+    (path / name).mkdir(parents=True, exist_ok=True)
+    lines = [
+        "[package]",
+        f'name = "{name}"',
+        f'version = "{version}"',
+        f'modules = ["{name}"]',
+        "",
+        "[dependencies]",
+    ]
+    for dependency, declaration in (dependencies or {}).items():
+        lines.append(f"{dependency} = {declaration}")
+    (path / "qvr.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (path / f"{name}.qvr.md").write_text(f"# {name}\n", encoding="utf-8")
+    (path / "README.md").write_text(f"See [{name}]({name}.qvr.md).\n", encoding="utf-8")
+    return path
+
+
+def _sibling(name: str, version: str = "0.1.0", publisher: str = DID) -> str:
+    return f'{{ version = "{version}", package = "@{publisher}/{name}" }}'
+
+
+def _workspace(
+    root: Path,
+    members: Mapping[str, Mapping[str, str]],
+    *,
+    version: str = "0.1.0",
+    extra: str = "",
+) -> Path:
+    for name, dependencies in members.items():
+        _member(root, name, dependencies=dependencies)
+    listed = ", ".join(f'"packages/{name}"' for name in members)
+    (root / "qvr-workspace.toml").write_text(
+        f"[workspace]\nmembers = [{listed}]\n", encoding="utf-8"
+    )
+    (root / ".github").mkdir(exist_ok=True)
+    (root / ".github" / "qvr-ci.toml").write_text(
+        "[release]\n"
+        f'repository = "{SLUG}"\n'
+        'branch = "main"\n'
+        f'publisher = "{DID}"\n'
+        f'index = "{DID}"\n'
+        f'version = "{version}"\n'
+        'workspace = "grammars"\n'
+        'display_name = "Grammars"\n'
+        'description = "Grammar formalisms."\n' + extra,
+        encoding="utf-8",
+    )
+    return root
+
+
+GRAMMARS = {
+    "grammar": {},
+    "categorial": {"grammar": _sibling("grammar")},
+    "ccg": {"grammar": _sibling("grammar"), "categorial": _sibling("categorial")},
+}
+
+
+@pytest.fixture
+def grammars(tmp_path: Path) -> Path:
+    return _workspace(tmp_path / "grammars", GRAMMARS)
+
+
+def _config(root: Path) -> ci.CiConfig:
+    return ci.read_config(root)
+
+
+# Layout -------------------------------------------------------------------
+
+
+def test_layout_lists_members_in_dependency_order(
+    grammars: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "github-output"
+    checks = ci.layout(
+        grammars,
+        _config(grammars),
+        previous=lambda: None,
+        environ={"GITHUB_OUTPUT": str(output)},
+    )
+    assert checks == ("grammar", "categorial", "ccg")
+    assert output.read_text() == 'members=["grammar", "categorial", "ccg"]\n'
+
+
+def test_member_outside_the_members_directory(grammars: Path) -> None:
+    _member(grammars, "mg", directory="extras/mg")
+    (grammars / "qvr-workspace.toml").write_text(
+        '[workspace]\nmembers = ["packages/grammar", "extras/mg"]\n'
+    )
+    with pytest.raises(ci.CiError, match="directly under packages/"):
+        ci.member_manifests(grammars, _config(grammars))
+
+
+def test_member_named_unlike_its_directory(grammars: Path) -> None:
+    manifest = grammars / "packages" / "ccg" / "qvr.toml"
+    manifest.write_text(manifest.read_text().replace('name = "ccg"', 'name = "cg"'))
+    with pytest.raises(ci.CiError, match="directory is its package name"):
+        ci.member_manifests(grammars, _config(grammars))
+
+
+@pytest.mark.parametrize(
+    ("declaration", "message"),
+    [
+        ('"0.1.0"', "is a sibling and must be declared"),
+        (_sibling("grammar", publisher=OTHER), "is a sibling and must be declared"),
+        ('{ version = "0.1.0", index = "main" }', "is a sibling and must be declared"),
+        ('{ path = "../grammar" }', "path dependency"),
+    ],
+    ids=["short-name", "other-publisher", "index", "path"],
+)
+def test_sibling_declarations(grammars: Path, declaration: str, message: str) -> None:
+    manifest = grammars / "packages" / "categorial" / "qvr.toml"
+    manifest.write_text(manifest.read_text().replace(_sibling("grammar"), declaration))
+    config = _config(grammars)
+    with pytest.raises(ci.CiError, match=message):
+        ci.ordered_members(ci.member_manifests(grammars, config), DID)
+
+
+def test_sibling_minimum_must_be_satisfied(grammars: Path) -> None:
+    manifest = grammars / "packages" / "categorial" / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace(_sibling("grammar"), _sibling("grammar", "0.1.2"))
+    )
+    with pytest.raises(ci.CiError, match="version 0.1.0 does not satisfy"):
+        ci.ordered_members(ci.member_manifests(grammars, _config(grammars)), DID)
+    grammar = grammars / "packages" / "grammar" / "qvr.toml"
+    grammar.write_text(grammar.read_text().replace('"0.1.0"', '"0.2.0"', 1))
+    with pytest.raises(ci.CiError, match="version 0.2.0 does not satisfy"):
+        ci.ordered_members(ci.member_manifests(grammars, _config(grammars)), DID)
+    grammar.write_text(grammar.read_text().replace('"0.2.0"', '"0.1.3"', 1))
+    ordered = ci.ordered_members(ci.member_manifests(grammars, _config(grammars)), DID)
+    assert [member.name for member in ordered] == ["grammar", "categorial", "ccg"]
+
+
+def test_cycle_is_refused(grammars: Path) -> None:
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + f"ccg = {_sibling('ccg')}\n")
+    with pytest.raises(ci.CiError, match="contain a cycle"):
+        ci.ordered_members(ci.member_manifests(grammars, _config(grammars)), DID)
+
+
+def test_literate_rules(grammars: Path) -> None:
+    config = _config(grammars)
+    grammar = grammars / "packages" / "grammar"
+    private = grammar / "grammar" / "examples"
+    private.mkdir(parents=True)
+    (private / "demo.qvr.md").write_text("# private\n")
+    ci.member_manifests(grammars, config)
+    (grammar / "grammar" / "extra.qvr.md").write_text("# undeclared\n")
+    with pytest.raises(ci.CiError, match="present but undeclared"):
+        ci.member_manifests(grammars, config)
+    (grammar / "grammar" / "extra.qvr.md").unlink()
+    (grammar / "grammar.qvr").write_text("")
+    with pytest.raises(ci.CiError, match=r"keep its modules in \.qvr\.md"):
+        ci.member_manifests(grammars, config)
+    (grammar / "grammar.qvr").unlink()
+    cache = grammar / ".qvr"
+    cache.mkdir()
+    (cache / "copy.qvr").write_text("")
+    ci.member_manifests(grammars, config)
+
+
+def test_links_resolve_inside_the_member_outside_code(grammars: Path) -> None:
+    config = _config(grammars)
+    readme = grammars / "packages" / "grammar" / "README.md"
+    readme.write_text(
+        "A type `Forward[Source](EEG)` is code.\n```\n[x](gone.md)\n```\n"
+    )
+    ci.member_manifests(grammars, config)
+    readme.write_text("See [the root](../../README.md).\n")
+    (grammars / "README.md").write_text("# root\n")
+    with pytest.raises(ci.CiError, match="does not resolve inside grammar"):
+        ci.member_manifests(grammars, config)
+    readme.write_text("See [missing](missing.qvr.md).\n")
+    with pytest.raises(ci.CiError, match="does not resolve inside grammar"):
+        ci.member_manifests(grammars, config)
+
+
+def test_unstable_version_is_refused(grammars: Path) -> None:
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text().replace('"0.1.0"', '"0.1"', 1))
+    with pytest.raises(ci.CiError, match="stable version"):
+        ci.member_manifests(grammars, _config(grammars))
+
+
+def test_understated_workspace_version(grammars: Path) -> None:
+    """Removing a member is major; on the 0.1 line that requires 0.2.0."""
+    ci_toml = grammars / ".github" / "qvr-ci.toml"
+
+    def layout_at(version: str, before: dict[str, Version]) -> tuple[str, ...]:
+        ci_toml.write_text(
+            re.sub(
+                r'(?m)^version = ".*"$', f'version = "{version}"', ci_toml.read_text()
+            )
+        )
+        return ci.layout(
+            grammars,
+            _config(grammars),
+            previous=lambda: (Version.parse("0.1.0"), before),
+        )
+
+    kept = {"grammar": Version.parse("0.1.0"), "categorial": Version.parse("0.1.0")}
+    with pytest.raises(ci.CiError, match="does not follow"):
+        layout_at("0.1.0", kept)
+    assert layout_at("0.1.1", kept) == ("grammar", "categorial", "ccg")
+    removed = {**kept, "mg": Version.parse("0.1.0")}
+    with pytest.raises(ci.CiError, match="understates") as refused:
+        layout_at("0.1.1", removed)
+    assert "mg removed" in str(refused.value)
+    assert layout_at("0.2.0", removed) == ("grammar", "categorial", "ccg")
+
+
+def test_previous_workspace_release_reads_member_pins() -> None:
+    repository = MemoryRepository(DID)
+    for version, members in (
+        ("0.1.0", {"grammar": "0.1.0"}),
+        ("0.2.0", {"grammar": "0.2.0", "ccg": "0.1.0"}),
+        ("0.3.0", {"grammar": "0.3.0"}),
+    ):
+        repository.create_record(
+            WORKSPACE_RELEASE_COLLECTION,
+            f"grammars:{version}",
+            {
+                "name": "grammars",
+                "version": version,
+                "members": [
+                    {
+                        "release": {
+                            "uri": f"at://{DID}/{COLLECTION}/{name}:{pinned}",
+                            "cid": "c",
+                        }
+                    }
+                    for name, pinned in members.items()
+                ],
+            },
+        )
+    found = ci.previous_workspace_release(
+        repository, "grammars", Version.parse("0.3.0")
+    )
+    assert found == (
+        Version.parse("0.2.0"),
+        {"grammar": Version.parse("0.2.0"), "ccg": Version.parse("0.1.0")},
+    )
+    assert (
+        ci.previous_workspace_release(repository, "grammars", Version.parse("0.1.0"))
+        is None
+    )
+    assert (
+        ci.previous_workspace_release(repository, "other", Version.parse("9.0.0"))
+        is None
+    )
+
+
+# Configuration ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("replace", "by", "message"),
+    [
+        (f'publisher = "{DID}"', 'publisher = "alice.example"', "public DID"),
+        ('workspace = "grammars"', 'workspace = "Grammars"', "must name the workspace"),
+        ('version = "0.1.0"', 'version = "v0.1.0"', "MAJOR.MINOR.PATCH"),
+        (
+            f'repository = "{SLUG}"',
+            'repository = "ssh://host/x"',
+            "neither a GitHub slug",
+        ),
+        ("[release]", "[unknown]\n[release]", "unknown tables"),
+    ],
+)
+def test_config_rejections(grammars: Path, replace: str, by: str, message: str) -> None:
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(path.read_text().replace(replace, by, 1))
+    with pytest.raises(ci.CiError, match=message):
+        ci.read_config(grammars)
+
+
+def test_single_package_takes_its_version_from_the_manifest(tmp_path: Path) -> None:
+    root = _member(tmp_path, "lm", "0.3.0", directory="lm")
+    (root / ".github").mkdir()
+    path = root / ".github" / "qvr-ci.toml"
+    path.write_text(
+        f'[release]\nrepository = "{SLUG}"\nbranch = "main"\npublisher = "{DID}"\n'
+    )
+    config = ci.read_config(root)
+    assert not config.workspace
+    assert config.checks.source_job == "Check literate sources ({system})"
+    assert ci.layout(root, config) == ("lm",)
+    path.write_text(path.read_text() + 'version = "0.3.0"\n')
+    with pytest.raises(ci.CiError, match="manifest's"):
+        ci.read_config(root)
+
+
+# Required jobs -------------------------------------------------------------
+
+
+def _run(commit: str) -> JsonObject:
+    return {
+        "id": 7,
+        "head_sha": commit,
+        "head_branch": "main",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+    }
+
+
+def _jobs(config: ci.CiConfig, checks: tuple[str, ...], commit: str) -> list[JsonValue]:
+    return [
+        {
+            "name": job,
+            "head_sha": commit,
+            "conclusion": "success",
+            "steps": [{"name": step, "conclusion": "success"}],
+        }
+        for job, step in ci.required_jobs(config, checks).items()
+    ]
+
+
+def _identity(config: ci.CiConfig, commit: str = "f" * 40) -> ci.ReleaseIdentity:
+    return ci.ReleaseIdentity(
+        tag="v0.1.0", git=URL, commit=commit, version="0.1.0", settings=config.release
+    )
+
+
+def test_required_jobs_come_from_the_members(grammars: Path) -> None:
+    config = _config(grammars)
+    jobs = ci.required_jobs(config, ci.source_checks(grammars, config))
+    assert jobs == {
+        "Check the workspace layout": "Check the members and list them",
+        **{
+            f"Check {member} ({system})": "Check the member against its path-linked siblings"
+            for member in ("grammar", "categorial", "ccg")
+            for system in ("ubuntu-latest", "macos-15")
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [
+        None,
+        "Check ccg (macos-15)",
+        "Check grammar (ubuntu-latest)",
+        "Check the workspace layout",
+        "step",
+    ],
+)
+def test_release_requires_every_source_check(grammars: Path, drop: str | None) -> None:
+    config = _config(grammars)
+    checks = ci.source_checks(grammars, config)
+    commit = "f" * 40
+    jobs = _jobs(config, checks, commit)
+    if drop == "step":
+        first = jobs[0]
+        assert isinstance(first, dict)
+        first["steps"] = [{"name": "another step", "conclusion": "success"}]
+    elif drop is not None:
+        jobs = [job for job in jobs if isinstance(job, dict) and job["name"] != drop]
+    seen: list[str] = []
+
+    def api(path: str) -> JsonObject:
+        seen.append(path)
+        if path == f"repos/{SLUG}":
+            return {"private": False}
+        if "/workflows/check.yml/runs?" in path:
+            assert f"head_sha={commit}" in path and "event=push" in path
+            return {"workflow_runs": [_run(commit)]}
+        assert path.startswith(f"repos/{SLUG}/actions/runs/7/jobs")
+        return {"jobs": jobs}
+
+    identity = _identity(config, commit)
+    if drop is None:
+        ci.require_main_ci(identity, config, checks, api)
+        return
+    with pytest.raises(ci.CiError, match="missing: ") as refused:
+        ci.require_main_ci(identity, config, checks, api)
+    if drop != "step":
+        assert drop in str(refused.value)
+
+
+def test_private_repository_is_refused(grammars: Path) -> None:
+    config = _config(grammars)
+    with pytest.raises(ci.CiError, match="public"):
+        ci.require_main_ci(
+            _identity(config), config, ("grammar",), lambda _: {"private": True}
+        )
+
+
+# Release identity ----------------------------------------------------------
+
+
+@pytest.fixture
+def released(grammars: Path) -> tuple[Path, str]:
+    commit = commit_all(grammars, "release grammars 0.1.0", tag="v0.1.0")
+    git(grammars, "update-ref", "refs/remotes/origin/main", commit)
+    return grammars, commit
+
+
+def _event(
+    tmp_path: Path, tag: str, commit: str, **release: JsonValue
+) -> dict[str, str]:
+    path = tmp_path / "event.json"
+    path.write_text(
+        json.dumps(
+            {
+                "action": "published",
+                "release": {
+                    "tag_name": tag,
+                    "draft": False,
+                    "prerelease": False,
+                    **release,
+                },
+            }
+        )
+    )
+    return {
+        "GITHUB_EVENT_PATH": str(path),
+        "GITHUB_EVENT_NAME": "release",
+        "GITHUB_REPOSITORY": SLUG,
+        "GITHUB_REF": f"refs/tags/{tag}",
+        "GITHUB_SHA": commit,
+    }
+
+
+def test_release_identity(released: tuple[Path, str], tmp_path: Path) -> None:
+    root, commit = released
+    identity = ci.release_identity(
+        root, _config(root), _event(tmp_path, "v0.1.0", commit)
+    )
+    assert (identity.tag, identity.git, identity.commit) == ("v0.1.0", URL, commit)
+
+
+@pytest.mark.parametrize(
+    ("tag", "fields", "environment", "message"),
+    [
+        ("grammar/v0.1.0", {}, {}, "is a member tag"),
+        ("v0.2.0", {}, {}, "differs from the configured version"),
+        ("v0.1.0", {"draft": True}, {}, "published stable release"),
+        ("v0.1.0", {"prerelease": True}, {}, "published stable release"),
+        ("v0.1.0", {}, {"GITHUB_REPOSITORY": "fork/grammars"}, "release event from"),
+        ("v0.1.0", {}, {"GITHUB_EVENT_NAME": "push"}, "release event from"),
+        ("v0.1.0", {}, {"GITHUB_REF": "refs/heads/main"}, "published stable release"),
+    ],
+)
+def test_release_identity_refusals(
+    released: tuple[Path, str],
+    tmp_path: Path,
+    tag: str,
+    fields: dict[str, JsonValue],
+    environment: dict[str, str],
+    message: str,
+) -> None:
+    root, commit = released
+    environ = {**_event(tmp_path, tag, commit, **fields), **environment}
+    with pytest.raises(ci.CiError, match=message):
+        ci.release_identity(root, _config(root), environ)
+
+
+def test_release_commit_must_be_on_the_branch(
+    released: tuple[Path, str], tmp_path: Path
+) -> None:
+    root, commit = released
+    (root / "NOTES.md").write_text("after\n")
+    later = commit_all(root, "later")
+    git(root, "tag", "-f", "v0.1.0", later)
+    git(root, "update-ref", "refs/remotes/origin/main", commit)
+    with pytest.raises(ci.CiError, match="is not on main"):
+        ci.release_identity(root, _config(root), _event(tmp_path, "v0.1.0", later))
+    with pytest.raises(ci.CiError, match="name one commit"):
+        ci.release_identity(root, _config(root), _event(tmp_path, "v0.1.0", commit))
+
+
+# Source staging with bootstrap pins ----------------------------------------
+
+
+def _pinned_repository(tmp_path: Path) -> tuple[str, str]:
+    """A repository holding a workspace of pinned packages, ``logic`` and ``worlds``."""
+    root = tmp_path / "upstream"
+    _member(root, "logic", "0.2.0")
+    _member(root, "worlds", "1.4.0", {"logic": '"0.2.0"'})
+    commit = commit_all(root, "upstream")
+    return root.resolve().as_uri(), commit
+
+
+def _add_pins(root: Path, url: str, commit: str, pins: Mapping[str, str]) -> None:
+    path = root / ".github" / "qvr-ci.toml"
+    text = path.read_text()
+    for name, directory in pins.items():
+        text += (
+            f'\n[bootstrap.{name}]\nrepository = "{url}"\ncommit = "{commit}"\n'
+            f'path = "{directory}"\n'
+        )
+    path.write_text(text)
+
+
+def test_stage_links_siblings_and_path_qualified_pins(
+    grammars: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, commit = _pinned_repository(tmp_path)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'worlds = "1.2.0"\n')
+    _add_pins(
+        grammars, url, commit, {"logic": "packages/logic", "worlds": "packages/worlds"}
+    )
+    fetched: list[tuple[str, str]] = []
+    fetch = ci._fetch_pin
+
+    def counting(pin_url: str, pin_commit: str, directory: Path) -> None:
+        fetched.append((pin_url, pin_commit))
+        fetch(pin_url, pin_commit, directory)
+
+    monkeypatch.setattr(ci, "_fetch_pin", counting)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    packages = ci.stage_sources(grammars, _config(grammars), stage)
+    assert fetched == [(url, commit)]
+    assert set(packages) == {"grammar", "categorial", "ccg", "logic", "worlds"}
+    staged = (packages["ccg"] / "qvr.toml").read_text()
+    assert 'grammar = {path = "../grammar"}' in staged
+    assert 'categorial = {path = "../categorial"}' in staged
+    worlds = (packages["grammar"] / "qvr.toml").read_text()
+    assert "worlds = {path = " in worlds
+    assert (packages["worlds"] / "qvr.toml").read_text().count(
+        'logic = {path = "../logic"}'
+    ) == 1
+    assert not (stage / "source" / ".git").exists()
+
+
+def test_bootstrap_path_naming_another_package(grammars: Path, tmp_path: Path) -> None:
+    url, commit = _pinned_repository(tmp_path)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'logic = "0.2.0"\n')
+    _add_pins(grammars, url, commit, {"logic": "packages/worlds"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match="names another package"):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
+def test_unused_and_missing_pins(grammars: Path, tmp_path: Path) -> None:
+    url, commit = _pinned_repository(tmp_path)
+    _add_pins(grammars, url, commit, {"logic": "packages/logic"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match="unused bootstrap pins: logic"):
+        ci.stage_sources(grammars, _config(grammars), stage)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'worlds = "1.2.0"\n')
+    second = tmp_path / "second"
+    second.mkdir()
+    with pytest.raises(ci.CiError, match="neither a package of this repository"):
+        ci.stage_sources(grammars, _config(grammars), second)
+
+
+def test_pin_minimum_must_be_satisfied(grammars: Path, tmp_path: Path) -> None:
+    url, commit = _pinned_repository(tmp_path)
+    manifest = grammars / "packages" / "grammar" / "qvr.toml"
+    manifest.write_text(manifest.read_text() + 'logic = "0.3.0"\n')
+    _add_pins(grammars, url, commit, {"logic": "packages/logic"})
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(ci.CiError, match="pinned version 0.2.0 does not satisfy"):
+        ci.stage_sources(grammars, _config(grammars), stage)
+
+
+def test_source_runs_the_package_procedure(
+    grammars: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (grammars / "packages" / "ccg" / "checks").mkdir()
+    path = grammars / ".github" / "qvr-ci.toml"
+    path.write_text(
+        path.read_text() + '\n[source]\nenvironment = { HF_HUB_OFFLINE = "1" }\n'
+    )
+    calls: list[tuple[tuple[str, ...], str, str | None, str | None]] = []
+
+    def record(
+        arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
+    ) -> None:
+        shown = (
+            tuple(arguments[3:])
+            if arguments[1:3] == ["-m", "quivers.cli"]
+            else tuple(arguments[1:])
+        )
+        calls.append(
+            (
+                shown,
+                cwd.name,
+                (env or {}).get("GIT_ALLOW_PROTOCOL"),
+                (env or {}).get("HF_HUB_OFFLINE"),
+            )
+        )
+
+    monkeypatch.setattr(ci, "run_command", record)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    assert ci.source(grammars, _config(grammars), "ccg", stage=stage) == ("ccg",)
+    assert calls == [
+        (("lock",), "ccg", None, "1"),
+        (("fetch",), "ccg", None, "1"),
+        (("build", "--offline"), "ccg", "", "1"),
+        (("test", "--no-cache", "."), "ccg", "", "1"),
+        (("-m", "pytest", "-q", "checks"), "ccg", "", "1"),
+    ]
+    with pytest.raises(ci.CiError, match="not a source check"):
+        ci.source(grammars, _config(grammars), "ccg; rm -rf /")
+    with pytest.raises(ci.CiError, match="not a source check"):
+        ci.source(grammars, _config(grammars), "mg")
+
+
+# Plan, publish, verify ---------------------------------------------------------
+
+
+class MemoryRepository:
+    """One account's records in memory, with CIDs that change with content."""
+
+    def __init__(self, did: str) -> None:
+        self.did = did
+        self.handle = ""
+        self.records: dict[tuple[str, str], StoredRecord] = {}
+
+    def list_records(self, collection: str) -> Iterator[StoredRecord]:
+        for (kind, _), record in sorted(self.records.items()):
+            if kind == collection:
+                yield record
+
+    def get_record(self, collection: str, rkey: str) -> StoredRecord | None:
+        return self.records.get((collection, rkey))
+
+    def create_record(
+        self, collection: str, rkey: str, value: Mapping[str, JsonValue]
+    ) -> StoredRecord:
+        if (collection, rkey) in self.records:
+            raise atindex.PackageIndexError(f"{collection}/{rkey} exists")
+        return self.put_record(collection, rkey, value)
+
+    def put_record(
+        self,
+        collection: str,
+        rkey: str,
+        value: Mapping[str, JsonValue],
+        *,
+        swap_record: str | None = None,
+    ) -> StoredRecord:
+        body = json.loads(json.dumps(dict(value), sort_keys=True))
+        cid = (
+            "bafy"
+            + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:20]
+        )
+        record = StoredRecord(rkey=rkey, cid=cid, value=body)
+        self.records[(collection, rkey)] = record
+        return record
+
+
+def _entry(identity: ci.ReleaseIdentity, member: ci.Member) -> IndexEntry:
+    return IndexEntry(
+        name=member.name,
+        version=Version.parse(member.version),
+        url=URL,
+        commit=identity.commit,
+        subdir=member.subdir(),
+        modules=tuple(
+            LockedModule(path=path, core="a" * 64, interface="b" * 64)
+            for path in member.modules
+        ),
+        dependencies=tuple(
+            IndexRequirement(
+                name=dependency.name,
+                minimum=Version.parse(dependency.version),
+                package=package_uri(DID, dependency.name),
+            )
+            for dependency in member.dependencies
+        ),
+    )
+
+
+class Release:
+    """A release of the grammars fixture against an in-memory publisher."""
+
+    def __init__(
+        self, root: Path, commit: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.root = root
+        self.config = _config(root)
+        self.repository = MemoryRepository(DID)
+        self.environ = {
+            **_event(tmp_path, "v0.1.0", commit),
+            "QVR_ATPROTO_IDENTIFIER": "grammars.example",
+            "QVR_ATPROTO_APP_PASSWORD": "placeholder",
+        }
+        self.identity = ci.release_identity(root, self.config, self.environ)
+        self.members = ci.ordered_members(ci.member_manifests(root, self.config), DID)
+        self.actions: list[str] = []
+        self.plan_path = tmp_path / "plan.json"
+        monkeypatch.setattr(ci.atindex, "connect_repository", self._connect)
+        monkeypatch.setattr(ci.atindex, "connect_owned_repository", self._connect)
+        monkeypatch.setattr(ci, "publish_record", self._dry_run)
+        monkeypatch.setattr(ci, "request_grant", self._grant)
+        monkeypatch.setattr(ci, "install_as_consumer", self._install)
+        monkeypatch.setattr(ci, "publish_workspace", self._workspace)
+        self.index = MemoryRepository(DID)
+
+    def _connect(self, url: str | None = None) -> MemoryRepository:
+        return self.repository
+
+    def api(self, path: str) -> JsonObject:
+        if path == f"repos/{SLUG}":
+            return {"private": False}
+        if "/runs?" in path:
+            return {"workflow_runs": [_run(self.identity.commit)]}
+        return {
+            "jobs": _jobs(
+                self.config,
+                ci.source_checks(self.root, self.config),
+                self.identity.commit,
+            )
+        }
+
+    def _dry_run(
+        self,
+        actor: str,
+        url: str,
+        commit: str,
+        cache: GitCache,
+        *,
+        repository: MemoryRepository,
+        subdir: str,
+        dry_run: bool,
+    ) -> tuple[IndexEntry, str]:
+        assert dry_run and actor == f"at://{DID}" and commit == self.identity.commit
+        member = next(item for item in self.members if item.subdir() == subdir)
+        for dependency in member.dependencies:
+            assert atindex.Publisher(repository).versions(dependency.name), (
+                f"{member.name} was prepared before its sibling {dependency.name}"
+            )
+        self.actions.append(f"prepare {member.name}")
+        return _entry(self.identity, member), ""
+
+    def _grant(self, index: str, name: str) -> str:
+        self.actions.append(f"grant {name}")
+        return ""
+
+    def _install(
+        self,
+        identity: ci.ReleaseIdentity,
+        members: tuple[ci.Member, ...],
+        records: Mapping[str, atindex.PublishedVersion],
+        environ: Mapping[str, str],
+    ) -> None:
+        assert set(records) == {member.name for member in members}
+        assert all(
+            record.entry.commit == identity.commit for record in records.values()
+        )
+        self.actions.append("install")
+
+    def _workspace(
+        self,
+        repository: MemoryRepository,
+        name: str,
+        version: Version,
+        url: str,
+        revision: str,
+        cache: GitCache,
+        *,
+        documentation: str,
+        display_name: str | None,
+        description: str | None,
+        dry_run: bool = False,
+        check: bool = False,
+        exact_members: bool,
+    ) -> JsonObject:
+        assert (name, version.render(), revision) == (
+            "grammars",
+            "0.1.0",
+            self.identity.commit,
+        )
+        label = "check" if check else "dry-run" if dry_run else "write"
+        self.actions.append(f"workspace {label}")
+        return {"status": "published", "uri": "at://workspace"}
+
+    def publish(self, entry: IndexEntry) -> None:
+        atindex.Publisher(self.repository).publish(entry)
+
+
+@pytest.fixture
+def release(
+    released: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Release:
+    root, commit = released
+    return Release(root, commit, tmp_path, monkeypatch)
+
+
+def test_plan_publish_and_rerun(release: Release, tmp_path: Path) -> None:
+    output = tmp_path / "github-output"
+    environ = {**release.environ, "GITHUB_OUTPUT": str(output)}
+    planned = ci.plan(
+        release.root,
+        release.config,
+        release.plan_path,
+        environ=environ,
+        api=release.api,
+    )
+    assert set(planned.records) == {"grammar"}
+    assert release.actions == ["prepare grammar"]
+    digest = hashlib.sha256(release.plan_path.read_bytes()).hexdigest()
+    assert output.read_text() == f"sha256={digest}\n"
+    release.actions.clear()
+    environ = {**release.environ, "QVR_PUBLICATION_PLAN_SHA256": digest}
+    written = ci.publish(
+        release.root,
+        release.config,
+        release.plan_path,
+        environ=environ,
+        api=release.api,
+    )
+    assert written == ("grammar", "categorial", "ccg")
+    assert release.actions == [
+        "prepare categorial",
+        "prepare ccg",
+        "install",
+        "workspace dry-run",
+        "workspace write",
+        "grant grammar",
+        "grant categorial",
+        "grant ccg",
+    ]
+    release.actions.clear()
+    assert (
+        ci.publish(
+            release.root,
+            release.config,
+            release.plan_path,
+            environ=environ,
+            api=release.api,
+        )
+        == ()
+    )
+    assert release.actions[0] == "install"
+
+
+def test_interrupted_release_resumes(release: Release) -> None:
+    planned = ci.plan(
+        release.root,
+        release.config,
+        release.plan_path,
+        environ=release.environ,
+        api=release.api,
+    )
+    release.publish(_entry(release.identity, planned.members[0]))
+    digest = hashlib.sha256(release.plan_path.read_bytes()).hexdigest()
+    environ = {**release.environ, "QVR_PUBLICATION_PLAN_SHA256": digest}
+    written = ci.publish(
+        release.root,
+        release.config,
+        release.plan_path,
+        environ=environ,
+        api=release.api,
+    )
+    assert written == ("categorial", "ccg")
+
+
+@pytest.mark.parametrize("drift", ["digest", "versions", "credentials"])
+def test_publish_refuses_drift(release: Release, drift: str) -> None:
+    ci.plan(
+        release.root,
+        release.config,
+        release.plan_path,
+        environ=release.environ,
+        api=release.api,
+    )
+    digest = hashlib.sha256(release.plan_path.read_bytes()).hexdigest()
+    environ = {**release.environ, "QVR_PUBLICATION_PLAN_SHA256": digest}
+    message = {
+        "digest": "planning job's digest",
+        "versions": "changed since planning",
+        "credentials": "credentials",
+    }[drift]
+    if drift == "digest":
+        environ["QVR_PUBLICATION_PLAN_SHA256"] = "0" * 64
+    elif drift == "versions":
+        member = release.members[0]
+        release.publish(
+            _entry(release.identity, member).with_(version=Version.parse("0.0.9"))
+        )
+    else:
+        del environ["QVR_ATPROTO_APP_PASSWORD"]
+    with pytest.raises(ci.CiError, match=message):
+        ci.publish(
+            release.root,
+            release.config,
+            release.plan_path,
+            environ=environ,
+            api=release.api,
+        )
+    assert not any(action.startswith("workspace") for action in release.actions)
+
+
+def test_existing_records_must_match_the_source(release: Release) -> None:
+    member = release.members[0]
+    publisher = atindex.Publisher(release.repository)
+    entry = _entry(release.identity, member)
+    release.publish(entry.with_(subdir="packages/other"))
+    with pytest.raises(ci.CiError, match="another source"):
+        ci.check_existing(release.root, release.identity, member, publisher)
+
+
+def test_reuse_needs_an_equal_member_tree(release: Release) -> None:
+    member = release.members[0]
+    first = release.identity.commit
+    (release.root / "README.md").write_text("workspace only\n")
+    second = commit_all(release.root, "touch the root only")
+    (release.root / "packages" / "grammar" / "CHANGELOG.md").write_text("edited\n")
+    third = commit_all(release.root, "edit grammar")
+    release.publish(_entry(release.identity, member))
+    publisher = atindex.Publisher(release.repository)
+    assert first != second
+    later = release.identity.with_(commit=second)
+    assert ci.check_existing(release.root, later, member, publisher) is not None
+    exact = later.with_(settings=later.settings.with_(exact_members=True))
+    with pytest.raises(ci.CiError, match="must be at the release commit"):
+        ci.check_existing(release.root, exact, member, publisher)
+    with pytest.raises(ci.CiError, match="differs from packages/grammar"):
+        ci.check_existing(release.root, later.with_(commit=third), member, publisher)
+
+
+def test_verify_requires_every_member(release: Release) -> None:
+    with pytest.raises(ci.CiError, match="grammar 0.1.0 is not published"):
+        ci.verify(release.root, release.config, environ=release.environ)
+    for member in release.members:
+        release.publish(_entry(release.identity, member))
+    ci.verify(release.root, release.config, environ=release.environ)
+    assert release.actions == ["install", "workspace check"]
+
+
+def test_plan_records_the_package_record_shape(release: Release) -> None:
+    planned = ci.plan(
+        release.root,
+        release.config,
+        release.plan_path,
+        environ=release.environ,
+        api=release.api,
+    )
+    record = json.loads(planned.records["grammar"])
+    assert record["package"]["uri"] == package_uri(DID, "grammar")
+    assert record["name"] == "grammar" and record["version"] == "0.1.0"
+    assert release.repository.get_record(PACKAGE_COLLECTION, "grammar") is None

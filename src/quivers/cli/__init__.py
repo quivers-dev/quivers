@@ -27,6 +27,9 @@ Subcommands:
   preserves every core hash.
 - ``qvr cache {info,list,clear,prune,limit}``: inspect and manage the
   project's persistent cache of checked modules, fits, and runs.
+- ``qvr ci {layout,source,require-main-ci,plan,publish,verify}``: check a
+  package repository and publish its releases from CI, driven by
+  ``.github/qvr-ci.toml``.
 
 Output format: human-readable by default, structured JSON when
 ``--json`` is supplied. Each diagnostic carries:
@@ -59,6 +62,7 @@ from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_n
 from quivers.cli.check import main as check_main
 from quivers.cli._targets import search_roots
 from quivers.cli._package_parsers import add_package_parsers
+from quivers.cli._ci_parsers import add_ci_parser
 from quivers.cli._experiment_parsers import add_experiment_parser, add_weave_parser
 from quivers.cli.repl_complete import (
     Completion,
@@ -131,6 +135,7 @@ _COMMAND_MODULES: dict[str, str] = {
     "cache": "quivers.cli.cache",
     "experiment": "quivers.cli.experiment",
     "weave": "quivers.cli.weave",
+    "ci": "quivers.cli.ci",
     "add": "quivers.cli.packages",
     "remove": "quivers.cli.packages",
     "docs": "quivers.cli.packages",
@@ -675,6 +680,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     add_package_parsers(sub)
+    add_ci_parser(sub)
     add_experiment_parser(sub)
     add_weave_parser(sub)
     return parser
