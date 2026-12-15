@@ -1,0 +1,337 @@
+"""Forward plans run a program forward exactly as the reference machine does.
+
+`MonadicProgram.rsample` runs through `quivers.effects.forward_plan`: a
+plan compiled once per layout and replayed as a traced graph. Every check
+here compares it with the reference machine
+(`quivers.effects.interpreter.REFERENCE_EVALUATOR`) at the same seed with
+`torch.equal`: the plan draws from the random stream in the machine's
+order, so the values agree bit for bit. Errors agree in type: a value
+outside its family's support, a draw its own family refuses, a host value
+the machine refuses.
+"""
+
+from __future__ import annotations
+
+import pathlib
+from collections.abc import Callable
+
+import pytest
+import torch
+
+from quivers.continuous.programs import MonadicProgram
+from quivers.dsl import loads
+from quivers.dsl.compiler._prelude import CompileError
+from quivers.effects import forward_plan
+from quivers.effects.do import do
+from quivers.effects.forward_plan import ForwardPlan, compiled_forward
+from quivers.effects.interpreter import REFERENCE_EVALUATOR
+from quivers.inference.trace import trace
+
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+_CORPORA = (
+    "tests/transpile/fixtures/steps",
+    "tests/transpile/fixtures/families",
+    "tests/transpile/fixtures/let_expressions",
+    "tests/transpile/fixtures/axes",
+    "tests/transpile/fixtures/statements",
+    "tests/transpile/fixtures/options",
+    "tests/benchmarks/models",
+)
+
+
+def _compiles_to_program(path: pathlib.Path) -> bool:
+    """Whether a fixture compiles to a module that exports a program.
+
+    The corpora hold fixtures that exercise compile errors and exports of
+    other kinds; a forward run needs a program.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The fixture.
+
+    Returns
+    -------
+    bool
+        Whether its export is a `MonadicProgram`.
+    """
+    try:
+        exported = loads(path.read_text()).morphism
+    except CompileError:
+        return False
+    return isinstance(exported, MonadicProgram)
+
+
+_FIXTURES = sorted(
+    path
+    for corpus in _CORPORA
+    for path in (_ROOT / corpus).glob("*.qvr")
+    if _compiles_to_program(path)
+)
+
+Output = torch.Tensor | dict[str, torch.Tensor]
+
+
+def _program(source: str) -> MonadicProgram:
+    """Compile a module whose export is a program.
+
+    Parameters
+    ----------
+    source : str
+        The QVR source.
+
+    Returns
+    -------
+    MonadicProgram
+        The exported program.
+    """
+    exported = loads(source).morphism
+    assert isinstance(exported, MonadicProgram)
+    return exported
+
+
+def _input(program: MonadicProgram) -> torch.Tensor:
+    """One run's input to a program.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+
+    Returns
+    -------
+    torch.Tensor
+        A zero input of one row, as wide as the program's parameters.
+    """
+    width = sum(program._param_dims) if program._param_dims else 1
+    return torch.zeros(1, max(width, 1))
+
+
+def _same(left: Output, right: Output) -> bool:
+    """Whether two outputs are equal, tensor for tensor.
+
+    Parameters
+    ----------
+    left : Output
+        One output.
+    right : Output
+        The other.
+
+    Returns
+    -------
+    bool
+        Equal keys, shapes, dtypes, and entries, NaN equal to NaN.
+    """
+    if isinstance(left, dict) or isinstance(right, dict):
+        return (
+            isinstance(left, dict)
+            and isinstance(right, dict)
+            and left.keys() == right.keys()
+            and all(_same(left[key], right[key]) for key in left)
+        )
+    return (
+        left.shape == right.shape
+        and left.dtype == right.dtype
+        and bool(
+            torch.equal(left, right)
+            or (
+                left.is_floating_point()
+                and torch.allclose(left, right, rtol=0.0, atol=0.0, equal_nan=True)
+            )
+        )
+    )
+
+
+def _runs(run: Callable[[], Output], seed: int, count: int) -> list[Output] | Exception:
+    """Several consecutive runs from one seed, or the error the first raises.
+
+    Parameters
+    ----------
+    run : Callable[[], Output]
+        One run.
+    seed : int
+        The seed.
+    count : int
+        The runs.
+
+    Returns
+    -------
+    list[Output] | Exception
+        The outputs, or the error.
+    """
+    torch.manual_seed(seed)
+    try:
+        return [run() for _ in range(count)]
+    except Exception as error:  # noqa: BLE001
+        return error
+
+
+@pytest.mark.parametrize("path", _FIXTURES, ids=lambda path: path.stem)
+def test_runs_equal_the_machine(path: pathlib.Path) -> None:
+    """Consecutive runs from a seed equal the machine's, or both raise alike.
+
+    The first run prepares and traces the plan; the later ones replay the
+    traced graph, so the check covers both.
+    """
+    program = _program(path.read_text())
+    x = _input(program)
+    for seed in (0, 1):
+        expected = _runs(
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
+            seed,
+            3,
+        )
+        actual = _runs(lambda: program.rsample(x), seed, 3)
+        if isinstance(expected, Exception):
+            assert isinstance(actual, Exception), f"the machine raises {expected!r}"
+            assert type(actual) is type(expected)
+            return
+        assert not isinstance(actual, Exception), f"the plan raises {actual!r}"
+        assert all(
+            _same(left, right) for left, right in zip(expected, actual, strict=True)
+        )
+
+
+_REGRESSION = """
+object Row : FinSet 6
+object Column : FinSet 3
+
+program regression(design : Real[Fin Row, Fin Column]) : Row -> Row
+    let beta : Column <- sample Normal(loc=0.0, scale=1.0)
+    let mean = matmul(design, beta)
+    let sigma <- sample LogNormal(loc=0.0, scale=0.5)
+    observe y : Row <- Normal(loc=mean, scale=sigma)
+    return y
+
+export regression
+"""
+
+
+@pytest.fixture
+def regression() -> tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]]:
+    """A regression program, one run's input, and its design matrix.
+
+    Returns
+    -------
+    tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]]
+        The program, the input, and the host data.
+    """
+    design = torch.randn(
+        6, 3, generator=torch.Generator().manual_seed(6), dtype=torch.float64
+    )
+    return _program(_REGRESSION), torch.zeros(1, 1), {"design": design}
+
+
+def test_a_regression_runs_through_its_plan(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """A program with host data is prepared once and replayed as a graph."""
+    program, x, data = regression
+    plan = compiled_forward(program, x, data)
+    assert isinstance(plan, ForwardPlan)
+    expected = _runs(
+        lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), data),
+        5,
+        4,
+    )
+    actual = _runs(lambda: program.rsample(x, observations=data), 5, 4)
+    assert not isinstance(expected, Exception)
+    assert not isinstance(actual, Exception)
+    assert all(_same(a, b) for a, b in zip(expected, actual, strict=True))
+    assert compiled_forward(program, x, data) is plan
+    graphs = forward_plan._GRAPHS.entries(plan)
+    assert len(graphs) == 1
+    assert not any(isinstance(entry, str) for entry in graphs.values())
+
+
+def test_given_values_clamp_and_score_as_the_machine_does(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """A given site value is taken, and a value outside the support is refused."""
+    program, x, data = regression
+    given = {**data, "sigma": torch.tensor([[0.25]], dtype=torch.float64)}
+    expected = _runs(
+        lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), given),
+        2,
+        2,
+    )
+    actual = _runs(lambda: program.rsample(x, observations=given), 2, 2)
+    assert not isinstance(expected, Exception)
+    assert not isinstance(actual, Exception)
+    assert all(_same(a, b) for a, b in zip(expected, actual, strict=True))
+    refused = {**data, "sigma": torch.tensor([[-1.0]], dtype=torch.float64)}
+    with pytest.raises(ValueError) as machine:
+        REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), refused)
+    with pytest.raises(ValueError) as plan:
+        program.rsample(x, observations=refused)
+    assert str(plan.value) == str(machine.value)
+
+
+def test_an_intervention_fixes_its_site(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """Under ``do``, the plan takes the fixed value, as the machine does."""
+    program, x, data = regression
+    fixed = {"beta": torch.tensor([[1.0, -2.0, 0.5]], dtype=torch.float64)}
+    with do(fixed):
+        expected = _runs(
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), data),
+            3,
+            2,
+        )
+        actual = _runs(lambda: program.rsample(x, observations=data), 3, 2)
+    assert not isinstance(expected, Exception)
+    assert not isinstance(actual, Exception)
+    assert all(_same(a, b) for a, b in zip(expected, actual, strict=True))
+
+
+def test_other_handlers_run_on_the_machine(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """A run under a handler that does more than fix sites is the machine's."""
+    program, x, data = regression
+    torch.manual_seed(4)
+    recorded = trace(program, x, observations={"design": data["design"]})
+    torch.manual_seed(4)
+    expected = REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), data)
+    value = recorded.sites["y"].value
+    assert isinstance(expected, torch.Tensor)
+    assert isinstance(value, torch.Tensor)
+    assert torch.equal(value, expected)
+
+
+def test_a_scan_is_declined_with_its_reason() -> None:
+    """A program whose body is no bind chain is run on the machine."""
+    path = _ROOT / "tests/transpile/fixtures/steps/scan_reverse.qvr"
+    program = _program(path.read_text())
+    reason = compiled_forward(program, _input(program), {})
+    assert isinstance(reason, str)
+    assert "scan" in reason
+
+
+def test_a_draw_its_family_refuses_is_refused() -> None:
+    """The first run of a layout scores its draws, as the machine scores each.
+
+    A draw whose layout its family's density refuses raises on the first
+    call, from a copy of the random state, so the run that follows the
+    check still draws what the machine draws.
+    """
+    source = """
+object Obs : FinSet 3
+object Dim : FinSet 2
+program logisticnormal_fixture : Obs -> Obs
+    observe y : Obs <- LogisticNormal(loc=0.0, scale=1.0) [over=Dim]
+    return y
+export logisticnormal_fixture
+"""
+    program = _program(source)
+    x = _input(program)
+    expected = _runs(
+        lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
+        0,
+        1,
+    )
+    actual = _runs(lambda: program.rsample(x), 0, 1)
+    assert isinstance(expected, Exception)
+    assert type(actual) is type(expected)
