@@ -266,6 +266,13 @@ class KernelNative(KernelSpelling):
         rank the kernel accepts); a call whose operands have other ranks
         is refused for the target. Empty when the function batches as the
         kernel does.
+    positional
+        Options passed by position after the operands, in this order, for
+        a target whose calls take no keywords.
+    codes
+        For a named option passed by position, the integer the target's
+        function reads for each of its values, as a target with no string
+        values reads a choice.
     kind
         The discriminator; always ``"native"``.
     """
@@ -286,6 +293,12 @@ class KernelNative(KernelSpelling):
     ranks: tuple[tuple[int, ...], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    positional: tuple[str, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    codes: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     kind: Literal["native"] = "native"
 
 
@@ -303,6 +316,26 @@ class KernelRefused(KernelSpelling):
 
     reason: str
     kind: Literal["refused"] = "refused"
+
+
+class KernelExample(QiecModel):
+    """A call a kernel computes, on host values.
+
+    Parameters
+    ----------
+    operands
+        The operands, in declared order.
+    options
+        The options the call passes, by name; an option not listed takes
+        its default.
+    """
+
+    operands: tuple[torch.Tensor, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    options: tuple[tuple[str, KernelOptionValue], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class TensorKernelSpec(QiecModel):
@@ -352,6 +385,13 @@ class TensorKernelSpec(QiecModel):
         autograd function. The compiled runtime applies such a kernel as
         one opaque call of a traced graph, which replays the
         implementation, instead of recording the torch calls it makes.
+    example
+        A call the kernel computes, or ``None`` when one tensor of any
+        shape, with every option at its default, is such a call. A kernel
+        whose operands must satisfy a requirement (a square or
+        positive-definite matrix, integer labels) or that has a required
+        option declares one, so a check of every kernel calls each on its
+        domain.
     """
 
     name: str
@@ -378,6 +418,9 @@ class TensorKernelSpec(QiecModel):
         dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
     )
     host: bool = False
+    example: KernelExample | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     @property
     def arities(self) -> frozenset[int]:
@@ -799,6 +842,7 @@ __all__ = [
     "HostOption",
     "KernelAbort",
     "KernelCall",
+    "KernelExample",
     "KernelNative",
     "KernelOutput",
     "KernelRefused",

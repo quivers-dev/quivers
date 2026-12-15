@@ -217,4 +217,117 @@ functions {
     }
     return M + L_U * Z * L_V';
   }
+
+  // The dense linear-algebra builtins, on the arrays the program holds:
+  // each converts its operands to Stan's matrix and vector types, applies
+  // the library function, and converts the result back. A self-adjoint
+  // operand is read from its lower triangle, as the builtin reads it.
+  matrix qvr_lower_symmetric(array[,] real a) {
+    return symmetrize_from_lower_tri(to_matrix(a));
+  }
+  array[,] real qvr_transpose(array[,] real a) {
+    return to_array_2d(to_matrix(a)');
+  }
+  array[,] real qvr_diag(array[] real v) {
+    return to_array_2d(diag_matrix(to_vector(v)));
+  }
+  array[] real qvr_diagonal(array[,] real a) {
+    return to_array_1d(diagonal(to_matrix(a)));
+  }
+  real qvr_trace(array[,] real a) {
+    return trace(to_matrix(a));
+  }
+  array[,] real qvr_outer(array[] real u, array[] real v) {
+    return to_array_2d(to_vector(u) * to_row_vector(v));
+  }
+  array[,] real qvr_kron(array[,] real a, array[,] real b) {
+    int m = size(a);
+    int n = size(a[1]);
+    int p = size(b);
+    int q = size(b[1]);
+    array[m * p, n * q] real out;
+    for (i in 1:m) {
+      for (j in 1:n) {
+        for (k in 1:p) {
+          for (l in 1:q) {
+            out[(i - 1) * p + k, (j - 1) * q + l] = a[i, j] * b[k, l];
+          }
+        }
+      }
+    }
+    return out;
+  }
+  array[,] real qvr_cholesky(array[,] real a) {
+    return to_array_2d(cholesky_decompose(qvr_lower_symmetric(a)));
+  }
+  array[] real qvr_solve(array[,] real a, array[] real b) {
+    return to_array_1d(mdivide_left(to_matrix(a), to_vector(b)));
+  }
+  array[,] real qvr_solve(array[,] real a, array[,] real b) {
+    return to_array_2d(mdivide_left(to_matrix(a), to_matrix(b)));
+  }
+  array[,] real qvr_inverse(array[,] real a) {
+    return to_array_2d(inverse(to_matrix(a)));
+  }
+  real qvr_det(array[,] real a) {
+    return determinant(to_matrix(a));
+  }
+  real qvr_logdet_pd(array[,] real a) {
+    return log_determinant_spd(qvr_lower_symmetric(a));
+  }
+  array[] real qvr_eigvalsh(array[,] real a) {
+    return to_array_1d(eigenvalues_sym(qvr_lower_symmetric(a)));
+  }
+  array[] real qvr_svdvals(array[,] real a) {
+    return to_array_1d(singular_values(to_matrix(a)));
+  }
+  // The pseudo-inverse keeps the singular values above rtol times the
+  // largest, and inverts them.
+  matrix qvr_pseudo_inverse(matrix a, real rtol) {
+    vector[min(rows(a), cols(a))] s = singular_values(a);
+    vector[num_elements(s)] kept = rep_vector(0, num_elements(s));
+    for (k in 1:num_elements(s)) {
+      if (s[k] > rtol * s[1]) {
+        kept[k] = 1 / s[k];
+      }
+    }
+    return svd_V(a) * diag_pre_multiply(kept, svd_U(a)');
+  }
+  array[] real qvr_lstsq(array[,] real a, array[] real b, real rtol) {
+    return to_array_1d(qvr_pseudo_inverse(to_matrix(a), rtol) * to_vector(b));
+  }
+  array[,] real qvr_lstsq(array[,] real a, array[,] real b, real rtol) {
+    return to_array_2d(qvr_pseudo_inverse(to_matrix(a), rtol) * to_matrix(b));
+  }
+  int qvr_matrix_rank(array[,] real a, real rtol) {
+    vector[min(size(a), size(a[1]))] s = singular_values(to_matrix(a));
+    int rank = 0;
+    for (k in 1:num_elements(s)) {
+      if (s[k] > rtol * s[1]) {
+        rank += 1;
+      }
+    }
+    return rank;
+  }
+  array[,] real qvr_expm(array[,] real a) {
+    return to_array_2d(matrix_exp(to_matrix(a)));
+  }
+  // A function of a symmetric positive-definite matrix applies the
+  // function to its eigenvalues in its eigenbasis.
+  matrix qvr_spectral(matrix a, vector values) {
+    matrix[rows(a), cols(a)] basis = eigenvectors_sym(a);
+    return basis * diag_post_multiply(basis, values)';
+  }
+  array[,] real qvr_logm_spd(array[,] real a) {
+    matrix[size(a), size(a)] m = qvr_lower_symmetric(a);
+    return to_array_2d(qvr_spectral(m, log(eigenvalues_sym(m))));
+  }
+  array[,] real qvr_sqrtm_spd(array[,] real a) {
+    matrix[size(a), size(a)] m = qvr_lower_symmetric(a);
+    return to_array_2d(qvr_spectral(m, sqrt(eigenvalues_sym(m))));
+  }
+  array[,] real qvr_powm_spd(array[,] real a, real p) {
+    matrix[size(a), size(a)] m = qvr_lower_symmetric(a);
+    return to_array_2d(qvr_spectral(m, pow(eigenvalues_sym(m), p)));
+  }
 }

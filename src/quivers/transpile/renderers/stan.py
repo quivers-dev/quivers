@@ -62,6 +62,8 @@ from collections.abc import Callable, Mapping
 
 import panproto
 import torch.distributions.constraints as _torch_constraints
+
+from quivers.continuous._complex import complex_number
 from torch.distributions.constraints import Constraint
 
 from quivers.dsl.ast_nodes import (
@@ -80,6 +82,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile.lower import free_vars_in_let
 from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile._stan_measures import STAN_INTERVAL_HELPERS
 from quivers.dsl.let_expr_traversal import let_expr_children
 
@@ -155,6 +158,7 @@ from quivers.transpile.renderers._qiec import (
 )
 from quivers.transpile.renderers._one_based import counter_value, is_class_code_family
 from quivers.transpile.renderers._ranks import (
+    kernel_call_inside_an_expression,
     let_expr_rank,
     name_rank_map,
     several_axis_reductions,
@@ -510,6 +514,16 @@ class StanRenderer(RendererBase):
         # A needed computation the static subset lacks is refused before
         # the body is walked, so its call site is never rendered.
         carried = _checked_static_computations(ir, self.target)
+        inside = kernel_call_inside_an_expression(ir)
+        if inside is not None:
+            raise UnsupportedConstruct(
+                "qvr-stan",
+                [
+                    f"let-expr:builtin:{inside}: stan computes {inside!r} whole, "
+                    f"so the call is rendered only as the whole value of a let; "
+                    f"bind it to a name and combine the name"
+                ],
+            )
         # Program root.
         ctx.sb.vertex("prog", "program")
         if carried:
@@ -526,7 +540,7 @@ class StanRenderer(RendererBase):
         if (
             any(_ir_uses_family(ir.body, f) for f in _STAN_RUNTIME_HELPER_FAMILIES)
             or _probability_builtins_used(ir.body)
-            or _uses_normal_interval_helpers(ir.body)
+            or _calls_runtime_helpers(ir.body)
         ):
             _graft_runtime_stan_helper(
                 ctx.sb, self, self._ensure_block(ctx, "function_body")
@@ -1104,6 +1118,9 @@ class StanRenderer(RendererBase):
     ) -> None:
         """Materialise the appropriate top_var_type child per the
         renderer's support dispatch table."""
+        if sup is complex_number:
+            self._emit_complex_type(ctx, tvt_vid, event_dims)
+            return
         # A real-valued family with non-empty event dims is logically
         # a vector / matrix even though the per-element support is
         # `CSReal`; defer to the event-shape-aware emitters so the
@@ -1346,6 +1363,45 @@ class StanRenderer(RendererBase):
         ctx.sb.edge(mt, row_vid, "child_of")
         ctx.sb.edge(mt, col_vid, "child_of")
         ctx.sb.edge(tvt_vid, mt, "child_of")
+
+    def _emit_complex_type(
+        self, ctx: RenderContext, tvt_vid: str, event_dims: tuple[Dim, ...]
+    ) -> None:
+        """Declare a complex scalar, vector, or matrix.
+
+        Parameters
+        ----------
+        ctx : RenderContext
+            The render context.
+        tvt_vid : str
+            The type vertex the declaration hangs from.
+        event_dims : tuple[Dim, ...]
+            No axes for ``complex``, one for ``complex_vector`` and two
+            for ``complex_matrix``.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the value has more than two event axes.
+        """
+        if len(event_dims) > 2:
+            raise UnsupportedConstruct(
+                "qvr-stan",
+                [
+                    f"declare:complex:event-rank:{len(event_dims)}: "
+                    f"Stan's complex containers have at most two axes"
+                ],
+            )
+        kind = ("complex_type", "complex_vector_type", "complex_matrix_type")[
+            len(event_dims)
+        ]
+        vertex = self._fresh(ctx, "ct")
+        ctx.sb.vertex(vertex, kind)
+        if not event_dims:
+            ctx.sb.constraint(vertex, "literal-value", "complex")
+        for dim in event_dims:
+            ctx.sb.edge(vertex, self._dim_size_vertex(ctx, dim), "child_of")
+        ctx.sb.edge(tvt_vid, vertex, "child_of")
 
     def _maybe_emit_range_constraint(
         self,
@@ -3803,13 +3859,18 @@ class StanRenderer(RendererBase):
                 if promoted_k is not None
                 else stan_plate.event_dims
             )
+            # A complex value takes Stan's complex scalar or container.
+            prefix = "complex" if sup is complex_number else ""
             if sup.is_discrete:
                 ctx.sb.constraint(tvt, "literal-value", "int")
             elif not event_dims:
-                ctx.sb.constraint(tvt, "literal-value", "real")
+                ctx.sb.constraint(tvt, "literal-value", prefix or "real")
             elif len(event_dims) in (1, 2):
+                container = "vector" if len(event_dims) == 1 else "matrix"
                 ctx.sb.constraint(
-                    tvt, "literal-value", "vector" if len(event_dims) == 1 else "matrix"
+                    tvt,
+                    "literal-value",
+                    f"{prefix}_{container}" if prefix else container,
                 )
                 for dim in event_dims:
                     ctx.sb.edge(tvt, self._dim_size_vertex(ctx, dim), "child_of")
@@ -3839,9 +3900,15 @@ class StanRenderer(RendererBase):
         #     [`LetExprAffineMap`][quivers.transpile.ir.LetExprAffineMap]
         #     produces it as one matrix-vector product, so Stan accepts
         #     the array-to-array assignment directly).
-        if not stan_plate.batch_dims or (
-            event == 0
-            and isinstance(body_expr, (LetExprAffineMap, LetExprFactor, LetExprList))
+        if (
+            not stan_plate.batch_dims
+            or _kernel_call(body_expr)
+            or (
+                event == 0
+                and isinstance(
+                    body_expr, (LetExprAffineMap, LetExprFactor, LetExprList)
+                )
+            )
         ):
             self._refuse_several_axis_reductions(node.name, body_expr)
             rhs = render_let_expr_stan(self._let_ctx(ctx), body_expr)
@@ -4518,8 +4585,35 @@ def _iter_ir_nodes(body: tuple[IRNode, ...]) -> list[IRNode]:
     return out
 
 
-def _uses_normal_interval_helpers(body: tuple[IRNode, ...]) -> bool:
-    """Find a scalar interval query in the original and nested plan scopes."""
+def _kernel_call(expression: LetExprNode) -> bool:
+    """Whether an expression is a call of a tensor kernel.
+
+    A kernel's Stan helper takes its operands whole and returns its result
+    whole, so such a call is a binding's whole array, as a tensor literal is.
+
+    Parameters
+    ----------
+    expression : LetExprNode
+        A binding's right-hand side.
+
+    Returns
+    -------
+    bool
+        Whether it calls a tensor kernel.
+    """
+    return isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS
+
+
+#: The builtins the runtime helper defines a function for: the scalar
+#: interval queries, and the tensor kernels Stan spells by a helper that
+#: converts the program's arrays to its matrix and vector types.
+_RUNTIME_HELPER_CALLS: frozenset[str] = STAN_INTERVAL_HELPERS | frozenset(
+    name for name, kernel in TENSOR_KERNELS.items() if "stan" in kernel.spellings
+)
+
+
+def _calls_runtime_helpers(body: tuple[IRNode, ...]) -> bool:
+    """Find a call of a runtime helper in the original and nested plan scopes."""
     pending = [
         node.expr
         for node in _iter_ir_nodes(body)
@@ -4531,7 +4625,7 @@ def _uses_normal_interval_helpers(body: tuple[IRNode, ...]) -> bool:
             continue  # The Stan expression renderer diagnoses opaque values.
         if (
             isinstance(expression, LetExprCall)
-            and expression.func in STAN_INTERVAL_HELPERS
+            and expression.func in _RUNTIME_HELPER_CALLS
         ):
             return True
         pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))

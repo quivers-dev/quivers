@@ -16,6 +16,7 @@ without importing the planner's elaboration machinery.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Hashable, Mapping
 from math import prod
 from functools import cached_property
@@ -939,6 +940,101 @@ def _kernel_option(
     return LetExprLiteral(value=extent(value), integral=True)
 
 
+
+#: The targets whose renderers spell a fold or scan as the host library's
+#: own loop primitive (``jax.lax.scan``, ``pytensor.scan``), so a plan keeps
+#: the loop whole rather than unrolling it.
+NATIVE_LOOP_TARGETS: frozenset[str] = frozenset({"numpyro", "pymc"})
+
+
+def _host_binders(value: IndexFold | IndexScan) -> IndexFold | IndexScan:
+    """A loop whose binders are renamed to identifiers of a host language.
+
+    Parameters
+    ----------
+    value : IndexFold | IndexScan
+        The loop.
+
+    Returns
+    -------
+    IndexFold | IndexScan
+        The same loop with each binder's name made a host identifier
+        (every character outside letters, digits and ``_`` replaced by
+        ``_``), its reads in the step renamed with it.
+    """
+    renamed = tuple(
+        binder.with_(name=re.sub(r"\W", "_", binder.name)) for binder in value.binders
+    )
+    if renamed == value.binders:
+        return value
+    body = replace_locals(
+        value.body,
+        {
+            binder: Var(local=new)
+            for binder, new in zip(value.binders, renamed, strict=True)
+        },
+    )
+    return value.with_(binders=renamed, body=body)
+
+
+def _index_fold_call(
+    value: IndexFold | IndexScan,
+    cards: dict[str, int],
+    target: str,
+    program: str,
+    families: Mapping[str, DistributionFamily],
+) -> LetExprCall:
+    """A loop as the ``$index_fold`` call a renderer spells as a loop.
+
+    Parameters
+    ----------
+    value : IndexFold | IndexScan
+        The loop, at a literal extent.
+    cards : dict[str, int]
+        The cardinality of each named axis.
+    target : str
+        The target the expression is for.
+    program : str
+        The program, for diagnostics.
+    families : Mapping[str, DistributionFamily]
+        The distribution families in scope.
+
+    Returns
+    -------
+    LetExprCall
+        ``$index_fold(extent, initial, state -> index -> next, collect)``.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the extent is not a literal.
+    """
+    if not (
+        isinstance(value.extent, IndexLiteral) and isinstance(value.extent.value, int)
+    ):
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"qiec:expression:{type(value).__name__}:{program}"]
+        )
+    state, index = value.binders
+    return LetExprCall(
+        func=INDEX_FOLD_CALL,
+        args=(
+            LetExprLiteral(value=value.extent.value, integral=True),
+            _expression(value.initial, cards, target, program, families=families),
+            LetExprLambda(
+                param=state.name,
+                body=LetExprLambda(
+                    param=index.name,
+                    body=_expression(
+                        value.body, cards, target, program, families=families
+                    ),
+                ),
+            ),
+            LetExprLiteral(value=1 if isinstance(value, IndexScan) else 0, integral=True),
+        ),
+    )
+
+
 def _expression(
     value: Value,
     cards: dict[str, int],
@@ -1232,6 +1328,10 @@ def _expression(
             )
         return result
     if isinstance(value, IndexFold | IndexScan):
+        if target in NATIVE_LOOP_TARGETS:
+            return _index_fold_call(
+                _host_binders(value), cards, target, program, families
+            )
         if target != RUNTIME_TARGET:
             return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
         if not (
@@ -1255,26 +1355,7 @@ def _expression(
                     *(LetExprVar(name=name) for name in free),
                 ),
             )
-        state, index = value.binders
-        return LetExprCall(
-            func=INDEX_FOLD_CALL,
-            args=(
-                LetExprLiteral(value=value.extent.value, integral=True),
-                _expression(value.initial, cards, target, program, families=families),
-                LetExprLambda(
-                    param=state.name,
-                    body=LetExprLambda(
-                        param=index.name,
-                        body=_expression(
-                            value.body, cards, target, program, families=families
-                        ),
-                    ),
-                ),
-                LetExprLiteral(
-                    value=1 if isinstance(value, IndexScan) else 0, integral=True
-                ),
-            ),
-        )
+        return _index_fold_call(value, cards, target, program, families)
     if isinstance(value, ConditionalValue):
         if target == RUNTIME_TARGET:
             return LetExprCall(

@@ -33,7 +33,10 @@ import torch
 from quivers._positions import demand, evaluating
 from quivers.qiec.tensor_kernels import (
     KernelCall,
+    KernelExample,
+    HostOption,
     KernelNative,
+    KernelRefused,
     KernelSpelling,
     KernelTypeError,
     KernelTyping,
@@ -50,6 +53,7 @@ from quivers.qiec.tensor_kernels import (
     split_tensor,
     tensor,
 )
+from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr, render_static
 
 _FAMILY = "linalg"
@@ -1813,7 +1817,9 @@ def _native(
     *path: str,
     module: tuple[tuple[str, ...], str] | None = None,
     keywords: tuple[tuple[str, str], ...] = (),
+    constants: tuple[tuple[str, HostOption], ...] = (),
     outputs: tuple[int, ...] = (),
+    ranks: tuple[tuple[int, ...], ...] = (),
 ) -> KernelNative:
     """A native spelling.
 
@@ -1827,9 +1833,14 @@ def _native(
     keywords : tuple[tuple[str, str], ...]
         Each operand or option passed by keyword, with the target's
         keyword; options not listed are not passed.
+    constants : tuple[tuple[str, HostOption], ...]
+        Keyword arguments the call always passes.
     outputs : tuple[int, ...]
         For a record result, the position in the native tuple of each
         declared output, in declared order.
+    ranks : tuple[tuple[int, ...], ...]
+        For a function that takes no batch axes, the ranks each operand may
+        have in declared order (empty for any rank).
 
     Returns
     -------
@@ -1842,84 +1853,231 @@ def _native(
         import_path=import_path,
         import_alias=alias,
         keywords=keywords,
+        constants=constants,
         outputs=outputs,
+        ranks=ranks,
     )
 
 
 _JAX_SCIPY_LINALG = (("jax", "scipy", "linalg"), "jsl")
+_NUMERIC_ORDER = (
+    "{library}'s norm reads ord as a number, where the kernel reads it as a name"
+)
+
+
+_POSITIONAL = (
+    "{language} renders a kernel call with its operands alone, and the "
+    "kernel's options or its result's layout select what it computes"
+)
+_RECORD = "{language} renders a call with one result, and the kernel returns a record"
+_REAL_ARRAYS = (
+    "{language} holds the program's tensors as real arrays, and the kernel "
+    "conjugates complex entries"
+)
+
+
+def _refused(reason: str) -> KernelRefused:
+    """A refusal for a target whose library cannot compute the kernel exactly.
+
+    Parameters
+    ----------
+    reason : str
+        What the library lacks or computes differently.
+
+    Returns
+    -------
+    KernelRefused
+        The refusal.
+    """
+    return KernelRefused(reason=reason)
+
 
 #: Each kernel's spelling per transpile target. A spelling is recorded only
-#: where the target's function computes the kernel exactly on batched
-#: operands with the same options and outputs: ``svd`` is not spelled
-#: because the libraries return ``v^*`` where the kernel returns ``v``,
-#: ``lstsq`` because their solvers are not the pseudo-inverse's minimum-norm
-#: solution at a cut, the norms because their ``ord`` is not a string, and the
-#: triangular and Cholesky solves because the libraries take no vector
-#: right-hand side. A target absent from a kernel's table refuses it with
-#: the reason the declaration gives.
+#: where the target's function computes the kernel exactly with the same
+#: options and outputs, and a refusal names what the target's library lacks
+#: or computes differently. A function that takes no leading batch axes
+#: states the ranks of its operands, and a call passing others is refused.
+#: Stan and Turing call the helpers their runtime files define, which read
+#: the arrays the program holds and take their operands positionally, so a
+#: kernel with options or a record result is refused there. A target absent
+#: from a kernel's table refuses it with the reason the declaration gives.
 _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
     "adjoint": {
+        "stan": _refused(_REAL_ARRAYS.format(language="stan")),
+        "turing": _native("qvr_adjoint", ranks=((2,),)),
         "pyro": _native("torch", "adjoint"),
         "edward2": _native("tf", "linalg", "adjoint"),
+        "pymc": _refused("pytensor has no conjugate transpose as one function"),
     },
     "transpose": {
+        "turing": _native("qvr_transpose", ranks=((2,),)),
+        "stan": _native("qvr_transpose", ranks=((2,),)),
         "numpyro": _native("jnp", "matrix_transpose"),
         "edward2": _native("tf", "linalg", "matrix_transpose"),
+        "pymc": _native("pymc", "pytensorf", "pt", "matrix_transpose"),
     },
     "diag": {
+        "turing": _native("qvr_diag", ranks=((1,),)),
+        "stan": _native("qvr_diag", ranks=((1,),)),
         "pyro": _native("torch", "diag_embed"),
         "edward2": _native("tf", "linalg", "diag"),
+        "pymc": _native("pymc", "pytensorf", "pt", "diag", ranks=((1,),)),
     },
-    "diagonal": {"edward2": _native("tf", "linalg", "diag_part")},
-    "trace": {"edward2": _native("tf", "linalg", "trace")},
+    "diagonal": {
+        "turing": _native("qvr_diagonal", ranks=((2,),)),
+        "stan": _native("qvr_diagonal", ranks=((2,),)),
+        "edward2": _native("tf", "linalg", "diag_part"),
+        "pymc": _native(
+            "pymc",
+            "pytensorf",
+            "pt",
+            "diagonal",
+            constants=(("axis1", -2), ("axis2", -1)),
+        ),
+    },
+    "trace": {
+        "turing": _native("qvr_trace", ranks=((2,),)),
+        "stan": _native("qvr_trace", ranks=((2,),)),
+        "edward2": _native("tf", "linalg", "trace"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "trace", ranks=((2,),)),
+    },
+    "outer": {
+        "turing": _native("qvr_outer", ranks=((1,), (1,))),
+        "stan": _native("qvr_outer", ranks=((1,), (1,))),
+        "pymc": _refused(
+            "pytensor's outer reads only symbolic tensors, and a model's data "
+            "reach it as arrays"
+        ),
+    },
+    "kron": {
+        "stan": _native("qvr_kron", ranks=((2,), (2,))),
+        "turing": _native("qvr_kron", ranks=((2,), (2,))),
+        "pymc": _native(
+            "pymc", "pytensorf", "pt", "linalg", "kron", ranks=((2,), (2,))
+        ),
+    },
     "cholesky": {
+        "turing": _native("qvr_cholesky", ranks=((2,),)),
+        "stan": _native("qvr_cholesky", ranks=((2,),)),
         "pyro": _native("torch", "linalg", "cholesky"),
         "numpyro": _native("jnp", "linalg", "cholesky"),
         "edward2": _native("tf", "linalg", "cholesky"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "cholesky"),
     },
-    "solve": {"pyro": _native("torch", "linalg", "solve")},
+    "solve": {
+        "turing": _native("qvr_solve", ranks=((2,), (1, 2))),
+        "stan": _native("qvr_solve", ranks=((2,), (1, 2))),
+        "pyro": _native("torch", "linalg", "solve"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "solve", ranks=((2,), ())),
+    },
+    "triangular_solve": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
+        "pymc": _native(
+            "pymc",
+            "pytensorf",
+            "pt",
+            "linalg",
+            "solve_triangular",
+            keywords=(("lower", "lower"), ("unit_diagonal", "unit_diagonal")),
+            ranks=((2,), ()),
+        ),
+    },
+    "cholesky_solve": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
+        "pymc": _refused(
+            "pytensor's cho_solve takes the factor and its triangle as one pair"
+        ),
+    },
     "inverse": {
+        "turing": _native("qvr_inverse", ranks=((2,),)),
+        "stan": _native("qvr_inverse", ranks=((2,),)),
         "pyro": _native("torch", "linalg", "inv"),
         "numpyro": _native("jnp", "linalg", "inv"),
         "edward2": _native("tf", "linalg", "inv"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "inv"),
     },
     "det": {
+        "turing": _native("qvr_det", ranks=((2,),)),
+        "stan": _native("qvr_det", ranks=((2,),)),
         "pyro": _native("torch", "linalg", "det"),
         "numpyro": _native("jnp", "linalg", "det"),
         "edward2": _native("tf", "linalg", "det"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "det"),
     },
     "logdet_pd": {
+        "turing": _native("qvr_logdet_pd", ranks=((2,),)),
+        "stan": _native("qvr_logdet_pd", ranks=((2,),)),
         "pyro": _native("torch", "logdet"),
         "edward2": _native("tf", "linalg", "logdet"),
+        "pymc": _refused("pytensor has no log-determinant as one function"),
     },
     "eigvalsh": {
+        "turing": _native("qvr_eigvalsh", ranks=((2,),)),
+        "stan": _native("qvr_eigvalsh", ranks=((2,),)),
         "pyro": _native("torch", "linalg", "eigvalsh"),
         "numpyro": _native("jnp", "linalg", "eigvalsh"),
         "edward2": _native("tf", "linalg", "eigvalsh"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "eigvalsh"),
+    },
+    "svd": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
+        "pymc": _refused("pytensor's svd returns v^* where the kernel returns v"),
     },
     "svdvals": {
+        "turing": _native("qvr_svdvals", ranks=((2,),)),
+        "stan": _native("qvr_svdvals", ranks=((2,),)),
         "pyro": _native("torch", "linalg", "svdvals"),
         "numpyro": _native("jnp", "linalg", "svdvals"),
+        "pymc": _native(
+            "pymc",
+            "pytensorf",
+            "pt",
+            "linalg",
+            "svd",
+            constants=(("compute_uv", False),),
+        ),
     },
     "slogdet": {
+        "stan": _refused(_RECORD.format(language="stan")),
+        "turing": _refused(_RECORD.format(language="julia")),
         "pyro": _native("torch", "linalg", "slogdet", outputs=(0, 1)),
         "numpyro": _native("jnp", "linalg", "slogdet", outputs=(0, 1)),
         "edward2": _native("tf", "linalg", "slogdet", outputs=(0, 1)),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "slogdet", outputs=(0, 1)),
     },
     "eigh": {
+        "stan": _refused(_RECORD.format(language="stan")),
+        "turing": _refused(_RECORD.format(language="julia")),
         "pyro": _native("torch", "linalg", "eigh", outputs=(0, 1)),
         "numpyro": _native("jnp", "linalg", "eigh", outputs=(0, 1)),
         "edward2": _native("tf", "linalg", "eigh", outputs=(0, 1)),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "eigh", outputs=(0, 1)),
     },
     "qr": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
         "pyro": _native(
             "torch", "linalg", "qr", keywords=(("mode", "mode"),), outputs=(0, 1)
         ),
         "numpyro": _native(
             "jnp", "linalg", "qr", keywords=(("mode", "mode"),), outputs=(0, 1)
         ),
+        "pymc": _native(
+            "pymc",
+            "pytensorf",
+            "pt",
+            "linalg",
+            "qr",
+            keywords=(("mode", "mode"),),
+            outputs=(0, 1),
+        ),
     },
     "pinv": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
         "pyro": _native(
             "torch",
             "linalg",
@@ -1932,18 +2090,74 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
             "pinv",
             keywords=(("rtol", "rtol"), ("hermitian", "hermitian")),
         ),
+        "pymc": _refused("pytensor's pinv takes no tolerance for the values it cuts"),
+    },
+    "lstsq": {
+        "stan": _native("qvr_lstsq", ranks=((2,), (1, 2), (0,))),
+        "turing": _native("qvr_lstsq", ranks=((2,), (1, 2), (0,))),
+        "pymc": _refused(
+            "pytensor's lstsq returns the solution with its residuals, rank and "
+            "singular values, where the kernel returns the solution"
+        ),
     },
     "matrix_rank": {
+        "stan": _native("qvr_matrix_rank", ranks=((2,), (0,))),
+        "turing": _native("qvr_matrix_rank", ranks=((2,), (0,))),
         "pyro": _native("torch", "linalg", "matrix_rank", keywords=(("rtol", "rtol"),)),
+        "pymc": _refused("pytensor has no matrix rank"),
     },
     "matrix_power": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
         "pyro": _native("torch", "linalg", "matrix_power", keywords=(("n", "n"),)),
         "numpyro": _native("jnp", "linalg", "matrix_power", keywords=(("n", "n"),)),
+        "pymc": _native(
+            "pymc",
+            "pytensorf",
+            "pt",
+            "linalg",
+            "matrix_power",
+            keywords=(("n", "n"),),
+            ranks=((2,),),
+        ),
     },
     "expm": {
+        "turing": _native("qvr_expm", ranks=((2,),)),
+        "stan": _native("qvr_expm", ranks=((2,),)),
         "pyro": _native("torch", "linalg", "matrix_exp"),
         "numpyro": _native("jsl", "expm", module=_JAX_SCIPY_LINALG),
         "edward2": _native("tf", "linalg", "expm"),
+        "pymc": _native("pymc", "pytensorf", "pt", "linalg", "expm"),
+    },
+    "logm_spd": {
+        "stan": _native("qvr_logm_spd", ranks=((2,),)),
+        "turing": _native("qvr_logm_spd", ranks=((2,),)),
+        "pymc": _refused("pytensor has no matrix logarithm"),
+    },
+    "sqrtm_spd": {
+        "stan": _native("qvr_sqrtm_spd", ranks=((2,),)),
+        "turing": _native("qvr_sqrtm_spd", ranks=((2,),)),
+        "pymc": _refused("pytensor has no matrix square root"),
+    },
+    "powm_spd": {
+        "stan": _native("qvr_powm_spd", ranks=((2,), (0,))),
+        "turing": _native("qvr_powm_spd", ranks=((2,), (0,))),
+        "pymc": _refused("pytensor has no fractional matrix power"),
+    },
+    "vector_norm": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
+        "pymc": _refused(_NUMERIC_ORDER.format(library="pytensor")),
+    },
+    "matrix_norm": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
+        "pymc": _refused(_NUMERIC_ORDER.format(library="pytensor")),
+    },
+    "cond": {
+        "stan": _refused(_POSITIONAL.format(language="stan")),
+        "turing": _refused(_POSITIONAL.format(language="julia")),
+        "pymc": _refused("pytensor has no condition number"),
     },
 }
 
@@ -1971,6 +2185,19 @@ _RANK_CHANGE = (
 )
 
 
+#: The matrix of the example call of each kernel of one matrix: symmetric
+#: positive-definite, so square and invertible.
+_EXAMPLE_SPD = torch.tensor(
+    [
+        [4.0, 1.0, 0.5, 0.0],
+        [1.0, 3.0, 0.25, 0.5],
+        [0.5, 0.25, 2.0, 0.75],
+        [0.0, 0.5, 0.75, 5.0],
+    ],
+    dtype=torch.float64,
+)
+
+
 def _kernel(
     name: str,
     summary: str,
@@ -1981,6 +2208,7 @@ def _kernel(
     options: tuple[OptionSpec, ...] = (),
     outputs: tuple[str, ...] = (),
     gradient: str = "",
+    example_options: tuple[tuple[str, KernelOptionValue], ...] = (),
 ) -> TensorKernelSpec:
     """Declare one linear-algebra kernel.
 
@@ -2000,11 +2228,15 @@ def _kernel(
         The labels of a record result.
     gradient : str
         Where its derivative is undefined.
+    example_options : tuple[tuple[str, KernelOptionValue], ...]
+        The options of its example call, for a kernel of one matrix.
 
     Returns
     -------
     TensorKernelSpec
-        The declaration, with the spellings of ``_SPELLINGS``.
+        The declaration, with the spellings of ``_SPELLINGS``. A kernel of
+        one matrix declares its example call on a symmetric
+        positive-definite matrix, which every such kernel's domain holds.
     """
     return TensorKernelSpec(
         name=name,
@@ -2017,6 +2249,11 @@ def _kernel(
         outputs=outputs,
         spellings=_SPELLINGS.get(name, {}),
         gradient=gradient,
+        example=(
+            KernelExample(operands=(_EXAMPLE_SPD,), options=example_options)
+            if operands == (_A,)
+            else None
+        ),
     )
 
 
@@ -2217,6 +2454,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _same_type("matrix_power"),
         _matrix_power,
         options=(OptionSpec(name="n", kind="int"),),
+        example_options=(("n", 2),),
     ),
     _kernel(
         "expm",

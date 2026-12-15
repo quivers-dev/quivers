@@ -168,29 +168,42 @@ A derivative taken through `eigh` or `svd` that depends only on gauge-invariant 
 
 ## Transpilation
 
-A target renders a builtin only if the target's library computes it exactly on batched operands, with the same options and outputs. Options and tolerances are passed by keyword, and a record result is read field by field from the library's tuple; only the Python targets render keyword calls and tuple results. `svd` is not spelled because the libraries return $v^*$ where the builtin returns $v$. `lstsq` is not spelled because their solvers are not the pseudo-inverse's minimum-norm solution at a cut. The norms are not spelled because the libraries do not take `ord` as a string, and the triangular and Cholesky solves because the libraries take no vector right-hand side. Every target without a spelling refuses a builtin by name, quoting the kernel's declaration.
+A target renders a builtin only if the target's library computes it exactly, with the same options and outputs. The Python targets pass options and tolerances by keyword, and read a record result field by field from the library's tuple. Stan and Turing call helpers their runtime files define (`qvr_cholesky` and its kin), which convert the arrays the program holds to the library's matrix types and take their operands positionally, so a builtin with options or a record result is not spelled there. A helper that reads a self-adjoint operand reads its lower triangle, as the builtin does.
 
-| Builtin | Pyro | NumPyro | Edward2 |
-| --- | --- | --- | --- |
-| `adjoint` | `torch.adjoint` | | `tf.linalg.adjoint` |
-| `transpose` | | `jnp.matrix_transpose` | `tf.linalg.matrix_transpose` |
-| `diag` | `torch.diag_embed` | | `tf.linalg.diag` |
-| `diagonal` | | | `tf.linalg.diag_part` |
-| `trace` | | | `tf.linalg.trace` |
-| `cholesky` | `torch.linalg.cholesky` | `jnp.linalg.cholesky` | `tf.linalg.cholesky` |
-| `solve` | `torch.linalg.solve` | | |
-| `inverse` | `torch.linalg.inv` | `jnp.linalg.inv` | `tf.linalg.inv` |
-| `det` | `torch.linalg.det` | `jnp.linalg.det` | `tf.linalg.det` |
-| `logdet_pd` | `torch.logdet` | | `tf.linalg.logdet` |
-| `eigvalsh` | `torch.linalg.eigvalsh` | `jnp.linalg.eigvalsh` | `tf.linalg.eigvalsh` |
-| `svdvals` | `torch.linalg.svdvals` | `jnp.linalg.svdvals` | |
-| `expm` | `torch.linalg.matrix_exp` | `jax.scipy.linalg.expm` | `tf.linalg.expm` |
-| `slogdet` | `torch.linalg.slogdet` | `jnp.linalg.slogdet` | `tf.linalg.slogdet` |
-| `eigh` | `torch.linalg.eigh` | `jnp.linalg.eigh` | `tf.linalg.eigh` |
-| `qr` | `torch.linalg.qr` | `jnp.linalg.qr` | |
-| `pinv` | `torch.linalg.pinv` | `jnp.linalg.pinv` | |
-| `matrix_rank` | `torch.linalg.matrix_rank` | | |
-| `matrix_power` | `torch.linalg.matrix_power` | `jnp.linalg.matrix_power` | |
+Several spellings are exact only on operands without batch axes: PyTensor's `trace`, `kron`, `diag` and `matrix_power` and its solves, and every Stan and Turing helper. Such a spelling states the rank each operand must have (the bracketed ranks in the table; the Stan and Turing helpers take matrices, vectors for `diag` and the right-hand side of `solve` and `lstsq`, and numbers for tolerances and exponents), and a call passing an operand of another rank is refused with the rank it passes. An operand that is itself a builtin call states no rank, so it is refused there as well; binding that call to a name first states its rank. Stan reads an elementwise expression one entry at a time, and Turing broadcasts its calls, so on these two targets a builtin call is rendered only as the whole value of a `let`.
+
+Where no target spells a builtin, the reason is a difference in what the library computes. `svd` is not spelled because the libraries return $v^*$ where the builtin returns $v$. The norms and `cond` are not spelled because the libraries take `ord` as a number where the builtin takes a name. PyTensor's `outer` reads only symbolic tensors, where a model's data reach it as arrays, and its `pinv` takes no tolerance. Every target without a spelling refuses a builtin by name, quoting the kernel's declaration.
+
+The eigenvectors of `eigh` are fixed only up to sign (up to a unit phase for complex input), and each library fixes them its own way, so the `vectors` field of a transpiled `eigh` may differ from the reference machine's column by column in sign while the decomposition it represents is the same.
+
+| Builtin | Pyro | NumPyro | Edward2 | PyMC | Stan | Turing |
+| --- | --- | --- | --- | --- | --- | --- |
+| `adjoint` | `torch.adjoint` |  | `tf.linalg.adjoint` |  |  | `qvr_adjoint` |
+| `transpose` |  | `jnp.matrix_transpose` | `tf.linalg.matrix_transpose` | `pt.matrix_transpose` | `qvr_transpose` | `qvr_transpose` |
+| `diag` | `torch.diag_embed` |  | `tf.linalg.diag` | `pt.diag` (1) | `qvr_diag` | `qvr_diag` |
+| `diagonal` |  |  | `tf.linalg.diag_part` | `pt.diagonal` | `qvr_diagonal` | `qvr_diagonal` |
+| `trace` |  |  | `tf.linalg.trace` | `pt.linalg.trace` (2) | `qvr_trace` | `qvr_trace` |
+| `outer` |  |  |  |  | `qvr_outer` | `qvr_outer` |
+| `kron` |  |  |  | `pt.linalg.kron` (2, 2) | `qvr_kron` | `qvr_kron` |
+| `cholesky` | `torch.linalg.cholesky` | `jnp.linalg.cholesky` | `tf.linalg.cholesky` | `pt.linalg.cholesky` | `qvr_cholesky` | `qvr_cholesky` |
+| `solve` | `torch.linalg.solve` |  |  | `pt.linalg.solve` (2, any) | `qvr_solve` | `qvr_solve` |
+| `triangular_solve` |  |  |  | `pt.linalg.solve_triangular` (2, any) |  |  |
+| `inverse` | `torch.linalg.inv` | `jnp.linalg.inv` | `tf.linalg.inv` | `pt.linalg.inv` | `qvr_inverse` | `qvr_inverse` |
+| `det` | `torch.linalg.det` | `jnp.linalg.det` | `tf.linalg.det` | `pt.linalg.det` | `qvr_det` | `qvr_det` |
+| `logdet_pd` | `torch.logdet` |  | `tf.linalg.logdet` |  | `qvr_logdet_pd` | `qvr_logdet_pd` |
+| `eigvalsh` | `torch.linalg.eigvalsh` | `jnp.linalg.eigvalsh` | `tf.linalg.eigvalsh` | `pt.linalg.eigvalsh` | `qvr_eigvalsh` | `qvr_eigvalsh` |
+| `svdvals` | `torch.linalg.svdvals` | `jnp.linalg.svdvals` |  | `pt.linalg.svd` | `qvr_svdvals` | `qvr_svdvals` |
+| `expm` | `torch.linalg.matrix_exp` | `jax.scipy.linalg.expm` | `tf.linalg.expm` | `pt.linalg.expm` | `qvr_expm` | `qvr_expm` |
+| `logm_spd` |  |  |  |  | `qvr_logm_spd` | `qvr_logm_spd` |
+| `sqrtm_spd` |  |  |  |  | `qvr_sqrtm_spd` | `qvr_sqrtm_spd` |
+| `powm_spd` |  |  |  |  | `qvr_powm_spd` | `qvr_powm_spd` |
+| `slogdet` | `torch.linalg.slogdet` | `jnp.linalg.slogdet` | `tf.linalg.slogdet` | `pt.linalg.slogdet` |  |  |
+| `eigh` | `torch.linalg.eigh` | `jnp.linalg.eigh` | `tf.linalg.eigh` | `pt.linalg.eigh` |  |  |
+| `qr` | `torch.linalg.qr` | `jnp.linalg.qr` |  | `pt.linalg.qr` |  |  |
+| `pinv` | `torch.linalg.pinv` | `jnp.linalg.pinv` |  |  |  |  |
+| `lstsq` |  |  |  |  | `qvr_lstsq` | `qvr_lstsq` |
+| `matrix_rank` | `torch.linalg.matrix_rank` |  |  |  | `qvr_matrix_rank` | `qvr_matrix_rank` |
+| `matrix_power` | `torch.linalg.matrix_power` | `jnp.linalg.matrix_power` |  | `pt.linalg.matrix_power` (2) |  |  |
 
 The table covers builtins in a program's `let` steps. A computation (`define`) that applies one of these builtins runs on a target's QIEC runtime, and no runtime implements them, so every target refuses such a computation with the kind `qiec:capability:tensor-kernel:<computation>`.
 

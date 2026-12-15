@@ -8,9 +8,12 @@ is a sum of at most a few dozen double-precision terms.
 """
 
 from collections.abc import Callable
+from pathlib import Path
+import subprocess
 from types import ModuleType
 
 import numpy as np
+import pymc
 import pyro
 import pytest
 import scipy.linalg
@@ -21,10 +24,12 @@ from quivers.dsl import loads, parse
 from quivers.program import HostValue, Program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.execution import ExecutionFailure
+from quivers.qiec.kernel_application import eager_kernel
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelNative, KernelRefused, SingularSystem
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
+from tests.transpile._tools import require_tool
 
 _PROGRAM = """
 object Resp : FinSet 3
@@ -331,3 +336,291 @@ def test_the_rendered_pyro_model_scores_as_the_reference_machine():
     assert float(recorded.log_prob_sum()) == pytest.approx(
         float(reference.log_joint), rel=1e-10
     )
+
+
+_EXECUTED_PYMC = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let covariance = scale * scale * left
+    let e = eigh(covariance)
+    let d = slogdet(covariance)
+    let f = qr(covariance, mode="complete")
+    let spectral = e.values + d.logabs * v + matmul(f.q, matmul(f.r, v))
+    let lower = cholesky(covariance)
+    let solved = solve(covariance, v) + triangular_solve(lower, v, lower=true)
+    let flipped = transpose(left)
+    let product = kron(left, flipped)
+    let shaped = matmul(covariance, diagonal(covariance)) + trace(product) * v
+    let powered = matmul(matrix_power(covariance, n=2), v) + det(covariance) * v
+    let values = svdvals(left) + eigvalsh(covariance) + matmul(diag(v), v)
+    let m = spectral + solved + shaped + powered + values + matmul(expm(0.1 * inverse(covariance)), v)
+    observe y : Resp <- Normal(loc=m, scale=0.5)
+    return y
+
+export model
+"""
+
+
+def test_the_rendered_pymc_model_scores_as_the_reference_machine():
+    # Every kernel PyMC spells, records and keyword options included, built
+    # into a PyMC model whose joint density is read at the same point.
+    namespace: dict[str, Callable[..., pymc.Model] | ModuleType] = {
+        "pymc": pymc,
+        "np": np,
+    }
+    exec(_rendered(transpile(parse(_EXECUTED_PYMC), target="pymc")), namespace)
+    build = namespace["build_model"]
+    assert callable(build)
+    model = build(y=_Y.numpy(), left=_A.numpy(), v=_B.numpy())
+    joint = model.compile_logp(jacobian=False)
+    reference = loads(_EXECUTED_PYMC).run(
+        "model",
+        _host(_A),
+        _host(_B),
+        data={"y": _host(_Y)},
+        sites={"scale": _S},
+        seed=0,
+    )
+    assert reference.log_joint is not None
+    assert float(joint({"scale_log__": np.log(_S)})) == pytest.approx(
+        float(reference.log_joint), rel=1e-10
+    )
+
+
+@pytest.mark.parametrize(
+    ("call", "total"),
+    [
+        # Each result is reduced to a number, so the program is well typed
+        # and the call reaches the renderer.
+        ("trace(stack_batch)", "sum(r)"),
+        ("matrix_power(stack_batch, n=2)", "sum(sum(sum(r)))"),
+        ("kron(stack_batch, left)", "sum(sum(sum(r)))"),
+    ],
+)
+def test_pymc_refuses_a_batched_call_of_a_function_without_batch_axes(call, total):
+    source = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let stack_batch = scale * batch
+    let r = CALL
+    let mu = TOTAL * scale
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+""".replace("CALL", call).replace("TOTAL", total)
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(parse(source), target="pymc")
+    assert any(
+        "no leading batch axes, and the call passes one of rank 3" in kind
+        for kind in refusal.value.kinds
+    ), refusal.value.kinds
+
+
+#: A program binding every kernel Stan and Turing spell to a name of its own,
+#: on the program's data, and combining the names into the response mean.
+_POSITIONAL_TARGETS = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let chol = cholesky(left)
+    let solved = solve(left, v)
+    let both = solve(left, left)
+    let t = trace(left)
+    let ld = logdet_pd(left)
+    let ev = eigvalsh(left)
+    let flipped = transpose(left)
+    let sv = svdvals(flipped)
+    let o = outer(v, v)
+    let dg = diag(v)
+    let ex = expm(left)
+    let inv = inverse(left)
+    let dgl = diagonal(inv)
+    let ls = lstsq(left, v, 1e-10)
+    let rk = matrix_rank(left, 1e-10)
+    let lg = logm_spd(left)
+    let sq = sqrtm_spd(left)
+    let pw = powm_spd(left, 0.5)
+    let dt = det(left)
+    let mean = matmul(chol, v) + solved + matmul(both, v) + t * v + ld * v + ev + sv + matmul(o, v) + matmul(dg, v) + matmul(ex, v) + dgl + ls + rk * v + matmul(lg, v) + matmul(sq, v) + matmul(pw, v) + dt * v
+    let mu = scale * mean
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+"""
+
+
+def test_stan_typechecks_a_program_calling_every_kernel_it_spells(tmp_path):
+    rendered = _rendered(transpile(parse(_POSITIONAL_TARGETS), target="stan"))
+    for name in ("cholesky", "solve", "lstsq", "matrix_rank", "powm_spd", "expm"):
+        assert f"qvr_{name}(" in rendered
+    path = tmp_path / "model.stan"
+    path.write_text(rendered)
+    result = subprocess.run(
+        [require_tool("stanc"), "--info", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_turing_renders_a_program_calling_every_kernel_it_spells_as_julia():
+    rendered = _rendered(transpile(parse(_POSITIONAL_TARGETS), target="turing"))
+    # A kernel binding is the helper's whole result, not a broadcast of it.
+    assert "  chol = qvr_cholesky(left)" in rendered
+    assert "@. qvr_" not in rendered
+    result = subprocess.run(
+        [
+            require_tool("julia"),
+            "--startup-file=no",
+            "--quiet",
+            "-e",
+            "let src=read(stdin,String), pos=1; while pos<=ncodeunits(src); "
+            "expr,pos=Meta.parse(src,pos;raise=true); expr===nothing && break; end; end",
+        ],
+        input=rendered.encode(),
+        capture_output=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+_RUNTIME_TURING = (
+    Path(__file__).resolve().parents[2] / "src/quivers/transpile/runtime_turing.jl"
+)
+
+
+def _julia_literal(value: torch.Tensor) -> str:
+    rows = value.tolist()
+    if value.dim() == 1:
+        return "[" + ", ".join(repr(float(x)) for x in rows) + "]"
+    return "[" + "; ".join(" ".join(repr(float(x)) for x in row) for row in rows) + "]"
+
+
+def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
+    # The helpers Turing grafts, run under Julia's LinearAlgebra on a general
+    # matrix, a symmetric positive-definite one whose upper triangle holds
+    # noise (each helper of a self-adjoint operand reads the lower), a
+    # rank-deficient one, and a table held as rows.
+    torch.manual_seed(1)
+    general = torch.randn(4, 4, dtype=torch.float64)
+    root = torch.randn(4, 4, dtype=torch.float64)
+    spd = root @ root.T + 4 * torch.eye(4, dtype=torch.float64)
+    noisy = torch.tril(spd) + torch.triu(general, 1)
+    deficient = torch.randn(5, 3, dtype=torch.float64)
+    deficient[:, 2] = deficient[:, 0] + 1e-13 * deficient[:, 1]
+    v = torch.randn(4, dtype=torch.float64)
+    b = torch.randn(4, 2, dtype=torch.float64)
+    w = torch.randn(5, dtype=torch.float64)
+    cases = {
+        "qvr_transpose(g)": eager_kernel("transpose")(general),
+        "qvr_adjoint(g)": eager_kernel("adjoint")(general),
+        "qvr_diag(v)": eager_kernel("diag")(v),
+        "qvr_diagonal(g)": eager_kernel("diagonal")(general),
+        "qvr_trace(g)": eager_kernel("trace")(general),
+        "qvr_outer(v, v)": eager_kernel("outer")(v, v),
+        "qvr_kron(g, s)": eager_kernel("kron")(general, spd),
+        "qvr_cholesky(n)": eager_kernel("cholesky")(noisy),
+        "qvr_solve(s, v)": eager_kernel("solve")(spd, v),
+        "qvr_solve(g, b)": eager_kernel("solve")(general, b),
+        "qvr_solve([g[i, :] for i in 1:4], b)": eager_kernel("solve")(general, b),
+        "qvr_inverse(g)": eager_kernel("inverse")(general),
+        "qvr_det(g)": eager_kernel("det")(general),
+        "qvr_logdet_pd(n)": eager_kernel("logdet_pd")(noisy),
+        "qvr_eigvalsh(n)": eager_kernel("eigvalsh")(noisy),
+        "qvr_svdvals(r)": eager_kernel("svdvals")(deficient),
+        "qvr_lstsq(r, w, 1e-10)": eager_kernel("lstsq")(deficient, w, 1e-10),
+        "qvr_matrix_rank(r, 1e-10)": eager_kernel("matrix_rank")(deficient, 1e-10),
+        "qvr_expm(g / 3)": eager_kernel("expm")(general / 3),
+        "qvr_logm_spd(n)": eager_kernel("logm_spd")(noisy),
+        "qvr_sqrtm_spd(n)": eager_kernel("sqrtm_spd")(noisy),
+        "qvr_powm_spd(n, 0.3)": eager_kernel("powm_spd")(noisy, 0.3),
+    }
+    source = _RUNTIME_TURING.read_text()
+    helpers = source[source.index("# The dense linear-algebra builtins") :]
+    script = "\n".join(
+        [
+            "using LinearAlgebra",
+            helpers,
+            f"g = {_julia_literal(general)}",
+            f"s = {_julia_literal(spd)}",
+            f"n = {_julia_literal(noisy)}",
+            f"r = {_julia_literal(deficient)}",
+            f"v = {_julia_literal(v)}",
+            f"b = {_julia_literal(b)}",
+            f"w = {_julia_literal(w)}",
+            "flat(x::Number) = [Float64(x)]",
+            "flat(x::AbstractVector) = Float64.(x)",
+            "flat(x::AbstractMatrix) = Float64.(vec(permutedims(x)))",
+            *(f'println(join(string.(flat({call})), ","))' for call in cases),
+        ]
+    )
+    result = subprocess.run(
+        [require_tool("julia"), "--startup-file=no", "--quiet", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.strip().splitlines()
+    assert len(lines) == len(cases)
+    for (call, expected), line in zip(cases.items(), lines, strict=True):
+        got = torch.tensor([float(x) for x in line.split(",")], dtype=torch.float64)
+        want = torch.as_tensor(expected, dtype=torch.float64).reshape(-1)
+        torch.testing.assert_close(got, want, rtol=1e-10, atol=1e-10, msg=call)
+
+
+@pytest.mark.parametrize("target", ["stan", "turing"])
+def test_a_kernel_call_inside_an_elementwise_expression_is_refused(target):
+    source = _TRANSPILED.replace("{expr}", "det(left) * v").replace("{use}", "r")
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(parse(source), target=target)
+    assert any(
+        f"{target} computes 'det' whole, so the call is rendered only as the "
+        f"whole value of a let" in kind
+        for kind in refusal.value.kinds
+    ), refusal.value.kinds
+
+
+@pytest.mark.parametrize("target", ["stan", "turing", "pymc"])
+def test_a_kernel_result_passed_to_an_unbatched_function_is_refused(target):
+    source = _TRANSPILED.replace("{expr}", "trace(transpose(left))").replace(
+        "{use}", "r * v"
+    )
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(parse(source), target=target)
+    assert any(
+        "and the call passes the result of 'transpose', whose rank it does not "
+        "state" in kind
+        for kind in refusal.value.kinds
+    ), refusal.value.kinds
+
+
+@pytest.mark.parametrize("target", ["stan", "turing"])
+def test_a_batched_operand_of_a_positional_helper_is_refused(target):
+    source = """
+object Resp : FinSet 3
+
+program model(batch : Real[Fin 2, Fin 3, Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let r = trace(batch)
+    let mu = sum(r) * scale
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+"""
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(parse(source), target=target)
+    assert any(
+        "qvr_trace takes a of rank 2 with no leading batch axes, and the call "
+        "passes one of rank 3" in kind
+        for kind in refusal.value.kinds
+    ), refusal.value.kinds

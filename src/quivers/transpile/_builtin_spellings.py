@@ -46,6 +46,7 @@ from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprBool,
     LetExprCall,
+    LetExprImaginary,
     LetExprList,
     LetExprLiteral,
     LetExprString,
@@ -69,7 +70,7 @@ if TYPE_CHECKING:
 #: operations, and checked weight operations.
 #: These use canonical QIEC runtime terms.
 MATH_BUILTINS: Mapping[str, int] = {
-    name: min(spec.qiec_arities)
+    name: max(spec.qiec_arities)
     for name, spec in sorted(BUILTIN_REGISTRY.items())
     if spec.qiec_form == "primitive"
     and name
@@ -1383,6 +1384,73 @@ def _probability_builtins_used(
     return frozenset(found)
 
 
+#: The builtins that make and take apart complex numbers.
+COMPLEX_BUILTINS: tuple[str, ...] = ("arg", "cis", "complex", "conj", "im", "polar", "re")
+
+_IMAGINARY_UNIT = LetExprImaginary(value=1.0)
+
+#: Constructors written with the imaginary unit, which every target with
+#: complex numbers spells as a literal: ``complex(a, b) = a + b i``,
+#: ``cis(t) = cos t + i sin t`` and ``polar(r, t) = r cis(t)``.
+_COMPLEX_FORMS: dict[str, BuiltinSpelling] = {
+    "complex": _form(_op("+", _X, _op("*", _Y, _IMAGINARY_UNIT))),
+    "cis": _form(
+        _op("+", _call("cos", _X), _op("*", _call("sin", _X), _IMAGINARY_UNIT))
+    ),
+    "polar": _form(
+        _op(
+            "*",
+            _X,
+            _op("+", _call("cos", _Y), _op("*", _call("sin", _Y), _IMAGINARY_UNIT)),
+        )
+    ),
+}
+
+_PYRO.update(
+    {
+        **_COMPLEX_FORMS,
+        "re": _native("torch", "real"),
+        # ``torch.imag`` refuses a real tensor, so the imaginary part is
+        # read as the real part of ``(z - conj z) / 2i``.
+        "im": _form(
+            _call(
+                "re",
+                _op(
+                    "*",
+                    _op("-", _X, _call("conj", _X)),
+                    LetExprImaginary(value=-0.5),
+                ),
+            )
+        ),
+        "conj": _native("torch", "conj_physical"),
+        "arg": _native("torch", "angle"),
+    }
+)
+_NUMPYRO.update(
+    {
+        **_COMPLEX_FORMS,
+        "re": _native("jnp", "real"),
+        "im": _native("jnp", "imag"),
+        "conj": _native("jnp", "conj"),
+        "arg": _native("jnp", "angle"),
+    }
+)
+_STAN.update(
+    {
+        "complex": _native("to_complex"),
+        "polar": _native("polar"),
+        "cis": _COMPLEX_FORMS["cis"],
+        "re": _native("get_real"),
+        "im": _native("get_imag"),
+        "conj": _native("conj"),
+        "arg": _native("arg"),
+    }
+)
+_NO_COMPLEX = "the renderer carries no complex values"
+for _table in (_PYMC, _EDWARD2, _WEBPPL, _CHURCH, _BUGS):
+    _table.update(_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS))
+
+
 #: How every target meets each builtin the elaboration writes out.
 _ELABORATED: dict[str, BuiltinSpelling] = {
     "concat": Elaborated(
@@ -1417,8 +1485,11 @@ BUILTIN_SPELLINGS: Mapping[str, Mapping[str, BuiltinSpelling]] = {
         "pymc": _PYMC,
         "edward2": _EDWARD2,
         "stan": _STAN,
-        "turing": _julia("Turing"),
-        "gen": _julia("Gen"),
+        "turing": {
+            **_julia("Turing"),
+            **_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS),
+        },
+        "gen": {**_julia("Gen"), **_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS)},
         "webppl": _WEBPPL,
         "church": _CHURCH,
         "bugs": _BUGS,
@@ -1538,16 +1609,65 @@ def _option_literal(value: HostOption) -> LetExprNode:
     return LetExprLiteral(value=value, integral=isinstance(value, int))
 
 
+def require_kernel_ranks(
+    target: str,
+    func: str,
+    spelling: KernelNative,
+    ranks: tuple[int | None, ...],
+) -> None:
+    """Refuse a call whose operands a target's unbatched function cannot take.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+    spelling : KernelNative
+        Its spelling for the target.
+    ranks : tuple[int | None, ...]
+        The rank of each given operand, in declared order, or ``None``
+        where the operand states no type.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If an operand's rank differs from the one the spelling requires,
+        or is not known.
+    """
+    names = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
+    for name, allowed, given in zip(names, spelling.ranks, ranks, strict=False):
+        if not allowed:
+            continue
+        required = " or ".join(str(rank) for rank in allowed)
+        if given is None:
+            raise _refused(
+                target,
+                func,
+                f"{'.'.join(spelling.path)} takes {name} of rank {required}, and "
+                f"the operand states no type to read its rank from",
+            )
+        if given not in allowed:
+            raise _refused(
+                target,
+                func,
+                f"{'.'.join(spelling.path)} takes {name} of rank {required} with "
+                f"no leading batch axes, and the call passes one of rank {given}",
+            )
+
+
 def spell_kernel(
     target: str,
     func: str,
     operands: tuple[LetExprNode, ...],
     options: Mapping[str, LetExprNode],
+    ranks: tuple[int | None, ...],
 ) -> LetExprCall:
     """A tensor kernel's call as the target's native function reads it.
 
     Operands the spelling names a keyword for are passed by that keyword
-    and the rest by position, in declared order; each option the spelling
+    and the rest by position, in declared order; the spelling's positional
+    options follow them, a named choice as its integer code; each option the spelling
     names a keyword for is passed by it, as a one-item list where the
     target reads a sequence, and the spelling's constants follow. An
     option without a keyword is not passed: the target's function has the
@@ -1563,6 +1683,10 @@ def spell_kernel(
         The given operands, spelled for the target.
     options : Mapping[str, LetExprNode]
         Every option, as a literal.
+    ranks : tuple[int | None, ...]
+        The rank of each given operand, in declared order, or ``None``
+        where the operand states no type; a spelling whose function takes
+        no batch axes reads them.
 
     Returns
     -------
@@ -1573,9 +1697,11 @@ def spell_kernel(
     Raises
     ------
     UnsupportedConstruct
-        If the target cannot express the kernel.
+        If the target cannot express the kernel, or its function takes no
+        batch axes and an operand has them.
     """
     spelling = kernel_native(target, func)
+    require_kernel_ranks(target, func, spelling, ranks)
     keywords = dict(spelling.keywords)
     declared = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
     positional: list[LetExprNode] = []
@@ -1585,6 +1711,19 @@ def spell_kernel(
             named.append((keywords[name], operand))
         else:
             positional.append(operand)
+    codes = {name: dict(values) for name, values in spelling.codes}
+    for name in spelling.positional:
+        value = options[name]
+        if name in codes:
+            if not isinstance(value, LetExprString) or value.value not in codes[name]:
+                raise _refused(
+                    target,
+                    func,
+                    f"{'.'.join(spelling.path)} reads {name} as one of "
+                    f"{sorted(codes[name])}",
+                )
+            value = LetExprLiteral(value=codes[name][value.value], integral=True)
+        positional.append(value)
     for name, value in options.items():
         if name not in keywords:
             continue
@@ -1790,5 +1929,6 @@ __all__ = [
     "spell_kernel",
     "native_import",
     "native_path",
+    "require_kernel_ranks",
     "spell_builtin",
 ]

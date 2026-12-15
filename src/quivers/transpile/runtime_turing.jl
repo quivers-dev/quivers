@@ -121,3 +121,34 @@ function _qvr_interval_upper(lower, upper)
     lower isa Real && !(lower isa Bool) && upper isa Real && !(upper isa Bool) && !isnan(lower) && isfinite(upper) && upper > lower || error("interval_upper requires a finite upper endpoint greater than its lower endpoint")
     return upper
 end
+
+# The dense linear-algebra builtins. A table the program builds entry by
+# entry is a vector of rows, and an input or a library result a Matrix;
+# each helper reads either as a dense matrix and returns the library's
+# result, reading only the lower triangle of a self-adjoint operand.
+_qvr_dense(a::AbstractMatrix) = a
+_qvr_dense(a::AbstractVector{<:AbstractVector}) = permutedims(reduce(hcat, a))
+_qvr_vector(v::AbstractVector) = collect(v)
+
+qvr_transpose(a) = permutedims(_qvr_dense(a))
+qvr_adjoint(a) = Matrix(adjoint(_qvr_dense(a)))
+qvr_diag(v) = Matrix(Diagonal(_qvr_vector(v)))
+qvr_diagonal(a) = diag(_qvr_dense(a))
+qvr_trace(a) = tr(_qvr_dense(a))
+qvr_outer(u, v) = _qvr_vector(u) * transpose(_qvr_vector(v))
+qvr_kron(a, b) = kron(_qvr_dense(a), _qvr_dense(b))
+qvr_cholesky(a) = Matrix(cholesky(Hermitian(_qvr_dense(a), :L)).L)
+qvr_solve(a, b::AbstractVector{<:Number}) = _qvr_dense(a) \ _qvr_vector(b)
+qvr_solve(a, b) = _qvr_dense(a) \ _qvr_dense(b)
+qvr_inverse(a) = inv(_qvr_dense(a))
+qvr_det(a) = det(_qvr_dense(a))
+qvr_logdet_pd(a) = logdet(cholesky(Hermitian(_qvr_dense(a), :L)))
+qvr_eigvalsh(a) = eigvals(Hermitian(_qvr_dense(a), :L))
+qvr_svdvals(a) = svdvals(_qvr_dense(a))
+qvr_lstsq(a, b::AbstractVector{<:Number}, rtol) = pinv(_qvr_dense(a); rtol=rtol) * _qvr_vector(b)
+qvr_lstsq(a, b, rtol) = pinv(_qvr_dense(a); rtol=rtol) * _qvr_dense(b)
+qvr_matrix_rank(a, rtol) = rank(_qvr_dense(a); rtol=rtol)
+qvr_expm(a) = exp(_qvr_dense(a))
+qvr_logm_spd(a) = Matrix(log(Hermitian(_qvr_dense(a), :L)))
+qvr_sqrtm_spd(a) = Matrix(sqrt(Hermitian(_qvr_dense(a), :L)))
+qvr_powm_spd(a, p) = Matrix(Hermitian(_qvr_dense(a), :L)^p)

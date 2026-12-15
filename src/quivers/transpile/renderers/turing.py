@@ -48,9 +48,14 @@ from quivers.dsl.ast_nodes import (
     Module,
     ProgramDecl,
 )
-from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.let_expressions import LetExprCall, LetExprNode
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.transpile.renderers._ranks import (
+    kernel_call_inside_an_expression,
+    tensor_kernels_called,
+)
 
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.qiec_ir import IRQiecModule
@@ -567,6 +572,16 @@ class TuringRenderer(RendererBase):
         # `loc=` etc. is a let-bound vector (e.g. `mu = a + b *
         # x_design` in bayes_linear_regression).
         _seed_batch_shaped(ctx, ir.body)
+        inside = kernel_call_inside_an_expression(ir)
+        if inside is not None:
+            raise UnsupportedConstruct(
+                "qvr-turing",
+                [
+                    f"let-expr:builtin:{inside}: turing computes {inside!r} whole, "
+                    f"so the call is rendered only as the whole value of a let; "
+                    f"bind it to a name and combine the name"
+                ],
+            )
         for node in ir.body:
             self._dispatch(ctx, node)
 
@@ -574,8 +589,9 @@ class TuringRenderer(RendererBase):
         macro = _macro_call(sb, counter, "model", fn)
         # Turing.jl + Distributions.jl ship a large catalogue of
         # distributions but lack `ContinuousBernoulli` and an RBF
-        # kernel builder. When the IR samples or observes through
-        # either, graft the helper at
+        # kernel builder, and the dense linear-algebra builtins read
+        # tables the program builds row by row. When the IR samples or
+        # observes through either, or calls a tensor kernel, graft the helper at
         # [`runtime_turing.jl`][quivers.transpile.runtime_turing] onto
         # the source above the `@model function model` macrocall so the
         # body's `~ ContinuousBernoulli(...)` / `_qvr_rbf_kernel(...)`
@@ -584,6 +600,7 @@ class TuringRenderer(RendererBase):
             any(_ir_uses_family(ir.body, f) for f in _TURING_RUNTIME_HELPER_FAMILIES)
             or qiec_helper_families_used(ir, self.target)
             or _probability_builtins_used(ir.body)
+            or tensor_kernels_called(ir)
         ):
             _graft_runtime_turing_helper(sb, counter, source)
         sb.edge(source, macro, "child_of")
@@ -1819,6 +1836,12 @@ class TuringRenderer(RendererBase):
         # elementwise calls are dotted, as Julia applies `tanh` to a
         # number and not to a vector.
         one_event = bool(node.plate.event_dims) and not node.plate.batch_dims
+        if isinstance(node.expr, LetExprCall) and node.expr.func in TENSOR_KERNELS:
+            # A kernel's helper reads its operands whole and returns its
+            # result whole, so the binding is the call's value as it is.
+            rhs = render_let_expr_julia(shim, node.expr, shapes=shapes, dotted=False)
+            sb.edge(ctx.body, _assignment(sb, counter, lhs, rhs), "child_of")
+            return
         rhs = render_let_expr_julia(
             shim, node.expr, shapes=shapes, dotted=reduces_axis or one_event
         )
