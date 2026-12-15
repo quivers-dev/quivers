@@ -8,7 +8,7 @@ between uniform parameters and refinable indices.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from types import MappingProxyType
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
@@ -190,21 +190,100 @@ def _summand_key(term: IndexVariable) -> tuple[int, str]:
     return (0, term.name) if term.identity is None else (1, term.identity.digest)
 
 
-class IndexSum(QiecModel):
-    """A canonical sum of natural-number variables and a constant.
+def _monomial_key(term: IndexVariable | IndexProduct) -> tuple[int, str]:
+    """Order the summands of a polynomial: variables first, then products.
 
     Parameters
     ----------
-    terms : tuple[IndexVariable, ...]
-        Nat variables, sorted by nominal identity; repeated summands remain.
+    term : IndexVariable or IndexProduct
+        A summand.
+
+    Returns
+    -------
+    tuple[int, str]
+        A variable's key, or for a product a key after every variable that
+        spells its factors' keys in order.
+    """
+    if isinstance(term, IndexVariable):
+        return _summand_key(term)
+    return (
+        2,
+        "*".join(f"{kind}:{name}" for kind, name in map(_summand_key, term.factors)),
+    )
+
+
+class IndexProduct(QiecModel):
+    """A canonical product of two or more natural-number variables.
+
+    A monomial of a size polynomial: ``nat_mul(m, n)`` is the product with
+    factors ``m`` and ``n`` in canonical order, so it is the same term as
+    ``nat_mul(n, m)``. A repeated factor is a power.
+
+    Parameters
+    ----------
+    factors : tuple[IndexVariable, ...]
+        Nat variables, at least two, sorted by nominal identity; repeated
+        factors remain.
+    tag : str
+        Serialization discriminator, always ``"index_product"``.
+    """
+
+    factors: tuple[IndexVariable, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["index_product"] = "index_product"
+
+    @property
+    def sort(self) -> NatSort:
+        """The intrinsic natural-number sort of this product.
+
+        Returns
+        -------
+        NatSort
+            The closed Nat sort.
+        """
+        return NAT
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Reject noncanonical products and non-Nat factors.
+
+        Raises
+        ------
+        ValueError
+            If there are fewer than two factors or they are out of order.
+        TypeError
+            If a factor is not a Nat variable.
+        """
+        if len(self.factors) < 2:
+            raise ValueError("use multiply_indices to collapse a product of one factor")
+        if any(
+            not isinstance(factor, IndexVariable) or factor.sort != NAT
+            for factor in self.factors
+        ):
+            raise TypeError("index products require Nat-variable factors")
+        if tuple(sorted(self.factors, key=_summand_key)) != self.factors:
+            raise ValueError("index-product factors must use canonical nominal order")
+
+
+class IndexSum(QiecModel):
+    """A canonical polynomial in natural-number variables.
+
+    Parameters
+    ----------
+    terms : tuple[IndexVariable | IndexProduct, ...]
+        Monomials of degree one (variables) and of higher degree
+        (products), sorted variables first; a repeated monomial is a
+        coefficient.
     constant : int
-        Nonnegative constant part. Use `add_indices` or `shift_index` to fold
-        literals, flatten sums, and collapse zero or singleton expressions.
+        Nonnegative constant part. Use `add_indices`, `multiply_indices` or
+        `shift_index` to fold literals, flatten sums, distribute products,
+        and collapse zero or singleton expressions.
     tag : str
         Serialization discriminator, always ``"index_sum"``.
     """
 
-    terms: tuple[IndexVariable, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    terms: tuple[IndexVariable | IndexProduct, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     constant: int = 0
     tag: Literal["index_sum"] = "index_sum"
 
@@ -228,7 +307,7 @@ class IndexSum(QiecModel):
         ValueError
             If the constant, summand order, or noncollapsed shape is invalid.
         TypeError
-            If any summand is not a Nat variable.
+            If any summand is not a Nat variable or product.
         """
         if (
             isinstance(self.constant, bool)
@@ -241,12 +320,86 @@ class IndexSum(QiecModel):
                 "use add_indices to collapse closed or singleton index sums"
             )
         if any(
-            not isinstance(term, IndexVariable) or term.sort != NAT
+            not (
+                isinstance(term, IndexProduct)
+                or (isinstance(term, IndexVariable) and term.sort == NAT)
+            )
             for term in self.terms
         ):
-            raise TypeError("index sums require Nat-variable summands")
-        if tuple(sorted(self.terms, key=_summand_key)) != self.terms:
+            raise TypeError("index sums require Nat-variable or product summands")
+        if tuple(sorted(self.terms, key=_monomial_key)) != self.terms:
             raise ValueError("index-sum summands must use canonical nominal order")
+
+
+type _Monomial = tuple[IndexVariable, ...]
+"""The sorted factors of a monomial; the empty monomial is the constant one."""
+
+
+def _polynomial(term: IndexTerm) -> dict[_Monomial, int]:
+    """The coefficients of a Nat term as a polynomial in its variables.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A Nat literal, variable, product, or sum.
+
+    Returns
+    -------
+    dict[_Monomial, int]
+        Each monomial's coefficient; the constant under the empty monomial.
+
+    Raises
+    ------
+    TypeError
+        If the term is not a Nat literal, variable, product, or sum.
+    """
+    if isinstance(term, IndexLiteral) and term.sort == NAT:
+        if isinstance(term.value, bool) or not isinstance(term.value, int):
+            raise TypeError("natural-number arithmetic requires Nat indices")
+        return {(): int(term.value)}
+    if isinstance(term, IndexVariable) and term.sort == NAT:
+        return {(term,): 1}
+    if isinstance(term, IndexProduct):
+        return {term.factors: 1}
+    if isinstance(term, IndexSum):
+        polynomial: dict[_Monomial, int] = {(): term.constant}
+        for summand in term.terms:
+            monomial = (
+                (summand,) if isinstance(summand, IndexVariable) else summand.factors
+            )
+            polynomial[monomial] = polynomial.get(monomial, 0) + 1
+        return polynomial
+    raise TypeError("natural-number arithmetic requires Nat indices")
+
+
+def _from_polynomial(polynomial: Mapping[_Monomial, int]) -> IndexTerm:
+    """The canonical Nat term of a polynomial with nonnegative coefficients.
+
+    Parameters
+    ----------
+    polynomial : Mapping[_Monomial, int]
+        Each monomial's coefficient.
+
+    Returns
+    -------
+    IndexTerm
+        A literal, a variable, a product, or an `IndexSum`.
+    """
+    constant = polynomial.get((), 0)
+    summands: list[IndexVariable | IndexProduct] = []
+    for monomial, coefficient in polynomial.items():
+        if not monomial or coefficient == 0:
+            continue
+        summand = (
+            monomial[0] if len(monomial) == 1 else IndexProduct(factors=monomial)
+        )
+        summands.extend([summand] * coefficient)
+    if not summands:
+        return IndexLiteral(value=constant, sort=NAT)
+    summands.sort(key=_monomial_key)
+    if len(summands) == 1 and constant == 0:
+        return summands[0]
+    return IndexSum(terms=tuple(summands), constant=constant)
 
 
 def add_indices(*terms: IndexTerm) -> IndexTerm:
@@ -260,35 +413,145 @@ def add_indices(*terms: IndexTerm) -> IndexTerm:
     Returns
     -------
     IndexTerm
-        A canonical literal, variable, or `IndexSum`. Rigid identities survive.
+        A canonical literal, variable, product, or `IndexSum`. Rigid
+        identities survive.
 
     Raises
     ------
     TypeError
-        If a term is not a Nat literal, Nat variable, or Nat sum.
+        If a term is not a Nat literal, variable, product, or sum.
     """
-    variables = []
-    constant = 0
+    total: dict[_Monomial, int] = {}
     for term in terms:
-        if isinstance(term, IndexSum):
-            variables.extend(term.terms)
-            constant += term.constant
-        elif isinstance(term, IndexVariable) and term.sort == NAT:
-            variables.append(term)
-        elif (
-            isinstance(term, IndexLiteral)
-            and term.sort == NAT
-            and not isinstance(term.value, bool)
-        ):
-            constant += int(term.value)
-        else:
-            raise TypeError("natural-number addition requires Nat indices")
-    if not variables:
-        return IndexLiteral(value=constant, sort=NAT)
-    variables.sort(key=_summand_key)
-    if len(variables) == 1 and constant == 0:
-        return variables[0]
-    return IndexSum(terms=tuple(variables), constant=constant)
+        for monomial, coefficient in _polynomial(term).items():
+            total[monomial] = total.get(monomial, 0) + coefficient
+    return _from_polynomial(total)
+
+
+def multiply_indices(*terms: IndexTerm) -> IndexTerm:
+    """Multiply Nat indices into the canonical polynomial of their product.
+
+    The product distributes over sums and sorts each monomial's factors,
+    so equal sizes are equal terms: ``nat_mul(n, m)`` is ``nat_mul(m, n)``,
+    and ``nat_mul(nat_add(n, 1), m)`` is ``nat_add(nat_mul(m, n), m)``.
+
+    Parameters
+    ----------
+    *terms : IndexTerm
+        Natural-number indices. An empty product denotes one.
+
+    Returns
+    -------
+    IndexTerm
+        A canonical literal, variable, product, or `IndexSum`.
+
+    Raises
+    ------
+    TypeError
+        If a term is not a Nat literal, variable, product, or sum.
+    """
+    product: dict[_Monomial, int] = {(): 1}
+    for term in terms:
+        factor = _polynomial(term)
+        expanded: dict[_Monomial, int] = {}
+        for left, left_coefficient in product.items():
+            for right, right_coefficient in factor.items():
+                monomial = tuple(sorted((*left, *right), key=_summand_key))
+                expanded[monomial] = (
+                    expanded.get(monomial, 0) + left_coefficient * right_coefficient
+                )
+        product = expanded
+    return _from_polynomial(product)
+
+
+def index_variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
+    """The Nat variables a size term mentions, each once, in canonical order.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        An index term.
+
+    Returns
+    -------
+    tuple[IndexVariable, ...]
+        The variables of a variable, product, or sum; empty for any other
+        term.
+    """
+    if isinstance(term, IndexVariable):
+        return (term,)
+    if isinstance(term, IndexProduct):
+        return tuple(dict.fromkeys(term.factors))
+    if isinstance(term, IndexSum):
+        found: dict[IndexVariable, None] = {}
+        for summand in term.terms:
+            for variable in index_variables(summand):
+                found[variable] = None
+        return tuple(found)
+    return ()
+
+
+def map_index_variables(
+    term: IndexTerm, replace: Callable[[IndexVariable], IndexTerm]
+) -> IndexTerm:
+    """A size term with each variable replaced, renormalized.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A Nat variable, product, or sum.
+    replace : Callable[[IndexVariable], IndexTerm]
+        The replacement of each variable, a Nat term.
+
+    Returns
+    -------
+    IndexTerm
+        The canonical term of the substituted polynomial.
+
+    Raises
+    ------
+    TypeError
+        If a replacement is not a Nat term.
+    """
+    if isinstance(term, IndexVariable):
+        return replace(term)
+    if isinstance(term, IndexProduct):
+        return multiply_indices(*(replace(factor) for factor in term.factors))
+    if isinstance(term, IndexSum):
+        return add_indices(
+            *(map_index_variables(summand, replace) for summand in term.terms),
+            IndexLiteral(value=term.constant, sort=NAT),
+        )
+    return term
+
+
+def evaluate_index(term: IndexTerm, value: Callable[[IndexVariable], int]) -> int:
+    """The number a size term denotes once its variables have values.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A Nat literal, variable, product, or sum.
+    value : Callable[[IndexVariable], int]
+        Each variable's value.
+
+    Returns
+    -------
+    int
+        The term's value.
+
+    Raises
+    ------
+    TypeError
+        If the term is not a Nat size term.
+    """
+    total = 0
+    for monomial, coefficient in _polynomial(term).items():
+        product = coefficient
+        for factor in monomial:
+            product *= value(factor)
+        total += product
+    return total
 
 
 def shift_index(term: IndexTerm, offset: int) -> IndexTerm:
@@ -350,9 +613,11 @@ type IndexTerm = (
     | AbstractAxisExtent
     | IndexConstructor
     | IndexSum
+    | IndexProduct
     | ShapeIndex
 )
-"""A static index: a variable, a literal, a constructor application, or a shape."""
+"""A static index: a variable, a literal, a constructor application, a size
+polynomial, or a shape."""
 
 
 class TypeVariable(QiecModel):
@@ -1060,6 +1325,7 @@ def validate_static_argument(term: StaticArgument) -> None:
             AbstractAxisExtent,
             IndexConstructor,
             IndexSum,
+            IndexProduct,
             ShapeIndex,
         )
         if isinstance(term.kind, index_kinds):
@@ -1083,6 +1349,10 @@ def validate_static_argument(term: StaticArgument) -> None:
     if isinstance(term, IndexSum):
         for argument in term.terms:
             validate_static_argument(argument)
+        return
+    if isinstance(term, IndexProduct):
+        for factor in term.factors:
+            validate_static_argument(factor)
         return
     if isinstance(term, IndexConstructor):
         for argument in term.arguments:
@@ -1206,6 +1476,11 @@ def render_static(term: StaticArgument) -> str:
         return render_axis(term.axis)
     if isinstance(term, IndexLiteral):
         return str(term.value)
+    if isinstance(term, IndexProduct):
+        rendered = render_static(term.factors[0])
+        for factor in term.factors[1:]:
+            rendered = f"nat_mul({rendered}, {render_static(factor)})"
+        return rendered
     if isinstance(term, IndexSum):
         parts = [render_static(variable) for variable in term.terms]
         if term.constant:
@@ -1378,6 +1653,7 @@ __all__ = [
     "FunctionType",
     "INT",
     "IndexConstructor",
+    "IndexProduct",
     "IndexSum",
     "add_indices",
     "shift_index",
@@ -1402,7 +1678,11 @@ __all__ = [
     "UNIT",
     "VariantType",
     "check_static_arguments",
+    "evaluate_index",
     "index_sort",
+    "index_variables",
+    "map_index_variables",
+    "multiply_indices",
     "product_type",
     "bind_effect_rows",
     "render_row_entries",

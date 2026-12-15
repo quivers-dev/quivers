@@ -71,6 +71,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import (
     REAL,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
@@ -700,7 +701,7 @@ def static_arguments_for(
         if shape is None or parameter.name not in data:
             continue
         for depth, dimension in enumerate(shape[1]):
-            if isinstance(dimension, IndexSum | IndexVariable):
+            if isinstance(dimension, IndexSum | IndexProduct | IndexVariable):
                 try:
                     observed = _extent_of(data[parameter.name], depth)
                 except KeyError as error:

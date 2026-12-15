@@ -34,6 +34,7 @@ import itertools
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from fractions import Fraction
+from math import prod
 from functools import cached_property
 from types import MappingProxyType
 from typing import Literal
@@ -90,11 +91,13 @@ from quivers.qiec.types import (
     TypeExpr,
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
     ShapeIndex,
     TypeApplication,
+    render_static,
 )
 from quivers.qiec.names import member_name
 
@@ -574,14 +577,17 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
         return _ground_literal(term)
     if isinstance(term, IndexConstructor):
         return (term.name, *(evaluate_index(item, binding) for item in term.arguments))
-    if isinstance(term, IndexSum):
-        total = term.constant
-        for summand in term.terms:
-            value = evaluate_index(summand, binding)
+    if isinstance(term, IndexSum | IndexProduct):
+        parts = term.terms if isinstance(term, IndexSum) else term.factors
+        values = []
+        for part in parts:
+            value = evaluate_index(part, binding)
             if not isinstance(value, int):
-                raise MatchError(f"summand {summand.name!r} is not a number")
-            total += value
-        return total
+                raise MatchError(f"{render_static(part)} is not a number")
+            values.append(value)
+        if isinstance(term, IndexSum):
+            return term.constant + sum(values)
+        return prod(values)
     raise MatchError("a shape is not a judgment argument")
 
 
@@ -628,21 +634,33 @@ def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
             match_index(item, part, binding)
             for item, part in zip(term.arguments, value[1:], strict=True)
         )
+    if isinstance(term, IndexProduct):
+        if any(item.name not in binding for item in term.factors):
+            raise MatchError("a product with an unbound factor is not a pattern")
+        return evaluate_index(term, binding) == value
     if isinstance(term, IndexSum):
         if not isinstance(value, int):
             return False
-        unbound = [item for item in term.terms if item.name not in binding]
+        unbound = [
+            item
+            for item in term.terms
+            if any(variable.name not in binding for variable in _variables(item))
+        ]
         known = term.constant
         for item in term.terms:
-            if item.name in binding:
-                bound = binding[item.name]
-                if not isinstance(bound, int):
-                    return False
-                known += bound
+            if item in unbound:
+                continue
+            bound = evaluate_index(item, binding)
+            if not isinstance(bound, int):
+                return False
+            known += bound
         if not unbound:
             return known == value
-        if len(unbound) > 1:
-            raise MatchError("an index sum with two unbound summands is not a pattern")
+        if len(unbound) > 1 or not isinstance(unbound[0], IndexVariable):
+            raise MatchError(
+                "an index sum with two unbound summands, or an unbound "
+                "product, is not a pattern"
+            )
         rest = value - known
         if rest < 0:
             return False
@@ -674,6 +692,8 @@ def _index_nodes(term: IndexTerm) -> Iterator[IndexTerm]:
             pending.extend(reversed(node.arguments))
         elif isinstance(node, IndexSum):
             pending.extend(reversed(node.terms))
+        elif isinstance(node, IndexProduct):
+            pending.extend(reversed(node.factors))
 
 
 def _variables(term: IndexTerm) -> Iterator[IndexVariable]:
@@ -729,9 +749,20 @@ def _bindable(term: IndexTerm, bound: set[str]) -> bool:
         False when a sum, here or nested, has two summands unbound.
     """
     for node in _index_nodes(term):
-        if isinstance(node, IndexSum):
+        if isinstance(node, IndexProduct):
+            # A product's factors are read, never bound, by a match.
+            if any(item.name not in bound for item in node.factors):
+                return False
+        elif isinstance(node, IndexSum):
             # Check summand occurrences before binding any of them.
-            if sum(item.name not in bound for item in node.terms) > 1:
+            unbound = [
+                item
+                for item in node.terms
+                if any(variable.name not in bound for variable in _variables(item))
+            ]
+            if len(unbound) > 1 or any(
+                isinstance(item, IndexProduct) for item in unbound
+            ):
                 return False
         elif isinstance(node, IndexVariable):
             bound.add(node.name)

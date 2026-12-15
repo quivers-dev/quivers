@@ -150,8 +150,10 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     add_indices,
+    multiply_indices,
     IndexLiteral,
     IndexTerm,
     ShapeIndex,
@@ -2567,10 +2569,10 @@ def _parse_static(
         )
         return ShapeIndex(dimensions=dimensions)  # type: ignore[arg-type]
     if index_parts:
-        if head == "nat_add" and isinstance(binder.sort, NatSort):
+        if head in _SIZE_OPERATIONS and isinstance(binder.sort, NatSort):
             if len(index_parts) != 2:
-                raise ValueError("nat_add expects two Nat indices")
-            return add_indices(
+                raise ValueError(f"{head} expects two Nat indices")
+            return _SIZE_OPERATIONS[head](
                 *(_parse_static(module, binder, part) for part in index_parts)
             )
         if not isinstance(binder.sort, UserIndexSort):
@@ -2593,6 +2595,13 @@ def _parse_static(
             )
         return IndexLiteral(value=head, sort=binder.sort)
     raise ValueError(f"cannot parse closed index term {text!r} for {binder.sort!r}")
+
+
+_SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
+    "nat_add": add_indices,
+    "nat_mul": multiply_indices,
+}
+"""The size operations a closed Nat index term is written with."""
 
 
 def _product_components(text: str) -> tuple[str, ...]:
@@ -3290,7 +3299,7 @@ def _render_static(argument: StaticArgument) -> str:
         argument, TypeVariable | TypeApplication | FunctionType | EqualityType
     ):
         return _render_type(argument)
-    if isinstance(argument, IndexSum):
+    if isinstance(argument, IndexSum | IndexProduct):
         return render_static(argument)
     if isinstance(argument, IndexConstructor):
         if not argument.arguments:

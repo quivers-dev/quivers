@@ -416,6 +416,22 @@ class IRQiecIndexSum(IRQiecStatic):
     kind: Literal["index-sum"] = "index-sum"
 
 
+class IRQiecIndexProduct(IRQiecStatic):
+    """A canonical product of natural-number variables in the portable core.
+
+    Parameters
+    ----------
+    factors : tuple[IRQiecStatic, ...]
+        Nominal Nat-variable factors, at least two, with repetitions
+        retained.
+    kind : str
+        Discriminator, always ``"index-product"``.
+    """
+
+    factors: tuple[IRQiecStatic, ...]
+    kind: Literal["index-product"] = "index-product"
+
+
 class IRQiecShapeIndex(IRQiecStatic):
     """A shape given by its dimensions.
 
@@ -2481,6 +2497,10 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             terms=cast(tuple[IRQiecStatic, ...], _convert(value.terms)),
             constant=value.constant,
         )
+    if isinstance(value, ty.IndexProduct):
+        return IRQiecIndexProduct(
+            factors=cast(tuple[IRQiecStatic, ...], _convert(value.factors))
+        )
     if isinstance(value, ty.ShapeIndex):
         return IRQiecShapeIndex(
             dimensions=cast(tuple[IRQiecStatic, ...], _convert(value.dimensions))
@@ -3277,6 +3297,8 @@ type QiecFeature = Literal[
     "comprehension",
     "let",
     "special",
+    "numerical-special",
+    "complex",
     "activation",
     "weight",
     "probability",
@@ -3469,6 +3491,7 @@ _STAN_STATIC = QiecTargetCapabilities(
             "conversion",
             "math",
             "special",
+            "numerical-special",
             "activation",
             "if",
             "call",
@@ -4597,6 +4620,7 @@ __all__ = [
     "IRQiecIndexVariable",
     "IRQiecIndexLiteral",
     "IRQiecIndexConstructor",
+    "IRQiecIndexProduct",
     "IRQiecIndexSum",
     "IRQiecShapeIndex",
     "IRQiecTypeVariable",

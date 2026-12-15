@@ -14,10 +14,10 @@ from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.substitution import StaticSubstitution, substitute_index
 from quivers.qiec.types import (
     IndexLiteral,
-    IndexSum,
     IndexTerm,
     IndexVariable,
     add_indices,
+    index_variables,
     shift_index,
 )
 
@@ -56,12 +56,9 @@ def _variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
     Returns
     -------
     tuple[IndexVariable, ...]
-        Its variable summands, retaining repeated terms and rigid identities.
+        Its variables, each once, rigid identities kept.
     """
-    canonical = add_indices(term)
-    if isinstance(canonical, IndexVariable):
-        return (canonical,)
-    return canonical.terms if isinstance(canonical, IndexSum) else ()
+    return index_variables(add_indices(term))
 
 
 class FamilyShapeSignature(ValueModel):

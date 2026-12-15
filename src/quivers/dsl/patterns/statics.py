@@ -16,6 +16,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
@@ -82,6 +83,8 @@ def _collect(term: StaticArgument, found: list[StaticVariable]) -> None:
         children = tuple(term.arguments)
     elif isinstance(term, IndexSum):
         children = tuple(term.terms)
+    elif isinstance(term, IndexProduct):
+        children = tuple(term.factors)
     elif isinstance(term, ShapeIndex):
         children = tuple(term.dimensions)
     for child in children:

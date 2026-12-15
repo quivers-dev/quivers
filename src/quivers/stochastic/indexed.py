@@ -37,7 +37,14 @@ from quivers.qiec.rules import (
     evaluate_index,
     match_index,
 )
-from quivers.qiec.types import IndexConstructor, IndexSum, IndexTerm, IndexVariable
+from quivers.qiec.types import (
+    IndexConstructor,
+    IndexProduct,
+    IndexSum,
+    IndexTerm,
+    IndexVariable,
+)
+from quivers.qiec.types import index_variables as variables_of
 
 __all__ = [
     "ChartWork",
@@ -75,8 +82,8 @@ def index_variables(term: IndexTerm) -> set[str]:
         for item in term.arguments:
             found |= index_variables(item)
         return found
-    if isinstance(term, IndexSum):
-        return {item.name for item in term.terms}
+    if isinstance(term, IndexSum | IndexProduct):
+        return {item.name for item in variables_of(term)}
     return set()
 
 
@@ -93,8 +100,12 @@ def flat_pattern(term: IndexTerm) -> bool:
     bool
         False when a sum, here or nested, has two variables.
     """
+    if isinstance(term, IndexProduct):
+        return False
     if isinstance(term, IndexSum):
-        return len({item.name for item in term.terms}) <= 1
+        return len({item.name for item in variables_of(term)}) <= 1 and all(
+            isinstance(item, IndexVariable) for item in term.terms
+        )
     if isinstance(term, IndexConstructor):
         return all(flat_pattern(argument) for argument in term.arguments)
     return True

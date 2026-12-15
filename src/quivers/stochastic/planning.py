@@ -317,6 +317,9 @@ def _linear(term: IndexTerm) -> Linear | None:
     if isinstance(term, IndexSum):
         form: Linear = {"": Fraction(term.constant)}
         for summand in term.terms:
+            if not isinstance(summand, IndexVariable):
+                # a product of sizes is not linear
+                return None
             form[summand.name] = form.get(summand.name, Fraction(0)) + 1
         return form
     return None
@@ -2530,7 +2533,11 @@ def _elimination_pattern(term: IndexTerm) -> bool:
     if isinstance(term, IndexConstructor):
         return all(_elimination_pattern(argument) for argument in term.arguments)
     if isinstance(term, IndexSum):
-        return len(term.terms) <= 1 and term.constant >= 0
+        return (
+            len(term.terms) <= 1
+            and all(isinstance(summand, IndexVariable) for summand in term.terms)
+            and term.constant >= 0
+        )
     return isinstance(term, (IndexVariable, IndexLiteral))
 
 
