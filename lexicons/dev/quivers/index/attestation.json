@@ -21,8 +21,8 @@
           "checks": {
             "type": "array",
             "maxLength": 8,
-            "items": { "type": "string", "knownValues": ["records", "content"] },
-            "description": "records: the claim was checked against the records; content: every release was rebuilt and the claim checked against the computed interfaces."
+            "items": { "type": "string", "knownValues": ["records", "content", "continuity"] },
+            "description": "records: the claim was checked against the records; content: every release was rebuilt and the claim checked against the computed interfaces; continuity: every lineage edge across repositories was checked to continue the history of the earlier release."
           },
           "checker": {
             "type": "string",
