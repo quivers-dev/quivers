@@ -33,6 +33,12 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import validate_shape
+from quivers.qiec.chain_messages import (
+    ChainMessages,
+    FiniteMessages,
+    GaussianMessages,
+    GaussianSpread,
+)
 from quivers.qiec.identifiers import DistributionId
 from quivers.qiec.terms import LiteralData
 from quivers.qiec.types import BOOL, INT, REAL, TypeExpr
@@ -203,6 +209,11 @@ class DistributionFamily(ValueModel):
     Integer laws use the global integer counting reference, including cells
     with zero mass. Compositions derive carriers from their components.
     """
+    chain_messages: ChainMessages | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    """The message algebra a marginalized chain drawing its states from the
+    family sums them out with, or ``None`` when the family declares none."""
 
     @dx.model_validator()
     def _validate_family(self) -> None:
@@ -406,6 +417,10 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "Normal",
             "webppl": "Gaussian",
         },
+        chain_messages=GaussianMessages(
+            location="loc",
+            spreads=(GaussianSpread(parameter="scale", form="scale"),),
+        ),
     ),
     DistributionFamily(
         name="LogitNormal",
@@ -788,6 +803,21 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "Laplace",
             "webppl": "Laplace",
         },
+    ),
+    DistributionFamily(
+        name="GroupLaplace",
+        parameters=(
+            FamilyParameter(name="loc", constraint="real", rank=1, event_dims=(0,)),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=True,
+        compositional=False,
+        targets={},
     ),
     DistributionFamily(
         name="Gumbel",
@@ -1314,6 +1344,14 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "MvNormal",
             "webppl": "MultivariateGaussian",
         },
+        chain_messages=GaussianMessages(
+            location="loc",
+            spreads=(
+                GaussianSpread(parameter="covariance_matrix", form="covariance"),
+                GaussianSpread(parameter="precision_matrix", form="precision"),
+                GaussianSpread(parameter="scale_tril", form="scale_tril"),
+            ),
+        ),
     ),
     DistributionFamily(
         name="MultivariateStudentT",
@@ -1620,6 +1658,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "Categorical",
             "webppl": "Categorical",
         },
+        chain_messages=FiniteMessages(probabilities="probs", logits="logits"),
     ),
     DistributionFamily(
         name="Poisson",

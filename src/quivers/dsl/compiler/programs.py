@@ -190,13 +190,18 @@ from quivers.dsl.compiler._deduction_terms import (
     variable_term,
     substitute,
 )
-from quivers.dsl.compiler._call_lowering import lower_calls, has_structural_lets
+from quivers.dsl.compiler._call_lowering import (
+    draws_a_law,
+    has_structural_lets,
+    lower_calls,
+)
 from quivers.transpile._pure_calls import (
     LOG_PROB_CALL,
     LOG_MASS_CALL,
     DISTRIBUTION_CALL,
     CONDITIONAL_CALL,
     APPLY_CALL,
+    INDEX_FOLD_CALL,
 )
 from quivers.dsl.compiler.sugar import desugar_step
 from quivers.dsl.composite_lets import (
@@ -215,7 +220,23 @@ from quivers.dsl.let_expr_traversal import (
     substitute_let_expr,
     walk_let_expr,
 )
-from quivers.dsl.markov_chains import chain_cells, markov_cell
+from quivers.dsl.compiler.gaussian_chains import (
+    CompiledGaussianTerm,
+    CompiledObservation,
+    GaussianChainProgram,
+)
+from quivers.dsl.compiler.gaussian_chains import log_marginal as gaussian_log_marginal
+from quivers.dsl.compiler.gaussian_chains import varies as gaussian_varies
+from quivers.dsl.markov_chains import (
+    GaussianTerm,
+    MarkovCell,
+    affine_functions,
+    chain_cells,
+    ChainStart,
+    chain_messages,
+    gaussian_chain,
+    markov_cell,
+)
 from quivers.dsl.step_resolution import (
     StepResolutionError,
     _expr_ident_names,
@@ -226,6 +247,9 @@ from quivers.dsl.step_resolution import (
 )
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
 from quivers.dsl.pure_builtins import EAGER_BUILTINS
+from quivers.dsl.kernel_options import literal_option
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelAbort
 from quivers.program import Program
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec import (
@@ -244,6 +268,7 @@ from quivers.qiec import (
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import Computation, Local
+from quivers.qiec.chain_messages import GaussianMessages
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.types import REAL, IndexLiteral, TypeExpr
@@ -1359,6 +1384,7 @@ _LET_SPECIAL_CALLS: frozenset[str] = frozenset(
         DISTRIBUTION_CALL,
         CONDITIONAL_CALL,
         APPLY_CALL,
+        INDEX_FOLD_CALL,
     }
 )
 
@@ -1570,6 +1596,25 @@ def _shared_reads(
     return {name for function in functions for name in mapping_of(function).shared}
 
 
+def _chain_start(scan: ScanCall) -> ChainStart:
+    """How a marginalized scan gives the state before its first position.
+
+    Parameters
+    ----------
+    scan : ScanCall
+        The scan.
+
+    Returns
+    -------
+    ChainStart
+        ``"zero"`` without ``init=``, ``"given"`` for an input label the
+        apply step binds, and ``"learned"`` for a learned initial state.
+    """
+    if scan.init is None:
+        return "zero"
+    return "given" if scan.init_label is not None else "learned"
+
+
 def _compiled_step(
     function: CompiledFunction,
     reads: Iterable[str],
@@ -1770,6 +1815,45 @@ def _let_callees(steps: Sequence[ProgramStep]) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _marginal_chain_callees(
+    steps: Sequence[ProgramStep], module: Module
+) -> tuple[str, ...]:
+    """The callees the cells of a body's marginalized chains call.
+
+    A marginalized chain evaluates its cell's lets in the scanning
+    program rather than as a step program of its own, so the learned
+    functions those lets call belong to the scanning program.
+
+    Parameters
+    ----------
+    steps : Sequence[ProgramStep]
+        The scanning program's body.
+    module : Module
+        The module, where the cells are declared.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each called name once, in first-use order.
+    """
+    cells = {
+        statement.name: statement
+        for statement in module.statements
+        if isinstance(statement, ProgramDecl)
+    }
+    found: dict[str, None] = {}
+    for step in steps:
+        scan = scan_let_call(step.value) if isinstance(step, LetStep) else None
+        if scan is None or not scan.marginal:
+            continue
+        cell = cells.get(scan.step)
+        if cell is None:
+            continue
+        for callee in _let_callees(cell.draws):
+            found.setdefault(callee, None)
+    return tuple(found)
+
+
 def _expected_call_arity(target: object) -> int | None:
     """Return the expected number of positional arguments for ``target``
     when invoked from a let-expression call site, or ``None`` when the
@@ -1940,11 +2024,6 @@ def _infer_wiring_from_signature(
 #   the posterior-block ``posterior_of`` model reference.
 # * ``contraction`` declarations read the composition ``rule``, the
 #   explicit einsum ``wiring`` escape hatch, and the ``share`` list.
-_MULTIVARIATE_REAL_FAMILIES: frozenset[str] = frozenset(
-    {"MultivariateNormal", "LowRankMVN"}
-)
-"""Families whose sample is one real vector over the event axis."""
-
 _SAMPLE_STEP_OPTION_KEYS: frozenset[str] = frozenset({"over", "iid_over"})
 _OBSERVE_STEP_OPTION_KEYS: frozenset[str] = frozenset(
     {"via", "over", "iid_over", "weights", *EVENT_OPTIONS}
@@ -2138,6 +2217,7 @@ class _ProgramsMixin:
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
     _lowered_site_plates: dict[str, dict[str, PlateShape]]
+    _lowered_value_extents: dict[str, dict[str, tuple[int, ...]]]
     _parameter_space_stack: list[dict[str, AnySpace]]
     _sampleable_context_stack: list[
         dict[tuple[str, str], tuple[ContinuousMorphism, str]]
@@ -3281,11 +3361,18 @@ class _ProgramsMixin:
         parameters = frozenset(
             parameter.name for parameter in decl.value_parameters
         ) | frozenset(decl.params or ())
-        if not _calls_a_computation(
-            steps, getattr(self, "_deductions", None)
-        ) and not has_structural_lets(steps, parameters):
-            return steps
         module = self._available_qiec_module()
+        if (
+            not _calls_a_computation(steps, getattr(self, "_deductions", None))
+            and not has_structural_lets(steps, parameters)
+            and (
+                module is None
+                or not draws_a_law(
+                    steps, frozenset(item.name for item in module.computations)
+                )
+            )
+        ):
+            return steps
         if module is None or module.gap:
             return steps
         cards = {
@@ -3293,12 +3380,13 @@ class _ProgramsMixin:
             for name, obj in self._objects.items()
             if isinstance(obj, FinSet)
         }
-        lowered, refusal, site_plates = lower_calls(
+        lowered, refusal, site_plates, extents = lower_calls(
             program, steps, module, cards, _names_in(steps)
         )
         if refusal is not None:
             self._call_refusals[program] = refusal
         self._lowered_site_plates[program] = site_plates
+        self._lowered_value_extents[program] = extents
         return lowered
 
     def _refuse_computation_calls(
@@ -4629,7 +4717,12 @@ class _ProgramsMixin:
                     )
         self._parameter_space_stack.append(parameter_spaces)
         self._sampleable_context_stack.append(sampleable_contexts)
-        self._value_extents_stack.append(self._checked_value_extents(decl.name))
+        self._value_extents_stack.append(
+            {
+                **self._checked_value_extents(decl.name),
+                **self._lowered_value_extents.get(decl.name, {}),
+            }
+        )
         checked_plates: dict[str, PlateShape] = {}
         # tooling's recovery pass and a module with a recorded lowering
         # gap have no checked draw sites. Their draws use the runtime's
@@ -5586,7 +5679,10 @@ class _ProgramsMixin:
         # A learned function a let or score calls is evaluated through
         # the let globals, not drawn as a step, so the program holds it
         # as a submodule for its weights to reach the optimizer.
-        for callee in _let_callees(expanded_draws):
+        for callee in (
+            *_let_callees(expanded_draws),
+            *_marginal_chain_callees(expanded_draws, self._module),
+        ):
             function = self._morphisms.get(callee)
             if isinstance(function, LearnedFunction) and not function.latent_sites:
                 prog.add_module(f"_function_{target_identifier(callee)}", function)
@@ -6015,8 +6111,16 @@ class _ProgramsMixin:
             )
         try:
             cell = markov_cell(cell_decl)
+            messages = chain_messages(
+                cell,
+                self._family_catalog if self._family_catalog is not None else FAMILIES,
+                _chain_start(scan),
+                affine_functions(self._module),
+            )
         except StepResolutionError as error:
             raise CompileError(error.detail, step.line, step.col) from error
+        if isinstance(messages, GaussianMessages):
+            return self._compile_gaussian_chain(step, scan, decl, bound_vars, cell)
         state_space = (
             self._objects.get(cell.state_object.name)
             if isinstance(cell.state_object, TypeName)
@@ -6333,6 +6437,286 @@ class _ProgramsMixin:
                         ),
                     )
                     for name, width in responses.items()
+                ),
+            ),
+        )
+
+    def _compile_gaussian_chain(
+        self,
+        step: LetStep,
+        scan: ScanCall,
+        decl: ProgramDecl,
+        bound_vars: dict[str, AnySpace | None],
+        cell: MarkovCell,
+    ) -> Score:
+        """Compile a chain with Gaussian messages to a score of its log marginal.
+
+        The cell's transition is Gaussian with a location affine in the
+        previous state, and each observation of its block is Gaussian
+        with a location affine in the next state, so the chain is a
+        linear-Gaussian state-space model whose log marginal likelihood
+        the Kalman filter computes
+        ([`log_marginal`][quivers.dsl.compiler.gaussian_chains.log_marginal]).
+
+        Parameters
+        ----------
+        step : LetStep
+            The let binding the chain.
+        scan : ScanCall
+            The marginalized scan.
+        decl : ProgramDecl
+            The program the let belongs to.
+        bound_vars : dict[str, AnySpace | None]
+            The names bound so far; gains the let's.
+        cell : MarkovCell
+            The chain's cell.
+
+        Returns
+        -------
+        Score
+            The score step.
+
+        Raises
+        ------
+        CompileError
+            If the state is not a declared real space, the entries are not
+            declared, the sequence or the initial state is not bound, or the
+            cell is not linear-Gaussian.
+        """
+        families = (
+            self._family_catalog if self._family_catalog is not None else FAMILIES
+        )
+        try:
+            chain = gaussian_chain(cell, families, affine_functions(self._module))
+        except StepResolutionError as error:
+            raise CompileError(error.detail, step.line, step.col) from error
+        state_space = (
+            self._spaces.get(cell.state_object.name)
+            if isinstance(cell.state_object, TypeName)
+            else None
+        )
+        if not isinstance(state_space, ContinuousSpace):
+            raise CompileError(
+                f"the marginalized chain over {cell.name!r} carries Gaussian "
+                f"messages over an object that is not a declared real space",
+                step.line,
+                step.col,
+            )
+        width = int(_event_dim(state_space))
+        entry_space: AnySpace | None = None
+        if isinstance(cell.entry_object, TypeName):
+            entry_space = self._objects.get(cell.entry_object.name) or self._spaces.get(
+                cell.entry_object.name
+            )
+        if entry_space is None:
+            raise CompileError(
+                f"the cell {cell.name!r} reads entries of an object that is not "
+                f"declared",
+                step.line,
+                step.col,
+            )
+        source_key: str
+        if scan.sequence in bound_vars:
+            source_key = scan.sequence
+        elif decl.params is None and scan.sequence == _input_name(decl):
+            source_key = "_x_input"
+        else:
+            raise CompileError(
+                f"the marginalized chain runs over {scan.sequence!r}, which is "
+                f"neither bound nor the program's input",
+                step.line,
+                step.col,
+            )
+        if scan.init is not None and scan.init not in bound_vars:
+            raise CompileError(
+                f"the marginalized chain over {cell.name!r} starts from "
+                f"{scan.init!r}, which the program does not bind before the scan",
+                step.line,
+                step.col,
+            )
+        aliases = {binding.label: binding.name for binding in scan.bindings}
+        entry_width = (
+            None if isinstance(entry_space, SetObject) else int(_event_dim(entry_space))
+        )
+        local_bv: dict[str, AnySpace | None] = {
+            label: bound_vars[name]
+            for label, name in aliases.items()
+            if name in bound_vars
+        }
+        local_bv[cell.entry] = entry_space
+        local_bv[cell.previous] = state_space
+        local_bv[cell.latent] = state_space
+        globals_ = self._let_globals()
+        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        reads: dict[str, frozenset[str]] = {}
+
+        def compile_expression(name: str, value: LetExprNode, line: int, col: int):
+            self._reject_unknown_let_calls(
+                value, globals_, local_bv, "let", name, line, col
+            )
+            names = self._let_reads(value)
+            function = self._compiled_let(
+                _checked_layout(
+                    self._compile_let_expr(value, globals_=globals_),
+                    names,
+                    extents,
+                    name,
+                ),
+                names,
+                value,
+            )
+            declared = reads_of(function)
+            assert declared is not None
+            closure = set(declared)
+            for read in declared:
+                closure |= reads.get(read, frozenset())
+            reads[name] = frozenset(closure)
+            return function
+
+        prefix: list[tuple[str, Callable]] = []
+        for let in cell.prefix:
+            prefix.append(
+                (let.name, compile_expression(let.name, let.value, let.line, let.col))
+            )
+            local_bv[let.name] = None
+        body: list[tuple[str, Callable]] = []
+        for inner in cell.block.scope:
+            if isinstance(inner, LetStep):
+                body.append(
+                    (
+                        inner.name,
+                        compile_expression(
+                            inner.name, inner.value, inner.line, inner.col
+                        ),
+                    )
+                )
+                local_bv[inner.name] = None
+        observed: list[str] = []
+        for inner in cell.block.scope:
+            if isinstance(inner, ObserveStep):
+                response = inner.vars[0]
+                if response != cell.entry and response in bound_vars:
+                    raise CompileError(
+                        f"the cell {cell.name!r} observes {response!r} at every "
+                        f"position, so the program cannot also bind {response!r}",
+                        inner.line,
+                        inner.col,
+                    )
+                if response != cell.entry:
+                    observed.append(response)
+        line, col = cell.block.line, cell.block.col
+
+        def term(prefix_name: str, source: GaussianTerm) -> CompiledGaussianTerm:
+            return CompiledGaussianTerm(
+                location=compile_expression(
+                    f"{prefix_name}$location", source.location, line, col
+                ),
+                spread=compile_expression(
+                    f"{prefix_name}$spread", source.spread, line, col
+                ),
+                form=source.form,
+            )
+
+        transition = term(f"{cell.latent}$transition", chain.transition)
+        observations = tuple(
+            CompiledObservation(
+                response=item.response,
+                term=term(f"{item.response}$observation", item.term),
+                weight=None
+                if item.weight is None
+                else compile_expression(
+                    f"{item.response}$observation$weight", item.weight, line, col
+                ),
+            )
+            for item in chain.observations
+        )
+        position = frozenset({cell.entry, *observed})
+        transition_names = [
+            f"{cell.latent}$transition$location",
+            f"{cell.latent}$transition$spread",
+        ]
+        observation_names = [
+            name
+            for item in chain.observations
+            for name in (
+                f"{item.response}$observation$location",
+                f"{item.response}$observation$spread",
+                *(
+                    (f"{item.response}$observation$weight",)
+                    if item.weight is not None
+                    else ()
+                ),
+            )
+        ]
+        program = GaussianChainProgram(
+            cell=cell.name,
+            entry=cell.entry,
+            previous=cell.previous,
+            latent=cell.latent,
+            width=width,
+            prefix=tuple(prefix),
+            body=tuple(body),
+            transition=transition,
+            observations=observations,
+            sequence=source_key,
+            entry_width=entry_width,
+            observed=tuple(observed),
+            labels=aliases,
+            initial=scan.init,
+            reverse=scan.reverse,
+            transition_varies=gaussian_varies(reads, transition_names, position),
+            observation_varies=gaussian_varies(reads, observation_names, position),
+        )
+        local_names = {cell.entry, cell.previous, cell.latent, "_x_input"}
+        local_names |= {name for name, _ in prefix}
+        local_names |= {name for name, _ in body}
+        local_names |= set(reads)
+        external: set[str] = set()
+        for names in reads.values():
+            external |= names
+        chain_reads = {aliases.get(name, name) for name in external - local_names} | {
+            source_key,
+            *observed,
+            *((scan.init,) if scan.init is not None else ()),
+        }
+
+        def _chain_marginal(outer: dict[str, torch.Tensor]) -> torch.Tensor:
+            return gaussian_log_marginal(program, outer)
+
+        bound_vars[step.name] = None
+        score = _compiled_step(
+            _chain_marginal,
+            chain_reads,
+            _first_obstacle(*(fn for _, fn in (*prefix, *body))),
+            _shared_reads(fn for _, fn in (*prefix, *body)),
+        )
+        responses = {
+            source_key if item.response == cell.entry else item.response: entry_width
+            if item.response == cell.entry
+            else None
+            for item in chain.observations
+        }
+        return Score(
+            name=step.name,
+            role="likelihood",
+            score=score,
+            units=UnitFactorization(
+                latent=cell.latent,
+                axes=(),
+                sizes=(),
+                weights=score,
+                raw_weights=score,
+                rows=tuple(
+                    UnitRows(
+                        response=name,
+                        units=_single_unit(name, width_),
+                        one_row_per_unit=(
+                            "The states of the chain depend on one another, so no "
+                            "change that keeps the chain gives each position a log "
+                            "likelihood of its own"
+                        ),
+                    )
+                    for name, width_ in responses.items()
                 ),
             ),
         )
@@ -8283,7 +8667,8 @@ class _ProgramsMixin:
             record is not None
             and record.event_rank == 1
             and record.event_sources
-            and family in _MULTIVARIATE_REAL_FAMILIES
+            and record.support == "real"
+            and not record.discrete
         ):
             # A multivariate real family samples a vector over its event
             # axis: the ``[over=...]`` axis when one is written, else the
@@ -8503,7 +8888,9 @@ class _ProgramsMixin:
         produced it, which is what makes the diagnostic for a free
         name in ``let w = z + 1.0`` say the same thing, in the same
         place, as the one for ``let w = z``. Runtime domain validation
-        preserves ``ValueError`` and identifies the evaluated binding.
+        preserves ``ValueError`` and identifies the evaluated binding; a
+        tensor kernel's ``KernelAbort`` is re-raised as it is, with the
+        binding as a note, so its type and code survive.
         """
 
         def _run(env: dict[str, "LetValue"]) -> "LetValue":
@@ -8513,6 +8900,11 @@ class _ProgramsMixin:
                 if exc.line:
                     raise
                 raise CompileError(f"{kind} {name!r}: {exc}", line, col) from exc
+            except KernelAbort as exc:
+                # A kernel's refusal keeps its type and stable code; the
+                # binding is added as a note.
+                exc.add_note(f"in {kind} {name!r} at {line}:{col}")
+                raise
             except ValueError as exc:
                 raise ValueError(f"{kind} {name!r} at {line}:{col}: {exc}") from exc
 
@@ -8970,14 +9362,51 @@ class _ProgramsMixin:
             return _method
         if isinstance(node, LetExprCall):
             func_name = node.func
-            if node.arg_names:
+            if node.arg_names and func_name not in TENSOR_KERNELS:
                 raise CompileError(
-                    f"named arguments of {func_name!r} require a checked distribution family"
+                    f"named arguments of {func_name!r} require a checked distribution "
+                    "family or tensor kernel"
                 )
             arg_fns = [
                 _ProgramsMixin._compile_let_expr(a, globals_=globals_)
                 for a in node.args
             ]
+            if node.arg_names:
+                # A tensor kernel takes its operands positionally or by
+                # name, and its static options by name as host literals.
+                kernel = EAGER_BUILTINS[func_name]
+                operand_names = {
+                    operand.name for operand in TENSOR_KERNELS[func_name].operands
+                }
+                positional = tuple(
+                    fn
+                    for name, fn in zip(node.arg_names, arg_fns, strict=True)
+                    if not name
+                )
+                named_operands = {
+                    name: fn
+                    for name, fn in zip(node.arg_names, arg_fns, strict=True)
+                    if name in operand_names
+                }
+                options: dict[str, bool | int | float | str] = {}
+                for name, argument in zip(node.arg_names, node.args, strict=True):
+                    if not name or name in operand_names:
+                        continue
+                    literal = literal_option(argument)
+                    if literal is None:
+                        raise CompileError(
+                            f"{func_name}'s option {name!r} is static: write a literal"
+                        )
+                    options[name] = literal
+
+                def _kernel_call(env: dict):
+                    return kernel(
+                        *(fn(env) for fn in positional),
+                        **{name: fn(env) for name, fn in named_operands.items()},
+                        **options,
+                    )
+
+                return _kernel_call
 
             # Built-in tensor operations.  Covers the standard
             # `torch.nn.functional` activation pool, common
@@ -9026,6 +9455,17 @@ class _ProgramsMixin:
                 # lambda body.
                 if func_name == APPLY_CALL:
                     return arg_fns[0](env)(arg_fns[1](env))
+                if func_name == INDEX_FOLD_CALL:
+                    extent = int(arg_fns[0](env))
+                    state = arg_fns[1](env)
+                    step = arg_fns[2](env)
+                    collect = bool(arg_fns[3](env))
+                    states: list[LetValue] = []
+                    for position in range(extent):
+                        state = step(state)(position)
+                        if collect:
+                            states.append(state)
+                    return _collection_value(states) if collect else state
                 if func_name == CONDITIONAL_CALL:
                     condition = arg_fns[0](env)
                     if isinstance(condition, torch.Tensor):

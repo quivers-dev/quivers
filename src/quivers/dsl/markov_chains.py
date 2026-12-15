@@ -1,28 +1,47 @@
-"""Scan cells whose state is a marginalized finite latent.
+"""Scan cells whose state is a marginalized latent, summed out by a message algebra.
 
 A program ``cell(x_t, z_prev) : X * S -> S`` whose body binds lets, then
-marginalizes a latent ``z : S`` drawn from a ``Categorical`` that reads
-``z_prev``, observes what ``z`` emits inside the block, and returns
-``z``, is a step of a discrete Markov chain. Returning the marginalized
-latent carries it to the next position, so its sum extends over the rest
-of the chain: ``scan(cell, init=p)`` with ``p`` a distribution over
-``S`` denotes the chain with every state summed out, which the forward
-algorithm computes in ``O(T K^2)`` for ``T`` positions and ``K`` states.
+marginalizes a latent ``z : S`` drawn from a transition family that reads
+``z_prev``, observes what ``z`` emits inside the block, and returns ``z``,
+is a step of a Markov chain. Returning the marginalized latent carries it to
+the next position, so its sum (or integral) extends over the rest of the
+chain: ``scan(cell, init=...)`` denotes the chain with every state summed
+out.
+
+How the states are summed out is the transition family's declared
+[message algebra][quivers.qiec.chain_messages.ChainMessages]: the forward
+algorithm in ``O(T K^2)`` for a family declaring finite messages over a
+finite state of ``K`` values, and the Kalman filter for a family declaring
+Gaussian messages over a real state, when the transition's location is
+affine in the previous state and every observation of the block is
+linear-Gaussian in the state.
 
 This module recognizes such a cell from its syntax and refuses the forms
-the forward algorithm does not cover, for every consumer of the
-expanded module: the compiler, the checked elaboration, and the
-transpilers.
+no declared algebra covers, for every consumer of the expanded module: the
+compiler, the checked elaboration, and the transpilers.
 """
 
 from __future__ import annotations
 
-from typing import NoReturn
+from collections.abc import Mapping
+from typing import Literal, NoReturn
 
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     DefineDecl,
+    DrawArg,
+    DrawArgIndex,
+    DrawArgName,
+    DrawArgNamed,
+    DrawArgScalar,
+    LetExprIndex,
+    LetExprLiteral,
+    LetExprNode,
+    LetExprVar,
+    MorphismDecl,
+    OptionName,
+    OptionNumber,
     Expr,
     ExprScan,
     LetStep,
@@ -35,10 +54,11 @@ from quivers.dsl.ast_nodes import (
     ProgramStep,
     TypeName,
 )
+from quivers.dsl.affine_reads import affinity, reads_any
+from quivers.dsl.latent_weights import network_kind
 from quivers.dsl.step_resolution import StepResolutionError, _expr_ident_names
-
-#: The family a chain's transition draws its next state from.
-TRANSITION_FAMILY = "Categorical"
+from quivers.qiec.chain_messages import ChainMessages, FiniteMessages, GaussianMessages
+from quivers.qiec.families import DistributionFamily
 
 
 class MarkovCell(dx.Model):
@@ -179,12 +199,13 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
     Raises
     ------
     StepResolutionError
-        If the program is not of the form the forward algorithm sums
-        out: two parameters over ``X * S`` returning ``S``; lets before
-        the block and nothing after it; a block over ``S`` drawing from
-        a ``Categorical``, ungrouped, reduced by log-sum-exp (the
-        default), holding only lets and observations of one value per
-        position.
+        If the program is not of the form a message algebra sums out:
+        two parameters over ``X * S`` returning ``S``; lets before the
+        block and nothing after it; a block over ``S``, ungrouped,
+        reduced by log-sum-exp (the default), holding only lets and
+        observations of one value per position. The transition family
+        and what its algebra needs are checked by
+        `chain_messages`.
     """
     name = declaration.name
     factors = (
@@ -222,7 +243,7 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
                 name,
                 f"the cell {name!r} of a marginalized chain binds only lets "
                 f"before the block over {latent!r}; {_describe(step)} at line "
-                f"{_line(step)} has no place in the forward algorithm",
+                f"{_line(step)} has no place in a marginalized chain",
             )
         prefix.append(step)
     if declaration.draws[index + 1 :]:
@@ -232,14 +253,6 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
             f"the cell {name!r} of a marginalized chain ends with the block over "
             f"{latent!r}; {_describe(declaration.draws[index + 1])} at line "
             f"{_line(declaration.draws[index + 1])} follows it",
-        )
-    if block.morphism != TRANSITION_FAMILY:
-        _refuse(
-            "family",
-            name,
-            f"the cell {name!r} draws its next state {latent!r} from "
-            f"{block.morphism!r}; a marginalized chain draws it from a "
-            f"`{TRANSITION_FAMILY}` over the state object",
         )
     if block.over is not None or block.over_objs:
         _refuse(
@@ -270,7 +283,7 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
                 name,
                 f"the block over {latent!r} in the cell {name!r} holds lets and "
                 f"observations; {_describe(step)} at line {_line(step)} has no "
-                f"place in the forward algorithm",
+                f"place in a marginalized chain",
             )
         if isinstance(step, ObserveStep) and (
             len(step.vars) != 1
@@ -296,6 +309,409 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
         prefix=tuple(prefix),
         block=block,
     )
+
+
+type ChainStart = Literal["given", "zero", "learned"]
+"""How a chain's ``init=`` is given: an input label the apply step binds,
+absent (the zero state), or a learned initial state."""
+
+
+class GaussianTerm(dx.Model):
+    """The location and spread of a draw from a Gaussian family.
+
+    Parameters
+    ----------
+    location : LetExprNode
+        The location argument as an expression.
+    spread : LetExprNode
+        The spread argument as an expression.
+    form : SpreadForm
+        How the spread determines the covariance.
+    """
+
+    location: LetExprNode
+    spread: LetExprNode
+    form: Literal["covariance", "precision", "scale_tril", "scale"]
+
+
+class GaussianObservation(dx.Model):
+    """One linear-Gaussian observation of a Gaussian chain's block.
+
+    Parameters
+    ----------
+    response : str
+        The observed name.
+    term : GaussianTerm
+        Its location (affine in the state) and spread.
+    weight : LetExprNode | None
+        Its ``weights=`` option as an expression, or ``None``.
+    """
+
+    response: str
+    term: GaussianTerm
+    weight: LetExprNode | None = None
+
+
+class GaussianChain(dx.Model):
+    """What the Kalman filter of a chain reads from its cell.
+
+    Parameters
+    ----------
+    transition : GaussianTerm
+        The transition: its location affine in the previous state.
+    observations : tuple[GaussianObservation, ...]
+        The block's observations, in source order.
+    """
+
+    transition: GaussianTerm
+    observations: tuple[GaussianObservation, ...]
+
+
+def affine_functions(module: Module) -> frozenset[str]:
+    """The learned functions a module declares that are affine maps.
+
+    A ``[role=function]`` morphism whose network is linear (no hidden
+    layer) or the identity, with the identity output, computes
+    ``W x + b``.
+
+    Parameters
+    ----------
+    module : Module
+        The module.
+
+    Returns
+    -------
+    frozenset[str]
+        The names of those functions.
+    """
+    found: set[str] = set()
+    for statement in module.statements:
+        if not isinstance(statement, MorphismDecl):
+            continue
+        options = {entry.key: entry.value for entry in statement.options}
+        role = options.get("role")
+        output = options.get("output")
+        if not (isinstance(role, OptionName) and str(role.value) == "function"):
+            continue
+        if output is not None and not (
+            isinstance(output, OptionName) and str(output.value) == "identity"
+        ):
+            continue
+        if network_kind(statement) in ("linear", "identity"):
+            found.update(statement.names)
+    return frozenset(found)
+
+
+def chain_messages(
+    cell: MarkovCell,
+    families: Mapping[str, DistributionFamily],
+    start: ChainStart,
+    affine: frozenset[str] = frozenset(),
+) -> ChainMessages:
+    """The message algebra that sums a chain's states out, checked.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        The chain's cell.
+    families : Mapping[str, DistributionFamily]
+        The families in scope, by name.
+    start : ChainStart
+        How the scan gives its ``init=``.
+    affine : frozenset[str]
+        The learned functions that are affine maps.
+
+    Returns
+    -------
+    ChainMessages
+        The transition family's declared algebra.
+
+    Raises
+    ------
+    StepResolutionError
+        ``scan:marginal:family:<cell>`` when the transition family
+        declares no message algebra, ``scan:marginal:init:<cell>`` when
+        a finite chain names no distribution of its first state, and the
+        refusals of `gaussian_chain` for a Gaussian chain.
+    """
+    family = families.get(cell.block.morphism)
+    messages = None if family is None else family.chain_messages
+    if messages is None:
+        _refuse(
+            "family",
+            cell.name,
+            f"the cell {cell.name!r} draws its next state {cell.latent!r} from "
+            f"{cell.block.morphism!r}, which declares no message algebra for "
+            f"marginalized chains; the transition family of a marginalized "
+            f"chain declares one (finite messages, summed by the forward "
+            f"algorithm, or Gaussian messages, summed by the Kalman filter)",
+        )
+    if isinstance(messages, FiniteMessages) and start != "given":
+        _refuse(
+            "init",
+            cell.name,
+            f"the marginalized chain over {cell.name!r} names no distribution of "
+            f"its first state; finite messages start from one, so write "
+            f"`scan({cell.name}, init=p)` with `p` a probability vector over the "
+            f"states bound before the scan",
+        )
+    if isinstance(messages, GaussianMessages):
+        gaussian_chain(cell, families, affine)
+    return messages
+
+
+def gaussian_chain(
+    cell: MarkovCell,
+    families: Mapping[str, DistributionFamily],
+    affine: frozenset[str] = frozenset(),
+) -> GaussianChain:
+    """Read a chain the Kalman filter sums out, checking linearity.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        A chain whose transition family declares Gaussian messages.
+    families : Mapping[str, DistributionFamily]
+        The families in scope, by name.
+    affine : frozenset[str]
+        The learned functions that are affine maps.
+
+    Returns
+    -------
+    GaussianChain
+        The transition and observations as expressions.
+
+    Raises
+    ------
+    StepResolutionError
+        ``scan:marginal:parameters:<cell>`` when a draw does not give its
+        location and exactly one spread; ``scan:marginal:family:<cell>``
+        when an observation's family declares no Gaussian messages;
+        ``scan:marginal:affine:<cell>`` when the transition's location is
+        not affine in the previous state, an observation's location is
+        not affine in the state or reads the previous state, or a spread
+        or weight reads a state.
+    """
+    lets: dict[str, LetExprNode] = {let.name: let.value for let in cell.prefix}
+    for step in cell.block.scope:
+        if isinstance(step, LetStep):
+            lets[step.name] = step.value
+    family = families[cell.block.morphism]
+    transition = _gaussian_term(
+        cell, family, cell.block.args, f"the transition of {cell.latent!r}"
+    )
+    previous = frozenset({cell.previous})
+    reading = affinity(transition.location, previous, lets, lambda name: name in affine)
+    if reading.obstacle is not None:
+        _refuse(
+            "affine",
+            cell.name,
+            f"Gaussian messages need the location of the transition of "
+            f"{cell.latent!r} affine in the previous state {cell.previous!r}; "
+            f"{reading.obstacle.describe()} is not",
+        )
+    states = frozenset({cell.previous, cell.latent})
+    if reads_any(transition.spread, states, lets):
+        _refuse(
+            "affine",
+            cell.name,
+            f"Gaussian messages need the spread of the transition of "
+            f"{cell.latent!r} to read no state; it reads {cell.previous!r}",
+        )
+    observations: list[GaussianObservation] = []
+    for step in cell.block.scope:
+        if not isinstance(step, ObserveStep):
+            continue
+        response = step.vars[0]
+        observed = families.get(step.morphism)
+        if observed is None or not isinstance(
+            observed.chain_messages, GaussianMessages
+        ):
+            _refuse(
+                "family",
+                cell.name,
+                f"the observation of {response!r} at line {step.line} draws from "
+                f"{step.morphism!r}, which declares no Gaussian messages; every "
+                f"observation of a chain with Gaussian messages is from a family "
+                f"declaring them, so that conditioning keeps the message Gaussian",
+            )
+        term = _gaussian_term(
+            cell, observed, step.args, f"the observation of {response!r}"
+        )
+        reading = affinity(
+            term.location,
+            frozenset({cell.latent}),
+            lets,
+            lambda name: name in affine,
+        )
+        if reading.obstacle is not None:
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the location of the observation of "
+                f"{response!r} affine in the state {cell.latent!r}; "
+                f"{reading.obstacle.describe()} is not",
+            )
+        if reads_any(term.location, previous, lets):
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the observation of {response!r} to read "
+                f"the state {cell.latent!r} alone; its location reads the previous "
+                f"state {cell.previous!r}",
+            )
+        if reads_any(term.spread, states, lets):
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the spread of the observation of "
+                f"{response!r} to read no state",
+            )
+        weight = _weight_expression(step)
+        if weight is not None and reads_any(weight, states, lets):
+            _refuse(
+                "affine",
+                cell.name,
+                f"Gaussian messages need the weight of the observation of "
+                f"{response!r} to read no state",
+            )
+        observations.append(
+            GaussianObservation(response=response, term=term, weight=weight)
+        )
+    return GaussianChain(transition=transition, observations=tuple(observations))
+
+
+def _gaussian_term(
+    cell: MarkovCell,
+    family: DistributionFamily,
+    arguments: tuple[DrawArg, ...] | None,
+    what: str,
+) -> GaussianTerm:
+    """The location and spread a Gaussian draw gives.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        The chain's cell, for diagnostics.
+    family : DistributionFamily
+        The draw's family, which declares Gaussian messages.
+    arguments : tuple[DrawArg, ...] | None
+        The draw's arguments.
+    what : str
+        The draw, as a diagnostic names it.
+
+    Returns
+    -------
+    GaussianTerm
+        The location and spread as expressions.
+
+    Raises
+    ------
+    StepResolutionError
+        ``scan:marginal:parameters:<cell>`` unless the arguments give the
+        location and exactly one declared spread, each a name, an indexed
+        name, or a number.
+    """
+    messages = family.chain_messages
+    assert isinstance(messages, GaussianMessages)
+    named: dict[str, DrawArg] = {}
+    for position, argument in enumerate(arguments or ()):
+        if isinstance(argument, DrawArgNamed):
+            named[argument.parameter] = argument.value
+        elif position < len(family.parameters):
+            named[family.parameters[position].name] = argument
+    spreads = [
+        (spread, named[spread.parameter])
+        for spread in messages.spreads
+        if spread.parameter in named
+    ]
+    location = named.get(messages.location)
+    expected = ", ".join(spread.parameter for spread in messages.spreads)
+    if location is None or len(spreads) != 1 or len(named) != 2:
+        _refuse(
+            "parameters",
+            cell.name,
+            f"{what} in the cell {cell.name!r} gives {messages.location}= and "
+            f"exactly one of {expected}, and nothing else",
+        )
+    spread, value = spreads[0]
+    return GaussianTerm(
+        location=_draw_expression(cell, location, what),
+        spread=_draw_expression(cell, value, what),
+        form=spread.form,
+    )
+
+
+def _draw_expression(cell: MarkovCell, argument: DrawArg, what: str) -> LetExprNode:
+    """A draw argument as the let expression it denotes.
+
+    Parameters
+    ----------
+    cell : MarkovCell
+        The chain's cell, for diagnostics.
+    argument : DrawArg
+        A name, an indexed name, or a number.
+    what : str
+        The draw, as a diagnostic names it.
+
+    Returns
+    -------
+    LetExprNode
+        The expression.
+
+    Raises
+    ------
+    StepResolutionError
+        ``scan:marginal:parameters:<cell>`` for a nested family or a list.
+    """
+    if isinstance(argument, DrawArgName):
+        return LetExprVar(name=argument.text, line=argument.line, col=argument.col)
+    if isinstance(argument, DrawArgIndex):
+        return LetExprIndex(
+            array=LetExprVar(name=argument.name, line=argument.line, col=argument.col),
+            indices=tuple(
+                LetExprVar(name=index, line=argument.line, col=argument.col)
+                for index in argument.indices
+            ),
+            line=argument.line,
+            col=argument.col,
+        )
+    if isinstance(argument, DrawArgScalar):
+        return LetExprLiteral(
+            value=argument.value,
+            integral=isinstance(argument.value, int),
+            line=argument.line,
+            col=argument.col,
+        )
+    _refuse(
+        "parameters",
+        cell.name,
+        f"{what} in the cell {cell.name!r} gives a parameter as a {argument.kind} "
+        f"form; bind it with a `let` and name the binding",
+    )
+
+
+def _weight_expression(step: ObserveStep) -> LetExprNode | None:
+    """An observation's ``weights=`` option as an expression.
+
+    Parameters
+    ----------
+    step : ObserveStep
+        The observation.
+
+    Returns
+    -------
+    LetExprNode | None
+        A variable or a literal, or ``None`` without the option.
+    """
+    for entry in step.options:
+        if entry.key != "weights":
+            continue
+        if isinstance(entry.value, OptionName):
+            return LetExprVar(name=str(entry.value.value), line=entry.line)
+        if isinstance(entry.value, OptionNumber):
+            return LetExprLiteral(value=entry.value.value, line=entry.line)
+    return None
 
 
 def _refuse(reason: str, cell: str, message: str) -> NoReturn:
