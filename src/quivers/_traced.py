@@ -249,6 +249,19 @@ def _in_place(func: Callable[..., object], kwargs: Mapping[str, object]) -> bool
     )
 
 
+#: Calls that return their argument itself whenever the dtype and device
+#: a key fixes need no conversion.
+_IDENTITIES: frozenset[Callable[..., object]] = frozenset(
+    {
+        torch.Tensor.to,
+        torch.Tensor.type_as,
+        torch.Tensor.resolve_conj,
+        torch.Tensor.resolve_neg,
+        torch.as_tensor,
+    }
+)
+
+
 #: The augmented assignment operators, which update their left operand.
 _AUGMENTED = frozenset(
     {
@@ -937,6 +950,17 @@ class _Recorder(TorchFunctionMode):
                     code = f"{name} = {self.call_text(func, args, kwargs)}"
                     self.lines.append(_Line(name, code, self.uses, False))
                     self.guards.append((name, result))
+            elif (
+                func in _IDENTITIES
+                and not effect
+                and args
+                and result is args[0]
+                and "memory_format" not in kwargs
+                and "copy" not in kwargs
+            ):
+                # The call returned its argument, as it does at every
+                # layout of the key: the graph reads the argument.
+                pass
             elif any(isinstance(leaf, torch.Tensor) for leaf in leaves):
                 if constant and not any(
                     isinstance(leaf, torch.Tensor) and leaf.requires_grad
