@@ -156,6 +156,8 @@ A target renders a builtin only if the target's library computes it exactly on b
 | `svdvals` | `torch.linalg.svdvals` | `jnp.linalg.svdvals` | |
 | `expm` | `torch.linalg.matrix_exp` | `jax.scipy.linalg.expm` | `tf.linalg.expm` |
 
+The table covers builtins in a program's `let` steps. A computation (`define`) that applies one of these builtins runs on a target's QIEC runtime, and no runtime implements them, so every target refuses such a computation with the kind `qiec:capability:tensor-kernel:<computation>`.
+
 A transpiled program fails the way its target library fails. JAX's factorizations return NaN for an input they cannot factor, so a NumPyro density at such an input is NaN rather than a failure.
 
 ## Extending the catalogue
