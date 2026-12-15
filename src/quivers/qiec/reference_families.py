@@ -5235,6 +5235,839 @@ LOG_MASSES: Mapping[str, Callable[[Mapping[str, object]], float]] = {
 
 
 #: Samplers of the families beyond the scalar core, by family name.
+def _whole_indices(
+    a: Mapping[str, object], name: str, family: str, size: int
+) -> tuple[int, ...]:
+    """Read a vector of indices below ``size``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    name : str
+        The parameter.
+    family : str
+        The family, for the diagnostic.
+    size : int
+        The exclusive upper bound.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The indices.
+
+    Raises
+    ------
+    DistributionError
+        If an entry is not a whole number in ``[0, size)``.
+    """
+    indices = []
+    for item in vector_parameter(a, name, family):
+        if not math.isfinite(item) or item != round(item) or not 0 <= item < size:
+            raise DistributionError(
+                f"{family} {name} holds {item}, not an index below {size}"
+            )
+        indices.append(int(item))
+    return tuple(indices)
+
+
+def _sparse_from_triples(a: Mapping[str, object], family: str, size: int) -> Matrix:
+    """The dense matrix of the ``rows``, ``cols`` and ``values`` triples.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    family : str
+        The family, for the diagnostic.
+    size : int
+        The matrix order.
+
+    Returns
+    -------
+    Matrix
+        The matrix, repeated positions summed.
+
+    Raises
+    ------
+    DistributionError
+        If the triples have different lengths or an index is out of range.
+    """
+    rows = _whole_indices(a, "rows", family, size)
+    cols = _whole_indices(a, "cols", family, size)
+    values = vector_parameter(a, "values", family)
+    if not len(rows) == len(cols) == len(values):
+        raise DistributionError(f"{family} rows, cols and values differ in length")
+    matrix = [[0.0] * size for _ in range(size)]
+    for row, col, value in zip(rows, cols, values, strict=True):
+        matrix[row][col] += value
+    return tuple(tuple(row) for row in matrix)
+
+
+def _row_pivots(matrix: Matrix) -> tuple[tuple[int, ...], float]:
+    """Rows of a tall full-rank matrix whose square block is invertible.
+
+    Gaussian elimination with partial pivoting picks one row per column.
+
+    Parameters
+    ----------
+    matrix : Matrix
+        An ``n`` by ``k`` matrix, ``k <= n``.
+
+    Returns
+    -------
+    tuple[tuple[int, ...], float]
+        The ``k`` chosen rows, sorted, and ``log |det|`` of their block.
+
+    Raises
+    ------
+    DistributionError
+        If the matrix does not have full column rank.
+    """
+    work = [list(row) for row in matrix]
+    columns = len(work[0]) if work else 0
+    chosen: list[int] = []
+    log_det = 0.0
+    for column in range(columns):
+        candidates = [row for row in range(len(work)) if row not in chosen]
+        pivot = max(candidates, key=lambda row: abs(work[row][column]))
+        value = work[pivot][column]
+        if value == 0.0:
+            raise DistributionError("the null space does not have full column rank")
+        chosen.append(pivot)
+        log_det += math.log(abs(value))
+        for row in candidates:
+            if row != pivot:
+                ratio = work[row][column] / value
+                for inner in range(column, columns):
+                    work[row][inner] -= ratio * work[pivot][inner]
+    return tuple(sorted(chosen)), log_det
+
+
+def _solve_square(matrix: Matrix, vector: Vector) -> Vector:
+    """Solve ``A x = b`` by Gaussian elimination with partial pivoting.
+
+    Parameters
+    ----------
+    matrix : Matrix
+        A square invertible matrix.
+    vector : Vector
+        The right-hand side.
+
+    Returns
+    -------
+    Vector
+        The solution.
+
+    Raises
+    ------
+    DistributionError
+        If the matrix is singular.
+    """
+    size = len(matrix)
+    work = [[*row, value] for row, value in zip(matrix, vector, strict=True)]
+    for column in range(size):
+        pivot = max(range(column, size), key=lambda row: abs(work[row][column]))
+        if work[pivot][column] == 0.0:
+            raise DistributionError("the system is singular")
+        work[column], work[pivot] = work[pivot], work[column]
+        for row in range(column + 1, size):
+            ratio = work[row][column] / work[column][column]
+            for inner in range(column, size + 1):
+                work[row][inner] -= ratio * work[column][inner]
+    solution = [0.0] * size
+    for row in range(size - 1, -1, -1):
+        total = work[row][size] - math.fsum(
+            work[row][inner] * solution[inner] for inner in range(row + 1, size)
+        )
+        solution[row] = total / work[row][row]
+    return tuple(solution)
+
+
+def _gmrf_structure(
+    a: Mapping[str, object],
+) -> tuple[Vector, Matrix, tuple[int, ...], Matrix | None, float]:
+    """The location, precision, kept sites and null-space terms of a field.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        ``loc``, the precision triples and an optional ``null_space``.
+
+    Returns
+    -------
+    tuple
+        The location, the dense precision, the sites outside the null-space
+        pivots, the null-space basis or None, and
+        ``log det(V^T V) - 2 log |det V_I|`` (zero for a proper field).
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed.
+    """
+    loc = vector_parameter(a, "loc", "GaussianMarkov")
+    size = len(loc)
+    precision = _sparse_from_triples(a, "GaussianMarkov", size)
+    if "null_space" not in a:
+        return loc, precision, tuple(range(size)), None, 0.0
+    basis = _as_matrix(a["null_space"], "GaussianMarkov null_space")
+    if len(basis) != size or not basis[0] or len(basis[0]) >= size:
+        raise DistributionError("GaussianMarkov null space must be n by k with k < n")
+    pivots, log_block = _row_pivots(basis)
+    gram = _matmul(_transpose(basis), basis)
+    volume = _log_det_from_cholesky(_cholesky(gram, "null-space Gram matrix"))
+    kept = tuple(index for index in range(size) if index not in pivots)
+    return loc, precision, kept, basis, volume - 2.0 * log_block
+
+
+def _gmrf_density(a: Mapping[str, object], value: object) -> float:
+    """Score a point under ``GaussianMarkov``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        A vector of the location's width.
+
+    Returns
+    -------
+    float
+        ``-(r/2) log 2 pi + (1/2) log|Q|^* - (1/2)(x - mu)^T Q (x - mu)``, with
+        ``r`` the rank and ``|Q|^*`` the determinant, or for an intrinsic
+        field the pseudo-determinant from a principal minor.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are invalid or the point has the wrong width.
+    """
+    loc, precision, kept, basis, volume = _gmrf_structure(a)
+    point = _as_vector(value, "GaussianMarkov point")
+    if len(point) != len(loc):
+        raise DistributionError("GaussianMarkov point has the wrong event width")
+    residual = tuple(x - mean for x, mean in zip(point, loc, strict=True))
+    quadratic = math.fsum(
+        residual[i] * precision[i][j] * residual[j]
+        for i in range(len(loc))
+        for j in range(len(loc))
+    )
+    minor = tuple(tuple(precision[i][j] for j in kept) for i in kept)
+    log_det = (
+        _log_det_from_cholesky(_cholesky(minor, "GaussianMarkov precision")) + volume
+    )
+    return -0.5 * len(kept) * math.log(2.0 * math.pi) + 0.5 * log_det - 0.5 * quadratic
+
+
+def _gmrf_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw from ``GaussianMarkov`` by Cholesky back-substitution.
+
+    An intrinsic field draws the proper field on the kept sites with the
+    pivot sites at zero and projects onto the range of the precision.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        Explicit host random stream.
+
+    Returns
+    -------
+    object
+        One vector draw.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are invalid.
+    """
+    loc, precision, kept, basis, _ = _gmrf_structure(a)
+    minor = tuple(tuple(precision[i][j] for j in kept) for i in kept)
+    factor = _cholesky(minor, "GaussianMarkov precision")
+    noise = tuple(rng.gauss(0.0, 1.0) for _ in kept)
+    partial = _solve_upper(_transpose(factor), noise)
+    draw = [0.0] * len(loc)
+    for index, value in zip(kept, partial, strict=True):
+        draw[index] = value
+    if basis is not None:
+        gram = _cholesky(_matmul(_transpose(basis), basis), "null-space Gram matrix")
+        projection = tuple(
+            math.fsum(basis[i][j] * draw[i] for i in range(len(loc)))
+            for j in range(len(basis[0]))
+        )
+        coefficients = _spd_solve(gram, projection)
+        draw = [
+            draw[i] - math.fsum(basis[i][j] * c for j, c in enumerate(coefficients))
+            for i in range(len(loc))
+        ]
+    return tuple(mean + value for mean, value in zip(loc, draw, strict=True))
+
+
+def _series_masks(
+    a: Mapping[str, object], family: str, size: int
+) -> tuple[tuple[bool, ...], tuple[int, ...]]:
+    """The observed mask and the segment of every sample.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    family : str
+        The family, for the diagnostic.
+    size : int
+        The series length.
+
+    Returns
+    -------
+    tuple[tuple[bool, ...], tuple[int, ...]]
+        Observed flags and segment indices from zero.
+
+    Raises
+    ------
+    DistributionError
+        If a mask has the wrong length.
+    """
+    masks = []
+    for name, default in (("observed", True), ("first", False)):
+        if name not in a:
+            masks.append((default,) * size)
+            continue
+        flags = tuple(item != 0.0 for item in vector_parameter(a, name, family))
+        if len(flags) != size:
+            raise DistributionError(
+                f"{family} {name} has {len(flags)} entries for a length-{size} series"
+            )
+        masks.append(flags)
+    observed, first = masks
+    segment, current = [], -1
+    for index, start in enumerate(first):
+        if index == 0 or start:
+            current += 1
+        segment.append(current)
+    return observed, tuple(segment)
+
+
+def _series_log_density(
+    residual: Vector, covariance: Matrix, df: float | None
+) -> float:
+    """Gaussian or multivariate Student log density of one segment.
+
+    Parameters
+    ----------
+    residual : Vector
+        Observed residuals of the segment.
+    covariance : Matrix
+        Their covariance, or Student scale matrix.
+    df : float or None
+        Student degrees of freedom; None for Gaussian.
+
+    Returns
+    -------
+    float
+        The log density; minus infinity when the covariance is not positive
+        definite.
+    """
+    width = len(residual)
+    if width == 0:
+        return 0.0
+    try:
+        factor = _cholesky(covariance, "series covariance")
+    except DistributionError:
+        return -math.inf
+    whitened = _solve_lower(factor, residual)
+    quadratic = math.fsum(value * value for value in whitened)
+    log_det = _log_det_from_cholesky(factor)
+    if df is None:
+        return -0.5 * (width * math.log(2.0 * math.pi) + log_det + quadratic)
+    return (
+        _log_gamma_increment(df / 2, width / 2)
+        - width / 2 * (math.log(df) + math.log(math.pi))
+        - 0.5 * log_det
+        - (df + width) / 2 * math.log1p(quadratic / df)
+    )
+
+
+def _student_radius_draw(df: float | None, rng: random.Random) -> float:
+    """One ``sqrt(nu / chi2_nu)`` multiplier, or one for a Gaussian law.
+
+    Parameters
+    ----------
+    df : float or None
+        Degrees of freedom.
+    rng : random.Random
+        Explicit host random stream.
+
+    Returns
+    -------
+    float
+        The multiplier.
+
+    Raises
+    ------
+    DistributionError
+        If the multiplier exceeds finite host capacity.
+    """
+    if df is None:
+        return 1.0
+    log_scale = (math.log(df / 2) - _log_standard_gamma(df / 2, rng)) / 2
+    if log_scale > _LOG_FLOAT_MAX:
+        raise DistributionError("Student radius exceeds finite host capacity")
+    return math.exp(log_scale)
+
+
+def _segmented_density(
+    a: Mapping[str, object],
+    family: str,
+    value: object,
+    covariance: Callable[[tuple[int, ...]], Matrix],
+    whole: bool,
+) -> float:
+    """Score a series segment by segment from its covariance.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters, ``loc`` and the masks among them.
+    family : str
+        The family, for the diagnostic.
+    value : object
+        The series.
+    covariance : Callable
+        The covariance of the samples at given positions of one segment.
+    whole : bool
+        Whether the whole series is one segment whatever ``first`` says.
+
+    Returns
+    -------
+    float
+        The sum of the segments' log densities.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are malformed or the series has the wrong length.
+    """
+    loc = vector_parameter(a, "loc", family)
+    point = _as_vector(value, f"{family} series")
+    if len(point) != len(loc):
+        raise DistributionError(f"{family} series has the wrong length")
+    observed, segment = _series_masks(a, family, len(loc))
+    if whole:
+        segment = (0,) * len(loc)
+    df = _positive_parameter(a, "df", family) if "df" in a else None
+    total = 0.0
+    for current in range(segment[-1] + 1):
+        positions = tuple(
+            index
+            for index in range(len(loc))
+            if segment[index] == current and observed[index]
+        )
+        residual = tuple(point[index] - loc[index] for index in positions)
+        total += _series_log_density(residual, covariance(positions), df)
+    return total
+
+
+def _segmented_sample(
+    a: Mapping[str, object],
+    family: str,
+    rng: random.Random,
+    covariance: Callable[[tuple[int, ...]], Matrix],
+) -> object:
+    """Draw a series segment by segment from its covariance.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    family : str
+        The family, for the diagnostic.
+    rng : random.Random
+        Explicit host random stream.
+    covariance : Callable
+        The covariance of the samples at given positions of one segment.
+
+    Returns
+    -------
+    object
+        One series, every sample included.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are invalid.
+    """
+    loc = vector_parameter(a, "loc", family)
+    _, segment = _series_masks(a, family, len(loc))
+    df = _positive_parameter(a, "df", family) if "df" in a else None
+    draw = list(loc)
+    for current in range(segment[-1] + 1):
+        positions = tuple(
+            index for index in range(len(loc)) if segment[index] == current
+        )
+        factor = _cholesky(covariance(positions), f"{family} covariance")
+        radius = _student_radius_draw(df, rng)
+        values = _draw_mvn(tuple(0.0 for _ in positions), factor, rng)
+        for index, value in zip(positions, values, strict=True):
+            draw[index] += radius * value
+    return tuple(draw)
+
+
+def _ar_stationary(ar: Vector) -> bool:
+    """Whether AR coefficients are stationary, by the step-down recursion.
+
+    Parameters
+    ----------
+    ar : Vector
+        Coefficients ``phi_1 .. phi_p``.
+
+    Returns
+    -------
+    bool
+        Whether every partial autocorrelation lies in ``(-1, 1)``.
+    """
+    current = list(ar)
+    while current:
+        reflection = current[-1]
+        if not math.isfinite(reflection) or abs(reflection) >= 1.0:
+            return False
+        order = len(current) - 1
+        current = [
+            (current[j] + reflection * current[order - 1 - j])
+            / (1.0 - reflection * reflection)
+            for j in range(order)
+        ]
+    return True
+
+
+def _arma_autocovariances(ar: Vector, ma: Vector, variance: float, lags: int) -> Vector:
+    """Exact ARMA autocovariances ``gamma_0 .. gamma_{lags-1}``.
+
+    Parameters
+    ----------
+    ar, ma : Vector
+        Stationary AR and MA coefficients.
+    variance : float
+        Innovation variance.
+    lags : int
+        Number of lags.
+
+    Returns
+    -------
+    Vector
+        The autocovariances.
+    """
+    p, q = len(ar), len(ma)
+    psi = [1.0]
+    for j in range(1, q + 1):
+        value = ma[j - 1] + math.fsum(
+            ar[i - 1] * psi[j - i] for i in range(1, min(j, p) + 1)
+        )
+        psi.append(value)
+    theta = (1.0, *ma)
+    span = max(p, q) + 1
+    right = [
+        variance * math.fsum(theta[j] * psi[j - k] for j in range(k, q + 1))
+        for k in range(span)
+    ]
+    system = [
+        [1.0 if row == col else 0.0 for col in range(p + 1)] for row in range(p + 1)
+    ]
+    for k in range(p + 1):
+        for i in range(1, p + 1):
+            system[k][abs(k - i)] -= ar[i - 1]
+    values = list(
+        _solve_square(tuple(tuple(row) for row in system), tuple(right[: p + 1]))
+    )
+    for k in range(p + 1, lags):
+        values.append(
+            (right[k] if k < span else 0.0)
+            + math.fsum(ar[i - 1] * values[k - i] for i in range(1, p + 1))
+        )
+    return tuple(values[:lags])
+
+
+def _arma_covariance(
+    a: Mapping[str, object],
+) -> Callable[[tuple[int, ...]], Matrix] | None:
+    """The segment covariance of ``ArmaSeries``, or None for invalid parameters.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+
+    Returns
+    -------
+    Callable or None
+        Positions to covariance; None when the AR part is not stationary or
+        a scale is out of range.
+    """
+    loc = vector_parameter(a, "loc", "ArmaSeries")
+    scale = real_parameter(a, "scale", "ArmaSeries")
+    ar = vector_parameter(a, "ar", "ArmaSeries") if "ar" in a else ()
+    ma = vector_parameter(a, "ma", "ArmaSeries") if "ma" in a else ()
+    white = real_parameter(a, "white", "ArmaSeries") if "white" in a else 0.0
+    if not scale > 0.0 or not white >= 0.0 or not _ar_stationary(ar):
+        return None
+    gamma = _arma_autocovariances(ar, ma, scale * scale, len(loc))
+    noise = white * white
+
+    def covariance(positions: tuple[int, ...]) -> Matrix:
+        return tuple(
+            tuple(gamma[abs(i - j)] + (noise if i == j else 0.0) for j in positions)
+            for i in positions
+        )
+
+    return covariance
+
+
+def _arma_density(a: Mapping[str, object], value: object) -> float:
+    """Score a series under ``ArmaSeries`` from its dense segment covariances.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        The series; unobserved samples are ignored.
+
+    Returns
+    -------
+    float
+        The exact log density of the observed samples; minus infinity for
+        nonstationary coefficients or out-of-range scales.
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed.
+    """
+    covariance = _arma_covariance(a)
+    if covariance is None:
+        return -math.inf
+    return _segmented_density(a, "ArmaSeries", value, covariance, whole=False)
+
+
+def _arma_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw a series of ``ArmaSeries``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        Explicit host random stream.
+
+    Returns
+    -------
+    object
+        One series.
+
+    Raises
+    ------
+    DistributionError
+        If the parameters are invalid.
+    """
+    covariance = _arma_covariance(a)
+    if covariance is None:
+        raise DistributionError("cannot sample an ARMA law with invalid parameters")
+    return _segmented_sample(a, "ArmaSeries", rng, covariance)
+
+
+def _given_covariance(a: Mapping[str, object]) -> Callable[[tuple[int, ...]], Matrix]:
+    """The segment covariance of ``CovarianceSeries``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+
+    Returns
+    -------
+    Callable
+        Positions to the corresponding block.
+
+    Raises
+    ------
+    DistributionError
+        If the covariance is not square of the location's length.
+    """
+    size = len(vector_parameter(a, "loc", "CovarianceSeries"))
+    matrix = _as_matrix(a["covariance"], "CovarianceSeries covariance")
+    if len(matrix) != size or any(len(row) != size for row in matrix):
+        raise DistributionError("CovarianceSeries covariance has the wrong shape")
+
+    def covariance(positions: tuple[int, ...]) -> Matrix:
+        return tuple(tuple(matrix[i][j] for j in positions) for i in positions)
+
+    return covariance
+
+
+def _covariance_series_density(a: Mapping[str, object], value: object) -> float:
+    """Score a series under ``CovarianceSeries``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        The series.
+
+    Returns
+    -------
+    float
+        The log density of the observed samples; minus infinity where a block
+        is not positive definite.
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed.
+    """
+    return _segmented_density(
+        a, "CovarianceSeries", value, _given_covariance(a), whole=False
+    )
+
+
+def _covariance_series_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw a series of ``CovarianceSeries``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        Explicit host random stream.
+
+    Returns
+    -------
+    object
+        One series.
+
+    Raises
+    ------
+    DistributionError
+        If a block is not positive definite.
+    """
+    return _segmented_sample(a, "CovarianceSeries", rng, _given_covariance(a))
+
+
+def _sar_operator_dense(a: Mapping[str, object]) -> tuple[Matrix, float]:
+    """``I - rho W`` and the innovation scale of ``SarSeries``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+
+    Returns
+    -------
+    tuple[Matrix, float]
+        The operator and the scale.
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed or the scale is not positive.
+    """
+    size = len(vector_parameter(a, "loc", "SarSeries"))
+    weights = _sparse_from_triples(a, "SarSeries", size)
+    rho = real_parameter(a, "rho", "SarSeries")
+    scale = _positive_parameter(a, "scale", "SarSeries")
+    operator = tuple(
+        tuple((1.0 if i == j else 0.0) - rho * weights[i][j] for j in range(size))
+        for i in range(size)
+    )
+    return operator, scale
+
+
+def _sar_covariance(a: Mapping[str, object]) -> Callable[[tuple[int, ...]], Matrix]:
+    """The covariance ``s^2 (A^T A)^{-1}`` of ``SarSeries``, ``A = I - rho W``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+
+    Returns
+    -------
+    Callable
+        Positions to the corresponding block.
+
+    Raises
+    ------
+    DistributionError
+        If the operator is singular.
+    """
+    operator, scale = _sar_operator_dense(a)
+    precision = _matmul(_transpose(operator), operator)
+    inverse = _spd_inverse(_cholesky(precision, "SarSeries precision"))
+    variance = scale * scale
+
+    def covariance(positions: tuple[int, ...]) -> Matrix:
+        return tuple(
+            tuple(variance * inverse[i][j] for j in positions) for i in positions
+        )
+
+    return covariance
+
+
+def _sar_density(a: Mapping[str, object], value: object) -> float:
+    """Score a series under ``SarSeries``, one segment.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        The series.
+
+    Returns
+    -------
+    float
+        The log density of the observed samples.
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed or the operator singular.
+    """
+    return _segmented_density(a, "SarSeries", value, _sar_covariance(a), whole=True)
+
+
+def _sar_sample(a: Mapping[str, object], rng: random.Random) -> object:
+    """Draw ``mu + (I - rho W)^{-1} e`` from ``SarSeries``.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    rng : random.Random
+        Explicit host random stream.
+
+    Returns
+    -------
+    object
+        One series.
+
+    Raises
+    ------
+    DistributionError
+        If a parameter is malformed or the operator singular.
+    """
+    loc = vector_parameter(a, "loc", "SarSeries")
+    operator, scale = _sar_operator_dense(a)
+    df = _positive_parameter(a, "df", "SarSeries") if "df" in a else None
+    radius = _student_radius_draw(df, rng)
+    noise = tuple(scale * rng.gauss(0.0, 1.0) for _ in loc)
+    solution = _solve_square(operator, noise)
+    return tuple(
+        mean + radius * value for mean, value in zip(loc, solution, strict=True)
+    )
+
+
 SAMPLERS: Mapping[str, Sampler] = {
     "LogitNormal": _logitnormal_sample,
     "LogGamma": _loggamma_sample,
@@ -5266,6 +6099,10 @@ SAMPLERS: Mapping[str, Sampler] = {
     "MultivariateNormal": _mvn_sample,
     "MultivariateStudentT": _mvstudent_sample,
     "GroupLaplace": _group_laplace_sample,
+    "GaussianMarkov": _gmrf_sample,
+    "ArmaSeries": _arma_sample,
+    "CovarianceSeries": _covariance_series_sample,
+    "SarSeries": _sar_sample,
     "LowRankMVN": _lowrankmvn_sample,
     "GP": _gp_sample,
     "Wishart": _wishart_sample,
@@ -5319,6 +6156,10 @@ DENSITIES: Mapping[str, Density] = {
     "MultivariateNormal": _mvn_density,
     "MultivariateStudentT": _mvstudent_density,
     "GroupLaplace": _group_laplace_density,
+    "GaussianMarkov": _gmrf_density,
+    "ArmaSeries": _arma_density,
+    "CovarianceSeries": _covariance_series_density,
+    "SarSeries": _sar_density,
     "LowRankMVN": _lowrankmvn_density,
     "GP": _gp_density,
     "Wishart": _wishart_density,
