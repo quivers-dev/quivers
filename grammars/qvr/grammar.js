@@ -81,6 +81,9 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    // ``module M : S`` then a newline: a module specification, unless an
+    // indented body follows.
+    [$.module_spec, $._module_ascription],
     [$._qiec_type_expr, $.qiec_effectful_function_type],
     [$._program_static_arguments, $.option_entry],
     [$._program_static_arguments, $.object_atom],
@@ -217,6 +220,8 @@ module.exports = grammar({
       $.family_spec,
       $.computation_spec,
       $.deduction_spec,
+      $.program_spec,
+      $.module_spec,
       $.module_decl,
       $.implicit_decl,
       $.theory_decl,
@@ -2370,7 +2375,9 @@ module.exports = grammar({
           $._newline,
           $._indent,
           repeat1(choice(
-            field('items', choice($._statement, $.alphabet_spec, $.relation_spec)),
+            field('items', choice(
+              $._statement, $.alphabet_spec, $.relation_spec, $.signature_include,
+            )),
             field('laws', $.syntax_equations),
             $._newline,
           )),
@@ -2442,6 +2449,40 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* A program specified by its header and the type of its value. */
+    program_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'program',
+      field('name', $.identifier),
+      optional($._program_binders),
+      optional(choice($._qiec_value_parameters, $._program_params)),
+      ':',
+      field('domain', $._object_expr),
+      '->',
+      field('codomain', $._object_expr),
+      optional(field('options', $.option_block)),
+      'returns',
+      field('result', $._qiec_type_expr),
+      $._newline,
+    ),
+
+    /* A nested module specified by the signature it matches. */
+    module_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'module',
+      field('name', $.identifier),
+      ':',
+      field('signature', $.signature_expr),
+      $._newline,
+    ),
+
+    /* ``include S``: every item of ``S`` is an item of the signature. */
+    signature_include: $ => seq(
+      'include',
+      field('signature', $.signature_expr),
+      $._newline,
+    ),
+
     /* ``S with family T = U``: a signature, refined by type equations. */
     signature_expr: $ => choice(
       seq(
@@ -2466,14 +2507,15 @@ module.exports = grammar({
     /* ``module M`` with an indented body declares a structure; parameters
      * make it a functor; ``= E`` binds a module expression. ``: S``
      * ascribes a signature transparently and ``:> S`` seals. */
-    module_decl: $ => seq(
+    /* Over a ``module_spec``, which an indented body cannot follow. */
+    module_decl: $ => prec.dynamic(1, seq(
       optional(field('docs', $.doc_comment_group)),
       'module',
       field('name', $.identifier),
       optional($._module_parameters),
       optional($._module_ascription),
       choice($._module_definition, $._module_body),
-    ),
+    )),
 
     _module_parameters: $ => bracketedList($, '(', field('parameters', $.module_parameter), ')'),
 

@@ -6222,6 +6222,10 @@
             "named": true
           },
           {
+            "type": "module_spec",
+            "named": true
+          },
+          {
             "type": "morphism_decl",
             "named": true
           },
@@ -6239,6 +6243,10 @@
           },
           {
             "type": "program_decl",
+            "named": true
+          },
+          {
+            "type": "program_spec",
             "named": true
           },
           {
@@ -11669,6 +11677,10 @@
             "named": true
           },
           {
+            "type": "module_spec",
+            "named": true
+          },
+          {
             "type": "morphism_decl",
             "named": true
           },
@@ -11702,6 +11714,10 @@
           },
           {
             "type": "program_decl",
+            "named": true
+          },
+          {
+            "type": "program_spec",
             "named": true
           },
           {
@@ -11952,6 +11968,42 @@
           },
           {
             "type": "module_seal",
+            "named": true
+          }
+        ]
+      },
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "signature_expr",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "module_spec",
+    "named": true,
+    "fields": {
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
             "named": true
           }
         ]
@@ -14470,6 +14522,238 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "program_spec",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_effect_binder",
+            "named": true
+          },
+          {
+            "type": "qiec_index_binder",
+            "named": true
+          },
+          {
+            "type": "qiec_row_predicate",
+            "named": true
+          },
+          {
+            "type": "qiec_type_binder",
+            "named": true
+          },
+          {
+            "type": "typed_program_param",
+            "named": true
+          }
+        ]
+      },
+      "codomain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "domain": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "continuous_constructor",
+            "named": true
+          },
+          {
+            "type": "discrete_constructor",
+            "named": true
+          },
+          {
+            "type": "object_atom",
+            "named": true
+          },
+          {
+            "type": "object_coproduct",
+            "named": true
+          },
+          {
+            "type": "object_effect_apply",
+            "named": true
+          },
+          {
+            "type": "object_features",
+            "named": true
+          },
+          {
+            "type": "object_paren",
+            "named": true
+          },
+          {
+            "type": "object_product",
+            "named": true
+          },
+          {
+            "type": "object_slash",
+            "named": true
+          },
+          {
+            "type": "object_spine",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_value_parameter",
+            "named": true
+          }
+        ]
+      },
+      "params": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_fin_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_tensor_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_hole",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -23309,6 +23593,10 @@
             "named": true
           },
           {
+            "type": "module_spec",
+            "named": true
+          },
+          {
             "type": "morphism_decl",
             "named": true
           },
@@ -23342,6 +23630,10 @@
           },
           {
             "type": "program_decl",
+            "named": true
+          },
+          {
+            "type": "program_spec",
             "named": true
           },
           {
@@ -23394,6 +23686,10 @@
           },
           {
             "type": "signature_decl",
+            "named": true
+          },
+          {
+            "type": "signature_include",
             "named": true
           },
           {
@@ -23482,6 +23778,22 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "signature_include",
+    "named": true,
+    "fields": {
+      "signature": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "signature_expr",
             "named": true
           }
         ]
@@ -23706,6 +24018,10 @@
           "named": true
         },
         {
+          "type": "module_spec",
+          "named": true
+        },
+        {
           "type": "morphism_decl",
           "named": true
         },
@@ -23739,6 +24055,10 @@
         },
         {
           "type": "program_decl",
+          "named": true
+        },
+        {
+          "type": "program_spec",
           "named": true
         },
         {
@@ -27232,6 +27552,10 @@
   },
   {
     "type": "return",
+    "named": false
+  },
+  {
+    "type": "returns",
     "named": false
   },
   {
