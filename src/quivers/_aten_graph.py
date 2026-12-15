@@ -1,0 +1,1252 @@
+"""Aten graphs: a value-and-gradient function recorded once and replayed below autograd.
+
+An inference step evaluates the same function of tensors many times at one
+layout: a potential's log density and its gradient at a position, an
+objective and its gradient at a parameter vector. Each evaluation runs the
+program's prepared steps in Python, builds distribution objects, checks
+supports, and then runs autograd's backward over the operations it
+recorded. For one layout every Python decision comes out the same way,
+except the decisions read from tensor data.
+
+`record_graph` runs the function once under a `TorchDispatchMode` and keeps
+the aten operations it reached, the backward's included, in the order they
+ran. The result, an `AtenGraph`, is a straight-line function of the
+function's tensor inputs:
+
+1. **Folding.** An operation none of whose tensor arguments depends on an
+   input, or on a tensor that requires a gradient (a learnable parameter),
+   computes the same value at every call: its result is kept as a constant
+   and the operation is not replayed. A tensor the function read that it
+   did not make (a datum, a buffer, a literal) is held by reference, and
+   its version counter is checked on every call: an in-place update of it
+   makes the graph stale, and the call runs the function itself.
+2. **Guards.** A value read from input-dependent tensor data into Python
+   (``bool(t)``, ``t.item()``: a support check, a positive-definiteness
+   check, a branch on data) is replayed and compared with the value it had
+   when the graph was recorded. When one differs the function would have
+   taken another path, so the call runs the function itself, which takes
+   that path, raises the error it raises, or returns what it returns.
+3. **Draws.** A random draw is replayed at every call with its generator
+   (the default one when the function used it), in the order the function
+   draws, so a replay consumes the generator as the function does and draws
+   the same numbers the function would.
+4. **Refusals.** A function that updates in place a tensor it did not make,
+   or hands input-dependent data to NumPy or to raw storage, cannot be
+   replayed from its aten operations; `record_graph` raises `GraphRefused`
+   with the reason.
+5. **Exact simplification.** A view whose result has its operand's size,
+   stride and offset, an alias, and (in a graph with no in-place update) a
+   repeated call of a deterministic operation on the same operands are
+   replaced by the value they repeat. Nothing is reordered and no
+   arithmetic is rewritten, so the replay's results equal the function's
+   bit for bit.
+
+The replay calls each operation through the public ``torch`` binding of
+its name under `torch.no_grad`, where that binding was checked, at
+recording, to dispatch to the same aten overload and to return the same
+tensor; otherwise through the overload itself.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from typing import cast
+
+import torch
+import torch.utils._pytree as pytree
+from torch._ops import OpOverload, OpOverloadPacket
+from torch.overrides import TorchFunctionMode
+from torch.utils._python_dispatch import TorchDispatchMode
+
+type Scalar = bool | int | float
+"""A value read from tensor data into Python."""
+
+type Argument = (
+    torch.Tensor
+    | Scalar
+    | str
+    | None
+    | torch.dtype
+    | torch.device
+    | torch.layout
+    | torch.memory_format
+    | Sequence["Argument"]
+)
+"""An argument of a recorded aten call."""
+
+type TensorFunction = Callable[..., Sequence[torch.Tensor]]
+"""A function of tensors returning a sequence of tensors."""
+
+
+def _aten(name: str, overload: str) -> OpOverload:
+    """An aten overload by operator and overload name.
+
+    Parameters
+    ----------
+    name : str
+        The operator, e.g. ``"view"``.
+    overload : str
+        The overload, e.g. ``"default"``.
+
+    Returns
+    -------
+    OpOverload
+        ``torch.ops.aten.<name>.<overload>``.
+    """
+    packet = cast(OpOverloadPacket, getattr(torch.ops.aten, name))
+    return cast(OpOverload, getattr(packet, overload))
+
+
+_SCALAR_READ = _aten("_local_scalar_dense", "default")
+"""The operation every read of tensor data into Python reaches."""
+
+_ALIASES = frozenset(
+    {
+        _aten("alias", "default"),
+        _aten("detach", "default"),
+        _aten("lift_fresh", "default"),
+    }
+)
+"""Operations whose result is their operand under another name."""
+
+_VIEWS = frozenset(
+    {
+        _aten("view", "default"),
+        _aten("_unsafe_view", "default"),
+        _aten("reshape", "default"),
+        _aten("expand", "default"),
+        _aten("squeeze", "dim"),
+        _aten("squeeze", "dims"),
+        _aten("squeeze", "default"),
+        _aten("unsqueeze", "default"),
+        _aten("permute", "default"),
+        _aten("t", "default"),
+        _aten("transpose", "int"),
+        _aten("slice", "Tensor"),
+        _aten("as_strided", "default"),
+        _aten("contiguous", "default"),
+    }
+)
+"""Operations that return their operand itself when the layout is unchanged."""
+
+_ESCAPES = frozenset(
+    {
+        "numpy",
+        "__array__",
+        "__dlpack__",
+        "data_ptr",
+        "untyped_storage",
+        "storage",
+        "_typed_storage",
+    }
+)
+"""Tensor methods that hand a tensor's data outside the dispatcher."""
+
+
+class GraphRefused(Exception):
+    """A function whose recorded run cannot be replayed from its aten operations.
+
+    Parameters
+    ----------
+    reason : str
+        Why the run cannot be replayed.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _Call:
+    """One recorded aten call.
+
+    Parameters
+    ----------
+    func : OpOverload
+        The overload called.
+    args : tuple[Argument, ...]
+        Its positional arguments.
+    kwargs : dict[str, Argument]
+        Its keyword arguments.
+    result : torch.Tensor | Scalar | Sequence[torch.Tensor] | None
+        What it returned.
+    """
+
+    __slots__ = ("func", "args", "kwargs", "result")
+
+    def __init__(
+        self,
+        func: OpOverload,
+        args: tuple[Argument, ...],
+        kwargs: dict[str, Argument],
+        result: torch.Tensor | Scalar | Sequence[torch.Tensor] | None,
+    ) -> None:
+        self.func = func
+        self.args = args
+        self.kwargs = kwargs
+        self.result = result
+
+
+class _Tape(TorchDispatchMode):
+    """Records every aten call a run makes, the backward's included.
+
+    Parameters
+    ----------
+    recording : _Recording
+        The dependence record the tape keeps current as calls land.
+    """
+
+    def __init__(self, recording: _Recording) -> None:
+        super().__init__()
+        self.calls: list[_Call] = []
+        self._recording = recording
+
+    def __torch_dispatch__(
+        self,
+        func: OpOverload,
+        types: Sequence[type],
+        args: Sequence[Argument] = (),
+        kwargs: Mapping[str, Argument] | None = None,
+    ) -> torch.Tensor | Scalar | Sequence[torch.Tensor] | None:
+        """Run an aten call and record it.
+
+        Parameters
+        ----------
+        func : OpOverload
+            The overload.
+        types : Sequence[type]
+            The tensor subclasses among the arguments.
+        args : Sequence[Argument]
+            Positional arguments.
+        kwargs : Mapping[str, Argument] | None
+            Keyword arguments.
+
+        Returns
+        -------
+        torch.Tensor | Scalar | Sequence[torch.Tensor] | None
+            The call's result.
+        """
+        del types
+        keywords = dict(kwargs or {})
+        result = func(*args, **keywords)
+        self.calls.append(_Call(func, tuple(args), keywords, result))
+        recording = self._recording
+        reads = any(
+            id(tensor) in recording.dependent or tensor.requires_grad
+            for tensor in _tensors(cast(Argument, (tuple(args), keywords)))
+        )
+        for tensor in _tensors(result):
+            recording.produced.add(id(tensor))
+            if reads:
+                recording.dependent.add(id(tensor))
+        return result
+
+
+class _Sources(TorchFunctionMode):
+    """Refuses a run that hands input-dependent data outside the dispatcher.
+
+    Parameters
+    ----------
+    dependent : Callable[[torch.Tensor], bool]
+        Whether a tensor's value depends on an input of the run.
+    """
+
+    def __init__(self, dependent: Callable[[torch.Tensor], bool]) -> None:
+        super().__init__()
+        self._dependent = dependent
+
+    def __torch_function__(
+        self,
+        func: Callable[..., object],
+        types: Sequence[type],
+        args: Sequence[object] = (),
+        kwargs: Mapping[str, object] | None = None,
+    ) -> object:
+        """Refuse an escape of dependent data, else call through.
+
+        Parameters
+        ----------
+        func : Callable[..., object]
+            The torch-level callable.
+        types : Sequence[type]
+            The tensor subclasses among the arguments.
+        args : Sequence[object]
+            Positional arguments.
+        kwargs : Mapping[str, object] | None
+            Keyword arguments.
+
+        Returns
+        -------
+        object
+            What ``func`` returns.
+
+        Raises
+        ------
+        GraphRefused
+            If ``func`` hands an input-dependent tensor's data to NumPy, to
+            DLPack, or to raw storage.
+        """
+        del types
+        name = getattr(func, "__name__", "")
+        if name in _ESCAPES and args:
+            subject = args[0]
+            if isinstance(subject, torch.Tensor) and self._dependent(subject):
+                raise GraphRefused(
+                    f"the run reads input-dependent data through Tensor.{name}, "
+                    "outside the operations a graph replays"
+                )
+        return func(*args, **(kwargs or {}))
+
+
+class _Recording:
+    """The tensors a recording run has seen, by identity.
+
+    Parameters
+    ----------
+    inputs : Sequence[torch.Tensor]
+        The run's inputs.
+    """
+
+    def __init__(self, inputs: Sequence[torch.Tensor]) -> None:
+        self.inputs = tuple(inputs)
+        self.produced: set[int] = set()
+        self.dependent: set[int] = {id(tensor) for tensor in inputs}
+
+    def depends(self, tensor: torch.Tensor) -> bool:
+        """Whether a tensor's value depends on an input, as recorded so far.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The tensor.
+
+        Returns
+        -------
+        bool
+            Whether it is an input, or the result of a call reading one.
+        """
+        return id(tensor) in self.dependent
+
+
+def _tensors(
+    value: Argument | Sequence[torch.Tensor] | Scalar | None,
+) -> list[torch.Tensor]:
+    """The tensors at the leaves of an argument or a result.
+
+    Parameters
+    ----------
+    value : Argument | Sequence[torch.Tensor] | Scalar | None
+        The argument or result.
+
+    Returns
+    -------
+    list[torch.Tensor]
+        Its tensor leaves, in order.
+    """
+    leaves, _ = pytree.tree_flatten(value)
+    return [leaf for leaf in leaves if isinstance(leaf, torch.Tensor)]
+
+
+def _written(call: _Call) -> list[torch.Tensor]:
+    """The tensors a call updates in place.
+
+    Parameters
+    ----------
+    call : _Call
+        The call.
+
+    Returns
+    -------
+    list[torch.Tensor]
+        Each argument the overload's schema marks as written.
+    """
+    written: list[torch.Tensor] = []
+    schema = call.func._schema
+    for index, argument in enumerate(schema.arguments):
+        info = argument.alias_info
+        if info is None or not info.is_write:
+            continue
+        if argument.kwarg_only or index >= len(call.args):
+            value = call.kwargs.get(argument.name)
+        else:
+            value = call.args[index]
+        written.extend(_tensors(cast(Argument, value)))
+    return written
+
+
+def _draws(func: OpOverload) -> bool:
+    """Whether an overload draws random numbers.
+
+    Parameters
+    ----------
+    func : OpOverload
+        The overload.
+
+    Returns
+    -------
+    bool
+        Whether its tags mark it as seeded by a generator.
+    """
+    return torch.Tag.nondeterministic_seeded in func.tags
+
+
+def _same_layout(result: torch.Tensor, operand: torch.Tensor) -> bool:
+    """Whether a view's result is its operand: same storage, size, stride, offset.
+
+    Parameters
+    ----------
+    result : torch.Tensor
+        The view's result.
+    operand : torch.Tensor
+        Its operand.
+
+    Returns
+    -------
+    bool
+        Whether the two describe the same elements in the same layout.
+    """
+    return (
+        result.dtype == operand.dtype
+        and result.shape == operand.shape
+        and result.stride() == operand.stride()
+        and result.storage_offset() == operand.storage_offset()
+        and result.untyped_storage().data_ptr() == operand.untyped_storage().data_ptr()
+    )
+
+
+class _Node:
+    """One replayed call of the graph.
+
+    Parameters
+    ----------
+    call : _Call
+        The recorded call.
+    """
+
+    __slots__ = ("call", "names", "callee", "binding")
+
+    def __init__(self, call: _Call) -> None:
+        self.call = call
+        self.names: list[str] = []
+        self.callee: Callable[..., object] = call.func._op
+        self.binding = False
+
+
+class _Guard:
+    """A read of dependent tensor data and the value it had when recorded.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The zero-dimensional tensor read, as recorded.
+    value : Scalar
+        What the read returned.
+    """
+
+    __slots__ = ("tensor", "value", "name")
+
+    def __init__(self, tensor: torch.Tensor, value: Scalar) -> None:
+        self.tensor = tensor
+        self.value = value
+        self.name = ""
+
+
+_NAMESPACES: tuple[object, ...] = tuple(
+    getattr(torch._C, name)
+    for name in (
+        "_VariableFunctions",
+        "TensorBase",
+        "_nn",
+        "_special",
+        "_linalg",
+        "_fft",
+    )
+)
+"""Where the public torch bindings of aten operators live, in the order tried."""
+
+
+def _bindings(func: OpOverload) -> list[Callable[..., object]]:
+    """The public torch functions named as an overload's operator.
+
+    Parameters
+    ----------
+    func : OpOverload
+        The overload.
+
+    Returns
+    -------
+    list[Callable[..., object]]
+        The callable of that name in each of `_NAMESPACES` that has one
+        (a ``torch`` function, a tensor method, an ``nn``, ``special``,
+        ``linalg`` or ``fft`` function), in that order.
+    """
+    name = func._schema.name.split("::", 1)[-1]
+    found: list[Callable[..., object]] = []
+    for namespace in _NAMESPACES:
+        candidate = getattr(namespace, name, None)
+        if callable(candidate):
+            found.append(cast(Callable[..., object], candidate))
+    return found
+
+
+def _identical(
+    left: torch.Tensor | Scalar | Sequence[torch.Tensor] | None,
+    right: object,
+) -> bool:
+    """Whether two call results are the same tensors, bit for bit.
+
+    Parameters
+    ----------
+    left : torch.Tensor | Scalar | Sequence[torch.Tensor] | None
+        The recorded result.
+    right : object
+        A replayed result.
+
+    Returns
+    -------
+    bool
+        Whether both are tensors (or sequences of tensors) of the same
+        dtype, shape, stride and values (NaN equal to NaN).
+    """
+    if isinstance(left, torch.Tensor):
+        return (
+            isinstance(right, torch.Tensor)
+            and left.dtype == right.dtype
+            and left.shape == right.shape
+            and left.stride() == right.stride()
+            and bool(torch.equal(left, right) or _equal_with_nan(left, right))
+        )
+    if isinstance(left, (tuple, list)):
+        return (
+            isinstance(right, (tuple, list))
+            and len(left) == len(right)
+            and all(_identical(a, b) for a, b in zip(left, right, strict=True))
+        )
+    return False
+
+
+def _equal_with_nan(left: torch.Tensor, right: torch.Tensor) -> bool:
+    """Whether two tensors are equal where NaN equals NaN.
+
+    Parameters
+    ----------
+    left : torch.Tensor
+        A tensor.
+    right : torch.Tensor
+        A tensor of the same dtype and shape.
+
+    Returns
+    -------
+    bool
+        Whether they agree elementwise, NaNs in the same places.
+    """
+    if not (left.is_floating_point() or left.is_complex()):
+        return False
+    return bool(torch.equal(torch.isnan(left), torch.isnan(right))) and bool(
+        torch.equal(torch.nan_to_num(left), torch.nan_to_num(right))
+    )
+
+
+class _Single(TorchDispatchMode):
+    """Records the overloads one call of a binding reaches."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached: list[OpOverload] = []
+
+    def __torch_dispatch__(
+        self,
+        func: OpOverload,
+        types: Sequence[type],
+        args: Sequence[Argument] = (),
+        kwargs: Mapping[str, Argument] | None = None,
+    ) -> torch.Tensor | Scalar | Sequence[torch.Tensor] | None:
+        """Run an aten call and note its overload.
+
+        Parameters
+        ----------
+        func : OpOverload
+            The overload.
+        types : Sequence[type]
+            The tensor subclasses among the arguments.
+        args : Sequence[Argument]
+            Positional arguments.
+        kwargs : Mapping[str, Argument] | None
+            Keyword arguments.
+
+        Returns
+        -------
+        torch.Tensor | Scalar | Sequence[torch.Tensor] | None
+            The call's result.
+        """
+        del types
+        self.reached.append(func)
+        return func(*args, **dict(kwargs or {}))
+
+
+def _binding_agrees(call: _Call, binding: Callable[..., object]) -> bool:
+    """Whether a public binding replays a recorded call exactly.
+
+    Parameters
+    ----------
+    call : _Call
+        The recorded call, with its operands still alive.
+    binding : Callable[..., object]
+        The public torch function of the call's operator.
+
+    Returns
+    -------
+    bool
+        Whether calling ``binding`` on the recorded operands under
+        `torch.no_grad` reaches exactly the recorded overload and returns
+        a result identical to the recorded one.
+    """
+    single = _Single()
+    try:
+        with torch.no_grad(), single:
+            result = binding(*call.args, **call.kwargs)
+    except TypeError, RuntimeError, ValueError:
+        return False
+    return single.reached == [call.func] and _identical(call.result, result)
+
+
+class AtenGraph:
+    """A function of tensors replayed as the aten calls of one recorded run.
+
+    Built by `record_graph`. `run` returns the function's results at new
+    inputs of the recorded layout, or ``None`` when a guard finds that the
+    function would take another path there, or when a tensor the graph
+    holds by reference has been updated in place since the recording.
+
+    Parameters
+    ----------
+    code : Callable[..., tuple[torch.Tensor, ...]]
+        The generated straight-line function.
+    live : tuple[torch.Tensor, ...]
+        Tensors the generated function reads by reference on every call
+        (those that require a gradient), after the inputs.
+    held : tuple[tuple[torch.Tensor, int], ...]
+        Each tensor the graph folded or reads by reference that the run did
+        not make, with its version counter when recorded.
+    outputs : int
+        How many results the function returns.
+    checks : tuple[Scalar, ...]
+        The value each guard read had when recorded, in the order the
+        generated function returns the guards after the results.
+    combined : bool
+        Whether the generated function returns the guards whose recorded
+        value is a boolean as one combined flag (true when all agree)
+        before the remaining guards.
+    operations : int
+        How many aten calls the generated function makes.
+    """
+
+    def __init__(
+        self,
+        code: Callable[..., tuple[torch.Tensor, ...]],
+        live: tuple[torch.Tensor, ...],
+        held: tuple[tuple[torch.Tensor, int], ...],
+        outputs: int,
+        checks: tuple[Scalar, ...],
+        combined: bool,
+        operations: int,
+    ) -> None:
+        self._code = code
+        self._live = live
+        self._held = held
+        self._outputs = outputs
+        self._checks = checks
+        self._combined = combined
+        self.operations = operations
+        self.stale = False
+
+    def run(self, inputs: Sequence[torch.Tensor]) -> tuple[torch.Tensor, ...] | None:
+        """The function's results at inputs of the recorded layout.
+
+        Parameters
+        ----------
+        inputs : Sequence[torch.Tensor]
+            The inputs, in the order and layout of the recording.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...] | None
+            The results, or ``None`` when the function itself must run:
+            a guard read a value other than the recorded one, or a tensor
+            the graph holds was updated in place (the graph is then
+            `stale`).
+        """
+        for tensor, version in self._held:
+            if tensor._version != version:
+                self.stale = True
+                return None
+        with torch.no_grad():
+            produced = self._code(*inputs, *self._live)
+        count = self._outputs
+        position = count
+        if self._combined:
+            if not bool(produced[position]):
+                return None
+            position += 1
+        for expected, read in zip(self._checks, produced[position:], strict=True):
+            value = read.item()
+            if value != expected and not (
+                isinstance(value, float)
+                and isinstance(expected, float)
+                and math.isnan(value)
+                and math.isnan(expected)
+            ):
+                return None
+        return tuple(produced[:count])
+
+
+def record_graph(
+    function: TensorFunction, inputs: Sequence[torch.Tensor]
+) -> tuple[AtenGraph, tuple[torch.Tensor, ...]]:
+    """Run a function once and compile its aten calls to an `AtenGraph`.
+
+    Parameters
+    ----------
+    function : TensorFunction
+        A function of the inputs returning a sequence of tensors. Whatever
+        it does in Python besides calling torch must depend only on its
+        inputs' layouts and on values it reads from tensor data (which
+        become guards); Python state that changes between calls (a
+        temperature held in a float, a counter) must not reach it.
+    inputs : Sequence[torch.Tensor]
+        The inputs to run it at.
+
+    Returns
+    -------
+    tuple[AtenGraph, tuple[torch.Tensor, ...]]
+        The graph, and the function's results at ``inputs`` from the
+        recording run.
+
+    Raises
+    ------
+    GraphRefused
+        If the run updates in place a tensor it did not make, reads input-dependent data outside the dispatcher,
+        returns something other than tensors, or reads tensor data into
+        Python through an operation other than a scalar read.
+    Exception
+        Any error ``function`` raises; nothing is recorded then.
+    """
+    recording = _Recording(inputs)
+    tape = _Tape(recording)
+    with _Sources(recording.depends), tape:
+        results = tuple(function(*inputs))
+    if not all(isinstance(result, torch.Tensor) for result in results):
+        raise GraphRefused("the function returns something other than tensors")
+    graph = _compile(tape.calls, recording, results)
+    return graph, results
+
+
+def _compile(
+    calls: list[_Call], recording: _Recording, results: tuple[torch.Tensor, ...]
+) -> AtenGraph:
+    """Compile a tape to an `AtenGraph`.
+
+    Parameters
+    ----------
+    calls : list[_Call]
+        The recorded calls, in order.
+    recording : _Recording
+        The inputs and the tensors the run made.
+    results : tuple[torch.Tensor, ...]
+        The function's results.
+
+    Returns
+    -------
+    AtenGraph
+        The graph.
+
+    Raises
+    ------
+    GraphRefused
+        As `record_graph` raises it.
+    """
+    inputs = recording.inputs
+    names: dict[int, str] = {
+        id(tensor): f"i{index}" for index, tensor in enumerate(inputs)
+    }
+    namespace: dict[str, object] = {}
+    held: dict[int, torch.Tensor] = {}
+    live: dict[int, torch.Tensor] = {}
+    nodes: list[_Node] = []
+    guards: list[_Guard] = []
+    mutating = False
+
+    def external(tensor: torch.Tensor) -> None:
+        """Note a tensor the run read but did not make.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The tensor.
+        """
+        if id(tensor) in recording.produced or id(tensor) in names:
+            return
+        if tensor.requires_grad:
+            live[id(tensor)] = tensor
+        else:
+            held[id(tensor)] = tensor
+
+    def dependent(tensor: torch.Tensor) -> bool:
+        """Whether a tensor's value is computed by the graph at each call.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The tensor.
+
+        Returns
+        -------
+        bool
+            Whether it is an input, is read by reference, or is the result
+            of a replayed call.
+        """
+        return id(tensor) in names or id(tensor) in live
+
+    for call in calls:
+        operands = _tensors(cast(Argument, (call.args, call.kwargs)))
+        for tensor in operands:
+            external(tensor)
+        # A random draw is replayed at every call, from the same generator,
+        # so each replay draws afresh where the function would.
+        reads = _draws(call.func) or any(dependent(tensor) for tensor in operands)
+        written = _written(call)
+        if written:
+            mutating = True
+            for tensor in written:
+                if (
+                    not dependent(tensor)
+                    or id(tensor) in live
+                    or any(tensor is source for source in inputs)
+                ):
+                    raise GraphRefused(
+                        f"{call.func} updates in place a tensor the graph does not make"
+                    )
+        if not reads:
+            continue
+        if call.func is _SCALAR_READ:
+            (operand,) = call.args
+            assert isinstance(operand, torch.Tensor)
+            value = call.result
+            if not isinstance(value, (bool, int, float)):
+                raise GraphRefused(f"a scalar read returned {type(value).__name__}")
+            guards.append(_Guard(operand, value))
+            continue
+        result = call.result
+        if not isinstance(result, (torch.Tensor, tuple, list)) or (
+            isinstance(result, (tuple, list))
+            and not all(
+                isinstance(item, torch.Tensor) or item is None for item in result
+            )
+        ):
+            raise GraphRefused(
+                f"{call.func} reads input-dependent data and returns "
+                f"{type(result).__name__}, which a graph cannot guard"
+            )
+        node = _Node(call)
+        nodes.append(node)
+        for tensor in _tensors(result):
+            names[id(tensor)] = ""
+
+    for tensor in results:
+        external(tensor)
+
+    return _generate(
+        nodes,
+        guards,
+        inputs,
+        tuple(live.values()),
+        held,
+        results,
+        mutating,
+        namespace,
+    )
+
+
+def _generate(
+    nodes: list[_Node],
+    guards: list[_Guard],
+    inputs: tuple[torch.Tensor, ...],
+    live: tuple[torch.Tensor, ...],
+    held: dict[int, torch.Tensor],
+    results: tuple[torch.Tensor, ...],
+    mutating: bool,
+    namespace: dict[str, object],
+) -> AtenGraph:
+    """Generate the straight-line code of a graph.
+
+    Parameters
+    ----------
+    nodes : list[_Node]
+        The replayed calls, in order.
+    guards : list[_Guard]
+        The scalar reads of dependent data.
+    inputs : tuple[torch.Tensor, ...]
+        The inputs.
+    live : tuple[torch.Tensor, ...]
+        Tensors read by reference on every call.
+    held : dict[int, torch.Tensor]
+        Tensors the run read but did not make, by identity; folded
+        constants were computed from them, so each is checked.
+    results : tuple[torch.Tensor, ...]
+        The function's results.
+    mutating : bool
+        Whether a replayed call updates a tensor in place.
+    namespace : dict[str, object]
+        The generated code's globals, filled here.
+
+    Returns
+    -------
+    AtenGraph
+        The graph.
+    """
+    names: dict[int, str] = {}
+    parameters: list[str] = []
+    for index, tensor in enumerate(inputs):
+        names[id(tensor)] = f"i{index}"
+        parameters.append(f"i{index}")
+    for index, tensor in enumerate(live):
+        names[id(tensor)] = f"p{index}"
+        parameters.append(f"p{index}")
+
+    def constant(tensor: torch.Tensor) -> str:
+        """Name a folded or held tensor in the generated code.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The tensor.
+
+        Returns
+        -------
+        str
+            Its name.
+        """
+        name = names.get(id(tensor))
+        if name is not None:
+            return name
+        name = f"k{len(namespace)}"
+        namespace[name] = tensor
+        names[id(tensor)] = name
+        return name
+
+    def text(value: object) -> str:
+        """The source of an argument.
+
+        Parameters
+        ----------
+        value : object
+            The argument.
+
+        Returns
+        -------
+        str
+            Its source text.
+        """
+        if isinstance(value, torch.Tensor):
+            found = names.get(id(value))
+            return found if found else constant(value)
+        if isinstance(value, list):
+            return "[" + ", ".join(text(item) for item in value) + "]"
+        if isinstance(value, tuple):
+            return "(" + "".join(f"{text(item)}, " for item in value) + ")"
+        if isinstance(value, (bool, int, str)) or value is None:
+            return repr(value)
+        if isinstance(value, float):
+            if math.isfinite(value):
+                return repr(value)
+        name = f"k{len(namespace)}"
+        namespace[name] = value
+        return name
+
+    lines: list[str] = []
+    seen: dict[tuple[object, ...], list[str]] = {}
+    operations = 0
+    for index, node in enumerate(nodes):
+        call = node.call
+        result = call.result
+        operands = _tensors(cast(Argument, (call.args, call.kwargs)))
+        if (call.func in _ALIASES or call.func in _VIEWS) and isinstance(
+            result, torch.Tensor
+        ):
+            operand = operands[0] if operands else None
+            if (
+                operand is not None
+                and operand is call.args[0]
+                and (
+                    (call.func in _ALIASES and not mutating)
+                    or _same_layout(result, operand)
+                )
+            ):
+                names[id(result)] = text(operand)
+                continue
+        arguments = [text(argument) for argument in call.args]
+        keywords = [f"{key}={text(value)}" for key, value in call.kwargs.items()]
+        signature = (call.func, *arguments, *keywords)
+        if not mutating and not _draws(call.func) and signature in seen:
+            for tensor, name in zip(_tensors(result), seen[signature], strict=True):
+                names[id(tensor)] = name
+            continue
+        callee: Callable[..., object] = call.func._op
+        if not _written(call) and not _draws(call.func):
+            for binding in _bindings(call.func):
+                if _binding_agrees(call, binding):
+                    callee = binding
+                    break
+        namespace[f"f{index}"] = callee
+        operations += 1
+        source = f"f{index}({', '.join([*arguments, *keywords])})"
+        if isinstance(result, torch.Tensor):
+            target = f"t{index}"
+            lines.append(f"    {target} = {source}")
+            names[id(result)] = target
+            seen[signature] = [target]
+        else:
+            target = f"r{index}"
+            lines.append(f"    {target} = {source}")
+            produced: list[str] = []
+            assert isinstance(result, (tuple, list))
+            for position, item in enumerate(result):
+                if isinstance(item, torch.Tensor):
+                    names[id(item)] = f"{target}[{position}]"
+                    produced.append(f"{target}[{position}]")
+            seen[signature] = produced
+
+    outputs = [text(tensor) for tensor in results]
+    flags = [guard for guard in guards if isinstance(guard.value, bool)]
+    others = [guard for guard in guards if not isinstance(guard.value, bool)]
+    returned = list(outputs)
+    combined = False
+    if flags:
+        combined = True
+        terms = [
+            text(guard.tensor)
+            if guard.value
+            else f"VF.logical_not({text(guard.tensor)})"
+            for guard in flags
+        ]
+        namespace["VF"] = torch._C._VariableFunctions
+        if len(terms) == 1:
+            lines.append(f"    g = {terms[0]}")
+        else:
+            lines.append(f"    g = VF.all(VF.stack([{', '.join(terms)}]))")
+        returned.append("g")
+    returned.extend(text(guard.tensor) for guard in others)
+    lines.append(f"    return ({''.join(f'{item}, ' for item in returned)})")
+    source = f"def graph({', '.join(parameters)}):\n" + "\n".join(lines) + "\n"
+    exec(compile(source, "<aten graph>", "exec"), namespace)
+    code = cast(Callable[..., tuple[torch.Tensor, ...]], namespace["graph"])
+    return AtenGraph(
+        code,
+        live,
+        tuple((tensor, tensor._version) for tensor in held.values()),
+        len(results),
+        tuple(guard.value for guard in others),
+        combined,
+        operations,
+    )
+
+
+class AtenGraphs:
+    """Graphs of one function, one per key, with the reason a key is refused.
+
+    Parameters
+    ----------
+    capacity : int
+        The most keys kept; past it the least recently used is dropped.
+    """
+
+    def __init__(self, capacity: int = 16) -> None:
+        self._capacity = capacity
+        self._graphs: dict[Hashable, AtenGraph | str] = {}
+
+    def entry(self, key: Hashable) -> AtenGraph | str | None:
+        """The graph or refusal kept for a key.
+
+        Parameters
+        ----------
+        key : Hashable
+            The key.
+
+        Returns
+        -------
+        AtenGraph | str | None
+            The graph, the reason the key was refused, or ``None`` when
+            nothing is kept for it.
+        """
+        return self._graphs.get(key)
+
+    def run(
+        self,
+        key: Hashable,
+        function: TensorFunction,
+        inputs: Sequence[torch.Tensor],
+    ) -> tuple[torch.Tensor, ...] | None:
+        """The function's results by the key's graph, recording it on first use.
+
+        For a caller whose own exact path is not ``function`` itself (one
+        that turns an error ``function`` raises into a value): the caller
+        runs its exact path whenever this returns ``None``.
+
+        Parameters
+        ----------
+        key : Hashable
+            What fixes the function's path apart from tensor data.
+        function : TensorFunction
+            The function a graph is recorded from.
+        inputs : Sequence[torch.Tensor]
+            Its inputs.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...] | None
+            The results: of the key's graph when its guards hold, or of the
+            recording run when the key had no graph. ``None`` when the
+            key's graph is refused, a guard of its graph does not hold, or
+            the recording run raised (nothing is kept then, so the caller's
+            exact path meets the same error).
+        """
+        entry = self._graphs.get(key)
+        if isinstance(entry, str):
+            return None
+        if isinstance(entry, AtenGraph):
+            produced = entry.run(inputs)
+            if produced is not None or not entry.stale:
+                return produced
+            del self._graphs[key]
+        try:
+            graph, results = record_graph(function, inputs)
+        except GraphRefused as refusal:
+            self._store(key, refusal.reason)
+            return None
+        except Exception:  # noqa: BLE001 - the caller's exact path raises it again
+            return None
+        self._store(key, graph)
+        return results
+
+    def call(
+        self,
+        key: Hashable,
+        function: TensorFunction,
+        inputs: Sequence[torch.Tensor],
+    ) -> tuple[torch.Tensor, ...]:
+        """The function's results, by the key's graph where it applies.
+
+        Parameters
+        ----------
+        key : Hashable
+            What fixes the function's path apart from tensor data: the
+            layouts of the inputs and whatever Python state the function
+            reads.
+        function : TensorFunction
+            The function.
+        inputs : Sequence[torch.Tensor]
+            Its inputs.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            The function's results: the graph's, when the key has a graph
+            whose guards hold; else the function's own, recording a graph
+            when the key has none.
+
+        Raises
+        ------
+        Exception
+            Any error ``function`` raises.
+        """
+        entry = self._graphs.pop(key, None)
+        if isinstance(entry, AtenGraph):
+            produced = entry.run(inputs)
+            if produced is not None:
+                self._graphs[key] = entry
+                return produced
+            if not entry.stale:
+                self._graphs[key] = entry
+                return tuple(function(*inputs))
+            entry = None
+        if isinstance(entry, str):
+            self._graphs[key] = entry
+            return tuple(function(*inputs))
+        try:
+            graph, results = record_graph(function, inputs)
+        except GraphRefused as refusal:
+            self._store(key, refusal.reason)
+            return tuple(function(*inputs))
+        self._store(key, graph)
+        return results
+
+    def refuse(self, key: Hashable, reason: str) -> None:
+        """Keep the reason a key is evaluated by its caller's exact path.
+
+        Parameters
+        ----------
+        key : Hashable
+            The key.
+        reason : str
+            Why no graph is recorded for it.
+        """
+        self._store(key, reason)
+
+    def _store(self, key: Hashable, entry: AtenGraph | str) -> None:
+        """Keep a key's graph or refusal, dropping the oldest past capacity.
+
+        Parameters
+        ----------
+        key : Hashable
+            The key.
+        entry : AtenGraph | str
+            The graph, or why the key is refused.
+        """
+        if len(self._graphs) >= self._capacity:
+            del self._graphs[next(iter(self._graphs))]
+        self._graphs[key] = entry
+
+
+_EPOCH = [0]
+"""How many parameters, buffers and submodules have been assigned to modules."""
+
+
+def _registered(
+    module: torch.nn.Module, name: str, value: torch.Tensor | torch.nn.Module | None
+) -> None:
+    """Count one assignment of a parameter, buffer or submodule.
+
+    Parameters
+    ----------
+    module : torch.nn.Module
+        The module assigned to.
+    name : str
+        The attribute.
+    value : torch.Tensor | torch.nn.Module | None
+        What is assigned.
+    """
+    del module, name, value
+    _EPOCH[0] += 1
+
+
+torch.nn.modules.module.register_module_parameter_registration_hook(_registered)
+torch.nn.modules.module.register_module_buffer_registration_hook(_registered)
+torch.nn.modules.module.register_module_module_registration_hook(_registered)
+
+
+def registration_epoch() -> int:
+    """A count that changes whenever any module gains or replaces a tensor or submodule.
+
+    A graph holds a program's parameters and buffers by reference, so a
+    program whose parameter or submodule is replaced needs a graph of its
+    own. Reading this count is cheap; a consumer recomputes the identities
+    of a program's tensors only when it has changed.
+
+    Returns
+    -------
+    int
+        The number of parameter, buffer and submodule assignments made to
+        any module so far.
+    """
+    return _EPOCH[0]

@@ -32,13 +32,16 @@ import torch
 from torch.distributions import Distribution
 from torch.distributions import constraints as _constraints
 
-from quivers._positions import map_positions, rejects_position
+from quivers._aten_graph import AtenGraphs, GraphRefused, registration_epoch
+from quivers._positions import evaluating, map_positions, rejects_position
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.program_steps import Draw, Observe
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.base import fixed_site_values
 from quivers.effects.joint_plan import (
+    JointPlan,
     JointPlans,
+    _machine_obstacle,
     require_batchable,
     require_own_joint,
 )
@@ -438,6 +441,50 @@ class KernelState(ValueModel):
             raise ValueError(f"KernelState.from_state_dict: {error}") from error
 
 
+type TensorLayout = tuple[tuple[int, ...], tuple[int, ...], torch.dtype, torch.device]
+"""A tensor's shape, strides, dtype and device."""
+
+
+def _tensor_layout(value: torch.Tensor) -> TensorLayout:
+    """The layout of a tensor a compiled graph is keyed by.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    TensorLayout
+        Its shape, strides, dtype and device.
+    """
+    return (tuple(value.shape), value.stride(), value.dtype, value.device)
+
+
+def _given_layout(
+    values: Mapping[str, torch.Tensor],
+) -> tuple[tuple[str, TensorLayout], ...] | None:
+    """The names and layouts of given values, in order.
+
+    Parameters
+    ----------
+    values : Mapping[str, torch.Tensor]
+        Observations, conditioned values, or handler-fixed values.
+
+    Returns
+    -------
+    tuple[tuple[str, TensorLayout], ...] | None
+        Each name with its value's layout, or ``None`` when a value is not
+        a tensor (a layout no compiled graph describes).
+    """
+    layout: list[tuple[str, TensorLayout]] = []
+    for name, value in values.items():
+        if not isinstance(value, torch.Tensor):
+            return None
+        layout.append((name, _tensor_layout(value)))
+    return tuple(layout)
+
+
 class _NonFiniteInitialDensity(ValueError):
     """A finite initial position whose log-density is not finite.
 
@@ -536,6 +583,19 @@ class PotentialFn:
         # The sets of given names under which every step has been found
         # to declare that it can be evaluated at many positions.
         self._batchable: set[frozenset[str]] = set()
+        # The value and gradient compiled to an aten graph per layout,
+        # shared with every conditioned copy, and the identities of the
+        # program's modules and tensors with the registration count they
+        # were read at.
+        self._graphs = AtenGraphs()
+        self._stamp: list[tuple[int, tuple[int, ...]]] = []
+        self._given = _given_layout(observations)
+        # A subclass that defines its own density (a tempered potential, a
+        # counting one) is evaluated by its own methods.
+        self._own_density = all(
+            getattr(type(self), name) is getattr(PotentialFn, name)
+            for name in ("log_density", "_joint_density", "_trace_side")
+        )
 
     @property
     def num_evaluations(self) -> int:
@@ -607,6 +667,7 @@ class PotentialFn:
         conditioned = copy.copy(self)
         conditioned._conditioned = dict(values)
         conditioned._observations = {**self._base_observations, **values}
+        conditioned._given = _given_layout(conditioned._observations)
         return conditioned
 
     def log_density(self, z: torch.Tensor) -> torch.Tensor:
@@ -880,6 +941,9 @@ class PotentialFn:
             # differentiate with respect to.
             with torch.no_grad():
                 return self.log_density(z).detach(), torch.zeros_like(z)
+        compiled = self._graph_value_and_grad(z)
+        if compiled is not None:
+            return compiled
         z_leaf = z.detach().clone().requires_grad_(True)
         with torch.enable_grad():
             ld = self.log_density(z_leaf)
@@ -891,6 +955,136 @@ class PotentialFn:
         if grad is None or not torch.isfinite(grad).all():
             return ld.detach(), torch.zeros_like(z)
         return ld.detach(), grad.detach()
+
+    def _program_stamp(self) -> tuple[int, ...]:
+        """The identities of the program's modules, parameters and buffers.
+
+        Recomputed only when a module anywhere has had a parameter,
+        buffer or submodule assigned since they were last read.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The ids of the program's modules, then of its parameters and
+            buffers, in traversal order.
+        """
+        epoch = registration_epoch()
+        if not self._stamp or self._stamp[0][0] != epoch:
+            model = self._model
+            self._stamp[:] = [
+                (
+                    epoch,
+                    (
+                        *(id(module) for module in model.modules()),
+                        *(id(tensor) for tensor in model.parameters()),
+                        *(id(tensor) for tensor in model.buffers()),
+                    ),
+                )
+            ]
+        return self._stamp[0][1]
+
+    def _graph_value_and_grad(
+        self, z: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """`value_and_grad` by the position layout's aten graph.
+
+        The value and gradient of the prepared joint at a position are
+        recorded once per layout of the position, the data, the values
+        the handlers on the stack fix, and the program's tensors
+        (`quivers._aten_graph`), and later positions replay the recorded
+        aten calls with no Python in between. Where a guard of the graph
+        does not hold (a position the run would reject, or that takes
+        another branch), no plan describes the layout, or a subclass
+        defines its own density, the caller's exact path evaluates the
+        position.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            Flat unconstrained position, shape ``(D,)``, not empty.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor] | None
+            What `value_and_grad` returns, or ``None`` when the exact path
+            must evaluate the position.
+
+        Raises
+        ------
+        ValueError
+            If a plate is subsampled, as `log_density` raises it.
+        """
+        if not self._own_density or self._given is None or evaluating():
+            return None
+        if _machine_obstacle(self._model) is not None:
+            return None
+        refuse_subsampling(type(self).__name__)
+        fixed = fixed_site_values() or {}
+        fixed_layout = _given_layout(fixed)
+        if fixed_layout is None:
+            return None
+        key = (_tensor_layout(z), self._given, fixed_layout, self._program_stamp())
+        names = tuple(self._observations)
+        fixed_names = tuple(fixed)
+        inputs = (z, *self._observations.values(), *fixed.values())
+        if self._graphs.entry(key) is None:
+            trace_side, _ = self._trace_side(z.detach())
+            plan = self._plans.plan({**trace_side, **self._observations})
+            if not isinstance(plan, JointPlan):
+                self._graphs.refuse(key, plan)
+                return None
+        plans = self._plans
+        x = self._x
+
+        def value_and_gradient(
+            position: torch.Tensor, *given: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            """The exact path's joint and gradient, without its error handling.
+
+            Parameters
+            ----------
+            position : torch.Tensor
+                The position.
+            *given : torch.Tensor
+                The observations, then the fixed values, in key order.
+
+            Returns
+            -------
+            tuple[torch.Tensor, torch.Tensor]
+                The Jacobian-corrected log joint and its gradient.
+
+            Raises
+            ------
+            GraphRefused
+                If no plan describes the layout.
+            """
+            observed = dict(zip(names, given[: len(names)], strict=True))
+            held = dict(zip(fixed_names, given[len(names) :], strict=True))
+            with torch.enable_grad():
+                leaf = position.detach().clone().requires_grad_(True)
+                trace_side, log_det_total = self._trace_side(leaf)
+                values = {**trace_side, **observed}
+                plan = plans.plan(values)
+                if not isinstance(plan, JointPlan):
+                    raise GraphRefused(plan)
+                log_p = plan.score(x, values, held)[1]
+                density = log_p.sum() + log_det_total
+                gradient = torch.autograd.grad(density, leaf)[0]
+            return density.detach(), gradient.detach()
+
+        produced = self._graphs.run(key, value_and_gradient, inputs)
+        if produced is None:
+            return None
+        self._counts[0] += 1
+        density, gradient = produced
+        if not torch.isfinite(density):
+            return (
+                torch.tensor(float("-inf"), device=z.device, dtype=z.dtype),
+                torch.zeros_like(z),
+            )
+        if not torch.isfinite(gradient).all():
+            return density, torch.zeros_like(z)
+        return density, gradient
 
     def value_and_grad_batch(
         self, positions: torch.Tensor
