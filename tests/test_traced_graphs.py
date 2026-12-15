@@ -392,3 +392,49 @@ def test_sizes_stay_sizes() -> None:
     for scale in (1.0, 2.0):
         rate = torch.full((1,), scale)
         assert torch.equal(_call(cache, owner, fresh, rate), fresh(rate))
+
+
+def _factored_density(covariance: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
+    """A multivariate normal density at a Cholesky factor of a covariance."""
+    lower = torch.linalg.cholesky(covariance)
+    law = torch.distributions.MultivariateNormal(
+        torch.zeros(value.shape[-1], dtype=value.dtype), scale_tril=lower
+    )
+    return law.log_prob(value).sum()
+
+
+def test_checks_implied_by_a_factorization_are_dropped() -> None:
+    """A Cholesky factor's validation is settled by the factorization."""
+    cache, owner = GraphCache(), _Owner()
+    covariance = torch.eye(3, dtype=torch.float64) * 2.0
+    value = torch.ones(4, 3, dtype=torch.float64)
+    _call(cache, owner, _factored_density, covariance, value)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert not any(
+        getattr(value, "__name__", "") == "tril"
+        for value in graph.graph.__globals__.values()
+    )
+    moved = covariance * 3.0
+    assert torch.equal(
+        _call(cache, owner, _factored_density, moved, value),
+        _factored_density(moved, value),
+    )
+    with pytest.raises(torch.linalg.LinAlgError):
+        _call(cache, owner, _factored_density, -covariance, value)
+
+
+def test_unsettled_factors_stay_checked() -> None:
+    """A factor given as an argument is still checked on every call."""
+
+    def density(lower: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
+        law = torch.distributions.MultivariateNormal(
+            torch.zeros(value.shape[-1]), scale_tril=lower
+        )
+        return law.log_prob(value).sum()
+
+    cache, owner = GraphCache(), _Owner()
+    value = torch.ones(2, 3)
+    _call(cache, owner, density, torch.eye(3), value)
+    with pytest.raises(ValueError, match="scale_tril"):
+        _call(cache, owner, density, torch.ones(3, 3), value)

@@ -56,6 +56,7 @@ import torch.utils._pytree as pytree
 from torch._ops import OpOverload
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.autograd.function import Function
+from torch.distributions import constraints
 from torch.overrides import TorchFunctionMode
 from torch.utils._python_dispatch import TorchDispatchMode
 
@@ -316,6 +317,9 @@ class _Recorder(TorchFunctionMode):
         self.lines: list[_Line] = []
         self.uses: set[str] = set()
         self.folded: set[int] = set()
+        self.facts: dict[int, str] = {}
+        self.origins: dict[int, torch.Tensor] = {}
+        self.pieces: dict[int, list[tuple[int, int, torch.Tensor]]] = {}
         self.seeded = False
         self.generators: dict[int, torch.Generator] = {}
         self.names: dict[int, str] = {}
@@ -459,6 +463,141 @@ class _Recorder(TorchFunctionMode):
         parts = [self.text(arg) for arg in args]
         parts += [f"{key}={self.text(value)}" for key, value in kwargs.items()]
         return f"{self.constant(function)}({', '.join(parts)})"
+
+    def note_facts(
+        self,
+        func: Callable[..., object],
+        args: Sequence[object],
+        kwargs: Mapping[str, object],
+        result: object,
+    ) -> None:
+        """Note what a call's result is known to satisfy.
+
+        Parameters
+        ----------
+        func : Callable[..., object]
+            The callee.
+        args : Sequence[object]
+            Its arguments.
+        kwargs : Mapping[str, object]
+            Its keyword arguments.
+        result : object
+            What it returned.
+        """
+        produced = _PRODUCES.get(func)
+        if produced is not None:
+            fact, holds = produced
+            if holds(kwargs):
+                first = result[0] if isinstance(result, tuple) else result
+                if isinstance(first, torch.Tensor):
+                    self.facts[id(first)] = fact
+            return
+        if not isinstance(result, torch.Tensor) or not args:
+            return
+        if func is torch.cat:
+            self.note_pieces(args, kwargs, result)
+            return
+        source = args[0]
+        if func is torch.Tensor.__getitem__ and isinstance(source, torch.Tensor):
+            source = self.piece(source, args[1] if len(args) > 1 else None, result)
+            if source is None:
+                return
+        elif func not in _SAME_VALUES and func not in _KEEPS_MATRICES:
+            return
+        if not isinstance(source, torch.Tensor) or result.dtype != source.dtype:
+            return
+        if func in _KEEPS_MATRICES:
+            fact = self.facts.get(id(source))
+            if (
+                fact is not None
+                and result.dim() >= 2
+                and result.shape[-2:] == source.shape[-2:]
+            ):
+                self.facts[id(result)] = fact
+            return
+        if result.numel() != source.numel():
+            return
+        origin = self.origins.get(id(source), source)
+        self.origins[id(result)] = origin
+        fact = self.facts.get(id(origin))
+        if fact is not None and result.dim() >= 2 and origin.dim() >= 2:
+            if result.shape[-2:] == origin.shape[-2:]:
+                self.facts[id(result)] = fact
+
+    def note_pieces(
+        self,
+        args: Sequence[object],
+        kwargs: Mapping[str, object],
+        result: torch.Tensor,
+    ) -> None:
+        """Note where each row-vector piece of a concatenation lies.
+
+        Parameters
+        ----------
+        args : Sequence[object]
+            The concatenation's arguments.
+        kwargs : Mapping[str, object]
+            Its keyword arguments.
+        result : torch.Tensor
+            The concatenation.
+        """
+        tensors = args[0]
+        dim = kwargs.get("dim", args[1] if len(args) > 1 else 0)
+        if (
+            not isinstance(tensors, list | tuple)
+            or dim not in (-1, 1)
+            or result.dim() != 2
+        ):
+            return
+        pieces: list[tuple[int, int, torch.Tensor]] = []
+        offset = 0
+        for piece in tensors:
+            if (
+                not isinstance(piece, torch.Tensor)
+                or piece.dim() != 2
+                or piece.shape[0] != result.shape[0]
+                or piece.dtype != result.dtype
+            ):
+                return
+            pieces.append((offset, offset + int(piece.shape[1]), piece))
+            offset += int(piece.shape[1])
+        self.pieces[id(result)] = pieces
+
+    def piece(
+        self, whole: torch.Tensor, index: object, result: torch.Tensor
+    ) -> torch.Tensor | None:
+        """The concatenated piece an index of a concatenation reads back whole.
+
+        Parameters
+        ----------
+        whole : torch.Tensor
+            The indexed tensor.
+        index : object
+            The index.
+        result : torch.Tensor
+            What the index read.
+
+        Returns
+        -------
+        torch.Tensor | None
+            The piece whose values the result holds, in order, or
+            ``None`` when it reads no single piece whole.
+        """
+        pieces = self.pieces.get(id(whole))
+        if (
+            pieces is None
+            or not isinstance(index, tuple)
+            or len(index) != 2
+            or index[0] is not Ellipsis
+            or not isinstance(index[1], slice)
+            or index[1].step not in (None, 1)
+        ):
+            return None
+        start, stop = index[1].start, index[1].stop
+        for first, last, piece in pieces:
+            if (first, last) == (start, stop) and result.shape == piece.shape:
+                return piece
+        return None
 
     def draws_from(
         self, arguments: Sequence[object], results: Sequence[object]
@@ -620,6 +759,7 @@ class _Recorder(TorchFunctionMode):
                             self.keep.append(leaf)
                 else:
                     self.bind(result, self.call_text(func, args, kwargs), effect)
+                    self.note_facts(func, args, kwargs, result)
             elif effect:
                 code = self.call_text(func, args, kwargs)
                 self.lines.append(_Line(None, code, self.uses, True))
@@ -855,6 +995,111 @@ def _leaf_paths(value: object, root: str) -> list[str]:
     return [root]
 
 
+def _cholesky_checked(kwargs: Mapping[str, object]) -> bool:
+    """Whether a Cholesky call raises where it fails and returns a lower factor.
+
+    Parameters
+    ----------
+    kwargs : Mapping[str, object]
+        The call's keyword arguments.
+
+    Returns
+    -------
+    bool
+        True unless the call asks for the upper factor or for errors as
+        values.
+    """
+    return not kwargs.get("upper", False) and bool(kwargs.get("check_errors", True))
+
+
+#: Calls whose (first) result satisfies a constraint whenever they return:
+#: a Cholesky factorization that raises on failure returns a lower
+#: triangle with a positive diagonal (a NaN anywhere reaches a pivot and
+#: fails it), which is what ``constraints.lower_cholesky`` checks.
+_PRODUCES: dict[
+    Callable[..., object], tuple[str, Callable[[Mapping[str, object]], bool]]
+] = {
+    torch.linalg.cholesky: ("lower_cholesky", _cholesky_checked),
+    torch.linalg.cholesky_ex: (
+        "lower_cholesky",
+        lambda kwargs: (
+            _cholesky_checked(kwargs) and bool(kwargs.get("check_errors", False))
+        ),
+    ),
+}
+
+#: Calls that return their first argument's values in the same order (at
+#: the same dtype, a check the recorder makes): a result whose trailing
+#: two dimensions are its origin's holds the origin's matrices.
+_SAME_VALUES: frozenset[Callable[..., object]] = frozenset(
+    {
+        torch.Tensor.to,
+        torch.Tensor.reshape,
+        torch.Tensor.view,
+        torch.Tensor.contiguous,
+        torch.Tensor.clone,
+        torch.Tensor.detach,
+        torch.Tensor.resolve_conj,
+        torch.Tensor.resolve_neg,
+        torch.reshape,
+    }
+)
+
+#: Calls that repeat or add leading dimensions to their first argument's
+#: matrices: a result with the same trailing two dimensions keeps its facts.
+_KEEPS_MATRICES: frozenset[Callable[..., object]] = frozenset(
+    {
+        torch.Tensor.expand,
+        torch.Tensor.expand_as,
+        torch.Tensor.unsqueeze,
+        torch.broadcast_to,
+    }
+)
+
+#: Constraints whose check a fact settles, by the fact.
+_SETTLES: dict[type[constraints.Constraint], str] = {
+    type(constraints.lower_cholesky): "lower_cholesky",
+}
+
+
+def _settled_check(
+    original: Callable[[constraints.Constraint, torch.Tensor], torch.Tensor],
+) -> Callable[[constraints.Constraint, torch.Tensor], torch.Tensor]:
+    """A constraint's check that a fact of its value settles while recording.
+
+    Parameters
+    ----------
+    original : Callable[[constraints.Constraint, torch.Tensor], torch.Tensor]
+        The constraint class's check.
+
+    Returns
+    -------
+    Callable[[constraints.Constraint, torch.Tensor], torch.Tensor]
+        The check: when the value is known to satisfy the constraint, it
+        runs unrecorded and its result is a constant of the graph, so
+        the guard on it is dropped.
+    """
+
+    def check(constraint: constraints.Constraint, value: torch.Tensor) -> torch.Tensor:
+        recorder = _ACTIVE[-1] if _ACTIVE else None
+        if (
+            recorder is None
+            or recorder.opaque
+            or _SETTLES.get(type(constraint)) != recorder.facts.get(id(value))
+        ):
+            return original(constraint, value)
+        recorder.opaque += 1
+        try:
+            result = original(constraint, value)
+        finally:
+            recorder.opaque -= 1
+        recorder.folded.add(id(result))
+        recorder.keep.append(result)
+        return result
+
+    return check
+
+
 _PATCH = threading.Lock()
 _ACTIVE: list[_Recorder] = []
 _ORIGINAL_APPLY = Function.__dict__["apply"]
@@ -954,6 +1199,9 @@ def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
         return
     with _PATCH:
         Function.apply = classmethod(_recorded_apply)  # type: ignore[method-assign,assignment]
+        checks = {kind: kind.check for kind in _SETTLES}
+        for kind, original in checks.items():
+            kind.check = _settled_check(original)  # type: ignore[method-assign]
         _ACTIVE.append(recorder)
         try:
             with _Provenance(recorder), recorder:
@@ -961,6 +1209,8 @@ def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
         finally:
             _ACTIVE.pop()
             Function.apply = _ORIGINAL_APPLY  # type: ignore[method-assign]
+            for kind, original in checks.items():
+                kind.check = original  # type: ignore[method-assign]
 
 
 class TracedGraph:
