@@ -50,6 +50,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
+from typing import cast
 
 import torch
 
@@ -57,9 +58,12 @@ from quivers._positions import map_positions
 from quivers.experiments._nulls import INDEX_LOCAL, UNIFORM_LOCAL, PlannedNull
 from quivers.experiments.errors import ExperimentError
 from quivers.inference.pathfinder import stream
+from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.entries import HostValue, aligned_arguments
 from quivers.qiec.execution import run_named
-from quivers.qiec.module import QiecModule
+from quivers.qiec.host_values import HostValueError, typed_host_value
+from quivers.qiec.module import QiecModule, declaration_registry
+from quivers.qiec.numbers import NumberDomain, machine_value
 from quivers.qiec.serialization import JsonValue
 
 _TIE_EPSILONS = 100.0
@@ -106,6 +110,69 @@ def _arguments(
         entry,
         tuple(given[parameter.name] for parameter in computation.parameters),
     )
+
+
+def _machine_values(
+    module: QiecModule,
+    entry: str,
+    values: Mapping[str, HostValue],
+    item: PlannedNull,
+) -> dict[str, HostValue]:
+    """A computation's fixed arguments, read once into machine form.
+
+    Every element of the group is evaluated with the same data; reading it
+    once into tensors, aligned to its parameters' axes, leaves each run to
+    check a tensor's dtype instead of every entry of nested host sequences.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    entry : str
+        The exact or random computation.
+    values : Mapping[str, HostValue]
+        The experiment's values.
+    item : PlannedNull
+        The null, for diagnostics.
+
+    Returns
+    -------
+    dict[str, HostValue]
+        ``values`` with each of the computation's parameters aligned to its
+        axes and in machine form, to be passed by position without being
+        aligned again.
+
+    Raises
+    ------
+    ExperimentError
+        If a value does not inhabit its parameter's type.
+    """
+    computation = next(each for each in module.computations if each.name == entry)
+    declarations = ModuleDeclarations(module)
+    registry = declaration_registry(module)
+    domain = NumberDomain()
+    held = dict(values)
+    for parameter in computation.parameters:
+        if parameter.name not in values:
+            continue
+        try:
+            aligned = align_value(
+                values[parameter.name],
+                parameter.type,
+                declarations,
+                name=parameter.name,
+            )
+            read = typed_host_value(
+                registry, parameter.type, aligned, f"${parameter.name}", domain
+            )
+        except (AxisDataError, HostValueError) as error:
+            raise _refuse(
+                item, f"{parameter.name} does not inhabit its type: {error}"
+            ) from error
+        held[parameter.name] = cast(
+            HostValue, machine_value(parameter.type, read, domain)
+        )
+    return held
 
 
 def _real(value: object) -> torch.Tensor:
@@ -163,6 +230,9 @@ def _batched(
         If the statistic refuses an element.
     """
 
+    held = _machine_values(module, entry, values, item)
+    computation = next(each for each in module.computations if each.name == entry)
+
     def at(position: torch.Tensor) -> torch.Tensor:
         """The statistic at one position.
 
@@ -176,7 +246,8 @@ def _batched(
         torch.Tensor
             The statistic, float64.
         """
-        arguments = _arguments(module, entry, values, {name: position})
+        given = {**held, name: position}
+        arguments = tuple(given[parameter.name] for parameter in computation.parameters)
         return _real(run_named(module, entry, arguments, record_trace=False).value)
 
     parts: list[torch.Tensor] = []
