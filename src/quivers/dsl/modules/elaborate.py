@@ -81,6 +81,7 @@ from quivers.dsl.ast_nodes import (
     QiecTypeApplication,
     QiecTypeExpr,
     QiecTypeName,
+    QiecIndexDecl,
     Statement,
     CallStep,
     MarginalizeStep,
@@ -3360,7 +3361,9 @@ class ModuleSystem:
                     f"{prefix}: it exports no {item.kind} {item.name!r}",
                     location,
                 )
-            if item.kind not in entry.kinds:
+            if item.kind not in entry.kinds and not (
+                item.form == "alphabet" and "index" in entry.kinds
+            ):
                 raise module_error(
                     "signature-mismatch",
                     f"{prefix}: {item.name!r} is a {', '.join(entry.kinds)}, and the "
@@ -3478,6 +3481,15 @@ class ModuleSystem:
             declaration = self.declaration(symbol, "checking")
             if isinstance(declaration, AlphabetSpec):
                 return declaration
+            if isinstance(declaration, QiecIndexDecl):
+                if any(item.arguments for item in declaration.constructors):
+                    return None
+                return TypeEnumSet(
+                    elements=tuple(
+                        item.name.rsplit(":", 1)[-1]
+                        for item in declaration.constructors
+                    )
+                )
             if not isinstance(declaration, ObjectDecl):
                 return None
             if isinstance(declaration.init, TypeEnumSet):
@@ -3545,7 +3557,9 @@ class ModuleSystem:
             if alphabet is None:
                 raise module_error(
                     "signature-mismatch",
-                    f"{prefix}: object {item.name!r} must enumerate its symbols",
+                    f"{prefix}: {item.name!r} must enumerate its symbols, as an "
+                    "enumerated object or an index sort of constructors without "
+                    "arguments",
                     location,
                 )
             if spec.uniquely_decodable:

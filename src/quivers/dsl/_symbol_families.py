@@ -27,6 +27,7 @@ from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.names import quoted_member_name, split_member
+from quivers.qiec.types import TypeApplication, TypeExpr
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -235,10 +236,55 @@ def unknown_symbol(elaborator: _Elaborator, name: str) -> str | None:
     return f"{name} names no symbol of object {root!r}, whose symbols are {{{symbols}}}"
 
 
+def expected_symbol(
+    elaborator: _Elaborator, name: str, expected: TypeExpr | None
+) -> ConstructorDecl | None:
+    """The symbol a bare name denotes where an enumerated object's type is expected.
+
+    Where a value of an enumerated object ``Component`` is expected, as on
+    the other side of ``==`` from a binder over ``Component`` or as an index
+    of a ``Component`` axis, its symbol ``early`` may be written bare as
+    well as ``Component.early``.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The elaborator.
+    name : str
+        A name that denotes no local, constructor, or synonym.
+    expected : TypeExpr or None
+        The type the context expects.
+
+    Returns
+    -------
+    ConstructorDecl or None
+        The symbol's constructor, or None when the expected type is not an
+        enumerated object with a symbol of that name.
+    """
+    if not isinstance(expected, TypeApplication) or split_member(name) is not None:
+        return None
+    family = next(
+        (
+            family
+            for family in elaborator.families.values()
+            if family.type_constructor.id == expected.constructor.id
+        ),
+        None,
+    )
+    if family is None or enumerated_object(elaborator, family.name) is None:
+        return None
+    spelled = quoted_member_name(family.name, name)
+    constructor = elaborator.constructors.get(spelled)
+    if constructor is None or constructor.family != family.id:
+        return None
+    return constructor
+
+
 __all__ = [
     "enumerated_object",
     "enumerated_root",
     "enumerated_symbols",
+    "expected_symbol",
     "symbol_family",
     "unknown_symbol",
 ]

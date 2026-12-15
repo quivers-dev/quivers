@@ -748,16 +748,19 @@ class AxisExtent(IndexLiteral):
 
 
 class AbstractAxisExtent(QiecModel):
-    """A dimension over a declared alphabet whose cardinality is hidden.
+    """A dimension over a finite type whose cardinality is hidden.
 
-    The checking program can compare the nominal axis and canonicalize forms
+    The type is an abstract alphabet, or a finite type built from one,
+    such as a variant over two alphabets of a functor's parameters. The
+    checking program can compare the nominal axis and canonicalize forms
     over it before linking. The linked program elaborates the same authored
     types with a concrete extent and coordinates.
 
     Parameters
     ----------
     axis
-        The opaque alphabet type ranged over.
+        The type ranged over: an abstract alphabet, or a family, record,
+        variant, or product that reaches one.
     label
         The axis's source name when it differs from the alphabet's name.
     sort
@@ -766,7 +769,9 @@ class AbstractAxisExtent(QiecModel):
         The serialization discriminator.
     """
 
-    axis: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    axis: TypeApplication | RecordType | VariantType = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
     label: str | None = None
     sort: NatSort = dx.field(default=NAT, opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["abstract_axis_extent"] = "abstract_axis_extent"

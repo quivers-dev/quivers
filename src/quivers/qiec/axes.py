@@ -732,26 +732,164 @@ def _not_element(axis: AxisType, tree: ElementTree) -> FiniteAxisError:
     )
 
 
-def axis_extent(axis: AxisType, registry: Declarations) -> AxisExtent:
+def is_abstract_alphabet(axis: AxisType, registry: Declarations) -> bool:
+    """Whether a type is an abstract alphabet.
+
+    An abstract alphabet is a family without parameters or indices whose
+    constructors are not known where it is used, such as the ``alphabet``
+    item of a functor's parameter in the functor's body.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A type or index sort.
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    bool
+        True for an abstract alphabet.
+    """
+    if not isinstance(axis, TypeApplication):
+        return False
+    family = family_of(axis, registry)
+    return (
+        family is not None
+        and not family.closed
+        and not family.parameters
+        and not family.indices
+    )
+
+
+def abstract_alphabets(
+    axis: AxisType, registry: Declarations
+) -> tuple[TypeApplication, ...]:
+    """The abstract alphabets a finite type is built from.
+
+    A type built from abstract alphabets by the constructions that keep a
+    type finite (families of finite fields, records, variants, products)
+    has finitely many elements once each alphabet is known, so it indexes
+    an axis whose extent is fixed when the alphabets are.
+
+    Parameters
+    ----------
+    axis : AxisType
+        A type or index sort.
+    registry : Declarations
+        The declarations in scope.
+
+    Returns
+    -------
+    tuple[TypeApplication, ...]
+        Each abstract alphabet the type reaches, once, in the order its
+        elements are laid out; empty for a finite type.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is finite neither as it is nor once its alphabets are
+        known.
+    """
+    found: dict[TypeApplication, None] = {}
+    _reach_alphabets(axis, registry, frozenset(), found)
+    return tuple(found)
+
+
+def _reach_alphabets(
+    axis: AxisType,
+    registry: Declarations,
+    visiting: frozenset[TypeId],
+    found: dict[TypeApplication, None],
+) -> None:
+    """Record the abstract alphabets a type reaches, checking it finite.
+
+    Parameters
+    ----------
+    axis : AxisType
+        The type.
+    registry : Declarations
+        The declarations in scope.
+    visiting : frozenset[TypeId]
+        The families enclosing this one, to refuse recursion.
+    found : dict[TypeApplication, None]
+        Receives each alphabet once.
+
+    Raises
+    ------
+    FiniteAxisError
+        If the type is not finite modulo its abstract alphabets.
+    """
+    if is_abstract_alphabet(axis, registry):
+        found[cast(TypeApplication, axis)] = None
+        return
+    if isinstance(axis, UserIndexSort):
+        _cardinality(axis, registry, visiting)
+        return
+    components = product_components(axis)
+    if components is not None:
+        for component in components:
+            _reach_alphabets(component, registry, visiting, found)
+        return
+    if isinstance(axis, RecordType | VariantType):
+        if not axis.row.closed:
+            what = "record row has unknown fields"
+            if isinstance(axis, VariantType):
+                what = "variant row has unknown alternatives"
+            raise _not_finite(axis, f"an open {what}")
+        for field in axis.row.fields:
+            _reach_alphabets(field.type, registry, visiting, found)
+        return
+    if isinstance(axis, TypeApplication):
+        family = family_of(axis, registry)
+        if family is not None and family.closed and not family.indices:
+            if family.type_constructor.id in visiting:
+                raise _not_finite(axis, "a recursive family has infinitely many values")
+            inner = visiting | {family.type_constructor.id}
+            for identity in family.constructors:
+                constructor = registry.constructors[identity]
+                if constructor.telescope:
+                    raise _not_finite(
+                        axis,
+                        f"constructor {constructor.name!r} binds static variables "
+                        "of its own",
+                    )
+                for field in constructor_field_types(family, constructor, axis):
+                    _reach_alphabets(field, registry, inner, found)
+            return
+    # Every other type is finite exactly when it can be counted, and the
+    # count refuses it with the property that fails.
+    _cardinality(axis, registry, visiting)
+
+
+def axis_extent(
+    axis: AxisType, registry: Declarations
+) -> AxisExtent | AbstractAxisExtent:
     """The dimension of an axis named by a finite type.
 
     Parameters
     ----------
     axis : AxisType
-        A finite type or index sort.
+        A finite type or index sort, or a type built from abstract
+        alphabets.
     registry : KernelRegistry
         The declarations in scope.
 
     Returns
     -------
-    AxisExtent
-        The named extent.
+    AxisExtent or AbstractAxisExtent
+        The named extent, or the abstract extent of a type that reaches an
+        abstract alphabet, whose cardinality is fixed once the alphabet
+        is.
 
     Raises
     ------
     FiniteAxisError
-        If the type is not finite.
+        If the type is not finite, even once its alphabets are known.
     """
+    if abstract_alphabets(axis, registry):
+        assert isinstance(axis, TypeApplication | RecordType | VariantType)
+        return AbstractAxisExtent(axis=axis)
     return AxisExtent(value=axis_cardinality(axis, registry), sort=NAT, axis=axis)
 
 
@@ -956,10 +1094,10 @@ def check_axis_extent(
         If the axis is not finite, or the extent is not its cardinality.
     """
     if isinstance(extent, AbstractAxisExtent):
-        family = family_of(extent.axis, registry)
-        if family is None or family.closed or family.parameters or family.indices:
+        if not abstract_alphabets(extent.axis, registry):
             raise FiniteAxisError(
-                f"axis {render_axis(extent.axis)} is not an abstract alphabet"
+                f"axis {render_axis(extent.axis)} reaches no abstract alphabet, "
+                "so its extent is known"
             )
         return
     count = axis_cardinality(extent.axis, registry)
@@ -1263,6 +1401,7 @@ __all__ = [
     "ElementTree",
     "FiniteAxisError",
     "TensorAxis",
+    "abstract_alphabets",
     "axis_cardinality",
     "axis_elements",
     "axis_extent",
@@ -1276,6 +1415,7 @@ __all__ = [
     "element_ordinal",
     "erase_axes",
     "family_of",
+    "is_abstract_alphabet",
     "is_canonical",
     "named_dimensions",
     "named_extents",

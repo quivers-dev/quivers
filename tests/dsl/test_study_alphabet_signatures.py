@@ -53,7 +53,7 @@ module Filler
 module Checked : Study = Filler
 """
     )
-    with pytest.raises(ModuleError, match="object 'Sigma' must enumerate its symbols"):
+    with pytest.raises(ModuleError, match="'Sigma' must enumerate its symbols"):
         loads(source)
 
 
