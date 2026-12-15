@@ -1029,18 +1029,25 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
     UnsupportedConstruct
         If the target has no table, or its table has no entry for the
         builtin, or the builtin is a tensor kernel whose declaration
-        refuses the target.
+        refuses the target or that takes options or returns a record.
     """
-    spec = BUILTIN_REGISTRY.get(func)
-    if (
-        spec is not None
-        and spec.qiec_form == "kernel"
-        and target not in (NEUTRAL_TARGET, RUNTIME_TARGET)
-    ):
-        spelling = TENSOR_KERNELS[func].spelling(target)
+    if func in TENSOR_KERNELS and target not in (NEUTRAL_TARGET, RUNTIME_TARGET):
+        kernel = TENSOR_KERNELS[func]
+        spelling = kernel.spelling(target)
         if isinstance(spelling, KernelRefused):
             raise _refused(target, func, spelling.reason)
-        return None
+        if kernel.options or kernel.outputs:
+            raise _refused(
+                target,
+                func,
+                "a let expression renders a call positionally with one result, "
+                "and the kernel takes static options or returns a record",
+            )
+        return NativeCall(
+            path=spelling.path,
+            import_path=spelling.import_path,
+            import_alias=spelling.import_alias,
+        )
     if MATH_BUILTINS.get(func) != arity or target in (NEUTRAL_TARGET, RUNTIME_TARGET):
         return None
     table = BUILTIN_SPELLINGS.get(target)

@@ -112,7 +112,11 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile._builtin_spellings import RUNTIME_TARGET, spell_builtin
+from quivers.transpile._builtin_spellings import (
+    RUNTIME_TARGET,
+    builtin_spelling,
+    spell_builtin,
+)
 from quivers.transpile._stan_measures import normal_interval_query
 from quivers.transpile.ir import IRQiecValueExpr
 from quivers.transpile.qiec_ir import IRQiecValue, _convert
@@ -1060,6 +1064,9 @@ def _expression(
             args=(_expression(value.value, cards, target, program, families=families),),
         )
     if isinstance(value, TensorKernel):
+        # The kernel's declaration settles the target before any operand
+        # or option is spelled, so a refusal names the kernel.
+        builtin_spelling(target, value.kernel, len(value.arguments))
         options = tuple(
             (option.name, _kernel_option(option.value, cards, target, program))
             for option in value.options

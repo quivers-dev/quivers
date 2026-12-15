@@ -34,7 +34,6 @@ from quivers._positions import demand
 from quivers.qiec.tensor_kernels import (
     KernelCall,
     KernelNative,
-    KernelRefused,
     KernelSpelling,
     KernelTypeError,
     KernelTyping,
@@ -1748,49 +1747,86 @@ def _kron(call: KernelCall) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
-def _native(
-    *path: str,
-    keywords: tuple[tuple[str, str], ...] = (),
-    outputs: tuple[int, ...] = (),
-) -> KernelNative:
+def _native(*path: str, module: tuple[tuple[str, ...], str] | None = None) -> KernelNative:
     """A native spelling.
 
     Parameters
     ----------
     *path : str
-        The function's dotted path.
-    keywords : tuple[tuple[str, str], ...]
-        Options passed by keyword.
-    outputs : tuple[int, ...]
-        Positions of a record's outputs in the returned tuple.
+        The function's dotted path, outermost name first.
+    module : tuple[tuple[str, ...], str] | None
+        The module the path's first name aliases, and that alias, when the
+        target's prelude does not import it already.
 
     Returns
     -------
     KernelNative
         The spelling.
     """
-    return KernelNative(path=path, keywords=keywords, outputs=outputs)
+    if module is None:
+        return KernelNative(path=path)
+    import_path, alias = module
+    return KernelNative(path=path, import_path=import_path, import_alias=alias)
 
 
-def _spellings(**targets: KernelSpelling) -> dict[str, KernelSpelling]:
-    """Spellings by target name.
+_JAX_SCIPY_LINALG = (("jax", "scipy", "linalg"), "jsl")
 
-    Parameters
-    ----------
-    **targets : KernelSpelling
-        Each target's spelling.
-
-    Returns
-    -------
-    dict[str, KernelSpelling]
-        The table.
-    """
-    return dict(targets)
-
-
-_NO_LINALG = KernelRefused(
-    reason="the target has no dense linear-algebra library in its runtime"
-)
+#: Each kernel's spelling per transpile target. A spelling is recorded only
+#: where the target's function computes the kernel exactly on batched
+#: operands, so a kernel with static options or a record result (whose
+#: let-expression rendering would need keyword arguments or tuple
+#: unpacking) has none, and a target absent from a kernel's table refuses
+#: it with the reason the declaration gives.
+_SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
+    "adjoint": {
+        "pyro": _native("torch", "adjoint"),
+        "edward2": _native("tf", "linalg", "adjoint"),
+    },
+    "transpose": {
+        "numpyro": _native("jnp", "matrix_transpose"),
+        "edward2": _native("tf", "linalg", "matrix_transpose"),
+    },
+    "diag": {
+        "pyro": _native("torch", "diag_embed"),
+        "edward2": _native("tf", "linalg", "diag"),
+    },
+    "diagonal": {"edward2": _native("tf", "linalg", "diag_part")},
+    "trace": {"edward2": _native("tf", "linalg", "trace")},
+    "cholesky": {
+        "pyro": _native("torch", "linalg", "cholesky"),
+        "numpyro": _native("jnp", "linalg", "cholesky"),
+        "edward2": _native("tf", "linalg", "cholesky"),
+    },
+    "solve": {"pyro": _native("torch", "linalg", "solve")},
+    "inverse": {
+        "pyro": _native("torch", "linalg", "inv"),
+        "numpyro": _native("jnp", "linalg", "inv"),
+        "edward2": _native("tf", "linalg", "inv"),
+    },
+    "det": {
+        "pyro": _native("torch", "linalg", "det"),
+        "numpyro": _native("jnp", "linalg", "det"),
+        "edward2": _native("tf", "linalg", "det"),
+    },
+    "logdet_pd": {
+        "pyro": _native("torch", "logdet"),
+        "edward2": _native("tf", "linalg", "logdet"),
+    },
+    "eigvalsh": {
+        "pyro": _native("torch", "linalg", "eigvalsh"),
+        "numpyro": _native("jnp", "linalg", "eigvalsh"),
+        "edward2": _native("tf", "linalg", "eigvalsh"),
+    },
+    "svdvals": {
+        "pyro": _native("torch", "linalg", "svdvals"),
+        "numpyro": _native("jnp", "linalg", "svdvals"),
+    },
+    "expm": {
+        "pyro": _native("torch", "linalg", "matrix_exp"),
+        "numpyro": _native("jsl", "expm", module=_JAX_SCIPY_LINALG),
+        "edward2": _native("tf", "linalg", "expm"),
+    },
+}
 
 
 # ---------------------------------------------------------------------------
@@ -1865,9 +1901,6 @@ def _kernel(
     )
 
 
-#: Each kernel's spelling per transpile target; a target absent from a
-#: kernel's table refuses it.
-_SPELLINGS: dict[str, dict[str, KernelSpelling]] = {}
 
 KERNELS: tuple[TensorKernelSpec, ...] = (
     _kernel(

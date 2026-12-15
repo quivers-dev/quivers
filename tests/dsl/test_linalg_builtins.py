@@ -12,10 +12,12 @@ import pytest
 import scipy.linalg
 import torch
 
-from quivers.dsl import loads
+from quivers.dsl import loads, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.execution import ExecutionFailure
-from quivers.qiec.tensor_kernels import SingularSystem
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelNative, KernelRefused, SingularSystem
+from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 _PROGRAM = """
 object Resp : FinSet 3
@@ -168,3 +170,95 @@ def test_a_singular_system_aborts_the_run_on_both_machines():
             },
         )
     assert raised.value.code == "linalg:singular-system"
+
+
+_TRANSPILED = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let covariance = scale * scale * left
+    let r = {expr}
+    let m = {use}
+    observe y : Resp <- Normal(loc=m, scale=0.5)
+    return y
+
+export model
+"""
+
+_MATRIX = "matmul(r, v)"
+_SCALAR = "r * v"
+_VECTOR = "r"
+
+#: A call of each linear-algebra kernel on the program's operands, and the
+#: response mean read from its result ``r``.
+_CALLS = {
+    "transpose": ("transpose(covariance)", _MATRIX),
+    "adjoint": ("adjoint(covariance)", _MATRIX),
+    "diag": ("diag(v)", _MATRIX),
+    "diagonal": ("diagonal(covariance)", _VECTOR),
+    "trace": ("trace(covariance)", _SCALAR),
+    "outer": ("outer(v, v)", _MATRIX),
+    "kron": ("kron(covariance, covariance)", "r[0, 0] * v"),
+    "cholesky": ("cholesky(covariance)", _MATRIX),
+    "solve": ("solve(covariance, v)", _VECTOR),
+    "triangular_solve": ("triangular_solve(covariance, v, lower=true)", _VECTOR),
+    "cholesky_solve": ("cholesky_solve(covariance, v)", _VECTOR),
+    "inverse": ("inverse(covariance)", _MATRIX),
+    "det": ("det(covariance)", _SCALAR),
+    "slogdet": ("slogdet(covariance)", "r.logabs * v"),
+    "logdet_pd": ("logdet_pd(covariance)", _SCALAR),
+    "eigh": ("eigh(covariance)", "r.values"),
+    "eigvalsh": ("eigvalsh(covariance)", _VECTOR),
+    "svd": ("svd(covariance)", "r.s"),
+    "svdvals": ("svdvals(covariance)", _VECTOR),
+    "qr": ("qr(covariance)", "matmul(r.q, v)"),
+    "pinv": ("pinv(covariance, 1e-10)", _MATRIX),
+    "lstsq": ("lstsq(covariance, v, 1e-10)", _VECTOR),
+    "matrix_rank": ("matrix_rank(covariance, 1e-10)", "real(r) * v"),
+    "matrix_power": ("matrix_power(covariance, n=2)", _MATRIX),
+    "expm": ("expm(covariance)", _MATRIX),
+    "logm_spd": ("logm_spd(covariance)", _MATRIX),
+    "sqrtm_spd": ("sqrtm_spd(covariance)", _MATRIX),
+    "powm_spd": ("powm_spd(covariance, scale)", _MATRIX),
+    "vector_norm": ("vector_norm(v)", _SCALAR),
+    "matrix_norm": ("matrix_norm(covariance)", _SCALAR),
+    "cond": ("cond(covariance)", _SCALAR),
+}
+
+
+def test_every_linalg_kernel_has_a_transpile_case():
+    assert set(_CALLS) == {
+        name for name, spec in TENSOR_KERNELS.items() if spec.family == "linalg"
+    }
+
+
+def _rendered(output: object) -> str:
+    text = (
+        output if isinstance(output, str | bytes) else getattr(output, "source", output)
+    )
+    return text.decode() if isinstance(text, bytes) else str(text)
+
+
+@pytest.mark.parametrize("target", sorted(available_targets()))
+@pytest.mark.parametrize("name", sorted(_CALLS))
+def test_each_target_renders_a_declared_spelling_or_refuses_by_declaration(
+    name, target
+):
+    call, use = _CALLS[name]
+    module = parse(_TRANSPILED.replace("{expr}", call).replace("{use}", use))
+    spec = TENSOR_KERNELS[name]
+    spelling = spec.spelling(target)
+    if isinstance(spelling, KernelNative) and not spec.options and not spec.outputs:
+        rendered = _rendered(transpile(module, target=target))
+        assert ".".join(spelling.path) in rendered
+        if spelling.import_path:
+            assert ".".join(spelling.import_path) in rendered
+        return
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(module, target=target)
+    assert any(f"let-expr:builtin:{name}:" in kind for kind in refusal.value.kinds), (
+        refusal.value.kinds
+    )
+    if isinstance(spelling, KernelRefused):
+        assert any(spelling.reason in kind for kind in refusal.value.kinds)

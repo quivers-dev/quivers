@@ -15,7 +15,8 @@ from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import IndexLiteral
 from quivers.qiec.serialization import from_data, to_data
-from quivers.qiec.tensor_kernels import SingularSystem
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelNative, SingularSystem
 from quivers.qiec.terms import Local, TensorKernel, Var
 from quivers.qiec.types import REAL
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
@@ -167,9 +168,20 @@ def test_the_checked_term_serializes_and_reads_back_as_the_builtin():
     assert from_data(to_data(term)) == term
 
 
-def test_every_transpile_target_refuses_the_factorization():
+def test_each_target_spells_the_factorization_as_declared_or_refuses_it():
     module = parse(_SOURCE)
+    spec = TENSOR_KERNELS["cholesky"]
+    spelled = set()
     for target in available_targets():
+        spelling = spec.spelling(target)
+        if isinstance(spelling, KernelNative):
+            spelled.add(target)
+            output = transpile(module, target=target)
+            text = output if isinstance(output, str | bytes) else output.source
+            text = text.decode() if isinstance(text, bytes) else str(text)
+            assert ".".join(spelling.path) in text, target
+            continue
         with pytest.raises(UnsupportedConstruct) as refusal:
             transpile(module, target=target)
         assert any("cholesky" in kind for kind in refusal.value.kinds), target
+    assert spelled == {"edward2", "numpyro", "pyro"}
