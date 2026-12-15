@@ -245,8 +245,28 @@ def _in_place(func: Callable[..., object], kwargs: Mapping[str, object]) -> bool
     return (
         "out" in kwargs
         or (name.endswith("_") and not name.startswith("_"))
-        or name.startswith("__i")
+        or name in _AUGMENTED
     )
+
+
+#: The augmented assignment operators, which update their left operand.
+_AUGMENTED = frozenset(
+    {
+        "__iadd__",
+        "__isub__",
+        "__imul__",
+        "__imatmul__",
+        "__itruediv__",
+        "__ifloordiv__",
+        "__imod__",
+        "__ipow__",
+        "__iand__",
+        "__ior__",
+        "__ixor__",
+        "__ilshift__",
+        "__irshift__",
+    }
+)
 
 
 def _live(lines: Sequence[_Line], roots: set[str]) -> list[_Line]:
@@ -324,6 +344,9 @@ class _Recorder(TorchFunctionMode):
         self.facts: dict[int, str] = {}
         self.origins: dict[int, torch.Tensor] = {}
         self.pieces: dict[int, list[tuple[int, int, torch.Tensor]]] = {}
+        self.written: dict[
+            tuple[object, ...] | None, tuple[str, torch.Size, torch.Tensor]
+        ] = {}
         self.seeded = False
         self.generators: dict[int, torch.Generator] = {}
         self.names: dict[int, str] = {}
@@ -334,6 +357,7 @@ class _Recorder(TorchFunctionMode):
         self.keep: list[object] = []
         self.constants: dict[int, str] = {}
         self.guards: list[tuple[str, object]] = []
+        self.truths: list[tuple[str, bool]] = []
         self.produced: dict[int, torch.Tensor] = {}
         self.opaque = 0
         self.dynamic = False
@@ -498,6 +522,12 @@ class _Recorder(TorchFunctionMode):
             return
         if not isinstance(result, torch.Tensor) or not args:
             return
+        held = self.written.get(_layout_key(result))
+        if held is not None and result.shape[-2:] == held[1]:
+            self.facts[id(result)] = held[0]
+        if func is torch.Tensor.copy_:
+            self.note_write(args)
+            return
         if func is torch.cat:
             self.note_pieces(args, kwargs, result)
             return
@@ -527,6 +557,54 @@ class _Recorder(TorchFunctionMode):
         if fact is not None and result.dim() >= 2 and origin.dim() >= 2:
             if result.shape[-2:] == origin.shape[-2:]:
                 self.facts[id(result)] = fact
+
+    def note_write(self, args: Sequence[object]) -> None:
+        """Note the facts a copy writes into the memory it fills.
+
+        Parameters
+        ----------
+        args : Sequence[object]
+            The copy's arguments: the destination, then the source.
+        """
+        if len(args) < 2:
+            return
+        destination, source = args[0], args[1]
+        if not isinstance(destination, torch.Tensor) or not isinstance(
+            source, torch.Tensor
+        ):
+            return
+        fact = self.facts.get(id(source))
+        if (
+            fact is None
+            or destination.dtype != source.dtype
+            or destination.dim() < 2
+            or source.dim() < 2
+            or destination.shape[-2:] != source.shape[-2:]
+        ):
+            return
+        key = _layout_key(destination)
+        if key is not None:
+            self.written[key] = (fact, destination.shape[-2:], destination)
+
+    def forget_writes(self, target: torch.Tensor) -> None:
+        """Forget the facts of memory a call is about to update.
+
+        Parameters
+        ----------
+        target : torch.Tensor
+            The tensor the call updates in place.
+        """
+        span = _span(target)
+        if span is None or not self.written:
+            return
+        self.written = {
+            key: held
+            for key, held in self.written.items()
+            if (other := _span(held[2])) is None
+            or other[0] != span[0]
+            or other[2] <= span[1]
+            or span[2] <= other[1]
+        }
 
     def note_pieces(
         self,
@@ -633,44 +711,96 @@ class _Recorder(TorchFunctionMode):
                 generator = _default_generator(leaf.device)
                 self.generators[id(generator)] = generator
 
-    def unfold(self, target: torch.Tensor) -> None:
-        """Make folded tensors values of the graph before a call updates one.
-
-        Every folded tensor sharing the target's memory (the tensor and
-        its views) is computed afresh by the graph, from the calls that
-        made it, so the update changes the graph's own tensors on each
-        call. The calls before the update read copies of the folded
-        values as they were.
+    def group(self, target: torch.Tensor) -> list[torch.Tensor]:
+        """The folded tensors sharing a folded tensor's memory.
 
         Parameters
         ----------
         target : torch.Tensor
-            The tensor a call is about to update in place.
+            A folded tensor.
+
+        Returns
+        -------
+        list[torch.Tensor]
+            The tensor and its folded views, in the order they were made.
         """
-        if id(target) not in self.folded:
-            return
         memory = _memory(target)
-        group = [
+        return [
             tensor
             for tensor in self.folded.values()
             if memory is not None and _memory(tensor) == memory
         ] or [target]
+
+    def snapshot(self, group: Sequence[torch.Tensor]) -> dict[int, torch.Tensor]:
+        """Give the graph's earlier reads of folded tensors their present values.
+
+        Parameters
+        ----------
+        group : Sequence[torch.Tensor]
+            Folded tensors a call is about to update.
+
+        Returns
+        -------
+        dict[int, torch.Tensor]
+            A copy of each tensor's present value, by the tensor's id.
+        """
+        copies: dict[int, torch.Tensor] = {}
         for tensor in group:
             before = tensor.detach().clone()
             self.folded[id(before)] = before
             self.keep.append(before)
+            copies[id(tensor)] = before
             held = self.constants.pop(id(tensor), None)
             if held is not None:
                 self.namespace[held] = before
+        return copies
+
+    def materialize(
+        self, group: Sequence[torch.Tensor], copies: Mapping[int, torch.Tensor]
+    ) -> None:
+        """Make folded tensors values the graph computes, from their recipes.
+
+        Parameters
+        ----------
+        group : Sequence[torch.Tensor]
+            The folded tensors, in the order they were made.
+        copies : Mapping[int, torch.Tensor]
+            Their values as the graph's next call reads them, for those
+            made by no recorded call.
+        """
+        for tensor in group:
             del self.folded[id(tensor)]
             self.uses = set()
             recipe = self.recipes.get(id(tensor))
             if recipe is None:
-                expression = f"{self.constant(before)}.clone()"
+                expression = f"{self.constant(copies[id(tensor)])}.clone()"
             else:
                 func, args, kwargs, path = recipe
                 expression = self.call_text(func, args, kwargs) + path
             self.bind(tensor, expression, False)
+
+    def refold(self, group: Sequence[torch.Tensor]) -> None:
+        """Record folded tensors' values after an update of constants alone.
+
+        Parameters
+        ----------
+        group : Sequence[torch.Tensor]
+            The updated tensors; a tensor not made as a view of another of
+            them is made, from now on, as a copy of its updated value.
+        """
+        members = {id(tensor) for tensor in group}
+        for tensor in group:
+            recipe = self.recipes.get(id(tensor))
+            if recipe is not None and any(
+                id(leaf) in members
+                for leaf in pytree.tree_leaves((recipe[1], recipe[2]))
+                if isinstance(leaf, torch.Tensor)
+            ):
+                continue
+            after = tensor.detach().clone()
+            self.folded[id(after)] = after
+            self.keep.append(after)
+            self.recipes[id(tensor)] = (torch.Tensor.clone, (after,), {}, "")
 
     def bind(self, result: object, expression: str, effect: bool) -> None:
         """Record a call's result under fresh names.
@@ -735,9 +865,38 @@ class _Recorder(TorchFunctionMode):
         self.dynamic = False
         self.seeded = False
         effect = func in _EFFECTS or _in_place(func, kwargs)
-        if effect and args and isinstance(args[0], torch.Tensor):
-            self.unfold(args[0])
+        updated: list[torch.Tensor] = []
+        copies: dict[int, torch.Tensor] = {}
+        if (
+            effect
+            and args
+            and isinstance(args[0], torch.Tensor)
+            and id(args[0]) in self.folded
+        ):
+            updated = self.group(args[0])
+            copies = self.snapshot(updated)
         result = run()
+        if updated:
+            arguments = pytree.tree_leaves((args, kwargs))
+            if (
+                func not in (torch.Tensor.requires_grad_, torch.Tensor.backward)
+                and not self.seeded
+                and all(
+                    id(leaf) in self.folded
+                    for leaf in arguments
+                    if isinstance(leaf, torch.Tensor)
+                )
+            ):
+                # An update of constants by constants: its result is a
+                # constant too, computed now.
+                self.refold(updated)
+                return result
+            self.materialize(updated, copies)
+        if effect and args and isinstance(args[0], torch.Tensor):
+            self.forget_writes(args[0])
+        given = kwargs.get("out")
+        if isinstance(given, torch.Tensor):
+            self.forget_writes(given)
         try:
             if func in _EXITS:
                 raise TraceRefused(
@@ -761,7 +920,19 @@ class _Recorder(TorchFunctionMode):
                 and not effect
                 and not any(isinstance(leaf, torch.Tensor) for leaf in leaves)
             ):
-                if not constant:
+                truth = args[0] if args else None
+                if constant:
+                    pass
+                elif (
+                    func is torch.Tensor.__bool__
+                    and isinstance(truth, torch.Tensor)
+                    and truth.dim() == 0
+                    and truth.dtype == torch.bool
+                    and id(truth) in self.names
+                ):
+                    # Checked with the run's other truths in one read.
+                    self.truths.append((self.names[id(truth)], bool(result)))
+                else:
                     name = self.fresh("g")
                     code = f"{name} = {self.call_text(func, args, kwargs)}"
                     self.lines.append(_Line(name, code, self.uses, False))
@@ -981,6 +1152,66 @@ class _Exits(TorchFunctionMode):
         return func(*args, **(kwargs or {}))
 
 
+def _layout_key(tensor: torch.Tensor) -> tuple[object, ...] | None:
+    """Where and how a tensor reads its memory, up to its single-entry axes.
+
+    Two tensors with the same key read the same entries of the same
+    memory in the same arrangement.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    tuple[object, ...] | None
+        The memory's address, the offset, the dtype, and the size and
+        stride of each axis longer than one; ``None`` for a tensor
+        without strided memory.
+    """
+    memory = _memory(tensor)
+    if memory is None:
+        return None
+    return (
+        memory,
+        tensor.storage_offset(),
+        tensor.dtype,
+        tuple(
+            (size, stride)
+            for size, stride in zip(tensor.shape, tensor.stride(), strict=True)
+            if size != 1
+        ),
+    )
+
+
+def _span(tensor: torch.Tensor) -> tuple[int, int, int] | None:
+    """The memory a tensor's entries lie in, as element offsets.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    tuple[int, int, int] | None
+        The memory's address, the first entry's offset and one past the
+        last; ``None`` for a tensor without strided memory or entries.
+    """
+    memory = _memory(tensor)
+    if memory is None or tensor.numel() == 0:
+        return None
+    low = high = tensor.storage_offset()
+    for size, stride in zip(tensor.shape, tensor.stride(), strict=True):
+        reach = (size - 1) * stride
+        if reach < 0:
+            low += reach
+        else:
+            high += reach
+    return memory, low, high + 1
+
+
 def _memory(tensor: torch.Tensor) -> int | None:
     """The address of a tensor's memory, shared by its views.
 
@@ -1174,6 +1405,8 @@ def _recorded_apply(
             return original(*args, **kwargs)
         finally:
             recorder.opaque -= 1
+            # Unrecorded calls may write any memory the run can reach.
+            recorder.written = {}
 
     return recorder.record(_apply_function, (function, *args), kwargs, run)
 
@@ -1211,6 +1444,8 @@ def opaque_call(fn: Callable[..., T], *args: object, **kwargs: object) -> T:
             return fn(*args, **kwargs)
         finally:
             recorder.opaque -= 1
+            # Unrecorded calls may write any memory the run can reach.
+            recorder.written = {}
 
     return recorder.record(fn, args, kwargs, run)
 
@@ -1399,9 +1634,22 @@ def trace(
     held = _aliased_constant(recorder, inputs)
     if held is not None:
         return result, held
-    roots = set(recorder.uses) | {_base(name) for name, _ in recorder.guards}
+    roots = (
+        set(recorder.uses)
+        | {_base(name) for name, _ in recorder.guards}
+        | {_base(name) for name, _ in recorder.truths}
+    )
     lines = _live(recorder.lines, roots)
     body = [line.code for line in lines]
+    if recorder.truths:
+        stacked = ", ".join(name for name, _ in recorder.truths)
+        truths = torch.tensor([value for _, value in recorder.truths])
+        body.append(
+            f"if not {recorder.constant(torch.equal)}("
+            f"{recorder.constant(torch.stack)}([{stacked}]), "
+            f"{recorder.constant(truths)}):"
+        )
+        body.append("    raise _GuardFailed()")
     if recorder.guards:
         observed = ", ".join(name for name, _ in recorder.guards)
         expected = recorder.constant(tuple(value for _, value in recorder.guards))

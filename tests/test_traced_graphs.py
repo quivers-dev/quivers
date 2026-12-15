@@ -459,3 +459,53 @@ def test_writes_through_views_of_made_tensors() -> None:
         assert torch.equal(grad, torch.ones(2, 2))
     (graph,) = cache.entries(owner).values()
     assert isinstance(graph, TracedGraph)
+
+
+def _packed_density(
+    covariance: torch.Tensor, value: torch.Tensor, overwrite: bool
+) -> torch.Tensor:
+    """A density at a Cholesky factor written into and read back from memory."""
+    lower = torch.linalg.cholesky(covariance)
+    size = lower.shape[-1]
+    packed = torch.empty(1, size * size, dtype=lower.dtype)
+    packed.unflatten(-1, lower.shape).copy_(lower)
+    if overwrite:
+        packed[:, :1].fill_(-1.0)
+    law = torch.distributions.MultivariateNormal(
+        torch.zeros(size, dtype=value.dtype),
+        scale_tril=packed.reshape(1, size, size),
+    )
+    return law.log_prob(value).sum()
+
+
+def test_facts_follow_copies_until_overwritten() -> None:
+    """A factor copied into memory keeps its fact until the memory is written."""
+    covariance = torch.eye(3, dtype=torch.float64) * 2.0
+    value = torch.ones(2, 3, dtype=torch.float64)
+    _, kept = trace(_packed_density, (covariance, value, False))
+    assert isinstance(kept, TracedGraph)
+    assert not any(
+        getattr(held, "__name__", "") == "tril"
+        for held in kept.graph.__globals__.values()
+    )
+    with pytest.raises(ValueError, match="scale_tril"):
+        trace(_packed_density, (covariance, value, True))
+
+
+def test_constant_updates_fold() -> None:
+    """Updates of constants by constants are computed once, not replayed."""
+
+    def shifted(value: torch.Tensor) -> torch.Tensor:
+        base = torch.ones(3)
+        base.mul_(2.0)
+        base[0] = 5.0
+        mask = ~torch.isnan(base)
+        return value * base * mask
+
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0):
+        value = torch.full((3,), scale)
+        assert torch.equal(_call(cache, owner, shifted, value), shifted(value))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls == 2
