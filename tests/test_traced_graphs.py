@@ -438,3 +438,24 @@ def test_unsettled_factors_stay_checked() -> None:
     _call(cache, owner, density, torch.eye(3), value)
     with pytest.raises(ValueError, match="scale_tril"):
         _call(cache, owner, density, torch.ones(3, 3), value)
+
+
+def test_writes_through_views_of_made_tensors() -> None:
+    """A tensor made from constants and written through its views is made anew."""
+
+    def pack(first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+        out = torch.empty(2, 6, dtype=first.dtype)
+        out[:, 0:2].copy_(first)
+        out[:, 2:6].unflatten(-1, (2, 2)).copy_(second)
+        return out * 1.0
+
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0, 3.0):
+        first = torch.full((2, 2), scale, requires_grad=True)
+        second = torch.full((2, 2), -scale).mT
+        traced = _call(cache, owner, pack, first, second)
+        assert torch.equal(traced, pack(first, second))
+        (grad,) = torch.autograd.grad(traced.sum(), first)
+        assert torch.equal(grad, torch.ones(2, 2))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)

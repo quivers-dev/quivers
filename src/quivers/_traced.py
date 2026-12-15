@@ -316,7 +316,11 @@ class _Recorder(TorchFunctionMode):
         super().__init__()
         self.lines: list[_Line] = []
         self.uses: set[str] = set()
-        self.folded: set[int] = set()
+        self.folded: dict[int, torch.Tensor] = {}
+        self.recipes: dict[
+            int,
+            tuple[Callable[..., object], Sequence[object], Mapping[str, object], str],
+        ] = {}
         self.facts: dict[int, str] = {}
         self.origins: dict[int, torch.Tensor] = {}
         self.pieces: dict[int, list[tuple[int, int, torch.Tensor]]] = {}
@@ -630,11 +634,13 @@ class _Recorder(TorchFunctionMode):
                 self.generators[id(generator)] = generator
 
     def unfold(self, target: torch.Tensor) -> None:
-        """Make a folded tensor a value of the graph before a call updates it.
+        """Make folded tensors values of the graph before a call updates one.
 
-        The calls before the update read the folded value as it was; the
-        graph then computes the tensor afresh from a copy of that value,
-        so the update changes the graph's own tensor on each call.
+        Every folded tensor sharing the target's memory (the tensor and
+        its views) is computed afresh by the graph, from the calls that
+        made it, so the update changes the graph's own tensors on each
+        call. The calls before the update read copies of the folded
+        values as they were.
 
         Parameters
         ----------
@@ -643,16 +649,28 @@ class _Recorder(TorchFunctionMode):
         """
         if id(target) not in self.folded:
             return
-        self.folded.discard(id(target))
-        before = target.detach().clone()
-        self.folded.add(id(before))
-        self.keep.append(before)
-        held = self.constants.pop(id(target), None)
-        if held is not None:
-            self.namespace[held] = before
-        self.uses = set()
-        expression = f"{self.constant(before)}.clone()"
-        self.bind(target, expression, False)
+        memory = _memory(target)
+        group = [
+            tensor
+            for tensor in self.folded.values()
+            if memory is not None and _memory(tensor) == memory
+        ] or [target]
+        for tensor in group:
+            before = tensor.detach().clone()
+            self.folded[id(before)] = before
+            self.keep.append(before)
+            held = self.constants.pop(id(tensor), None)
+            if held is not None:
+                self.namespace[held] = before
+            del self.folded[id(tensor)]
+            self.uses = set()
+            recipe = self.recipes.get(id(tensor))
+            if recipe is None:
+                expression = f"{self.constant(before)}.clone()"
+            else:
+                func, args, kwargs, path = recipe
+                expression = self.call_text(func, args, kwargs) + path
+            self.bind(tensor, expression, False)
 
     def bind(self, result: object, expression: str, effect: bool) -> None:
         """Record a call's result under fresh names.
@@ -753,9 +771,11 @@ class _Recorder(TorchFunctionMode):
                     isinstance(leaf, torch.Tensor) and leaf.requires_grad
                     for leaf in leaves
                 ):
-                    for leaf in leaves:
+                    paths = _leaf_paths(result, "")
+                    for leaf, path in zip(leaves, paths, strict=True):
                         if isinstance(leaf, torch.Tensor):
-                            self.folded.add(id(leaf))
+                            self.folded[id(leaf)] = leaf
+                            self.recipes[id(leaf)] = (func, args, kwargs, path)
                             self.keep.append(leaf)
                 else:
                     self.bind(result, self.call_text(func, args, kwargs), effect)
@@ -961,6 +981,25 @@ class _Exits(TorchFunctionMode):
         return func(*args, **(kwargs or {}))
 
 
+def _memory(tensor: torch.Tensor) -> int | None:
+    """The address of a tensor's memory, shared by its views.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    int | None
+        The address of its storage, or ``None`` for a tensor without
+        strided memory of its own.
+    """
+    if tensor.layout != torch.strided or not tensor.untyped_storage().nbytes():
+        return None
+    return tensor.untyped_storage().data_ptr()
+
+
 def _leaf_paths(value: object, root: str) -> list[str]:
     """The source text that reads each leaf of a nested result.
 
@@ -1093,7 +1132,7 @@ def _settled_check(
             result = original(constraint, value)
         finally:
             recorder.opaque -= 1
-        recorder.folded.add(id(result))
+        recorder.folded[id(result)] = result
         recorder.keep.append(result)
         return result
 
