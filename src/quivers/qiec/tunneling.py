@@ -41,6 +41,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     Traverse,
+    Loop,
     Local,
     Mask,
     NewInstance,
@@ -250,7 +251,7 @@ class _Tunnel:
                 ),
                 body=self.term(term.body, handled),
             )
-        if isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse):
+        if isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse | Loop):
             return term.with_(body=self.term(term.body, handled))
         return term
 

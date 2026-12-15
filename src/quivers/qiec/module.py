@@ -78,6 +78,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     Traverse,
+    Loop,
     VariantCase,
     VariantSplit,
     Bind,
@@ -545,7 +546,7 @@ def _structural_children(term: Computation) -> tuple[Computation, ...]:
         nested = tuple(branch.body for branch in term.branches)
     elif isinstance(term, If):
         nested = (term.then, term.otherwise)
-    elif isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse):
+    elif isinstance(term, NewInstance | WithTraceAddresses | Mask | Traverse | Loop):
         nested = (term.body,)
     elif isinstance(term, VariantCase):
         nested = tuple(branch.body for branch in term.branches)

@@ -81,6 +81,7 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     Traverse,
+    Loop,
     LiteralValue,
     Local,
     Mask,
@@ -903,7 +904,7 @@ class _Compiler:
             )
         if isinstance(term, LetRec):
             return term.with_(body=self._compile(term.body, environment, fresh))
-        if isinstance(term, NewInstance | WithTraceAddresses | Traverse):
+        if isinstance(term, NewInstance | WithTraceAddresses | Traverse | Loop):
             return term.with_(body=self._compile(term.body, environment, fresh))
         if isinstance(term, Mask):
             _, scope = _innermost(environment, term.instance)
