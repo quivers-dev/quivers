@@ -399,9 +399,12 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.add_argument(
         "--to",
         dest="to_ref",
+        action="append",
         default=None,
         help="Target grammar revision. Defaults to the upcoming "
-        "release (last entry on the chain).",
+        "release (last entry on the chain). With --derivation: a target "
+        "package chosen for symbols duplicated into several targets "
+        "(repeatable).",
     )
     migrate.add_argument(
         "--dry-run",
@@ -435,17 +438,26 @@ def build_parser() -> argparse.ArgumentParser:
         "from one version of a dependency to another along its interface lens.",
     )
     migrate.add_argument(
+        "--derivation",
+        action="append",
+        default=None,
+        metavar="URI",
+        help="Migrate the package's modules, manifest, and the run records given "
+        "as paths across an established derivation of its dependencies "
+        "(repeatable: successive derivations compose in order).",
+    )
+    migrate.add_argument(
         "--package",
         default=None,
         metavar="DIR",
-        help="With --dependency: the package directory (default: the one "
-        "containing the working directory).",
+        help="With --dependency or --derivation: the package directory (default: "
+        "the one containing the working directory).",
     )
     migrate.add_argument(
         "paths",
         nargs="*",
         help=".qvr files, Markdown or .qvr.md files, or directories to migrate; "
-        "with --dependency, run records.",
+        "with --dependency or --derivation, run records.",
     )
 
     kernel = sub.add_parser(

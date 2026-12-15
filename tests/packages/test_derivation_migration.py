@@ -35,13 +35,20 @@ from quivers.packages.derivation_migration import (  # noqa: E402
     DerivationMigrator,
     derivation_step,
 )
+from quivers.packages.atlineage import ProvenanceView, endorse  # noqa: E402
+from quivers.packages.atprovenance import publish_derivation  # noqa: E402
+from quivers.packages.interface import InterfaceSymbol  # noqa: E402
 from quivers.packages.provenance import (  # noqa: E402
     ClaimRelease,
     Derivation,
     Drop,
+    Export,
     Pair,
     StrongRef,
     Symbol,
+    change_level,
+    export_digest,
+    label,
 )
 from quivers.packages.interface import PackageInterface  # noqa: E402
 from quivers.packages.lockfile import read_lockfile  # noqa: E402
@@ -598,3 +605,112 @@ def test_a_claim_reads_as_a_step_with_its_releases() -> None:
     )
     with pytest.raises(DerivationMigrationError, match="does not list"):
         derivation_step(broken)
+
+
+def _claimed(release: DerivationRelease, interface: PackageInterface) -> ClaimRelease:
+    return ClaimRelease(
+        ref=StrongRef(uri=release.uri, cid=release.cid),
+        name=release.name,
+        version=release.version.render(),
+        exports=export_digest(Export.of(symbol) for symbol in interface.symbols),
+    )
+
+
+def _publish_claim(split: Split, network: FakeNetwork) -> str:
+    """Publish the split as bob's derivation record; alice is its one party."""
+    targets = list(split.targets.values())
+    index = {release.uri: position for position, (release, _) in enumerate(targets)}
+    interfaces = {split.source.uri: split.source_interface.symbols} | {
+        release.uri: interface.symbols for release, interface in targets
+    }
+
+    def recorded(symbol: DerivationSymbol, position: int) -> Symbol:
+        built = next(
+            item for item in interfaces[symbol.release.uri] if item.path == symbol.path
+        )
+        return Symbol.of(position, Export.of(built))
+
+    def built(symbol: DerivationSymbol) -> InterfaceSymbol:
+        return next(
+            item for item in interfaces[symbol.release.uri] if item.path == symbol.path
+        )
+
+    pairs = []
+    for pair in split.step.pairs:
+        source, target = built(pair.source), built(pair.target)
+        relation = label(Export.of(source), Export.of(target))
+        assert relation is not None
+        pairs.append(
+            Pair(
+                source=recorded(pair.source, 0),
+                target=recorded(pair.target, index[pair.target.release.uri]),
+                relation=relation,
+                change=change_level(source, target) if relation == "adapted" else None,
+            )
+        )
+    claim = publish_derivation(
+        network.repository(BOB),
+        ProvenanceView(),
+        sources=(_claimed(split.source, split.source_interface),),
+        targets=tuple(_claimed(release, interface) for release, interface in targets),
+        pairs=pairs,
+        dropped=tuple(
+            Drop(symbol=recorded(drop.symbol, 0), reason=drop.reason)
+            for drop in split.step.dropped
+        ),
+        interfaces=interfaces,
+    )
+    return claim.claim.uri
+
+
+def test_unestablished_derivation_is_refused(
+    split: Split,
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Mutation caught: following a claim its source owner has not endorsed.
+    uri = _publish_claim(split, network)
+    root = _dependent(tmp_path, {"app.fit": FIT})
+    before = (root / "app" / "fit.qvr").read_text(encoding="utf-8")
+    manifest = (root / "qvr.toml").read_text(encoding="utf-8")
+    code = _qvr(monkeypatch, "migrate", "--derivation", uri, "--package", str(root))
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "error[migration-not-established]" in err
+    assert f"the derivation {uri} is claimed" in err and ALICE in err
+    assert (root / "app" / "fit.qvr").read_text(encoding="utf-8") == before
+    assert (root / "qvr.toml").read_text(encoding="utf-8") == manifest
+
+
+def test_the_cli_migrates_across_an_established_derivation(
+    split: Split,
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Mutations caught: a dry run that writes, and a run that ignores --to.
+    uri = _publish_claim(split, network)
+    endorse(network.repository(ALICE), ProvenanceView(), uri)
+    root = _dependent(tmp_path, {"app.fit": FIT, "app.kernel": KERNEL})
+    before = (root / "app" / "kernel.qvr").read_text(encoding="utf-8")
+    arguments = ("migrate", "--derivation", uri, "--package", str(root))
+    assert _qvr(monkeypatch, *arguments) == 2
+    assert "error[migration-ambiguous]" in capsys.readouterr().err
+    assert _qvr(monkeypatch, *arguments, "--to", "fmri", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert f"would edit {root / 'qvr.toml'}: remove response_models; add " in out
+    assert f"would migrate {root / 'app' / 'kernel.qvr'}" in out
+    assert (root / "app" / "kernel.qvr").read_text(encoding="utf-8") == before
+    assert _qvr(monkeypatch, *arguments, "--to", "fmri") == 0
+    out = capsys.readouterr().out
+    assert f"migrated {root / 'app' / 'kernel.qvr'}" in out
+    assert "run `qvr lock` to pin the target releases" in out
+    assert (
+        (root / "app" / "kernel.qvr")
+        .read_text(encoding="utf-8")
+        .startswith("import fmri.hrf as E\n")
+    )
+    assert read_manifest(root).dependency("fmri") is not None

@@ -160,7 +160,7 @@ def _args(*paths: Path, dry_run: bool = False) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
         from_ref="v0.71.0",
-        to_ref="HEAD",
+        to_ref=["HEAD"],
         output=None,
         dry_run=dry_run,
         paths=[str(path) for path in paths],

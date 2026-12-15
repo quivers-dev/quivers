@@ -625,7 +625,7 @@ def _args(source: Path, output: Path) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
         from_ref="v0.18.0",
-        to_ref="HEAD",
+        to_ref=["HEAD"],
         paths=[str(source)],
         output=str(output),
         dry_run=False,

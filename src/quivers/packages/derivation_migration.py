@@ -39,6 +39,8 @@ from typing import Protocol
 
 import didactic.api as dx
 
+from quivers.packages.atlineage import ProvenanceView, trust_set
+from quivers.packages.atprovenance import derivation_establishment, read_derivation
 from quivers.packages.atindex import AtprotoIndex, Publisher, record_key
 from quivers.packages.atnames import COLLECTION, SCHEME, package_uri
 from quivers.packages.derivation_lens import (
@@ -179,6 +181,86 @@ def derivation_step(claim: Derivation) -> DerivationStep:
             for drop in claim.dropped
         ),
     )
+
+
+class NetworkDerivations:
+    """Established derivations read from their publishers.
+
+    A derivation is used only when it is established for the dependent's
+    trust set (`quivers.packages.atlineage.trust_set`: the atproto indexes
+    of its ``[indexes]``, and the default registry when a dependency
+    resolves through it), checked at record level with every other
+    established claim about its sources.
+
+    Parameters
+    ----------
+    manifest : Manifest
+        The dependent's manifest.
+    view : ProvenanceView | None
+        The records; a fresh view of the network when omitted.
+    """
+
+    def __init__(self, manifest: Manifest, view: ProvenanceView | None = None) -> None:
+        self.view = view if view is not None else ProvenanceView()
+        self.trust = trust_set(manifest, self.view)
+
+    def established_step(self, uri: str) -> DerivationStep:
+        """The derivation at a URI, if it is established.
+
+        Parameters
+        ----------
+        uri : str
+            The derivation record's AT-URI.
+
+        Returns
+        -------
+        DerivationStep
+            Its relation and drops.
+
+        Raises
+        ------
+        DerivationMigrationError
+            With ``migration-not-established`` when the record cannot be
+            read or the claim is claimed, disputed, revoked, or
+            inconsistent.
+        """
+        try:
+            establishment = derivation_establishment(self.view, uri, self.trust)
+            claim = read_derivation(self.view, uri)
+        except PackageIndexError as error:
+            raise DerivationMigrationError(
+                "migration-not-established", f"the derivation {uri}: {error}"
+            ) from error
+        if not establishment.established:
+            detail = [f"the derivation {uri} is {establishment.state}"]
+            if establishment.missing:
+                detail.append(
+                    "no endorsement or trusted attestation from "
+                    + ", ".join(establishment.missing)
+                )
+            detail.extend(problem.render() for problem in establishment.problems)
+            raise DerivationMigrationError(
+                "migration-not-established",
+                "; ".join(detail)
+                + "; a migration follows only established derivations",
+            )
+        return derivation_step(claim)
+
+
+def derivation_records(workspace: Workspace) -> DerivationRecords:
+    """Where a dependent reads established derivations: the network.
+
+    Parameters
+    ----------
+    workspace : Workspace
+        The dependent.
+
+    Returns
+    -------
+    DerivationRecords
+        The reader, trusting the dependent's indexes.
+    """
+    return NetworkDerivations(workspace.sources.root_package().manifest)
 
 
 def _publisher_of(release: DerivationRelease) -> str:
@@ -703,6 +785,8 @@ __all__ = [
     "DerivationMigrator",
     "DerivationRecords",
     "LockedSource",
+    "NetworkDerivations",
+    "derivation_records",
     "derivation_step",
     "granting_index",
     "locked_sources",
