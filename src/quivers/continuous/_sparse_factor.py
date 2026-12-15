@@ -438,6 +438,49 @@ def _takahashi(
     return sigma[: plan.nnz]
 
 
+_COLUMN_CACHE: OrderedDict[
+    tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+] = OrderedDict()
+_COLUMN_CACHE_SIZE = 64
+
+
+def _column_structure(
+    pattern: SparsePattern,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The CSC structure of a pattern and the gather that orders its values.
+
+    A pattern stores its entries uniquely in row-major order, so its CSC form
+    is one stable reordering by column. The reordering is computed once per
+    pair of index arrays and cached by their identity; the cache holds the
+    arrays, so an identity cannot be reused while its entry lives.
+
+    Parameters
+    ----------
+    pattern : SparsePattern
+        The pattern.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]
+        The gather from row-major to column-major order, the row index of each
+        column-major entry, and the column pointers.
+    """
+    rows, cols = np.asarray(pattern.rows), np.asarray(pattern.cols)
+    key = (id(rows), id(cols))
+    entry = _COLUMN_CACHE.get(key)
+    if entry is not None and entry[0] is rows and entry[1] is cols:
+        _COLUMN_CACHE.move_to_end(key)
+        return entry[2], entry[3], entry[4]
+    order = np.argsort(cols, kind="stable")
+    indices = np.ascontiguousarray(rows[order], dtype=np.int32)
+    indptr = np.zeros(pattern.n_cols + 1, dtype=np.int32)
+    np.cumsum(np.bincount(cols, minlength=pattern.n_cols), out=indptr[1:])
+    _COLUMN_CACHE[key] = (rows, cols, order, indices, indptr)
+    if len(_COLUMN_CACHE) > _COLUMN_CACHE_SIZE:
+        _COLUMN_CACHE.popitem(last=False)
+    return order, indices, indptr
+
+
 def _scipy_matrix(
     pattern: SparsePattern, values: np.ndarray
 ) -> scipy_sparse.csc_matrix:
@@ -453,11 +496,11 @@ def _scipy_matrix(
     Returns
     -------
     scipy.sparse.csc_matrix
-        The matrix.
+        The matrix, with sorted indices and no duplicate entries.
     """
+    order, indices, indptr = _column_structure(pattern)
     return scipy_sparse.csc_matrix(
-        (values, (np.asarray(pattern.rows), np.asarray(pattern.cols))),
-        shape=pattern.shape,
+        (values[order], indices, indptr), shape=pattern.shape, copy=False
     )
 
 
