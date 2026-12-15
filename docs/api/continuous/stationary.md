@@ -7,3 +7,9 @@ layer's [`ResidualResponse`][quivers.formulas._residual_dependence.ResidualRespo
 ARMA covariance from the same functions.
 
 ::: quivers.continuous.stationary
+
+## Residual response
+
+::: quivers.formulas._residual_dependence.ResidualResponse
+    options:
+      heading_level: 3

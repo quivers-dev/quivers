@@ -6,3 +6,9 @@ latent on them. They implement the [`Bijector`][quivers.continuous.bijectors.Bij
 so a [`Pushforward`][quivers.continuous.measure.Pushforward] accepts them.
 
 ::: quivers.continuous.manifold_bijectors
+
+## Positive-definite transform
+
+::: quivers.continuous._matrix.PositiveDefiniteTransform
+    options:
+      heading_level: 3

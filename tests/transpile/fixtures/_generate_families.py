@@ -122,6 +122,34 @@ program model : Row -> Row
     return v
 export model
 """,
+    "GaussianMarkov": """object Row : FinSet 2
+object Site : FinSet 3
+program gaussianmarkov_fixture : Row -> Row
+    observe v : Row <- GaussianMarkov(loc=[0.0, 0.5, -0.5], rows=[0, 0, 1, 1, 1, 2, 2], cols=[0, 1, 0, 1, 2, 1, 2], values=[2.0, -0.5, -0.5, 2.0, -0.5, -0.5, 2.0]) [over=Site]
+    return v
+export gaussianmarkov_fixture
+""",
+    "ArmaSeries": """object Row : FinSet 2
+object Time : FinSet 4
+program armaseries_fixture : Row -> Row
+    observe v : Row <- ArmaSeries(loc=[0.0, 0.2, 0.4, 0.6], scale=0.8, ar=[0.5], ma=[0.3]) [over=Time]
+    return v
+export armaseries_fixture
+""",
+    "CovarianceSeries": """object Row : FinSet 2
+object Time : FinSet 3
+program covarianceseries_fixture : Row -> Row
+    observe v : Row <- CovarianceSeries(loc=[0.0, 0.5, 1.0], covariance=[[1.0, 0.3, 0.3], [0.3, 1.0, 0.3], [0.3, 0.3, 1.0]]) [over=Time]
+    return v
+export covarianceseries_fixture
+""",
+    "SarSeries": """object Row : FinSet 2
+object Site : FinSet 3
+program sarseries_fixture : Row -> Row
+    observe v : Row <- SarSeries(loc=[0.0, 0.1, 0.2], rho=0.4, scale=0.9, rows=[0, 1, 1, 2], cols=[1, 0, 2, 1], values=[1.0, 0.5, 0.5, 1.0]) [over=Site]
+    return v
+export sarseries_fixture
+""",
     "AdditiveLogRatioNormal": """object Row : FinSet 3
 object Component : FinSet 3
 program model : Row -> Row

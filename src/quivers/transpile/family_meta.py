@@ -41,6 +41,12 @@ from quivers.continuous._shape_families import (
 from quivers.continuous._skew_normal import SkewNormal
 from quivers.continuous.gmrf import GaussianMarkov
 from quivers.continuous.stationary import ArmaSeries, CovarianceSeries, SarSeries
+from quivers.continuous._structured_conditionals import (
+    ConditionalArmaSeries,
+    ConditionalCovarianceSeries,
+    ConditionalGaussianMarkov,
+    ConditionalSarSeries,
+)
 from quivers.continuous._complex import ComplexNormal, ComplexWishart
 from quivers.continuous._matrix import InverseWishart, MatrixNormal
 from quivers.continuous._com_poisson import COMPoisson
@@ -1107,24 +1113,28 @@ FAMILY_META: dict[str, FamilyMeta] = {
         qvr_name="GaussianMarkov",
         event_rank=1,
         distribution_class=GaussianMarkov,
+        quivers_class=ConditionalGaussianMarkov,
         target_names={},
     ),
     "ArmaSeries": FamilyMeta(
         qvr_name="ArmaSeries",
         event_rank=1,
         distribution_class=ArmaSeries,
+        quivers_class=ConditionalArmaSeries,
         target_names={},
     ),
     "CovarianceSeries": FamilyMeta(
         qvr_name="CovarianceSeries",
         event_rank=1,
         distribution_class=CovarianceSeries,
+        quivers_class=ConditionalCovarianceSeries,
         target_names={},
     ),
     "SarSeries": FamilyMeta(
         qvr_name="SarSeries",
         event_rank=1,
         distribution_class=SarSeries,
+        quivers_class=ConditionalSarSeries,
         target_names={},
     ),
     "LowRankMVN": FamilyMeta(

@@ -62,6 +62,12 @@ from quivers.continuous._asymmetric_laplace import AsymmetricLaplace
 from quivers.continuous._group_laplace import GroupLaplace
 from quivers.continuous.gmrf import GaussianMarkov
 from quivers.continuous.stationary import ArmaSeries, CovarianceSeries, SarSeries
+from quivers.continuous._structured_conditionals import (
+    ConditionalArmaSeries,
+    ConditionalCovarianceSeries,
+    ConditionalGaussianMarkov,
+    ConditionalSarSeries,
+)
 from quivers.continuous._shape_families import (
     ShiftedLogNormal,
     Frechet,
@@ -4499,6 +4505,7 @@ _register_family(
         ),
         support=_constraints.real_vector,
         output_kind="vector",
+        conditional_class_override=ConditionalGaussianMarkov,
     )
 )
 
@@ -4518,6 +4525,7 @@ _register_family(
         ),
         support=_constraints.real_vector,
         output_kind="vector",
+        conditional_class_override=ConditionalArmaSeries,
     )
 )
 
@@ -4534,6 +4542,7 @@ _register_family(
         ),
         support=_constraints.real_vector,
         output_kind="vector",
+        conditional_class_override=ConditionalCovarianceSeries,
     )
 )
 
@@ -4553,6 +4562,7 @@ _register_family(
         ),
         support=_constraints.real_vector,
         output_kind="vector",
+        conditional_class_override=ConditionalSarSeries,
     )
 )
 
@@ -5523,6 +5533,8 @@ __all__ = [
     "ConditionalRelaxedBernoulli",
     "ConditionalRelaxedOneHotCategorical",
     "ConditionalWishart",
+    "ComplexNormal",
+    "ComplexWishart",
     "ConditionalComplexNormal",
     "ConditionalComplexWishart",
     "ConditionalMatrixNormal",
