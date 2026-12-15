@@ -1009,40 +1009,6 @@ def _without_elaborated_fields(part: QiecDatum) -> QiecDatum:
     )
 
 
-def _without_own_name(part: QiecDatum, name: str) -> QiecDatum:
-    """A structure declaration with the field spelling its own name made metadata.
-
-    Parameters
-    ----------
-    part : QiecDatum
-        A part of a declaration.
-    name : str
-        The declaration's name.
-
-    Returns
-    -------
-    QiecDatum
-        For a structure declaration whose term's root record has fields whose
-        text is the declaration's own name, the declaration with those fields
-        moved from the term's content to its metadata, which the core form
-        drops, so renaming the declaration keeps its hash, as it does for a
-        kernel declaration; any other part unchanged.
-    """
-    if not isinstance(part, StructureDecl) or not isinstance(part.term, TermNode):
-        return part
-    own = tuple(
-        field
-        for field in part.term.fields
-        if isinstance(field.value, TermText) and field.value.value == name
-    )
-    if not own:
-        return part
-    kept = tuple(field for field in part.term.fields if field not in own)
-    return part.with_(
-        term=part.term.with_(fields=kept, metadata=(*part.term.metadata, *own))
-    )
-
-
 def _dependencies(
     declarations: tuple[_Declaration, ...],
     targets: Mapping[StableId, _Target],
@@ -1230,7 +1196,6 @@ class _Encoder:
         elaboration = self._elaborations.get(index)
         if elaboration is not None:
             parts = tuple(_without_elaborated_fields(part) for part in parts)
-        parts = tuple(_without_own_name(part, declaration.name) for part in parts)
         self._binder_names = _static_binder_names(parts)
         self._bound = {}
         self._allocate(parts)

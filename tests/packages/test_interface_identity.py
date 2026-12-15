@@ -6,7 +6,9 @@ their resolved syntax (`quivers.packages.interface.SyntaxIdentities`). Each
 test builds the same declarations in two places and checks what the
 identity must ignore (the module, the import aliases, the declaration's own
 name, comments and layout) and what it must not (a changed field type, a
-changed referent).
+changed referent). A theory is identified by its content hash, in which its
+name is content (a theory's name is its identity of origin), so it moves
+under its own name.
 """
 
 from __future__ import annotations
@@ -144,7 +146,7 @@ def placements(
     constructor.
     """
     root = tmp_path_factory.mktemp("identity")
-    moved_names = tuple(f"{name}2" for name in NAMES)
+    moved_names = tuple(name if name == "T" else f"{name}2" for name in NAMES)
     built = {
         "original": _interface(root, "original", "lib.one", _placed("A", NAMES)),
         "moved": _interface(

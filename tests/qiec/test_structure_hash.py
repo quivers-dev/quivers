@@ -287,38 +287,3 @@ def test_annotating_by_another_label_changes_hashes() -> None:
     before, after = module_hashes(checked(LABELED)), module_hashes(checked(other))
     assert structure(after, "syntax", "Typed") != structure(before, "syntax", "Typed")
     assert after.module != before.module
-
-
-THEORY = """\
-export theory Order
-    sorts W, V
-
-export define unit(n : Int) : Bool !{} =
-    return true
-"""
-
-
-def test_renaming_a_structure_declaration_keeps_its_hash() -> None:
-    """The root term's own name is metadata, as a kernel declaration's is.
-
-    Mutation caught: keeping the field that spells the declaration's name in
-    the structure's content, which makes every rename a new declaration.
-    """
-    before = module_hashes(checked(THEORY))
-    after = module_hashes(checked(THEORY.replace("Order", "Preorder")))
-    assert structure(after, "theory", "Preorder") == structure(
-        before, "theory", "Order"
-    )
-
-
-def test_changing_a_renamed_structure_still_changes_its_hash() -> None:
-    """Dropping the name drops nothing else.
-
-    Mutation caught: dropping every text field of the root term.
-    """
-    before = module_hashes(checked(THEORY))
-    changed = THEORY.replace("Order", "Preorder").replace("W, V", "W, U, V")
-    after = module_hashes(checked(changed))
-    assert structure(after, "theory", "Preorder") != structure(
-        before, "theory", "Order"
-    )
