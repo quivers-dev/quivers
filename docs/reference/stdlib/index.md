@@ -20,6 +20,7 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 | [`std.resampling`](resampling.qvr.md) | Finite groups for resampling tests. |
 | [`std.sde`](sde.qvr.md) | Fixed-step integrators of Ito stochastic differential equations. |
 | [`std.semiring`](semiring.qvr.md) | Semiring theories and the instances used to evaluate deductions. |
+| [`std.statespace`](statespace.qvr.md) | Linear-Gaussian state-space models: the Kalman filter, its log likelihood, and the Rauch-Tung-Striebel smoother. |
 | [`std.strings`](strings.qvr.md) | Limits of the generated queries of relations over strings. |
 | [`std.syntax.lambda`](syntax/lambda.qvr.md) | The simply typed lambda calculus with products and a [monad](https://en.wikipedia.org/wiki/Monad_(functional_programming)). |
 | [`std.syntax.typed_lambda`](syntax/typed_lambda.qvr.md) | In this intrinsically typed representation of the simply typed lambda calculus, `Term(g, t)` records both a typing context `g` and a type `t`. A `Bound(g, t)` value identifies a binder of that type in the context. `Empty` denotes the empty context, and `Extend(t, g)` adds a binder of type `t` in the innermost position. |

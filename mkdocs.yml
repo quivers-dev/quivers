@@ -182,6 +182,7 @@ nav:
         - DSL Contractions: guides/dsl-contractions.md
         - "Interactive tools: REPL, kernel, and language server": guides/repl-and-lsp.md
         - Migrating .qvr source between grammar revisions: guides/migration.md
+        - Moving, splitting, and merging packages: guides/moving-and-splitting-packages.md
       - Morphisms and composition:
         - Core Types & Algebras: guides/core.md
         - Transformations and Composition Rules: guides/transformations.md
@@ -399,6 +400,7 @@ nav:
       - std.sde: reference/stdlib/sde.qvr.md
       - std.resampling: reference/stdlib/resampling.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
+      - std.statespace: reference/stdlib/statespace.qvr.md
       - std.strings: reference/stdlib/strings.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
       - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
