@@ -280,7 +280,7 @@ from quivers.dsl.pure_builtins import (
     _ROWWISE,
     BUILTIN_REGISTRY,
     HOST_ONLY_BUILTINS,
-    MATRIX_FUNCTIONS,
+    KERNEL_BUILTINS,
     PURE_BUILTINS,
     SHAPE_BUILTINS,
 )
@@ -2708,12 +2708,18 @@ def _unify_free_shapes(
                 if shapes[0] and rank(node.args[0]) == len(shapes[0]):
                     return shapes[0][:-1]
                 return shapes[0]
-            if (node.func in _ROWWISE or node.func in MATRIX_FUNCTIONS) and len(
-                node.args
-            ) == 1:
+            if node.func in _ROWWISE and len(node.args) == 1:
                 if shapes[0] is None:
                     reduced.update(bare(node.args[0]))
                 return shapes[0]
+            if node.func in KERNEL_BUILTINS:
+                # A kernel acts on its operands' trailing axes, so a free
+                # operand is a whole tensor, and the plates of the first
+                # operand lead the result.
+                for argument, shape in zip(node.args, shapes, strict=True):
+                    if shape is None:
+                        reduced.update(bare(argument))
+                return shapes[0] if shapes else ()
             if node.func in SHAPE_BUILTINS:
                 # The plates lead every operand and are kept; the last
                 # axis is rebuilt, so no free operand takes a shape here.

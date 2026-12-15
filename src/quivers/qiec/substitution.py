@@ -83,10 +83,13 @@ from quivers.qiec.terms import (
     TableMap,
     Reduction,
     Rowwise,
-    CholeskyFactor,
+    KernelOption,
+    TensorKernel,
     Comprehension,
     Traverse,
+    Loop,
     IndexFold,
+    IndexScan,
     LetBinding,
     LetValue,
     Value,
@@ -912,13 +915,25 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             value=substitute_value(value.value, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
-    if isinstance(value, CholeskyFactor):
-        return CholeskyFactor(
-            value=substitute_value(value.value, substitution),
+    if isinstance(value, TensorKernel):
+        return TensorKernel(
+            kernel=value.kernel,
+            arguments=tuple(
+                substitute_value(argument, substitution) for argument in value.arguments
+            ),
+            options=tuple(
+                option
+                if isinstance(option.value, bool | int | float | str)
+                else KernelOption(
+                    name=option.name,
+                    value=substitute_index(option.value, substitution),
+                )
+                for option in value.options
+            ),
             result_type=substitute_type(value.result_type, substitution),
         )
-    if isinstance(value, IndexFold):
-        return IndexFold(
+    if isinstance(value, IndexFold | IndexScan):
+        return type(value)(
             binders=tuple(
                 Local(name=binder.name, type=substitute_type(binder.type, substitution))
                 for binder in value.binders
@@ -1178,6 +1193,7 @@ def substitute_computation(
             | VariantSplit
             | LetRec
             | Traverse
+            | Loop
             | Mask,
         )
         and not substitution.types
@@ -1344,6 +1360,17 @@ def substitute_computation(
             binder=substitute_local(computation.binder, substitution),
             extent=substitute_index(computation.extent, substitution),
             body=substitute_computation(computation.body, substitution),
+            result_type=substitute_type(computation.result_type, substitution),
+        )
+    if isinstance(computation, Loop):
+        return Loop(
+            binders=tuple(
+                substitute_local(binder, substitution) for binder in computation.binders
+            ),
+            extent=substitute_index(computation.extent, substitution),
+            initial=substitute_value(computation.initial, substitution),
+            body=substitute_computation(computation.body, substitution),
+            collect=computation.collect,
             result_type=substitute_type(computation.result_type, substitution),
         )
     raise TypeError(f"unknown computation term {computation!r}")

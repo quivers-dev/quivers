@@ -1,0 +1,58 @@
+"""Every registered tensor kernel, merged from the catalogues.
+
+Each catalogue module exports ``KERNELS``, a tuple of
+[`TensorKernelSpec`][quivers.qiec.tensor_kernels.TensorKernelSpec]. This
+module merges them into [`TENSOR_KERNELS`][quivers.qiec.kernels.TENSOR_KERNELS],
+the one mapping the builtin registry, the checker, the reference machine,
+the compiled runtime, and the transpilers read. Two kernels of one name
+are refused when the package is imported.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+from quivers.qiec.kernels import linalg
+from quivers.qiec.tensor_kernels import TensorKernelSpec
+
+_CATALOGUES: tuple[tuple[TensorKernelSpec, ...], ...] = (linalg.KERNELS,)
+
+
+def _merge(
+    catalogues: tuple[tuple[TensorKernelSpec, ...], ...],
+) -> Mapping[str, TensorKernelSpec]:
+    """Merge catalogues by kernel name.
+
+    Parameters
+    ----------
+    catalogues : tuple[tuple[TensorKernelSpec, ...], ...]
+        The catalogues' kernels.
+
+    Returns
+    -------
+    Mapping[str, TensorKernelSpec]
+        Every kernel by name.
+
+    Raises
+    ------
+    ValueError
+        If two kernels share a name.
+    """
+    merged: dict[str, TensorKernelSpec] = {}
+    for catalogue in catalogues:
+        for spec in catalogue:
+            if spec.name in merged:
+                raise ValueError(
+                    f"the tensor kernel {spec.name!r} is declared by both the "
+                    f"{merged[spec.name].family} and the {spec.family} catalogues"
+                )
+            merged[spec.name] = spec
+    return MappingProxyType(dict(sorted(merged.items())))
+
+
+#: Every tensor kernel by its QVR builtin name.
+TENSOR_KERNELS: Mapping[str, TensorKernelSpec] = _merge(_CATALOGUES)
+
+
+__all__ = ["TENSOR_KERNELS"]

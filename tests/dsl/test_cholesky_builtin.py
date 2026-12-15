@@ -15,7 +15,8 @@ from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import IndexLiteral
 from quivers.qiec.serialization import from_data, to_data
-from quivers.qiec.terms import CholeskyFactor, Local, Var
+from quivers.qiec.tensor_kernels import SingularSystem
+from quivers.qiec.terms import Local, TensorKernel, Var
 from quivers.qiec.types import REAL
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
@@ -90,14 +91,15 @@ def test_eager_factor_equals_an_entrywise_recursion_with_its_derivatives():
     )
 
 
-def test_eager_factor_batches_and_marks_indefinite_matrices_undefined():
+def test_eager_factor_batches_and_refuses_indefinite_matrices():
     cholesky = EAGER_BUILTINS["cholesky"]
-    batch = torch.stack((_MATRIX, -_MATRIX))
-    result = cholesky(batch)
-    torch.testing.assert_close(result[0], torch.linalg.cholesky(_MATRIX))
-    assert torch.isnan(result[1]).all()
+    batch = torch.stack((_MATRIX, 2 * _MATRIX))
+    torch.testing.assert_close(cholesky(batch), torch.linalg.cholesky(batch))
+    with pytest.raises(SingularSystem) as failure:
+        cholesky(torch.stack((_MATRIX, -_MATRIX)))
+    assert failure.value.code == "linalg:singular-system"
     spec = BUILTIN_REGISTRY["cholesky"]
-    assert spec.qiec_form == "matrix" and spec.qiec_arities == frozenset({1})
+    assert spec.qiec_form == "kernel" and spec.qiec_arities == frozenset({1})
     assert spec.targets == frozenset({"eager", "qiec"})
 
 
@@ -144,8 +146,8 @@ def test_compiled_density_equals_the_reference_machine_and_a_closed_form():
 @pytest.mark.parametrize(
     ("let", "message"),
     [
-        ("cholesky(z)", "last two axes"),
-        ("cholesky(left, left)", "last two axes"),
+        ("cholesky(z)", "at least 2 axes"),
+        ("cholesky(left, left)", "takes 1 operands"),
     ],
 )
 def test_checked_lowering_refuses_non_matrices(let, message):
@@ -157,8 +159,10 @@ def test_checked_lowering_refuses_non_matrices(let, message):
 def test_the_checked_term_serializes_and_reads_back_as_the_builtin():
     three = IndexLiteral(value=3, sort=NAT)
     matrix = tensor_type(REAL, (three, three))
-    term = CholeskyFactor(
-        value=Var(local=Local(name="m", type=matrix)), result_type=matrix
+    term = TensorKernel(
+        kernel="cholesky",
+        arguments=(Var(local=Local(name="m", type=matrix)),),
+        result_type=matrix,
     )
     assert from_data(to_data(term)) == term
 

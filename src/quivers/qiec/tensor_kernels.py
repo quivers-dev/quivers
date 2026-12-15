@@ -1,0 +1,720 @@
+"""The registry interface of opaque tensor kernels.
+
+A *tensor kernel* is a builtin whose value is a whole-tensor computation:
+a factorization, a solve, a decomposition, a transform. Each kernel is
+declared once, as a [`TensorKernelSpec`][quivers.qiec.tensor_kernels.TensorKernelSpec],
+and applied in the core by the one term
+[`TensorKernel`][quivers.qiec.terms.TensorKernel]. The declaration carries
+everything every layer needs:
+
+* the operands and static options a call may give;
+* the *rule*, a function from the operand types and options to the result
+  type, which states exactly how the axes of the result relate to the axes
+  of the operands, and which refuses a call with a
+  [`KernelTypeError`][quivers.qiec.tensor_kernels.KernelTypeError];
+* the *implementation*, one batched PyTorch function that the reference
+  machine and the compiled runtime both call, so the two agree by
+  construction, and whose reverse-mode derivative is Torch's;
+* the outputs of a record-valued result;
+* each transpile target's spelling, or its refusal.
+
+A kernel that fails on its input (a singular system, a matrix that is not
+positive definite) raises a [`KernelAbort`][quivers.qiec.tensor_kernels.KernelAbort]
+with a stable code. No kernel signals failure with a NaN.
+
+Catalogues of kernels live in [`quivers.qiec.kernels`][quivers.qiec.kernels],
+which merges them into one mapping.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Literal
+
+import didactic.api as dx
+import torch
+
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.qiec._models import QiecModel
+from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.kinds import NAT
+from quivers.qiec.terms import KernelOptionValue
+from quivers.qiec.types import (
+    AxisExtent,
+    IndexLiteral,
+    IndexTerm,
+    REAL,
+    RecordType,
+    RowField,
+    TypeExpr,
+    TypeRow,
+    product_type,
+    render_static,
+)
+
+type OptionKind = Literal["bool", "int", "float", "str", "index"]
+"""What an option's value is: a literal of one sort, or an index term."""
+
+type HostOption = bool | int | float | str
+"""An option as an implementation reads it: index options are evaluated to ints."""
+
+type KernelOutput = torch.Tensor | tuple[torch.Tensor, ...]
+"""What an implementation returns: one tensor, or one per declared output."""
+
+
+class KernelTypeError(Exception):
+    """A kernel's rule refuses a call.
+
+    Parameters
+    ----------
+    code : str
+        A stable diagnostic code, ``kernel:<name>:<reason>``.
+    message : str
+        The refusal, naming the operand and the property it lacks.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class KernelAbort(ValueError):
+    """A kernel cannot produce a value for its input.
+
+    The reference machine reports it as a run failure with the same code,
+    and the compiled runtime raises it unchanged.
+
+    Parameters
+    ----------
+    code : str
+        A stable code, such as ``linalg:singular-system``.
+    message : str
+        What failed and on which input.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class SingularSystem(KernelAbort):
+    """A linear system or factorization has no unique solution at its input.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel that failed.
+    detail : str
+        Which property the input lacks, such as positive definiteness.
+    """
+
+    def __init__(self, kernel: str, detail: str) -> None:
+        super().__init__("linalg:singular-system", f"{kernel}: {detail}")
+        self.kernel = kernel
+
+
+class OperandSpec(QiecModel):
+    """One runtime operand of a kernel.
+
+    Parameters
+    ----------
+    name
+        The operand's name, used in diagnostics and documentation.
+    optional
+        Whether a call may omit it. Optional operands follow the required
+        ones.
+    """
+
+    name: str
+    optional: bool = False
+
+
+class OptionSpec(QiecModel):
+    """One static option of a kernel.
+
+    Parameters
+    ----------
+    name
+        The option's name, written as a named argument in source.
+    kind
+        The sort of its value.
+    choices
+        The admissible strings of a ``"str"`` option; empty for any string.
+    default
+        The value an omitted option takes, or ``None`` when the option is
+        required.
+    """
+
+    name: str
+    kind: OptionKind
+    choices: tuple[str, ...] = ()
+    default: KernelOptionValue | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class KernelTyping(QiecModel):
+    """What a kernel's rule reads: the operand types and the options.
+
+    Parameters
+    ----------
+    operands
+        The operand types in declared order, ``None`` for an omitted
+        optional operand.
+    options
+        Every option by name, defaults filled in.
+    """
+
+    operands: tuple[TypeExpr | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    options: Mapping[str, KernelOptionValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class KernelCall(QiecModel):
+    """What a kernel's implementation reads: tensors and host options.
+
+    Parameters
+    ----------
+    operands
+        The operand tensors in declared order, ``None`` for an omitted
+        optional operand.
+    options
+        Every option by name with index options evaluated to integers.
+    """
+
+    operands: tuple[torch.Tensor | None, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    options: Mapping[str, HostOption] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class KernelSpelling(dx.TaggedUnion, discriminator="kind"):
+    """How one transpile target spells one kernel."""
+
+
+class KernelNative(KernelSpelling):
+    """A call of a function the target provides.
+
+    Parameters
+    ----------
+    path
+        The function's dotted path, outermost name first.
+    import_path
+        A module the call needs imported, or ``()``.
+    import_alias
+        The alias ``import_path`` is imported under.
+    keywords
+        For each option the call passes, the target's keyword for it; an
+        option absent here is not passed (the target's function has the
+        same behavior without it).
+    outputs
+        For a record result, the positions of the declared outputs in the
+        tuple the target's function returns, in declared output order.
+    kind
+        The discriminator; always ``"native"``.
+    """
+
+    path: tuple[str, ...]
+    import_path: tuple[str, ...] = ()
+    import_alias: str = ""
+    keywords: tuple[tuple[str, str], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    outputs: tuple[int, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    kind: Literal["native"] = "native"
+
+
+class KernelRefused(KernelSpelling):
+    """The target cannot express the kernel.
+
+    Parameters
+    ----------
+    reason
+        The property of the target that rules it out, quoted in the
+        refusal.
+    kind
+        The discriminator; always ``"refused"``.
+    """
+
+    reason: str
+    kind: Literal["refused"] = "refused"
+
+
+class TensorKernelSpec(QiecModel):
+    """The declaration of one tensor kernel.
+
+    Parameters
+    ----------
+    name
+        The QVR builtin name, which is also the registry key.
+    family
+        The catalogue it belongs to, such as ``"linalg"``.
+    summary
+        One sentence stating the result, for completion and documentation.
+    operands
+        The runtime operands, required ones first.
+    options
+        The static options.
+    rule
+        The shape and sort rule.
+    implementation
+        The batched PyTorch implementation.
+    outputs
+        The labels of a record result, in the order the implementation
+        returns its tensors; empty when the result is one tensor.
+    spellings
+        Each transpile target's spelling. A target absent here refuses the
+        kernel.
+    gradient
+        Where the reverse-mode derivative is undefined or not provided, or
+        the empty string when it is defined wherever the value is.
+    surface
+        Whether the kernel is a source builtin of its own name. A kernel
+        that only an elaboration of another form builds (an existing
+        builtin called with extra options) is registered with ``False``:
+        it has a term, a checker rule, an implementation and spellings,
+        but no builtin entry.
+    """
+
+    name: str
+    family: str
+    summary: str
+    operands: tuple[OperandSpec, ...]
+    options: tuple[OptionSpec, ...] = ()
+    rule: Callable[[KernelTyping], TypeExpr] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    implementation: Callable[[KernelCall], KernelOutput] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    outputs: tuple[str, ...] = ()
+    spellings: Mapping[str, KernelSpelling] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    gradient: str = ""
+    surface: bool = True
+
+    @property
+    def arities(self) -> frozenset[int]:
+        """The operand counts a call may give.
+
+        Returns
+        -------
+        frozenset[int]
+            From the number of required operands to the number of all.
+        """
+        required = sum(not operand.optional for operand in self.operands)
+        return frozenset(range(required, len(self.operands) + 1))
+
+    def option(self, name: str) -> OptionSpec | None:
+        """The declared option of a name.
+
+        Parameters
+        ----------
+        name : str
+            The option's name.
+
+        Returns
+        -------
+        OptionSpec | None
+            Its declaration, or ``None`` when the kernel has no such option.
+        """
+        return next((item for item in self.options if item.name == name), None)
+
+    def spelling(self, target: str) -> KernelSpelling:
+        """The target's spelling, or the refusal its absence declares.
+
+        Parameters
+        ----------
+        target : str
+            The transpile target.
+
+        Returns
+        -------
+        KernelSpelling
+            The declared spelling, or a refusal stating that the target
+            declares none.
+        """
+        found = self.spellings.get(target)
+        if found is not None:
+            return found
+        return KernelRefused(
+            reason=f"{target} declares no spelling of the {self.family} kernel "
+            f"{self.name!r}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Helpers for rules
+# ---------------------------------------------------------------------------
+
+#: The scalar fields a numeric kernel admits as tensor elements. A kernel
+#: generic over the field reads this set, so adding a field here extends
+#: every such kernel; a kernel whose result is real whatever the field
+#: (eigenvalues of a self-adjoint matrix, singular values, norms) types
+#: that result ``Real`` explicitly.
+SCALAR_FIELDS: frozenset[TypeExpr] = frozenset({REAL})
+
+
+def split_tensor(
+    kernel: str, operand: str, type_: TypeExpr | None, *, rank: int = 0
+) -> tuple[TypeExpr, tuple[IndexTerm, ...]]:
+    """Split an operand type into its element and axes, requiring a rank.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel, for the diagnostic.
+    operand : str
+        The operand's name, for the diagnostic.
+    type_ : TypeExpr | None
+        The operand's type.
+    rank : int
+        The least number of axes the operand must have.
+
+    Returns
+    -------
+    tuple[TypeExpr, tuple[IndexTerm, ...]]
+        The element type and the axes, outermost first.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand is absent, not a tensor, or of lower rank.
+    """
+    split = None if type_ is None else tensor_shape(type_)
+    if split is None:
+        raise KernelTypeError(
+            f"kernel:{kernel}:operand",
+            f"{kernel} takes a tensor as {operand}, not "
+            f"{'nothing' if type_ is None else render_static(type_)}",
+        )
+    element, axes = split
+    if len(axes) < rank:
+        raise KernelTypeError(
+            f"kernel:{kernel}:rank",
+            f"{kernel} takes {operand} with at least {rank} axes, not "
+            f"{render_static(element)} over {len(axes)}",
+        )
+    return element, tuple(axes)
+
+
+def field_of(kernel: str, operand: str, element: TypeExpr) -> TypeExpr:
+    """Require an element type to be one of the scalar fields.
+
+    Parameters
+    ----------
+    kernel, operand : str
+        For the diagnostic.
+    element : TypeExpr
+        The element type.
+
+    Returns
+    -------
+    TypeExpr
+        The element type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the element is not a scalar field.
+    """
+    if element not in SCALAR_FIELDS:
+        admitted = ", ".join(sorted(render_static(field) for field in SCALAR_FIELDS))
+        raise KernelTypeError(
+            f"kernel:{kernel}:field",
+            f"{kernel} takes {operand} with entries in a scalar field "
+            f"({admitted}), not {render_static(element)}",
+        )
+    return element
+
+
+def same_field(kernel: str, *elements: TypeExpr) -> TypeExpr:
+    """Require operands to share one scalar field.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    *elements : TypeExpr
+        The operands' element types.
+
+    Returns
+    -------
+    TypeExpr
+        The shared field.
+
+    Raises
+    ------
+    KernelTypeError
+        If the elements differ or one is not a scalar field.
+    """
+    first = field_of(kernel, "its operands", elements[0])
+    for element in elements[1:]:
+        if field_of(kernel, "its operands", element) != first:
+            raise KernelTypeError(
+                f"kernel:{kernel}:field",
+                f"{kernel} takes operands of one scalar field, not "
+                f"{render_static(first)} and {render_static(element)}",
+            )
+    return first
+
+
+def require_axis(
+    kernel: str, what: str, actual: IndexTerm, expected: IndexTerm
+) -> None:
+    """Require one axis to be another.
+
+    Parameters
+    ----------
+    kernel, what : str
+        For the diagnostic: the kernel and the relation the axes must meet.
+    actual, expected : IndexTerm
+        The axes.
+
+    Raises
+    ------
+    KernelTypeError
+        If they differ.
+    """
+    if actual != expected:
+        raise KernelTypeError(
+            f"kernel:{kernel}:axis",
+            f"{kernel} requires {what}: {render_static(actual)} is not "
+            f"{render_static(expected)}",
+        )
+
+
+def broadcast_batch(
+    kernel: str, *batches: tuple[IndexTerm, ...]
+) -> tuple[IndexTerm, ...]:
+    """Join the batch axes of several operands, aligned from the right.
+
+    Named axes broadcast by identity: at each position counted from the
+    innermost batch axis, every operand that has an axis there has the
+    same one, and an operand with fewer batch axes is repeated over the
+    missing outer ones.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    *batches : tuple[IndexTerm, ...]
+        Each operand's batch axes, outermost first.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The joined batch axes.
+
+    Raises
+    ------
+    KernelTypeError
+        If two operands have different axes at one position.
+    """
+    width = max((len(batch) for batch in batches), default=0)
+    joined: list[IndexTerm] = []
+    for offset in range(width, 0, -1):
+        present = [batch[-offset] for batch in batches if len(batch) >= offset]
+        for axis in present[1:]:
+            require_axis(kernel, "equal batch axes", axis, present[0])
+        joined.append(present[0])
+    return tuple(joined)
+
+
+def record(**fields: TypeExpr) -> RecordType:
+    """The closed record type of the given fields.
+
+    Parameters
+    ----------
+    **fields : TypeExpr
+        Each field's type by label.
+
+    Returns
+    -------
+    RecordType
+        The record type, labels sorted.
+    """
+    return RecordType(
+        row=TypeRow(
+            fields=tuple(
+                RowField(label=label, type=fields[label]) for label in sorted(fields)
+            )
+        )
+    )
+
+
+def product(*components: TypeExpr) -> TypeExpr:
+    """The finite product of the components.
+
+    Parameters
+    ----------
+    *components : TypeExpr
+        The component types, in order.
+
+    Returns
+    -------
+    TypeExpr
+        Their product type.
+    """
+    return product_type(*components)
+
+
+def tensor(element: TypeExpr, axes: tuple[IndexTerm, ...]) -> TypeExpr:
+    """The tensor type of an element over axes, a scalar when there are none.
+
+    Parameters
+    ----------
+    element : TypeExpr
+        The element type.
+    axes : tuple[IndexTerm, ...]
+        The axes, outermost first.
+
+    Returns
+    -------
+    TypeExpr
+        ``element`` itself when ``axes`` is empty, otherwise the tensor.
+    """
+    return tensor_type(element, axes) if axes else element
+
+
+def literal_extent(axis: IndexTerm) -> int | None:
+    """The cardinality of an axis when it is known statically.
+
+    Parameters
+    ----------
+    axis : IndexTerm
+        The axis.
+
+    Returns
+    -------
+    int | None
+        The cardinality of a literal or named finite axis, or ``None``.
+    """
+    if isinstance(axis, IndexLiteral) and isinstance(axis.value, int):
+        return axis.value
+    return None
+
+
+def smaller_axis(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
+    """The axis of the two that is decidably no longer than the other.
+
+    Equal axes give that axis; axes of known cardinality give the shorter,
+    and the first on a tie.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    first, second : IndexTerm
+        The axes.
+
+    Returns
+    -------
+    IndexTerm
+        The shorter axis.
+
+    Raises
+    ------
+    KernelTypeError
+        If neither axis is decidably the shorter, as for two distinct
+        abstract extents.
+    """
+    if first == second:
+        return first
+    left, right = literal_extent(first), literal_extent(second)
+    if left is None or right is None:
+        raise KernelTypeError(
+            f"kernel:{kernel}:rank-axis",
+            f"{kernel} needs the shorter of the axes {render_static(first)} and "
+            f"{render_static(second)}, and their order is not known statically",
+        )
+    return first if left <= right else second
+
+
+def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
+    """The axis that enumerates pairs of entries of two axes, first-major.
+
+    Two positional extents give the positional extent of their product;
+    two axes named by finite types give the axis over the product type,
+    whose canonical order is the first type's major.
+
+    Parameters
+    ----------
+    kernel : str
+        For the diagnostic.
+    first, second : IndexTerm
+        The axes.
+
+    Returns
+    -------
+    IndexTerm
+        The product axis.
+
+    Raises
+    ------
+    KernelTypeError
+        If the axes mix a named and a positional extent, or either
+        extent is abstract, whose product the index sort cannot state.
+    """
+    if (
+        isinstance(first, AxisExtent)
+        and isinstance(second, AxisExtent)
+        and isinstance(first.value, int)
+        and isinstance(second.value, int)
+        and isinstance(first.axis, TypeExpr.__value__)
+        and isinstance(second.axis, TypeExpr.__value__)
+    ):
+        return AxisExtent(
+            value=first.value * second.value,
+            sort=NAT,
+            axis=product_type(first.axis, second.axis),
+        )
+    if (
+        type(first) is IndexLiteral
+        and type(second) is IndexLiteral
+        and isinstance(first.value, int)
+        and isinstance(second.value, int)
+    ):
+        return IndexLiteral(value=first.value * second.value, sort=NAT)
+    raise KernelTypeError(
+        f"kernel:{kernel}:axis-product",
+        f"{kernel} needs the product of the axes {render_static(first)} and "
+        f"{render_static(second)}, which is stated for two positional extents "
+        "or two axes named by finite types",
+    )
+
+
+__all__ = [
+    "HostOption",
+    "KernelAbort",
+    "KernelCall",
+    "KernelNative",
+    "KernelOutput",
+    "KernelRefused",
+    "KernelSpelling",
+    "KernelTypeError",
+    "KernelTyping",
+    "OperandSpec",
+    "OptionKind",
+    "OptionSpec",
+    "SCALAR_FIELDS",
+    "SingularSystem",
+    "TensorKernelSpec",
+    "axis_product",
+    "broadcast_batch",
+    "field_of",
+    "literal_extent",
+    "product",
+    "record",
+    "require_axis",
+    "same_field",
+    "smaller_axis",
+    "split_tensor",
+    "tensor",
+]

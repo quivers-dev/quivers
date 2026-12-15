@@ -113,6 +113,8 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     IndexFold,
+    IndexScan,
+    Loop,
     Traverse,
     RecordConcat,
     RecordDefaults,
@@ -165,7 +167,7 @@ from quivers.qiec.terms import (
     TableMap,
     Reduction,
     Rowwise,
-    CholeskyFactor,
+    TensorKernel,
     Comprehension,
     LetValue,
     TransportValue,
@@ -185,11 +187,14 @@ from quivers.qiec.canonical import (
 )
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
 from quivers.qiec.family_shapes import match_family_shapes
+from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
+from quivers.qiec.tensor_kernels import KernelTypeError
 from quivers.qiec.types import (
     IndexTerm,
     RowField,
     BOOL,
+    COMPLEX,
     product_type,
     INT,
     REAL,
@@ -216,6 +221,7 @@ from quivers.qiec.types import (
     index_sort,
     render_static,
     static_kind,
+    validate_static_argument,
 )
 
 
@@ -1990,7 +1996,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
         elif isinstance(term, LetRec):
             pending.append(term.body)
             pending.extend(binding.function.body for binding in term.bindings)
-        elif isinstance(term, Traverse):
+        elif isinstance(term, Traverse | Loop):
             pending.append(term.body)
         elif not isinstance(term, Apply):
             raise KernelError(f"unknown computation term {term!r}")
@@ -3067,11 +3073,20 @@ def infer_value(
             )
         element = shape[0]
         integral = value.operator in ("sum", "max", "min", "prod")
-        if element != REAL and not (integral and element == INT):
+        # sums, means and products are field operations, so they are
+        # defined on complex tensors; extrema and log-sum-exp need the
+        # ordering that the complex field lacks.
+        additive = value.operator in ("sum", "mean", "prod")
+        if (
+            element != REAL
+            and not (integral and element == INT)
+            and not (additive and element == COMPLEX)
+        ):
             raise KernelError(
                 f"a {value.operator} reduction takes a Real tensor"
                 + (" or an Int tensor" if integral else "")
-                + f", not one of {element!r}",
+                + (" or a Complex tensor" if additive else "")
+                + f", not one of {render_static(element)}",
                 "qiec-primitive",
             )
         if value.operator == "projective_tree_partition" and (
@@ -3106,25 +3121,26 @@ def infer_value(
                 "qiec-primitive",
             )
         return actual
-    if isinstance(value, CholeskyFactor):
-        actual = infer_value(value.value, registry, context)
-        shape = tensor_shape(actual)
-        if (
-            shape is None
-            or shape[0] != REAL
-            or len(shape[1]) < 2
-            or shape[1][-1] != shape[1][-2]
-        ):
-            raise KernelError(
-                "cholesky takes a Real tensor whose last two axes have one "
-                f"extent, not {actual!r}",
-                "qiec-primitive",
-            )
+    if isinstance(value, TensorKernel):
+        operands = tuple(
+            infer_value(argument, registry, context) for argument in value.arguments
+        )
+        for option in value.options:
+            if not isinstance(option.value, bool | int | float | str):
+                validate_static_argument(option.value)
+                _check_static_variable_scope(
+                    option.value, context, subject=f"{value.kernel} option"
+                )
+        try:
+            actual = kernel_result_type(value.kernel, operands, value.options)
+        except KernelTypeError as error:
+            raise KernelError(error.message, error.code) from error
+        registry.validate_type(value.result_type)
         if value.result_type != actual:
             raise KernelError(
-                f"cholesky keeps its argument's type {render_static(actual)}, not the "
-                f"claimed {render_static(value.result_type)}",
-                "qiec-primitive",
+                f"{value.kernel} has type {render_static(actual)}, not the claimed "
+                f"{render_static(value.result_type)}",
+                f"kernel:{value.kernel}:result",
             )
         return actual
     if isinstance(value, Comprehension):
@@ -3148,10 +3164,11 @@ def infer_value(
             )
         _check_static_variable_scope(expected, context, subject="comprehension type")
         return expected
-    if isinstance(value, IndexFold):
+    if isinstance(value, IndexFold | IndexScan):
+        subject = "index fold" if isinstance(value, IndexFold) else "index scan"
         if len(value.binders) != 2 or value.binders[1].type != INT:
             raise KernelError(
-                "an index fold binds an accumulator and an Int index",
+                f"an {subject} binds an accumulator and an Int index",
                 "qiec-primitive",
             )
         registry.validate_type(value.result_type)
@@ -3161,16 +3178,25 @@ def infer_value(
             value.body, registry, context.extend(state).extend(value.binders[1])
         )
         for part, found in (("initial value", initial), ("step", body)):
-            if found != state.type or found != value.result_type:
+            if found != state.type:
                 raise KernelError(
-                    f"an index fold's {part} has type {render_static(found)}, and "
+                    f"an {subject}'s {part} has type {render_static(found)}, and "
                     f"its accumulator {render_static(state.type)}",
                     "qiec-primitive",
                 )
-        _check_static_variable_scope(
-            value.result_type, context, subject="index fold type"
+        expected = (
+            state.type
+            if isinstance(value, IndexFold)
+            else _stacked_type(state.type, value.extent)
         )
-        return value.result_type
+        if value.result_type != expected:
+            raise KernelError(
+                f"an {subject} has type {render_static(expected)}, not the claimed "
+                f"{render_static(value.result_type)}",
+                "qiec-primitive",
+            )
+        _check_static_variable_scope(expected, context, subject=f"{subject} type")
+        return expected
     if isinstance(value, LetValue):
         if not value.bindings:
             raise KernelError("a let binds at least one value", "qiec-primitive")
@@ -3963,7 +3989,102 @@ def _infer_computation(
         return _infer_row_or_function_computation(computation, registry, context)
     if isinstance(computation, Traverse):
         return _infer_traverse(computation, registry, context)
+    if isinstance(computation, Loop):
+        return _infer_loop(computation, registry, context)
     raise KernelError(f"unknown computation term {computation!r}")
+
+
+def _stacked_type(element: TypeExpr, extent: IndexTerm) -> TypeExpr:
+    """The type of a tensor of ``element`` values along a new leading axis.
+
+    Parameters
+    ----------
+    element : TypeExpr
+        The type of one entry.
+    extent : IndexTerm
+        The new axis's extent.
+
+    Returns
+    -------
+    TypeExpr
+        ``element[Fin extent]``, or, when ``element`` is itself a tensor,
+        that tensor with ``extent`` prepended to its axes.
+    """
+    inner = tensor_shape(element)
+    if inner is None:
+        return tensor_type(element, (extent,))
+    return tensor_type(inner[0], (extent, *inner[1]))
+
+
+def _infer_loop(
+    computation: Loop,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Check a loop: its body once, at a symbolic index and state.
+
+    The body is checked once with the state and an ``Int`` index in
+    scope, whatever the extent, so the check does not grow with the
+    extent. The body returns the next state, of the state's type; the
+    loop returns the last state, or every state along a new leading axis
+    when it collects them, and its effects are the body's.
+
+    Parameters
+    ----------
+    computation : Loop
+        The loop.
+    registry : KernelRegistry
+        Declarations in scope.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    ComputationType
+        The loop's result and the body's effects.
+
+    Raises
+    ------
+    KernelError
+        If the binders are not a state and an ``Int`` index, the initial
+        value or the body's result has another type than the state, or the
+        claimed result type is not the state's (or the stacked states').
+    """
+    if len(computation.binders) != 2 or computation.binders[1].type != INT:
+        raise KernelError(
+            "a loop binds a state and an Int index", "qiec-primitive"
+        )
+    registry.validate_type(computation.result_type)
+    state, index = computation.binders
+    initial = infer_value(computation.initial, registry, context)
+    if initial != state.type:
+        raise KernelError(
+            f"a loop's initial value has type {render_static(initial)}, and its "
+            f"state {render_static(state.type)}",
+            "qiec-primitive",
+        )
+    body = _infer_computation(
+        computation.body, registry, context.extend(state).extend(index)
+    )
+    if body.result != state.type:
+        raise KernelError(
+            f"a loop's step returns {render_static(body.result)}, and its state "
+            f"has type {render_static(state.type)}",
+            "qiec-primitive",
+        )
+    expected = (
+        _stacked_type(state.type, computation.extent)
+        if computation.collect
+        else state.type
+    )
+    if computation.result_type != expected:
+        raise KernelError(
+            f"loop has type {render_static(expected)}, not the claimed "
+            f"{render_static(computation.result_type)}",
+            "qiec-primitive",
+        )
+    _check_static_variable_scope(expected, context, subject="loop type")
+    return _checked_computation_type(body.effects, expected, registry, context)
 
 
 def _infer_traverse(
@@ -5080,7 +5201,7 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return NEVER
     if isinstance(computation, LetRec):
         return resumption_use(computation.body)
-    if isinstance(computation, Traverse):
+    if isinstance(computation, Traverse | Loop):
         # the body runs once per index, any number of times
         body = resumption_use(computation.body)
         return body.then(body)

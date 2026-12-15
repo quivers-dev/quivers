@@ -70,6 +70,7 @@ from quivers.qiec.terms import (
     HandlerReturnAddress,
     If,
     InstanceAddress,
+    KernelOptionValue,
     LetBinding,
     LetValue,
     LiteralValue,
@@ -85,7 +86,7 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     Rowwise,
-    CholeskyFactor,
+    TensorKernel,
     TensorValue,
     TupleValue,
     Value,
@@ -745,6 +746,56 @@ def _log_prob_call(
     )
 
 
+def _kernel_option(
+    value: KernelOptionValue, cards: dict[str, int], target: str, program: str
+) -> LetExprNode:
+    """A tensor kernel's static option as a literal argument.
+
+    Parameters
+    ----------
+    value : KernelOptionValue
+        The option's value.
+    cards : dict[str, int]
+        The extents of the program's named index variables.
+    target : str
+        The transpile target, for a refusal.
+    program : str
+        The program's name, for a refusal.
+
+    Returns
+    -------
+    LetExprNode
+        A Boolean, string, or numeric literal; an index term evaluated to
+        its extent.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If an index option is not determined by the program's extents.
+    """
+    if isinstance(value, bool):
+        return LetExprBool(value=value)
+    if isinstance(value, str):
+        return LetExprString(value=value)
+    if isinstance(value, int):
+        return LetExprLiteral(value=value, integral=True)
+    if isinstance(value, float):
+        return LetExprLiteral(value=value)
+
+    def extent(size: IndexTerm) -> int:
+        if isinstance(size, IndexLiteral) and isinstance(size.value, int):
+            return size.value
+        if isinstance(size, IndexVariable) and size.name in cards:
+            return cards[size.name]
+        if isinstance(size, IndexSum):
+            return size.constant + sum(extent(term) for term in size.terms)
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"qiec:kernel-option:{render_static(size)}:{program}"]
+        )
+
+    return LetExprLiteral(value=extent(value), integral=True)
+
+
 def _expression(
     value: Value,
     cards: dict[str, int],
@@ -935,10 +986,23 @@ def _expression(
             func=value.operator,
             args=(_expression(value.value, cards, target, program, families=families),),
         )
-    if isinstance(value, CholeskyFactor):
+    if isinstance(value, TensorKernel):
+        options = tuple(
+            (option.name, _kernel_option(option.value, cards, target, program))
+            for option in value.options
+        )
+        operands = tuple(
+            _expression(argument, cards, target, program, families=families)
+            for argument in value.arguments
+        )
         return LetExprCall(
-            func="cholesky",
-            args=(_expression(value.value, cards, target, program, families=families),),
+            func=value.kernel,
+            args=(*operands, *(node for _, node in options)),
+            arg_names=(
+                ("",) * len(operands) + tuple(name for name, _ in options)
+                if options
+                else ()
+            ),
         )
     if isinstance(value, Comprehension):
         axis = _axis_name_of(value.extent, cards)

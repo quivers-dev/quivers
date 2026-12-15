@@ -52,6 +52,8 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelRefused
 from quivers.transpile._api import UnsupportedConstruct
 
 if TYPE_CHECKING:
@@ -1026,21 +1028,19 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
     ------
     UnsupportedConstruct
         If the target has no table, or its table has no entry for the
-        builtin, or the builtin factors matrices, which no target lowering
-        reads.
+        builtin, or the builtin is a tensor kernel whose declaration
+        refuses the target.
     """
     spec = BUILTIN_REGISTRY.get(func)
     if (
         spec is not None
-        and spec.qiec_form == "matrix"
+        and spec.qiec_form == "kernel"
         and target not in (NEUTRAL_TARGET, RUNTIME_TARGET)
     ):
-        raise _refused(
-            target,
-            func,
-            "the planner lowers let expressions entry by entry, and a matrix "
-            "factorization reads every entry of its matrix at once",
-        )
+        spelling = TENSOR_KERNELS[func].spelling(target)
+        if isinstance(spelling, KernelRefused):
+            raise _refused(target, func, spelling.reason)
+        return None
     if MATH_BUILTINS.get(func) != arity or target in (NEUTRAL_TARGET, RUNTIME_TARGET):
         return None
     table = BUILTIN_SPELLINGS.get(target)

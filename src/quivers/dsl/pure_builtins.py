@@ -19,7 +19,7 @@ from typing import Literal
 import didactic.api as dx
 import torch
 
-from quivers._positions import anywhere, demand
+from quivers._positions import demand
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.core._directed_tree import directed_tree_log_partition
 from quivers.core._dpp import dpp_log_prob
@@ -27,6 +27,8 @@ from quivers.core._projective import projective_tree_partition
 from quivers.qiec._models import QiecModel
 from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.qiec.canonical import LOG_WEIGHT
+from quivers.qiec.kernel_application import eager_kernel
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.primitives import (
     _interval_upper,
     _log1mexp,
@@ -42,8 +44,9 @@ from quivers.qiec.primitives import (
     positive_parameter,
     string_hash_value,
 )
+from quivers.qiec.tensor_kernels import TensorKernelSpec
 from quivers.qiec.terms import ReductionOperator, RowwiseOperator
-from quivers.qiec.types import BOOL, INT, REAL, STRING, TypeExpr
+from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, STRING, TypeExpr
 
 _F = torch.nn.functional
 
@@ -78,35 +81,6 @@ def _tensor_matmul(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
         dtype = torch.promote_types(left.dtype, right.dtype)
         left, right = left.to(dtype=dtype), right.to(dtype=dtype)
     return torch.matmul(left, right)
-
-
-def _tensor_cholesky(value: torch.Tensor) -> torch.Tensor:
-    """Factor symmetric positive-definite matrices along the last two axes.
-
-    The lower factor ``L`` with ``L L^T = A`` costs O(n^3) for an
-    ``n``-by-``n`` matrix and is differentiable to any order. Only the lower
-    triangle of ``A`` is read. A matrix that is not numerically positive
-    definite has no factor: its entries are NaN, so a density built from it
-    is undefined and a sampler rejects the proposal, as Stan rejects a
-    failed ``cholesky_decompose``.
-
-    Parameters
-    ----------
-    value : torch.Tensor
-        Real matrices with any leading batch axes.
-
-    Returns
-    -------
-    torch.Tensor
-        Lower-triangular factors of the same shape.
-    """
-    factor, info = torch.linalg.cholesky_ex(value)
-    failed = info != 0
-    if anywhere(failed):
-        factor = torch.where(
-            failed[..., None, None], torch.full_like(factor, torch.nan), factor
-        )
-    return factor
 
 
 def _eager_observation_weight(value: torch.Tensor | float) -> torch.Tensor | float:
@@ -331,6 +305,46 @@ def _eager_scale_weight(
     return weight * safe
 
 
+def _eager_complex(
+    real: torch.Tensor | float, imaginary: torch.Tensor | float | None
+) -> torch.Tensor:
+    """Build complex numbers from real and imaginary parts.
+
+    Parameters
+    ----------
+    real : torch.Tensor or float
+        The real parts.
+    imaginary : torch.Tensor, float or None
+        The imaginary parts; ``None`` reads the real parts as complex
+        numbers with zero imaginary part.
+
+    Returns
+    -------
+    torch.Tensor
+        The complex numbers, in the complex dtype whose parts have the
+        operands' promoted floating dtype, keeping both parts' gradients.
+    """
+    first = torch.as_tensor(real)
+    second = (
+        torch.zeros_like(first, dtype=None)
+        if imaginary is None
+        else torch.as_tensor(imaginary)
+    )
+    dtype = torch.promote_types(first.dtype, second.dtype)
+    if not dtype.is_floating_point:
+        dtype = torch.get_default_dtype()
+    return torch.complex(first.to(dtype=dtype), second.to(dtype=dtype))
+
+
+#: Builtins that apply a registered tensor kernel: a whole-tensor
+#: computation (a factorization, a solve, a decomposition, a transform)
+#: with no finite expression in selections and sums. The checked lowering
+#: spells each as one ``TensorKernel`` term, whose shape and sort rule,
+#: implementation, and spellings the kernel registry declares.
+_KERNEL_BUILTINS: Mapping[str, TensorKernelSpec] = {
+    name: spec for name, spec in TENSOR_KERNELS.items() if spec.surface
+}
+
 #: Eager implementations for the deterministic-expression builtin surface.
 #: Higher-order collection forms are compiled specially because they consume
 #: source lambdas rather than evaluated values.
@@ -442,7 +456,19 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
         a * torch.rsqrt(a.pow(2).mean(dim=-1, keepdim=True) + float(eps))
     ),
     "matmul": _tensor_matmul,
-    "cholesky": _tensor_cholesky,
+    "complex": lambda re, im=None: _eager_complex(re, im),
+    "polar": lambda modulus, angle: torch.polar(
+        torch.as_tensor(modulus, dtype=torch.get_default_dtype()),
+        torch.as_tensor(angle, dtype=torch.get_default_dtype()),
+    ),
+    "cis": lambda angle: torch.polar(
+        torch.ones_like(torch.as_tensor(angle, dtype=torch.get_default_dtype())),
+        torch.as_tensor(angle, dtype=torch.get_default_dtype()),
+    ),
+    "re": lambda a: torch.real(torch.as_tensor(a)),
+    "im": lambda a: torch.imag(torch.as_tensor(a)),
+    "conj": lambda a: torch.conj_physical(torch.as_tensor(a)),
+    "arg": lambda a: torch.angle(torch.as_tensor(a)),
     "real": lambda a: (
         a.to(dtype=torch.get_default_dtype())
         if isinstance(a, torch.Tensor)
@@ -466,23 +492,102 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
         (a.encode("utf-8") > b.encode("utf-8"))
         - (a.encode("utf-8") < b.encode("utf-8"))
     ),
+    **{name: eager_kernel(name) for name in _KERNEL_BUILTINS},
 }
 
 #: Operator and operand type to the primitive that implements it.
 _BINARY_PRIMITIVES: Mapping[LetBinaryOperator, Mapping[TypeExpr, str]] = {
-    "+": {INT: "add_int", REAL: "add_real", STRING: "concat"},
-    "-": {INT: "sub_int", REAL: "sub_real"},
-    "*": {INT: "mul_int", REAL: "mul_real"},
-    "/": {INT: "div_int", REAL: "div_real"},
+    "+": {INT: "add_int", REAL: "add_real", COMPLEX: "add_complex", STRING: "concat"},
+    "-": {INT: "sub_int", REAL: "sub_real", COMPLEX: "sub_complex"},
+    "*": {INT: "mul_int", REAL: "mul_real", COMPLEX: "mul_complex"},
+    "/": {INT: "div_int", REAL: "div_real", COMPLEX: "div_complex"},
     "%": {INT: "mod_int"},
-    "==": {INT: "eq_int", REAL: "eq_real", BOOL: "eq_bool", STRING: "eq_string"},
-    "!=": {INT: "ne_int", REAL: "ne_real", BOOL: "ne_bool", STRING: "ne_string"},
+    "==": {
+        INT: "eq_int",
+        REAL: "eq_real",
+        COMPLEX: "eq_complex",
+        BOOL: "eq_bool",
+        STRING: "eq_string",
+    },
+    "!=": {
+        INT: "ne_int",
+        REAL: "ne_real",
+        COMPLEX: "ne_complex",
+        BOOL: "ne_bool",
+        STRING: "ne_string",
+    },
     "<": {INT: "lt_int", REAL: "lt_real"},
     "<=": {INT: "le_int", REAL: "le_real"},
     ">": {INT: "gt_int", REAL: "gt_real"},
     ">=": {INT: "ge_int", REAL: "ge_real"},
     "&&": {BOOL: "and"},
     "||": {BOOL: "or"},
+}
+
+#: The numeric tower ``Int < Real < Complex``: for a pair of a narrower and
+#: a wider element type, the conversion primitives that take the narrower
+#: to the wider, in order. An operator or builtin applied to numbers of
+#: different elements applies at the wider one with these conversions
+#: written into the kernel term. ``Bool`` is not in the tower: reading a
+#: truth value as a number is the explicit ``real(c)`` or ``int(c)``.
+NUMERIC_PROMOTIONS: Mapping[tuple[TypeExpr, TypeExpr], tuple[str, ...]] = {
+    (INT, REAL): ("int_to_real",),
+    (REAL, COMPLEX): ("real_to_complex",),
+    (INT, COMPLEX): ("int_to_real", "real_to_complex"),
+}
+
+def promoted_overload(
+    overloads: Mapping[tuple[TypeExpr, ...], str], types: tuple[TypeExpr, ...]
+) -> str | None:
+    """The overload a builtin applies at after numeric promotion.
+
+    Each argument may be converted up the tower ``Int < Real < Complex``
+    (`NUMERIC_PROMOTIONS`) to the overload's parameter type. Among the
+    overloads every argument reaches, the one needing the fewest
+    conversion steps is chosen, so ``pow(z, 2.0)`` with ``z : Complex``
+    applies at ``(Complex, Complex)`` and ``exp(2)`` at ``Real``.
+
+    Parameters
+    ----------
+    overloads : Mapping[tuple[TypeExpr, ...], str]
+        Parameter types to primitive name.
+    types : tuple[TypeExpr, ...]
+        The argument element types.
+
+    Returns
+    -------
+    str | None
+        The chosen primitive, or ``None`` when no overload is reachable,
+        or when two reachable overloads tie, which no promotion can
+        decide between.
+    """
+    costs: list[tuple[int, str]] = []
+    for parameters, name in overloads.items():
+        if len(parameters) != len(types):
+            continue
+        cost = 0
+        for actual, expected in zip(types, parameters, strict=True):
+            if actual == expected:
+                continue
+            steps = NUMERIC_PROMOTIONS.get((actual, expected))
+            if steps is None:
+                break
+            cost += len(steps)
+        else:
+            costs.append((cost, name))
+    if not costs:
+        return None
+    costs.sort()
+    if len(costs) > 1 and costs[0][0] == costs[1][0]:
+        return None
+    return costs[0][1]
+
+
+#: The unary minus at each numeric element type.
+NEGATIONS: Mapping[TypeExpr, str] = {
+    INT: "neg_int",
+    REAL: "neg_real",
+    COMPLEX: "neg_complex",
 }
 
 #: Builtin name and argument types to the primitive that implements it.
@@ -495,18 +600,39 @@ _BUILTIN_PRIMITIVES: Mapping[str, Mapping[tuple[TypeExpr, ...], str]] = {
     "select": {
         (BOOL, REAL, REAL): "select_real",
         (BOOL, INT, INT): "select_int",
+        (BOOL, COMPLEX, COMPLEX): "select_complex",
     },
-    "exp": {(REAL,): "exp"},
-    "log": {(REAL,): "log"},
+    "complex": {(REAL, REAL): "complex", (REAL,): "real_to_complex"},
+    "polar": {(REAL, REAL): "polar"},
+    "cis": {(REAL,): "cis"},
+    "re": {(COMPLEX,): "re"},
+    "im": {(COMPLEX,): "im"},
+    "conj": {(COMPLEX,): "conj"},
+    "arg": {(COMPLEX,): "arg"},
+    "exp": {(REAL,): "exp", (COMPLEX,): "exp_complex"},
+    "log": {(REAL,): "log", (COMPLEX,): "log_complex"},
     "log_probability": {(REAL,): "log_probability"},
     "positive_parameter": {(REAL,): "positive_parameter"},
     "observation_status": {(INT,): "observation_status"},
     "interval_upper": {(REAL, REAL): "interval_upper"},
     "log1mexp": {(REAL,): "log1mexp"},
     "log_ndtr": {(REAL,): "log_ndtr"},
-    "sqrt": {(REAL,): "sqrt"},
-    "pow": {(REAL, REAL): "pow_real"},
-    "abs": {(INT,): "abs_int", (REAL,): "abs_real"},
+    "sqrt": {(REAL,): "sqrt", (COMPLEX,): "sqrt_complex"},
+    "pow": {(REAL, REAL): "pow_real", (COMPLEX, COMPLEX): "pow_complex"},
+    "abs": {(INT,): "abs_int", (REAL,): "abs_real", (COMPLEX,): "abs_complex"},
+    **{
+        name: {(REAL,): name, (COMPLEX,): f"{name}_complex"}
+        for name in (
+            "square",
+            "reciprocal",
+            "sin",
+            "cos",
+            "tan",
+            "sinh",
+            "cosh",
+            "tanh",
+        )
+    },
     "min": {(INT, INT): "min_int", (REAL, REAL): "min_real"},
     "max": {(INT, INT): "max_int", (REAL, REAL): "max_real"},
     "weight": {(REAL,): "as_weight"},
@@ -521,18 +647,10 @@ _BUILTIN_PRIMITIVES: Mapping[str, Mapping[tuple[TypeExpr, ...], str]] = {
             "log2",
             "log10",
             "rsqrt",
-            "square",
             "sign",
-            "reciprocal",
-            "sin",
-            "cos",
-            "tan",
             "asin",
             "acos",
             "atan",
-            "sinh",
-            "cosh",
-            "tanh",
             "asinh",
             "acosh",
             "atanh",
@@ -599,15 +717,11 @@ _SHAPE_BUILTINS: Mapping[str, frozenset[int]] = {
     "rms_norm": frozenset({1, 2}),
 }
 
-#: Builtins that act on the last two axes of a tensor of matrices, keeping
-#: its shape. The checked lowering spells each as one opaque matrix term,
-#: as a factorization has no finite expression in selections and sums.
-_MATRIX_FUNCTIONS: frozenset[str] = frozenset({"cholesky"})
 
 #: Higher-order operations whose types are determined by their collection and
 #: lambda arguments rather than by one first-order primitive signature.
 _COLLECTION_BUILTINS: frozenset[str] = frozenset(
-    {"map", "fold", "length", "logsumexp_over", "filter"}
+    {"map", "fold", "scan", "length", "logsumexp_over", "filter"}
 )
 
 
@@ -616,7 +730,7 @@ type QiecBuiltinForm = Literal[
     "reduction",
     "rowwise",
     "shape",
-    "matrix",
+    "kernel",
     "collection",
     "unsupported",
     "host-only",
@@ -658,6 +772,7 @@ class BuiltinSpec(QiecModel):
 _COLLECTION_ARITIES: Mapping[str, frozenset[int]] = {
     "map": frozenset({2}),
     "fold": frozenset({3}),
+    "scan": frozenset({3}),
     "length": frozenset({1}),
     "logsumexp_over": frozenset({2}),
     "filter": frozenset({2}),
@@ -700,8 +815,8 @@ def _qiec_form(name: str) -> QiecBuiltinForm:
         return "rowwise"
     if name in _SHAPE_BUILTINS:
         return "shape"
-    if name in _MATRIX_FUNCTIONS:
-        return "matrix"
+    if name in _KERNEL_BUILTINS:
+        return "kernel"
     if name == "filter":
         return "unsupported"
     if name in _COLLECTION_BUILTINS:
@@ -725,8 +840,8 @@ def _qiec_arities(name: str, form: QiecBuiltinForm) -> frozenset[int]:
         return frozenset(arities)
     if form == "shape":
         return _SHAPE_BUILTINS[name]
-    if form == "matrix":
-        return frozenset({1})
+    if form == "kernel":
+        return _KERNEL_BUILTINS[name].arities
     if name in _COLLECTION_ARITIES:
         return _COLLECTION_ARITIES[name]
     return frozenset()
@@ -749,8 +864,8 @@ def _shape_rule(name: str, form: QiecBuiltinForm) -> str:
         return "last-axis-transform"
     if form == "shape":
         return "last-axis-rebuild"
-    if form == "matrix":
-        return "last-two-axes-transform"
+    if form == "kernel":
+        return f"tensor-kernel:{_KERNEL_BUILTINS[name].family}"
     if name == "length":
         return "leading-extent"
     if name == "filter":
@@ -760,7 +875,9 @@ def _shape_rule(name: str, form: QiecBuiltinForm) -> str:
     return "eager-native"
 
 
-_BUILTIN_NAMES = frozenset((*EAGER_BUILTINS, *_COLLECTION_BUILTINS, *_MEASURE_QUERIES))
+_BUILTIN_NAMES = frozenset(
+    (*EAGER_BUILTINS, *_COLLECTION_BUILTINS, *_MEASURE_QUERIES, *_KERNEL_BUILTINS)
+)
 
 #: The one capability registry consulted by eager execution, checked lowering,
 #: editor completion, and transpiler validation.
@@ -773,6 +890,8 @@ BUILTIN_REGISTRY: Mapping[str, BuiltinSpec] = {
             if name in _COLLECTION_ARITIES
             else _SHAPE_BUILTINS[name]
             if name in _SHAPE_BUILTINS
+            else _KERNEL_BUILTINS[name].arities
+            if name in _KERNEL_BUILTINS
             else _eager_arities(EAGER_BUILTINS.get(name))
         ),
         qiec_arities=_qiec_arities(name, form := _qiec_form(name)),
@@ -818,8 +937,8 @@ PRIMITIVE_OPERATORS: Mapping[str, LetBinaryOperator] = {
 #: The builtins that rebuild the last axis of their arguments.
 SHAPE_BUILTINS: frozenset[str] = frozenset(_SHAPE_BUILTINS)
 
-#: The builtins that transform the matrices in a tensor's last two axes.
-MATRIX_FUNCTIONS: frozenset[str] = _MATRIX_FUNCTIONS
+#: The builtins that apply a registered tensor kernel.
+KERNEL_BUILTINS: frozenset[str] = frozenset(_KERNEL_BUILTINS)
 
 #: The builtin each call primitive reads back as.
 PRIMITIVE_BUILTINS: Mapping[str, str] = {

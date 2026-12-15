@@ -28,7 +28,7 @@ from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.primitives import primitive
 from quivers.qiec.program_runtime import deduction_item, run_deduction, run_program
 from quivers.qiec.terms import (
-    CholeskyFactor,
+    TensorKernel,
     Comprehension,
     Gather,
     Local,
@@ -511,7 +511,9 @@ def _structures(xs: Local, index: Local) -> tuple[Value, ...]:
             REAL, (IndexLiteral(value=2, sort=NAT), IndexLiteral(value=2, sort=NAT))
         ),
     )
-    factor = CholeskyFactor(value=matrix, result_type=matrix.result_type)
+    factor = TensorKernel(
+        kernel="cholesky", arguments=(matrix,), result_type=matrix.result_type
+    )
     return (
         Reduction(operator="sum", value=squares, result_type=REAL),
         Reduction(operator="logsumexp", value=vector, result_type=REAL),

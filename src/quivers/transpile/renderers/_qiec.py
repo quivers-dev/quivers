@@ -89,7 +89,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecLetValue,
     IRQiecReduction,
     IRQiecRowwise,
-    IRQiecCholeskyFactor,
+    IRQiecTensorKernel,
     IRQiecGather,
     IRQiecKernelMatrix,
     IRQiecLogDensity,
@@ -1463,8 +1463,11 @@ def _free_runtime_capture(
         elif isinstance(item, IRQiecTableMap):
             value(item.table, locally_bound)
             value(item.index, locally_bound)
-        elif isinstance(item, IRQiecReduction | IRQiecRowwise | IRQiecCholeskyFactor):
+        elif isinstance(item, IRQiecReduction | IRQiecRowwise):
             value(item.value, locally_bound)
+        elif isinstance(item, IRQiecTensorKernel):
+            for argument in item.arguments:
+                value(argument, locally_bound)
         elif isinstance(item, IRQiecComprehension):
             value(item.body, locally_bound | {item.binder.name})
         elif isinstance(item, IRQiecLetValue):
@@ -1563,8 +1566,11 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
         elif isinstance(item, IRQiecTableMap):
             value(item.table)
             value(item.index)
-        elif isinstance(item, IRQiecReduction | IRQiecRowwise | IRQiecCholeskyFactor):
+        elif isinstance(item, IRQiecReduction | IRQiecRowwise):
             value(item.value)
+        elif isinstance(item, IRQiecTensorKernel):
+            for argument in item.arguments:
+                value(argument)
         elif isinstance(item, IRQiecComprehension):
             value(item.body)
         elif isinstance(item, IRQiecLetValue):

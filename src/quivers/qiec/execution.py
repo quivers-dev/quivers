@@ -34,6 +34,7 @@ from quivers.qiec.evaluator import (
     Evaluator,
     FuelExhaustedError,
     HoleClosure,
+    KernelFailure,
     Indeterminate,
     RuntimeAttachments,
     RuntimeClosure,
@@ -2136,6 +2137,14 @@ def run_named(
             selected.name,
             selected.origin,
         )
+    except KernelFailure as error:
+        emit("run.failed", {"error": type(error).__name__, "code": error.code})
+        _fail(
+            error.code,
+            f"computation {selected.name!r} failed: {error}",
+            selected.name,
+            selected.origin,
+        )
     except EvaluationError as error:
         emit("run.failed", {"error": type(error).__name__})
         _fail(
@@ -2309,6 +2318,13 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
         _fail(
             "qiec-run-fuel",
             f"computation {selected.name!r} did not finish within {error.steps} steps",
+            selected.name,
+            selected.origin,
+        )
+    except KernelFailure as error:
+        _fail(
+            error.code,
+            f"computation {selected.name!r} failed: {error}",
             selected.name,
             selected.origin,
         )

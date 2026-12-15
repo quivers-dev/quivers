@@ -1,0 +1,368 @@
+"""Checking and running applications of registered tensor kernels.
+
+The one place that reads a
+[`TensorKernelSpec`][quivers.qiec.tensor_kernels.TensorKernelSpec] on
+behalf of every layer: lowering normalizes a call's options and asks for
+its result type, the checker asks for the same type again, the reference
+machine and the compiled runtime run the implementation through
+[`run_kernel`][quivers.qiec.kernel_application.run_kernel], and the
+transpilers read the spelling.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+import torch
+
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.kinds import NAT
+from quivers.qiec.tensor_kernels import (
+    HostOption,
+    KernelCall,
+    KernelOutput,
+    KernelTypeError,
+    KernelTyping,
+    TensorKernelSpec,
+)
+from quivers.qiec.terms import KernelOption, KernelOptionValue
+from quivers.qiec.types import (
+    IndexLiteral,
+    IndexTerm,
+    RecordType,
+    TypeExpr,
+    render_static,
+)
+
+
+def kernel_spec(name: str) -> TensorKernelSpec:
+    """The registered kernel of a name.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+
+    Returns
+    -------
+    TensorKernelSpec
+        Its declaration.
+
+    Raises
+    ------
+    KernelTypeError
+        If no kernel has the name.
+    """
+    spec = TENSOR_KERNELS.get(name)
+    if spec is None:
+        raise KernelTypeError("kernel:unknown", f"no tensor kernel is named {name!r}")
+    return spec
+
+
+def _option_value(
+    spec: TensorKernelSpec, name: str, value: KernelOptionValue
+) -> KernelOptionValue:
+    """Check one option's value against its declaration.
+
+    Parameters
+    ----------
+    spec : TensorKernelSpec
+        The kernel.
+    name : str
+        The option's name.
+    value : KernelOptionValue
+        The value given.
+
+    Returns
+    -------
+    KernelOptionValue
+        The value, an integer literal of an ``index`` option read as an
+        index literal.
+
+    Raises
+    ------
+    KernelTypeError
+        If the kernel has no such option, or the value has the wrong sort
+        or is not among the declared choices.
+    """
+    declared = spec.option(name)
+    if declared is None:
+        known = ", ".join(option.name for option in spec.options) or "none"
+        raise KernelTypeError(
+            f"kernel:{spec.name}:option",
+            f"{spec.name} has no option {name!r} (its options: {known})",
+        )
+    kind = declared.kind
+    ok = (
+        (kind == "bool" and isinstance(value, bool))
+        or (kind == "int" and isinstance(value, int) and not isinstance(value, bool))
+        or (
+            kind == "float"
+            and isinstance(value, int | float)
+            and not isinstance(value, bool)
+        )
+        or (kind == "str" and isinstance(value, str))
+        or (kind == "index" and not isinstance(value, bool | float | str))
+    )
+    if not ok:
+        raise KernelTypeError(
+            f"kernel:{spec.name}:option",
+            f"{spec.name}'s option {name!r} takes a {kind} value, not {value!r}",
+        )
+    if kind == "str" and declared.choices and value not in declared.choices:
+        raise KernelTypeError(
+            f"kernel:{spec.name}:option",
+            f"{spec.name}'s option {name!r} is one of "
+            f"{', '.join(repr(choice) for choice in declared.choices)}, not {value!r}",
+        )
+    if kind == "float" and isinstance(value, int):
+        return float(value)
+    if kind == "index" and isinstance(value, int):
+        if value < 0:
+            raise KernelTypeError(
+                f"kernel:{spec.name}:option",
+                f"{spec.name}'s option {name!r} is an extent, not {value}",
+            )
+        return IndexLiteral(value=value, sort=NAT)
+    return value
+
+
+def normalize_options(
+    spec: TensorKernelSpec, given: Mapping[str, KernelOptionValue]
+) -> tuple[KernelOption, ...]:
+    """A call's options, checked, sorted by name, with defaults filled in.
+
+    Parameters
+    ----------
+    spec : TensorKernelSpec
+        The kernel.
+    given : Mapping[str, KernelOptionValue]
+        The options the call wrote.
+
+    Returns
+    -------
+    tuple[KernelOption, ...]
+        Every declared option.
+
+    Raises
+    ------
+    KernelTypeError
+        If an option is unknown, ill-sorted, or required and missing.
+    """
+    values: dict[str, KernelOptionValue] = {}
+    for name, value in given.items():
+        values[name] = _option_value(spec, name, value)
+    for option in spec.options:
+        if option.name in values:
+            continue
+        if option.default is None:
+            raise KernelTypeError(
+                f"kernel:{spec.name}:option",
+                f"{spec.name} requires the option {option.name!r}; it has no default",
+            )
+        values[option.name] = _option_value(spec, option.name, option.default)
+    return tuple(KernelOption(name=name, value=values[name]) for name in sorted(values))
+
+
+def kernel_result_type(
+    name: str,
+    operands: tuple[TypeExpr, ...],
+    options: tuple[KernelOption, ...],
+) -> TypeExpr:
+    """The type a kernel's rule assigns to an application.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+    operands : tuple[TypeExpr, ...]
+        The given operands' types, in order.
+    options : tuple[KernelOption, ...]
+        The normalized options.
+
+    Returns
+    -------
+    TypeExpr
+        The result type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the kernel is unknown, the operand count is not admitted, the
+        options are not the normalized declared ones, or the rule refuses.
+    """
+    spec = kernel_spec(name)
+    if len(operands) not in spec.arities:
+        counts = " or ".join(str(count) for count in sorted(spec.arities))
+        raise KernelTypeError(
+            f"kernel:{name}:arity",
+            f"{name} takes {counts} operands "
+            f"({', '.join(operand.name for operand in spec.operands)}), not "
+            f"{len(operands)}",
+        )
+    normalized = normalize_options(
+        spec, {option.name: option.value for option in options}
+    )
+    if normalized != options:
+        raise KernelTypeError(
+            f"kernel:{name}:option",
+            f"{name}'s options are not its declared options in name order",
+        )
+    padded = (*operands, *((None,) * (len(spec.operands) - len(operands))))
+    result = spec.rule(
+        KernelTyping(
+            operands=padded,
+            options={option.name: option.value for option in options},
+        )
+    )
+    if spec.outputs:
+        if not isinstance(result, RecordType) or tuple(sorted(spec.outputs)) != tuple(
+            field.label for field in result.row.fields
+        ):
+            raise KernelTypeError(
+                f"kernel:{name}:outputs",
+                f"{name}'s rule assigns {render_static(result)}, which is not the "
+                f"record of its outputs {', '.join(spec.outputs)}",
+            )
+    return result
+
+
+def host_options(
+    options: tuple[KernelOption, ...], extent: Callable[[IndexTerm], int]
+) -> dict[str, HostOption]:
+    """Options as an implementation reads them.
+
+    Parameters
+    ----------
+    options : tuple[KernelOption, ...]
+        The normalized options.
+    extent : Callable[[IndexTerm], int]
+        Evaluates an index term to its value at the run.
+
+    Returns
+    -------
+    dict[str, HostOption]
+        Each option by name, index terms evaluated.
+    """
+    return {
+        option.name: (
+            option.value
+            if isinstance(option.value, bool | int | float | str)
+            else extent(option.value)
+        )
+        for option in options
+    }
+
+
+def run_kernel(
+    name: str,
+    operands: tuple[torch.Tensor, ...],
+    options: Mapping[str, HostOption],
+) -> tuple[torch.Tensor, ...] | torch.Tensor:
+    """Run a kernel's implementation, its record outputs in label order.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+    operands : tuple[torch.Tensor, ...]
+        The given operands.
+    options : Mapping[str, HostOption]
+        Every option by name.
+
+    Returns
+    -------
+    tuple[torch.Tensor, ...] | torch.Tensor
+        One tensor, or for a record result its fields in the record's
+        (sorted) label order, or for a product result its components.
+
+    Raises
+    ------
+    KernelAbort
+        As the implementation raises on an input it has no value for.
+    ValueError
+        If the implementation returns a different number of outputs than
+        the kernel declares.
+    """
+    spec = kernel_spec(name)
+    padded = (*operands, *((None,) * (len(spec.operands) - len(operands))))
+    output: KernelOutput = spec.implementation(
+        KernelCall(operands=padded, options=dict(options))
+    )
+    if not spec.outputs:
+        return output
+    if not isinstance(output, tuple) or len(output) != len(spec.outputs):
+        raise ValueError(
+            f"the implementation of {name} returns a value other than its "
+            f"{len(spec.outputs)} declared outputs"
+        )
+    by_label = dict(zip(spec.outputs, output, strict=True))
+    return tuple(by_label[label] for label in sorted(spec.outputs))
+
+
+def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Tensor]:
+    """The compiled runtime's callable for a kernel.
+
+    The runtime holds a record as the tuple of its fields in label order,
+    which is what [`run_kernel`][quivers.qiec.kernel_application.run_kernel]
+    returns.
+
+    Parameters
+    ----------
+    name : str
+        The kernel's name.
+
+    Returns
+    -------
+    Callable[..., tuple[torch.Tensor, ...] | torch.Tensor]
+        A function of the operands, positionally, and the options, by
+        keyword.
+    """
+    spec = kernel_spec(name)
+
+    def call(
+        *operands: torch.Tensor, **given: HostOption
+    ) -> tuple[torch.Tensor, ...] | torch.Tensor:
+        normalized = normalize_options(spec, given)
+        return run_kernel(
+            name,
+            tuple(torch.as_tensor(operand) for operand in operands),
+            host_options(normalized, _literal_extent),
+        )
+
+    call.__name__ = name
+    call.__doc__ = spec.summary
+    return call
+
+
+def _literal_extent(term: IndexTerm) -> int:
+    """The value of a closed index term in the compiled runtime.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        An index literal.
+
+    Returns
+    -------
+    int
+        Its value.
+
+    Raises
+    ------
+    ValueError
+        If the term is not a literal.
+    """
+    if isinstance(term, IndexLiteral) and isinstance(term.value, int):
+        return term.value
+    raise ValueError(f"the extent {render_static(term)} is not specialized")
+
+
+__all__ = [
+    "eager_kernel",
+    "host_options",
+    "kernel_result_type",
+    "kernel_spec",
+    "normalize_options",
+    "run_kernel",
+]

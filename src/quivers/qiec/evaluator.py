@@ -78,6 +78,8 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     IndexFold,
+    IndexScan,
+    Loop,
     Traverse,
     RecordConcat,
     RecordDefaults,
@@ -134,7 +136,7 @@ from quivers.qiec.terms import (
     SCALE_FLOOR,
     Reduction,
     Rowwise,
-    CholeskyFactor,
+    TensorKernel,
     Comprehension,
     LetValue,
     Value,
@@ -162,7 +164,9 @@ from quivers.qiec.numbers import (
     number_kind,
     static_shape,
 )
+from quivers.qiec.kernel_application import host_options, run_kernel
 from quivers.qiec.primitives import IMPLEMENTATIONS
+from quivers.qiec.tensor_kernels import KernelAbort
 from quivers.qiec.substitution import (
     StaticSubstitution,
     instantiate_telescope,
@@ -311,6 +315,23 @@ type EvaluationTraceHook = Callable[[str, Mapping[str, object]], None]
 
 class EvaluationError(RuntimeError):
     """Base class for failures at the typed-core/runtime boundary."""
+
+
+class KernelFailure(EvaluationError):
+    """A tensor kernel has no value for its input, or cannot run in the domain.
+
+    Parameters
+    ----------
+    code : str
+        The kernel's stable failure code, such as
+        ``linalg:singular-system``, which a run reports as its failure code.
+    message : str
+        What failed.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class MissingAttachmentError(EvaluationError):
@@ -1255,6 +1276,31 @@ class _TraverseFrame(ContinuationFrame):
     )
 
 
+class _LoopFrame(ContinuationFrame):
+    """A continuation frame threading a loop's state through its body's runs.
+
+    Parameters
+    ----------
+    loop
+        The loop.
+    extent
+        Its extent.
+    states
+        The states after each completed run, in index order, when the
+        loop collects them; otherwise empty.
+    environment
+        The bindings in scope for the body, without the state and index.
+    """
+
+    loop: Loop = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: int
+    position: int
+    states: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    environment: Mapping[Local, HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
 class _HandlerLifecycle(QiecModel):
     """One installation's finalization state, shared by every frame for it.
 
@@ -1702,6 +1748,7 @@ type _Frame = (
     | _AnswerFrame
     | _PathFrame
     | _TraverseFrame
+    | _LoopFrame
 )
 
 _FRAME_CLASSES = (
@@ -1718,6 +1765,7 @@ _FRAME_CLASSES = (
     _AnswerFrame,
     _PathFrame,
     _TraverseFrame,
+    _LoopFrame,
 )
 
 _FRAME_TYPES = frozenset(_FRAME_CLASSES)
@@ -2673,7 +2721,11 @@ def _reduce(
     if int(value.shape[dim]) == 0:
         raise EvaluationError(f"{operator} of an empty tensor")
     if operator == "mean":
-        real = value if value.is_floating_point() else domain.real_of(value)
+        real = (
+            value
+            if value.is_floating_point() or value.is_complex()
+            else domain.real_of(value)
+        )
         return real.mean(dim)
     if operator == "max":
         return value.max(dim).values
@@ -2715,37 +2767,54 @@ def _rowwise(operator: str, value: torch.Tensor) -> torch.Tensor:
     return value / value.sum(dim=-1, keepdim=True)
 
 
-def _cholesky(value: torch.Tensor) -> torch.Tensor:
-    """Factor each symmetric positive-definite matrix of a tensor.
+def _kernel_value(
+    kernel: TensorKernel,
+    operands: tuple[torch.Tensor, ...],
+    numbers: NumberDomain,
+) -> object:
+    """Run a tensor kernel and hold its result as the machine holds its type.
 
     Parameters
     ----------
-    value : torch.Tensor
-        A matrix, or a tensor whose last two axes are matrices.
+    kernel : TensorKernel
+        The application.
+    operands : tuple[torch.Tensor, ...]
+        The evaluated operands.
+    numbers : NumberDomain
+        The run's number domain.
 
     Returns
     -------
-    torch.Tensor
-        Lower-triangular factors of the same shape, differentiable; only
-        the lower triangle is read.
+    object
+        A tensor, a tuple for a product result, or a record.
 
     Raises
     ------
-    EvaluationError
-        If the value is not a square matrix, or a matrix is not positive
-        definite.
+    KernelFailure
+        If the run is exact, which no kernel's floating implementation
+        computes, or the kernel has no value for its input.
     """
-    if value.dim() < 2 or int(value.shape[-1]) != int(value.shape[-2]):
-        raise EvaluationError("cholesky takes a square matrix")
-    factor, info = torch.linalg.cholesky_ex(value)
-    demand(
-        info == 0,
-        lambda: EvaluationError(
-            "cholesky takes a positive-definite matrix; a leading minor is not "
-            "positive definite"
-        ),
+    if numbers.is_exact:
+        raise KernelFailure(
+            f"kernel:{kernel.kernel}:exact",
+            f"{kernel.kernel} computes in floating point and has no exact "
+            "rational evaluation",
+        )
+    options = host_options(
+        kernel.options,
+        lambda term: _extent(PlateAxis(name=f"{kernel.kernel} option", size=term)),
     )
-    return factor
+    try:
+        result = run_kernel(kernel.kernel, operands, options)
+    except KernelAbort as error:
+        raise KernelFailure(error.code, error.message) from error
+    if isinstance(kernel.result_type, RecordType):
+        assert isinstance(result, tuple)
+        return RuntimeRecord(
+            labels=tuple(field.label for field in kernel.result_type.row.fields),
+            values=result,
+        )
+    return result
 
 
 def _stacked(
@@ -3462,9 +3531,14 @@ class Evaluator:
                 value.operator,
                 _tensor_operand(self._value(value.value, environment), value.operator),
             )
-        if isinstance(value, CholeskyFactor):
-            return _cholesky(
-                _tensor_operand(self._value(value.value, environment), "cholesky")
+        if isinstance(value, TensorKernel):
+            return _kernel_value(
+                value,
+                tuple(
+                    _tensor_operand(self._value(argument, environment), value.kernel)
+                    for argument in value.arguments
+                ),
+                self.numbers,
             )
         if isinstance(value, Comprehension):
             extent = _extent(PlateAxis(name="comprehension", size=value.extent))
@@ -3481,10 +3555,11 @@ class Evaluator:
                 value.result_type,
                 self.numbers,
             )
-        if isinstance(value, IndexFold):
+        if isinstance(value, IndexFold | IndexScan):
             extent = _extent(PlateAxis(name="fold", size=value.extent))
             state, index = value.binders
             current = self._value(value.initial, environment)
+            states: list[object] = []
             for position in range(extent):
                 current = self._value(
                     value.body,
@@ -3492,6 +3567,10 @@ class Evaluator:
                     .bind(state, current)
                     .bind(index, self.numbers.number("integer", position)),
                 )
+                if isinstance(value, IndexScan):
+                    states.append(current)
+            if isinstance(value, IndexScan):
+                return _stacked(states, value.result_type, self.numbers)
             return current
         if isinstance(value, LetValue):
             scope = Scope.of(environment)
@@ -4462,6 +4541,28 @@ class Evaluator:
                     )
                     current = frame.traversal.body
                     continue
+                if isinstance(frame, _LoopFrame):
+                    position = frame.position + 1
+                    states = (
+                        (*frame.states, value) if frame.loop.collect else frame.states
+                    )
+                    env = Scope.of(frame.environment)
+                    if position == frame.extent:
+                        current = _Returned(
+                            value=_stacked(
+                                list(states), frame.loop.result_type, self.numbers
+                            )
+                            if frame.loop.collect
+                            else value
+                        )
+                        continue
+                    stack.append(frame.with_(position=position, states=states))
+                    state, index = frame.loop.binders
+                    env = env.bind(state, value).bind(
+                        index, self.numbers.number("integer", position)
+                    )
+                    current = frame.loop.body
+                    continue
                 if isinstance(frame, _PathFrame):
                     resumption_path = frame.resumption_path
                     continue
@@ -4607,6 +4708,35 @@ class Evaluator:
                 )
                 env = Scope.of(env).bind(
                     current.binder, self.numbers.number("integer", 0)
+                )
+                current = current.body
+                continue
+            if isinstance(current, Loop):
+                # the body runs at each index in order, each run's result
+                # the next run's state
+                extent = _extent(PlateAxis(name="loop", size=current.extent))
+                initial = self._held(current.initial, env)
+                if extent == 0:
+                    current = _Returned(
+                        value=_stacked([], current.result_type, self.numbers)
+                        if current.collect
+                        else initial
+                    )
+                    continue
+                stack.append(
+                    _LoopFrame(
+                        loop=current,
+                        extent=extent,
+                        position=0,
+                        states=(),
+                        environment=env,
+                    )
+                )
+                state, index = current.binders
+                env = (
+                    Scope.of(env)
+                    .bind(state, initial)
+                    .bind(index, self.numbers.number("integer", 0))
                 )
                 current = current.body
                 continue
@@ -5657,6 +5787,8 @@ class Evaluator:
                 self._check_pending_bind_capture(frame)
             if isinstance(frame, _TraverseFrame):
                 self._check_pending_traversal_capture(frame)
+            if isinstance(frame, _LoopFrame):
+                self._check_pending_loop_capture(frame)
             if (
                 isinstance(frame, _HandlerFrame)
                 and not frame.handler.duplicable_context
@@ -5705,6 +5837,36 @@ class Evaluator:
                 raise NonDuplicableContinuationError(
                     f"unrestricted resumption captures nonduplicable local "
                     f"{local.name!r} in a pending traversal"
+                )
+
+    def _check_pending_loop_capture(self, frame: _LoopFrame) -> None:
+        """Refuse nonduplicable values a copied loop still holds.
+
+        Parameters
+        ----------
+        frame
+            The loop whose run at the current index is suspended at the
+            request: it holds the states of the earlier runs, and runs its
+            body again at every later index in its environment.
+
+        Raises
+        ------
+        NonDuplicableContinuationError
+            If a collected state, or a binding the body reads, is not
+            duplicable.
+        """
+        for value in frame.states:
+            if not self._duplicable_value(value):
+                raise NonDuplicableContinuationError(
+                    "unrestricted resumption captures a nonduplicable state of a loop"
+                )
+        for local in self._pending_bind_reads(frame.loop.body):
+            if local not in frame.loop.binders and not self._duplicable_value(
+                frame.environment.get(local)
+            ):
+                raise NonDuplicableContinuationError(
+                    f"unrestricted resumption captures nonduplicable local "
+                    f"{local.name!r} in a pending loop"
                 )
 
     def _check_pending_bind_capture(self, frame: _BindFrame) -> None:
@@ -5781,7 +5943,7 @@ class Evaluator:
                 else:
                     body = term.body
                 pending.append((body, shadowed | {term.binder}))
-            elif isinstance(term, IndexFold):
+            elif isinstance(term, IndexFold | IndexScan | Loop):
                 pending.append((term.initial, shadowed))
                 pending.append((term.body, shadowed.union(term.binders)))
             elif isinstance(term, CaseBranch):

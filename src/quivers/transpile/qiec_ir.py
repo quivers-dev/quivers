@@ -1326,22 +1326,46 @@ class IRQiecRowwise(IRQiecValue):
     kind: Literal["rowwise"] = "rowwise"
 
 
-class IRQiecCholeskyFactor(IRQiecValue):
-    """The lower Cholesky factor of each matrix in a tensor's last two axes.
+class IRQiecKernelOption(dx.Model):
+    """One static option of a tensor-kernel application.
 
     Parameters
     ----------
-    value
-        The tensor of symmetric positive-definite matrices.
-    result_type
-        The tensor's type.
-    kind
-        The discriminator; always ``"cholesky_factor"``.
+    name
+        The option's name.
+    literal
+        Its value when it is a literal, else ``None``.
+    index
+        Its value when it is an index term, else ``None``.
     """
 
-    value: IRQiecValue
+    name: str
+    literal: bool | int | float | str | None = None
+    index: IRQiecStatic | None = None
+
+
+class IRQiecTensorKernel(IRQiecValue):
+    """The application of a registered tensor kernel.
+
+    Parameters
+    ----------
+    kernel
+        The kernel's registry name.
+    arguments
+        The runtime operands.
+    options
+        The static options, sorted by name.
+    result_type
+        The result's type: a tensor, a product, or a record.
+    kind
+        The discriminator; always ``"tensor_kernel"``.
+    """
+
+    kernel: str
+    arguments: tuple[IRQiecValue, ...]
+    options: tuple[IRQiecKernelOption, ...] = ()
     result_type: IRQiecStatic
-    kind: Literal["cholesky_factor"] = "cholesky_factor"
+    kind: Literal["tensor_kernel"] = "tensor_kernel"
 
 
 class IRQiecComprehension(IRQiecValue):
@@ -2575,9 +2599,21 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             value=cast(IRQiecValue, _convert(value.value)),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
-    if isinstance(value, tm.CholeskyFactor):
-        return IRQiecCholeskyFactor(
-            value=cast(IRQiecValue, _convert(value.value)),
+    if isinstance(value, tm.TensorKernel):
+        return IRQiecTensorKernel(
+            kernel=value.kernel,
+            arguments=tuple(
+                cast(IRQiecValue, _convert(argument)) for argument in value.arguments
+            ),
+            options=tuple(
+                IRQiecKernelOption(name=option.name, literal=option.value)
+                if isinstance(option.value, bool | int | float | str)
+                else IRQiecKernelOption(
+                    name=option.name,
+                    index=cast(IRQiecStatic, _convert(option.value)),
+                )
+                for option in value.options
+            ),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.Comprehension):
@@ -3144,7 +3180,7 @@ type QiecFeature = Literal[
     "symbolic-traverse",
     "directed-tree-log-partition",
     "rowwise",
-    "cholesky-factor",
+    "tensor-kernel",
     "comprehension",
     "let",
     "special",
@@ -3537,9 +3573,10 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecRowwise):
             required.add("rowwise")
             value(item.value)
-        elif isinstance(item, IRQiecCholeskyFactor):
-            required.add("cholesky-factor")
-            value(item.value)
+        elif isinstance(item, IRQiecTensorKernel):
+            required.add("tensor-kernel")
+            for argument in item.arguments:
+                value(argument)
         elif isinstance(item, IRQiecComprehension):
             required.add("comprehension")
             value(item.body)
@@ -4500,7 +4537,8 @@ __all__ = [
     "IRQiecSiteValue",
     "IRQiecReduction",
     "IRQiecRowwise",
-    "IRQiecCholeskyFactor",
+    "IRQiecKernelOption",
+    "IRQiecTensorKernel",
     "IRQiecComprehension",
     "IRQiecLetBinding",
     "IRQiecLetValue",
