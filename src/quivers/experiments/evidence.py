@@ -120,10 +120,8 @@ class EvidenceEstimator(ValueModel):
 class EvidenceError(ValueError):
     """A fit whose evidence an estimator cannot estimate.
 
-    Parameters
-    ----------
-    message : str
-        The property of the fit or program that the estimator requires.
+    Its message names the property of the fit or program that the
+    estimator requires.
     """
 
 
