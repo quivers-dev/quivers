@@ -370,13 +370,28 @@ def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Te
     """
     spec = kernel_spec(name)
 
+    operand_names = tuple(operand.name for operand in spec.operands)
+
     def call(
-        *operands: torch.Tensor | float | int | bool, **given: HostOption
+        *operands: torch.Tensor | float | int | bool,
+        **given: torch.Tensor | HostOption,
     ) -> tuple[torch.Tensor, ...] | torch.Tensor:
-        normalized = normalize_options(spec, given)
+        positional = list(operands)
+        for operand_name in operand_names[len(operands) :]:
+            if operand_name not in given:
+                break
+            positional.append(given.pop(operand_name))
+        options: dict[str, HostOption] = {}
+        for key, value in given.items():
+            if isinstance(value, torch.Tensor):
+                raise TypeError(
+                    f"{name}'s option {key!r} is a static host value, not a tensor"
+                )
+            options[key] = value
+        normalized = normalize_options(spec, options)
         return run_kernel(
             name,
-            tuple(_as_operand(operand) for operand in operands),
+            tuple(_as_operand(operand) for operand in positional),
             host_options(normalized, _literal_extent),
         )
 
