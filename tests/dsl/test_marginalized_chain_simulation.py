@@ -23,7 +23,7 @@ from quivers.continuous.chain_draws import ChainLawRefused
 from quivers.continuous.program_steps import Observe
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
-from quivers.inference import trace
+from quivers.inference import Trace, trace
 
 _F64 = torch.float64
 _RUNS = 20_000
@@ -32,6 +32,16 @@ _STANDARD_ERRORS = 5.0
 
 def _within(estimate: float, exact: float, error: float) -> bool:
     return abs(estimate - exact) <= _STANDARD_ERRORS * error
+
+
+def _site(recorded: Trace, name: str) -> torch.Tensor:
+    value = recorded.sites[name].value
+    assert isinstance(value, torch.Tensor)
+    return value
+
+
+def _observed(values: dict[str, torch.Tensor]) -> dict[str, object]:
+    return dict(values)
 
 
 def _program(source: str) -> MonadicProgram:
@@ -131,9 +141,11 @@ def test_a_sequence_is_drawn_given_the_bound_sequence() -> None:
     recorded = trace(
         _program(HMM),
         torch.zeros(_RUNS, LENGTH, 1, dtype=_F64),
-        observations={**HMM_VALUES, "y": torch.tensor(Y).expand(_RUNS, LENGTH)},
+        observations=_observed(
+            {**HMM_VALUES, "y": torch.tensor(Y).expand(_RUNS, LENGTH)}
+        ),
     )
-    counts = _counts(recorded.sites["w"].value)
+    counts = _counts(_site(recorded, "w"))
     assert _agrees(counts, conditional)
     # The law that ignores y is another law, which the check rejects.
     assert not _agrees(counts, marginal)
@@ -145,10 +157,10 @@ def test_both_sequences_are_drawn_from_their_joint_law() -> None:
     recorded = trace(
         _program(HMM),
         torch.zeros(_RUNS, LENGTH, 1, dtype=_F64),
-        observations=HMM_VALUES,
+        observations=_observed(HMM_VALUES),
     )
-    y = recorded.sites["y"].value.reshape(_RUNS, LENGTH).tolist()
-    w = recorded.sites["w"].value.reshape(_RUNS, LENGTH).tolist()
+    y = _site(recorded, "y").reshape(_RUNS, LENGTH).tolist()
+    w = _site(recorded, "w").reshape(_RUNS, LENGTH).tolist()
     counts: dict[tuple[int, ...], int] = {}
     for row_y, row_w in zip(y, w, strict=True):
         key = (*row_y, *row_w)
@@ -169,12 +181,14 @@ def test_a_drawn_run_scores_its_draws() -> None:
     program = _program(HMM)
     torch.manual_seed(2)
     recorded = trace(
-        program, torch.zeros(1, LENGTH, 1, dtype=_F64), observations=HMM_VALUES
+        program,
+        torch.zeros(1, LENGTH, 1, dtype=_F64),
+        observations=_observed(HMM_VALUES),
     )
-    y = tuple(int(v) for v in recorded.sites["y"].value.reshape(-1).tolist())
-    w = tuple(int(v) for v in recorded.sites["w"].value.reshape(-1).tolist())
+    y = tuple(int(v) for v in _site(recorded, "y").reshape(-1).tolist())
+    w = tuple(int(v) for v in _site(recorded, "w").reshape(-1).tolist())
     expected = math.log(_hmm_joint()[(y, w)])
-    assert float(recorded.sites["path"].value.reshape(())) == pytest.approx(
+    assert float(_site(recorded, "path").reshape(())) == pytest.approx(
         expected, abs=1e-10
     )
 
@@ -292,9 +306,9 @@ def test_a_gaussian_sequence_is_drawn_given_the_bound_sequence() -> None:
     recorded = trace(
         _program(LGSSM),
         torch.zeros(_RUNS, LENGTH, 1, dtype=_F64),
-        observations={**LG_VALUES, "y": LG_Y.expand(_RUNS, LENGTH, 2)},
+        observations=_observed({**LG_VALUES, "y": LG_Y.expand(_RUNS, LENGTH, 2)}),
     )
-    draws = recorded.sites["w"].value.reshape(_RUNS, LENGTH)
+    draws = _site(recorded, "w").reshape(_RUNS, LENGTH)
     assert _moments_agree(draws, conditional_mean, conditional)
     assert not _moments_agree(draws, mean[ys:], covariance[ys:, ys:])
 
@@ -305,10 +319,10 @@ def test_gaussian_sequences_are_drawn_from_their_joint_law() -> None:
     recorded = trace(
         _program(LGSSM),
         torch.zeros(_RUNS, LENGTH, 1, dtype=_F64),
-        observations=LG_VALUES,
+        observations=_observed(LG_VALUES),
     )
-    y = recorded.sites["y"].value.reshape(_RUNS, LENGTH * 2)
-    w = recorded.sites["w"].value.reshape(_RUNS, LENGTH)
+    y = _site(recorded, "y").reshape(_RUNS, LENGTH * 2)
+    w = _site(recorded, "w").reshape(_RUNS, LENGTH)
     draws = torch.cat([y, w], dim=1)
     assert _moments_agree(draws, mean, covariance)
     independent = covariance.clone()
@@ -357,6 +371,6 @@ def test_a_sequence_the_cell_reads_is_not_drawn() -> None:
         trace(
             program,
             torch.zeros(1, LENGTH, 1, dtype=_F64),
-            observations=LG_VALUES,
+            observations=_observed(LG_VALUES),
         )
     assert refused.value.code == "scan:marginal:draw:lg_step"

@@ -26,12 +26,14 @@ import torch
 import torch.distributions as D
 
 from quivers.continuous import LearnedFunction, LinearSource
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference import trace
+from quivers.qiec.entries import EntryRun
 
 _F64 = torch.float64
 _REFERENCE = 1e-10
@@ -74,6 +76,17 @@ C = torch.tensor([[1.0, 0.5], [0.0, 1.0]], dtype=_F64)
 C_SHIFT = torch.tensor([0.0, 0.2], dtype=_F64)
 Q, R = 0.4, 0.3
 LENGTH = 12
+
+
+def _compiled(source: str) -> MonadicProgram:
+    program = loads(source).morphism
+    assert isinstance(program, MonadicProgram)
+    return program
+
+
+def _joint(run: EntryRun) -> float:
+    assert run.log_joint is not None
+    return _joint(run)
 
 
 def _learned(*, reverse: bool = False) -> str:
@@ -167,14 +180,14 @@ def test_the_reference_machine_equals_the_kalman_filter() -> None:
         seed=0,
     )
     expected = _scale_prior() + float(_kalman(u, o))
-    assert float(run.log_joint) == pytest.approx(expected, abs=_REFERENCE)
+    assert _joint(run) == pytest.approx(expected, abs=_REFERENCE)
     transposed = _scale_prior() + float(_kalman(u, o, A.T))
-    assert float(run.log_joint) != pytest.approx(transposed, abs=_REFERENCE)
+    assert _joint(run) != pytest.approx(transposed, abs=_REFERENCE)
 
 
 def test_the_compiled_runtime_equals_the_kalman_filter() -> None:
     u, o = _series(seed=2)
-    model = loads(_learned()).morphism
+    model = _compiled(_learned())
     _set_weights(model)
     got = model.log_joint(
         u[None],
@@ -205,9 +218,9 @@ def test_a_reversed_chain_visits_the_positions_last_first_on_both_paths() -> Non
         sites={"q": Q, "r": R},
         seed=0,
     )
-    assert float(run.log_joint) == pytest.approx(expected, abs=_REFERENCE)
-    assert float(run.log_joint) != pytest.approx(forward, abs=_REFERENCE)
-    model = loads(source).morphism
+    assert _joint(run) == pytest.approx(expected, abs=_REFERENCE)
+    assert _joint(run) != pytest.approx(forward, abs=_REFERENCE)
+    model = _compiled(source)
     _set_weights(model)
     got = model.log_joint(
         u[None],
@@ -222,7 +235,7 @@ def test_a_reversed_chain_visits_the_positions_last_first_on_both_paths() -> Non
 
 def test_compiled_gradients_match_autograd_on_the_oracle() -> None:
     u, o = _series(seed=4)
-    model = loads(_learned()).morphism
+    model = _compiled(_learned())
     _set_weights(model)
     q = torch.tensor([[Q]], dtype=_F64, requires_grad=True)
     r = torch.tensor([[R]], dtype=_F64, requires_grad=True)
@@ -241,7 +254,7 @@ def test_compiled_gradients_match_autograd_on_the_oracle() -> None:
 
 def test_the_trace_records_the_log_marginal_and_no_state_sites() -> None:
     u, o = _series(seed=5)
-    model = loads(_learned()).morphism
+    model = _compiled(_learned())
     _set_weights(model)
     recorded = trace(
         model,
@@ -253,9 +266,9 @@ def test_the_trace_records_the_log_marginal_and_no_state_sites() -> None:
         },
     )
     assert not any(name.startswith("s@") or name == "s" for name in recorded.sites)
-    assert float(recorded.sites["path"].value.reshape(())) == pytest.approx(
-        float(_kalman(u, o)), abs=_COMPILED
-    )
+    path = recorded.sites["path"].value
+    assert isinstance(path, torch.Tensor)
+    assert float(path.reshape(())) == pytest.approx(float(_kalman(u, o)), abs=_COMPILED)
 
 
 # ---------------------------------------------------------------------------
@@ -349,16 +362,16 @@ def test_full_covariances_and_a_given_first_state_on_both_paths() -> None:
         sites={name: _host(value) for name, value in values.items()},
         seed=0,
     )
-    assert float(run.log_joint) == pytest.approx(expected, abs=_REFERENCE)
+    assert _joint(run) == pytest.approx(expected, abs=_REFERENCE)
     other = program.run(
         "kf",
         data={"obs": _host(y)},
         sites={name: _host(value) for name, value in wrong.items()},
         seed=0,
     )
-    assert float(other.log_joint) == pytest.approx(wrong_value, abs=_REFERENCE)
-    assert float(run.log_joint) != pytest.approx(wrong_value, abs=_REFERENCE)
-    got = program.morphism.log_joint(
+    assert _joint(other) == pytest.approx(wrong_value, abs=_REFERENCE)
+    assert _joint(run) != pytest.approx(wrong_value, abs=_REFERENCE)
+    got = _compiled(MATRICES).log_joint(
         y[None], {name: value[None] for name, value in values.items()}
     )
     assert float(got[0]) == pytest.approx(expected, abs=_COMPILED)
@@ -416,8 +429,8 @@ def test_the_ar1_with_a_missing_sample_fixture_on_both_paths() -> None:
         seed=0,
     )
     expected = _rho_prior(0.5) + _gaps_fixture()
-    assert float(run.log_joint) == pytest.approx(expected, abs=_REFERENCE)
-    got = program.morphism.log_joint(
+    assert _joint(run) == pytest.approx(expected, abs=_REFERENCE)
+    got = _compiled(AR1).log_joint(
         torch.tensor([_DRIVER], dtype=_F64),
         {
             "rho": torch.tensor([[0.5]], dtype=_F64),
@@ -433,7 +446,7 @@ def test_the_ar1_with_a_missing_sample_fixture_on_both_paths() -> None:
         sites={"rho": 0.5},
         seed=0,
     )
-    assert float(other.log_joint) != pytest.approx(expected, abs=_REFERENCE)
+    assert _joint(other) != pytest.approx(expected, abs=_REFERENCE)
 
 
 # ---------------------------------------------------------------------------
