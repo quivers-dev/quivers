@@ -42,8 +42,13 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetFactorBinder,
 )
 from quivers.dsl.pure_builtins import PRIMITIVE_BUILTINS, PRIMITIVE_OPERATORS
-from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
-from quivers.qiec.elimination import annotated_type
+from quivers.qiec.canonical import (
+    TENSOR_CONSTRUCTOR,
+    sampled_element,
+    tensor_shape,
+    tensor_type,
+)
+from quivers.qiec.elimination import annotated_type, nodes
 from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
@@ -145,6 +150,15 @@ _VALUE_RECORDS: tuple[type, ...] = (
     LetBinding,
 )
 
+#: Fields of a term that hold types, effect rows, provenance, or static
+#: scopes, which read no value local; a rewrite of locals skips them.
+_STATIC_FIELDS: frozenset[str] = frozenset(
+    {"result_type", "type", "motive", "origin", "effects", "telescope", "scope"}
+)
+
+#: Term records that hold no value at all, which a rewrite does not enter.
+_STATIC_RECORDS: tuple[type, ...] = (Local,)
+
 type _ValueTerm = (
     Value
     | LetBinding
@@ -162,8 +176,10 @@ type _ValueTerm = (
 def replace_locals(value: Value, replacements: Mapping[Local, Value]) -> Value:
     """Replace the reads of some locals in a lowered value.
 
-    The replaced locals are fresh binders the lowering introduced, so
-    no binder inside ``value`` can capture a replacement's free locals.
+    Every part of the value is rewritten, record fields and the bodies of
+    function values included. The replaced locals are fresh binders the
+    lowering introduced, so no binder inside ``value`` can capture a
+    replacement's free locals.
 
     Parameters
     ----------
@@ -198,12 +214,14 @@ def replace_locals(value: Value, replacements: Mapping[Local, Value]) -> Value:
             if any(new is not old for new, old in zip(items, term, strict=True)):
                 return items
             return term
-        if isinstance(term, _VALUE_RECORDS):
+        if isinstance(term, QiecModel) and not isinstance(term, _STATIC_RECORDS):
             record = cast("Value | LetBinding", term)
             changes: dict[str, _ValueTerm] = {}
             for name in type(record).__field_specs__:
+                if name in _STATIC_FIELDS:
+                    continue
                 current = getattr(record, name)
-                if isinstance(current, (tuple, *_VALUE_RECORDS)):
+                if isinstance(current, tuple | QiecModel):
                     rewritten = rewrite(current)
                     if rewritten is not current:
                         changes[name] = rewritten
@@ -232,12 +250,6 @@ INDEX_FOLD_CALL = "$index_fold"
 #: serialized loop, compiled once to torch code by
 #: `quivers.qiec.loops`, and ``a0, a1, ...`` are the locals it reads.
 LOOP_CALL = "$loop"
-#: The internal let function the compiled runtime builds a kernel's
-#: function operand with: ``$kernel_function(c0 -> ... -> ck -> x ->
-#: body, c0, ..., ck)``, where ``c0, ..., ck`` are the locals the body
-#: reads besides its argument, passed so that the kernel reads the
-#: tensors among them as its explicit parameters.
-KERNEL_FUNCTION_CALL = "$kernel_function"
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -1839,11 +1851,16 @@ def _tensor_rank(value: Value) -> int | None:
     Returns
     -------
     int | None
-        The rank, or ``None`` when the value states no type or a type
-        that is not a tensor.
+        The rank: a tensor's number of dimensions, and none for a number
+        or another applied type that is not a tensor; ``None`` when the
+        value states no type, or a tensor whose shape is not literal.
     """
     stated = annotated_type(value)
-    shape = tensor_shape(stated) if stated is not None else None
+    if not isinstance(stated, TypeApplication):
+        return None
+    if stated.constructor != TENSOR_CONSTRUCTOR:
+        return 0
+    shape = tensor_shape(stated)
     return None if shape is None else len(shape[1])
 
 
@@ -2044,7 +2061,9 @@ def _analyzed(
             f"constructor known where it is analyzed"
         )
     matching = [
-        branch for branch in term.branches if branch.constructor == scrutinee.constructor
+        branch
+        for branch in term.branches
+        if branch.constructor == scrutinee.constructor
     ]
     if not matching:
         raise CallNotLowered(
@@ -2242,10 +2261,10 @@ def _kernel_bodies(
             return tuple(rewrite(item) for item in term)
         if isinstance(term, TensorKernel):
             arguments = []
-            for operand, argument in zip(
-                kernel_spec(term.kernel).operands, term.arguments, strict=False
-            ):
-                if operand.kind == "function" and isinstance(argument, Lambda):
+            for argument in term.arguments:
+                # Only a function slot holds a lambda, by the kernel's
+                # typing rule.
+                if isinstance(argument, Lambda):
                     function_type = cast(FunctionType, argument.result_type)
                     scope = {
                         local: item
@@ -2263,7 +2282,6 @@ def _kernel_bodies(
                     arguments.append(argument.with_(body=Return(value=body)))
                 else:
                     arguments.append(cast(Value, rewrite(argument)))
-            arguments.extend(term.arguments[len(arguments) :])
             return term.with_(arguments=tuple(arguments))
         if isinstance(term, _VALUE_RECORDS):
             record = cast("Value | LetBinding", term)
@@ -2283,9 +2301,12 @@ def _kernel_function(
     cards: dict[str, int],
     target: str,
     program: str,
-    families: Mapping[str, Family],
-) -> LetExpr:
+    families: Mapping[str, DistributionFamily],
+) -> LetExprNode:
     """A kernel's function operand as the compiled runtime builds it.
+
+    The runtime builds a lambda as a function that names the tensors it
+    captures, which the kernel reads as its explicit parameters.
 
     Parameters
     ----------
@@ -2298,14 +2319,13 @@ def _kernel_function(
         The target, which must be the compiled runtime.
     program : str
         The program's name, for diagnostics.
-    families : Mapping[str, Family]
+    families : Mapping[str, DistributionFamily]
         The distribution families.
 
     Returns
     -------
-    LetExpr
-        ``$kernel_function`` of the curried function and the locals its
-        body reads besides its argument.
+    LetExprNode
+        The lambda.
 
     Raises
     ------
@@ -2317,19 +2337,11 @@ def _kernel_function(
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"qiec:expression:Lambda:{program}"]
         )
-    body = function.body.value
-    captured = sorted(
-        free_local_names(body) - _bound_names(body) - {function.parameter.name}
-    )
-    curried: LetExpr = LetExprLambda(
+    return LetExprLambda(
         param=function.parameter.name,
-        body=_expression(body, cards, target, program, families=families),
-    )
-    for name in reversed(captured):
-        curried = LetExprLambda(param=name, body=curried)
-    return LetExprCall(
-        func=KERNEL_FUNCTION_CALL,
-        args=(curried, *(LetExprVar(name=name) for name in captured)),
+        body=_expression(
+            function.body.value, cards, target, program, families=families
+        ),
     )
 
 

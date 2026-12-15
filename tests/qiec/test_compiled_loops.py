@@ -537,3 +537,27 @@ def test_a_loop_over_a_function_chosen_at_run_time_runs_on_the_compiled_plan(
     torch.testing.assert_close(
         value.reshape(()), expected.reshape(()), rtol=1e-12, atol=1e-12
     )
+
+
+RECORDS = """
+record St {a : Real[Fin 2], b : Real}
+
+export define last(xs : Real[Fin 3]) : St !{} =
+    return fold(xs, {a = [0.0, 1.0], b = 1.0}, s -> x -> {a = s.a + x, b = s.b * 2.0})
+"""
+
+
+def test_a_record_accumulator_reads_each_item_at_its_step() -> None:
+    module = _module(RECORDS)
+    xs = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
+    last = invoke_entry(module, "last", (xs,)).value
+    assert last.labels == ("a", "b")
+    torch.testing.assert_close(
+        last.values[0],
+        torch.tensor([6.0, 7.0], dtype=torch.float64),
+        rtol=0.0,
+        atol=0.0,
+    )
+    torch.testing.assert_close(
+        last.values[1], torch.tensor(8.0, dtype=torch.float64), rtol=0.0, atol=0.0
+    )
