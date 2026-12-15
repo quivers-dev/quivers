@@ -18,9 +18,11 @@ import torch
 from quivers._traced import opaque_call
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.kinds import NAT
+from quivers.qiec.kernel_functions import KernelFunction, StructureValue
 from quivers.qiec.tensor_kernels import (
     HostOption,
     KernelCall,
+    KernelOperand,
     KernelOutput,
     KernelTypeError,
     KernelTyping,
@@ -307,25 +309,28 @@ def host_options(
 
 def run_kernel(
     name: str,
-    operands: tuple[torch.Tensor, ...],
+    operands: tuple[KernelOperand, ...],
     options: Mapping[str, HostOption],
-) -> tuple[torch.Tensor, ...] | torch.Tensor:
+) -> KernelResult:
     """Run a kernel's implementation, its record outputs in label order.
 
     Parameters
     ----------
     name : str
         The kernel's name.
-    operands : tuple[torch.Tensor, ...]
-        The given operands.
+    operands : tuple[KernelOperand, ...]
+        The given operands: tensors, and for function and structure
+        operands the values the kernel's declaration names.
     options : Mapping[str, HostOption]
         Every option by name.
 
     Returns
     -------
-    tuple[torch.Tensor, ...] | torch.Tensor
+    KernelResult
         One tensor, or for a record result its fields in the record's
-        (sorted) label order, or for a product result its components.
+        (sorted) label order, or for a product result its components, or
+        for a result of a structure operand's type the value as the
+        runtime holds it.
 
     Raises
     ------
@@ -357,30 +362,38 @@ def run_kernel(
     return tuple(by_label[label] for label in sorted(spec.outputs))
 
 
-def _plain(tensor: torch.Tensor) -> torch.Tensor:
-    """A tensor without a pending conjugation or negation.
+def _plain(value: StructureValue) -> StructureValue:
+    """An output without a pending conjugation or negation.
 
     Parameters
     ----------
-    tensor : torch.Tensor
-        A kernel's output.
+    value : StructureValue
+        A kernel's output, or one part of it: a tensor, or a record or
+        product value of a structure operand's type.
 
     Returns
     -------
-    torch.Tensor
-        The same values with the conjugate and negative bits resolved.
+    StructureValue
+        The same values with the conjugate and negative bits of every
+        tensor resolved.
     """
-    if tensor.is_conj() or tensor.is_neg():
-        return tensor.resolve_conj().resolve_neg()
-    return tensor
+    if isinstance(value, torch.Tensor):
+        if value.is_conj() or value.is_neg():
+            return value.resolve_conj().resolve_neg()
+        return value
+    if isinstance(value, tuple):
+        return tuple(_plain(part) for part in value)
+    return value
 
 
-type KernelResult = tuple[torch.Tensor, ...] | torch.Tensor
+type KernelResult = tuple[torch.Tensor, ...] | torch.Tensor | StructureValue
 """A kernel's value as the runtime holds it: one tensor, or the fields of a
-record result in label order, or the components of a product result."""
+record result in label order, or the components of a product result, or a
+value of a structure operand's type."""
 
-type HostOperand = torch.Tensor | float | int | bool
-"""An operand as the compiled runtime holds it: a tensor or a host number."""
+type HostOperand = torch.Tensor | float | int | bool | KernelFunction | StructureValue
+"""An operand as the compiled runtime holds it: a tensor or a host number,
+or a function or first-order value for a function or structure operand."""
 
 
 def bound_kernel(
@@ -426,13 +439,15 @@ def bound_kernel(
     declared = spec.outputs
     order = tuple(declared.index(label) for label in sorted(declared))
 
-    def apply(*padded: torch.Tensor | None) -> KernelOutput:
+    def apply(*padded: KernelOperand | None) -> KernelOutput:
         return implementation(template.rebound(operands=padded))
+
+    kinds = tuple(operand.kind for operand in spec.operands)
 
     def call(*operands: HostOperand) -> KernelResult:
         padded = tuple(
-            operand if isinstance(operand, torch.Tensor) else _as_operand(operand)
-            for operand in operands
+            _as_operand(operand) if kind == "tensor" else operand
+            for operand, kind in zip(operands, kinds, strict=False)
         )
         if len(padded) < width:
             padded = (*padded, *((None,) * (width - len(padded))))
@@ -499,9 +514,10 @@ def eager_kernel(name: str) -> Callable[..., KernelResult]:
                 positional.append(operand)
         options: dict[str, HostOption] = {}
         for key, value in given.items():
-            if isinstance(value, torch.Tensor):
+            if not isinstance(value, bool | int | float | str):
                 raise TypeError(
-                    f"{name}'s option {key!r} is a static host value, not a tensor"
+                    f"{name}'s option {key!r} is a static host value, not a "
+                    f"{type(value).__name__}"
                 )
             options[key] = value
         key = tuple(sorted(options.items()))
@@ -516,7 +532,7 @@ def eager_kernel(name: str) -> Callable[..., KernelResult]:
     return call
 
 
-def _as_operand(operand: torch.Tensor | float | int | bool) -> torch.Tensor:
+def _as_operand(operand: HostOperand) -> torch.Tensor:
     """An operand as a tensor, a host number kept at double precision.
 
     A host number (a literal in the source) is converted at double
@@ -525,19 +541,26 @@ def _as_operand(operand: torch.Tensor | float | int | bool) -> torch.Tensor:
 
     Parameters
     ----------
-    operand : torch.Tensor | float | int | bool
-        The operand as the runtime holds it.
+    operand : HostOperand
+        The operand as the runtime holds it, at a tensor operand.
 
     Returns
     -------
     torch.Tensor
         The operand as a tensor.
+
+    Raises
+    ------
+    TypeError
+        If the operand is neither a tensor nor a number.
     """
     if isinstance(operand, torch.Tensor):
         return operand
     if isinstance(operand, float):
         return torch.tensor(operand, dtype=torch.float64)
-    return torch.as_tensor(operand)
+    if isinstance(operand, bool | int):
+        return torch.as_tensor(operand)
+    raise TypeError(f"a tensor operand takes a tensor or a number, not a {type(operand).__name__}")
 
 
 def _literal_extent(term: IndexTerm) -> int:
