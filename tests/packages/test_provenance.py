@@ -27,6 +27,7 @@ from quivers.packages.provenance import (
     Derivation,
     Drop,
     Endorsement,
+    Evidence,
     Export,
     FileSource,
     FromFile,
@@ -1286,3 +1287,15 @@ def test_prov_document_maps_the_relations() -> None:
 def test_core_models_are_didactic() -> None:
     for model in (Derivation, Succession, WorkspaceDerivation, Export, Pair):
         assert issubclass(model, dx.Model)
+
+
+def test_a_succession_round_trips_through_json() -> None:
+    old = _published(BOB, _entry("0.1.0"))
+    new = _published(ALICE, _entry("0.1.0", commit="b" * 40))
+    succession = _succession(
+        _publication(BOB),
+        _publication(ALICE),
+        carried=(_strong(old),),
+        pairs=(WithinVersionPair(predecessor=_strong(old), successor=_strong(new)),),
+    ).with_(evidence=(Evidence(kind="endorsement", uri="at://e", cid="c", party=BOB),))
+    assert Succession.model_validate_json(succession.model_dump_json()) == succession
