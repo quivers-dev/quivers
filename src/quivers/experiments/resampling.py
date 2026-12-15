@@ -6,7 +6,7 @@ the group (`quivers.experiments._nulls`). Under the null hypothesis that the
 data's distribution is invariant under :math:`G`, the observed statistic
 :math:`t = T(e)` at the identity is exchangeable with :math:`T(g)` over
 :math:`g \\in G`, which gives an exact test
-([Hemerik and Goeman (2018)](https://doi.org/10.1111/rssb.12262)).
+([Hemerik and Goeman (2018)](https://doi.org/10.1007/s11749-017-0571-1)).
 
 When :math:`|G|` is at most the clause's ``draws``, every element is
 enumerated and
