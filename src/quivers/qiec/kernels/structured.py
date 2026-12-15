@@ -992,6 +992,7 @@ def _kernel(
     *,
     options: tuple[OptionSpec, ...] = (),
     gradient: str = "",
+    host: bool = False,
 ) -> TensorKernelSpec:
     """Declare one kernel; no target spells it.
 
@@ -1009,6 +1010,9 @@ def _kernel(
         Its static options.
     gradient : str
         Where its derivative is undefined.
+    host : bool
+        Whether the implementation reads an operand on the host: the index
+        pattern of a sparse matrix or a mask of a series.
 
     Returns
     -------
@@ -1024,6 +1028,7 @@ def _kernel(
         rule=rule,
         implementation=implementation,
         gradient=gradient,
+        host=host,
     )
 
 
@@ -1042,6 +1047,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _matvec_rule("sparse_matvec"),
         _matvec,
         gradient=_INDICES,
+        host=True,
     ),
     _kernel(
         "sparse_quadratic_form",
@@ -1051,6 +1057,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _quadratic_rule,
         _quadratic,
         gradient=_INDICES,
+        host=True,
     ),
     _kernel(
         "sparse_solve",
@@ -1061,6 +1068,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _solve,
         options=(OptionSpec(name="positive_definite", kind="bool", default=False),),
         gradient=_INDICES,
+        host=True,
     ),
     _kernel(
         "sparse_logdet",
@@ -1071,6 +1079,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _logdet,
         options=(OptionSpec(name="order", kind="index"),),
         gradient=_INDICES,
+        host=True,
     ),
     _kernel(
         "gmrf_log_density",
@@ -1080,6 +1089,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _gmrf_rule,
         _gmrf,
         gradient="the indices and the null space are constants",
+        host=True,
     ),
     _kernel(
         "arma_log_density",
@@ -1097,6 +1107,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _arma_density_rule,
         _arma_density,
         gradient=_SERIES,
+        host=True,
     ),
     _kernel(
         "series_covariance_log_density",
@@ -1106,6 +1117,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _covariance_density_rule,
         _covariance_density,
         gradient=_SERIES,
+        host=True,
     ),
     _kernel(
         "sar_log_density",
@@ -1115,6 +1127,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _sar_density_rule,
         _sar_density,
         gradient=_SERIES + "; the weight indices are constants",
+        host=True,
     ),
     _kernel(
         "pacf_to_ar",

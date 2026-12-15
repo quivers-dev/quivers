@@ -301,6 +301,12 @@ class TensorKernelSpec(QiecModel):
         stored counted from the innermost, so the stored options do not
         depend on how the source spelled them and stay valid when a
         runtime adds leading axes.
+    host
+        Whether the implementation reads operand values on the host (as
+        NumPy arrays, such as a sparse matrix's index pattern) outside an
+        autograd function. The compiled runtime applies such a kernel as
+        one opaque call of a traced graph, which replays the
+        implementation, instead of recording the torch calls it makes.
     """
 
     name: str
@@ -325,6 +331,7 @@ class TensorKernelSpec(QiecModel):
     canonical: Callable[[KernelTyping], Mapping[str, KernelOptionValue]] | None = (
         dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
     )
+    host: bool = False
 
     @property
     def arities(self) -> frozenset[int]:

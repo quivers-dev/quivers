@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 
 import torch
 
+from quivers._traced import opaque_call
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.kinds import NAT
 from quivers.qiec.tensor_kernels import (
@@ -369,7 +370,9 @@ def _plain(tensor: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         The same values with the conjugate and negative bits resolved.
     """
-    return tensor.resolve_conj().resolve_neg()
+    if tensor.is_conj() or tensor.is_neg():
+        return tensor.resolve_conj().resolve_neg()
+    return tensor
 
 
 type KernelResult = tuple[torch.Tensor, ...] | torch.Tensor
@@ -390,7 +393,10 @@ def bound_kernel(
     defaults and read as host values, the implementation's call record is
     built and validated, and the order of the record outputs is fixed. The
     returned function only fills the call record with the operands, runs
-    the implementation, and resolves conjugate and negative views.
+    the implementation, and resolves conjugate and negative views. A kernel
+    declared ``host`` runs through
+    [`opaque_call`][quivers._traced.opaque_call], so a traced graph
+    records it as one call.
 
     Parameters
     ----------
@@ -416,8 +422,12 @@ def bound_kernel(
     width = len(spec.operands)
     template = KernelCall(operands=(None,) * width, options=options)
     implementation = spec.implementation
+    host = spec.host
     declared = spec.outputs
     order = tuple(declared.index(label) for label in sorted(declared))
+
+    def apply(*padded: torch.Tensor | None) -> KernelOutput:
+        return implementation(template.rebound(operands=padded))
 
     def call(*operands: HostOperand) -> KernelResult:
         padded = tuple(
@@ -426,20 +436,22 @@ def bound_kernel(
         )
         if len(padded) < width:
             padded = (*padded, *((None,) * (width - len(padded))))
-        output = implementation(template.rebound(operands=padded))
+        # A kernel reading its operands on the host is one call of a traced
+        # graph, replayed as a whole on the replayed operands.
+        output = opaque_call(apply, *padded) if host else apply(*padded)
         if not isinstance(output, tuple):
             if declared:
                 raise ValueError(
                     f"the implementation of {name} returns one tensor, not its "
                     f"{len(declared)} declared outputs"
                 )
-            return output.resolve_conj().resolve_neg()
+            return _plain(output)
         if declared and len(output) != len(declared):
             raise ValueError(
                 f"the implementation of {name} returns a value other than its "
                 f"{len(declared)} declared outputs"
             )
-        plain = tuple(part.resolve_conj().resolve_neg() for part in output)
+        plain = tuple(_plain(part) for part in output)
         if not declared:
             return plain
         return tuple(plain[position] for position in order)

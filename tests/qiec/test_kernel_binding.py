@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
+from quivers._traced import TracedGraph, trace
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec.kernel_application import (
     bound_kernel,
@@ -144,5 +145,61 @@ def test_bound_factorizations_refuse_singular_input_with_the_kernel_code() -> No
 def test_bound_kernel_resolves_conjugate_views() -> None:
     matrix = torch.tensor([[1 + 2j, 3 - 1j], [0.5j, 2.0]], dtype=torch.complex128)
     result = bound_kernel("adjoint", {})(matrix)
+    assert isinstance(result, torch.Tensor)
     assert not result.is_conj()
     torch.testing.assert_close(result, matrix.mH.resolve_conj())
+
+
+def _tridiagonal(size: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    diagonal = torch.arange(size)
+    off = torch.arange(size - 1)
+    rows = torch.cat([diagonal, off, off + 1])
+    cols = torch.cat([diagonal, off + 1, off])
+    values = torch.cat(
+        [
+            torch.full((size,), 4.0, dtype=torch.float64),
+            torch.full((2 * size - 2,), -1.0, dtype=torch.float64),
+        ]
+    )
+    return rows, cols, values
+
+
+def test_a_host_kernel_is_one_call_of_a_traced_graph() -> None:
+    rows, cols, values = _tridiagonal(6)
+    solve = bound_kernel("sparse_solve", {"positive_definite": True})
+    rhs = torch.arange(6.0, dtype=torch.float64)
+    result, graph = trace(solve, (rows, cols, values, rhs))
+    assert isinstance(graph, TracedGraph)
+    shifted = torch.arange(6.0, dtype=torch.float64) + 1.0
+    torch.testing.assert_close(
+        graph.replay((rows, cols, values * 2.0, shifted)),
+        solve(rows, cols, values * 2.0, shifted),
+        rtol=0,
+        atol=0,
+    )
+    torch.testing.assert_close(result, solve(rows, cols, values, rhs), rtol=0, atol=0)
+
+
+def test_an_undeclared_host_kernel_is_refused_by_the_tracer() -> None:
+    rows, cols, values = _tridiagonal(6)
+    implementation = kernel_spec("sparse_solve").implementation
+    call = KernelCall(operands=(None,) * 4, options={"positive_definite": True})
+
+    def unmarked(*operands: torch.Tensor) -> torch.Tensor:
+        output = implementation(call.rebound(operands=operands))
+        assert isinstance(output, torch.Tensor)
+        return output
+
+    _, graph = trace(unmarked, (rows, cols, values, torch.ones(6, dtype=torch.float64)))
+    assert isinstance(graph, str)
+
+
+def test_a_torch_kernel_is_recorded_as_its_torch_calls() -> None:
+    matrix = _spd(4, 7)
+    _, graph = trace(bound_kernel("cholesky", {}), (matrix,))
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls == 1
+    assert "check_errors=True" in graph.source
+    torch.testing.assert_close(
+        graph.replay((_spd(4, 8),)), torch.linalg.cholesky(_spd(4, 8))
+    )
