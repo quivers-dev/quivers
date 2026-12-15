@@ -55,6 +55,7 @@ from quivers.dsl.ast_nodes import (
 )
 from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
+from quivers.qiec.primitives import NUMERICAL_SPECIAL_FUNCTIONS
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import HostOption, KernelNative, KernelRefused
 from quivers.transpile._api import UnsupportedConstruct
@@ -666,6 +667,7 @@ def _julia(root: str) -> dict[str, BuiltinSpelling]:
         "max": Dedicated(reason="the broadcast `max.(a, b)`"),
         "min": Dedicated(reason="the broadcast `min.(a, b)`"),
         "select": Dedicated(reason="the broadcast `ifelse.(c, a, b)`"),
+        **_julia_special(special),
     }
 
 
@@ -869,6 +871,425 @@ _BUGS: dict[str, BuiltinSpelling] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Numerical special functions
+# ---------------------------------------------------------------------------
+
+_PI = 3.141592653589793
+_SQRT_TWO = 1.4142135623730951
+
+
+def _int(value: int) -> LetExprLiteral:
+    return LetExprLiteral(value=value, integral=True)
+
+
+def _select(
+    condition: LetExprNode, then: LetExprNode, otherwise: LetExprNode
+) -> LetExprCall:
+    return _call("select", condition, then, otherwise)
+
+
+#: Definitions of the numerical special functions in terms of other
+#: builtins, shared by every target that lacks a function of its own.
+_SPECIAL_FORMS: dict[str, LetExprNode] = {
+    # Equal arguments, both infinite included, add `log 2`; otherwise
+    # `max(x, y) + log1p(exp(-|x - y|))` cannot overflow.
+    "log_add": _select(
+        _op("==", _X, _Y),
+        _op("+", _X, _lit(_LN2)),
+        _op(
+            "+",
+            _call("max", _X, _Y),
+            _call("log1p", _call("exp", _neg(_call("abs", _op("-", _X, _Y))))),
+        ),
+    ),
+    "log_diff": _op("+", _X, _call("log1mexp", _op("-", _Y, _X))),
+    "log1pexp": _call("softplus", _X),
+    # Zero times the logarithm is zero, whatever the logarithm.
+    "xlogy": _select(
+        _op("==", _X, _lit(0.0)), _lit(0.0), _op("*", _X, _call("log", _Y))
+    ),
+    "xlog1py": _select(
+        _op("==", _X, _lit(0.0)), _lit(0.0), _op("*", _X, _call("log1p", _Y))
+    ),
+    "ndtr": _op("*", _lit(0.5), _call("erfc", _neg(_op("*", _X, _lit(_SQRT_HALF))))),
+    "ndtri": _op(
+        "*",
+        _lit(_SQRT_TWO),
+        _call("erfinv", _op("-", _op("*", _lit(2.0), _X), _lit(1.0))),
+    ),
+    # The normalized sinc, `sin(pi x) / (pi x)`, one at zero.
+    "sinc": _select(
+        _op("==", _X, _lit(0.0)),
+        _lit(1.0),
+        _op(
+            "/",
+            _call("sin", _op("*", _lit(_PI), _X)),
+            _op("*", _lit(_PI), _X),
+        ),
+    ),
+    # `x - x` is zero exactly when `x` is finite, and NaN otherwise.
+    "finite": _op("==", _op("-", _X, _X), _lit(0.0)),
+    "i0e": _op("*", _call("exp", _neg(_call("abs", _X))), _call("i0", _X)),
+    "i1e": _op("*", _call("exp", _neg(_call("abs", _X))), _call("i1", _X)),
+    "log_gammainc": _call("log", _call("gammainc", _X, _Y)),
+    "log_gammaincc": _call("log", _call("gammaincc", _X, _Y)),
+    # `1 - I_x(a, b) = I_{1-x}(b, a)`.
+    "betaincc": _call("betainc", _Y, _X, _op("-", _lit(1.0), _Z)),
+    "log_betainc": _call("log", _call("betainc", _X, _Y, _Z)),
+    "log_betaincc": _call("log", _call("betaincc", _X, _Y, _Z)),
+    # `C(n, i) x^i (1 - x)^(n - i)`, the binomial coefficient through
+    # `lgamma`, which is infinite at `i > n` so that the term is zero.
+    "bernstein": _op(
+        "*",
+        _call(
+            "exp",
+            _op(
+                "-",
+                _op(
+                    "-",
+                    _call("lgamma", _op("+", _X, _lit(1.0))),
+                    _call("lgamma", _op("+", _Y, _lit(1.0))),
+                ),
+                _call("lgamma", _op("+", _op("-", _X, _Y), _lit(1.0))),
+            ),
+        ),
+        _op(
+            "*",
+            _call("pow", _Z, _Y),
+            _call("pow", _op("-", _lit(1.0), _Z), _op("-", _X, _Y)),
+        ),
+    ),
+}
+
+#: The numerical special functions, every one a surface builtin.
+_SPECIAL_NAMES: tuple[str, ...] = tuple(sorted(NUMERICAL_SPECIAL_FUNCTIONS))
+
+
+def _special_forms(*names: str) -> dict[str, BuiltinSpelling]:
+    return {name: _form(_SPECIAL_FORMS[name]) for name in names}
+
+
+def _special(
+    library: str, spelled: Mapping[str, BuiltinSpelling]
+) -> dict[str, BuiltinSpelling]:
+    """A target's spelling of every numerical special function.
+
+    Parameters
+    ----------
+    library : str
+        What the target computes with, named in its refusals.
+    spelled : Mapping[str, BuiltinSpelling]
+        The functions it spells.
+
+    Returns
+    -------
+    dict[str, BuiltinSpelling]
+        ``spelled``, and a refusal of every other numerical special function.
+    """
+    return {
+        name: spelled.get(name)
+        or Refusal(reason=f"{library} has no function computing it")
+        for name in _SPECIAL_NAMES
+    }
+
+
+_TORCH_SPECIAL = ("torch", "special")
+
+_PYRO.update(
+    _special(
+        "torch",
+        {
+            **{
+                name: _native(*_TORCH_SPECIAL, name)
+                for name in (
+                    "gammainc",
+                    "gammaincc",
+                    "xlogy",
+                    "xlog1py",
+                    "ndtr",
+                    "ndtri",
+                    "erfcx",
+                    "sinc",
+                    "i0",
+                    "i0e",
+                    "i1",
+                    "i1e",
+                )
+            },
+            "log_add": _native("torch", "logaddexp"),
+            "finite": _native("torch", "isfinite"),
+            # Torch's polynomials take the point first, as a tensor, and the
+            # degree second.
+            **{
+                name: _form(
+                    _call(
+                        ".".join((*_TORCH_SPECIAL, native)),
+                        _call("torch.as_tensor", _Y),
+                        _X,
+                    )
+                )
+                for name, native in (
+                    ("legendre", "legendre_polynomial_p"),
+                    ("chebyshev_t", "chebyshev_polynomial_t"),
+                    ("chebyshev_u", "chebyshev_polynomial_u"),
+                    ("hermite", "hermite_polynomial_h"),
+                    ("hermite_e", "hermite_polynomial_he"),
+                )
+            },
+            **_special_forms(
+                "log_diff", "log1pexp", "log_gammainc", "log_gammaincc", "bernstein"
+            ),
+        },
+    )
+)
+
+_NUMPYRO.update(
+    _special(
+        "jax.scipy.special",
+        {
+            **{
+                name: _imported(_JAX_SPECIAL, name)
+                for name in (
+                    "gammainc",
+                    "gammaincc",
+                    "betainc",
+                    "polygamma",
+                    "xlogy",
+                    "xlog1py",
+                    "ndtr",
+                    "ndtri",
+                    "i0",
+                    "i0e",
+                    "i1",
+                    "i1e",
+                )
+            },
+            "log_add": _native("jnp", "logaddexp"),
+            "sinc": _native("jnp", "sinc"),
+            "finite": _native("jnp", "isfinite"),
+            **_special_forms(
+                "log_diff",
+                "log1pexp",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+_PYMC.update(
+    _special(
+        "PyTensor",
+        {
+            **{
+                name: _pt(name)
+                for name in (
+                    "gammainc",
+                    "gammaincc",
+                    "betainc",
+                    "polygamma",
+                    "erfcx",
+                    "i0",
+                    "i1",
+                )
+            },
+            "log_add": _pt("logaddexp"),
+            **_special_forms(
+                "log_diff",
+                "log1pexp",
+                "xlogy",
+                "xlog1py",
+                "ndtr",
+                "ndtri",
+                "sinc",
+                "finite",
+                "i0e",
+                "i1e",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+_EDWARD2.update(
+    _special(
+        "TensorFlow",
+        {
+            "gammainc": _tfmath("igamma"),
+            "gammaincc": _tfmath("igammac"),
+            "betainc": _tfmath("betainc"),
+            **{name: _tfmath(name) for name in ("xlogy", "xlog1py", "ndtri")},
+            **{name: _tfmath(f"bessel_{name}") for name in ("i0", "i0e", "i1", "i1e")},
+            "finite": _tfmath("is_finite"),
+            **_special_forms(
+                "log_add",
+                "log_diff",
+                "log1pexp",
+                "ndtr",
+                "sinc",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+_STAN.update(
+    _special(
+        "Stan",
+        {
+            "gammainc": _native("gamma_p"),
+            "gammaincc": _native("gamma_q"),
+            "betainc": _native("inc_beta"),
+            # Stan's two-argument `log_sum_exp` and `log_diff_exp`.
+            "log_add": _native("log_sum_exp"),
+            "log_diff": _native("log_diff_exp"),
+            "log1pexp": _native("log1p_exp"),
+            # `lmultiply(0, 0)` is zero, as `xlogy(0, 0)` is.
+            "xlogy": _native("lmultiply"),
+            "ndtr": _native("Phi"),
+            "ndtri": _native("inv_Phi"),
+            "i0": _form(_call("modified_bessel_first_kind", _int(0), _X)),
+            "i1": _form(_call("modified_bessel_first_kind", _int(1), _X)),
+            **_special_forms(
+                "xlog1py",
+                "sinc",
+                "finite",
+                "i0e",
+                "i1e",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+
+def _julia_special(special: tuple[str, ...]) -> dict[str, BuiltinSpelling]:
+    """Julia's spelling of every numerical special function.
+
+    Parameters
+    ----------
+    special : tuple[str, ...]
+        The path of ``SpecialFunctions``.
+
+    Returns
+    -------
+    dict[str, BuiltinSpelling]
+        The spellings and refusals.
+    """
+
+    def function(name: str) -> str:
+        return ".".join((*special, name))
+
+    return _special(
+        "SpecialFunctions",
+        {
+            # `gamma_inc` and `beta_inc` return the pair of a value and its
+            # complement.
+            "gammainc": _form(_call("first", _call(function("gamma_inc"), _X, _Y))),
+            "gammaincc": _form(_call("last", _call(function("gamma_inc"), _X, _Y))),
+            "betainc": _form(_call("first", _call(function("beta_inc"), _X, _Y, _Z))),
+            "betaincc": _form(_call("last", _call(function("beta_inc"), _X, _Y, _Z))),
+            "polygamma": _native(*special, "polygamma"),
+            "erfcx": _native(*special, "erfcx"),
+            "i0": _form(_call(function("besseli"), _int(0), _X)),
+            "i1": _form(_call(function("besseli"), _int(1), _X)),
+            # `besselix(nu, x)` is `besseli(nu, x) exp(-|x|)` at a real `x`.
+            "i0e": _form(_call(function("besselix"), _int(0), _X)),
+            "i1e": _form(_call(function("besselix"), _int(1), _X)),
+            "ndtri": _form(
+                _op(
+                    "*",
+                    _lit(-_SQRT_TWO),
+                    _call(function("erfcinv"), _op("*", _lit(2.0), _X)),
+                )
+            ),
+            # Julia's `sinc` is the normalized one.
+            "sinc": _native("sinc"),
+            "finite": _native("isfinite"),
+            **_special_forms(
+                "log_add",
+                "log_diff",
+                "log1pexp",
+                "xlogy",
+                "xlog1py",
+                "ndtr",
+                "log_gammainc",
+                "log_gammaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+
+
+_ELEMENTARY_SPECIAL = (
+    "log_add",
+    "log_diff",
+    "log1pexp",
+    "xlogy",
+    "xlog1py",
+    "ndtr",
+    "sinc",
+    "finite",
+    "bernstein",
+)
+
+_WEBPPL.update(_special("The WebPPL runtime", _special_forms(*_ELEMENTARY_SPECIAL)))
+_CHURCH.update(_special("The Church runtime", _special_forms(*_ELEMENTARY_SPECIAL)))
+_BUGS.update(
+    _special(
+        "BUGS",
+        {
+            "ndtr": _native("phi"),
+            "ndtri": _native("probit"),
+            # BUGS has no `log1mexp`.
+            "log_diff": _form(
+                _op(
+                    "+",
+                    _X,
+                    _call("log", _op("-", _lit(1.0), _call("exp", _op("-", _Y, _X)))),
+                )
+            ),
+            **_special_forms(
+                "log_add", "log1pexp", "xlogy", "xlog1py", "sinc", "finite", "bernstein"
+            ),
+        },
+    )
+)
+
+#: JAGS's distribution functions, which OpenBUGS lacks.
+_JAGS_SPECIAL: dict[str, BuiltinSpelling] = {
+    # `pgamma(x, shape, rate)` and `pbeta(x, a, b)`.
+    "gammainc": _form(_call("pgamma", _Y, _X, _lit(1.0))),
+    "gammaincc": _form(_op("-", _lit(1.0), _call("pgamma", _Y, _X, _lit(1.0)))),
+    "betainc": _form(_call("pbeta", _Z, _X, _Y)),
+    **_special_forms(
+        "log_gammainc", "log_gammaincc", "betaincc", "log_betainc", "log_betaincc"
+    ),
+}
+
+
 _PROBABILITY_BUILTINS = frozenset(
     {
         "log_probability",
@@ -1001,7 +1422,7 @@ BUILTIN_SPELLINGS: Mapping[str, Mapping[str, BuiltinSpelling]] = {
         "webppl": _WEBPPL,
         "church": _CHURCH,
         "bugs": _BUGS,
-        "jags": {**_BUGS, "select": _native("ifelse")},
+        "jags": {**_BUGS, "select": _native("ifelse"), **_JAGS_SPECIAL},
     }.items()
 }
 
@@ -1224,12 +1645,8 @@ def _instantiate(
     arguments are already spelled and are not walked again.
     """
     if isinstance(body, LetExprVar):
-        if body.name == _X.name:
-            return args[0]
-        if body.name == _Y.name:
-            return args[1]
-        if body.name == _Z.name:
-            return args[2]
+        if body.name.startswith("__arg") and body.name[5:].isdigit():
+            return args[int(body.name[5:])]
         return body
     if isinstance(body, LetExprBinOp):
         return LetExprBinOp(

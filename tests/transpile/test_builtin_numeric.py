@@ -18,7 +18,9 @@ from __future__ import annotations
 from collections.abc import Callable
 import pathlib
 
+import numpy as np
 import pytest
+import scipy.special as sc
 import torch
 import torch.distributions as D
 import torch.nn.functional as F
@@ -108,6 +110,151 @@ _TERNARY: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
     "select": lambda x: torch.where(x > _THRESHOLD, x, 1.0 - x),
 }
 
+
+def _scipy(
+    function: Callable[[np.ndarray], np.ndarray],
+) -> Callable[[torch.Tensor], torch.Tensor]:
+    """A ``scipy.special`` computation as a function of a tensor.
+
+    Parameters
+    ----------
+    function : Callable[[np.ndarray], np.ndarray]
+        The computation on the varying argument.
+
+    Returns
+    -------
+    Callable[[torch.Tensor], torch.Tensor]
+        It on a float64 tensor.
+    """
+    return lambda x: torch.as_tensor(function(x.detach().numpy()), dtype=torch.float64)
+
+
+def _real_harmonic(theta: np.ndarray) -> np.ndarray:
+    """The real spherical harmonic of degree 3 and order 2 at azimuth 0.9.
+
+    Parameters
+    ----------
+    theta : np.ndarray
+        Polar angles.
+
+    Returns
+    -------
+    np.ndarray
+        ``sqrt(2) N P_3^2(cos theta) cos(2 phi)``, without the
+        Condon-Shortley phase (which is one at an even order).
+    """
+    norm = np.sqrt(7.0 / (4.0 * np.pi) * sc.factorial(1) / sc.factorial(5))
+    return np.sqrt(2.0) * norm * sc.lpmv(2, 3, np.cos(theta)) * np.cos(1.8)
+
+
+#: Each numerical special function: its arguments, with ``{x}`` the one
+#: the constant, the binder, and the plate vary, and that argument's
+#: independent ``scipy.special`` meaning.
+_SPECIAL: dict[str, tuple[tuple[str, ...], Callable[[torch.Tensor], torch.Tensor]]] = {
+    "gammainc": (("2.5", "{x}"), _scipy(lambda x: sc.gammainc(2.5, x))),
+    "gammaincc": (("2.5", "{x}"), _scipy(lambda x: sc.gammaincc(2.5, x))),
+    "log_gammainc": (("2.5", "{x}"), _scipy(lambda x: np.log(sc.gammainc(2.5, x)))),
+    "log_gammaincc": (
+        ("2.5", "{x}"),
+        _scipy(lambda x: np.log(sc.gammaincc(2.5, x))),
+    ),
+    "betainc": (("2.5", "3.5", "{x}"), _scipy(lambda x: sc.betainc(2.5, 3.5, x))),
+    "betaincc": (
+        ("2.5", "3.5", "{x}"),
+        _scipy(lambda x: sc.betaincc(2.5, 3.5, x)),
+    ),
+    "log_betainc": (
+        ("2.5", "3.5", "{x}"),
+        _scipy(lambda x: np.log(sc.betainc(2.5, 3.5, x))),
+    ),
+    "log_betaincc": (
+        ("2.5", "3.5", "{x}"),
+        _scipy(lambda x: np.log(sc.betaincc(2.5, 3.5, x))),
+    ),
+    "polygamma": (("1", "{x}"), _scipy(lambda x: sc.polygamma(1, x))),
+    "log_add": (("{x}", "-0.3"), _scipy(lambda x: np.logaddexp(x, -0.3))),
+    "log_diff": (
+        ("{x}", "-0.7"),
+        _scipy(lambda x: np.log(np.exp(x) - np.exp(-0.7))),
+    ),
+    "log1pexp": (("{x}",), _scipy(lambda x: np.log1p(np.exp(x)))),
+    "xlogy": (("{x}", "1.7"), _scipy(lambda x: sc.xlogy(x, 1.7))),
+    "xlog1py": (("{x}", "0.6"), _scipy(lambda x: sc.xlog1py(x, 0.6))),
+    "ndtr": (("{x}",), _scipy(sc.ndtr)),
+    "ndtri": (("{x}",), _scipy(sc.ndtri)),
+    "erfcx": (("{x}",), _scipy(sc.erfcx)),
+    "sinc": (("{x}",), _scipy(np.sinc)),
+    "finite": (("{x}",), _scipy(lambda x: np.isfinite(x).astype(np.float64))),
+    "i0": (("{x}",), _scipy(sc.i0)),
+    "i0e": (("{x}",), _scipy(sc.i0e)),
+    "i1": (("{x}",), _scipy(sc.i1)),
+    "i1e": (("{x}",), _scipy(sc.i1e)),
+    "legendre": (("3", "{x}"), _scipy(lambda x: sc.eval_legendre(3, x))),
+    "chebyshev_t": (("3", "{x}"), _scipy(lambda x: sc.eval_chebyt(3, x))),
+    "chebyshev_u": (("3", "{x}"), _scipy(lambda x: sc.eval_chebyu(3, x))),
+    "hermite": (("3", "{x}"), _scipy(lambda x: sc.eval_hermite(3, x))),
+    "hermite_e": (("3", "{x}"), _scipy(lambda x: sc.eval_hermitenorm(3, x))),
+    "laguerre": (
+        ("3", "0.5", "{x}"),
+        _scipy(lambda x: sc.eval_genlaguerre(3, 0.5, x)),
+    ),
+    "gegenbauer": (
+        ("3", "0.75", "{x}"),
+        _scipy(lambda x: sc.eval_gegenbauer(3, 0.75, x)),
+    ),
+    "jacobi": (
+        ("3", "0.5", "1.5", "{x}"),
+        _scipy(lambda x: sc.eval_jacobi(3, 0.5, 1.5, x)),
+    ),
+    "assoc_legendre": (("3", "2", "{x}"), _scipy(lambda x: sc.lpmv(2, 3, x))),
+    "assoc_legendre_normalized": (
+        ("3", "2", "{x}"),
+        _scipy(
+            lambda x: (
+                np.sqrt(3.5 * sc.factorial(1) / sc.factorial(5)) * sc.lpmv(2, 3, x)
+            )
+        ),
+    ),
+    "sph_harm_real": (("3", "2", "{x}", "0.9"), _scipy(_real_harmonic)),
+    "bernstein": (
+        ("4", "2", "{x}"),
+        _scipy(lambda x: 6.0 * x**2 * (1.0 - x) ** 2),
+    ),
+}
+
+
+def _call_source(name: str, argument: str) -> str:
+    """A builtin applied with ``argument`` as its varying argument.
+
+    Parameters
+    ----------
+    name : str
+        The builtin.
+    argument : str
+        QVR source of the varying argument.
+
+    Returns
+    -------
+    str
+        The call.
+    """
+    if name == "observation_status":
+        return f"real(observation_status(select({argument} > 1.0, 1, 0)))"
+    if name == "finite":
+        return f"select(finite({argument}), 1.0, 0.0)"
+    if name in _SPECIAL:
+        arguments = ", ".join(
+            argument if template == "{x}" else template
+            for template in _SPECIAL[name][0]
+        )
+        return f"{name}({arguments})"
+    if name in _TERNARY:
+        return f"{name}({argument} > {_THRESHOLD}, {argument}, 1.0 - ({argument}))"
+    return (
+        f"{name}({argument}, {_EXPONENT})" if name in _BINARY else f"{name}({argument})"
+    )
+
+
 #: The condition ``select`` reads: the constant falls below it, and the
 #: binder's and the plated operand's entries fall on both sides.
 _THRESHOLD = 0.43
@@ -184,14 +331,7 @@ def _application(name: str, shift: str) -> str:
     str
         The call.
     """
-    argument = f"{shift}{_argument(name)}"
-    if name == "observation_status":
-        return f"real(observation_status(select({argument} > 1.0, 1, 0)))"
-    if name in _TERNARY:
-        return f"{name}({argument} > {_THRESHOLD}, {argument}, 1.0 - ({argument}))"
-    return (
-        f"{name}({argument}, {_EXPONENT})" if name in _BINARY else f"{name}({argument})"
-    )
+    return _call_source(name, f"{shift}{_argument(name)}")
 
 
 def _source(names: list[str]) -> str:
@@ -251,6 +391,8 @@ def _apply(name: str, argument: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         The value.
     """
+    if name in _SPECIAL:
+        return _SPECIAL[name][1](argument)
     if name in _BINARY:
         return _BINARY[name](argument, torch.tensor(_EXPONENT, dtype=torch.float64))
     if name in _TERNARY:
@@ -335,7 +477,7 @@ def test_every_target_settles_every_surface_builtin() -> None:
         }
     }
     assert set(MATH_BUILTINS) == surface
-    assert set(_UNARY) | set(_BINARY) | set(_TERNARY) == surface
+    assert set(_UNARY) | set(_BINARY) | set(_TERNARY) | set(_SPECIAL) == surface
     assert set(BUILTIN_SPELLINGS) == set(_TARGETS)
     elaborated = {
         name for name, spec in BUILTIN_REGISTRY.items() if spec.qiec_form == "shape"
@@ -423,13 +565,7 @@ def _computation_source(names: list[str]) -> str:
     """
     lines = [f"object Step : FinSet {_STEPS}", "object Val : Real 1", ""]
     for index, name in enumerate(names):
-        body = (
-            f"{name}(x, {_EXPONENT})"
-            if name in _BINARY
-            else f"{name}(x > {_THRESHOLD}, x, 1.0 - x)"
-            if name in _TERNARY
-            else f"{name}(x)"
-        )
+        body = _call_source(name, "x")
         lines += [
             f"define f{index}(x : Real) : Real !{{}} =",
             "    if x < -100.0 then",

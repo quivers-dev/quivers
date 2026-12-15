@@ -212,6 +212,30 @@ def _emit_paren(ctx: _JsLetCtx, rendered: tuple[str, str]) -> tuple[str, str]:
     return paren, "parenthesized_expression"
 
 
+def _operand(ctx: _JsLetCtx, expr: LetExprNode) -> tuple[str, str]:
+    """Render an operand of a binary expression, parenthesized where needed.
+
+    A negative number is parenthesized as well, so that ``a - -0.3``
+    is not read as the decrement ``a--``.
+
+    Parameters
+    ----------
+    ctx : _JsLetCtx
+        The rendering context.
+    expr : LetExprNode
+        The operand.
+
+    Returns
+    -------
+    tuple[str, str]
+        The vertex and its kind.
+    """
+    rendered = _maybe_paren(ctx, _render(ctx, expr))
+    if isinstance(expr, LetExprLiteral) and float(expr.value) < 0:
+        return _emit_paren(ctx, rendered)
+    return rendered
+
+
 def _emit_binop(ctx: _JsLetCtx, expr: LetExprBinOp) -> tuple[str, str]:
     """Emit a `binary_expression` with `left` / `right` field edges.
 
@@ -219,8 +243,8 @@ def _emit_binop(ctx: _JsLetCtx, expr: LetExprBinOp) -> tuple[str, str]:
     the grammar's CHOICE alternatives; the panproto walker picks the
     alt from the ``field:operator`` + ``chose-alt-fingerprint`` pair.
     """
-    left_vid, left_kind = _maybe_paren(ctx, _render(ctx, expr.left))
-    right_vid, right_kind = _maybe_paren(ctx, _render(ctx, expr.right))
+    left_vid, left_kind = _operand(ctx, expr.left)
+    right_vid, right_kind = _operand(ctx, expr.right)
     vid = ctx.v(ctx.fresh("bin"), "binary_expression")
     ctx.constraint(vid, "field:operator", expr.op)
     ctx.constraint(vid, "chose-alt-fingerprint", expr.op)

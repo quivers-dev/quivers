@@ -87,6 +87,10 @@
         (else (fold-left (lambda (acc x) (broadcast2 %div acc x))
                          (car args) (cdr args)))))
 
+;; The let-expression equality operators, element-wise.
+(define (== a b) (broadcast2 = a b))
+(define (!= a b) (broadcast2 (lambda (x y) (not (= x y))) a b))
+
 ;; ---- numeric constants and helpers ------------------------------------
 (define *pi* 3.141592653589793)
 (define *neg-inf* (/ -1.0 0.0))
