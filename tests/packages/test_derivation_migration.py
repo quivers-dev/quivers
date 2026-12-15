@@ -46,7 +46,13 @@ from quivers.packages.versions import Version  # noqa: E402
 from quivers.packages.workspace import Workspace  # noqa: E402
 from quivers.qiec.content_hash import module_hashes  # noqa: E402
 
-from tests.packages._network import ALICE, BOB, FakeNetwork, fake_network  # noqa: E402
+from tests.packages._network import (  # noqa: E402
+    ALICE,
+    BOB,
+    CAROL,
+    FakeNetwork,
+    fake_network,
+)
 from tests.packages._support import (  # noqa: E402
     bare_clone,
     cache_at,
@@ -481,3 +487,64 @@ def test_record_migrates_across_a_derivation(
         site["identity"] for site in stored["sites"]["sites"]
     ]
     assert read_lockfile(root) is not None
+
+
+NOISE = {
+    "noise.models": """export define iid(x : Real) : Real !{} =
+    return x * 2.0
+""",
+}
+
+
+def _onward(split: Split, network: FakeNetwork, tmp_path: Path) -> DerivationStep:
+    """A second derivation that moves ``response_core.noise`` to carol's ``noise``."""
+    core, core_interface = split.targets["response_core"]
+    noise, noise_interface = _publish(network, tmp_path, CAROL, "noise", NOISE)
+    return DerivationStep(
+        claim=f"at://{CAROL}/dev.quivers.package.derivation/3lonward",
+        sources=(core,),
+        targets=(noise,),
+        pairs=(
+            DerivationPair(
+                source=_symbol(core, core_interface, "response_core.noise.iid"),
+                target=_symbol(noise, noise_interface, "noise.models.iid"),
+            ),
+        ),
+        dropped=(
+            DerivationDrop(
+                symbol=_symbol(
+                    core, core_interface, "response_core.kernels.double_gamma"
+                ),
+                reason="kernels live in fmri",
+            ),
+        ),
+    )
+
+
+def test_successive_derivations(
+    split: Split, network: FakeNetwork, tmp_path: Path
+) -> None:
+    # Mutation caught: composing without carrying untouched releases, or
+    # without recomputing labels at the endpoints.
+    onward = _onward(split, network, tmp_path)
+    once = _dependent(tmp_path, {"app.fit": FIT}, directory="once")
+    DerivationMigrator(Workspace(once), [split.step, onward]).migrate().write()
+    twice = _dependent(tmp_path, {"app.fit": FIT}, directory="twice")
+    DerivationMigrator(Workspace(twice), [split.step]).migrate().write()
+    Workspace(twice).lock()
+    DerivationMigrator(Workspace(twice), [onward]).migrate().write()
+    fit = (once / "app" / "fit.qvr").read_text(encoding="utf-8")
+    assert fit.startswith(
+        "import reading.durations as L\nimport noise.models as L_models\n"
+    )
+    # Migrating twice keeps the alias the first migration gave the split-off
+    # import; the two results differ only in that fresh alias.
+    stepwise = (twice / "app" / "fit.qvr").read_text(encoding="utf-8")
+    assert stepwise == fit.replace("L_models", "L_noise")
+    assert read_manifest(once).dependencies == read_manifest(twice).dependencies
+    assert sorted(d.name for d in read_manifest(once).dependencies) == [
+        "noise",
+        "reading",
+    ]
+    Workspace(once).lock()
+    assert _hashes(once, "app.fit") == _hashes(twice, "app.fit")
