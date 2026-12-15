@@ -11,11 +11,12 @@ starting the next.
 | --- | --- | --- | --- |
 | `map(xs, x -> body)` | pure expression | tensor with the leading extent of `xs` | `body` is pure |
 | `traverse(xs, x -> computation(...))` | right side of `<-` | tensor of computation results | leading extent is a literal or an index term |
-| `fold(xs, init, acc -> x -> body)` | pure expression | type of `init` | leading extent is a literal or an index term |
+| `fold(xs, init, acc -> x -> body)` | pure expression, or right side of `<-` | type of `init` | leading extent is a literal or an index term |
+| `scan(xs, init, acc -> x -> body)` | pure expression, or right side of `<-` | `init`'s type stacked over the leading extent | the accumulator keeps the type of `init` |
 | `length(xs)` | pure expression | `Int` | leading extent is a literal or an index term |
 | `logsumexp_over(xs, x -> score)` | pure expression | `Real` | `score` returns one `Real` per item |
 
-All five operations run along the leading axis. In the function position of `map`, `fold`,
+All six operations run along the leading axis. In the function position of `map`, `fold`, `scan`,
 `logsumexp_over`, and `traverse`, a lambda may be replaced by any
 [function value](records-variants-and-functions.qvr.md#function-types-and-values): a parameter or local
 of function type, or the name of a computation with no static arguments
@@ -156,8 +157,9 @@ another with `qiec-primitive`. A `traverse` over one may `resume` a handler clau
 continuation once per item, as `traverse(options, o -> resume(o))` does; since the number of
 resumptions is then fixed only by the data, the clause has to be declared `resumes omega`, and a
 clause of any other grade is refused with `qiec-resumption`, naming the clause and its grade. A
-data-sized traversal or fold runs on the reference machine; a transpile target refuses it with
-the capability `symbolic-traverse`.
+data-sized traversal runs on the reference machine; a transpile target refuses it with the
+capability `symbolic-traverse`. A fold or scan, at any extent, is a loop that the host-language
+targets and Stan run as a loop ([Loops](#loops)).
 
 The lambda's callee receives no static arguments. When the callee has a static
 [telescope](types-and-indexed-families.md#kinds-and-binders), wrap the specialized call in a helper
@@ -226,10 +228,11 @@ define summarize(xs : Real[Fin 3], f : Real -> Real !{}) : Real !{} =
     return mapped[2] + total + soft + walked[1]
 ```
 
-A named computation given to `fold` takes the accumulator and the item as its two parameters. An
-operation applying a function value is expanded at its literal leading extent, one application per
-item, since the function is not known until the call. A pure operation refuses a computation whose
-row is not empty, pointing to `traverse`.
+A named computation given to `fold` or `scan` takes the accumulator and the item as its two
+parameters. A `fold` or `scan` applying a function value is one loop at any extent, the function
+applied once per step ([Loops](#loops)); a `map` or `logsumexp_over` applying one is expanded at its
+literal leading extent, one application per item, since the function is not known until the call.
+A pure operation refuses a computation whose row is not empty, pointing to `traverse`.
 
 ## Fold and derived reductions
 
@@ -247,13 +250,9 @@ define weighted_total(values : Real[Fin 3], weights : Real[Fin 3]) : Real !{} =
 expect weighted_total([1.0, 2.0, 3.0], [0.5, 0.25, 0.25]) == 7/4 exactly
 ```
 
-QIEC elaborates a fold at its fixed extent, one application of the body per item. When the body
-reads the accumulator more than once, or reads it inside a lambda or `factor` whose body runs once
-per item, each intermediate accumulator is bound once and every read refers to that binding. The
-elaborated term thus grows linearly in the collection's length, and each step runs once, even for a
-body that reads the whole state at every step, such as the message update of the
-[forward algorithm](https://en.wikipedia.org/wiki/Forward_algorithm) [@rabiner1989hmm], in which each
-new component reads every old one:
+The body of a fold may read the whole state at every step, as the message update of the
+[forward algorithm](https://en.wikipedia.org/wiki/Forward_algorithm) [@rabiner1989hmm] does, in
+which each new component reads every old one:
 
 <!-- compile: qiec-cumulative -->
 ```qvr
@@ -262,9 +261,8 @@ define forward(start : Real[Fin 2], transition : Real[Fin 2, Fin 2], emissions :
     return logsumexp_over(alpha, score -> score)
 ```
 
-The same sharing applies to a `map` or `fold` source that is not a variable, and to a lambda bound
-by a local binding whose body reads its argument more than once: the source or argument is
-evaluated once and bound.
+A `map` or `fold` source that is not a variable, and the argument of a lambda bound by a local
+binding whose body reads its argument more than once, is evaluated once and bound.
 
 `logsumexp_over(xs, f)` computes $\log \sum_x \exp f(x)$ over the items of `xs`, the
 [log-sum-exp](https://en.wikipedia.org/wiki/LogSumExp) of `map(xs, f)` computed stably. It
@@ -284,6 +282,53 @@ expect normalize([0.0, 0.0, 0.0]) == [1/3, 1/3, 1/3] within 1e-12
 
 `length(xs)` returns the leading extent as an `Int`, for a literal extent and for an index term
 alike.
+
+## Loops
+
+`fold` and `scan` are loops: QIEC checks the step once, at a symbolic index, and the checked term is
+one loop whatever the extent, literal or symbolic. A pure step is an `IndexFold` (or `IndexScan`)
+value; a step that applies a function value, or the statement form `let y <- fold(...)` whose step
+is one call of a named computation, is a `Loop` computation, whose step may perform effects that
+run in index order, as a traversal's do. For a step $s_{k+1} = f(s_k, x_k)$ and initial value $s_0$,
+
+$$
+\mathtt{fold}(x, s_0, f) = s_n, \qquad \mathtt{scan}(x, s_0, f) = (s_1, s_2, \ldots, s_n),
+$$
+
+so `scan` is the inclusive [prefix scan](https://en.wikipedia.org/wiki/Prefix_sum) of the step: row
+`k` of its result is the fold of the first `k + 1` items. The checked term does not grow with $n$,
+and the step is not elaborated again at run time.
+
+<!-- compile: qiec-cumulative -->
+```qvr
+define decay(level : Real, input : Real) : Real !{} =
+    return 0.5 * level + input
+
+define levels[n : Nat](inputs : Real[Fin n]) : Real[Fin n] !{} =
+    let ys <- scan(inputs, 0.0, level -> input -> decay(level, input))
+    return ys
+
+define running(xs : Real[Fin 4]) : Real[Fin 4] !{} =
+    return scan(xs, 0.0, total -> x -> total + x)
+```
+
+```qvr example
+expect running([1.0, 2.0, 3.0, 4.0]) == [1, 3, 6, 10] exactly
+expect levels(n=3, inputs=[1.0, 1.0, 1.0]) == [1, 3/2, 7/4] exactly
+```
+
+The accumulator keeps one type. At a literal extent, a `fold` whose initial value is an `Int` and
+whose step returns a `Real` takes its first step outside the loop, so `fold(xs, 0, acc -> x -> acc +
+x)` sums reals; a `scan`, and any loop over a symbolic extent, refuses the change with
+`qiec-primitive`.
+
+Each runtime runs the loop as a loop. The reference machine evaluates it in index order; the
+compiled PyTorch runtime runs the step as one compiled closure per index; the host-language
+targets run it in a loop of the host language, with an extent that is a static binder read from the
+static arguments; Stan renders a scalar state as a local updated in a `for` loop. BUGS and JAGS lack
+the capability `loop`, and a program's own statements, which have no loop form, state a loop one
+step at a time. The differential equation integrators of [`std.ode`](../stdlib/ode.qvr.md) and
+[`std.sde`](../stdlib/sde.qvr.md) are scans.
 
 ## Dynamic filtering
 
