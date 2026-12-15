@@ -91,7 +91,12 @@ def test_rejection_abc_recovers_the_conjugate_posterior() -> None:
 
 def test_smc_abc_recovers_the_conjugate_posterior_and_agrees_with_nuts() -> None:
     result = ABCSMC(
-        summaries=("ybar",), particles=2000, alpha=0.5, min_acceptance=0.05, seed=4
+        summaries=("ybar",),
+        distance="euclidean",
+        particles=2000,
+        alpha=0.5,
+        min_acceptance=0.05,
+        seed=4,
     ).run(*_bound())
     mu = _mu(result)
     assert result.scheme == "smc"
