@@ -1,0 +1,382 @@
+"""Traced graphs replay a function's torch calls exactly, or defer to it.
+
+Each test states what a graph must keep from the function it replays:
+values, gradients, errors, branches on data, random draws, custom
+backwards, and updates of the tensors it holds. A trace that cannot keep
+them is refused and the function runs as it is.
+"""
+
+from __future__ import annotations
+
+import pytest
+import torch
+
+from collections.abc import Callable
+from typing import cast
+
+from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
+from quivers.continuous.programs import MonadicProgram
+from quivers.dsl import loads
+from quivers.effects import joint_plan
+
+
+class _Owner:
+    """An object graphs are kept with."""
+
+
+def _call(
+    cache: GraphCache,
+    owner: _Owner,
+    fn: Callable[..., torch.Tensor],
+    *args: torch.Tensor,
+) -> torch.Tensor:
+    """Call ``fn`` through the cache with the key of its arguments."""
+    return cache.call(owner, signature(args), fn, args)
+
+
+def _normal_density(
+    loc: torch.Tensor, scale: torch.Tensor, y: torch.Tensor
+) -> torch.Tensor:
+    """A validated normal log density, summed."""
+    return torch.distributions.Normal(loc, scale, validate_args=True).log_prob(y).sum()
+
+
+def test_replay_matches_function_and_gradient() -> None:
+    """The graph's value and gradient are the function's, bit for bit."""
+    cache, owner = GraphCache(), _Owner()
+    loc = torch.randn(5, dtype=torch.float64, requires_grad=True)
+    scale = torch.rand(5, dtype=torch.float64) + 0.5
+    y = torch.randn(5, dtype=torch.float64)
+    _call(cache, owner, _normal_density, loc, scale, y)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    for _ in range(3):
+        loc2 = torch.randn(5, dtype=torch.float64, requires_grad=True)
+        traced = _call(cache, owner, _normal_density, loc2, scale, y)
+        (traced_grad,) = torch.autograd.grad(traced, loc2)
+        loc3 = loc2.detach().clone().requires_grad_(True)
+        eager = _normal_density(loc3, scale, y)
+        (eager_grad,) = torch.autograd.grad(eager, loc3)
+        assert torch.equal(traced, eager)
+        assert torch.equal(traced_grad, eager_grad)
+
+
+def test_failed_guard_raises_function_error() -> None:
+    """A value outside the support traced for raises the function's error."""
+    cache, owner = GraphCache(), _Owner()
+    loc = torch.zeros(3)
+    y = torch.zeros(3)
+    _call(cache, owner, _normal_density, loc, torch.ones(3), y)
+    with pytest.raises(ValueError, match="scale"):
+        _call(cache, owner, _normal_density, loc, -torch.ones(3), y)
+
+
+def test_branch_on_data_follows_new_data() -> None:
+    """A branch on tensor data is guarded: other data takes the other branch."""
+
+    def branch(value: torch.Tensor) -> torch.Tensor:
+        if bool(value.sum() > 0):
+            return value * 2.0
+        return value - 1.0
+
+    cache, owner = GraphCache(), _Owner()
+    assert torch.equal(
+        _call(cache, owner, branch, torch.ones(2)), torch.full((2,), 2.0)
+    )
+    assert torch.equal(
+        _call(cache, owner, branch, -torch.ones(2)), torch.full((2,), -2.0)
+    )
+    assert torch.equal(
+        _call(cache, owner, branch, torch.ones(2) * 3), torch.full((2,), 6.0)
+    )
+
+
+def test_random_draws_are_fresh() -> None:
+    """A random call replays as a new draw, not as the traced one."""
+
+    def draw(loc: torch.Tensor) -> torch.Tensor:
+        return loc + torch.randn(loc.shape, dtype=loc.dtype)
+
+    cache, owner = GraphCache(), _Owner()
+    loc = torch.zeros(4, dtype=torch.float64)
+    first = _call(cache, owner, draw, loc)
+    torch.manual_seed(7)
+    second = _call(cache, owner, draw, loc)
+    torch.manual_seed(7)
+    assert torch.equal(second, draw(loc))
+    assert not torch.equal(first, second)
+
+
+class _Cube(torch.autograd.Function):
+    """Cubes its input with a deliberately wrong backward, to be detected."""
+
+    @staticmethod
+    def forward(
+        ctx: torch.autograd.function.FunctionCtx, value: torch.Tensor
+    ) -> torch.Tensor:
+        """Cube."""
+        return value**3
+
+    @staticmethod
+    def backward(
+        ctx: torch.autograd.function.FunctionCtx, *grad_outputs: torch.Tensor
+    ) -> torch.Tensor:
+        """A constant gradient, unlike the cube's."""
+        return grad_outputs[0] * 7.0
+
+
+def test_custom_backward_survives() -> None:
+    """An autograd function replays as one call with its own backward."""
+
+    def cube(value: torch.Tensor) -> torch.Tensor:
+        return cast(torch.Tensor, _Cube.apply(value)).sum()
+
+    cache, owner = GraphCache(), _Owner()
+    for _ in range(2):
+        value = torch.randn(3, requires_grad=True)
+        (grad,) = torch.autograd.grad(_call(cache, owner, cube, value), value)
+        assert torch.equal(grad, torch.full((3,), 7.0))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert "pow" not in graph.source
+
+
+def test_held_tensors_are_read_by_reference() -> None:
+    """A parameter updated in place is read anew by the replay."""
+    weight = torch.nn.Parameter(torch.ones(3))
+
+    def affine(value: torch.Tensor) -> torch.Tensor:
+        return (weight * value).sum()
+
+    cache, owner = GraphCache(), _Owner()
+    value = torch.ones(3)
+    assert float(_call(cache, owner, affine, value).detach()) == 3.0
+    with torch.no_grad():
+        weight.mul_(2.0)
+    assert float(_call(cache, owner, affine, value).detach()) == 6.0
+
+
+def test_grad_mode_switches_replay() -> None:
+    """A no-grad region inside the function stays without gradient."""
+
+    def detached(value: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            shift = value * 2.0
+        return value + shift
+
+    cache, owner = GraphCache(), _Owner()
+    for _ in range(2):
+        value = torch.ones(2, requires_grad=True)
+        (grad,) = torch.autograd.grad(_call(cache, owner, detached, value).sum(), value)
+        assert torch.equal(grad, torch.ones(2))
+
+
+def test_numpy_refuses_the_trace() -> None:
+    """A run that hands data to NumPy is refused and runs as it is."""
+
+    def through_numpy(value: torch.Tensor) -> torch.Tensor:
+        return torch.from_numpy(value.numpy() * 2.0)
+
+    _, traced = trace(through_numpy, (torch.ones(2),))
+    assert isinstance(traced, str)
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 3.0):
+        assert torch.equal(
+            _call(cache, owner, through_numpy, torch.full((2,), scale)),
+            torch.full((2,), 2.0 * scale),
+        )
+
+
+def test_mapped_runs_refuse_the_trace() -> None:
+    """A run mapped over positions by torch.func is refused."""
+
+    def mapped(value: torch.Tensor) -> torch.Tensor:
+        return torch.func.vmap(lambda row: row.sin().sum())(value)
+
+    _, traced = trace(mapped, (torch.ones(3, 2),))
+    assert isinstance(traced, str)
+
+
+def test_data_dependent_shapes_are_guarded() -> None:
+    """A shape read from data is guarded: other data, other shape."""
+
+    def positive(value: torch.Tensor) -> torch.Tensor:
+        return value[value > 0].sum()
+
+    cache, owner = GraphCache(), _Owner()
+    assert float(_call(cache, owner, positive, torch.tensor([1.0, -1.0, 2.0]))) == 3.0
+    assert float(_call(cache, owner, positive, torch.tensor([1.0, 4.0, -2.0]))) == 5.0
+    assert float(_call(cache, owner, positive, torch.tensor([5.0, 4.0, 2.0]))) == 11.0
+
+
+def test_program_joint_is_traced_and_exact() -> None:
+    """A program's log joint runs through a graph equal to its plan."""
+    program = loads(
+        """
+object Resp : FinSet 4
+
+program model(v : Real[Fin 4]) : Resp -> Resp
+    let s <- sample HalfNormal(scale=1.0)
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let m = v * b
+    observe y : Resp <- Normal(loc=m, scale=s)
+    return y
+
+export model
+"""
+    )
+    program = cast(MonadicProgram, program.morphism)
+    x = torch.zeros(1, dtype=torch.long)
+    values = {
+        "v": torch.randn(4, dtype=torch.float64),
+        "y": torch.randn(4, dtype=torch.float64),
+        "s": torch.tensor(0.7, dtype=torch.float64),
+        "b": torch.tensor(0.3, dtype=torch.float64, requires_grad=True),
+    }
+    first = program.log_joint(x, values)
+    plan = joint_plan.compiled_joint(program, x, dict(values))
+    assert isinstance(plan, joint_plan.JointPlan)
+    graphs = list(joint_plan._JOINT_GRAPHS.entries(plan).values())
+    assert graphs and isinstance(graphs[0], TracedGraph)
+    second = program.log_joint(x, values)
+    assert torch.equal(first, second)
+    (grad,) = torch.autograd.grad(second.sum(), values["b"])
+    reference = plan.score(x, values, {})[1]
+    (reference_grad,) = torch.autograd.grad(reference.sum(), values["b"])
+    assert torch.equal(second, reference)
+    assert torch.equal(grad, reference_grad)
+    with pytest.raises(ValueError):
+        program.log_joint(x, {**values, "s": torch.tensor(-1.0, dtype=torch.float64)})
+
+
+def test_updates_of_values_made_from_constants() -> None:
+    """A tensor made from constants and then updated in place is made anew."""
+
+    def accumulate(value: torch.Tensor) -> torch.Tensor:
+        total = torch.zeros(())
+        before = total * 1.0
+        total += value.sum()
+        return total + before
+
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0, 5.0):
+        assert (
+            float(_call(cache, owner, accumulate, torch.full((3,), scale))) == 3 * scale
+        )
+
+
+def test_branch_on_a_draw_redraws_nothing() -> None:
+    """A guard on a drawn value hands the function the generator as it was."""
+
+    def reject(loc: torch.Tensor) -> torch.Tensor:
+        draw = loc + torch.randn((), dtype=loc.dtype)
+        if bool(draw > 0):
+            return draw
+        return -draw
+
+    cache, owner = GraphCache(), _Owner()
+    loc = torch.zeros((), dtype=torch.float64)
+    for seed in range(12):
+        torch.manual_seed(seed)
+        traced = _call(cache, owner, reject, loc)
+        torch.manual_seed(seed)
+        assert torch.equal(traced, reject(loc))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.generators == (torch.default_generator,)
+
+
+def _mapped_draws(loc: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """Normal draws at each position of ``loc``, mapped with vmap."""
+
+    def one(position: torch.Tensor) -> torch.Tensor:
+        return (position + scale * torch.randn((), dtype=position.dtype)) * 2.0 + 1.0
+
+    return torch.func.vmap(one, randomness="different")(loc)
+
+
+def test_physical_graphs_replay_mapped_draws() -> None:
+    """A mapped run replays as its physical operations, drawing as vmap does."""
+    cache, owner = GraphCache(), _Owner()
+    scale = torch.tensor(0.5, dtype=torch.float64)
+    loc = torch.arange(6, dtype=torch.float64)
+    args = (loc, scale)
+    cache.call(owner, signature(args), _mapped_draws, args, physical=True)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert "vmap" not in graph.source
+    for seed in range(3):
+        moved = (loc + seed, scale)
+        torch.manual_seed(seed)
+        traced = cache.call(
+            owner, signature(moved), _mapped_draws, moved, physical=True
+        )
+        torch.manual_seed(seed)
+        assert torch.equal(traced, _mapped_draws(*moved))
+
+
+def test_physical_graphs_refuse_gradients() -> None:
+    """A physical trace of a run whose operations carry gradients is refused."""
+    loc = torch.zeros(3, requires_grad=True)
+    _, traced = trace(_mapped_draws, (loc, torch.tensor(1.0)), physical=True)
+    assert isinstance(traced, str)
+
+
+def test_flat_calls_match_the_function() -> None:
+    """A call of tensors alone replays without flattening, and defers alike."""
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0, -1.0, 3.0):
+        arguments = (torch.zeros(3), torch.full((3,), scale), torch.ones(3))
+        key = signature(arguments)
+        if scale < 0:
+            with pytest.raises(ValueError, match="scale"):
+                cache.call_flat(owner, key, _normal_density, arguments)
+            continue
+        assert torch.equal(
+            cache.call_flat(owner, key, _normal_density, arguments),
+            _normal_density(*arguments),
+        )
+
+
+def test_opaque_calls_replay_whole() -> None:
+    """A function called opaquely is one line of the graph, called afresh."""
+    calls: list[int] = []
+
+    def loop(value: torch.Tensor) -> torch.Tensor:
+        calls.append(1)
+        total = value
+        for _ in range(50):
+            total = total * 0.5 + value
+        return total
+
+    def outer(value: torch.Tensor) -> torch.Tensor:
+        return opaque_call(loop, value).sum()
+
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0):
+        value = torch.full((3,), scale, requires_grad=True)
+        result = _call(cache, owner, outer, value)
+        (grad,) = torch.autograd.grad(result, value)
+        reference = value.detach().clone().requires_grad_(True)
+        (expected,) = torch.autograd.grad(loop(reference).sum(), reference)
+        assert torch.equal(result, loop(value).sum())
+        assert torch.equal(grad, expected)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls <= 3
+
+
+def test_unread_draws_still_draw() -> None:
+    """A draw nothing reads advances its generator on replay as it did eagerly."""
+
+    def wasteful(loc: torch.Tensor) -> torch.Tensor:
+        torch.randn(5)
+        return loc + torch.randn(())
+
+    cache, owner = GraphCache(), _Owner()
+    loc = torch.zeros(())
+    torch.manual_seed(3)
+    traced = [_call(cache, owner, wasteful, loc) for _ in range(3)]
+    torch.manual_seed(3)
+    eager = [wasteful(loc) for _ in range(3)]
+    assert all(torch.equal(a, b) for a, b in zip(traced, eager, strict=True))

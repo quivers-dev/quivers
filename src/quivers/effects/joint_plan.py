@@ -36,6 +36,7 @@ machine, or by the override.
 
 from __future__ import annotations
 
+import importlib
 import operator
 import weakref
 from abc import ABC, abstractmethod
@@ -44,6 +45,8 @@ from typing import cast
 
 import torch
 
+from quivers._positions import evaluating
+from quivers._traced import GraphCache, signature
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     ParameterParts,
@@ -434,7 +437,11 @@ class _Draw(_Instruction):
                 f"host step {step.position}",
             )
             return
-        env = dict(zip(step.environment, argument, strict=True))
+        # The host values a family's parameters read are tensors: the
+        # kernel checks the draw's arguments statically.
+        env = cast(
+            dict[str, torch.Tensor], dict(zip(step.environment, argument, strict=True))
+        )
         axis = state.steps.axis
         spec = self.spec
         inp = program._input_parts(
@@ -867,6 +874,26 @@ class JointPlan:
         """The layout of the input and values the plan scores."""
         return self._signature
 
+    def state(self) -> tuple[int, ...]:
+        """The identity of every module, parameter and buffer the program holds.
+
+        A traced graph of the plan holds the program's modules and tensors
+        by reference; this stamp, in the graph's key, sends a run after
+        any of them is replaced to a graph of its own.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The ids of the program's modules, then of its parameters and
+            buffers, in traversal order.
+        """
+        program = self._program
+        return (
+            *(id(module) for module in program.modules()),
+            *(id(tensor) for tensor in program.parameters()),
+            *(id(tensor) for tensor in program.buffers()),
+        )
+
     def evaluate(
         self, x: torch.Tensor, values: Mapping[str, torch.Tensor]
     ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
@@ -914,7 +941,10 @@ class JointPlan:
         return self.score(x, values)
 
     def score(
-        self, x: torch.Tensor, values: Mapping[str, torch.Tensor]
+        self,
+        x: torch.Tensor,
+        values: Mapping[str, torch.Tensor],
+        fixed: Mapping[str, torch.Tensor] | None = None,
     ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
         """Score values the caller has checked are of the prepared layout.
 
@@ -929,6 +959,9 @@ class JointPlan:
         values : Mapping[str, torch.Tensor]
             A value for every site and host datum, by name, of the layout
             prepared for.
+        fixed : Mapping[str, torch.Tensor] | None
+            The value of each site the handlers on the stack fix, or
+            ``None`` to read them from the stack.
 
         Returns
         -------
@@ -940,7 +973,8 @@ class JointPlan:
         Exception
             Any error a host step or a site's density raises.
         """
-        fixed = fixed_site_values() or {}
+        if fixed is None:
+            fixed = fixed_site_values() or {}
         kernel = self._kernel
         run_sites = {
             label: _run_slice(kernel, label, values[label], 1, 0)
@@ -1502,7 +1536,11 @@ class _CompiledEvaluator:
         sample_shape: torch.Size,
         observations: Mapping[str, torch.Tensor] | None,
     ) -> torch.Tensor | dict[str, torch.Tensor]:
-        """Run the program forward on the reference machine.
+        """Run the program forward by its layout's forward plan, or on the machine.
+
+        The forward plans live in `quivers.effects.forward_plan`, which
+        builds on this module's compiler and is reached by name, as
+        programs reach this evaluator.
 
         Parameters
         ----------
@@ -1520,9 +1558,8 @@ class _CompiledEvaluator:
         torch.Tensor or dict[str, torch.Tensor]
             The program's return value.
         """
-        return REFERENCE_EVALUATOR.sample_program(
-            program, x, sample_shape, observations
-        )
+        forward = importlib.import_module(_FORWARD_MODULE)
+        return forward.sample_program(program, x, sample_shape, observations)
 
     def log_joint(
         self,
@@ -1548,9 +1585,50 @@ class _CompiledEvaluator:
         """
         values = _named_values(program, intermediates)
         plan = compiled_joint(program, x, values)
-        if isinstance(plan, JointPlan):
-            return plan.score(x, values)[1]
-        return REFERENCE_EVALUATOR.log_joint(program, x, values)
+        if not isinstance(plan, JointPlan):
+            return REFERENCE_EVALUATOR.log_joint(program, x, values)
+        fixed = fixed_site_values() or {}
+        if evaluating():
+            # Values carry a position axis the graph's guards cannot read.
+            return plan.score(x, values, fixed)[1]
+        arguments = (x, values, fixed)
+        key = signature(arguments, plan.state())
+        return _JOINT_GRAPHS.call(plan, key, _plan_joint, (plan, *arguments))
+
+
+#: The traced graph of each plan's scoring run, by layout and program state.
+_JOINT_GRAPHS = GraphCache()
+
+
+def _plan_joint(
+    plan: JointPlan,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    fixed: Mapping[str, torch.Tensor],
+) -> torch.Tensor:
+    """A plan's joint at values and fixed sites, the function graphs trace.
+
+    Parameters
+    ----------
+    plan : JointPlan
+        The plan.
+    x : torch.Tensor
+        The program input.
+    values : Mapping[str, torch.Tensor]
+        The values of the plan's layout.
+    fixed : Mapping[str, torch.Tensor]
+        The sites the handlers on the stack fix.
+
+    Returns
+    -------
+    torch.Tensor
+        The joint, shape ``(1,)``.
+    """
+    return plan.score(x, values, fixed)[1]
+
+
+_FORWARD_MODULE = "quivers.effects.forward_plan"
+"""The module of the forward plans, which imports this one."""
 
 
 #: The evaluator every program runs through once this module is imported.
