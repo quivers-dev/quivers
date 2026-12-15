@@ -286,6 +286,7 @@ nav:
       - Signatures, functors, and their static interpretation: semantics/functors.md
       - Linking and sites: semantics/linking.md
       - Packages and dependency lenses: semantics/packages.md
+      - "Package provenance: lineages and derivations": semantics/provenance.md
       - Content identity: semantics/content-identity.md
     - Theories:
       - Theories, views, and models: semantics/theories.md
@@ -599,6 +600,7 @@ nav:
       - Interfaces and versions: api/packages/bump.md
       - Dependency lenses: api/packages/lenses.md
       - Repository CI and continuity: api/packages/ci.md
+      - Provenance: api/packages/provenance.md
     - Experiments:
       - Overview: api/experiments/index.md
       - Plans and hashes: api/experiments/plan.md

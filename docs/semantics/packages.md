@@ -4,7 +4,8 @@ A package build uses the identities pinned in its lockfile to select the
 modules it assembles. The interface determines how a change affects the
 version and what a dependency lens must preserve when migrating a dependent.
 The [packages reference](../reference/qvr/packages.md) gives the corresponding
-commands and declarations.
+commands and declarations, and [package provenance](provenance.md) defines how
+publications join into lineages and how releases derive from one another.
 
 ## Builds
 
