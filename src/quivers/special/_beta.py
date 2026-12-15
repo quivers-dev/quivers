@@ -189,7 +189,7 @@ def _away_from_zero(value: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         The divisor, kept off zero as the modified Lentz method requires.
     """
-    return torch.where(value.abs() < _TINY, torch.full_like(value, _TINY), value)
+    return torch.where(value.abs() < _TINY, _TINY, value)
 
 
 def _fraction(
@@ -216,35 +216,43 @@ def _fraction(
         If an element has not converged in ``FRACTION_LIMIT`` steps.
     """
     total = a + b
-    above = a + 1.0
-    below = a - 1.0
     c = torch.ones_like(x)
-    d = 1.0 / _away_from_zero(1.0 - total * x / above)
+    d = 1.0 / _away_from_zero(1.0 - total * x / (a + 1.0))
     h = d
     converged = torch.zeros_like(x, dtype=torch.bool)
-    m = 1
+    offsets = torch.arange(FRACTION_CHUNK, dtype=x.dtype, device=x.device)
+    shape, other, point, both = (
+        a.unsqueeze(-1),
+        b.unsqueeze(-1),
+        x.unsqueeze(-1),
+        total.unsqueeze(-1),
+    )
+    first = 1
     while True:
-        for _ in range(FRACTION_CHUNK):
-            twice = 2.0 * m
-            even = (b - float(m)) * float(m) * x / ((below + twice) * (a + twice))
-            d = 1.0 / _away_from_zero(d * even + 1.0)
-            c = _away_from_zero(even / c + 1.0)
+        # The chunk's partial numerators `d_{2m}` and `d_{2m+1}`, for every
+        # `m` of the chunk at once.
+        m = first + offsets
+        twice = 2.0 * m
+        even = (other - m) * m * point / ((shape + twice - 1.0) * (shape + twice))
+        odd = -(shape + m) * (both + m) * point / (
+            (shape + twice) * (shape + twice + 1.0)
+        )
+        for step in range(FRACTION_CHUNK):
+            d = 1.0 / _away_from_zero(d * even[..., step] + 1.0)
+            c = _away_from_zero(even[..., step] / c + 1.0)
             factor = d * c
-            odd = -((a + float(m)) * (total + float(m)) * x) / (
-                (a + twice) * (above + twice)
-            )
-            d = 1.0 / _away_from_zero(d * odd + 1.0)
-            c = _away_from_zero(odd / c + 1.0)
+            d = 1.0 / _away_from_zero(d * odd[..., step] + 1.0)
+            c = _away_from_zero(odd[..., step] / c + 1.0)
             delta = d * c
             # A converged element keeps its value: further steps would only
             # add rounding, and past the fraction's useful length can
             # underflow.
             h = torch.where(converged, h, h * factor * delta)
             converged = converged | ((delta.detach() - 1.0).abs() <= EPSILON)
-            m += 1
+        first += FRACTION_CHUNK
         if bool(converged.all()):
             break
-        if m > FRACTION_LIMIT:
+        if first > FRACTION_LIMIT:
             raise NonConvergence(
                 f"the incomplete beta continued fraction did not converge in "
                 f"{FRACTION_LIMIT} steps at {int((~converged).sum())} of "
