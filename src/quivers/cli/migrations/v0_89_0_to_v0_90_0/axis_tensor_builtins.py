@@ -5,7 +5,11 @@ The release adds no grammar rule. A builtin call with named arguments,
 revisions as a `let_call` with `let_named_argument` children, and the
 checked lowering of v0.89.0 refused it ("named arguments are only admitted
 for distribution families"); the release gives it a meaning, so no source
-that checked at v0.89.0 changes meaning.
+that checked at v0.89.0 changes meaning. The same holds for ``slice`` at a
+start that is not an integer literal, which v0.89.0 refused. The builtins
+``var``, ``std``, ``amax``, ``amin``, ``argmax``, ``argmin``, ``cumprod``,
+``cummax``, ``cummin``, ``flip``, ``softmin``, and ``glu`` act along the last
+axis by default, as their v0.89.0 implementations did, and now also check.
 
 The new builtin names are ``median``, ``quantile``, ``topk``, ``argsort``,
 ``gather``, ``scatter_add``, ``segment_sum``, ``segment_max``,
@@ -82,6 +86,14 @@ export model
     let both = concat(tail, head)
     let total = sum(cumsum(sort(both)))
     return total
+""",
+        ),
+        IdentityProbe(
+            name="local-function-named-like-an-option-builtin",
+            source=b"""define use(v : Real[Fin 3]) : Real[Fin 3] !{} =
+    let sum = item -> item * 2.0
+    let median = item -> item + 1.0
+    return median(sum(v))
 """,
         ),
         IdentityProbe(
