@@ -17,6 +17,7 @@ without importing the planner's elaboration machinery.
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping
+from math import prod
 from functools import cached_property
 from typing import Literal, cast
 
@@ -54,7 +55,15 @@ from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.effects import EffectRequest
+from quivers.qiec.loops import LoopRefused, loop_free_names
+from quivers.qiec.serialization import dumps as serialized
+from quivers.qiec.substitution import (
+    instantiate_telescope,
+    substitute_computation,
+    substitute_local,
+)
 from quivers.qiec.terms import (
+    Apply,
     Bind,
     Call,
     CallAddress,
@@ -73,12 +82,14 @@ from quivers.qiec.terms import (
     IndexScan,
     InstanceAddress,
     KernelOptionValue,
+    Lambda,
     LetBinding,
     LetValue,
     LiteralValue,
     Local,
     LogDensity,
     LogMass,
+    Loop,
     ConditionalValue,
     NewInstance,
     Perform,
@@ -88,6 +99,7 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     Rowwise,
+    StaticArgument,
     TensorKernel,
     TensorValue,
     TupleValue,
@@ -102,6 +114,7 @@ from quivers.qiec.types import (
     UNIT,
     FunctionType,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
@@ -213,6 +226,11 @@ APPLY_CALL = "$apply"
 #: where ``collect`` is 1 to stack the states after every step and 0 to
 #: keep the last.
 INDEX_FOLD_CALL = "$index_fold"
+#: The internal let function the compiled runtime runs a compiled loop
+#: with: ``$loop(term, extent, a0, a1, ...)``, where ``term`` is the
+#: serialized loop, compiled once to torch code by
+#: `quivers.qiec.loops`, and ``a0, a1, ...`` are the locals it reads.
+LOOP_CALL = "$loop"
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -480,6 +498,13 @@ class _LetFloater:
             and isinstance(value.extent, IndexLiteral)
         ):
             return self.value(unrolled_loop(value), renamed)
+        if isinstance(value, IndexFold | IndexScan):
+            # A kept loop's step reads its own binders, so its bindings
+            # stay inside it; only the initial state's are hoisted.
+            inner, initial = self.value(value.initial, renamed)
+            return inner, value.with_(
+                initial=initial, body=replace_locals(value.body, renamed)
+            )
         if isinstance(value, Projection):
             inner, source = self.value(value.value, renamed)
             return inner, _component(source, value.position, value.result_type)
@@ -880,6 +905,8 @@ def _kernel_option(
             return cards[size.name]
         if isinstance(size, IndexSum):
             return size.constant + sum(extent(term) for term in size.terms)
+        if isinstance(size, IndexProduct):
+            return prod(extent(factor) for factor in size.factors)
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"qiec:kernel-option:{render_static(size)}:{program}"]
         )
@@ -1128,7 +1155,9 @@ def _expression(
             if isinstance(size, IndexVariable) and size.name in cards:
                 return cards[size.name]
             if isinstance(size, IndexSum):
-                return sum(extent(term) for term in size.terms)
+                return size.constant + sum(extent(term) for term in size.terms)
+            if isinstance(size, IndexProduct):
+                return prod(extent(factor) for factor in size.factors)
             raise UnsupportedConstruct(
                 f"qvr-{target}", [f"qiec:measure-shape:{render_static(size)}:{program}"]
             )
@@ -1179,6 +1208,19 @@ def _expression(
             raise UnsupportedConstruct(
                 f"qvr-{target}",
                 [f"qiec:expression:{type(value).__name__}:{program}"],
+            )
+        try:
+            free = loop_free_names(value)
+        except LoopRefused:
+            free = None
+        if free is not None:
+            return LetExprCall(
+                func=LOOP_CALL,
+                args=(
+                    LetExprString(value=serialized(value)),
+                    LetExprLiteral(value=value.extent.value, integral=True),
+                    *(LetExprVar(name=name) for name in free),
+                ),
             )
         state, index = value.binders
         return LetExprCall(
@@ -1474,7 +1516,7 @@ def free_local_names(value: Value) -> set[str]:
 
 
 def _bound_names(term: Computation | Value) -> set[str]:
-    """The names a term binds: its sequencing, let, and comprehension binders.
+    """The names a term binds: its sequencing, let, loop, function and comprehension binders.
 
     Parameters
     ----------
@@ -1492,6 +1534,10 @@ def _bound_names(term: Computation | Value) -> set[str]:
         item = pending.pop()
         if isinstance(item, Bind | LetBinding | Comprehension):
             found.add(item.binder.name)
+        elif isinstance(item, IndexFold | IndexScan | Loop):
+            found.update(binder.name for binder in item.binders)
+        elif isinstance(item, Lambda):
+            found.add(item.parameter.name)
         if isinstance(item, tuple):
             pending.extend(item)
         elif isinstance(item, QiecModel):
@@ -1579,14 +1625,19 @@ def inline_call(
     result_type: TypeExpr,
     computations: Callees,
     active: tuple[str, ...] = (),
+    static_arguments: tuple[StaticArgument, ...] = (),
 ) -> Value:
     """A pure computation's call as one value, its calls inlined in turn.
 
     The body is read at the arguments: a parameter whose argument is a
-    variable or a literal is read in place, unless a binder of the body
-    has a name the argument reads, and any other argument is bound
-    first. A pure computation the body calls is inlined the same way,
-    and an ``if`` between pure branches is ``select`` of its branches.
+    variable, a literal, or a function value is read in place, unless a
+    binder of the body has a name the argument reads, and any other
+    argument is bound first. A pure computation the body calls is
+    inlined the same way, its static arguments substituted into its
+    body; an application of a function value the body knows is the
+    function's body at the argument; a loop whose step is pure is the
+    fold or scan of that step's value; and an ``if`` between pure
+    branches is ``select`` of its branches.
 
     Parameters
     ----------
@@ -1601,6 +1652,9 @@ def inline_call(
     active : tuple[str, ...]
         The computations whose bodies enclose this call, outermost
         first, which the call may not reenter.
+    static_arguments : tuple[StaticArgument, ...]
+        The call's static arguments, one per binder of the callee's
+        telescope.
 
     Returns
     -------
@@ -1612,18 +1666,14 @@ def inline_call(
     Raises
     ------
     CallNotLowered
-        If the callee takes static arguments, is reentered, makes a
-        request (``effects`` set), installs a handler that is not
-        discharged, branches with ``case``, or chooses with ``if`` between
-        values ``select`` cannot.
+        If the static arguments do not instantiate the callee's
+        telescope, the callee is reentered, makes a request (``effects``
+        set), installs a handler that is not discharged, branches with
+        ``case``, applies a function value it does not know, or chooses
+        with ``if`` between values ``select`` cannot.
     """
     if callee.name in active:
         raise CallNotLowered(recursion_reason((*active, callee.name)))
-    if callee.telescope:
-        raise CallNotLowered(
-            f"passes static arguments to `{callee.name}`, which the compiled "
-            f"runtime does not instantiate in a call"
-        )
     if len(arguments) != len(callee.parameters):
         raise CallNotLowered(
             f"passes {len(arguments)} argument(s) to `{callee.name}`, which "
@@ -1634,18 +1684,41 @@ def inline_call(
             f"calls `{callee.name}`, which makes requests", effects=True
         )
     callee = computations.for_inlining(callee)
-    captured = _bound_names(callee.body)
+    parameters = callee.parameters
+    body_term = callee.body
+    if callee.telescope or static_arguments:
+        try:
+            substitution = instantiate_telescope(callee.telescope, static_arguments)
+        except (TypeError, ValueError) as error:
+            raise CallNotLowered(
+                f"passes static arguments to `{callee.name}` that do not "
+                f"instantiate its telescope: {error}"
+            ) from error
+        parameters = tuple(
+            substitute_local(parameter, substitution) for parameter in parameters
+        )
+        body_term = substitute_computation(body_term, substitution)
+    captured = _bound_names(body_term) | {parameter.name for parameter in parameters}
     replaced: dict[Local, Value] = {}
     bindings: list[LetBinding] = []
-    for parameter, argument in zip(callee.parameters, arguments, strict=True):
+    for parameter, argument in zip(parameters, arguments, strict=True):
         if isinstance(argument, Var | LiteralValue) and not (
-            free_local_names(argument) & captured
+            free_local_names(argument) & (captured - {parameter.name})
         ):
+            replaced[parameter] = argument
+        elif isinstance(argument, Lambda):
+            # A function value is read where the body applies it; the
+            # names its body reads must not be rebound around it.
+            if free_local_names(argument) & captured - {argument.parameter.name}:
+                raise CallNotLowered(
+                    f"passes `{callee.name}` a function that reads a name "
+                    f"`{callee.name}` rebinds"
+                )
             replaced[parameter] = argument
         else:
             bindings.append(LetBinding(binder=parameter, value=argument))
     body = computation_value(
-        callee.body, replaced, result_type, callee, computations, (*active, callee.name)
+        body_term, replaced, result_type, callee, computations, (*active, callee.name)
     )
     if not bindings:
         return body
@@ -1777,6 +1850,25 @@ def _step_value(
             result_type,
             computations,
             active,
+            term.static_arguments,
+        )
+    if isinstance(term, Apply):
+        return _applied_value(term, replaced, result_type, owner, computations, active)
+    if isinstance(term, Loop):
+        # A loop whose step is pure is the fold, or the scan, of the
+        # step's value: the extent stays an index term, so the value's
+        # size does not depend on it.
+        state = term.binders[0]
+        body = computation_value(
+            term.body, replaced, state.type, owner, computations, active
+        )
+        node = IndexScan if term.collect else IndexFold
+        return node(
+            binders=term.binders,
+            extent=term.extent,
+            initial=replace_locals(term.initial, replaced),
+            body=body,
+            result_type=term.result_type,
         )
     if isinstance(term, If):
         condition = replace_locals(term.condition, replaced)
@@ -1811,6 +1903,83 @@ def _step_value(
         f"runs a {type(term).__name__} in `{owner.name}`, which the compiled "
         f"runtime has no step for"
     )
+
+
+def _applied_value(
+    term: Apply,
+    replaced: Mapping[Local, Value],
+    result_type: TypeExpr,
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """An application of a known pure function value as one value.
+
+    Parameters
+    ----------
+    term : Apply
+        The application.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for; the
+        function must read as a [`Lambda`][quivers.qiec.Lambda] through it.
+    result_type : TypeExpr
+        The type of the application's result.
+    owner : NamedComputation
+        The computation whose body holds the application.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the application.
+
+    Returns
+    -------
+    Value
+        The function's body at the argument.
+
+    Raises
+    ------
+    CallNotLowered
+        If the application performs a request, its function is not a
+        function value known where it is applied, or the function is
+        reentered, or its body cannot be read as a value.
+    """
+    if term.effects.entries:
+        raise CallNotLowered(
+            f"applies a function that makes requests in `{owner.name}`"
+            f"{origin_line(term)}",
+            effects=True,
+        )
+    function = replace_locals(term.function, replaced)
+    if not isinstance(function, Lambda):
+        raise CallNotLowered(
+            f"applies a function value in `{owner.name}`{origin_line(term)} "
+            f"that is not known where it is applied, so the compiled runtime "
+            f"cannot read the application as steps"
+        )
+    if function.name in active:
+        raise CallNotLowered(recursion_reason((*active, function.name)))
+    argument = replace_locals(term.argument, replaced)
+    captured = _bound_names(function.body)
+    parameter = function.parameter
+    inner: dict[Local, Value] = {}
+    bindings: list[LetBinding] = []
+    if isinstance(argument, Var | LiteralValue | Lambda) and not (
+        free_local_names(argument) & captured
+    ):
+        inner[parameter] = argument
+    else:
+        bindings.append(LetBinding(binder=parameter, value=argument))
+    body = computation_value(
+        function.body,
+        inner,
+        result_type,
+        owner,
+        computations,
+        (*active, function.name),
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
 
 
 def recursion_reason(chain: tuple[str, ...]) -> str:

@@ -205,6 +205,7 @@ from quivers.transpile._pure_calls import (
     CONDITIONAL_CALL,
     APPLY_CALL,
     INDEX_FOLD_CALL,
+    LOOP_CALL,
 )
 from quivers.dsl.compiler.sugar import desugar_step
 from quivers.dsl.composite_lets import (
@@ -251,7 +252,9 @@ from quivers.dsl.step_resolution import (
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
 from quivers.dsl.pure_builtins import EAGER_BUILTINS
 from quivers.dsl.kernel_options import literal_option
+from quivers._traced import opaque_call
 from quivers.qiec.kernel_application import bound_kernel
+from quivers.qiec.loops import compiled_loop_text
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelAbort
 from quivers.program import Program
@@ -1389,6 +1392,7 @@ _LET_SPECIAL_CALLS: frozenset[str] = frozenset(
         CONDITIONAL_CALL,
         APPLY_CALL,
         INDEX_FOLD_CALL,
+        LOOP_CALL,
     }
 )
 
@@ -9612,6 +9616,27 @@ class _ProgramsMixin:
                 return _builtin_applied(
                     func_name, _TENSOR_BUILTINS[func_name], tuple(arg_fns)
                 )
+
+            if func_name == LOOP_CALL:
+                # A pure loop compiled once to torch code: its step runs
+                # with no interpretation, and a traced graph records the
+                # whole loop as one call.
+                text = node.args[0]
+                extent = node.args[1]
+                if not isinstance(text, LetExprString) or not isinstance(
+                    extent, LetExprLiteral
+                ):
+                    raise CompileError("a compiled loop names its term and extent")
+                loop = compiled_loop_text(text.value)
+                steps = int(extent.value)
+                reads = tuple(arg_fns[2:])
+
+                def _loop(env: dict) -> LetValue:
+                    return opaque_call(
+                        loop.run, steps, *(read(env) for read in reads)
+                    )
+
+                return _loop
 
             def _call(env: dict):
                 # Higher-order combinators come first; they consume

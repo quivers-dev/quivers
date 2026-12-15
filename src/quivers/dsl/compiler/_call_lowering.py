@@ -1360,6 +1360,33 @@ def _structural_query(expr: LetExprNode) -> bool:
     )
 
 
+def _folds(expr: LetExprNode) -> bool:
+    """Whether an expression folds or scans over an axis.
+
+    A ``fold`` or ``scan`` is lowered from its checked form, a loop term
+    the compiled runtime runs as one compiled loop rather than as the
+    surface call it interprets step by step.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    bool
+        Whether ``fold`` or ``scan`` is called in it.
+    """
+    return any(
+        isinstance(node, LetExprCall) and node.func in _LOOP_CALLS
+        for node in walk_let_expr(expr)
+    )
+
+
+#: The surface calls that elaborate to a loop term.
+_LOOP_CALLS: frozenset[str] = frozenset({"fold", "scan"})
+
+
 def _applies_kernel_options(expr: LetExprNode) -> bool:
     """Whether an expression calls a builtin with static options.
 
@@ -1512,6 +1539,7 @@ def has_structural_lets(
                     _structural_query(step.value)
                     or _reads_records(step.value, heads)
                     or _applies_kernel_options(step.value)
+                    or _folds(step.value)
                 )
             )
             or _draw_reads_records(step, heads)
@@ -1657,6 +1685,11 @@ class CallLowering:
                 _structural_query(step.value)
                 or _reads_records(step.value, self.heads)
                 or _applies_kernel_options(step.value)
+                or (
+                    _folds(step.value)
+                    and binding is not None
+                    and isinstance(binding[1], Return)
+                )
             ):
                 if binding is None or not isinstance(binding[1], Return):
                     raise CompileError(

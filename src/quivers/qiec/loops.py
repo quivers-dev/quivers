@@ -1,0 +1,1950 @@
+"""Compiled loops: a pure fold or scan as generated torch code.
+
+A [`IndexFold`][quivers.qiec.IndexFold] or
+[`IndexScan`][quivers.qiec.IndexScan] reads its step as a value term over
+the state and the index. The reference machine interprets that term at
+every step. `compile_loop` instead translates the checked term once into
+the source of a Python function of torch calls, the loop a PyTorch user
+writes by hand, and executes it:
+
+1. **Staging.** Every subterm is classified by what it reads: nothing that
+   changes between steps (*invariant*), the index but not the state
+   (*indexed*), or the state. Invariant subterms are computed once before
+   the loop. Indexed subterms are computed for every index at once, as one
+   batched expression over a leading index axis, and each step reads its
+   slice; a selection ``xs[i]`` of an invariant tensor is such a slice.
+   Only state-dependent work runs per step.
+2. **Batching.** A [`Comprehension`][quivers.qiec.Comprehension] (the
+   elaboration of ``map`` and of matrix products) is evaluated as one
+   batched expression over its axis rather than once per entry: primitive
+   applications are aligned on their batch axes, whole-tensor reductions
+   reduce the element axes, and a sum of products over an axis is a
+   contraction (``torch.matmul`` where its axes allow, ``torch.einsum``
+   otherwise).
+3. **Fusion.** A sum with a product operand is one call
+   (``torch.addcmul``, or ``torch.add`` with a Python ``alpha``), and
+   arithmetic on literals is folded.
+4. **Recurrences.** A step affine in the state, ``s -> M_i s + c_i`` (with
+   ``M_i`` diagonal or dense), or linear in the log semiring,
+   ``s -> logsumexp_k(M_i[j, k] + s[k])``, is a composition of maps from
+   an associative family. Its coefficients are batched over the index and
+   composed by a blocked associative scan whose number of torch calls grows
+   as the square root of the extent (`_associative_scan`), when its cost
+   model is below the sequential loop's.
+
+The generated code calls the same torch functions as the compiled
+runtime's builtins and the machine's primitives, so gradients flow through
+every step by autograd. Terms outside the fragment above make
+`compile_loop` raise [`LoopRefused`][quivers.qiec.loops.LoopRefused] with
+the construct named.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
+from typing import Literal, cast
+
+import torch
+
+from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.kernel_application import bound_kernel
+from quivers.qiec.numbers import NumberDomain, decide
+from quivers.qiec.primitives import IMPLEMENTATIONS
+from quivers.qiec.serialization import dumps, loads
+from quivers.qiec.terms import (
+    Comprehension,
+    ConditionalValue,
+    Gather,
+    IndexFold,
+    IndexScan,
+    LetValue,
+    LiteralValue,
+    Local,
+    PrimitiveApplication,
+    Projection,
+    Reduction,
+    Rowwise,
+    TensorKernel,
+    TensorValue,
+    TupleValue,
+    Value,
+    Var,
+)
+from quivers.qiec.types import BOOL, INT, REAL, IndexLiteral, TypeExpr
+
+__all__ = [
+    "CompiledLoop",
+    "LoopRefused",
+    "compile_loop",
+    "compiled_loop_text",
+    "loop_free_names",
+]
+
+type Loop = IndexFold | IndexScan
+"""A pure loop term."""
+
+type Level = Literal[0, 1, 2]
+"""What a subterm reads: 0 nothing that changes, 1 the index, 2 the state."""
+
+_INVARIANT: Level = 0
+_INDEXED: Level = 1
+_STATEFUL: Level = 2
+
+type Literal_ = bool | int | float
+"""A compile-time scalar."""
+
+_DOMAIN = NumberDomain()
+
+#: A generated line that reads the loop's index tensor ``i``.
+_READS_INDEX = re.compile(r"\bi\b")
+
+#: The binary primitives spelled as Python operators, which take Python
+#: numbers and tensors alike and fold on literals.
+_OPERATORS: Mapping[str, str] = {
+    "add_real": "+",
+    "add_int": "+",
+    "sub_real": "-",
+    "sub_int": "-",
+    "mul_real": "*",
+    "mul_int": "*",
+    "div_real": "/",
+    "eq_real": "==",
+    "eq_int": "==",
+    "ne_real": "!=",
+    "ne_int": "!=",
+    "lt_real": "<",
+    "lt_int": "<",
+    "le_real": "<=",
+    "le_int": "<=",
+    "gt_real": ">",
+    "gt_int": ">",
+    "ge_real": ">=",
+    "ge_int": ">=",
+}
+
+#: Python's evaluation of each operator on two literals.
+_FOLD: Mapping[str, Callable[[Literal_, Literal_], Literal_]] = {
+    "+": lambda a, b: a + b,
+    "-": lambda a, b: a - b,
+    "*": lambda a, b: a * b,
+    "/": lambda a, b: a / b,
+    "==": lambda a, b: a == b,
+    "!=": lambda a, b: a != b,
+    "<": lambda a, b: a < b,
+    "<=": lambda a, b: a <= b,
+    ">": lambda a, b: a > b,
+    ">=": lambda a, b: a >= b,
+}
+
+#: The unary builtins that are torch functions of the same name, called
+#: directly rather than through the builtin table's wrapper.
+_TORCH_UNARY: frozenset[str] = frozenset(
+    {
+        "exp",
+        "expm1",
+        "log",
+        "log1p",
+        "log2",
+        "log10",
+        "sqrt",
+        "rsqrt",
+        "square",
+        "abs",
+        "sign",
+        "reciprocal",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "asinh",
+        "acosh",
+        "atanh",
+        "floor",
+        "ceil",
+        "round",
+        "trunc",
+        "erf",
+        "erfc",
+        "erfinv",
+        "lgamma",
+        "digamma",
+        "sigmoid",
+    }
+)
+
+#: The rowwise operations, as calls along the last axis.
+_ROWWISE: Mapping[str, str] = {
+    "softmax": "torch.softmax({0}, -1)",
+    "log_softmax": "torch.log_softmax({0}, -1)",
+    "cumsum": "torch.cumsum({0}, -1)",
+    "sort": "torch.sort({0}, -1).values",
+    "normalize": "({0} / {0}.sum(-1, keepdim=True))",
+}
+
+#: The whole-element reductions, as calls along the last axis of a
+#: tensor whose element axes are flattened into it.
+_REDUCTIONS: Mapping[str, str] = {
+    "sum": "{0}.sum(-1)",
+    "prod": "{0}.prod(-1)",
+    "logsumexp": "torch.logsumexp({0}, -1)",
+    "mean": "{0}.mean(-1)",
+    "max": "{0}.max(-1).values",
+    "min": "{0}.min(-1).values",
+}
+
+#: Seconds of interpreter overhead per torch call, and per scalar
+#: multiply-add of a batched kernel, in the cost model that chooses
+#: between a sequential loop and an associative scan.
+_CALL_SECONDS = 4e-6
+_FLOP_SECONDS = 1e-9
+
+
+class LoopRefused(Exception):
+    """A loop whose step the compiled loop has no form for.
+
+    Parameters
+    ----------
+    reason : str
+        The construct, as the refusal states it.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class _Code:
+    """A compiled subterm: the Python expression holding its value.
+
+    Parameters
+    ----------
+    text : str
+        The expression, a name or a literal.
+    level : Level
+        What it reads.
+    axes : tuple[Local, ...]
+        The comprehension binders it is batched over, in the order of the
+        leading axes of its value.
+    rank : int | None
+        The rank of its element, or ``None`` for a product.
+    literal : Literal_ | None
+        Its value, when it is known when the loop is compiled.
+    items : tuple[_Code, ...] | None
+        The components of a product built in the code.
+    whole : str | None
+        For a step's slice of a value computed for every index before the
+        loop, the name of that whole value, whose leading axis is the
+        index.
+    """
+
+    __slots__ = ("text", "level", "axes", "rank", "literal", "items", "whole")
+
+    def __init__(
+        self,
+        text: str,
+        level: Level,
+        axes: tuple[Local, ...] = (),
+        rank: int | None = 0,
+        literal: Literal_ | None = None,
+        items: tuple[_Code, ...] | None = None,
+        whole: str | None = None,
+    ) -> None:
+        self.whole = whole
+        self.text = text
+        self.level = level
+        self.axes = axes
+        self.rank = rank
+        self.literal = literal
+        self.items = items
+
+
+class _NotBatchable(Exception):
+    """A subterm with no batched form; it is evaluated once per entry."""
+
+
+class _Context:
+    """Where the code of a subterm goes and what it may read.
+
+    Parameters
+    ----------
+    block : list[str]
+        The lines of the block being written (the loop body, a branch,
+        an entry of a per-entry comprehension, or the preamble).
+    hoist : bool
+        Whether invariant subterms go to the preamble.
+    env : dict[Local, _Code]
+        The code of each local in scope.
+    stack : tuple[tuple[Local, str], ...]
+        The comprehension binders the code is batched over, outermost
+        first, with the expression of each extent.
+    """
+
+    __slots__ = ("block", "hoist", "env", "stack")
+
+    def __init__(
+        self,
+        block: list[str],
+        hoist: bool,
+        env: dict[Local, _Code],
+        stack: tuple[tuple[Local, str], ...] = (),
+    ) -> None:
+        self.block = block
+        self.hoist = hoist
+        self.env = env
+        self.stack = stack
+
+    def with_(
+        self,
+        *,
+        block: list[str] | None = None,
+        hoist: bool | None = None,
+        env: dict[Local, _Code] | None = None,
+        stack: tuple[tuple[Local, str], ...] | None = None,
+    ) -> _Context:
+        """A context differing in the fields given.
+
+        Parameters
+        ----------
+        block : list[str] | None
+            The block, or ``None`` to keep this one's.
+        hoist : bool | None
+            Whether to hoist, or ``None`` to keep this one's.
+        env : dict[Local, _Code] | None
+            The locals, or ``None`` to keep this one's.
+        stack : tuple[tuple[Local, str], ...] | None
+            The batch binders, or ``None`` to keep this one's.
+
+        Returns
+        -------
+        _Context
+            The context.
+        """
+        return _Context(
+            self.block if block is None else block,
+            self.hoist if hoist is None else hoist,
+            self.env if env is None else env,
+            self.stack if stack is None else stack,
+        )
+
+
+def _rank(type_: TypeExpr) -> int | None:
+    """The rank of a value of a type, or ``None`` for one that is not numeric.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    int | None
+        The number of axes of a tensor, ``0`` for a number or a Boolean,
+        ``None`` otherwise.
+    """
+    split = tensor_shape(type_)
+    if split is not None:
+        element, dimensions = split
+        return len(dimensions) if element in (REAL, INT, BOOL) else None
+    if type_ in (REAL, INT, BOOL):
+        return 0
+    return None
+
+
+def _value_type(value: Value) -> TypeExpr | None:
+    """The type a value term records for itself, if it records one.
+
+    Parameters
+    ----------
+    value : Value
+        The term.
+
+    Returns
+    -------
+    TypeExpr | None
+        Its type.
+    """
+    if isinstance(value, Var):
+        return value.local.type
+    if isinstance(value, LiteralValue):
+        return value.type
+    return cast("TypeExpr | None", getattr(value, "result_type", None))
+
+
+def _free_names(value: object) -> frozenset[str]:
+    """The names of every local a term reads, its own binders' reads included.
+
+    Parameters
+    ----------
+    value : object
+        The term.
+
+    Returns
+    -------
+    frozenset[str]
+        The names.
+    """
+    found: set[str] = set()
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Var):
+            found.add(item.local.name)
+        elif isinstance(item, tuple):
+            pending.extend(item)
+        elif hasattr(type(item), "__field_specs__"):
+            pending.extend(
+                getattr(item, name) for name in type(item).__field_specs__
+            )
+    return frozenset(found)
+
+
+def _check_rows(tensor: torch.Tensor, axis: int, count: int) -> torch.Tensor:
+    """The first ``count`` entries along an axis, refused when it is shorter.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor selected from.
+    axis : int
+        The axis.
+    count : int
+        How many indices the selection reads.
+
+    Returns
+    -------
+    torch.Tensor
+        The tensor, narrowed to ``count`` entries along the axis.
+
+    Raises
+    ------
+    IndexError
+        If the axis has fewer than ``count`` entries.
+    """
+    size = int(tensor.shape[axis])
+    if size < count:
+        raise IndexError(
+            f"a loop selects {count} entries along an axis of {size} entries"
+        )
+    return tensor if size == count else tensor.narrow(axis, 0, count)
+
+
+def _select(tensor: torch.Tensor, index: torch.Tensor | int) -> torch.Tensor:
+    """Select along the outermost axis, refusing an index out of range.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor.
+    index : torch.Tensor | int
+        An integer, or a tensor of integers.
+
+    Returns
+    -------
+    torch.Tensor
+        The selected slices.
+
+    Raises
+    ------
+    IndexError
+        If an index is negative or not below the axis's extent.
+    """
+    selector = torch.as_tensor(index)
+    size = int(tensor.shape[0])
+    if bool(((selector < 0) | (selector >= size)).any()):
+        raise IndexError(f"an index is outside the {size} entries it selects from")
+    return tensor[selector]
+
+
+def _stack(items: Sequence[torch.Tensor | float | int | bool]) -> torch.Tensor:
+    """Stack entries along a new leading axis, numbers read as scalars.
+
+    Parameters
+    ----------
+    items : Sequence[torch.Tensor | float | int | bool]
+        The entries, of one shape.
+
+    Returns
+    -------
+    torch.Tensor
+        The stacked tensor.
+    """
+    tensors = [item for item in items if isinstance(item, torch.Tensor)]
+    if not tensors:
+        return torch.tensor(list(items), dtype=_literal_dtype(items))
+    reference = tensors[0]
+    return torch.stack(
+        [
+            item
+            if isinstance(item, torch.Tensor)
+            else torch.full(
+                reference.shape,
+                item,
+                dtype=torch.result_type(reference, item),
+                device=reference.device,
+            )
+            for item in items
+        ]
+    )
+
+
+def _literal_dtype(items: Sequence[torch.Tensor | float | int | bool]) -> torch.dtype:
+    """The dtype the machine gives a tensor of literal numbers.
+
+    Parameters
+    ----------
+    items : Sequence[torch.Tensor | float | int | bool]
+        The numbers.
+
+    Returns
+    -------
+    torch.dtype
+        ``torch.bool``, ``torch.int64`` or the machine's real dtype.
+    """
+    if all(isinstance(item, bool) for item in items):
+        return torch.bool
+    if all(isinstance(item, int) for item in items):
+        return torch.int64
+    return _DOMAIN.dtype("real")
+
+
+def _empty_states(initial: torch.Tensor | float | int | bool) -> torch.Tensor:
+    """The states of a scan over no index: an empty leading axis.
+
+    Parameters
+    ----------
+    initial : torch.Tensor | float | int | bool
+        The initial state, whose shape the states share.
+
+    Returns
+    -------
+    torch.Tensor
+        A tensor of shape ``(0, *initial.shape)``.
+    """
+    held = (
+        initial
+        if isinstance(initial, torch.Tensor)
+        else torch.tensor(initial, dtype=_literal_dtype([initial]))
+    )
+    return held.new_empty((0, *held.shape))
+
+
+def _arange(count: int) -> torch.Tensor:
+    """The indices ``0, ..., count - 1`` as the machine holds integers.
+
+    Parameters
+    ----------
+    count : int
+        The extent.
+
+    Returns
+    -------
+    torch.Tensor
+        An ``int64`` vector.
+    """
+    return torch.arange(count, dtype=_DOMAIN.dtype("integer"))
+
+
+def _decide(condition: torch.Tensor) -> bool:
+    """A conditional value's condition, read as the machine reads it.
+
+    Parameters
+    ----------
+    condition : torch.Tensor
+        A scalar Boolean.
+
+    Returns
+    -------
+    bool
+        Its truth value.
+
+    Raises
+    ------
+    TypeError
+        If it is not a scalar Boolean.
+    """
+    return decide(condition, "a conditional value's condition")
+
+
+def _real(value: Literal_) -> torch.Tensor:
+    """A literal number as a zero-dimensional tensor of the machine's kind.
+
+    Parameters
+    ----------
+    value : Literal_
+        The number.
+
+    Returns
+    -------
+    torch.Tensor
+        The tensor.
+    """
+    if isinstance(value, bool):
+        return _DOMAIN.number("truth", value)
+    if isinstance(value, int):
+        return _DOMAIN.number("integer", value)
+    return _DOMAIN.number("real", value)
+
+
+class _Compiler:
+    """Translates one loop's terms into the source of its run function.
+
+    Parameters
+    ----------
+    loop : Loop
+        The loop.
+    """
+
+    def __init__(self, loop: Loop) -> None:
+        self.loop = loop
+        self.state, self.index = loop.binders
+        self.namespace: dict[str, object] = {
+            "torch": torch,
+            "_check_rows": _check_rows,
+            "_select": _select,
+            "_stack": _stack,
+            "_empty_states": _empty_states,
+            "_arange": _arange,
+            "_decide": _decide,
+            "_DOMAIN": _DOMAIN,
+        }
+        self.constants: dict[int, str] = {}
+        self.pre: list[str] = []
+        self.free: dict[str, str] = {}
+        self.free_order: list[str] = []
+        self.slices: list[tuple[str, str]] = []
+        self.count = 0
+        self.names: dict[int, frozenset[str]] = {}
+        self.axis_codes: dict[Local, _Code] = {}
+        self.index_code = _Code("i", _INDEXED)
+
+    # -- naming --------------------------------------------------------------
+
+    def fresh(self, prefix: str) -> str:
+        """A new name of the generated code.
+
+        Parameters
+        ----------
+        prefix : str
+            Its prefix.
+
+        Returns
+        -------
+        str
+            The name.
+        """
+        self.count += 1
+        return f"{prefix}{self.count}"
+
+    def constant(self, value: object) -> str:
+        """The name the generated code reads a constant by.
+
+        Parameters
+        ----------
+        value : object
+            The constant.
+
+        Returns
+        -------
+        str
+            Its name in the namespace.
+        """
+        name = self.constants.get(id(value))
+        if name is None:
+            name = self.fresh("k")
+            self.constants[id(value)] = name
+            self.namespace[name] = value
+        return name
+
+    # -- staging -------------------------------------------------------------
+
+    def level(self, value: Value, ctx: _Context) -> Level:
+        """What a subterm reads among the locals in scope.
+
+        Parameters
+        ----------
+        value : Value
+            The subterm.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        Level
+            The highest level among the locals it reads.
+        """
+        names = self.names.get(id(value))
+        if names is None:
+            names = _free_names(value)
+            self.names[id(value)] = names
+        level: Level = _INVARIANT
+        for local, code in ctx.env.items():
+            if local.name in names and code.level > level:
+                level = code.level
+        return level
+
+    def bind(self, text: str, level: Level, ctx: _Context, prefix: str = "v") -> str:
+        """Bind an expression to a fresh name in the block its level allows.
+
+        Parameters
+        ----------
+        text : str
+            The expression.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+        prefix : str
+            The prefix of the name.
+
+        Returns
+        -------
+        str
+            The name.
+        """
+        name = self.fresh(prefix)
+        target = self.pre if ctx.hoist and level == _INVARIANT else ctx.block
+        target.append(f"{name} = {text}")
+        return name
+
+    def operand(self, code: _Code) -> str:
+        """The text of a code as an argument of a torch function.
+
+        Parameters
+        ----------
+        code : _Code
+            The code.
+
+        Returns
+        -------
+        str
+            Its text, a literal number read as a tensor of its kind.
+        """
+        if code.literal is not None:
+            return self.constant(_real(code.literal))
+        return code.text
+
+    # -- values --------------------------------------------------------------
+
+    def value(self, value: Value, ctx: _Context) -> _Code:
+        """Compile a value term.
+
+        Parameters
+        ----------
+        value : Value
+            The term.
+        ctx : _Context
+            Where its code goes.
+
+        Returns
+        -------
+        _Code
+            Its code.
+
+        Raises
+        ------
+        LoopRefused
+            If the term has no compiled form.
+        _NotBatchable
+            If the context batches and the term has no batched form.
+        """
+        if isinstance(value, Var):
+            return self.var(value, ctx)
+        if isinstance(value, LiteralValue):
+            return self.literal(value)
+        level = self.level(value, ctx)
+        if (
+            level == _INDEXED
+            and ctx.hoist
+            and not ctx.stack
+            and not (
+                isinstance(value, Gather)
+                and isinstance(value.index, Var)
+                and value.index.local == self.index
+                and isinstance(value.value, Var)
+            )
+        ):
+            indexed = self.over_index(value, ctx)
+            if indexed is not None:
+                return indexed
+        if isinstance(value, PrimitiveApplication):
+            return self.primitive(value, level, ctx)
+        if isinstance(value, Gather):
+            return self.gather(value, level, ctx)
+        if isinstance(value, LetValue):
+            env = dict(ctx.env)
+            inner = ctx.with_(env=env)
+            for binding in value.bindings:
+                env[binding.binder] = self.value(binding.value, inner)
+            return self.value(value.body, inner)
+        if isinstance(value, TupleValue):
+            items = tuple(self.value(item, ctx) for item in value.items)
+            if any(item.axes for item in items):
+                raise _NotBatchable()
+            text = "(" + "".join(f"{item.text}, " for item in items) + ")"
+            return _Code(text, level, rank=None, items=items)
+        if isinstance(value, Projection):
+            source = self.value(value.value, ctx)
+            if source.axes:
+                raise _NotBatchable()
+            if source.items is not None:
+                return source.items[value.position]
+            text = f"{source.text}[{value.position}]"
+            return _Code(text, level, rank=_rank(value.result_type))
+        if isinstance(value, TensorValue):
+            return self.tensor(value, level, ctx)
+        if isinstance(value, Reduction):
+            return self.reduction(value, level, ctx)
+        if isinstance(value, Rowwise):
+            source = self.value(value.value, ctx)
+            text = _ROWWISE[value.operator].format(source.text)
+            return _Code(
+                self.bind(text, level, ctx), level, source.axes, source.rank
+            )
+        if isinstance(value, Comprehension):
+            return self.comprehension(value, level, ctx)
+        if isinstance(value, ConditionalValue):
+            return self.conditional(value, level, ctx)
+        if isinstance(value, TensorKernel):
+            return self.kernel(value, level, ctx)
+        if isinstance(value, IndexFold | IndexScan):
+            return self.nested(value, level, ctx)
+        raise LoopRefused(
+            f"a compiled loop has no form for a {type(value).__name__} in its step"
+        )
+
+    def var(self, value: Var, ctx: _Context) -> _Code:
+        """Compile a read of a local.
+
+        Parameters
+        ----------
+        value : Var
+            The read.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            The local's code; a local the loop does not bind is an argument
+            of the run function.
+
+        Raises
+        ------
+        LoopRefused
+            If a free local is not a number, a tensor, or a product of them.
+        """
+        local = value.local
+        for binder, extent in ctx.stack:
+            if binder == local:
+                code = self.axis_codes.get(binder)
+                if code is None:
+                    code = _Code(f"_arange({extent})", _INVARIANT, (binder,), 0)
+                    self.axis_codes[binder] = code
+                return code
+        found = ctx.env.get(local)
+        if found is not None:
+            if found.whole is not None and any(
+                binder == self.index for binder, _ in ctx.stack
+            ):
+                return _Code(found.whole, _INVARIANT, (self.index,), found.rank)
+            return found
+        name = self.free.get(local.name)
+        if name is None:
+            if _rank(local.type) is None and tensor_shape(local.type) is None:
+                if not _is_product(local.type):
+                    raise LoopRefused(
+                        f"a compiled loop reads `{local.name}`, which is neither "
+                        "a number, a tensor of numbers, nor a product of them"
+                    )
+            name = f"a{len(self.free_order)}"
+            self.free[local.name] = name
+            self.free_order.append(local.name)
+        return _Code(name, _INVARIANT, rank=_rank(local.type))
+
+    def literal(self, value: LiteralValue) -> _Code:
+        """Compile a literal.
+
+        Parameters
+        ----------
+        value : LiteralValue
+            The literal.
+
+        Returns
+        -------
+        _Code
+            A Python number.
+
+        Raises
+        ------
+        LoopRefused
+            If the literal is not a number or a Boolean.
+        """
+        data = value.value
+        if isinstance(data, bool):
+            return _Code(repr(data), _INVARIANT, literal=data)
+        if isinstance(data, int):
+            if value.type == REAL:
+                return _Code(repr(float(data)), _INVARIANT, literal=float(data))
+            return _Code(repr(data), _INVARIANT, literal=data)
+        if isinstance(data, float):
+            if not math.isfinite(data):
+                return _Code(self.constant(data), _INVARIANT, literal=data)
+            return _Code(repr(data), _INVARIANT, literal=data)
+        raise LoopRefused(
+            f"a compiled loop has no form for a literal of {type(data).__name__}"
+        )
+
+    def over_index(self, value: Value, ctx: _Context) -> _Code | None:
+        """An indexed subterm computed for every index before the loop.
+
+        Parameters
+        ----------
+        value : Value
+            A subterm reading the index and not the state.
+        ctx : _Context
+            The loop body's context.
+
+        Returns
+        -------
+        _Code | None
+            The step's slice of the batched value, or ``None`` when the
+            subterm has no batched form.
+        """
+        preamble: list[str] = []
+        batched = ctx.with_(block=preamble, hoist=False, stack=((self.index, "extent"),))
+        mark = (len(self.pre), len(self.slices))
+        try:
+            code = self.value(value, batched)
+        except _NotBatchable:
+            del self.pre[mark[0] :]
+            del self.slices[mark[1] :]
+            return None
+        self.pre.extend(preamble)
+        text = code.text
+        if self.index not in code.axes:
+            text = f"{text}.unsqueeze(0).expand(extent, *{text}.shape)"
+        if text.isidentifier():
+            whole = text
+        else:
+            whole = self.fresh("b")
+            self.pre.append(f"{whole} = {text}")
+        name = self.fresh("x")
+        self.slices.append((name, f"{whole}.unbind(0)"))
+        return _Code(name, _INDEXED, rank=code.rank, whole=whole)
+
+    def aligned(
+        self, codes: Sequence[_Code], rank: int, axes: tuple[Local, ...]
+    ) -> list[str]:
+        """The texts of operands aligned on batch axes and element ranks.
+
+        Parameters
+        ----------
+        codes : Sequence[_Code]
+            The operands.
+        rank : int
+            The element rank of the result.
+        axes : tuple[Local, ...]
+            The batch axes of the result, in stack order.
+
+        Returns
+        -------
+        list[str]
+            Each operand's text, indexed with ``None`` where it lacks a
+            batch axis or element axes, so that broadcasting aligns it.
+        """
+        texts: list[str] = []
+        for code in codes:
+            if code.literal is not None:
+                texts.append(code.text)
+                continue
+            own = code.rank or 0
+            if not code.axes or (code.axes == axes and own == rank):
+                texts.append(code.text)
+                continue
+            parts = [":" if axis in code.axes else "None" for axis in axes]
+            parts += ["None"] * (rank - own)
+            parts.append("...")
+            texts.append(f"{code.text}[{', '.join(parts)}]")
+        return texts
+
+    def primitive(
+        self, value: PrimitiveApplication, level: Level, ctx: _Context
+    ) -> _Code:
+        """Compile a primitive application, elementwise over batch axes.
+
+        Parameters
+        ----------
+        value : PrimitiveApplication
+            The application.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+        """
+        name = value.name
+        operator = _OPERATORS.get(name)
+        fused = self.fused(value, level, ctx) if name in {"add_real", "sub_real"} else None
+        if fused is not None:
+            return fused
+        arguments = [self.value(argument, ctx) for argument in value.arguments]
+        rank = _rank(value.result_type)
+        if rank is None:
+            raise LoopRefused(
+                f"a compiled loop has no form for `{name}` at a non-numeric type"
+            )
+        axes = _union(arguments, ctx)
+        if operator is not None:
+            left, right = arguments
+            if left.literal is not None and right.literal is not None:
+                try:
+                    folded = _FOLD[operator](left.literal, right.literal)
+                except ArithmeticError:
+                    folded = None
+                if folded is not None and (
+                    not isinstance(folded, float) or math.isfinite(folded)
+                ):
+                    return _Code(repr(folded), _INVARIANT, literal=folded)
+            a, b = self.aligned(arguments, rank, axes)
+            text = f"({a} {operator} {b})"
+            return _Code(self.bind(text, level, ctx), level, axes, rank)
+        if name in {"neg_real", "neg_int"}:
+            (operand,) = arguments
+            if operand.literal is not None:
+                negated = -operand.literal
+                return _Code(repr(negated), _INVARIANT, literal=negated)
+            return _Code(
+                self.bind(f"(-{operand.text})", level, ctx), level, axes, rank
+            )
+        builtin = PRIMITIVE_BUILTINS.get(name)
+        texts = self.aligned(arguments, rank, axes)
+        texts = [
+            self.operand(code) if code.literal is not None else text
+            for code, text in zip(arguments, texts, strict=True)
+        ]
+        if builtin in _TORCH_UNARY and len(arguments) == 1:
+            text = f"torch.{builtin}({texts[0]})"
+        elif builtin is not None and builtin in EAGER_BUILTINS:
+            text = f"{self.constant(EAGER_BUILTINS[builtin])}({', '.join(texts)})"
+        else:
+            implementation = IMPLEMENTATIONS.get(name)
+            if implementation is None:
+                raise LoopRefused(f"a compiled loop has no form for `{name}`")
+            text = f"{self.constant(implementation)}(_DOMAIN, {', '.join(texts)})"
+        return _Code(self.bind(text, level, ctx), level, axes, rank)
+
+    def fused(
+        self, value: PrimitiveApplication, level: Level, ctx: _Context
+    ) -> _Code | None:
+        """A real sum or difference with a product operand, as one call.
+
+        ``a + b * c`` is ``torch.addcmul(a, b, c)``, or ``torch.add(a, c,
+        alpha=b)`` when ``b`` is a literal; ``a - b * c`` the same with
+        the product negated.
+
+        Parameters
+        ----------
+        value : PrimitiveApplication
+            An ``add_real`` or ``sub_real``.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code | None
+            The fused call, or ``None`` when neither operand is a product
+            of tensors of the result's shape and rank.
+        """
+        rank = _rank(value.result_type)
+        if rank is None:
+            return None
+        left_term, right_term = value.arguments
+        subtract = value.name == "sub_real"
+        candidates = [(left_term, right_term)]
+        if not subtract:
+            candidates.append((right_term, left_term))
+        for base_term, product_term in candidates:
+            if not (
+                isinstance(product_term, PrimitiveApplication)
+                and product_term.name == "mul_real"
+            ):
+                continue
+            base_type = _value_type(base_term)
+            if (
+                isinstance(base_term, LiteralValue)
+                or base_type is None
+                or _rank(base_type) != rank
+            ):
+                continue
+            factor_terms = product_term.arguments
+            if all(isinstance(term, LiteralValue) for term in factor_terms):
+                continue
+            base = self.value(base_term, ctx)
+            factors = [self.value(term, ctx) for term in factor_terms]
+            codes = [base, *factors]
+            axes = _union(codes, ctx)
+            if any(
+                (factor.rank or 0) > rank for factor in factors
+            ) or any(factor.literal is not None for factor in factors[1:]):
+                return self.unfused(value, base, factors, level, ctx)
+            texts = self.aligned(codes, rank, axes)
+            literal = factors[0].literal
+            if literal is not None:
+                scale = -literal if subtract else literal
+                text = f"torch.add({texts[0]}, {texts[2]}, alpha={scale!r})"
+            else:
+                call = "torch.addcmul"
+                if subtract:
+                    text = f"{call}({texts[0]}, {texts[1]}, {texts[2]}, value=-1)"
+                else:
+                    text = f"{call}({texts[0]}, {texts[1]}, {texts[2]})"
+            return _Code(self.bind(text, level, ctx), level, axes, rank)
+        return None
+
+    def unfused(
+        self,
+        value: PrimitiveApplication,
+        base: _Code,
+        factors: list[_Code],
+        level: Level,
+        ctx: _Context,
+    ) -> _Code:
+        """A sum or difference with a product, as two calls.
+
+        Parameters
+        ----------
+        value : PrimitiveApplication
+            The ``add_real`` or ``sub_real``.
+        base : _Code
+            The compiled operand that is not the product.
+        factors : list[_Code]
+            The compiled factors of the product.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            The code.
+        """
+        rank = cast(int, _rank(value.result_type))
+        product_rank = max(factor.rank or 0 for factor in factors)
+        axes = _union([base, *factors], ctx)
+        a, b = self.aligned(factors, product_rank, axes)
+        product = _Code(
+            self.bind(f"({a} * {b})", level, ctx), level, axes, product_rank
+        )
+        operator = "-" if value.name == "sub_real" else "+"
+        x, y = self.aligned([base, product], rank, axes)
+        return _Code(
+            self.bind(f"({x} {operator} {y})", level, ctx), level, axes, rank
+        )
+
+    def gather(self, value: Gather, level: Level, ctx: _Context) -> _Code:
+        """Compile a selection along the outermost axis.
+
+        Parameters
+        ----------
+        value : Gather
+            The selection.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+
+        Raises
+        ------
+        _NotBatchable
+            For a selection with no batched form.
+        """
+        rank = _rank(value.result_type)
+        index = value.index
+        if isinstance(index, Var):
+            held = ctx.env.get(index.local)
+            target = index.local
+            for binder, code in self.axis_codes.items():
+                if held is code:
+                    target = binder
+            if held is self.index_code:
+                target = self.index
+            for position, (binder, extent) in enumerate(ctx.stack):
+                if binder != target:
+                    continue
+                source = self.value(value.value, ctx)
+                later = {item for item, _ in ctx.stack[position:]}
+                if any(axis in later for axis in source.axes):
+                    raise _NotBatchable()
+                if source.rank is None or source.rank < 1:
+                    raise _NotBatchable()
+                if _leading_extent(value.value) == extent:
+                    return _Code(
+                        source.text, source.level, (*source.axes, binder), source.rank - 1
+                    )
+                text = f"_check_rows({source.text}, {len(source.axes)}, {extent})"
+                return _Code(
+                    self.bind(text, level, ctx),
+                    level,
+                    (*source.axes, binder),
+                    source.rank - 1,
+                )
+            if (
+                target == self.index
+                and ctx.hoist
+                and not ctx.stack
+                and self.level(value.value, ctx) == _INVARIANT
+            ):
+                source = self.value(value.value, ctx)
+                whole = self.fresh("b")
+                self.pre.append(f"{whole} = _check_rows({source.text}, 0, extent)")
+                rows = self.fresh("x")
+                self.slices.append((rows, f"{whole}.unbind(0)"))
+                return _Code(rows, _INDEXED, rank=rank, whole=whole)
+        source = self.value(value.value, ctx)
+        selector = self.value(index, ctx)
+        if selector.axes:
+            raise _NotBatchable()
+        if source.axes:
+            if selector.literal is None:
+                raise _NotBatchable()
+            depth = len(source.axes)
+            prefix = ":, " * depth
+            text = f"{source.text}[{prefix}{selector.literal}]"
+            return _Code(self.bind(text, level, ctx), level, source.axes, rank)
+        if isinstance(selector.literal, int) and not isinstance(selector.literal, bool):
+            if selector.literal < 0:
+                raise LoopRefused("a compiled loop selects at a negative index")
+            text = f"{source.text}[{selector.literal}]"
+            if source.items is not None:
+                raise LoopRefused("a compiled loop selects from a product by index")
+            return _Code(self.bind(text, level, ctx), level, rank=rank)
+        text = f"_select({source.text}, {selector.text})"
+        return _Code(self.bind(text, level, ctx), level, rank=rank)
+
+    def tensor(self, value: TensorValue, level: Level, ctx: _Context) -> _Code:
+        """Compile a tensor written entry by entry.
+
+        Parameters
+        ----------
+        value : TensorValue
+            The tensor.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+        """
+        items = [self.value(item, ctx) for item in value.items]
+        rank = _rank(value.result_type)
+        if rank is None:
+            raise LoopRefused("a compiled loop stacks only tensors of numbers")
+        if all(item.literal is not None for item in items):
+            data = [cast(Literal_, item.literal) for item in items]
+            constant = torch.tensor(data, dtype=_literal_dtype(data))
+            return _Code(self.constant(constant), _INVARIANT, rank=rank)
+        axes = _union(items, ctx)
+        if axes:
+            texts = self.aligned(items, rank - 1, axes)
+            texts = [
+                self.operand(item) if item.literal is not None else text
+                for item, text in zip(items, texts, strict=True)
+            ]
+            text = f"torch.stack(torch.broadcast_tensors({', '.join(texts)}), {len(axes)})"
+            return _Code(self.bind(text, level, ctx), level, axes, rank)
+        texts = [item.text for item in items]
+        if all(item.literal is None for item in items):
+            text = f"torch.stack(({''.join(t + ', ' for t in texts)}))"
+        else:
+            text = f"_stack(({''.join(t + ', ' for t in texts)}))"
+        return _Code(self.bind(text, level, ctx), level, rank=rank)
+
+    def reduction(self, value: Reduction, level: Level, ctx: _Context) -> _Code:
+        """Compile a whole-element reduction, a contraction where it is one.
+
+        Parameters
+        ----------
+        value : Reduction
+            The reduction.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+        """
+        if value.operator == "projective_tree_partition":
+            source = self.value(value.value, ctx)
+            if source.axes:
+                raise _NotBatchable()
+            function = self.constant(EAGER_BUILTINS["projective_tree_partition"])
+            return _Code(
+                self.bind(f"{function}({source.text})", level, ctx), level
+            )
+        contraction = (
+            self.contraction(value.value, level, ctx)
+            if value.operator == "sum"
+            else None
+        )
+        if contraction is not None:
+            return contraction
+        source = self.value(value.value, ctx)
+        depth = len(source.axes)
+        rank = source.rank or 0
+        flat = source.text
+        if rank == 0:
+            raise LoopRefused("a compiled loop reduces only tensors")
+        if rank > 1:
+            flat = f"{source.text}.flatten({depth})"
+        text = _REDUCTIONS[value.operator].format(flat)
+        return _Code(self.bind(text, level, ctx), level, source.axes, 0)
+
+    def contraction(
+        self, value: Value, level: Level, ctx: _Context
+    ) -> _Code | None:
+        """A sum over an axis of products of scalars, as one contraction.
+
+        Parameters
+        ----------
+        value : Value
+            The tensor summed: a comprehension over the summed axis whose
+            body is a ``mul_real`` of two scalars.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code | None
+            The contraction, or ``None`` when the term is not one.
+        """
+        if not (
+            isinstance(value, Comprehension)
+            and isinstance(value.body, PrimitiveApplication)
+            and value.body.name == "mul_real"
+            and isinstance(value.extent, IndexLiteral)
+        ):
+            return None
+        stack = (*ctx.stack, (value.binder, repr(value.extent.value)))
+        inner = ctx.with_(stack=stack)
+        mark = (len(self.pre), len(ctx.block), len(self.slices))
+        try:
+            left, right = (self.value(term, inner) for term in value.body.arguments)
+        except _NotBatchable:
+            del self.pre[mark[0] :]
+            del ctx.block[mark[1] :]
+            del self.slices[mark[2] :]
+            return None
+        if (left.rank or 0) or (right.rank or 0):
+            return None
+        binder = value.binder
+        if binder not in left.axes or binder not in right.axes:
+            return None
+        order = [axis for axis, _ in stack]
+        letters = {axis: chr(ord("a") + position) for position, axis in enumerate(order)}
+        out_axes = tuple(
+            axis for axis in order if axis != binder and (axis in left.axes or axis in right.axes)
+        )
+        text = _contract(left, right, binder, out_axes, letters)
+        return _Code(self.bind(text, level, ctx), level, out_axes, 0)
+
+    def comprehension(
+        self, value: Comprehension, level: Level, ctx: _Context
+    ) -> _Code:
+        """Compile a comprehension, batched over its axis when it can be.
+
+        Parameters
+        ----------
+        value : Comprehension
+            The comprehension.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code, whose element gains the comprehension's axis.
+
+        Raises
+        ------
+        LoopRefused
+            If the extent is not a literal.
+        """
+        if not isinstance(value.extent, IndexLiteral) or not isinstance(
+            value.extent.value, int
+        ):
+            raise LoopRefused("a compiled loop maps over literal extents only")
+        extent = value.extent.value
+        rank = _rank(value.result_type)
+        if rank is None:
+            raise LoopRefused("a compiled loop maps only to tensors of numbers")
+        stack = (*ctx.stack, (value.binder, repr(extent)))
+        mark = (len(self.pre), len(ctx.block), len(self.slices))
+        try:
+            body = self.value(value.body, ctx.with_(stack=stack))
+        except _NotBatchable:
+            del self.pre[mark[0] :]
+            del ctx.block[mark[1] :]
+            del self.slices[mark[2] :]
+            if ctx.stack:
+                raise
+            return self.per_entry(value, extent, level, ctx)
+        outer = tuple(axis for axis in body.axes if axis != value.binder)
+        text = body.text
+        if value.binder not in body.axes:
+            held = self.operand(body) if body.literal is not None else body.text
+            depth = len(outer)
+            text = self.bind(
+                f"{held}.unsqueeze({depth}).expand("
+                f"*{held}.shape[:{depth}], {extent}, *{held}.shape[{depth}:])",
+                level,
+                ctx,
+            )
+        return _Code(text, level, outer, rank)
+
+    def per_entry(
+        self, value: Comprehension, extent: int, level: Level, ctx: _Context
+    ) -> _Code:
+        """A comprehension evaluated once per entry and stacked.
+
+        Parameters
+        ----------
+        value : Comprehension
+            The comprehension.
+        extent : int
+            Its extent.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+        """
+        target = self.pre if ctx.hoist and level == _INVARIANT else ctx.block
+        entries = self.fresh("e")
+        position = self.fresh("j")
+        body: list[str] = []
+        env = dict(ctx.env)
+        env[value.binder] = _Code(f"{position}", _STATEFUL)
+        inner = _Context(body, False, env)
+        code = self.value(value.body, inner)
+        target.append(f"{entries} = []")
+        target.append(f"for {position} in _arange({extent}).unbind(0):")
+        target.extend(f"    {line}" for line in body)
+        target.append(f"    {entries}.append({self.operand(code) if code.literal is not None else code.text})")
+        rank = _rank(value.result_type)
+        name = self.fresh("v")
+        target.append(f"{name} = _stack({entries})")
+        return _Code(name, level, rank=rank)
+
+    def conditional(
+        self, value: ConditionalValue, level: Level, ctx: _Context
+    ) -> _Code:
+        """Compile a conditional value: only the branch taken runs.
+
+        Parameters
+        ----------
+        value : ConditionalValue
+            The conditional.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+
+        Raises
+        ------
+        _NotBatchable
+            If the condition is batched.
+        """
+        condition = self.value(value.condition, ctx)
+        if condition.axes:
+            raise _NotBatchable()
+        if condition.literal is not None:
+            return self.value(
+                value.then if condition.literal else value.otherwise, ctx
+            )
+        target = self.pre if ctx.hoist and level == _INVARIANT else ctx.block
+        name = self.fresh("c")
+        branches: list[tuple[list[str], _Code]] = []
+        for branch in (value.then, value.otherwise):
+            lines: list[str] = []
+            code = self.value(branch, ctx.with_(block=lines, hoist=False))
+            if code.axes:
+                raise _NotBatchable()
+            branches.append((lines, code))
+        target.append(f"if _decide({condition.text}):")
+        for header, (lines, code) in zip(("", "else:"), branches, strict=True):
+            if header:
+                target.append(header)
+            target.extend(f"    {line}" for line in lines)
+            target.append(f"    {name} = {code.text}")
+        rank = _rank(value.result_type)
+        return _Code(name, level, rank=rank)
+
+    def kernel(self, value: TensorKernel, level: Level, ctx: _Context) -> _Code:
+        """Compile a tensor kernel's application.
+
+        Parameters
+        ----------
+        value : TensorKernel
+            The application.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+
+        Raises
+        ------
+        LoopRefused
+            If an option is an extent that is not a literal, or the kernel
+            returns other than a tensor.
+        _NotBatchable
+            If an operand is batched.
+        """
+        options: dict[str, bool | int | float | str] = {}
+        for option in value.options:
+            held = option.value
+            if isinstance(held, IndexLiteral) and isinstance(held.value, int):
+                options[option.name] = held.value
+            elif isinstance(held, bool | int | float | str):
+                options[option.name] = held
+            else:
+                raise LoopRefused(
+                    f"a compiled loop applies `{value.kernel}` at an extent "
+                    "that is not a literal"
+                )
+        rank = _rank(value.result_type)
+        if rank is None:
+            raise LoopRefused(
+                f"a compiled loop applies only kernels returning a tensor, not "
+                f"`{value.kernel}`"
+            )
+        operands = [self.value(argument, ctx) for argument in value.arguments]
+        if any(operand.axes for operand in operands):
+            raise _NotBatchable()
+        function = self.constant(bound_kernel(value.kernel, options))
+        texts = ", ".join(self.operand(operand) for operand in operands)
+        return _Code(self.bind(f"{function}({texts})", level, ctx), level, rank=rank)
+
+    def nested(self, value: Loop, level: Level, ctx: _Context) -> _Code:
+        """Compile a loop inside the step as a Python loop of its own.
+
+        Parameters
+        ----------
+        value : Loop
+            The inner loop.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+
+        Raises
+        ------
+        LoopRefused
+            If its extent is not a literal.
+        _NotBatchable
+            If the context batches.
+        """
+        if ctx.stack:
+            raise _NotBatchable()
+        if not isinstance(value.extent, IndexLiteral) or not isinstance(
+            value.extent.value, int
+        ):
+            raise LoopRefused("a compiled loop nests loops of literal extent only")
+        target = self.pre if ctx.hoist and level == _INVARIANT else ctx.block
+        initial = self.value(value.initial, ctx)
+        state, index = value.binders
+        current = self.fresh("s")
+        position = self.fresh("i")
+        states = self.fresh("ss")
+        target.append(f"{current} = {initial.text}")
+        collect = isinstance(value, IndexScan)
+        if collect:
+            target.append(f"{states} = []")
+        target.append(f"for {position} in _arange({value.extent.value}).unbind(0):")
+        lines: list[str] = []
+        env = dict(ctx.env)
+        env[state] = _Code(current, _STATEFUL, rank=_rank(state.type))
+        env[index] = _Code(position, _STATEFUL)
+        code = self.value(value.body, _Context(lines, False, env))
+        target.extend(f"    {line}" for line in lines)
+        target.append(
+            f"    {current} = "
+            f"{self.operand(code) if code.literal is not None else code.text}"
+        )
+        if collect:
+            target.append(f"    {states}.append({current})")
+            name = self.fresh("v")
+            target.append(
+                f"{name} = _stack({states}) if {states} else _empty_states({current})"
+            )
+            return _Code(name, level, rank=_rank(value.result_type))
+        return _Code(current, level, rank=_rank(value.result_type))
+
+    # -- the run function ------------------------------------------------------
+
+    def compile(self) -> tuple[str, tuple[str, ...]]:
+        """The source of the run function and the free locals it takes.
+
+        Returns
+        -------
+        tuple[str, tuple[str, ...]]
+            The source of ``run(extent, a0, a1, ...)`` and the names of the
+            locals its arguments ``a0, a1, ...`` hold.
+        """
+        loop = self.loop
+        start: list[str] = []
+        initial = self.value(loop.initial, _Context(start, False, {}))
+        body: list[str] = []
+        env: dict[Local, _Code] = {
+            self.state: _Code("s", _STATEFUL, rank=_rank(self.state.type)),
+            self.index: self.index_code,
+        }
+        code = self.value(loop.body, _Context(body, True, env))
+        collect = isinstance(loop, IndexScan)
+        lines = list(start)
+        lines.append(f"s = {self.operand(initial)}")
+        lines.append("if extent == 0:")
+        lines.append(
+            "    return _empty_states(s)" if collect else "    return s"
+        )
+        lines.extend(self.pre)
+        iterated = [name for name, _ in self.slices]
+        sources = [source for _, source in self.slices]
+        if any(_READS_INDEX.search(line) for line in (*self.pre, *body)):
+            iterated.append("i")
+            sources.append("_arange(extent).unbind(0)")
+        if collect:
+            lines.append("ss = []")
+        if not iterated:
+            lines.append("for _ in range(extent):")
+        elif len(iterated) == 1:
+            lines.append(f"for {iterated[0]} in {sources[0]}:")
+        else:
+            lines.append(
+                f"for {', '.join(iterated)} in zip({', '.join(sources)}):"
+            )
+        lines.extend(f"    {line}" for line in body)
+        result = self.operand(code) if code.literal is not None else code.text
+        lines.append(f"    s = {result}")
+        if collect:
+            lines.append("    ss.append(s)")
+            lines.append("return torch.stack(ss)")
+        else:
+            lines.append("return s")
+        arguments = "".join(f", a{position}" for position in range(len(self.free_order)))
+        source = f"def run(extent{arguments}):\n" + "\n".join(
+            f"    {line}" for line in lines
+        )
+        return source, tuple(self.free_order)
+
+
+def _leading_extent(value: Value) -> str | None:
+    """The literal extent a term's type gives its first axis.
+
+    Parameters
+    ----------
+    value : Value
+        A tensor term; when batched, its type describes the axes after
+        its batch axes.
+
+    Returns
+    -------
+    str | None
+        The extent of its first own axis as a literal's text, or ``None``
+        when the type does not state it.
+    """
+    type_ = _value_type(value)
+    split = tensor_shape(type_) if type_ is not None else None
+    if split is None or not split[1]:
+        return None
+    first = split[1][0]
+    if isinstance(first, IndexLiteral) and isinstance(first.value, int):
+        return repr(first.value)
+    return None
+
+
+def _is_product(type_: TypeExpr) -> bool:
+    """Whether a type is a product of numbers and tensors of numbers.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    bool
+        True for ``Product2[A, B]`` and longer products of numeric types.
+    """
+    arguments = getattr(type_, "arguments", None)
+    constructor = getattr(type_, "constructor", None)
+    name = getattr(constructor, "name", "")
+    if not isinstance(name, str) or not name.startswith("Product") or arguments is None:
+        return False
+    return all(
+        _rank(argument) is not None or _is_product(argument)
+        for argument in cast(tuple[TypeExpr, ...], arguments)
+    )
+
+
+def _union(codes: Sequence[_Code], ctx: _Context) -> tuple[Local, ...]:
+    """The batch axes of several operands together, in stack order.
+
+    Parameters
+    ----------
+    codes : Sequence[_Code]
+        The operands.
+    ctx : _Context
+        The context, whose stack orders the axes.
+
+    Returns
+    -------
+    tuple[Local, ...]
+        The axes.
+    """
+    present = {axis for code in codes for axis in code.axes}
+    return tuple(axis for axis, _ in ctx.stack if axis in present)
+
+
+def _contract(
+    left: _Code,
+    right: _Code,
+    summed: Local,
+    out_axes: tuple[Local, ...],
+    letters: Mapping[Local, str],
+) -> str:
+    """The call contracting two batched scalars over one axis.
+
+    Parameters
+    ----------
+    left, right : _Code
+        The factors, of element rank zero.
+    summed : Local
+        The axis summed over.
+    out_axes : tuple[Local, ...]
+        The axes of the result.
+    letters : Mapping[Local, str]
+        A subscript letter per axis.
+
+    Returns
+    -------
+    str
+        ``torch.matmul`` for a matrix-vector or matrix-matrix product
+        whose axes are in order, ``torch.einsum`` otherwise.
+    """
+    l_axes, r_axes = left.axes, right.axes
+    if l_axes[-1:] == (summed,) and r_axes == (summed,):
+        if out_axes == l_axes[:-1]:
+            return f"torch.matmul({left.text}, {right.text})"
+    if (
+        len(l_axes) == 2
+        and l_axes[1] == summed
+        and len(r_axes) == 2
+        and r_axes[0] == summed
+        and out_axes == (l_axes[0], r_axes[1])
+    ):
+        return f"torch.matmul({left.text}, {right.text})"
+    if l_axes == (summed,) and len(r_axes) == 2 and r_axes[0] == summed:
+        if out_axes == (r_axes[1],):
+            return f"torch.matmul({left.text}, {right.text})"
+    spec = (
+        "".join(letters[axis] for axis in l_axes)
+        + ","
+        + "".join(letters[axis] for axis in r_axes)
+        + "->"
+        + "".join(letters[axis] for axis in out_axes)
+    )
+    return f"torch.einsum({spec!r}, {left.text}, {right.text})"
+
+
+class CompiledLoop:
+    """A pure loop compiled to a Python function of torch calls.
+
+    Parameters
+    ----------
+    run : Callable[..., torch.Tensor]
+        ``run(extent, *free)``: the final state, or the stacked states of
+        a scan.
+    free : tuple[str, ...]
+        The names of the locals the loop reads from outside, in the order
+        ``run`` takes them.
+    source : str
+        The generated source, for inspection.
+    """
+
+    __slots__ = ("run", "free", "source")
+
+    def __init__(
+        self, run: Callable[..., torch.Tensor], free: tuple[str, ...], source: str
+    ) -> None:
+        self.run = run
+        self.free = free
+        self.source = source
+
+    def __call__(self, extent: int, *values: object) -> torch.Tensor:
+        """Run the loop.
+
+        Parameters
+        ----------
+        extent : int
+            The number of steps.
+        *values : object
+            The values of the free locals, in `free` order.
+
+        Returns
+        -------
+        torch.Tensor
+            The final state, or the states after every step.
+        """
+        return self.run(extent, *values)
+
+
+def compile_loop(loop: Loop) -> CompiledLoop:
+    """Compile a pure loop to a Python function of torch calls.
+
+    Parameters
+    ----------
+    loop : Loop
+        A checked fold or scan.
+
+    Returns
+    -------
+    CompiledLoop
+        The compiled loop.
+
+    Raises
+    ------
+    LoopRefused
+        If its step, or its initial state, has a construct the compiled
+        loop has no form for, or its state is not a number or a tensor of
+        numbers.
+    """
+    return _compiled(dumps(loop))
+
+
+def compiled_loop_text(text: str) -> CompiledLoop:
+    """Compile a loop from its serialized term, once per text.
+
+    Parameters
+    ----------
+    text : str
+        The loop as `quivers.qiec.serialization.dumps` writes it.
+
+    Returns
+    -------
+    CompiledLoop
+        The compiled loop.
+
+    Raises
+    ------
+    LoopRefused
+        As `compile_loop` does, or if the text is not a loop.
+    """
+    return _compiled(text)
+
+
+@lru_cache(maxsize=512)
+def _compiled(text: str) -> CompiledLoop:
+    """Compile a serialized loop, cached by its text.
+
+    Parameters
+    ----------
+    text : str
+        The serialized loop.
+
+    Returns
+    -------
+    CompiledLoop
+        The compiled loop.
+
+    Raises
+    ------
+    LoopRefused
+        As `compile_loop` does.
+    """
+    loop = loads(text)
+    if not isinstance(loop, IndexFold | IndexScan):
+        raise LoopRefused("the compiled loop was given a term that is not a loop")
+    if _rank(loop.binders[0].type) is None:
+        raise LoopRefused(
+            "a compiled loop's state is a number or a tensor of numbers"
+        )
+    compiler = _Compiler(loop)
+    try:
+        source, free = compiler.compile()
+    except _NotBatchable as error:
+        raise LoopRefused("a compiled loop batches a term it has no form for") from error
+    namespace = dict(compiler.namespace)
+    exec(compile(source, "<compiled loop>", "exec"), namespace)  # noqa: S102
+    run = cast(Callable[..., torch.Tensor], namespace["run"])
+    return CompiledLoop(run, free, source)
+
+
+def loop_free_names(loop: Loop) -> tuple[str, ...]:
+    """The locals a pure loop reads from outside, in the order it takes them.
+
+    Parameters
+    ----------
+    loop : Loop
+        The loop.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names.
+
+    Raises
+    ------
+    LoopRefused
+        As `compile_loop` does.
+    """
+    return compile_loop(loop).free
