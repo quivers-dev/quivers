@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 import math
 import random
 from types import MappingProxyType
-from typing import Literal, Protocol, overload
+from typing import Literal, Protocol, cast, overload
 
 import didactic.api as dx
 import torch
@@ -31,6 +31,7 @@ import torch
 from quivers._positions import depends_on_position
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec.host_bijectors import HostBijector
 from quivers.qiec.families import family as family_record
 from quivers.qiec.numbers import (
     NumberDomain,
@@ -96,6 +97,7 @@ from quivers.qiec.reference_support import (
     real_parameter as _real,
     simplex as _simplex,
     vector_parameter as _vector,
+    log1p_square,
 )
 
 
@@ -149,6 +151,14 @@ def _slice_at(
         dimensions select.
     """
     full_rank = len(position) if plate_rank is None else plate_rank
+    if isinstance(value, HostBijector):
+        return value.at(position, full_rank)
+    if (
+        isinstance(value, tuple)
+        and value
+        and all(isinstance(item, HostBijector) for item in value)
+    ):
+        return tuple(cast(HostBijector, item).at(position, full_rank) for item in value)
     leaf = value
     depth = 0
     while isinstance(leaf, tuple) and leaf:
@@ -1600,10 +1610,11 @@ def _inverse_gaussian_density(a: Mapping[str, object], value: object) -> float:
     point = _finite_value(value, "InverseGaussian")
     if point <= 0:
         return -math.inf
-    return (
-        0.5 * (math.log(shape) - math.log(2 * math.pi) - 3 * math.log(point))
-        - 0.5 * shape / point * ((point - mu) / mu) ** 2
-    )
+    # shape (point - mu)^2 / (mu^2 point), as factors that do not overflow.
+    relative = (point - mu) / mu
+    return 0.5 * (
+        math.log(shape) - math.log(2 * math.pi) - 3 * math.log(point)
+    ) - 0.5 * shape * relative * (relative / point)
 
 
 def _asymmetric_laplace_parameters(
@@ -1885,7 +1896,7 @@ def _cauchy_density(a: Mapping[str, object], value: object) -> float:
     point = _finite_value(value, "Cauchy")
     loc = _real(a, "loc", "Cauchy")
     scale = _real(a, "scale", "Cauchy")
-    return -math.log(math.pi * scale) - math.log1p(((point - loc) / scale) ** 2)
+    return -math.log(math.pi * scale) - log1p_square((point - loc) / scale)
 
 
 def _studentt_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -1936,7 +1947,7 @@ def _studentt_density(a: Mapping[str, object], value: object) -> float:
         - math.lgamma(df / 2)
         - 0.5 * math.log(df * math.pi)
         - math.log(scale)
-        - (df + 1) / 2 * math.log1p(standardized**2 / df)
+        - (df + 1) / 2 * log1p_square(standardized / math.sqrt(df))
     )
 
 
@@ -2532,6 +2543,8 @@ def _host_argument(value: object, family: str) -> object:
     """
     if isinstance(value, RuntimeDistribution):
         return _host_law(value)
+    if isinstance(value, HostBijector):
+        return value.hosted()
     if isinstance(value, tuple):
         return tuple(_host_argument(item, family) for item in value)
     if isinstance(value, torch.Tensor):

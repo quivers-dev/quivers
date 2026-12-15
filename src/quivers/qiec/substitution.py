@@ -50,6 +50,7 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     DistributionValue,
+    BijectorValue,
     EvidenceValue,
     Handle,
     If,
@@ -104,8 +105,10 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     add_indices,
+    multiply_indices,
     IndexTerm,
     IndexVariable,
     RecordType,
@@ -297,6 +300,10 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
         return add_indices(
             *(substitute_index(argument, substitution) for argument in term.terms),
             IndexLiteral(value=term.constant, sort=NAT),
+        )
+    if isinstance(term, IndexProduct):
+        return multiply_indices(
+            *(substitute_index(factor, substitution) for factor in term.factors)
         )
     if isinstance(term, IndexConstructor):
         return IndexConstructor(
@@ -845,6 +852,16 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             result_type=substitute_type(value.result_type, substitution),
             origin=value.origin,
             plate=substitute_plate(value.plate, substitution),
+        )
+    if isinstance(value, BijectorValue):
+        return BijectorValue(
+            bijector=value.bijector,
+            arguments=tuple(
+                (name, substitute_value(argument, substitution))
+                for name, argument in value.arguments
+            ),
+            inverted=value.inverted,
+            result_type=substitute_type(value.result_type, substitution),
         )
     if isinstance(value, Gather):
         return Gather(

@@ -164,7 +164,7 @@ def _softplus_shifted(shift: float) -> Bijector:
         Softplus followed by the shift.
     """
     return ComposeBijector(
-        AffineBijector(scale=1.0, shift=torch.tensor(shift, dtype=torch.float64)),
+        AffineBijector(scale=1.0, loc=torch.tensor(shift, dtype=torch.float64)),
         SoftplusBijector(),
     )
 

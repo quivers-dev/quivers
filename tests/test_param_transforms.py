@@ -271,7 +271,7 @@ def test_custom_bijector_composes_with_registry_entries() -> None:
     bijector using `Compose` still routes through `resolve_transform`.
     """
     composite = ComposeBijector(
-        AffineBijector(scale=2.0, shift=1.0), SoftplusBijector()
+        AffineBijector(scale=2.0, loc=1.0), SoftplusBijector()
     )
     p = ParamSpec(name="rate", transform=composite)
     x = torch.tensor([-1.0, 0.0, 1.0])

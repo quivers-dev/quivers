@@ -36,11 +36,15 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 import math
 from collections.abc import Mapping
-from types import MappingProxyType
+from typing import ClassVar
 
 from quivers._positions import demand
 import torch
 from torch import Tensor
+
+from quivers.qiec.bijectors import BijectorContract, register_bijector
+from quivers.qiec.families import FamilyParameter
+from quivers.qiec.types import IndexTerm, shift_index
 
 
 def _extended_map(
@@ -86,12 +90,113 @@ class Bijector(ABC):
 
     Implementations override the four primitive methods; the
     `__call__`, `Compose`, and `inv` helpers compose them.
+
+    A subclass that declares a [`BijectorContract`][quivers.qiec.bijectors.BijectorContract]
+    as its ``contract`` class attribute is registered under the contract's
+    name when the class is defined, and a program may then name it in a
+    pushforward: its parameters, by the contract's names, are its
+    constructor's keyword arguments, and
+    [`codomain_shape`][quivers.continuous.bijectors.Bijector.codomain_shape]
+    is its shape rule.
     """
 
     _domain_bounds: tuple[float, float] | None = None
     _image_bounds: tuple[float, float] | None = None
     _batch_parameter_names: tuple[str, ...] | None = None
     jacobian_event_dim = 0
+    contract: ClassVar[BijectorContract | None] = None
+
+    def __init_subclass__(cls, **kwargs: bool) -> None:
+        """Register a subclass declaring its own contract.
+
+        Parameters
+        ----------
+        **kwargs : bool
+            Passed to the parent class's hook.
+        """
+        super().__init_subclass__(**kwargs)
+        contract = cls.__dict__.get("contract")
+        if isinstance(contract, BijectorContract):
+            register_bijector(contract, cls, cls.codomain_shape)
+
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """The shape of the values the bijector returns for a domain shape.
+
+        A bijector acting entrywise returns values of the shape it takes;
+        a bijector acting jointly on trailing axes overrides this rule.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the values mapped.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            The intrinsic shape of each tensor parameter, by name.
+        static : Mapping[str, int]
+            The value of each integer parameter, by name.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The codomain shape.
+
+        Raises
+        ------
+        ValueError
+            If the bijector acts jointly on trailing axes and declares no
+            rule of its own.
+        """
+        if cls.jacobian_event_dim:
+            raise ValueError(
+                f"{cls.__name__} maps {cls.jacobian_event_dim} trailing axes "
+                "jointly and declares no shape rule"
+            )
+        return domain
+
+    def interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
+        """The interval the bijection sends onto ``[low, high]``.
+
+        Parameters
+        ----------
+        low, high : Tensor
+            Bounds in the codomain, including extended-real endpoints.
+
+        Returns
+        -------
+        tuple[Tensor, Tensor]
+            Bounds in the domain.
+
+        Raises
+        ------
+        NotImplementedError
+            If the bijector is not a known increasing scalar map.
+        """
+        return self._interval_preimage(low, high)
+
+    def interval_image(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
+        """The interval the bijection sends ``[low, high]`` onto.
+
+        Parameters
+        ----------
+        low, high : Tensor
+            Bounds in the domain, including extended-real endpoints.
+
+        Returns
+        -------
+        tuple[Tensor, Tensor]
+            Bounds in the codomain.
+
+        Raises
+        ------
+        NotImplementedError
+            If the bijector is not a known increasing scalar map.
+        """
+        return self._interval_image(low, high)
 
     def forward_shape(self, shape):
         """Retain intrinsic event axes for an elementwise transformation.
@@ -516,6 +621,8 @@ class IdentityBijector(Bijector):
     and as the trivial pushforward.
     """
 
+    contract = BijectorContract(name="Identity")
+
     _domain_bounds = (-math.inf, math.inf)
     _image_bounds = (-math.inf, math.inf)
 
@@ -538,6 +645,8 @@ class ExpBijector(Bijector):
     """The exponential map $f(x) = e^x$ from $\\mathbb{R}$ to
     $(0, \\infty)$. Jacobian log-determinant is $x$.
     """
+
+    contract = BijectorContract(name="Exp", codomain="positive")
 
     _domain_bounds = (-math.inf, math.inf)
     _image_bounds = (0.0, math.inf)
@@ -562,6 +671,8 @@ class LogBijector(Bijector):
     $\\mathbb{R}$. Inverse of [`ExpBijector`][quivers.continuous.bijectors.ExpBijector];
     Jacobian log-determinant is $-\\log x$.
     """
+
+    contract = BijectorContract(name="Log", domain="positive")
 
     _domain_bounds = (0.0, math.inf)
     _image_bounds = (-math.inf, math.inf)
@@ -590,6 +701,8 @@ class SigmoidBijector(Bijector):
     is stable in both tails.
     """
 
+    contract = BijectorContract(name="Sigmoid", codomain="unit_interval")
+
     _domain_bounds = (-math.inf, math.inf)
     _image_bounds = (0.0, 1.0)
 
@@ -612,6 +725,8 @@ class LogitBijector(Bijector):
     """The logit $f(x) = \\log(x / (1 - x))$ from $(0, 1)$ to
     $\\mathbb{R}$. Inverse of [`SigmoidBijector`][quivers.continuous.bijectors.SigmoidBijector].
     """
+
+    contract = BijectorContract(name="Logit", domain="unit_interval")
 
     _domain_bounds = (0.0, 1.0)
     _image_bounds = (-math.inf, math.inf)
@@ -645,6 +760,8 @@ class SoftplusBijector(Bijector):
     $\\log|df^{-1}/dy| = -\\log(1 - e^{-y}) = -\\log(-\\mathrm{expm1}(-y))$.
     """
 
+    contract = BijectorContract(name="Softplus", codomain="positive")
+
     _domain_bounds = (-math.inf, math.inf)
     _image_bounds = (0.0, math.inf)
 
@@ -664,41 +781,58 @@ class SoftplusBijector(Bijector):
 
 
 class AffineBijector(Bijector):
-    """The affine map $f(x) = \\text{scale} \\cdot x + \\text{shift}$.
-    `scale` must be strictly positive; the Jacobian log-determinant
-    is $\\log\\,\\text{scale}$, broadcast to the input shape.
+    """The affine map $f(x) = \\text{loc} + \\text{scale} \\cdot x$.
+
+    `scale` must be strictly positive, so the map is increasing; the
+    Jacobian log-determinant is $\\log\\,\\text{scale}$, broadcast to the
+    input shape. Both parameters may carry leading axes, which broadcast
+    against the values mapped.
+
+    Parameters
+    ----------
+    loc : Tensor or float
+        The shift.
+    scale : Tensor or float
+        The positive scale.
+
+    Raises
+    ------
+    ValueError
+        If a scale is not strictly positive.
     """
+
+    contract = BijectorContract(
+        name="Affine",
+        parameters=(
+            FamilyParameter(name="loc", constraint="real", rank=0),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+        ),
+    )
 
     _domain_bounds = (-math.inf, math.inf)
     _image_bounds = (-math.inf, math.inf)
 
-    _batch_parameter_names = ("scale", "shift")
+    _batch_parameter_names = ("loc", "scale")
 
-    def __init__(
-        self,
-        scale: Tensor | float,
-        shift: Tensor | float,
-    ) -> None:
+    def __init__(self, loc: Tensor | float, scale: Tensor | float) -> None:
+        self.loc = torch.as_tensor(loc)
         self.scale = torch.as_tensor(scale)
-        self.shift = torch.as_tensor(shift)
         if torch.any(self.scale <= 0):
             raise ValueError(
                 f"Affine: scale must be strictly positive; got {self.scale!r}"
             )
 
     def forward(self, x: Tensor) -> Tensor:
-        return self.scale * x + self.shift
+        return self.loc + self.scale * x
 
     def inverse(self, y: Tensor) -> Tensor:
-        return (y - self.shift) / self.scale
+        return (y - self.loc) / self.scale
 
     def forward_log_det_jacobian(self, x: Tensor) -> Tensor:
-        log_scale = torch.log(self.scale)
-        return log_scale.expand_as(x)
+        return torch.log(self.scale) + torch.zeros_like(x)
 
     def inverse_log_det_jacobian(self, y: Tensor) -> Tensor:
-        log_scale = torch.log(self.scale)
-        return (-log_scale).expand_as(y)
+        return -torch.log(self.scale) + torch.zeros_like(y)
 
 
 class StickBreakingBijector(Bijector):
@@ -721,8 +855,42 @@ class StickBreakingBijector(Bijector):
     other simplex-valued transforms.
     """
 
+    contract = BijectorContract(name="StickBreaking", codomain="simplex", event_rank=1)
+
     _batch_parameter_names = ()
     jacobian_event_dim = 1
+
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """A vector of ``K - 1`` coordinates maps to a ``K``-simplex.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the coordinates.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            Unused: the map takes no parameters.
+        static : Mapping[str, int]
+            Unused.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The domain shape with one more entry on its last axis.
+
+        Raises
+        ------
+        ValueError
+            If the domain has no axis.
+        """
+        if not domain:
+            raise ValueError("stick breaking maps a vector, not a scalar")
+        return (*domain[:-1], shift_index(domain[-1], 1))
 
     def forward_shape(self, shape):
         """Add the final simplex coordinate to a vector event.
@@ -817,36 +985,296 @@ class StickBreakingBijector(Bijector):
         return log_z.sum(dim=-1) + log_1m_z.sum(dim=-1) + leading
 
 
-BIJECTORS_BY_NAME: Mapping[str, type[Bijector]] = MappingProxyType(
-    {
-        "Identity": IdentityBijector,
-        "Exp": ExpBijector,
-        "Log": LogBijector,
-        "Sigmoid": SigmoidBijector,
-        "Logit": LogitBijector,
-        "Softplus": SoftplusBijector,
-        "StickBreaking": StickBreakingBijector,
-    }
-)
-"""The bijectors a QVR source names by their surface spelling.
+def _square_axis(
+    name: str, domain: tuple[IndexTerm, ...], weight: tuple[IndexTerm, ...]
+) -> tuple[IndexTerm, ...]:
+    """Check a square matrix parameter against the vectors it maps.
 
-``Pushforward(base, Exp)`` resolves ``Exp`` here. Only bijectors that
-take no arguments are listed; an affine or composite map is built in
-Python and passed as a value.
-"""
+    Parameters
+    ----------
+    name : str
+        The bijector's name, for the message.
+    domain : tuple[IndexTerm, ...]
+        The shape of the vectors mapped.
+    weight : tuple[IndexTerm, ...]
+        The intrinsic shape of the matrix.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The domain shape, which the map keeps.
+
+    Raises
+    ------
+    ValueError
+        If the matrix is not square or its side is not the vectors' length.
+    """
+    if len(weight) != 2 or weight[0] != weight[1]:
+        raise ValueError(f"{name} takes a square matrix")
+    if not domain or domain[-1] != weight[-1]:
+        raise ValueError(
+            f"{name} maps vectors of the matrix's side, not values of shape {domain}"
+        )
+    return domain
+
+
+class _MatrixBijector(Bijector):
+    """A linear map $f(x) = W x$ on the last axis, by an invertible matrix.
+
+    Subclasses fix the matrix's structure: which entries are read, how
+    the system is solved, and how the log absolute determinant is
+    computed. The matrix may carry leading axes, which broadcast against
+    the vectors mapped.
+    """
+
+    _batch_parameter_names = ()
+    jacobian_event_dim = 1
+    _parameter = "weight"
+
+    def __init__(self, matrix: Tensor) -> None:
+        self.matrix = torch.as_tensor(matrix)
+        if self.matrix.ndim < 2 or self.matrix.shape[-1] != self.matrix.shape[-2]:
+            raise ValueError(
+                f"{type(self).__name__} takes a square matrix, not shape "
+                f"{tuple(self.matrix.shape)}"
+            )
+
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """Vectors of the matrix's side map to vectors of the same length.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the vectors mapped.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            The matrix's intrinsic shape.
+        static : Mapping[str, int]
+            Unused.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The domain shape.
+
+        Raises
+        ------
+        ValueError
+            If the matrix is not square or does not fit the vectors.
+        """
+        return _square_axis(cls.__name__, domain, parameters[cls._parameter])
+
+    def _structured(self) -> Tensor:
+        """The matrix with only the entries its structure reads.
+
+        Returns
+        -------
+        Tensor
+            The matrix.
+        """
+        return self.matrix
+
+    def forward(self, x: Tensor) -> Tensor:
+        return (self._structured() @ x.unsqueeze(-1)).squeeze(-1)
+
+    def inverse(self, y: Tensor) -> Tensor:
+        matrix = self._structured()
+        shape = torch.broadcast_shapes(matrix.shape[:-2], y.shape[:-1])
+        return torch.linalg.solve(
+            matrix.expand(*shape, *matrix.shape[-2:]),
+            y.expand(*shape, y.shape[-1]),
+        )
+
+    def _log_abs_det(self) -> Tensor:
+        """The log absolute determinant of the matrix.
+
+        Returns
+        -------
+        Tensor
+            One value per leading index of the matrix.
+        """
+        return torch.linalg.slogdet(self.matrix).logabsdet
+
+    def forward_log_det_jacobian(self, x: Tensor) -> Tensor:
+        return self._log_abs_det() + torch.zeros_like(x[..., 0])
+
+    def inverse_log_det_jacobian(self, y: Tensor) -> Tensor:
+        return -self._log_abs_det() + torch.zeros_like(y[..., 0])
+
+
+class LinearBijector(_MatrixBijector):
+    """The linear map $f(x) = W x$ by a general invertible matrix.
+
+    The log absolute Jacobian determinant is $\\log|\\det W|$, by
+    [`slogdet`][torch.linalg.slogdet]; the inverse solves $W x = y$ by LU
+    factorization.
+
+    Parameters
+    ----------
+    weight : Tensor
+        The invertible matrix, with leading axes that broadcast.
+    """
+
+    contract = BijectorContract(
+        name="Linear",
+        parameters=(FamilyParameter(name="weight", constraint="real", rank=2),),
+        event_rank=1,
+    )
+
+    def __init__(self, weight: Tensor) -> None:
+        super().__init__(weight)
+
+
+class LowerTriangularBijector(_MatrixBijector):
+    """The linear map $f(x) = L x$ by the lower triangle of a matrix.
+
+    Entries above the diagonal are not read. The log absolute Jacobian
+    determinant is $\\sum_i \\log|L_{ii}|$ and the inverse is a forward
+    substitution.
+
+    Parameters
+    ----------
+    weight : Tensor
+        The matrix whose lower triangle, with a nonzero diagonal, is the map.
+    """
+
+    contract = BijectorContract(
+        name="LowerTriangular",
+        parameters=(FamilyParameter(name="weight", constraint="real", rank=2),),
+        event_rank=1,
+    )
+    _upper = False
+
+    def __init__(self, weight: Tensor) -> None:
+        super().__init__(weight)
+
+    def _structured(self) -> Tensor:
+        return torch.triu(self.matrix) if self._upper else torch.tril(self.matrix)
+
+    def inverse(self, y: Tensor) -> Tensor:
+        matrix = self._structured()
+        shape = torch.broadcast_shapes(matrix.shape[:-2], y.shape[:-1])
+        return torch.linalg.solve_triangular(
+            matrix.expand(*shape, *matrix.shape[-2:]),
+            y.expand(*shape, y.shape[-1]).unsqueeze(-1),
+            upper=self._upper,
+        ).squeeze(-1)
+
+    def _log_abs_det(self) -> Tensor:
+        return torch.diagonal(self.matrix, dim1=-2, dim2=-1).abs().log().sum(-1)
+
+
+class UpperTriangularBijector(LowerTriangularBijector):
+    """The linear map $f(x) = U x$ by the upper triangle of a matrix.
+
+    Entries below the diagonal are not read. The log absolute Jacobian
+    determinant is $\\sum_i \\log|U_{ii}|$ and the inverse is a backward
+    substitution.
+
+    Parameters
+    ----------
+    weight : Tensor
+        The matrix whose upper triangle, with a nonzero diagonal, is the map.
+    """
+
+    contract = BijectorContract(
+        name="UpperTriangular",
+        parameters=(FamilyParameter(name="weight", constraint="real", rank=2),),
+        event_rank=1,
+    )
+    _upper = True
+
+
+class CholeskyAffineBijector(LowerTriangularBijector):
+    """The affine map $f(x) = \\mu + L x$ by a Cholesky factor.
+
+    The factor is lower triangular with a positive diagonal, as the
+    ``scale_tril`` of a multivariate normal is: a standard normal vector
+    pushed through this map is ``MultivariateNormal(loc, scale_tril)``.
+    The log absolute Jacobian determinant is $\\sum_i \\log L_{ii}$.
+
+    Parameters
+    ----------
+    loc : Tensor
+        The shift, a vector with leading axes that broadcast.
+    scale_tril : Tensor
+        The Cholesky factor.
+    """
+
+    contract = BijectorContract(
+        name="CholeskyAffine",
+        parameters=(
+            FamilyParameter(name="loc", constraint="real", rank=1),
+            FamilyParameter(name="scale_tril", constraint="lower_cholesky", rank=2),
+        ),
+        event_rank=1,
+    )
+    _parameter = "scale_tril"
+
+    def __init__(self, loc: Tensor, scale_tril: Tensor) -> None:
+        super().__init__(scale_tril)
+        self.loc = torch.as_tensor(loc)
+
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """Vectors of the factor's side map to vectors of the same length.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the vectors mapped.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            The intrinsic shapes of ``loc`` and ``scale_tril``.
+        static : Mapping[str, int]
+            Unused.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The domain shape.
+
+        Raises
+        ------
+        ValueError
+            If the factor does not fit the vectors, or the shift's length
+            is not the factor's side.
+        """
+        shape = _square_axis(cls.__name__, domain, parameters["scale_tril"])
+        if parameters["loc"] != shape[-1:]:
+            raise ValueError("CholeskyAffine takes a shift of the factor's side")
+        return shape
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.loc + super().forward(x)
+
+    def inverse(self, y: Tensor) -> Tensor:
+        return super().inverse(y - self.loc)
 
 
 __all__ = [
-    "BIJECTORS_BY_NAME",
     "Bijector",
     "AffineBijector",
+    "CholeskyAffineBijector",
     "ComposeBijector",
     "ExpBijector",
     "IdentityBijector",
     "InverseBijector",
+    "LinearBijector",
     "LogBijector",
     "LogitBijector",
+    "LowerTriangularBijector",
     "SigmoidBijector",
     "SoftplusBijector",
     "StickBreakingBijector",
+    "UpperTriangularBijector",
 ]

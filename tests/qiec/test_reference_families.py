@@ -27,7 +27,8 @@ from quivers.qiec.distributions import (
     seed_reference_rng,
 )
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.reference_families import RELAXATION_TEMPERATURE, TRANSFORMS
+from quivers.qiec.host_bijectors import HostBijector
+from quivers.qiec.reference_families import RELAXATION_TEMPERATURE
 from quivers.transpile.family_meta import FAMILY_META
 
 
@@ -622,7 +623,7 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
     "Transformed": (
         {
             "base": HostLaw(family="Normal", arguments={"loc": 0.2, "scale": 0.7}),
-            "transforms": "exp, sigmoid",
+            "transforms": (HostBijector(name="Exp"), HostBijector(name="Sigmoid")),
         },
         (0.6, 0.9),
     ),
@@ -855,20 +856,21 @@ def test_a_constructed_lkj_distribution_reads_its_dimension_from_the_type() -> N
     assert distribution.log_prob(factor) > -math.inf
 
 
-def test_transform_chains_are_the_documented_names() -> None:
-    assert set(TRANSFORMS) == {
-        "exp",
-        "log",
-        "sigmoid",
-        "logit",
-        "softplus",
-        "tanh",
-        "neg",
-    }
+def test_transformed_refuses_an_unregistered_bijector() -> None:
     backend = ReferenceBackend()
     arguments = {
         "base": HostLaw(family="Normal", arguments={"loc": 0.0, "scale": 1.0}),
-        "transforms": "cube",
+        "transforms": HostBijector(name="Cube"),
     }
-    with pytest.raises(Exception, match="unknown transform"):
+    with pytest.raises(KeyError, match="not a registered bijector"):
+        backend.family_log_prob("Transformed", arguments, 0.5)
+
+
+def test_transformed_refuses_transforms_that_are_not_bijections() -> None:
+    backend = ReferenceBackend()
+    arguments = {
+        "base": HostLaw(family="Normal", arguments={"loc": 0.0, "scale": 1.0}),
+        "transforms": "exp",
+    }
+    with pytest.raises(Exception, match="bijection or a chain"):
         backend.family_log_prob("Transformed", arguments, 0.5)

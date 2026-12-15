@@ -78,10 +78,8 @@ def atom_reference(distribution, value):
     if name == "Mixture":
         return any(atom_reference(c, value) for c in rf._components(arguments, name))
     if name == "Transformed":
-        point = float(value)
         try:
-            for _, inverse, _ in reversed(rf._transform_chain(arguments)):
-                point = inverse(point)
+            point, _ = rf.pulled_back(arguments, float(value))
         except ValueError, OverflowError, ZeroDivisionError:
             return False
         return atom_reference(arguments["base"], point)
@@ -147,8 +145,6 @@ def log_atom_mass(distribution, value):
             ]
         )
     if name == "Transformed":
-        point = float(value)
-        for _, inverse, _ in reversed(rf._transform_chain(arguments)):
-            point = inverse(point)
+        point, _ = rf.pulled_back(arguments, float(value))
         return log_atom_mass(arguments["base"], point)
     return float(distribution.log_prob(value))

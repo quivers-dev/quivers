@@ -76,7 +76,7 @@ from quivers.continuous.family_spec import (
     FamilySpec,
 )
 import quivers.continuous.param_transforms as parameter_domains
-from quivers.continuous.bijectors import BIJECTORS_BY_NAME, Bijector, SigmoidBijector
+from quivers.continuous.bijectors import Bijector, ComposeBijector, SigmoidBijector
 from quivers.continuous.parameter_parts import (
     ParameterParts,
     parameter_rows,
@@ -84,6 +84,7 @@ from quivers.continuous.parameter_parts import (
 )
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
+from quivers.qiec.bijectors import BijectorEntry, find_bijector
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
 from quivers.dsl.ast_nodes import (
@@ -1969,6 +1970,7 @@ _OPERATOR_PARAM_NAMES: dict[str, tuple[str, ...]] = {
     "Restrict": ("base", "low", "high", "lower_closed", "upper_closed"),
     "Truncate": ("base", "low", "high", "lower_closed", "upper_closed"),
     "Pushforward": ("base", "bijector"),
+    "Transformed": ("base", "transforms"),
     "Mixture": ("weights", "components"),
     "Independent": ("base", "reinterpreted_batch_ndims"),
     "Normalize": ("base",),
@@ -2247,7 +2249,9 @@ def _beta_binomial_builder(params: list[torch.Tensor]) -> D.Distribution:
     return _BetaBinomial(total_count, a, b)
 
 
-_DIM_DEPENDENT_FAMILIES: frozenset[str] = frozenset({"LKJCholesky", "Dirichlet"})
+_DIM_DEPENDENT_FAMILIES: frozenset[str] = frozenset(
+    {"LKJCholesky", "Dirichlet", "LogisticNormal"}
+)
 
 
 def _dim_dependent_builder(
@@ -2259,8 +2263,10 @@ def _dim_dependent_builder(
 
     LKJ's dimension fixes its Cholesky factor's shape. Dirichlet uses
     the codomain dimension to broadcast one symmetric concentration over
-    every simplex coordinate. The closures retain that dimension, with
-    expansion as a view so gradients return to the supplied concentration.
+    every simplex coordinate. LogisticNormal draws a ``K``-simplex by
+    stick-breaking ``K - 1`` independent normal coordinates, each at its
+    scalar ``loc`` and ``scale``. The closures retain that dimension, with
+    expansion as a view so gradients return to the supplied parameters.
     """
     dim = _codomain_dim_or_raise(family, codomain)
     if family == "Dirichlet":
@@ -2280,6 +2286,23 @@ def _dim_dependent_builder(
             return D.Dirichlet(concentration)
 
         return _dirichlet
+    if family == "LogisticNormal":
+        if dim < 1:
+            raise ValueError("LogisticNormal requires a positive event dimension")
+
+        def _stick_breaking_coordinates(parameter: torch.Tensor) -> torch.Tensor:
+            # A scalar parameter arrives with the batch axes alone; each
+            # batch entry spreads over the stick-breaking coordinates.
+            return parameter.unsqueeze(-1).expand(*parameter.shape, dim - 1)
+
+        def _logistic_normal(params: list[torch.Tensor]) -> D.Distribution:
+            loc = _stick_breaking_coordinates(params[0])
+            scale = _stick_breaking_coordinates(
+                parameter_domains.positive_parameter(params[1])
+            )
+            return D.LogisticNormal(loc, scale)
+
+        return _logistic_normal
     if family == "LKJCholesky":
 
         def _builder(params: list[torch.Tensor]) -> D.Distribution:
@@ -2572,6 +2595,7 @@ _OPERATOR_FAMILIES: frozenset[str] = frozenset(
         "Restrict",
         "Truncate",  # alias of Restrict
         "Pushforward",
+        "Transformed",
         "PointMass",
         "Independent",
         "Normalize",
@@ -2695,7 +2719,14 @@ def _normalize_inline_args(args):
 
 
 type _ConstructorValue = (
-    D.Distribution | torch.Tensor | int | float | bool | str | list[_ConstructorValue]
+    D.Distribution
+    | Bijector
+    | torch.Tensor
+    | int
+    | float
+    | bool
+    | str
+    | list[_ConstructorValue]
 )
 
 
@@ -2799,7 +2830,7 @@ def _eval_draw_arg_value(
     must be resolved at trace time, which the operator dispatch
     handles by raising for the current implementation).
     """
-    if isinstance(arg, D.Distribution | torch.Tensor):
+    if isinstance(arg, D.Distribution | torch.Tensor | Bijector):
         return arg
     if isinstance(arg, tuple | list):
         return [_eval_draw_arg_value(item, variable_types) for item in arg]
@@ -2814,12 +2845,194 @@ def _eval_draw_arg_value(
     if isinstance(arg, DrawArgList):
         return [_eval_draw_arg_value(item, variable_types) for item in arg.items]
     if isinstance(arg, DrawArgDist):
+        entry = find_bijector(arg.family)
+        if entry is not None:
+            return _bijector_instance(
+                entry,
+                {
+                    name: _eval_draw_arg_value(value, variable_types)
+                    for name, value in _bijector_arguments(arg, entry)
+                },
+            )
         return _build_inner_distribution(arg, variable_types)
     if isinstance(arg, (int, float)):
         return arg
     if isinstance(arg, str):
         return arg
     raise TypeError(f"_eval_draw_arg_value: unexpected arg type {type(arg).__name__}")
+
+
+def _bijector_instance(
+    entry: BijectorEntry, arguments: Mapping[str, object]
+) -> Bijector:
+    """Build a registered bijector at evaluated parameters.
+
+    Parameters
+    ----------
+    entry : BijectorEntry
+        The registered bijector.
+    arguments : Mapping[str, object]
+        Its parameters by name: tensors, numbers, or numeric lists.
+
+    Returns
+    -------
+    Bijector
+        The bijector.
+
+    Raises
+    ------
+    ValueError
+        If a parameter is missing or unknown, an integer parameter is not
+        an integer, or the registered constructor builds no `Bijector`.
+    """
+    contract = entry.contract
+    unknown = sorted(set(arguments) - set(contract.parameter_names))
+    missing = [name for name in contract.parameter_names if name not in arguments]
+    if unknown or missing:
+        raise ValueError(
+            f"bijector {contract.name!r} takes {contract.parameter_names}; "
+            f"unknown {tuple(unknown)}, missing {tuple(missing)}"
+        )
+    values: dict[str, torch.Tensor | int] = {}
+    for parameter in contract.parameters:
+        value = arguments[parameter.name]
+        if "integer" in parameter.constraint:
+            if isinstance(value, torch.Tensor) and value.ndim == 0:
+                value = value.item()
+            if not isinstance(value, Integral) or isinstance(value, bool):
+                raise ValueError(
+                    f"parameter {parameter.name!r} of bijector {contract.name!r} "
+                    "is an integer fixed at construction"
+                )
+            values[parameter.name] = int(value)
+        elif isinstance(value, torch.Tensor):
+            values[parameter.name] = value
+        elif isinstance(value, Real | list | tuple):
+            values[parameter.name] = torch.as_tensor(value, dtype=torch.float64)
+        else:
+            raise ValueError(
+                f"parameter {parameter.name!r} of bijector {contract.name!r} "
+                f"takes numbers, not {type(value).__name__}"
+            )
+    built = entry.factory(**values)
+    if not isinstance(built, Bijector):
+        raise ValueError(
+            f"bijector {contract.name!r} builds a {type(built).__name__}, "
+            "which the compiled runtime cannot push a law through"
+        )
+    return built
+
+
+def _as_bijector(value: object, family: str) -> Bijector:
+    """Read a pushforward's transforms as one bijector.
+
+    Parameters
+    ----------
+    value : object
+        A `Bijector`, a registered bijector's name, or a list of either,
+        applied first to last.
+    family : str
+        The pushforward family, for diagnostics.
+
+    Returns
+    -------
+    Bijector
+        The bijector; a chain composes its links in order.
+
+    Raises
+    ------
+    ValueError
+        If the value names no registered bijector, is an empty list, or
+        is not a bijector.
+    """
+    if isinstance(value, Bijector):
+        return value
+    if isinstance(value, str):
+        entry = find_bijector(value)
+        if entry is None:
+            raise ValueError(f"{family}: {value!r} is not a registered bijector")
+        return _bijector_instance(entry, {})
+    if isinstance(value, list | tuple):
+        if not value:
+            raise ValueError(f"{family}: a chain of transforms has at least one")
+        links = [_as_bijector(item, family) for item in value]
+        chain = links[0]
+        for link in links[1:]:
+            chain = ComposeBijector(link, chain)
+        return chain
+    raise ValueError(
+        f"{family}: transforms are a bijector or a list of them, "
+        f"not {type(value).__name__}"
+    )
+
+
+def _is_bijector(argument: object) -> bool:
+    """Whether a source argument names or applies a registered bijector.
+
+    Parameters
+    ----------
+    argument : object
+        A draw argument.
+
+    Returns
+    -------
+    bool
+        ``True`` for a bijector's name or its application to parameters.
+    """
+    if isinstance(argument, DrawArgNamed):
+        argument = argument.value
+    if isinstance(argument, DrawArgDist):
+        return find_bijector(argument.family) is not None
+    if isinstance(argument, DrawArgName):
+        return find_bijector(argument.text) is not None
+    return isinstance(argument, str) and find_bijector(argument) is not None
+
+
+def _bijector_arguments(
+    argument: DrawArgDist, entry: BijectorEntry
+) -> tuple[tuple[str, object], ...]:
+    """Bind a bijector application's arguments to its contract's parameters.
+
+    Parameters
+    ----------
+    argument : DrawArgDist
+        The application, with positional or named arguments.
+    entry : BijectorEntry
+        The registered bijector.
+
+    Returns
+    -------
+    tuple[tuple[str, object], ...]
+        Each parameter with its source argument, in contract order.
+
+    Raises
+    ------
+    ValueError
+        If an argument names no parameter, a parameter is given twice or
+        not at all, or there are too many positional arguments.
+    """
+    names = entry.contract.parameter_names
+    bound: dict[str, object] = {}
+    for position, item in enumerate(argument.args):
+        if isinstance(item, DrawArgNamed):
+            name = item.parameter
+            raw: object = item.value
+        else:
+            if position >= len(names):
+                raise ValueError(
+                    f"bijector {argument.family!r} takes {len(names)} arguments"
+                )
+            name, raw = names[position], item
+        if name not in names or name in bound:
+            raise ValueError(
+                f"bijector {argument.family!r} takes {names}; {name!r} is "
+                "unknown or repeated"
+            )
+        bound[name] = raw
+    missing = [name for name in names if name not in bound]
+    if missing:
+        raise ValueError(f"bijector {argument.family!r} is missing {tuple(missing)}")
+    return tuple((name, bound[name]) for name in names)
 
 
 def _build_inner_distribution(arg: DrawArgDist, variable_types):
@@ -2893,26 +3106,13 @@ def _build_operator_value(
             lower_closed=lower_closed,
             upper_closed=upper_closed,
         )
-    if family == "Pushforward":
+    if family in ("Pushforward", "Transformed"):
         if len(evaluated) != 2:
             raise ValueError(
-                f"Pushforward: expected (base, bijector), got {len(evaluated)} args"
+                f"{family}: expected (base, transforms), got {len(evaluated)} args"
             )
         base = _distribution_argument(evaluated[0], family)
-        bij = evaluated[1]
-        if isinstance(bij, str):
-            bij_cls = BIJECTORS_BY_NAME.get(bij)
-            if bij_cls is None:
-                raise ValueError(
-                    f"Pushforward: unknown bijector {bij!r}; "
-                    f"register or use the named operators."
-                )
-            bij = bij_cls()
-        if not isinstance(bij, Bijector):
-            raise ValueError(
-                f"Pushforward: second arg must be a Bijector, got {type(bij).__name__}"
-            )
-        return _MeasurePushforward(base, bij)
+        return _MeasurePushforward(base, _as_bijector(evaluated[1], family))
     if family == "Mixture":
         if len(evaluated) != 2:
             raise ValueError(
@@ -3006,7 +3206,7 @@ def _dynamic_distribution_arguments(arguments):
             return True
         elif isinstance(argument, DrawArgName | str):
             name = argument.text if isinstance(argument, DrawArgName) else argument
-            if name not in {"true", "false"} and name not in BIJECTORS_BY_NAME:
+            if name not in {"true", "false"} and find_bijector(name) is None:
                 return True
     return False
 
@@ -3134,9 +3334,50 @@ def _make_dynamic_operator_distribution(
 
         return build, prototype
 
+    def bijector(argument):
+        """Build one registered bijector from its runtime parameters.
+
+        Parameters
+        ----------
+        argument : DrawArgDist
+            The bijector's application to its parameters.
+
+        Returns
+        -------
+        tuple
+            Runtime builder and a bijector built at probe parameters.
+        """
+        entry = find_bijector(argument.family)
+        assert entry is not None
+        bound = _bijector_arguments(argument, entry)
+        children = [
+            (
+                parameter,
+                value(
+                    raw,
+                    argument.family,
+                    parameter,
+                    entry.contract.parameter(parameter).rank,
+                    "integer" in entry.contract.parameter(parameter).constraint,
+                ),
+            )
+            for parameter, raw in bound
+        ]
+
+        def build(params):
+            return _bijector_instance(
+                entry, {parameter: fn(params) for parameter, (fn, _) in children}
+            )
+
+        return build, _bijector_instance(
+            entry, {parameter: probe for parameter, (_, probe) in children}
+        )
+
     def value(argument, owner, name, rank, integer, reserve=None):
         if isinstance(argument, DrawArgNamed):
             argument = argument.value
+        if isinstance(argument, DrawArgDist) and _is_bijector(argument):
+            return bijector(argument)
         if isinstance(argument, DrawArgDist):
             return node(argument.family, argument.args, reserve)
         if (
@@ -3149,6 +3390,7 @@ def _make_dynamic_operator_distribution(
             return (lambda params: argument.value), argument.value
         if isinstance(argument, DrawArgList) and any(
             isinstance(item, DrawArgDist)
+            or _is_bijector(item)
             or isinstance(item, DrawArgName)
             and item.text in references
             for item in argument.items
@@ -3165,7 +3407,7 @@ def _make_dynamic_operator_distribution(
             text = argument.text if isinstance(argument, DrawArgName) else argument
             if text in references:
                 return reference_value(text)
-            if text in {"true", "false"} or text in BIJECTORS_BY_NAME:
+            if text in {"true", "false"} or find_bijector(text) is not None:
                 literal = _eval_draw_arg_value(argument, variable_types)
                 return (lambda params: literal), literal
         packing_rank = rank

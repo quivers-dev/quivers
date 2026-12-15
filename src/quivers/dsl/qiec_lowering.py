@@ -34,6 +34,12 @@ from quivers._family_schemas import (
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._bijections import (
+    BijectionError,
+    BijectorLink,
+    ChainLowering,
+    lower_bijection_chain,
+)
 from quivers.dsl._effect_law_declarations import (
     _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
@@ -63,6 +69,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.builtins import BUILTIN_EFFECTS
+from quivers.qiec.bijectors import find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
@@ -144,13 +151,17 @@ from quivers.qiec.holes import has_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
-from quivers.qiec.kernel_application import checked_options, kernel_result_type
+from quivers.qiec.kernel_application import (
+    checked_options,
+    kernel_result_type,
+    normalize_options,
+)
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.dsl.kernel_options import literal_option
 from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.kinds import DATA_ROW
-from quivers.qiec.tensor_kernels import KernelTypeError
-from quivers.qiec.terms import KernelOptionValue
+from quivers.qiec.tensor_kernels import KernelTypeError, KernelTyping
+from quivers.qiec.terms import Apply, KernelOptionValue, Lambda
 from quivers.qiec.module import row_theory
 from quivers.qiec.hefty import (
     HigherOrderElaboration,
@@ -632,6 +643,7 @@ def _substitute_let(
 _ATOMIC_LET_EXPRESSIONS = (
     surface.LetExprVar,
     surface.LetExprLiteral,
+    surface.LetExprImaginary,
     surface.LetExprBool,
     surface.LetExprUnit,
     surface.LetExprString,
@@ -1798,10 +1810,14 @@ def _check_named_law_calls(
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
-            if node.func not in families and node.func not in OPTION_BUILTINS:
+            if (
+                node.func not in families
+                and node.func not in OPTION_BUILTINS
+                and find_bijector(node.func) is None
+            ):
                 raise QiecDiagnosticError(
-                    "named arguments require a distribution family or a builtin "
-                    f"that takes options, got {node.func!r}",
+                    "named arguments require a distribution family, a bijector, "
+                    f"or a builtin that takes options, got {node.func!r}",
                     code="qiec-distribution",
                     file=file_path,
                     line=node.line,
@@ -4983,6 +4999,16 @@ class _Elaborator(
             if authored.integral and expected != REAL:
                 return LiteralValue(value=int(authored.value), type=INT)
             return LiteralValue(value=authored.value, type=REAL)
+        if isinstance(authored, surface.LetExprImaginary):
+            return self._primitive(
+                "complex",
+                (
+                    LiteralValue(value=0.0, type=REAL),
+                    LiteralValue(value=authored.value, type=REAL),
+                ),
+                authored,
+                path,
+            )
         if isinstance(authored, surface.LetExprBool):
             return LiteralValue(value=authored.value, type=BOOL)
         if isinstance(authored, surface.LetExprUnit):
@@ -6508,9 +6534,15 @@ class _Elaborator(
                 self._fail(authored, str(error), code="qiec-distribution")
         arguments: list[tuple[str, Value]] = []
         intrinsic_batch: tuple[IndexTerm, ...] = ()
+        bijections: list[tuple[int, FamilyParameter, surface.LetExprNode]] = []
         for position, (parameter, argument) in enumerate(
             zip(parameters, authored.args, strict=True)
         ):
+            if parameter.constraint == "bijection":
+                # The law a bijection pushes fixes the shapes it maps, so
+                # bijections are lowered once every law argument is.
+                bijections.append((position, parameter, argument))
+                continue
             numeric = (
                 parameter.constraint
                 not in ("boolean", "sampleable", "bijection", "numeric")
@@ -6605,6 +6637,21 @@ class _Elaborator(
                             code="qiec-distribution",
                         )
                     intrinsic_batch = longer
+        for position, parameter, argument in bijections:
+            arguments.insert(
+                position,
+                (
+                    parameter.name,
+                    self._lower_bijection(
+                        argument,
+                        self._applied_law(record, arguments, context, authored),
+                        scope,
+                        context,
+                        static_bindings,
+                        (*path, position),
+                    ),
+                ),
+            )
         # Use the same sample-carrier and dependent-shape rules as the kernel.
         value = DistributionValue(
             family=record.id,
@@ -6640,6 +6687,133 @@ class _Elaborator(
         value = value.with_(result_type=result_type)
         self._value_type(value, context, authored)
         return value
+
+    def _applied_law(
+        self,
+        record: DistributionFamily,
+        arguments: Sequence[tuple[str, Value]],
+        context: CheckContext,
+        authored: surface.LetExprCall,
+    ) -> TypeExpr:
+        """The type of one value of the law a family pushes through bijections.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        arguments : Sequence[tuple[str, Value]]
+            The law arguments lowered, by parameter name.
+        context : CheckContext
+            Value bindings in scope.
+        authored : surface.LetExprCall
+            The application, for diagnostics.
+
+        Returns
+        -------
+        TypeExpr
+            The sample type of the family's first law argument.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the family takes no law to push.
+        """
+        for name, value in arguments:
+            if record.parameter(name).constraint != "sampleable":
+                continue
+            law = sampled_element(self._value_type(value, context, authored))
+            if law is not None:
+                return law
+        self._fail(
+            authored,
+            f"family {record.name!r} pushes no law through its bijections",
+            code="qiec-distribution",
+        )
+
+    def _lower_bijection(
+        self,
+        authored: surface.LetExprNode,
+        law: TypeExpr,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Lower the bijections a pushforward applies to a law's values.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            A bijector's name, its application to parameters, or a list of
+            them applied first to last.
+        law : TypeExpr
+            The type of one value of the law pushed.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the argument.
+
+        Returns
+        -------
+        Value
+            The bijection, or a tuple of them.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not a bijection, or a link names no
+            registered bijector, misapplies one, or does not take the
+            shape the law or the link before it gives.
+        """
+
+        def links(item: surface.LetExprNode) -> list[BijectorLink]:
+            if isinstance(item, surface.LetExprList):
+                return [link for entry in item.items for link in links(entry)]
+            if isinstance(item, surface.LetExprVar):
+                return [BijectorLink(name=item.name)]
+            if isinstance(item, surface.LetExprCall):
+                names = item.arg_names or ("",) * len(item.args)
+                return [
+                    BijectorLink(
+                        name=item.func,
+                        arguments=tuple(
+                            (name or None, argument)
+                            for name, argument in zip(names, item.args, strict=True)
+                        ),
+                    )
+                ]
+            self._fail(
+                item,
+                "a pushforward's transforms are a bijector, its application to "
+                "parameters, or a list of them",
+                code="qiec-distribution",
+            )
+
+        split = tensor_shape(law)
+        element, domain = (
+            (split[0], tuple(split[1])) if split is not None else (law, ())
+        )
+        lowering = ChainLowering(
+            lower=lambda raw, parameter: self._lower_value(
+                cast(surface.LetExprNode, raw),
+                scope,
+                context,
+                static_bindings,
+                path,
+                REAL
+                if parameter.rank == 0 and "integer" not in parameter.constraint
+                else None,
+            ),
+            value_type=lambda value: self._value_type(value, context, authored),
+        )
+        try:
+            return lower_bijection_chain(links(authored), element, domain, lowering)
+        except BijectionError as error:
+            self._fail(authored, str(error), code="qiec-distribution")
 
     def _lower_site(
         self, authored: surface.LetExprCall, expected: TypeExpr | None
@@ -7270,16 +7444,50 @@ class _Elaborator(
                 f"{authored.func} is missing its operand {missing!r}",
                 code=f"kernel:{authored.func}:arity",
             )
-        arguments = tuple(
-            self._lower_value(
+        # Every other operand is lowered first: a function operand is then
+        # elaborated at the type its declaration derives from their types.
+        lowered: dict[int, Value] = {}
+        known: dict[int, TypeExpr] = {}
+        for index in range(len(operands)):
+            if spec.operands[index].kind == "function":
+                continue
+            lowered[index] = self._lower_value(
                 operands[index], scope, context, static_bindings, (*path, index)
             )
-            for index in range(len(operands))
-        )
-        types = tuple(
-            self._value_type(argument, context, operands[index])
-            for index, argument in enumerate(arguments)
-        )
+            known[index] = self._value_type(lowered[index], context, operands[index])
+        for index in range(len(operands)):
+            declared = spec.operands[index]
+            if declared.kind != "function":
+                continue
+            expected: TypeExpr | None = None
+            if declared.expects is not None:
+                try:
+                    defaults = normalize_options(spec, given)
+                    expected = declared.expects(
+                        KernelTyping(
+                            operands=tuple(
+                                known.get(position)
+                                for position in range(len(spec.operands))
+                            ),
+                            options={option.name: option.value for option in defaults},
+                        )
+                    )
+                except KernelTypeError as error:
+                    self._fail(authored, error.message, code=error.code)
+            function = self._lower_value(
+                operands[index],
+                scope,
+                context,
+                static_bindings,
+                (*path, index),
+                expected,
+            )
+            lowered[index] = self._kernel_function(
+                function, context, authored, (*path, index), f"{applied}_{declared.name}"
+            )
+            known[index] = self._value_type(lowered[index], context, operands[index])
+        arguments = tuple(lowered[index] for index in range(len(operands)))
+        types = tuple(known[index] for index in range(len(operands)))
         try:
             options = checked_options(applied, types, given)
             result = kernel_result_type(applied, types, options)
@@ -7290,6 +7498,72 @@ class _Elaborator(
             arguments=arguments,
             options=options,
             result_type=result,
+        )
+
+    def _kernel_function(
+        self,
+        function: Value,
+        context: CheckContext,
+        authored: surface.LetExprCall,
+        path: tuple[str | int, ...],
+        stem: str,
+    ) -> Value:
+        """A kernel's function operand as a function written in place.
+
+        A kernel's function operand is the body the kernel runs, not a
+        value that flows, so it is always a lambda: a function local or
+        any other function value is written as the lambda applying it.
+        Elimination then keeps the lambda in its slot, converting only the
+        functions its body builds and applies.
+
+        Parameters
+        ----------
+        function : Value
+            The lowered operand.
+        context : CheckContext
+            Locals in scope.
+        authored : surface.LetExprCall
+            The call, for origins and diagnostics.
+        path : tuple[str | int, ...]
+            The operand's structural path.
+        stem : str
+            The name stem of the generated parameter.
+
+        Returns
+        -------
+        Value
+            The operand itself when it is a lambda, otherwise the lambda
+            applying it.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the operand is not a function.
+        """
+        if isinstance(function, Lambda):
+            return function
+        function_type = self._value_type(function, context, authored)
+        if not isinstance(function_type, FunctionType):
+            self._fail(
+                authored,
+                f"{authored.func}'s operand at {path[-1]} is a function, not "
+                f"{render_static(function_type)}",
+                code=f"kernel:{authored.func}:function",
+            )
+        parameter = self._shared_local(f"{stem}_argument", function_type.parameter, context)
+        return Lambda(
+            code=ComputationId.derive(self.source.module_name, "function", *path),
+            name=f"__{stem}",
+            parameter=parameter,
+            body=Apply(
+                function=function,
+                argument=Var(local=parameter),
+                result_type=function_type.result,
+                effects=function_type.effects,
+                origin=self._origin(authored, path, "call"),
+            ),
+            result_type=function_type,
+            origin=self._origin(authored, path, "function"),
         )
 
     def _kernel_option(

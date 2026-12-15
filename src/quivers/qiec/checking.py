@@ -142,6 +142,7 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     DistributionValue,
+    BijectorValue,
     EvidenceValue,
     Handle,
     If,
@@ -185,6 +186,11 @@ from quivers.qiec.canonical import (
     tensor_shape,
     tensor_type,
 )
+from quivers.qiec.bijectors import (
+    bijection_chain,
+    bijection_shapes,
+    bijector_entry,
+)
 from quivers.qiec.families import (
     COMPLEX_CONSTRAINTS,
     FAMILIES,
@@ -210,6 +216,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     IndexLiteral,
     IndexVariable,
@@ -648,8 +655,8 @@ class KernelRegistry(QiecModel):
             self._record_type_constructors(term.left)
             self._record_type_constructors(term.right)
             return
-        if isinstance(term, IndexSum):
-            for argument in term.terms:
+        if isinstance(term, IndexSum | IndexProduct):
+            for argument in _size_parts(term):
                 self._record_type_constructors(argument)
             return
         if isinstance(term, EffectRef | IndexConstructor):
@@ -696,8 +703,8 @@ class KernelRegistry(QiecModel):
                     f"invalid application of effect interface {term.name!r}"
                 )
             return
-        if isinstance(term, IndexSum):
-            for argument in term.terms:
+        if isinstance(term, IndexSum | IndexProduct):
+            for argument in _size_parts(term):
                 self._validate_effect_references(argument, additional)
             return
         if isinstance(term, TypeApplication | IndexConstructor):
@@ -1593,6 +1600,24 @@ def _sort_matches(expected: IndexSort, actual: IndexSort) -> bool:
     return expected == actual
 
 
+def _size_parts(
+    term: IndexSum | IndexProduct,
+) -> tuple[IndexVariable | IndexProduct, ...]:
+    """The immediate parts of a size polynomial: summands or factors.
+
+    Parameters
+    ----------
+    term : IndexSum or IndexProduct
+        A size term.
+
+    Returns
+    -------
+    tuple[IndexVariable | IndexProduct, ...]
+        A sum's summands or a product's factors.
+    """
+    return term.terms if isinstance(term, IndexSum) else term.factors
+
+
 def check_static(
     term: StaticArgument,
     scope: StaticScope | None = None,
@@ -1681,6 +1706,7 @@ def check_static(
                 AbstractAxisExtent,
                 IndexConstructor,
                 IndexSum,
+                IndexProduct,
                 ShapeIndex,
             )
             if not isinstance(term.left, index_nodes) or not isinstance(
@@ -1711,8 +1737,8 @@ def check_static(
             if term.name not in scope.effects:
                 raise KernelError(f"unbound effect variable {term.name!r}")
         return
-    if isinstance(term, IndexSum):
-        for argument in term.terms:
+    if isinstance(term, IndexSum | IndexProduct):
+        for argument in _size_parts(term):
             check_static(argument, scope)
         return
     if isinstance(term, IndexConstructor):
@@ -1827,6 +1853,7 @@ def _check_binder_argument(
                 AbstractAxisExtent,
                 IndexConstructor,
                 IndexSum,
+                IndexProduct,
                 ShapeIndex,
             ),
         ):
@@ -2027,10 +2054,10 @@ def _static_variable_identities(
     """
     if isinstance(term, TypeVariable | IndexVariable | EffectVariable):
         return (term.identity,) if term.identity is not None else ()
-    if isinstance(term, IndexSum):
+    if isinstance(term, IndexSum | IndexProduct):
         return tuple(
             identity
-            for argument in term.terms
+            for argument in _size_parts(term)
             for identity in _static_variable_identities(argument)
         )
     if isinstance(term, TypeApplication | EffectRef | IndexConstructor):
@@ -2167,7 +2194,8 @@ def _parameter_expectation(
     str | None
         ``None`` when the type fits, else a description of what the
         parameter takes. A ``"sampleable"`` parameter takes any
-        ``Sampleable``; a ``"transform"`` parameter takes a ``String``;
+        ``Sampleable``; a ``"bijection"`` parameter takes a ``Bijection``
+        or a chain of them;
         an integer constraint takes ``Int`` and a Boolean one ``Bool``,
         a complex one ``Complex`` or ``Real``, otherwise ``Real``; a parameter of rank ``r`` takes that element
         under ``r`` dimensions, or, over a plate, a scalar broadcast to
@@ -2185,8 +2213,13 @@ def _parameter_expectation(
         ):
             return None
         return "a Sampleable, or a vector of them"
-    if parameter.constraint == "transform":
-        return None if actual == STRING else "a String naming the transforms"
+    if parameter.constraint == "bijection":
+        if bijection_chain(actual) is not None:
+            return None
+        return (
+            "a Bijection, or a tuple of them each taking the shape the one "
+            "before it returns"
+        )
     if parameter.constraint == "numeric":
         if actual in (INT, REAL):
             return None
@@ -2287,6 +2320,7 @@ def _plated_sample_type(
             if inner is not None:
                 element = inner
             break
+        element = _pushed_element(value.name, family, argument_types, element)
     inherited: tuple[IndexTerm, ...] = ()
     if family.compositional:
         from quivers.qiec._distribution_axes import distribution_axes
@@ -2785,6 +2819,160 @@ def _infer_distribution(
     return expected
 
 
+def _pushed_element(
+    name: str,
+    family: DistributionFamily,
+    argument_types: Mapping[str, TypeExpr],
+    element: TypeExpr,
+) -> TypeExpr:
+    """The sample type a law pushed through its bijections has.
+
+    Parameters
+    ----------
+    name : str
+        The family's name, for the message.
+    family : DistributionFamily
+        The family, whose ``"bijection"`` parameters map its samples.
+    argument_types : Mapping[str, TypeExpr]
+        The inferred types of the supplied parameters.
+    element : TypeExpr
+        The sample type of the law pushed.
+
+    Returns
+    -------
+    TypeExpr
+        The sample type after every bijection: the element under the
+        last bijection's codomain shape.
+
+    Raises
+    ------
+    KernelError
+        If a bijection takes values of another shape than the law samples.
+    """
+    for parameter in family.parameters:
+        actual = argument_types.get(parameter.name)
+        if parameter.constraint != "bijection" or actual is None:
+            continue
+        chain = bijection_chain(actual)
+        if chain is None:
+            raise KernelError(
+                f"{name} takes a bijection for {parameter.name!r}, not "
+                f"{render_static(actual)}",
+                "qiec-distribution",
+            )
+        mapped, domain, codomain = chain
+        split = tensor_shape(element)
+        scalar, shape = (
+            (split[0], tuple(split[1])) if split is not None else (element, ())
+        )
+        if scalar != mapped or shape != domain:
+            raise KernelError(
+                f"{name} pushes a law sampling {render_static(element)} through "
+                f"a bijection taking {render_static(mapped)} values of shape "
+                f"{render_static(ShapeIndex(dimensions=domain))}",
+                "qiec-distribution",
+            )
+        element = tensor_type(scalar, codomain) if codomain else scalar
+    return element
+
+
+def _infer_bijector(
+    value: BijectorValue,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> TypeExpr:
+    """Check a bijector construction against its registered contract.
+
+    Parameters
+    ----------
+    value : BijectorValue
+        The construction.
+    registry : KernelRegistry
+        Declarations the argument values are checked against.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    TypeExpr
+        The ``Bijection`` type the construction claims, once verified.
+
+    Raises
+    ------
+    KernelError
+        If the bijector is not registered, its parameters are not given
+        in the contract's order, an argument's element or rank does not
+        fit its parameter, or the claimed shapes are not the ones the
+        bijector's shape rule gives.
+    """
+    try:
+        entry = bijector_entry(value.bijector)
+    except KeyError as error:
+        raise KernelError(str(error.args[0]), "qiec-bijector") from error
+    contract = entry.contract
+    given = tuple(name for name, _ in value.arguments)
+    if given != contract.parameter_names:
+        raise KernelError(
+            f"bijector {value.bijector!r} takes "
+            f"({', '.join(contract.parameter_names)}), given ({', '.join(given)})",
+            "qiec-bijector",
+        )
+    shapes: dict[str, tuple[IndexTerm, ...]] = {}
+    static: dict[str, int] = {}
+    for (name, argument), parameter in zip(
+        value.arguments, contract.parameters, strict=True
+    ):
+        actual = infer_value(argument, registry, context)
+        integral = "integer" in parameter.constraint
+        wanted = INT if integral else REAL
+        split = tensor_shape(actual)
+        element, dimensions = (
+            (split[0], tuple(split[1])) if split is not None else (actual, ())
+        )
+        if element != wanted or len(dimensions) < parameter.rank:
+            raise KernelError(
+                f"parameter {name!r} of bijector {value.bijector!r} has type "
+                f"{render_static(actual)}; it takes a {wanted.constructor.name} of "
+                f"rank {parameter.rank}",
+                "qiec-bijector",
+            )
+        shapes[name] = dimensions[len(dimensions) - parameter.rank :]
+        if (
+            integral
+            and isinstance(argument, LiteralValue)
+            and isinstance(argument.value, int)
+        ):
+            static[name] = argument.value
+    split = bijection_shapes(value.result_type)
+    if split is None or split[0] != REAL:
+        raise KernelError(
+            f"bijector {value.bijector!r} claims {render_static(value.result_type)}, "
+            "not a Bijection of reals",
+            "qiec-bijector",
+        )
+    _, domain, codomain = split
+    source, target = (codomain, domain) if value.inverted else (domain, codomain)
+    try:
+        image = entry.shape(source, shapes, static)
+    except (ValueError, KeyError) as error:
+        raise KernelError(
+            f"bijector {value.bijector!r} does not map values of shape "
+            f"{render_static(ShapeIndex(dimensions=source))}: {error}",
+            "qiec-bijector",
+        ) from error
+    if tuple(image) != tuple(target):
+        raise KernelError(
+            f"bijector {value.bijector!r} maps values of shape "
+            f"{render_static(ShapeIndex(dimensions=source))} to shape "
+            f"{render_static(ShapeIndex(dimensions=tuple(image)))}, not the "
+            f"claimed {render_static(ShapeIndex(dimensions=target))}",
+            "qiec-bijector",
+        )
+    registry.validate_type(value.result_type)
+    _check_static_variable_scope(value.result_type, context, subject="bijection type")
+    return value.result_type
+
+
 def _first_order_record(type_: TypeExpr) -> TypeExpr:
     """A kernel's record result as row elimination writes it.
 
@@ -2963,6 +3151,8 @@ def infer_value(
         return then
     if isinstance(value, DistributionValue):
         return _infer_distribution(value, registry, context)
+    if isinstance(value, BijectorValue):
+        return _infer_bijector(value, registry, context)
     if isinstance(value, ParameterName):
         if not value.owner or not value.member:
             raise KernelError(

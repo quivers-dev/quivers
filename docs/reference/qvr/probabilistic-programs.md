@@ -578,6 +578,62 @@ entry. Authored calls of the checked weight primitives have their own
 [capability boundary](computations.md#built-in-values-and-distributions);
 the [measured support matrix](../../transpile-support.md) records both cases.
 
+## Recorded events {#recorded-events}
+
+An observation can record an event about each response rather than its exact value: a
+[censored](https://en.wikipedia.org/wiki/Censoring_(statistics)) row says only that the response
+fell in an interval, and a [truncated](https://en.wikipedia.org/wiki/Truncated_distribution)
+response law is the law conditioned on an interval. Four observe options record them.
+
+| Option | Carrier | Meaning |
+| --- | --- | --- |
+| `cens` | `Int` | Each row's status: $-1$ left, $0$ exact, $1$ right, $2$ interval. |
+| `cens_upper` | `Real` | Each row's second endpoint, read on interval rows only. |
+| `trunc_lower` | `Real` | The inclusive lower bound of the response law. |
+| `trunc_upper` | `Real` | The inclusive upper bound of the response law. |
+
+<!-- compile: qiec -->
+```qvr
+object Row : FinSet 4
+
+program censored(y : Real[Fin Row], c : Int[Fin Row], u : Real[Fin Row]) : Row -> Row
+    let mu <- sample Normal(loc=0.0, scale=2.0)
+    observe y : Row <- Normal(loc=mu, scale=1.0) [cens=c, cens_upper=u, trunc_lower=-1.0, trunc_upper=2.0]
+    return mu
+
+export censored
+```
+
+For a response law with distribution $F$, row $i$ with observed value $y_i$ and status $c_i$
+contributes
+
+$$
+\ell_i =
+\begin{cases}
+\log p(y_i) & c_i = 0, \\
+\log P(Y \le y_i) & c_i = -1, \\
+\log P(Y > y_i) & c_i = 1, \\
+\log P(y_i < Y \le u_i) & c_i = 2,
+\end{cases}
+$$
+
+where $u_i$ is the row's `cens_upper`. With `trunc_lower` $= l$ or `trunc_upper` $= h$, every
+probability and density is the truncated law's: each $\ell_i$ subtracts
+$\log P(l \le Y \le h)$, and the intervals are intersected with $[l, h]$. An omitted bound is
+infinite, and `cens_upper` without `cens` is refused.
+
+Each option takes a runtime value name or a numeric literal. A literal status must be one of the
+four codes, a literal endpoint may be infinite but not NaN, and a name the program does not declare
+becomes a data input: `Int` for `cens` and `Real` for the endpoints, over the observation's batch
+axes. A status outside the four codes in the data fails the run. The options apply to scalar
+response events, and an observation of a vector-valued law with any of them is refused.
+
+The probabilities are interval masses of the response law. A
+[pushforward](pushforwards.md#recorded-events-and-restrictions) takes recorded events too: its
+interval mass is the base law's mass on the interval's preimage. The reference machine and the
+compiled runtime both score recorded events. All eleven external transpilation targets refuse
+them with `recorded-event-observe`.
+
 ## Open input extents
 
 When no declared object fixes the length of a tensor input, elaboration adds a static `Nat` binder,

@@ -54,7 +54,7 @@ type ParameterConstraint = str
 ``"unit_interval"``, ``"simplex"``, ``"positive_definite"``, or
 ``"dependent"`` when the admissible values depend on other parameters. A
 compositional family's parameters use ``"sampleable"`` for a distribution
-it is built from and ``"transform"`` for a named bijector chain; an atom's
+it is built from and ``"bijection"`` for a bijection or a chain of them; an atom's
 ``"numeric"`` value is an integer or a real, and fixes which the atom
 samples."""
 
@@ -96,6 +96,38 @@ def _legacy_shapes(parameters, event_rank, event_sources, event_offsets):
     """
     return legacy_family_shape_signature(
         parameters, event_rank, event_sources, event_offsets
+    )
+
+
+def _named_axes(
+    parameters: Iterable[tuple[str, tuple[str, ...]]], event: tuple[str, ...] = ()
+) -> FamilyShapeSignature:
+    """A shape signature whose parameters share axes by name.
+
+    Parameters
+    ----------
+    parameters : Iterable[tuple[str, tuple[str, ...]]]
+        Each parameter with the names of its own axes; a name shared
+        between parameters is one axis, so their extents must agree.
+    event : tuple[str, ...]
+        The names of one sample's event axes.
+
+    Returns
+    -------
+    FamilyShapeSignature
+        The signature, with one Nat binder per distinct axis name.
+    """
+    shapes = tuple((name, axes) for name, axes in parameters)
+    ordered = tuple(
+        dict.fromkeys((*(axis for _, axes in shapes for axis in axes), *event))
+    )
+    return FamilyShapeSignature(
+        telescope=tuple(IndexBinder(name=axis, sort=NAT) for axis in ordered),
+        parameter_shapes=tuple(
+            (name, tuple(IndexVariable(name=axis, sort=NAT) for axis in axes))
+            for name, axes in shapes
+        ),
+        event_shape=tuple(IndexVariable(name=axis, sort=NAT) for axis in event),
     )
 
 
@@ -2148,6 +2180,9 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="weights", constraint="simplex", rank=1),
             FamilyParameter(name="component", constraint="sampleable", rank=1),
         ),
+        shape_signature=_named_axes(
+            (("weights", ("components",)), ("component", ("components",)))
+        ),
         support="dependent",
         element=REAL,
         event_rank=0,
@@ -2171,6 +2206,13 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="weights", constraint="simplex", rank=1),
             FamilyParameter(name="loc", constraint="real", rank=1),
             FamilyParameter(name="scale", constraint="positive", rank=1),
+        ),
+        shape_signature=_named_axes(
+            (
+                ("weights", ("components",)),
+                ("loc", ("components",)),
+                ("scale", ("components",)),
+            )
         ),
         support="real",
         element=REAL,
@@ -2217,7 +2259,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="Transformed",
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
-            FamilyParameter(name="transforms", constraint="transform", rank=0),
+            FamilyParameter(name="transforms", constraint="bijection", rank=0),
         ),
         support="dependent",
         element=REAL,

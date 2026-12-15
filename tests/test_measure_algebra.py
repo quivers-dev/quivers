@@ -102,7 +102,7 @@ def test_pushforward_normal_through_exp_equals_lognormal() -> None:
 
 
 def test_pushforward_through_affine_shifts_normal() -> None:
-    a = AffineBijector(scale=2.0, shift=1.0)
+    a = AffineBijector(scale=2.0, loc=1.0)
     push = Pushforward(_Normal(0.0, 1.0), a)
     ref = _Normal(1.0, 2.0)
     y = torch.tensor([-1.0, 0.0, 1.0, 3.0])

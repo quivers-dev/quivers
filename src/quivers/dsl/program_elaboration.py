@@ -30,6 +30,7 @@ from math import prod
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
+from quivers._independent import reserved_parameter_axes
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl._deduction_outcomes import (
@@ -235,6 +236,7 @@ from quivers.qiec.types import (
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    IndexProduct,
     IndexSum,
     RecordType,
     RowField,
@@ -277,6 +279,12 @@ from quivers.dsl.latent_weights import (
     refuse_malformed_weight_options,
 )
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
+from quivers.dsl._bijections import (
+    BijectionError,
+    BijectorLink,
+    ChainLowering,
+    lower_bijection_chain,
+)
 from quivers.dsl.program_templates import (
     TemplateError,
     TemplateBindings,
@@ -300,6 +308,7 @@ from quivers.dsl.pure_builtins import (
     SHAPE_BUILTINS,
 )
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.draw_value_calls import argument_expression, is_value_call
 from quivers.dsl.markov_chains import (
     MarkovCell,
     affine_functions,
@@ -364,19 +373,6 @@ OPERATOR_ALIASES: Mapping[str, str] = MappingProxyType(
 #: boundary rather than a probability measure as built.
 MEASURE_FAMILIES: frozenset[str] = frozenset(
     {"Restrict", "Mixture", "Transformed", "Independent"}
-)
-
-#: The bijectors of the operator algebra, by their source names, as the
-#: transform chains the ``Transformed`` family takes.
-BIJECTOR_TRANSFORMS: Mapping[str, str] = MappingProxyType(
-    {
-        "Identity": "",
-        "Exp": "exp",
-        "Log": "log",
-        "Sigmoid": "sigmoid",
-        "Logit": "logit",
-        "Softplus": "softplus",
-    }
 )
 
 #: The diagnostic code of a program construct whose elaboration is not yet
@@ -5943,7 +5939,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"variable {step.name!r} already bound in program",
                     code="qiec-program",
                 )
-            self._lambda_macros[step.name] = step.value
+            # A program let of a lambda is a function value, as in a define:
+            # its body resolves in the lambda environment of the let, and a
+            # local of its name bound after the let shadows it. The macro is
+            # keyed by the identity of the one lambda object stored.
+            function = step.value
+            self._lambda_macro_scopes[id(function)] = (
+                dict(self._lambda_macros),
+                len(scope.context().locals),
+            )
+            self._lambda_macros[step.name] = function
             return
         if (
             isinstance(step.value, LetExprCall)
@@ -11524,7 +11529,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         values: dict[int, Value] = {}
         tied: list[int] = []
         spread: list[int] = []
+        bijections: list[int] = []
         for position, (parameter, argument) in enumerate(pairs):
+            if parameter.constraint == "bijection":
+                bijections.append(position)
+                continue
             if self._tied_free_name(parameter, argument, plate, scope) is not None:
                 tied.append(position)
                 continue
@@ -11533,6 +11542,20 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 continue
             value = self._draw_argument(argument, parameter, plate, scope, state, step)
             values[position] = value
+        for position in bijections:
+            law = self._pushed_law(
+                record,
+                [
+                    (other.name, values[index])
+                    for index, (other, _) in enumerate(pairs)
+                    if index in values
+                ],
+                scope,
+                step,
+            )
+            values[position] = self._bijection(
+                pairs[position][1], law, plate, scope, state, step
+            )
         actual = self._family_argument_shapes(
             record,
             [(pairs[position][0].name, value) for position, value in values.items()],
@@ -11714,7 +11737,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if (
             not parameter.rank
-            or parameter.constraint in ("sampleable", "transform")
+            or parameter.constraint in ("sampleable", "bijection")
             or _scalar_literal(argument) is None
         ):
             return False
@@ -11939,7 +11962,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if len(record.parameters) != 1 or record.parameters[0].rank != 1:
             return raw
-        if record.parameters[0].constraint in ("sampleable", "transform"):
+        if record.parameters[0].constraint in ("sampleable", "bijection"):
             return raw
         literals = [
             item
@@ -12033,8 +12056,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         integral = element == INT
         rank = parameter.rank
         constraint = parameter.constraint
-        if constraint == "transform":
-            return self._transform_chain(argument, node)
         if constraint == "boolean":
             text = argument.text if isinstance(argument, DrawArgName) else argument
             if isinstance(text, str) and text in {"true", "false"}:
@@ -12078,14 +12099,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if isinstance(argument, DrawArgList):
             return self._list_argument(argument, element, scope, state, node)
         if isinstance(argument, DrawArgDist):
-            if constraint != "sampleable":
+            if constraint == "sampleable":
+                return self._nested_distribution(argument, scope, state, node)
+            if not is_value_call(argument):
                 self._fail(
                     node,
                     f"a nested distribution {argument.family!r} fills a parameter "
                     "that takes a value",
                     code="qiec-program",
                 )
-            return self._nested_distribution(argument, scope, state, node)
+            return self._let_value(argument_expression(argument), scope, state, node)
         text = str(argument)
         if _is_number_text(text):
             return _literal(
@@ -12332,7 +12355,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         """
         if isinstance(term, IndexVariable) and term.identity is None:
             return state.extent_solution.get(term.name, term)
-        if isinstance(term, IndexSum) and state.extent_solution:
+        if isinstance(term, IndexSum | IndexProduct) and state.extent_solution:
             return substitute_index(
                 term,
                 StaticSubstitution(
@@ -12677,39 +12700,223 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             result = tensor_type(inner[0], (_extent(len(items)), *inner[1]))
         return TensorValue(items=tuple(items), result_type=result)
 
-    def _transform_chain(self: _Elaborator, argument: object, node: object) -> Value:
-        """Lower a transform name in a ``Transformed`` construction.
+    def _at_positions(
+        self: _Elaborator,
+        value: Value,
+        rank: int,
+        positions: tuple[tuple[PlateAxis, Local], ...],
+        reserve: int | None,
+        scope: _Scope,
+        node: object,
+        label: str,
+    ) -> Value:
+        """Gather a parameter's leading plate axes at the enclosing positions.
 
         Parameters
         ----------
-        argument : object
-            The argument: a name of a bijector of the operator algebra,
-            such as ``Exp``, or a string literal naming a chain.
+        value : Value
+            The lowered parameter.
+        rank : int
+            The parameter's own rank.
+        positions : tuple[tuple[PlateAxis, Local], ...]
+            The enclosing plate coordinates, outermost first.
+        reserve : int or None
+            Trailing intrinsic batch axes an enclosing Independent
+            reserves, which stay on the value.
+        scope : _Scope
+            The scope.
+        node : object
+            The source node.
+        label : str
+            The parameter, as diagnostics name it.
+
+        Returns
+        -------
+        Value
+            The value with each leading axis the plate gives gathered at
+            its position.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the leading axes do not follow the declared plate.
+        """
+        shape = tensor_shape(self._value_type(value, scope.context(), node))
+        if shape is None or not positions:
+            return value
+        consumed = len(shape[1]) - rank
+        if reserve is not None:
+            consumed, _ = reserved_parameter_axes(
+                tuple(shape[1]), rank, len(positions), reserve
+            )
+        if consumed <= 0:
+            return value
+        axes = tuple(axis.size for axis, _ in positions)
+        if consumed > len(axes) or tuple(shape[1][:consumed]) != axes[-consumed:]:
+            self._fail(
+                node,
+                f"{label} has batch axes that do not follow the declared plate",
+                code="qiec-distribution",
+            )
+        for _, position in positions[-consumed:]:
+            assert shape is not None
+            value = Gather(
+                value=value,
+                index=Var(local=position),
+                result_type=tensor_type(shape[0], shape[1][1:])
+                if len(shape[1]) > 1
+                else shape[0],
+            )
+            shape = tensor_shape(self._value_type(value, scope.context(), node))
+        return value
+
+    def _pushed_law(
+        self: _Elaborator,
+        record: DistributionFamily,
+        arguments: Sequence[tuple[str, Value]],
+        scope: _Scope,
+        node: object,
+    ) -> TypeExpr:
+        """The type of one value of the law a family pushes through bijections.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        arguments : Sequence[tuple[str, Value]]
+            The arguments lowered so far, by parameter name.
+        scope : _Scope
+            The scope.
         node : object
             The source node.
 
         Returns
         -------
-        Value
-            The chain as a string literal, in the reference backend's
-            vocabulary.
+        TypeExpr
+            The sample type of the family's first law argument.
 
         Raises
         ------
         QiecDiagnosticError
-            If the name is not a transform the kernel knows.
+            If no law argument precedes the bijections.
         """
-        name = argument.text if isinstance(argument, DrawArgName) else str(argument)
-        chain = BIJECTOR_TRANSFORMS.get(name)
-        if chain is None:
-            known = ", ".join(sorted(BIJECTOR_TRANSFORMS))
+        for name, value in arguments:
+            if record.parameter(name).constraint != "sampleable":
+                continue
+            law = sampled_element(self._value_type(value, scope.context(), node))
+            if law is not None:
+                return law
+        self._fail(
+            node,
+            f"family {record.name!r} pushes no law through its bijections; "
+            "give the law before the transforms",
+            code="qiec-program",
+        )
+
+    def _bijection(
+        self: _Elaborator,
+        argument: DrawArg | str | float | _Spread,
+        law: TypeExpr,
+        plate: PlateShape,
+        scope: _Scope,
+        state: _ProgramState,
+        step: object,
+        positions: tuple[tuple[PlateAxis, Local], ...] = (),
+        reserved_batch_ndims: int | None = None,
+    ) -> Value:
+        """Lower the bijections a pushforward applies to the values of a law.
+
+        Parameters
+        ----------
+        argument : DrawArg | str | float | _Spread
+            The ``transforms`` argument: a bijector's name, its
+            application to parameters, or a list of them applied in order.
+        law : TypeExpr
+            The type of one value of the law pushed.
+        plate : PlateShape
+            The distribution's plate, which a parameter's leading axes
+            may follow.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+        step : object
+            The source node: the step, or the nested construction.
+        positions : tuple[tuple[PlateAxis, Local], ...]
+            The enclosing plate coordinates, at which a parameter's
+            leading plate axes are gathered.
+        reserved_batch_ndims : int or None
+            Trailing intrinsic batch axes an enclosing Independent
+            reserves.
+
+        Returns
+        -------
+        Value
+            The bijection, or a tuple of them.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not a bijection, names an unknown
+            bijector, misapplies one, or a bijection does not take the
+            shape the law or the one before it gives.
+        """
+
+        def links(item: DrawArg | str | float | _Spread) -> list[BijectorLink]:
+            if isinstance(item, DrawArgNamed):
+                return links(item.value)
+            if isinstance(item, DrawArgList):
+                return [link for entry in item.items for link in links(entry)]
+            if isinstance(item, DrawArgName):
+                return [BijectorLink(name=item.text)]
+            if isinstance(item, str) and not _is_number_text(item):
+                return [BijectorLink(name=item)]
+            if isinstance(item, DrawArgDist):
+                return [
+                    BijectorLink(
+                        name=item.family,
+                        arguments=tuple(
+                            (entry.parameter, entry.value)
+                            if isinstance(entry, DrawArgNamed)
+                            else (None, entry)
+                            for entry in item.args
+                        ),
+                    )
+                ]
             self._fail(
-                node,
-                f"{name!r} is not a transform a pushforward can apply; the "
-                f"transforms are {known}",
+                step,
+                "a pushforward's transforms are a bijector, its application to "
+                "parameters, or a list of them",
                 code="qiec-program",
             )
-        return LiteralValue(value=chain, type=STRING)
+
+        split = tensor_shape(law)
+        element, domain = (
+            (split[0], tuple(split[1])) if split is not None else (law, ())
+        )
+        lowering = ChainLowering(
+            lower=lambda raw, parameter: self._at_positions(
+                self._draw_argument(
+                    cast(DrawArg | str | float, raw),
+                    parameter,
+                    plate,
+                    scope,
+                    state,
+                    step,
+                ),
+                parameter.rank,
+                positions,
+                reserved_batch_ndims,
+                scope,
+                step,
+                f"parameter {parameter.name!r} of a bijector",
+            ),
+            value_type=lambda value: self._value_type(value, scope.context(), step),
+        )
+        try:
+            return lower_bijection_chain(links(argument), element, domain, lowering)
+        except BijectionError as error:
+            self._fail(step, str(error), code="qiec-program")
 
     def _distribution_list(
         self: _Elaborator,
@@ -12928,6 +13135,17 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     positions=positions,
                     reserved_batch_ndims=reserve,
                 )
+            elif parameter.constraint == "bijection":
+                lowered = self._bijection(
+                    parameter_argument,
+                    self._pushed_law(record, arguments, scope, node),
+                    PlateShape(batch=tuple(axis for axis, _ in positions)),
+                    scope,
+                    state,
+                    node,
+                    positions=positions,
+                    reserved_batch_ndims=reserve,
+                )
             else:
                 lowered = self._draw_argument(
                     parameter_argument,
@@ -12939,39 +13157,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     state,
                     node,
                 )
+                lowered = self._at_positions(
+                    lowered,
+                    parameter.rank,
+                    positions,
+                    reserve,
+                    scope,
+                    node,
+                    f"parameter {parameter_name!r} of {record.name!r}",
+                )
                 shape = tensor_shape(self._value_type(lowered, scope.context(), node))
-                leading = len(shape[1]) - parameter.rank if shape is not None else 0
-                consumed = leading
-                if reserve is not None and shape is not None:
-                    from quivers._independent import reserved_parameter_axes
-
-                    consumed, _ = reserved_parameter_axes(
-                        tuple(shape[1]), parameter.rank, len(positions), reserve
-                    )
-                if consumed > 0 and positions:
-                    assert shape is not None
-                    axes = tuple(axis.size for axis, _ in positions)
-                    if (
-                        consumed > len(axes)
-                        or tuple(shape[1][:consumed]) != axes[-consumed:]
-                    ):
-                        self._fail(
-                            node,
-                            f"parameter {parameter_name!r} of {record.name!r} has batch axes that do not follow the declared plate",
-                            code="qiec-distribution",
-                        )
-                    for _, position in positions[-consumed:]:
-                        assert shape is not None
-                        lowered = Gather(
-                            value=lowered,
-                            index=Var(local=position),
-                            result_type=tensor_type(shape[0], shape[1][1:])
-                            if len(shape[1]) > 1
-                            else shape[0],
-                        )
-                        shape = tensor_shape(
-                            self._value_type(lowered, scope.context(), node)
-                        )
                 if (
                     reserve is not None
                     and not record.compositional
@@ -14824,6 +15019,8 @@ def _index_variables_in(terms: Sequence[StaticArgument]) -> frozenset[str]:
             found.add(term.name)
         elif isinstance(term, IndexSum):
             pending.extend(term.terms)
+        elif isinstance(term, IndexProduct):
+            pending.extend(term.factors)
     return frozenset(found)
 
 

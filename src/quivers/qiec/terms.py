@@ -371,6 +371,40 @@ class DistributionValue(QiecModel):
     tag: Literal["distribution"] = "distribution"
 
 
+class BijectorValue(QiecModel):
+    """Construction of a bijection from a registered bijector.
+
+    The bijector is named nominally, as its contract
+    ([`BijectorContract`][quivers.qiec.bijectors.BijectorContract]) names
+    it, and its parameters are supplied by name. A pushforward takes the
+    bijection, or a tuple of them applied in order, as its ``transforms``.
+
+    Parameters
+    ----------
+    bijector
+        The bijector's registered name.
+    arguments
+        The parameters supplied, each named, in the contract's order.
+    inverted
+        Whether the construction is the bijector's inverse: its domain is
+        the bijector's codomain and its forward map the bijector's
+        inverse.
+    result_type
+        ``Bijection[A](domain, codomain)``: the shapes of the values the
+        construction takes and returns.
+    tag
+        The serialization discriminator; always ``"bijector"``.
+    """
+
+    bijector: str
+    arguments: tuple[tuple[str, Value], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    inverted: bool = False
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["bijector"] = "bijector"
+
+
 class Gather(QiecModel):
     """Selection along the outermost axis of a tensor.
 
@@ -1225,6 +1259,7 @@ type Value = (
     | TensorValue
     | Projection
     | DistributionValue
+    | BijectorValue
     | LogMass
     | LogDensity
     | SiteValue
@@ -1949,6 +1984,7 @@ __all__ = [
     "ApplyPure",
     "AttachmentRef",
     "Bind",
+    "BijectorValue",
     "Call",
     "CallAddress",
     "Case",

@@ -94,7 +94,7 @@ def test_infinite_beta_endpoint_density_is_inactive_at_the_dirac_atom():
 
 def test_bijective_transport_applies_no_jacobian_to_singleton_mass():
     base = Mixture(torch.tensor([0.3, 0.7]), [PointMass(0.0), Normal(0.0, 1.0)])
-    transported = Pushforward(base, AffineBijector(shift=1.0, scale=3.0))
+    transported = Pushforward(base, AffineBijector(loc=1.0, scale=3.0))
     assert transported.log_prob(torch.tensor(1.0)).item() == pytest.approx(
         math.log(0.3)
     )

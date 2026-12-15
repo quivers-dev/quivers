@@ -146,10 +146,6 @@ def test_the_spread_number_is_the_one_written(module: QiecModule) -> None:
             "Multinomial(total_count=5, probs=0.3)",
             "holds of the tensor as a whole",
         ),
-        (
-            "MixtureNormal(weights=w, loc=0.0, scale=1.0)",
-            "whose extents neither another argument nor the step's axes fix",
-        ),
     ],
 )
 def test_unsound_spreads_are_refused_at_check_time(draw: str, message: str) -> None:
@@ -169,6 +165,88 @@ export bad
         )
     assert raised.value.code == "qiec-program"
     assert message in raised.value.message
+
+
+MIXTURE = """object Row : FinSet 2
+object Component : FinSet 3
+
+program mix(w : Real[Fin Component], m : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+    observe y : Row <- MixtureNormal(weights=w, loc=m, scale=0.5)
+    return y
+
+program centred(w : Real[Fin Component], y : Real[Fin Row]) : Row -> Row
+    observe y : Row <- MixtureNormal(weights=w, loc=0.0, scale=[0.5, 1.0, 2.0])
+    return y
+
+export mix
+export centred
+"""
+
+WEIGHTS = np.array([0.2, 0.5, 0.3])
+MEANS = np.array([-1.0, 0.0, 2.0])
+RESPONSES = np.array([0.4, -1.3])
+
+
+def _mixture(means: np.ndarray, scales: np.ndarray) -> float:
+    """The summed normal-mixture log density of ``RESPONSES``, by NumPy."""
+    z = (RESPONSES[:, None] - means[None, :]) / scales[None, :]
+    log_components = -0.5 * z**2 - np.log(scales) - 0.5 * math.log(2 * math.pi)
+    return float(
+        np.sum(np.log(np.sum(WEIGHTS[None, :] * np.exp(log_components), axis=1)))
+    )
+
+
+MIXTURES = {
+    "mix": (
+        {"w": tuple(WEIGHTS), "m": tuple(MEANS), "y": tuple(RESPONSES)},
+        _mixture(MEANS, np.full(3, 0.5)),
+    ),
+    "centred": (
+        {"w": tuple(WEIGHTS), "y": tuple(RESPONSES)},
+        _mixture(np.zeros(3), np.array([0.5, 1.0, 2.0])),
+    ),
+}
+
+
+@pytest.mark.parametrize("program", sorted(MIXTURES))
+def test_mixture_components_share_one_index(program: str) -> None:
+    """A number for one component parameter spreads over the components
+    the weights fix, on both machines, as the NumPy closed form scores."""
+    data, expected = MIXTURES[program]
+    checked = lower_flat_to_qiec(
+        interpret_source(MIXTURE), module_name="mixture", file_path="mixture.qvr"
+    )
+    reference = run_program(checked, program, data=data, sites={})
+    assert float(reference.log_joint) == pytest.approx(expected, rel=1e-12)
+    compiled = (
+        Model(MIXTURE, entry=program)
+        .bind(
+            {
+                name: torch.tensor(value, dtype=torch.float64)
+                for name, value in data.items()
+            }
+        )
+        .trace({})
+        .log_joint
+    )
+    assert compiled is not None
+    assert float(compiled.sum()) == pytest.approx(expected, rel=1e-9)
+
+
+def test_mixture_components_of_different_counts_are_refused() -> None:
+    """Weights over three components and locations over two are one
+    component index with two extents, which the checker refuses."""
+    source = MIXTURE.replace(
+        "loc=0.0, scale=[0.5, 1.0, 2.0]", "loc=[0.0, 1.0], scale=0.5"
+    )
+    with pytest.raises(QiecDiagnosticError) as raised:
+        lower_flat_to_qiec(
+            interpret_source(source), module_name="bad", file_path="bad.qvr"
+        )
+    assert raised.value.code == "qiec-program"
+    assert "incompatible or underdetermined parameter/event extents" in (
+        raised.value.message
+    )
 
 
 TARGET_SOURCE = """object Row : FinSet 2

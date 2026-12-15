@@ -12,10 +12,14 @@ point of a reference.
 
 from __future__ import annotations
 
-from quivers.special._exponential_integral import log_scaled_exp1_float
+from quivers.special._exponential_integral import (
+    log_scaled_exp1_half_square_float,
+)
 
 from collections.abc import Callable, Mapping, Sequence
+import heapq
 import math
+from typing import cast
 import random
 
 from quivers.qiec._onion import onion_cholesky_rows
@@ -35,6 +39,7 @@ from quivers.qiec._count_mixtures import (
     _log_gamma_increment,
 )
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.host_bijectors import HostBijector, HostPoint
 from quivers.qiec.reference_support import (
     Density,
     DistributionError,
@@ -47,6 +52,7 @@ from quivers.qiec.reference_support import (
     real_parameter,
     simplex,
     vector_parameter,
+    log1p_square,
 )
 
 type Vector = tuple[float, ...]
@@ -766,6 +772,45 @@ def _covariance_factor(arguments: Mapping[str, object], family: str) -> Matrix:
     )
 
 
+#: Kronrod nodes on [-1, 1] of the 7-point Gauss, 15-point Kronrod pair, the
+#: centre last; the odd-indexed nodes and the centre are the Gauss nodes.
+_KRONROD_NODES = (
+    0.991455371120812639206854697526329,
+    0.949107912342758524526189684047851,
+    0.864864423359769072789712788640926,
+    0.741531185599394439863864773280788,
+    0.586087235467691130294144845693013,
+    0.405845151377397166906606412076961,
+    0.207784955007898467600689403773245,
+    0.0,
+)
+_KRONROD_WEIGHTS = (
+    0.022935322010529224963732008058970,
+    0.063092092629978553290700663189204,
+    0.104790010322250183839876322541518,
+    0.140653259715525918745189590510238,
+    0.169004726639267902826583426598550,
+    0.190350578064785409913256402421014,
+    0.204432940075298892414161999234649,
+    0.209482141084727828012999174891714,
+)
+#: Gauss weights of the nodes 1, 3, 5 and of the centre.
+_GAUSS_WEIGHTS = (
+    0.129484966168869693270611432679082,
+    0.279705391489276667901467771423780,
+    0.381830050505118944950369775488975,
+    0.417959183673469387755102040816327,
+)
+#: The integral is returned once its error bound is below half an ulp of it.
+_QUADRATURE_RELATIVE = 2.0**-53
+#: A panel whose Kronrod and Gauss estimates differ by no more than rounding
+#: of its absolute integral is resolved: its Kronrod value is accurate to
+#: rounding, since the Kronrod rule is exact to a higher degree.
+_QUADRATURE_ROUNDOFF = 50 * 2.0**-52
+#: Panels the global subdivision may create before it refuses.
+_QUADRATURE_PANELS = 20000
+
+
 def _integrate(density: Callable[[float], float], low: float, high: float) -> float:
     """Integrate a density over an interval, either end possibly infinite.
 
@@ -781,13 +826,39 @@ def _integrate(density: Callable[[float], float], low: float, high: float) -> fl
     Returns
     -------
     float
-        The integral, by adaptive Simpson quadrature; an infinite end is
-        mapped onto a finite one by ``x = c + t / (1 - t)``.
+        The integral to Float64 rounding, by globally adaptive
+        Gauss-Kronrod quadrature; an infinite end is mapped onto a finite
+        one by ``x = c + t / (1 - t)``.
+
+    Raises
+    ------
+    DistributionError
+        If the quadrature cannot certify the integral to Float64 rounding.
     """
     if low >= high:
         return 0.0
     if math.isinf(low) and math.isinf(high):
-        return _integrate(density, low, 0.0) + _integrate(density, 0.0, high)
+
+        def mapped_both(t: float) -> float:
+            """The integrand over ``(-1, 1)`` standing for the real line.
+
+            Parameters
+            ----------
+            t : float
+                The mapped coordinate.
+
+            Returns
+            -------
+            float
+                The density at ``t / (1 - t^2)`` times the map's
+                derivative, zero at the ends.
+            """
+            if abs(t) >= 1.0:
+                return 0.0
+            square = t * t
+            return density(t / (1.0 - square)) * (1.0 + square) / (1.0 - square) ** 2
+
+        return _adaptive_kronrod(mapped_both, -1.0, 1.0)
     if math.isinf(high):
 
         def mapped_high(t: float) -> float:
@@ -808,7 +879,7 @@ def _integrate(density: Callable[[float], float], low: float, high: float) -> fl
                 return 0.0
             return density(low + t / (1.0 - t)) / (1.0 - t) ** 2
 
-        return _adaptive_simpson(mapped_high, 0.0, 1.0)
+        return _adaptive_kronrod(mapped_high, 0.0, 1.0)
     if math.isinf(low):
 
         def mapped_low(t: float) -> float:
@@ -829,14 +900,55 @@ def _integrate(density: Callable[[float], float], low: float, high: float) -> fl
                 return 0.0
             return density(high - t / (1.0 - t)) / (1.0 - t) ** 2
 
-        return _adaptive_simpson(mapped_low, 0.0, 1.0)
-    return _adaptive_simpson(density, low, high)
+        return _adaptive_kronrod(mapped_low, 0.0, 1.0)
+    return _adaptive_kronrod(density, low, high)
 
 
-def _adaptive_simpson(
+def _kronrod_panel(
+    function: Callable[[float], float], low: float, high: float
+) -> tuple[float, float, float]:
+    """Apply the 7-point Gauss and 15-point Kronrod rules to one panel.
+
+    Parameters
+    ----------
+    function : Callable[[float], float]
+        The integrand.
+    low : float
+        The panel's lower end.
+    high : float
+        The panel's upper end.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        The Kronrod estimate, the bound ``|Kronrod - Gauss|`` on its
+        error, and the Kronrod estimate of the integral of ``|function|``.
+    """
+    centre = 0.5 * (low + high)
+    half = 0.5 * (high - low)
+    middle = function(centre)
+    kronrod = _KRONROD_WEIGHTS[7] * middle
+    gauss = _GAUSS_WEIGHTS[3] * middle
+    absolute = _KRONROD_WEIGHTS[7] * abs(middle)
+    for index in range(7):
+        offset = half * _KRONROD_NODES[index]
+        left, right = function(centre - offset), function(centre + offset)
+        kronrod += _KRONROD_WEIGHTS[index] * (left + right)
+        absolute += _KRONROD_WEIGHTS[index] * (abs(left) + abs(right))
+        if index % 2 == 1:
+            gauss += _GAUSS_WEIGHTS[index // 2] * (left + right)
+    return kronrod * half, abs((kronrod - gauss) * half), absolute * abs(half)
+
+
+def _adaptive_kronrod(
     function: Callable[[float], float], low: float, high: float
 ) -> float:
-    """Integrate over a finite interval by adaptive Simpson quadrature.
+    """Integrate over a finite interval to Float64 rounding.
+
+    The panel with the largest error bound is bisected until the bounds
+    sum to less than half an ulp of the integral, or until the largest
+    bound is at the rounding level of its panel, where every panel's
+    Kronrod value is accurate to rounding.
 
     Parameters
     ----------
@@ -850,72 +962,43 @@ def _adaptive_simpson(
     Returns
     -------
     float
-        The integral to a relative tolerance near machine precision on
-        smooth integrands, with subdivision bounded in depth.
+        The integral.
+
+    Raises
+    ------
+    DistributionError
+        If a panel cannot be bisected further or the panel budget is
+        exhausted before the integral is certified.
     """
-    # Seed with a few panels so a peaked integrand is not missed by the
-    # first coarse estimate.
-    panels = 16
-    width = (high - low) / panels
-    total = 0.0
-    for index in range(panels):
-        a = low + index * width
-        b = a + width
-        fa, fm, fb = function(a), function((a + b) / 2), function(b)
-        whole = (b - a) / 6 * (fa + 4 * fm + fb)
-        total += _simpson_refine(function, a, b, fa, fm, fb, whole, 1e-12, 40)
-    return total
-
-
-def _simpson_refine(
-    function: Callable[[float], float],
-    a: float,
-    b: float,
-    fa: float,
-    fm: float,
-    fb: float,
-    whole: float,
-    tolerance: float,
-    depth: int,
-) -> float:
-    """One step of adaptive Simpson refinement.
-
-    Parameters
-    ----------
-    function : Callable[[float], float]
-        The integrand.
-    a : float
-        The panel's lower end.
-    b : float
-        The panel's upper end.
-    fa : float
-        The integrand at ``a``.
-    fm : float
-        The integrand at the midpoint.
-    fb : float
-        The integrand at ``b``.
-    whole : float
-        The Simpson estimate over the panel.
-    tolerance : float
-        The absolute tolerance for this panel.
-    depth : int
-        The subdivisions still allowed.
-
-    Returns
-    -------
-    float
-        The refined estimate.
-    """
-    m = (a + b) / 2
-    lm, rm = (a + m) / 2, (m + b) / 2
-    flm, frm = function(lm), function(rm)
-    left = (m - a) / 6 * (fa + 4 * flm + fm)
-    right = (b - m) / 6 * (fm + 4 * frm + fb)
-    if depth <= 0 or abs(left + right - whole) <= 15 * tolerance:
-        return left + right + (left + right - whole) / 15
-    return _simpson_refine(
-        function, a, m, fa, flm, fm, left, tolerance / 2, depth - 1
-    ) + _simpson_refine(function, m, b, fm, frm, fb, right, tolerance / 2, depth - 1)
+    value, error, absolute = _kronrod_panel(function, low, high)
+    panels = [(-error, low, high, value, absolute)]
+    total, total_error = value, error
+    for _ in range(_QUADRATURE_PANELS):
+        if total_error <= _QUADRATURE_RELATIVE * abs(total):
+            # Confirm on exactly rounded sums before accepting.
+            total = math.fsum(panel[3] for panel in panels)
+            total_error = math.fsum(-panel[0] for panel in panels)
+            if total_error <= _QUADRATURE_RELATIVE * abs(total):
+                return total
+        negative_error, a, b, value, absolute = panels[0]
+        if -negative_error <= _QUADRATURE_ROUNDOFF * absolute:
+            return math.fsum(panel[3] for panel in panels)
+        heapq.heappop(panels)
+        middle = 0.5 * (a + b)
+        if not a < middle < b:
+            raise DistributionError(
+                "reference quadrature cannot bisect a panel further"
+            )
+        left = _kronrod_panel(function, a, middle)
+        right = _kronrod_panel(function, middle, b)
+        heapq.heappush(panels, (-left[1], a, middle, left[0], left[2]))
+        heapq.heappush(panels, (-right[1], middle, b, right[0], right[2]))
+        total += left[0] + right[0] - value
+        total_error += left[1] + right[1] + negative_error
+    raise DistributionError(
+        "reference quadrature could not certify an interval mass to Float64 "
+        f"rounding within {_QUADRATURE_PANELS} panels"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1293,6 +1376,9 @@ def _gumbel_density(a: Mapping[str, object], value: object) -> float:
     """
     scale = real_parameter(a, "scale", "Gumbel")
     z = (finite_value(value, "Gumbel") - real_parameter(a, "loc", "Gumbel")) / scale
+    if -z > _LOG_FLOAT_MAX:
+        # exp(-z) exceeds the largest float: the log density is -inf.
+        return -math.inf
     return -(z + math.exp(-z)) - math.log(scale)
 
 
@@ -1381,7 +1467,7 @@ def _halfcauchy_density(a: Mapping[str, object], value: object) -> float:
     scale = real_parameter(a, "scale", "HalfCauchy")
     if point < 0.0:
         return -math.inf
-    return math.log(2.0 / (math.pi * scale)) - math.log1p((point / scale) ** 2)
+    return math.log(2.0 / (math.pi * scale)) - log1p_square(point / scale)
 
 
 def _inversegamma_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -1473,6 +1559,9 @@ def _weibull_density(a: Mapping[str, object], value: object) -> float:
     scale = real_parameter(a, "scale", "Weibull")
     shape = real_parameter(a, "concentration", "Weibull")
     if point <= 0.0:
+        return -math.inf
+    if shape * (math.log(point) - math.log(scale)) > _LOG_FLOAT_MAX:
+        # (point / scale)^shape exceeds the largest float: the log density is -inf.
         return -math.inf
     return (
         math.log(shape)
@@ -1861,7 +1950,7 @@ def _halfstudentt_density(a: Mapping[str, object], value: object) -> float:
         - math.lgamma(df / 2)
         - 0.5 * math.log(df * math.pi)
         - math.log(scale)
-        - (df + 1) / 2 * math.log1p(standardized**2 / df)
+        - (df + 1) / 2 * log1p_square(standardized / math.sqrt(df))
     )
 
 
@@ -1950,9 +2039,8 @@ def _horseshoe_density(a: Mapping[str, object], value: object) -> float:
     """
     point = finite_value(value, "Horseshoe")
     tau = real_parameter(a, "scale", "Horseshoe")
-    standardized = point / tau
     return (
-        log_scaled_exp1_float(0.5 * standardized * standardized)
+        log_scaled_exp1_half_square_float(point / tau)
         - math.log(tau)
         - _HALF_LOG_TWO_PI_CUBED
     )
@@ -2530,7 +2618,7 @@ def _logisticnormal_density(a: Mapping[str, object], value: object) -> float:
         the transform's log Jacobian, ``-inf`` off the open simplex.
     """
     point = _as_vector(value, "LogisticNormal point")
-    if len(point) < 2 or any(item <= 0.0 for item in point):
+    if not point or any(item <= 0.0 for item in point):
         return -math.inf
     loc, scale = _logisticnormal_parameters(a, len(point))
     reals, log_jacobian = _stick_breaking_inverse(point)
@@ -4321,111 +4409,82 @@ def _independent_density(a: Mapping[str, object], value: object) -> float:
     return float(base.log_prob(value))  # type: ignore[attr-defined]
 
 
-type _Bijector = tuple[
-    Callable[[float], float], Callable[[float], float], Callable[[float], float]
-]
-"""A named transform: its forward map, its inverse, and the log of the
-absolute derivative of the forward map at a point of its domain."""
-
-
-def _softplus(value: float) -> float:
-    """The softplus function.
-
-    Parameters
-    ----------
-    value : float
-        The argument.
-
-    Returns
-    -------
-    float
-        ``log(1 + exp(value))``, computed without overflow.
-    """
-    return (
-        value + math.log1p(math.exp(-value))
-        if value > 0
-        else math.log1p(math.exp(value))
-    )
-
-
-def _softplus_inverse(value: float) -> float:
-    """The inverse of the softplus function.
-
-    Parameters
-    ----------
-    value : float
-        A positive argument.
-
-    Returns
-    -------
-    float
-        ``log(exp(value) - 1)``.
-    """
-    return value + math.log(-math.expm1(-value))
-
-
-#: The transforms a ``Transformed`` chain may name, applied left to right
-#: in the order written.
-TRANSFORMS: Mapping[str, _Bijector] = {
-    "exp": (math.exp, math.log, lambda x: x),
-    "log": (math.log, math.exp, lambda x: -math.log(x)),
-    "sigmoid": (
-        _sigmoid,
-        lambda y: math.log(y) - math.log1p(-y),
-        lambda x: _log_sigmoid(x) + _log_sigmoid(-x),
-    ),
-    "logit": (
-        lambda x: math.log(x) - math.log1p(-x),
-        _sigmoid,
-        lambda x: -math.log(x) - math.log1p(-x),
-    ),
-    "softplus": (
-        _softplus,
-        _softplus_inverse,
-        lambda x: _log_sigmoid(x),
-    ),
-    "tanh": (
-        math.tanh,
-        math.atanh,
-        lambda x: 2.0 * (math.log(2.0) - x - _softplus(-2.0 * x)),
-    ),
-    "neg": (lambda x: -x, lambda y: -y, lambda x: 0.0),
-}
-
-
-def _transform_chain(a: Mapping[str, object]) -> tuple[_Bijector, ...]:
-    """Read the transform chain of ``Transformed``.
+def _bijections(a: Mapping[str, object]) -> tuple[HostBijector, ...]:
+    """Read the bijections ``Transformed`` applies, in order.
 
     Parameters
     ----------
     a : Mapping[str, object]
-        The family's named parameters, with ``transforms`` naming the
-        chain as comma-separated names.
+        The family's named parameters, with ``transforms`` a bijection
+        or a tuple of them.
 
     Returns
     -------
-    tuple[_Bijector, ...]
-        The transforms in application order.
+    tuple[HostBijector, ...]
+        The bijections in application order.
 
     Raises
     ------
     DistributionError
-        If the chain is not a string or names a transform not in
-        :data:`TRANSFORMS`.
+        If ``transforms`` is not a bijection or a tuple of them.
     """
     raw = a.get("transforms")
-    if not isinstance(raw, str):
-        raise DistributionError("Transformed needs a transform chain named as a string")
-    chain: list[_Bijector] = []
-    for name in (item.strip() for item in raw.split(",") if item.strip()):
-        bijector = TRANSFORMS.get(name)
-        if bijector is None:
-            raise DistributionError(
-                f"Transformed names an unknown transform {name!r}; the reference "
-                f"backend knows {', '.join(sorted(TRANSFORMS))}"
-            )
-        chain.append(bijector)
-    return tuple(chain)
+    if isinstance(raw, HostBijector):
+        return (raw,)
+    if isinstance(raw, tuple) and raw:
+        chain = tuple(item for item in raw if isinstance(item, HostBijector))
+        if len(chain) == len(raw):
+            return chain
+    raise DistributionError("Transformed needs a bijection or a chain of them")
+
+
+def pulled_back(a: Mapping[str, object], value: object) -> tuple[object, float]:
+    """A point of ``Transformed`` pulled back to the base law.
+
+    Parameters
+    ----------
+    a : Mapping[str, object]
+        The family's named parameters.
+    value : object
+        A point of the pushforward, in host numbers.
+
+    Returns
+    -------
+    tuple[object, float]
+        The preimage under the chain and the log absolute Jacobian
+        determinant of the chain's inverse there.
+
+    Raises
+    ------
+    ValueError
+        If a link's inverse leaves the reals at the point.
+    """
+    point = cast(HostPoint, value)
+    log_det = 0.0
+    for bijection in reversed(_bijections(a)):
+        log_det += bijection.inverse_log_det_jacobian(point)
+        point = bijection.inverse(point)
+        if not all(math.isfinite(entry) for entry in _flat(point)):
+            raise ValueError("the inverse leaves the reals")
+    return point, log_det
+
+
+def _flat(point: HostPoint) -> list[float]:
+    """The entries of a point in host numbers.
+
+    Parameters
+    ----------
+    point : HostPoint
+        A number or nested tuples of them.
+
+    Returns
+    -------
+    list[float]
+        Its entries in row-major order.
+    """
+    if isinstance(point, tuple):
+        return [entry for item in point for entry in _flat(item)]
+    return [float(point)]
 
 
 def _transformed_sample(a: Mapping[str, object], rng: random.Random) -> object:
@@ -4434,7 +4493,7 @@ def _transformed_sample(a: Mapping[str, object], rng: random.Random) -> object:
     Parameters
     ----------
     a : Mapping[str, object]
-        The family's named parameters: the scalar ``base`` and its
+        The family's named parameters: the ``base`` and its
         ``transforms``.
     rng : random.Random
         The generator to draw from.
@@ -4445,9 +4504,9 @@ def _transformed_sample(a: Mapping[str, object], rng: random.Random) -> object:
         The base's draw pushed through the chain.
     """
     base = _sampleable(a, "base", "Transformed")
-    point = finite_value(base.sample(rng), "Transformed base")  # type: ignore[attr-defined]
-    for forward, _, _ in _transform_chain(a):
-        point = forward(point)
+    point = cast(HostPoint, base.sample(rng))  # type: ignore[attr-defined]
+    for bijection in _bijections(a):
+        point = bijection.forward(point)
     return point
 
 
@@ -4464,28 +4523,23 @@ def _transformed_density(a: Mapping[str, object], value: object) -> float:
     Returns
     -------
     float
-        The base's log density at the chain's inverse image, less the
-        log derivative of the chain there; ``-inf`` where the inverse
-        leaves every transform's range.
+        The base's log density at the chain's inverse image plus the log
+        absolute Jacobian determinant of the chain's inverse there;
+        ``-inf`` where the inverse leaves the reals. An atom of the base
+        is pushed forward with its mass and no Jacobian.
     """
     base = _sampleable(a, "base", "Transformed")
-    chain = _transform_chain(a)
-    point = finite_value(value, "Transformed")
-    log_derivative = 0.0
+    # A malformed chain is an error, not a point outside the support.
+    _bijections(a)
     try:
-        for _, inverse, _ in reversed(chain):
-            point = inverse(point)
-        current = point
-        for forward, _, log_abs_derivative in chain:
-            log_derivative += log_abs_derivative(current)
-            current = forward(current)
+        point, log_det = pulled_back(a, value)
     except ValueError, OverflowError, ZeroDivisionError:
         return -math.inf
     from quivers.qiec._atoms import atom_reference, log_atom_mass
 
-    if atom_reference(base, point):
+    if not isinstance(point, tuple) and atom_reference(base, point):
         return log_atom_mass(base, point)
-    return float(base.log_prob(point)) - log_derivative  # type: ignore[attr-defined]
+    return float(base.log_prob(point)) + log_det  # type: ignore[attr-defined]
 
 
 def _truncated_mass(base: object, low: float, high: float) -> float:
