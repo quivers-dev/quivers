@@ -193,9 +193,19 @@ class _Line:
     effect : bool
         Whether it changes state other lines read, so it is kept even
         when nothing reads its target.
+
+    Attributes
+    ----------
+    memories : frozenset[int]
+        The memory its tensor results read.
+    writes : int | None
+        The memory it updates in place, if any.
+    updates : bool
+        Whether its only effect is that update: it draws nothing and
+        changes no autograd state.
     """
 
-    __slots__ = ("target", "code", "uses", "effect")
+    __slots__ = ("target", "code", "uses", "effect", "memories", "writes", "updates")
 
     def __init__(
         self, target: str | None, code: str, uses: set[str], effect: bool
@@ -204,6 +214,9 @@ class _Line:
         self.code = code
         self.uses = uses
         self.effect = effect
+        self.memories: frozenset[int] = frozenset()
+        self.writes: int | None = None
+        self.updates = False
 
 
 def _base(name: str) -> str:
@@ -453,6 +466,8 @@ class _Recorder(TorchFunctionMode):
                     "a tensor made by an operation outside the recorded calls is "
                     "used by a later call"
                 )
+            # A tensor the graph holds but does not own, which may change.
+            self.uses.add(_HELD)
             return self.constant(value)
         if type(value) is torch.Size:
             return f"_Size({list(value)!r})"
@@ -598,6 +613,32 @@ class _Recorder(TorchFunctionMode):
         key = _layout_key(destination)
         if key is not None:
             self.written[key] = (fact, destination.shape[-2:], destination)
+
+    def note_update(
+        self,
+        func: Callable[..., object],
+        args: Sequence[object],
+        kwargs: Mapping[str, object],
+    ) -> None:
+        """Note the memory the last recorded line updates in place.
+
+        Parameters
+        ----------
+        func : Callable[..., object]
+            The recorded call.
+        args : Sequence[object]
+            Its arguments.
+        kwargs : Mapping[str, object]
+            Its keyword arguments.
+        """
+        line = self.lines[-1]
+        line.writes = _written(args, kwargs)
+        line.updates = (
+            line.writes is not None
+            and not self.seeded
+            and func not in (torch._C._set_grad_enabled, torch.Tensor.backward)
+            and func is not torch.Tensor.requires_grad_
+        )
 
     def forget_writes(self, target: torch.Tensor) -> None:
         """Forget the facts of memory a call is about to update.
@@ -831,6 +872,7 @@ class _Recorder(TorchFunctionMode):
         if isinstance(result, torch.Tensor):
             name = self.fresh("v")
             self.lines.append(_Line(name, f"{name} = {expression}", self.uses, effect))
+            self.lines[-1].memories = _memories([result])
             self.names[id(result)] = name
             self.keep.append(result)
             if self.dynamic:
@@ -838,6 +880,7 @@ class _Recorder(TorchFunctionMode):
             return
         name = self.fresh("r")
         self.lines.append(_Line(name, f"{name} = {expression}", self.uses, effect))
+        self.lines[-1].memories = _memories(pytree.tree_leaves(result))
         leaves, _ = pytree.tree_flatten(result)
         paths = _leaf_paths(result, name)
         for leaf, path in zip(leaves, paths, strict=True):
@@ -975,9 +1018,12 @@ class _Recorder(TorchFunctionMode):
                 else:
                     self.bind(result, self.call_text(func, args, kwargs), effect)
                     self.note_facts(func, args, kwargs, result)
+                    if effect:
+                        self.note_update(func, args, kwargs)
             elif effect:
                 code = self.call_text(func, args, kwargs)
                 self.lines.append(_Line(None, code, self.uses, True))
+                self.note_update(func, args, kwargs)
         except TraceRefused as refusal:
             self.refusal = refusal.reason
         return result
@@ -1176,6 +1222,49 @@ class _Exits(TorchFunctionMode):
         return func(*args, **(kwargs or {}))
 
 
+_HELD = "!held"
+"""The use a line has of a tensor the graph holds by reference."""
+
+
+def _memories(values: Sequence[object]) -> frozenset[int]:
+    """The memory the tensors among some values read.
+
+    Parameters
+    ----------
+    values : Sequence[object]
+        The values.
+
+    Returns
+    -------
+    frozenset[int]
+        The addresses of their storages.
+    """
+    return frozenset(
+        memory
+        for value in values
+        if isinstance(value, torch.Tensor) and (memory := _memory(value)) is not None
+    )
+
+
+def _written(args: Sequence[object], kwargs: Mapping[str, object]) -> int | None:
+    """The memory an in-place call updates.
+
+    Parameters
+    ----------
+    args : Sequence[object]
+        Its arguments; the first is the updated tensor.
+    kwargs : Mapping[str, object]
+        Its keyword arguments; ``out`` is the updated tensor where given.
+
+    Returns
+    -------
+    int | None
+        The address of the updated storage, if any.
+    """
+    target = kwargs.get("out", args[0] if args else None)
+    return _memory(target) if isinstance(target, torch.Tensor) else None
+
+
 def _layout_key(tensor: torch.Tensor) -> tuple[object, ...] | None:
     """Where and how a tensor reads its memory, up to its single-entry axes.
 
@@ -1197,16 +1286,17 @@ def _layout_key(tensor: torch.Tensor) -> tuple[object, ...] | None:
     memory = _memory(tensor)
     if memory is None:
         return None
-    return (
-        memory,
-        tensor.storage_offset(),
-        tensor.dtype,
-        tuple(
-            (size, stride)
-            for size, stride in zip(tensor.shape, tensor.stride(), strict=True)
-            if size != 1
-        ),
-    )
+    with torch._C.DisableTorchFunction():
+        return (
+            memory,
+            tensor.storage_offset(),
+            tensor.dtype,
+            tuple(
+                (size, stride)
+                for size, stride in zip(tensor.shape, tensor.stride(), strict=True)
+                if size != 1
+            ),
+        )
 
 
 def _span(tensor: torch.Tensor) -> tuple[int, int, int] | None:
@@ -1224,10 +1314,12 @@ def _span(tensor: torch.Tensor) -> tuple[int, int, int] | None:
         last; ``None`` for a tensor without strided memory or entries.
     """
     memory = _memory(tensor)
-    if memory is None or tensor.numel() == 0:
-        return None
-    low = high = tensor.storage_offset()
-    for size, stride in zip(tensor.shape, tensor.stride(), strict=True):
+    with torch._C.DisableTorchFunction():
+        if memory is None or tensor.numel() == 0:
+            return None
+        low = high = tensor.storage_offset()
+        layout = list(zip(tensor.shape, tensor.stride(), strict=True))
+    for size, stride in layout:
         reach = (size - 1) * stride
         if reach < 0:
             low += reach
@@ -1250,9 +1342,11 @@ def _memory(tensor: torch.Tensor) -> int | None:
         The address of its storage, or ``None`` for a tensor without
         strided memory of its own.
     """
-    if tensor.layout != torch.strided or not tensor.untyped_storage().nbytes():
-        return None
-    return tensor.untyped_storage().data_ptr()
+    # Bookkeeping of the recorder, not a call of the run: no mode sees it.
+    with torch._C.DisableTorchFunction():
+        if tensor.layout != torch.strided or not tensor.untyped_storage().nbytes():
+            return None
+        return tensor.untyped_storage().data_ptr()
 
 
 def _leaf_paths(value: object, root: str) -> list[str]:
@@ -1664,21 +1758,26 @@ def trace(
         | {_base(name) for name, _ in recorder.truths}
     )
     lines = _live(recorder.lines, roots)
-    body = [line.code for line in lines]
-    if recorder.truths:
-        stacked = ", ".join(name for name, _ in recorder.truths)
-        truths = torch.tensor([value for _, value in recorder.truths])
-        body.append(
-            f"if not {recorder.constant(torch.equal)}("
-            f"{recorder.constant(torch.stack)}([{stacked}]), "
-            f"{recorder.constant(truths)}):"
-        )
-        body.append("    raise _GuardFailed()")
-    if recorder.guards:
-        observed = ", ".join(name for name, _ in recorder.guards)
-        expected = recorder.constant(tuple(value for _, value in recorder.guards))
-        body.append(f"if ({observed},) != {expected}:")
-        body.append("    raise _GuardFailed()")
+    steady, rest = _steady(
+        lines,
+        inputs,
+        set(recorder.uses),
+        _memories(pytree.tree_leaves(result)),
+        _memories(list(recorder.namespace.values())),
+        {name for name, _ in recorder.truths}
+        | {_base(name) for name, _ in recorder.guards},
+    )
+    held = {line.target for line in steady}
+    body: list[str] = []
+    if steady:
+        stores = {name for name in held if name is not None}
+        body += _steady_block(recorder, steady, stores)
+    body += [line.code for line in rest]
+    truths = [(name, value) for name, value in recorder.truths if name not in held]
+    guards = [
+        (name, value) for name, value in recorder.guards if _base(name) not in held
+    ]
+    body += _checks(recorder, truths, guards)
     body.append(f"return {output}")
     parameters = ", ".join(f"a{position}" for position in range(len(inputs)))
     source = f"def graph({parameters}):\n" + "\n".join(f"    {line}" for line in body)
@@ -1688,6 +1787,228 @@ def trace(
     calls = len(lines)
     generators = tuple(recorder.generators.values())
     return result, TracedGraph(graph, tree, positions, source, calls, generators)
+
+
+def _steady(
+    lines: Sequence[_Line],
+    inputs: Sequence[torch.Tensor],
+    returned: set[str],
+    given: frozenset[int],
+    held: frozenset[int],
+    read: set[str],
+) -> tuple[list[_Line], list[_Line]]:
+    """Split a graph's lines into those its unchanged arguments settle and the rest.
+
+    A line is steady when it reads only arguments that carry no
+    gradient and no update of the run writes, folded constants, and
+    other steady lines; it draws nothing, its result is not returned,
+    and it shares no memory that another line of the run writes. A
+    call whose steady arguments are the very tensors of the previous
+    call, unchanged since, reuses the steady lines' results.
+
+    Memory that a steady line makes and steady lines alone update, such
+    as a buffer filled in place, belongs to the steady lines: its
+    updates are steady too, provided no other line reads the memory
+    before its last update.
+
+    Parameters
+    ----------
+    lines : Sequence[_Line]
+        The graph's lines, in order.
+    inputs : Sequence[torch.Tensor]
+        The argument tensors.
+    returned : set[str]
+        The names the graph's result reads.
+    given : frozenset[int]
+        The memory the graph's result reads, which a caller may update.
+    held : frozenset[int]
+        The memory of the tensors the graph holds by reference.
+    read : set[str]
+        The names whose data the run read, which the graph checks after
+        its lines; memory they read is never updated by steady lines.
+
+    Returns
+    -------
+    tuple[list[_Line], list[_Line]]
+        The steady lines and the rest, each in order.
+    """
+    written = {line.writes for line in lines if line.writes is not None}
+    outside = _memories(inputs) | held | given
+    owned = {memory for memory in written if memory not in outside}
+    last = {
+        line.writes: index
+        for index, line in enumerate(lines)
+        if line.writes is not None
+    }
+    while True:
+        steady, rest, bound = _split(lines, inputs, returned, given, written - owned)
+        kept = {id(line) for line in steady}
+        lost: set[int] = set()
+        for name in read:
+            lost |= bound.get(name, frozenset()) & owned
+        for index, line in enumerate(lines):
+            if id(line) in kept:
+                continue
+            lost |= line.memories & owned
+            if line.writes in owned:
+                lost.add(line.writes)
+            for name in line.uses:
+                for memory in bound.get(name, frozenset()) & owned:
+                    if index < last[memory]:
+                        lost.add(memory)
+        if not lost:
+            return steady, rest
+        owned -= lost
+
+
+def _split(
+    lines: Sequence[_Line],
+    inputs: Sequence[torch.Tensor],
+    returned: set[str],
+    given: frozenset[int],
+    foreign: set[int],
+) -> tuple[list[_Line], list[_Line], dict[str, frozenset[int]]]:
+    """Split a graph's lines given the memory that steady lines may not touch.
+
+    Parameters
+    ----------
+    lines : Sequence[_Line]
+        The graph's lines, in order.
+    inputs : Sequence[torch.Tensor]
+        The argument tensors.
+    returned : set[str]
+        The names the graph's result reads.
+    given : frozenset[int]
+        The memory the graph's result reads.
+    foreign : set[int]
+        The written memory the steady lines do not own.
+
+    Returns
+    -------
+    tuple[list[_Line], list[_Line], dict[str, frozenset[int]]]
+        The steady lines, the rest, and the memory of each steady name.
+    """
+    touched = set().union(
+        *(line.uses for line in lines if line.effect and not line.updates)
+    )
+    settled = {
+        f"a{position}"
+        for position, tensor in enumerate(inputs)
+        if not tensor.requires_grad
+        and _memory(tensor) not in foreign
+        and f"a{position}" not in touched
+    }
+    steady: list[_Line] = []
+    rest: list[_Line] = []
+    bound: dict[str, frozenset[int]] = {}
+    for line in lines:
+        if (
+            (not line.effect or line.updates)
+            and (line.target is not None or line.updates)
+            and line.target not in returned
+            and _HELD not in line.uses
+            and line.uses <= settled
+            and not line.memories & foreign
+            and line.writes not in foreign
+            and not line.memories & given
+        ):
+            steady.append(line)
+            if line.target is not None:
+                settled.add(line.target)
+                bound[line.target] = line.memories
+        else:
+            rest.append(line)
+    return steady, rest, bound
+
+
+def _steady_block(
+    recorder: _Recorder,
+    steady: Sequence[_Line],
+    stores: set[str],
+) -> list[str]:
+    """The source that reuses or recomputes a graph's steady lines.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder, for the graph's constants.
+    steady : Sequence[_Line]
+        The steady lines, in order.
+    stores : set[str]
+        The names they bind.
+
+    Returns
+    -------
+    list[str]
+        Lines of the graph's body.
+    """
+    read = sorted(
+        {name for line in steady for name in line.uses if name.startswith("a")},
+        key=lambda name: int(name[1:]),
+    )
+    names = sorted(stores, key=lambda name: int(name[1:]))
+    cell = recorder.constant([None])
+    ref = recorder.constant(weakref.ref)
+    targets = ", ".join(names) + ("," if len(names) == 1 else "")
+    same = (
+        " and ".join(
+            f"_h[{2 * index}]() is {name} and _h[{2 * index + 1}] == {name}._version"
+            for index, name in enumerate(read)
+        )
+        or "True"
+    )
+    record = ", ".join(f"{ref}({name}), {name}._version" for name in read)
+    truths = [(name, value) for name, value in recorder.truths if name in stores]
+    guards = [(name, value) for name, value in recorder.guards if _base(name) in stores]
+    block = [
+        f"_h = {cell}[0]",
+        f"if _h is not None and {same}:",
+        f"    {targets} = _h[-1]",
+        "else:",
+        *(f"    {line.code}" for line in steady),
+        *(f"    {line}" for line in _checks(recorder, truths, guards)),
+        f"    {cell}[0] = ({record}{', ' if record else ''}({targets}))",
+    ]
+    return block
+
+
+def _checks(
+    recorder: _Recorder,
+    truths: Sequence[tuple[str, bool]],
+    guards: Sequence[tuple[str, object]],
+) -> list[str]:
+    """The source that compares a graph's reads of data with the trace's.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder, for the graph's constants.
+    truths : Sequence[tuple[str, bool]]
+        Boolean tensors and the truth each had.
+    guards : Sequence[tuple[str, object]]
+        Other read values and the value each had.
+
+    Returns
+    -------
+    list[str]
+        Lines that raise `_GuardFailed` when a read differs.
+    """
+    checks: list[str] = []
+    if truths:
+        stacked = ", ".join(name for name, _ in truths)
+        expected = torch.tensor([value for _, value in truths])
+        checks.append(
+            f"if not {recorder.constant(torch.equal)}("
+            f"{recorder.constant(torch.stack)}([{stacked}]), "
+            f"{recorder.constant(expected)}):"
+        )
+        checks.append("    raise _GuardFailed()")
+    if guards:
+        observed = ", ".join(name for name, _ in guards)
+        values = recorder.constant(tuple(value for _, value in guards))
+        checks.append(f"if ({observed},) != {values}:")
+        checks.append("    raise _GuardFailed()")
+    return checks
 
 
 def _aliased_constant(
@@ -1713,19 +2034,13 @@ def _aliased_constant(
         The refusal, or ``None`` when no constant shares an argument's
         memory.
     """
-    memory = {
-        tensor.untyped_storage().data_ptr()
-        for tensor in inputs
-        if tensor.layout == torch.strided and tensor.untyped_storage().nbytes()
-    }
+    memory = _memories(inputs)
     for name in recorder.constants.values():
         value = recorder.namespace[name]
         if (
             isinstance(value, torch.Tensor)
             and id(value) not in recorder.folded
-            and value.layout == torch.strided
-            and value.untyped_storage().nbytes()
-            and value.untyped_storage().data_ptr() in memory
+            and _memory(value) in memory
         ):
             return (
                 "a tensor the run made from an argument, outside the recorded "

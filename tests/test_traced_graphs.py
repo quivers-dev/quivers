@@ -8,11 +8,16 @@ them is refused and the function runs as it is.
 
 from __future__ import annotations
 
+import sys
+from types import FrameType
+
 import pytest
 import torch
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import cast
+
+from torch.overrides import TorchFunctionMode
 
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
 from quivers.continuous.programs import MonadicProgram
@@ -209,6 +214,22 @@ def test_data_dependent_shapes_are_guarded() -> None:
     assert float(_call(cache, owner, positive, torch.tensor([5.0, 4.0, 2.0]))) == 11.0
 
 
+_ELABORATION = ("quivers.dsl", "quivers.qiec")
+"""Packages that elaborate, check, or interpret a program, never run by a warm joint."""
+
+_PER_STEP = frozenset(
+    {
+        "quivers.effects.interpreter",
+        "quivers.continuous.program_steps",
+        "quivers.continuous.plate",
+        "quivers.continuous.inline",
+        "quivers.continuous.parameter_parts",
+        "quivers.continuous.families",
+    }
+)
+"""Modules whose code a warm joint replays as recorded torch calls instead of running."""
+
+
 def test_program_joint_is_traced_and_exact() -> None:
     """A program's log joint runs through a graph equal to its plan."""
     program = loads(
@@ -247,6 +268,23 @@ export model
     assert torch.equal(grad, reference_grad)
     with pytest.raises(ValueError):
         program.log_joint(x, {**values, "s": torch.tensor(-1.0, dtype=torch.float64)})
+    modules: set[str] = set()
+
+    def profile(frame: FrameType, event: str, _: object) -> None:
+        if event == "call":
+            modules.add(str(frame.f_globals.get("__name__", "")))
+
+    sys.setprofile(profile)
+    try:
+        program.log_joint(x, values)
+    finally:
+        sys.setprofile(None)
+    elaborating = {
+        module
+        for module in modules
+        if module.startswith(_ELABORATION) or module in _PER_STEP
+    }
+    assert not elaborating
 
 
 def test_updates_of_values_made_from_constants() -> None:
@@ -509,3 +547,89 @@ def test_constant_updates_fold() -> None:
     (graph,) = cache.entries(owner).values()
     assert isinstance(graph, TracedGraph)
     assert graph.calls == 2
+
+
+def _whitened(covariance: torch.Tensor, mean: torch.Tensor) -> torch.Tensor:
+    """A squared whitened mean, whose factorization reads the covariance alone."""
+    lower = torch.linalg.cholesky(covariance)
+    solved = torch.linalg.solve_triangular(lower, mean.unsqueeze(-1), upper=False)
+    return (solved**2).sum()
+
+
+def test_steady_arguments_reuse_their_lines() -> None:
+    """Lines of unchanged arguments are reused, and recomputed once they change."""
+    cache, owner = GraphCache(), _Owner()
+    covariance = torch.eye(3, dtype=torch.float64) * 4.0
+    for step in range(3):
+        mean = torch.full((3,), float(step), dtype=torch.float64, requires_grad=True)
+        traced = _call(cache, owner, _whitened, covariance, mean)
+        assert torch.equal(traced, _whitened(covariance, mean))
+        (grad,) = torch.autograd.grad(traced, mean)
+        assert torch.equal(grad, mean.detach() / 2.0)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert "_version" in graph.source
+    mean = torch.ones(3, dtype=torch.float64, requires_grad=True)
+    covariance.mul_(4.0)
+    assert torch.equal(
+        _call(cache, owner, _whitened, covariance, mean), _whitened(covariance, mean)
+    )
+    fresh = torch.eye(3, dtype=torch.float64)
+    assert torch.equal(
+        _call(cache, owner, _whitened, fresh, mean), _whitened(fresh, mean)
+    )
+    with pytest.raises(torch.linalg.LinAlgError):
+        _call(cache, owner, _whitened, -fresh, mean)
+
+
+class _Calls(TorchFunctionMode):
+    """The names of the torch functions a block calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: set[str] = set()
+
+    def __torch_function__(
+        self,
+        func: Callable[..., torch.Tensor],
+        types: Sequence[type],
+        args: Sequence[torch.Tensor] = (),
+        kwargs: Mapping[str, torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        self.names.add(getattr(func, "__name__", ""))
+        return func(*args, **(kwargs or {}))
+
+
+def _packed(loc: torch.Tensor, scale: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """A squared standardized value read from a buffer its parameters fill."""
+    buffer = torch.empty(loc.shape + (2,), dtype=loc.dtype)
+    buffer[..., 0] = loc.exp()
+    buffer[..., 1].copy_(scale)
+    return ((x - buffer[..., 0]) / buffer[..., 1]).square().sum()
+
+
+def test_steady_buffers_reuse_their_updates() -> None:
+    """A buffer that unchanged arguments fill is filled once, and again once they change."""
+    cache, owner = GraphCache(), _Owner()
+    loc = torch.zeros(4, dtype=torch.float64)
+    scale = torch.full((4,), 2.0, dtype=torch.float64)
+    for step in range(3):
+        x = torch.full((4,), float(step), dtype=torch.float64, requires_grad=True)
+        traced = _call(cache, owner, _packed, loc, scale, x)
+        assert torch.equal(traced, _packed(loc, scale, x))
+        (grad,) = torch.autograd.grad(traced, x)
+        assert torch.equal(grad, (x.detach() - 1.0) / 2.0)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    x = torch.ones(4, dtype=torch.float64, requires_grad=True)
+    with _Calls() as calls:
+        _call(cache, owner, _packed, loc, scale, x)
+    assert not calls.names & {"empty", "exp", "copy_", "__setitem__"}
+    loc.add_(1.0)
+    assert torch.equal(
+        _call(cache, owner, _packed, loc, scale, x), _packed(loc, scale, x)
+    )
+    other = torch.full((4,), 3.0, dtype=torch.float64)
+    assert torch.equal(
+        _call(cache, owner, _packed, loc, other, x), _packed(loc, other, x)
+    )
