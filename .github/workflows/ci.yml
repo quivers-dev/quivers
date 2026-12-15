@@ -364,8 +364,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.timings != '[]'
     runs-on: ubuntu-latest
-    # The unrolled recursion of the iteration case compiles for minutes.
-    timeout-minutes: 60
+    # A mode that the noise leaves undecided takes more pairs of repeats,
+    # up to ten minutes; three jobs share the cases.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -451,12 +452,11 @@ jobs:
         env:
           NEEDS: ${{ toJson(needs) }}
         run: |
-          # Only the probes and the timings may be left out, when the plan
-          # has none.
+          # Only the probes may be left out, when the plan has none. The
+          # timings run on every change and must pass.
           jq -e 'to_entries | all(
             .value.result == "success"
-            or ((.key == "probe" or .key == "timing")
-                and .value.result == "skipped"))' <<< "$NEEDS" \
+            or (.key == "probe" and .value.result == "skipped"))' <<< "$NEEDS" \
             || { jq 'map_values(.result)' <<< "$NEEDS"; exit 1; }
 
   # Passes only on a commit on which every gate ran on its own merits: the
