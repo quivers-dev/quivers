@@ -580,6 +580,8 @@ class _Recorder(TorchFunctionMode):
             )
             leaves = pytree.tree_leaves(result)
             if self.seeded:
+                # A draw advances its generator: it is kept, read or not.
+                effect = True
                 self.draws_from(arguments, leaves)
             if func in _GUARDS or (
                 isinstance(func, OpOverload)
