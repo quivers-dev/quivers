@@ -31,7 +31,7 @@ from typing import TypeIs
 
 import torch
 
-from quivers._positions import evaluating, lift, map_positions
+from quivers._positions import evaluating, lift, map_positions, map_runs
 from quivers.continuous.marginal import MarginalizedResponse
 from quivers.continuous.morphisms import ContinuousMorphism, MarginalizedFactor
 from quivers.core.morphisms import extract_morphism
@@ -59,6 +59,7 @@ from quivers.effects.base import (
     _handler_stack,
     fixed_site_values,
     handle_chain,
+    run_entry_of,
 )
 from quivers.effects.batching import batching_obstacles, draws_at_random
 from quivers.effects.checked_program import CheckedProgram
@@ -116,10 +117,13 @@ from quivers.qiec.types import (
     REAL,
     STRING,
     IndexLiteral,
+    IndexProduct,
     IndexTerm,
     IndexVariable,
     RecordType,
     TypeExpr,
+    evaluate_index,
+    index_variables,
     render_static,
 )
 from quivers.qiec.identifiers import ComputationId
@@ -2254,7 +2258,7 @@ def check_host_data(
         per_run_data[name] = per_run != supplied
         dimensions = layout
         for dimension, extent in zip(dimensions, per_run):
-            if isinstance(dimension, IndexSum):
+            if isinstance(dimension, IndexSum | IndexProduct):
                 affine_equations.append((dimension, extent))
             if not isinstance(dimension, IndexVariable):
                 continue
@@ -2286,12 +2290,10 @@ def check_host_data(
                 size = bound.value
             elif isinstance(bound, IndexVariable) and bound.name in extents:
                 size = extents[bound.name][0]
-            elif isinstance(bound, IndexSum) and all(
-                term.name in extents for term in bound.terms
+            elif isinstance(bound, IndexSum | IndexProduct) and all(
+                variable.name in extents for variable in index_variables(bound)
             ):
-                size = bound.constant + sum(
-                    extents[term.name][0] for term in bound.terms
-                )
+                size = evaluate_index(bound, lambda variable: extents[variable.name][0])
             else:
                 continue
             if bool(((value < 0) | (value >= size)).any()):
@@ -2586,7 +2588,8 @@ def run_program(
     Each run reads its slice of every value given one per run (a leading
     axis of length ``B``) and the whole of every value the runs share;
     the handlers on the stack are installed on every run, and the runs'
-    outputs stack along a leading run axis.
+    outputs stack along a leading run axis. The runs of an input of more
+    than one row are made at once, mapped over positions (`run_repeated`).
 
     Parameters
     ----------
@@ -2625,50 +2628,226 @@ def run_program(
             program, kernel, x, run_sites, supplied, data, per_run_data, 0, 1
         )
         return output
-    vectorized = _vectorized_sites(program, kernel, sites, supplied, data, runs)
-    if vectorized is not None:
-        output, _ = _run_once(
-            program,
-            kernel,
-            x,
-            vectorized,
-            supplied,
-            data,
-            per_run_data,
-            runs - 1,
-            runs,
-            vectorized=True,
-        )
-        return output
-    outputs: list[torch.Tensor | dict[str, torch.Tensor]] = []
-    axis: _RunAxis | None = None
-    for index in range(runs):
+    return _first_repeat(
+        _run_mapped(program, kernel, x, sites, supplied, data, per_run_data, 1)
+    )
+
+
+def run_repeated(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    repeats: int,
+    observations: Mapping[str, torch.Tensor] | None = None,
+) -> torch.Tensor | dict[str, torch.Tensor]:
+    """Make a call of a program many times over, every run independent.
+
+    The ``repeats`` calls of ``B`` runs each are ``repeats * B``
+    independent runs, made at once: the program runs once
+    (`quivers._positions.map_runs`) on values that carry the run axis at
+    the mapping's level, each run reading its call's row of the input
+    and its entry of every value given one per run, and every draw is
+    independent across the runs. A handler on the stack is installed on
+    the run as on a run made alone; what it records it lists
+    (`EffectHandler.positional_state`) and takes back with the run axis
+    leading once the mapping is done, so no handler keeps a mapped tensor.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The input of one call: ``B`` rows, or a single run's input.
+    repeats : int
+        The number of calls.
+    observations : Mapping[str, torch.Tensor] or None
+        The values given, as `run_program` takes them.
+
+    Returns
+    -------
+    torch.Tensor or dict[str, torch.Tensor]
+        The calls' return values, stacked along a leading axis of length
+        ``repeats`` ahead of what one call returns.
+
+    Raises
+    ------
+    RefusedRunError
+        If a check of its values refuses a run.
+    ValueError
+        If a value is refused as `run_program` refuses it.
+    """
+    sites, supplied, data = _split_observations(program, observations or {})
+    runs = int(x.shape[0]) if x.dim() else 1
+    per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
+    kernel = _cached_kernel(program, tuple(sorted(data)))
+    _check_sequence_layouts(kernel, observations or {})
+    return _run_mapped(program, kernel, x, sites, supplied, data, per_run_data, repeats)
+
+
+def _first_repeat(
+    output: torch.Tensor | dict[str, torch.Tensor],
+) -> torch.Tensor | dict[str, torch.Tensor]:
+    """The one call of a repeated output.
+
+    Parameters
+    ----------
+    output : torch.Tensor | dict[str, torch.Tensor]
+        The output of one repeat, the repeat axis leading.
+
+    Returns
+    -------
+    torch.Tensor | dict[str, torch.Tensor]
+        The output without the repeat axis.
+    """
+    if isinstance(output, torch.Tensor):
+        return output[0]
+    return {key: value[0] for key, value in output.items()}
+
+
+def _run_mapped(
+    program: MonadicProgram,
+    kernel: ProgramKernel,
+    x: torch.Tensor,
+    sites: dict[str, torch.Tensor],
+    supplied: dict[str, torch.Tensor],
+    data: dict[str, torch.Tensor],
+    per_run_data: Mapping[str, bool],
+    repeats: int,
+) -> torch.Tensor | dict[str, torch.Tensor]:
+    """Make ``repeats`` calls of a program's runs at once, mapped over positions.
+
+    See `run_repeated`.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    kernel : ProgramKernel
+        Its encoding at the call's host data.
+    x : torch.Tensor
+        The input of one call.
+    sites : dict[str, torch.Tensor]
+        The values given at sites, for every run of a call.
+    supplied : dict[str, torch.Tensor]
+        The values given for let bindings.
+    data : dict[str, torch.Tensor]
+        The host data.
+    per_run_data : Mapping[str, bool]
+        Whether each host datum is given one value per run.
+    repeats : int
+        The number of calls.
+
+    Returns
+    -------
+    torch.Tensor | dict[str, torch.Tensor]
+        The outputs, the repeat axis leading what one call returns.
+
+    Raises
+    ------
+    RefusedRunError
+        If a check of its values refuses a run.
+    ValueError
+        If a value is laid out neither one per run nor shared.
+    """
+    rows = x.dim() > 0
+    runs = int(x.shape[0]) if rows else 1
+    per_site = {
+        label: _given_per_run(kernel, label, value, runs)
+        for label, value in sites.items()
+    }
+    per_let = {
+        name: runs > 1 and value.dim() >= 1 and int(value.shape[0]) == runs
+        for name, value in supplied.items()
+    }
+    handlers = list(_handler_stack())
+    axes: list[_RunAxis] = []
+
+    def run(
+        position: torch.Tensor,
+    ) -> tuple[torch.Tensor | dict[str, torch.Tensor], list[list[torch.Tensor]]]:
+        """Make the run at one position.
+
+        Parameters
+        ----------
+        position : torch.Tensor
+            The run's index among the runs of its call, a scalar.
+
+        Returns
+        -------
+        tuple[torch.Tensor | dict[str, torch.Tensor], list[list[torch.Tensor]]]
+            The run's output, and what each handler recorded.
+        """
         run_sites = {
-            label: _run_slice(kernel, label, value, runs, index)
+            label: _run_value(
+                kernel,
+                label,
+                value[position] if per_site[label] else value,
+                per_site[label],
+            )
             for label, value in sites.items()
         }
         run_supplied = {
-            name: _per_run_value(name, value, runs, index)
+            name: value[position].unsqueeze(0) if per_let[name] else value
             for name, value in supplied.items()
         }
         run_data = {
-            name: value[index : index + 1] if per_run_data.get(name, False) else value
+            name: value[position].unsqueeze(0)
+            if per_run_data.get(name, False)
+            else value
             for name, value in data.items()
         }
         output, axis = _run_once(
             program,
             kernel,
-            x[index : index + 1],
+            x[position].unsqueeze(0) if rows else x,
             run_sites,
             run_supplied,
             run_data,
             per_run_data,
-            index,
+            0,
             runs,
+            position=position,
         )
-        outputs.append(output)
-    assert axis is not None
-    return _stack_runs(program, outputs, axis)
+        axes.append(axis)
+        return output, [handler.positional_state() for handler in handlers]
+
+    positions = torch.arange(runs, device=x.device).repeat(repeats)
+    output, records = map_runs(run, positions)
+    for handler, record in zip(handlers, records, strict=True):
+        handler.adopt_positional_state(record, repeats * runs)
+    (axis,) = axes
+
+    def stacked(name: str, value: torch.Tensor) -> torch.Tensor:
+        """One returned variable's runs, as `run_program` returns a call's.
+
+        Parameters
+        ----------
+        name : str
+            The returned variable.
+        value : torch.Tensor
+            Its value in each run, the run axis leading.
+
+        Returns
+        -------
+        torch.Tensor
+            The calls along a leading axis: a call of one run returns the
+            run's value; a call of many joins its runs along a value's own
+            run axis when it has one, else along a new one.
+        """
+        if runs == 1:
+            return value.reshape(repeats, *value.shape[1:])
+        if axis.carries(program, name):
+            return value.reshape(repeats, runs, *value.shape[2:])
+        return value.reshape(repeats, runs, *value.shape[1:])
+
+    if program._return_is_single:
+        assert isinstance(output, torch.Tensor)
+        return stacked(program._return_vars[0], output)
+    assert isinstance(output, dict)
+    keys = program._return_labels if program._return_labels else program._return_vars
+    return {
+        key: stacked(name, output[key])
+        for key, name in zip(keys, program._return_vars, strict=True)
+    }
 
 
 def _given_per_run(
@@ -2811,90 +2990,6 @@ def _run_slice(
     return _run_value(kernel, label, value[index] if per_run else value, per_run)
 
 
-def _vectorized_sites(
-    program: MonadicProgram,
-    kernel: ProgramKernel,
-    sites: Mapping[str, torch.Tensor],
-    supplied: Mapping[str, torch.Tensor],
-    data: Mapping[str, torch.Tensor],
-    runs: int,
-) -> dict[str, torch.Tensor] | None:
-    """The site values for executing every run of a call at once, if it can.
-
-    Runs execute together when the program is a chain of single-variable
-    draws and observations from morphisms that are not plated, with no
-    let, score, call, or scan step and no host data: each such morphism
-    scores and draws one value per row of its input, so a run axis
-    leading every value keeps the runs apart exactly as running them one
-    by one does. Every given value must be one draw per run or one draw
-    every run shares, which is expanded across the runs.
-
-    Parameters
-    ----------
-    program : MonadicProgram
-        The program.
-    kernel : ProgramKernel
-        Its encoding, which names each site's morphism.
-    sites : Mapping[str, torch.Tensor]
-        The values given at sites, for every run.
-    supplied : Mapping[str, torch.Tensor]
-        The values given for let bindings.
-    data : Mapping[str, torch.Tensor]
-        The host data.
-    runs : int
-        The number of runs.
-
-    Returns
-    -------
-    dict[str, torch.Tensor] | None
-        The site values, each leading with the run axis, or ``None``
-        when the runs execute one by one.
-    """
-    if supplied or data:
-        return None
-    for spec in program.steps:
-        if not isinstance(spec, Draw | Observe) or len(spec.names) != 1:
-            return None
-        morphism = program.step_module(spec)
-        if (
-            not isinstance(morphism, ContinuousMorphism)
-            or isinstance(morphism, MonadicProgram)
-            or _plated(morphism)
-        ):
-            return None
-    together: dict[str, torch.Tensor] = {}
-    for label, value in sites.items():
-        morphism = _site_morphism(kernel, label)
-        single = _event_numel(morphism)
-        if single is None:
-            return None
-        if _declared_event(morphism, value):
-            one = _run_slice(kernel, label, value, 1, 0)
-            rows = one.expand(runs, *one.shape[1:])
-        elif (
-            value.dim() >= 1
-            and int(value.shape[0]) == runs
-            and value.numel() == runs * single
-        ):
-            rows = value
-        elif value.numel() == single:
-            one = _run_slice(kernel, label, value, 1, 0)
-            rows = one.expand(runs, *one.shape[1:])
-        else:
-            return None
-        codomain = getattr(morphism, "codomain", None)
-        if (
-            isinstance(codomain, ContinuousSpace)
-            and getattr(codomain, "shape", None) is None
-            and len(codomain.event_shape) == 1
-        ):
-            # A continuous draw is one row of its event per run, so a
-            # scalar's runs are a column, never a row the event reads.
-            rows = rows.reshape(runs, single)
-        together[label] = rows
-    return together
-
-
 def _site_carries(kernel: ProgramKernel, label: str, value: torch.Tensor) -> bool:
     """Whether one run's given value of a site leads with the run axis.
 
@@ -2923,88 +3018,43 @@ def _site_carries(kernel: ProgramKernel, label: str, value: torch.Tensor) -> boo
     return value.numel() == single and value.dim() >= 1 and int(value.shape[0]) == 1
 
 
-def _per_run_value(
-    name: str, value: torch.Tensor, runs: int, index: int
+def _run_at_position(
+    kernel: ProgramKernel,
+    label: str,
+    value: torch.Tensor,
+    runs: int,
+    position: torch.Tensor,
 ) -> torch.Tensor:
-    """One run's value of a let binding supplied for every run of a call.
+    """One mapped run's value of a site given for every run of a call.
+
+    `_run_slice` at a run's index that is a position of a mapping: a
+    value laid out one per run is read at the position.
 
     Parameters
     ----------
-    name : str
-        The binding, unused.
+    kernel : ProgramKernel
+        The program's encoding, which names each site's morphism.
+    label : str
+        The site's label or occurrence address.
     value : torch.Tensor
-        The value given: one per run along a leading axis of length
-        ``runs``, or one every run shares.
+        The value given, in a layout `_given_per_run` describes.
     runs : int
         The number of runs.
-    index : int
-        The run.
+    position : torch.Tensor
+        The run's index, a scalar at the mapping's level.
 
     Returns
     -------
     torch.Tensor
-        The run's slice, leading with an axis of length one, of a value
-        laid out one per run; the value itself otherwise.
+        The run's value, at the layout `_run_value` gives it.
+
+    Raises
+    ------
+    ValueError
+        If the value is laid out neither way.
     """
-    del name
-    if value.dim() >= 1 and int(value.shape[0]) == runs:
-        return value[index : index + 1]
-    return value
-
-
-def _stack_runs(
-    program: MonadicProgram,
-    outputs: list[torch.Tensor | dict[str, torch.Tensor]],
-    axis: _RunAxis,
-) -> torch.Tensor | dict[str, torch.Tensor]:
-    """Stack the outputs of a call's runs along the run axis.
-
-    Parameters
-    ----------
-    program : MonadicProgram
-        The program.
-    outputs : list[torch.Tensor | dict[str, torch.Tensor]]
-        Each run's output.
-    axis : _RunAxis
-        The classification of the program's bindings, which says
-        whether each returned variable leads with the run axis already.
-
-    Returns
-    -------
-    torch.Tensor | dict[str, torch.Tensor]
-        The outputs, one per run along the leading axis.
-    """
-
-    def combine(name: str, values: list[torch.Tensor]) -> torch.Tensor:
-        """Join one returned variable's per-run values along the run axis.
-
-        Parameters
-        ----------
-        name : str
-            The returned variable.
-        values : list[torch.Tensor]
-            Its value in each run.
-
-        Returns
-        -------
-        torch.Tensor
-            The values concatenated when each already leads with the
-            run axis, else stacked along a new one.
-        """
-        if axis.carries(program, name):
-            return torch.cat(values, dim=0)
-        return torch.stack(values, dim=0)
-
-    if program._return_is_single:
-        return combine(
-            program._return_vars[0],
-            [output for output in outputs if isinstance(output, torch.Tensor)],
-        )
-    keys = program._return_labels if program._return_labels else program._return_vars
-    return {
-        key: combine(name, [cast_dict(output)[key] for output in outputs])
-        for key, name in zip(keys, program._return_vars, strict=True)
-    }
+    per_run = _given_per_run(kernel, label, value, runs)
+    return _run_value(kernel, label, value[position] if per_run else value, per_run)
 
 
 def _run_once(
@@ -3018,13 +3068,14 @@ def _run_once(
     run_index: int,
     runs: int,
     *,
-    vectorized: bool = False,
+    position: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor | dict[str, torch.Tensor], _RunAxis]:
     """Execute one run of a program on the reference machine.
 
-    With ``vectorized``, the call's ``runs`` runs execute together, each
-    value leading with the run axis; see `_vectorized_sites` for the
-    programs this applies to.
+    With ``position``, the run is one of the call's ``runs`` runs mapped
+    over positions (`_run_mapped`): the run is the only one its handlers
+    see, and a value a handler holds for every run of the call is read
+    at the position.
 
     Parameters
     ----------
@@ -3047,8 +3098,9 @@ def _run_once(
         The run's position among the call's runs.
     runs : int
         The number of runs the call makes.
-    vectorized : bool
-        Whether this execution carries every run of the call at once.
+    position : torch.Tensor | None
+        The run's index among the call's runs, a scalar at the mapping's
+        level, for a run mapped over positions.
 
     Returns
     -------
@@ -3070,18 +3122,20 @@ def _run_once(
         validator=host_value,
         observations=dict(sites),
         supplied=supplied,
-        run_index=run_index,
-        runs=runs,
+        run_index=run_index if position is None else 0,
+        runs=runs if position is None else 1,
         slice_value=(
-            (lambda label, value: value)
-            if vectorized
+            (lambda label, value: _run_slice(kernel, label, value, runs, run_index))
+            if position is None
             else (
-                lambda label, value: _run_slice(kernel, label, value, runs, run_index)
+                lambda label, value: _run_at_position(
+                    kernel, label, value, runs, position
+                )
             )
         ),
+        run_entry=run_entry_of(run_index if position is None else position, runs),
         carries_run_axis=axis.carries,
         site_carries_run_axis=axis.site,
-        vectorized=vectorized,
     )
     stack = list(_handler_stack())
     steps = _HostSteps(run, x, axis)
@@ -3324,41 +3378,13 @@ def sample_program(
     count = 1
     for extent in sample_shape:
         count *= int(extent)
-    runs = [run_program(program, x, observations) for _ in range(count)]
-    first = runs[0]
-    if isinstance(first, torch.Tensor):
-        stacked = torch.stack([run for run in runs if isinstance(run, torch.Tensor)])
-        return stacked.reshape(*sample_shape, *first.shape)
-    assert isinstance(first, dict)
+    output = run_repeated(program, x, count, observations)
+    if isinstance(output, torch.Tensor):
+        return output.reshape(*sample_shape, *output.shape[1:])
     return {
-        key: torch.stack([cast_dict(run)[key] for run in runs]).reshape(
-            *sample_shape, *first[key].shape
-        )
-        for key in first
+        key: value.reshape(*sample_shape, *value.shape[1:])
+        for key, value in output.items()
     }
-
-
-def cast_dict(value: torch.Tensor | dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    """Read a program's dictionary return.
-
-    Parameters
-    ----------
-    value : torch.Tensor | dict[str, torch.Tensor]
-        A program's return value.
-
-    Returns
-    -------
-    dict[str, torch.Tensor]
-        The value, which is a dictionary.
-
-    Raises
-    ------
-    TypeError
-        If the value is a single tensor.
-    """
-    if isinstance(value, dict):
-        return value
-    raise TypeError("the program returns a single tensor, not named values")
 
 
 def _mapped_joint(
@@ -3386,7 +3412,7 @@ def _mapped_joint(
     -------
     torch.Tensor | None
         The joint log density of each run, or ``None`` when the runs are
-        scored one by one, or by `_vectorized_sites`: also inside an
+        scored by running them: also inside an
         evaluation at many positions, which the runs are then part of.
 
     Raises
@@ -3411,8 +3437,6 @@ def _mapped_joint(
         for label, value in fixed.items()
         if _site_morphism(kernel, label) is not None
     ):
-        return None
-    if _vectorized_sites(program, kernel, sites, supplied, data, runs) is not None:
         return None
     per_run = {
         label: _given_per_run(kernel, label, value, runs)
@@ -3610,4 +3634,5 @@ REFERENCE_EVALUATOR = _ReferenceEvaluator()
 
 __all__ = [
     "run_program",
+    "run_repeated",
 ]

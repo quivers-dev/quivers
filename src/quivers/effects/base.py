@@ -133,6 +133,63 @@ def _shared_value(label: str, value: torch.Tensor) -> torch.Tensor:
     return value
 
 
+def _whole_value(value: torch.Tensor) -> torch.Tensor:
+    """The entry a run of a single-run call takes of a value: all of it.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The value.
+
+    Returns
+    -------
+    torch.Tensor
+        ``value``.
+    """
+    return value
+
+
+def run_entry_of(
+    index: int | torch.Tensor, runs: int
+) -> Callable[[torch.Tensor], torch.Tensor]:
+    """The entry one run takes of values held for every run of a call.
+
+    Parameters
+    ----------
+    index : int | torch.Tensor
+        The run: its row, or, for runs mapped over positions, the
+        position's index, a scalar tensor at the mapping's level.
+    runs : int
+        The number of runs of the call.
+
+    Returns
+    -------
+    Callable[[torch.Tensor], torch.Tensor]
+        Maps a value laid out one entry per run, along a leading axis of
+        length ``runs``, to the run's entry with a leading axis of length
+        one, and any other value to itself.
+    """
+
+    def entry(value: torch.Tensor) -> torch.Tensor:
+        """The run's entry of a value.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The value.
+
+        Returns
+        -------
+        torch.Tensor
+            The entry, or the value.
+        """
+        if runs <= 1 or value.dim() == 0 or int(value.shape[0]) != runs:
+            return value
+        return value[index].unsqueeze(0)
+
+    return entry
+
+
 def _as_given(value: object, sampleable: object) -> object:
     """A value as it is given, already the run's.
 
@@ -238,9 +295,6 @@ class RunContext(QiecModel):
     site_carries_run_axis
         Whether a site's value in this run, by label, carries the run's
         leading axis of length one.
-    vectorized
-        Whether this execution carries all ``runs`` runs of the call at
-        once, every value leading with the run axis of length ``runs``.
     select_run
         Given a value handed to a handler for every run of the call and the
         sampleable of the site it is used at, this run's value. A compiled
@@ -250,6 +304,11 @@ class RunContext(QiecModel):
     subsamples
         The rows of each subsampled plate the run scores, by plate name,
         as the `SubsampleHandler` entries on the stack register them.
+    run_entry
+        This run's entry of a value a handler holds for every run of the
+        call along a leading axis of length ``runs`` of the call, with a
+        leading axis of length one; a value not laid out so is returned
+        as it is.
     """
 
     kernel: ProgramKernel = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -292,12 +351,14 @@ class RunContext(QiecModel):
     site_carries_run_axis: Callable[[str], bool] = dx.field(
         default=_no_site_run_axis, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    vectorized: bool = False
     select_run: Callable[[object, object], object] = dx.field(
         default=_as_given, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     subsamples: dict[str, torch.Tensor] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    run_entry: Callable[[torch.Tensor], torch.Tensor] = dx.field(
+        default=_whole_value, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
     @property
@@ -597,6 +658,42 @@ class EffectHandler(ABC):
         """
         del run, output
 
+    def positional_state(self) -> list[torch.Tensor]:
+        """The tensors this entry recorded during the run just finished.
+
+        The runs of a call are mapped over positions
+        (`quivers._positions.map_runs`): the program runs once on values
+        that carry the position axis at the mapping's level, so a tensor
+        an entry records during the run holds every run's value at that
+        level and has no meaning outside the mapping. The mapping returns
+        the tensors this method lists, each with the position axis
+        leading, and hands them to `adopt_positional_state`, so an entry
+        that records keeps no mapped tensor. An entry that records nothing
+        lists nothing.
+
+        Returns
+        -------
+        list[torch.Tensor]
+            The recorded tensors, in an order `adopt_positional_state`
+            reads back.
+        """
+        return []
+
+    def adopt_positional_state(
+        self, tensors: list[torch.Tensor], positions: int
+    ) -> None:
+        """Replace the recorded tensors by their values at every position.
+
+        Parameters
+        ----------
+        tensors : list[torch.Tensor]
+            The tensors `positional_state` listed, in its order, each
+            with the position axis leading.
+        positions : int
+            The number of positions, the runs of the call.
+        """
+        del tensors, positions
+
 
 __all__ = [
     "Contribution",
@@ -604,4 +701,5 @@ __all__ = [
     "Installation",
     "RunContext",
     "SiteKey",
+    "run_entry_of",
 ]

@@ -18,6 +18,7 @@ import math
 
 import torch
 
+from quivers._positions import demand
 from quivers.effects.sites import TorchSampleable
 from quivers.transpile.family_meta import FAMILY_META
 
@@ -86,14 +87,32 @@ def _identity_link(child: TorchSampleable, parameter: str, value: torch.Tensor) 
     actual = child.parameters()[parameter]
     rows = actual.shape[0] if actual.dim() > 0 else 1
     flat_actual = actual.reshape(rows, -1)
-    flat_value = value.reshape(rows, -1) if value.numel() == actual.numel() else None
-    if flat_value is None or not torch.allclose(
-        flat_actual, flat_value.to(actual.dtype), atol=1e-6, rtol=1e-5
-    ):
-        raise ValueError(
+
+    def unlinked() -> ValueError:
+        """The refusal of a child that is not the identity-link form.
+
+        Returns
+        -------
+        ValueError
+            The error.
+        """
+        return ValueError(
             f"the child's {parameter!r} is not the parent's value; the conjugate "
             "marginal holds for the identity link only"
         )
+
+    if value.numel() != actual.numel():
+        raise unlinked()
+    # A check every run must pass, read per run when runs are mapped.
+    demand(
+        torch.isclose(
+            flat_actual,
+            value.reshape(rows, -1).to(actual.dtype),
+            atol=1e-6,
+            rtol=1e-5,
+        ).all(),
+        unlinked,
+    )
 
 
 def normal_normal(

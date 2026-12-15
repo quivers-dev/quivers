@@ -68,39 +68,6 @@ def _occurrences(drawn: list[SampleSite]) -> list[SampleSite]:
     return named
 
 
-def _per_run_density(name: str, log_prob: torch.Tensor, runs: int) -> torch.Tensor:
-    """A site's density in each of the runs one execution carried together.
-
-    Parameters
-    ----------
-    name : str
-        The site, for the error.
-    log_prob : torch.Tensor
-        The density the execution recorded, leading with the run axis;
-        zero for a deterministic binding.
-    runs : int
-        The number of runs.
-
-    Returns
-    -------
-    torch.Tensor
-        One density per run, shape ``(runs,)``.
-
-    Raises
-    ------
-    RuntimeError
-        If a nonzero density does not lead with the run axis.
-    """
-    if log_prob.dim() >= 1 and int(log_prob.shape[0]) == runs:
-        return log_prob.reshape(runs, -1).sum(dim=-1)
-    if bool(torch.all(log_prob == 0)):
-        return torch.zeros(runs, dtype=log_prob.dtype, device=log_prob.device)
-    raise RuntimeError(
-        f"site {name!r} recorded a density of shape {tuple(log_prob.shape)} "
-        f"for {runs} runs executed together"
-    )
-
-
 class TraceHandler(EffectHandler):
     """Record every site visited during a program's execution.
 
@@ -123,7 +90,12 @@ class TraceHandler(EffectHandler):
         self._occurrences: dict[object, int] = {}
         self._run_sites: list[dict[str, SampleSite]] = []
         self._run_axes: dict[str, bool] = {}
-        self._vectorized_runs = 0
+        # The runs a mapped call made at once, whose sites the trace holds
+        # one per run along the leading axis; zero for runs made one by one.
+        self._mapped_runs = 0
+        # What each tensor `positional_state` listed is: the site, and the
+        # field of the site it holds.
+        self._positional_layout: list[tuple[str, str, int]] = []
 
     def install(self, run: RunContext) -> tuple[Installation, ...]:
         """Install observers of the sites and of the let and score steps.
@@ -216,10 +188,117 @@ class TraceHandler(EffectHandler):
             self._run_axes[site.name] = self._run_axes[recorded.name]
             sites[site.name] = site
         self._run_sites.append(sites)
-        if run.vectorized:
-            self._vectorized_runs = run.runs
         if run.run_index == run.runs - 1:
             self._merge_runs()
+
+    def positional_state(self) -> list[torch.Tensor]:
+        """The tensors of the trace's sites, for runs mapped over positions.
+
+        Each site's value, density, sampleable input, tensor metadata,
+        and unit environments, in site order.
+
+        Returns
+        -------
+        list[torch.Tensor]
+            The tensors, as `adopt_positional_state` reads them back.
+
+        Raises
+        ------
+        ValueError
+            If a site's value is not a tensor: a structured site is traced
+            in one independent run.
+        """
+        layout: list[tuple[str, str, int]] = []
+        tensors: list[torch.Tensor] = []
+        for name, site in self.trace.sites.items():
+            if not isinstance(site.value, torch.Tensor):
+                raise ValueError(
+                    f"structured trace site {name!r} requires one independent run"
+                )
+            layout.append((name, "value", 0))
+            tensors.append(site.value)
+            layout.append((name, "log_prob", 0))
+            tensors.append(site.log_prob)
+            if isinstance(site.sampleable, TorchSampleable):
+                layout.append((name, "input", 0))
+                tensors.append(site.sampleable.input)
+            for key in sorted(site.metadata):
+                held = site.metadata[key]
+                if isinstance(held, torch.Tensor):
+                    layout.append((name, f"metadata:{key}", 0))
+                    tensors.append(held)
+            for index, unit in enumerate(site.units):
+                for key in sorted(unit.environment):
+                    layout.append((name, f"unit:{key}", index))
+                    tensors.append(unit.environment[key])
+        self._positional_layout = layout
+        return tensors
+
+    def adopt_positional_state(
+        self, tensors: list[torch.Tensor], positions: int
+    ) -> None:
+        """Lay the mapped runs' sites out along the run axis.
+
+        As `_merge_runs` lays out runs made one by one: a value that
+        leads with the run axis in one run is joined along it, any other
+        gains it; each run's density is summed to one number; the
+        sampleable and metadata are those of the first run; and every
+        run's units are kept.
+
+        Parameters
+        ----------
+        tensors : list[torch.Tensor]
+            The tensors `positional_state` listed, the position axis
+            leading each.
+        positions : int
+            The number of runs.
+
+        Raises
+        ------
+        RuntimeError
+            If a value classified as leading with the run axis does not.
+        """
+        values: dict[tuple[str, str, int], torch.Tensor] = dict(
+            zip(self._positional_layout, tensors, strict=True)
+        )
+        for name, site in list(self.trace.sites.items()):
+            value = values[(name, "value", 0)]
+            if self._run_axes[name]:
+                if value.dim() < 2 or int(value.shape[1]) != 1:
+                    raise RuntimeError(
+                        f"site {name!r} leads with the run axis but its value "
+                        f"in one run has shape {tuple(value.shape[1:])}"
+                    )
+                value = value.reshape(positions, *value.shape[2:])
+            sampleable = site.sampleable
+            if isinstance(sampleable, TorchSampleable):
+                sampleable = sampleable.with_(input=values[(name, "input", 0)][0])
+            metadata = {
+                key: values[(name, f"metadata:{key}", 0)][0]
+                if isinstance(held, torch.Tensor)
+                else held
+                for key, held in site.metadata.items()
+            }
+            units = tuple(
+                unit.with_(
+                    environment={
+                        key: values[(name, f"unit:{key}", index)][position]
+                        for key in unit.environment
+                    }
+                )
+                for position in range(positions)
+                for index, unit in enumerate(site.units)
+            )
+            self.trace.sites[name] = site.with_(
+                value=value,
+                log_prob=values[(name, "log_prob", 0)].reshape(positions, -1).sum(-1),
+                sampleable=sampleable,
+                metadata=metadata,
+                units=units,
+            )
+        self._run_sites = []
+        self._mapped_runs = positions
+        self._positional_layout = []
 
     def _program_scores(self, run: RunContext) -> list[SampleSite]:
         """The scores the program itself added that no step accounts for.
@@ -291,10 +370,7 @@ class TraceHandler(EffectHandler):
                 value = torch.cat([site.value for site in per_run], dim=0)
             else:
                 value = torch.stack([site.value for site in per_run], dim=0)
-            if self._vectorized_runs:
-                log_prob = _per_run_density(name, first.log_prob, self._vectorized_runs)
-            else:
-                log_prob = torch.stack([site.log_prob.sum() for site in per_run])
+            log_prob = torch.stack([site.log_prob.sum() for site in per_run])
             self.trace.sites[name] = SampleSite(
                 name=name,
                 morphism=first.morphism,
@@ -535,7 +611,7 @@ class TraceHandler(EffectHandler):
         torch.Tensor
             The joint log-density of each run, shape ``(B,)``.
         """
-        runs = self._vectorized_runs or len(self._run_sites)
+        runs = self._mapped_runs or len(self._run_sites)
         total = torch.zeros(runs, device=device)
         for site in self.trace.sites.values():
             total = total + site.log_prob

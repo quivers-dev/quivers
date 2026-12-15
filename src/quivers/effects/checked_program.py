@@ -27,7 +27,7 @@ them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import partial
 import math
 from typing import cast
@@ -47,6 +47,7 @@ from quivers.effects.base import (
     _handler_stack,
     fixed_site_values,
     handle_chain,
+    run_entry_of,
 )
 from quivers.effects._observation_laws import (
     ObservationLaws,
@@ -163,6 +164,28 @@ def _run_axis(value: torch.Tensor, runs: int) -> bool:
         Whether it leads with an axis of length ``runs``.
     """
     return value.dim() >= 1 and int(value.shape[0]) == runs
+
+
+def _given_tensors(values: Iterable[object]) -> list[torch.Tensor]:
+    """The tensors among given values, inside tuples and lists too.
+
+    Parameters
+    ----------
+    values : Iterable[object]
+        The data and site values of a call.
+
+    Returns
+    -------
+    list[torch.Tensor]
+        Every tensor they hold.
+    """
+    found: list[torch.Tensor] = []
+    for value in values:
+        if isinstance(value, torch.Tensor):
+            found.append(value)
+        elif isinstance(value, tuple | list):
+            found.extend(_given_tensors(value))
+    return found
 
 
 def _at_run(value: object, sampleable: object, *, row: int, runs: int) -> object:
@@ -586,21 +609,25 @@ class CheckedProgram(MonadicProgram):
 
         return typed_host_value(registry, type_, value, f"${name}", numbers)
 
-    def _numbers(self, x: torch.Tensor) -> NumberDomain:
+    def _numbers(self, x: torch.Tensor, given: Mapping[str, object]) -> NumberDomain:
         """The numbers of a run.
 
         Parameters
         ----------
         x : torch.Tensor
             The input.
+        given : Mapping[str, object]
+            The data and the values of the given sites.
 
         Returns
         -------
         NumberDomain
-            The input's dtype and device when it is floating, else torch's
-            default floating dtype on its device.
+            The input's device, and the promotion of the floating dtypes of
+            the input and of every tensor given, so that data given in
+            ``float64`` keep their precision; torch's default floating
+            dtype when none is floating.
         """
-        return NumberDomain.of(x)
+        return NumberDomain.of_inputs(x, _given_tensors(given.values()))
 
     def _split(
         self,
@@ -996,7 +1023,7 @@ class CheckedProgram(MonadicProgram):
             If a parameter of the program is not given, or the program
             binds a static extent.
         """
-        numbers = self._numbers(x_row)
+        numbers = self._numbers(x_row, given)
         data, sites = self._split(x_row, given, numbers, row=row, runs=runs)
         data = broadcast_shared_data(self._entry, data)
         statics = static_arguments_for(self._entry, data)
@@ -1007,6 +1034,7 @@ class CheckedProgram(MonadicProgram):
             run_index=row,
             runs=runs,
             select_run=partial(_at_run, row=row, runs=runs),
+            run_entry=run_entry_of(row, runs),
         )
         stack = list(_handler_stack())
         installations, total, laws = self._installations(
