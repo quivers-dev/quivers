@@ -17,6 +17,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.morphisms import ContinuousMorphism, MarginalizedFactor
+from quivers.continuous.parameter_parts import ParameterParts, PartsDensity
 
 
 class TorchSampleable(ValueModel):
@@ -37,12 +38,19 @@ class TorchSampleable(ValueModel):
     raw_morphism
         The parameterized response distribution before likelihood weighting
         or observation subsampling, used for raw likelihood extraction.
+    parts
+        The family's parameters the input packs, when the step passes
+        them as parts; a morphism that scores parts scores a value at
+        them rather than at the packed input.
     """
 
     morphism: ContinuousMorphism = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     input: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     declared: ContinuousMorphism = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     raw_morphism: ContinuousMorphism = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    parts: ParameterParts | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     def __init__(
         self,
@@ -51,6 +59,7 @@ class TorchSampleable(ValueModel):
         input: torch.Tensor,
         declared: ContinuousMorphism | None = None,
         raw_morphism: ContinuousMorphism | None = None,
+        parts: ParameterParts | None = None,
     ) -> None:
         """Construct a sampleable holding live runtime references by identity.
 
@@ -64,6 +73,8 @@ class TorchSampleable(ValueModel):
             The declared site morphism, defaulting to the sampling morphism.
         raw_morphism : ContinuousMorphism or None
             The unweighted response morphism, defaulting to the sampling morphism.
+        parts : ParameterParts or None
+            The parameters the input packs, when passed as parts.
 
         Raises
         ------
@@ -76,6 +87,7 @@ class TorchSampleable(ValueModel):
             input=input,
             declared=morphism if declared is None else declared,
             raw_morphism=morphism if raw_morphism is None else raw_morphism,
+            parts=parts,
         )
 
     @dx.model_validator()
@@ -129,6 +141,8 @@ class TorchSampleable(ValueModel):
         torch.Tensor
             The log density per batch row.
         """
+        if self.parts is not None and isinstance(self.morphism, PartsDensity):
+            return self.morphism.log_prob_parts(self.parts, value)
         return self.morphism.log_prob(self.input, value)
 
     def parameters(self) -> dict[str, torch.Tensor]:

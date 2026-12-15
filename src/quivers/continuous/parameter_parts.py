@@ -10,9 +10,11 @@ The family reads them back by slicing the packed columns.
 Packing copies every argument, a matrix parameter twice when it is not
 contiguous, only for the family to slice the copy apart again. A caller
 that holds the arguments can pass them as `ParameterParts` instead, and
-a family that declares `PartsScoring` reads its parameters from the
-parts without the copies. The two readings agree exactly: every
-parameter holds the same values in the same shape either way.
+a morphism that declares `PartsDensity` (or, sampling too,
+`PartsScoring`) reads its parameters from the parts without the copies.
+The two readings hold the same values in the same shape; the reference
+machine and the compiled runtime score such a morphism by its parts
+alike.
 """
 
 from __future__ import annotations
@@ -236,13 +238,13 @@ def stack_parameters(
 
 
 @runtime_checkable
-class PartsScoring(Protocol):
-    """A morphism that scores and samples at its parameters given as parts.
+class PartsDensity(Protocol):
+    """A morphism that scores values at its parameters given as parts.
 
-    ``log_prob_parts(parts, y)`` equals ``log_prob(stack_parameters(*parts),
-    y)`` and ``rsample_parts(parts, shape)`` equals
-    ``rsample(stack_parameters(*parts), shape)``, value for value and in
-    their gradients, without packing.
+    ``log_prob_parts(parts, y)`` holds the values of
+    ``log_prob(stack_parameters(*parts), y)`` without packing. The
+    reference machine and the compiled runtime both score such a
+    morphism through it, so their densities and gradients agree.
     """
 
     def log_prob_parts(self, parts: ParameterParts, y: torch.Tensor) -> torch.Tensor:
@@ -261,6 +263,16 @@ class PartsScoring(Protocol):
             ``log_prob`` at the packed parameters.
         """
         ...
+
+
+@runtime_checkable
+class PartsScoring(PartsDensity, Protocol):
+    """A morphism that scores and samples at its parameters given as parts.
+
+    Beyond `PartsDensity`, ``rsample_parts(parts, shape)`` equals
+    ``rsample(stack_parameters(*parts), shape)``, value for value and in
+    its gradients, without packing.
+    """
 
     def rsample_parts(
         self, parts: ParameterParts, sample_shape: torch.Size
@@ -284,6 +296,7 @@ class PartsScoring(Protocol):
 
 __all__ = [
     "ParameterParts",
+    "PartsDensity",
     "PartsScoring",
     "parameter_dtype",
     "parameter_rows",

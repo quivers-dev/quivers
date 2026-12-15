@@ -50,7 +50,7 @@ from quivers._traced import GraphCache
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     ParameterParts,
-    PartsScoring,
+    PartsDensity,
     stack_parameters,
 )
 from quivers.continuous.program_steps import Draw, Let, Observe, Score
@@ -352,7 +352,7 @@ class _BoundDraw:
         if isinstance(given, torch.Tensor):
             return self.morphism.log_prob(given, value)
         if self.parts:
-            return cast(PartsScoring, self.morphism).log_prob_parts(given, value)
+            return cast(PartsDensity, self.morphism).log_prob_parts(given, value)
         return self.morphism.log_prob(stack_parameters(*given), value)
 
 
@@ -417,7 +417,7 @@ class _Draw(_Instruction):
         assert isinstance(morphism, ContinuousMorphism)
         self.morphism = morphism
         self.learned = any(True for _ in morphism.parameters())
-        self.parts = isinstance(morphism, PartsScoring)
+        self.parts = isinstance(morphism, PartsDensity)
 
     def execute(self, state: _Evaluation) -> None:
         """Resolve the step's input and bind the morphism at it.

@@ -491,7 +491,11 @@ Subsequent evaluations reuse those instructions with different values.
 The instructions use the same Python step functions as `Compute` handlers, score
 the site values as observation handlers do, and add the log densities in
 `TraceHandler` order with the same operations. Thus the log joint and its gradient
-match the reference machine bit for bit.
+match the reference machine bit for bit. A draw's arguments reach its family as separate
+parameters: a morphism that declares
+[`PartsDensity`][quivers.continuous.parameter_parts.PartsDensity], as inline families and
+plated observations do, is scored at them on both machines, rather than at one packed input
+that the family slices apart again.
 
 The following leave a program to the machine:
 
@@ -504,6 +508,50 @@ The following leave a program to the machine:
 
 A prepared joint checks the incoming layout against the one it compiled. A mismatch
 raises before scoring starts.
+
+#### Recorded graphs
+
+A prepared joint still runs its steps through Python, so each score pays for every step's own
+dispatch: the plate's layout rules, the family's parameter checks, and the packing of a draw's
+parts. The private module `quivers._traced` removes that cost without changing what is computed.
+Its `GraphCache` records
+the torch calls a function makes on its first call for a key, under a
+[`TorchFunctionMode`](https://docs.pytorch.org/docs/stable/torch.overrides.html), and emits them as
+generated Python: one straight-line function whose lines are the recorded calls. Later calls with
+the same key run that function. The prepared joint keys its graphs on the names it scores, the
+layout of each value (shape, dtype, device, and whether it carries a gradient), the grad mode, the
+default dtype, and the identity of the modules and parameters the plan reads. Thus a change to any
+of them records a new graph, and a graph never sees a layout it was not recorded at.
+
+Recording keeps the meaning of the eager run as follows:
+
+- **Reads become guards.** Every time Python reads a tensor's data (a `bool`, an `item`, a
+  validator's `all()`), the recorded answer becomes a check of the replay. When any check fails,
+  the generator states are restored and the function runs eagerly, so a branch on data takes the
+  path the values choose.
+- **Draws stay effects.** A call that consumes random numbers is always replayed, against the
+  generator it used when recorded, and is never folded or reused.
+- **Constants are held by reference.** A tensor the function reads but does not receive, such as a
+  module's buffer, is read at replay time. Calls whose operands are all constants are folded once,
+  and an in-place update of a folded constant is replayed rather than kept stale.
+- **Unchanged arguments keep their lines.** A line that depends only on arguments that carry no
+  gradient and that the function never writes, and on folded constants, is recomputed only when
+  such an argument is a different tensor or its version counter has moved. A covariance's Cholesky
+  factor, for instance, is computed once while the covariance stays the same tensor. A buffer such
+  lines allocate and fill in place, such as a family's packed parameters, is reused with them when
+  no other line updates it or reads it before its last update.
+- **Settled checks are not repeated.** A constraint check whose answer the recorded calls already
+  imply, such as the lower-triangular check of a Cholesky factor that the factorization produced,
+  is recorded as settled rather than replayed.
+- **Opaque calls stay whole.** A custom `torch.autograd.Function`, and any call wrapped in
+  `opaque_call`, is recorded as one call, so its backward is the one it defines.
+
+The replay performs the same operations as the eager run in the same order, so the log joint and its
+gradient agree with the eager run, and thus with the reference machine, bit for bit. A function
+that converts tensors to NumPy, holds tensors inside a tuple subclass, or runs under a
+`torch.func` transform cannot be recorded faithfully and is run eagerly instead. Under
+`physical=True` the recorder works at the level of ATen operators so that a graph can replay under
+`torch.func.vmap`; a graph that carries gradients is not recorded this way.
 
 Many positions are scored by replaying the plan once on values that carry a position axis. The axis
 is part of a value's type rather than of its shape: the replay runs under `torch.func.vmap`, so every
