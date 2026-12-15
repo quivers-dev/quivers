@@ -63,11 +63,9 @@ from quivers.inference.pathfinder import stream
 from quivers.inference.prior import PriorDraws
 from quivers.inference.proximal import ProximalTerm, proximal_declaration
 from quivers.inference.registry import LatentRegistry, _require_one_run
+from quivers.qiec._json import JsonValue
 from quivers.inference.trace import trace
 
-
-type JsonScalar = int | float | str | bool | None
-type DiagnosticValue = JsonScalar | list[float] | dict[str, int]
 
 
 class ProximalRefusal(ValueError):
@@ -140,12 +138,12 @@ class ProximalMAPDraws(PriorDraws):
     history: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     zeros: dict[str, int] = dx.field(default_factory=dict)
 
-    def diagnostics(self) -> dict[str, DiagnosticValue]:
+    def diagnostics(self) -> dict[str, JsonValue]:
         """The estimate's diagnostics as JSON values.
 
         Returns
         -------
-        dict[str, DiagnosticValue]
+        dict[str, JsonValue]
             The objective, iteration count, stopping reason, gradient
             mapping, Lipschitz estimate, restart, backtrack and evaluation
             counts, scheme, objective history and zero counts.
@@ -264,13 +262,13 @@ class _Problem:
         self,
         model: MonadicProgram,
         x: torch.Tensor,
-        observations: dict[str, object],
+        observations: Mapping[str, torch.Tensor],
         registry: LatentRegistry,
         terms: dict[str, list[_Term]],
     ) -> None:
         self.model = model
         self.x = x
-        self.observations = observations
+        self.observations: dict[str, torch.Tensor] = dict(observations)
         self.registry = registry
         self.terms = terms
         self.plans = JointPlans(model, x)
@@ -335,9 +333,11 @@ class _Problem:
             Each site's terms, at detached parameters.
         """
         with torch.no_grad():
-            recorded = trace(
-                self.model, self.x, {**self.observations, **self.trace_side(values)}
-            )
+            clamped: dict[str, object] = {
+                **self.observations,
+                **self.trace_side(values),
+            }
+            recorded = trace(self.model, self.x, clamped)
         built: dict[str, list[ProximalTerm]] = {}
         for site, located in self.terms.items():
             for term in located:
@@ -515,7 +515,7 @@ class ProximalMAP(ValueModel):
         self,
         model: MonadicProgram,
         x: torch.Tensor,
-        observations: dict[str, object],
+        observations: Mapping[str, torch.Tensor],
     ) -> ProximalMAPDraws:
         """Minimize the program's negative log joint.
 
@@ -525,7 +525,7 @@ class ProximalMAP(ValueModel):
             The program.
         x : torch.Tensor
             One-row program input.
-        observations : dict[str, object]
+        observations : Mapping[str, torch.Tensor]
             Observed values and data.
 
         Returns
@@ -546,16 +546,19 @@ class ProximalMAP(ValueModel):
         _check_observed_support(model, observations, "ProximalMAP.run")
         with torch.random.fork_rng(devices=[]), latent_structure_recording():
             torch.random.set_rng_state(stream(self.seed, -2).get_state())
-            recorded = trace(model, x, observations=observations)
+            data: dict[str, object] = dict(observations)
+            recorded = trace(model, x, observations=data)
         registry = LatentRegistry.from_trace(model, recorded)
         start = registry.trace_draw(recorded)
         leaves = {
             name: value.clone().requires_grad_(True) for name, value in start.items()
         }
+        clamped: dict[str, object] = {
+            **observations,
+            **registry.trace_values(leaves, 1),
+        }
         with torch.random.fork_rng(devices=[]):
-            probed = trace(
-                model, x, {**observations, **registry.trace_values(leaves, 1)}
-            )
+            probed = trace(model, x, clamped)
         terms = _locate_terms(probed, registry)
         problem = _Problem(model, x, observations, registry, terms)
         initial = self._initial(problem, start)

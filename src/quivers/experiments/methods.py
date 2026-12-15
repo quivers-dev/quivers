@@ -19,13 +19,24 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.inference import MCMC, NUTSKernel
 from quivers.inference.pathfinder import Pathfinder
+from quivers.inference.proximal_map import ProximalMAP
 from quivers.inference.modes import ModeSettings
+from quivers.inference.simulation import (
+    ABCRejection,
+    ABCSMC,
+    DISTANCES,
+    SimulationRefusal,
+    SyntheticLikelihood,
+    parse_summaries,
+)
 from quivers.inference.smc import SMC
 from quivers.modeling.methods import (
     LaplaceMethod,
     MCMCMethod,
     ModeMethod,
     PathfinderMethod,
+    ProximalMAPMethod,
+    SimulationMethod,
     SMCMethod,
     VariationalMethod,
 )
@@ -256,6 +267,24 @@ def _flag(options: Mapping[str, OptionValue], name: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"option {name} is {value!r}, not a Boolean")
     return value
+
+
+def _text(options: Mapping[str, OptionValue], name: str) -> str:
+    value = options[name]
+    if not isinstance(value, str):
+        raise TypeError(f"option {name} is {value!r}, not a string")
+    return value
+
+
+def _summaries(options: Mapping[str, OptionValue]) -> tuple[str, ...]:
+    value = options["summary"]
+    if value is None:
+        raise SimulationRefusal(
+            "sbi-no-summary",
+            "simulation-based inference compares data through summaries: set "
+            'summary = "<report>, ..." to the program\'s report bindings',
+        )
+    return parse_summaries(_text(options, "summary"))
 
 
 def _fuel(options: Mapping[str, OptionValue]) -> int | None:
@@ -529,6 +558,232 @@ register_method(
                 num_mcmc_steps=_integer(options, "steps"),
                 target_ess=_real(options, "target_ess"),
                 num_pilot_steps=_integer(options, "pilot"),
+                seed=seed,
+            )
+        ),
+    )
+)
+
+register_method(
+    ExperimentMethod(
+        name="proximal_map",
+        kind="fit",
+        options=(
+            MethodOption(
+                name="iterations",
+                type="int",
+                default=5000,
+                minimum=1,
+                description="the largest number of proximal gradient iterations",
+            ),
+            MethodOption(
+                name="tolerance",
+                type="float",
+                default=1e-10,
+                minimum=0.0,
+                strict=True,
+                description="iteration stops once the relative change of the "
+                "estimate is at most this",
+            ),
+            MethodOption(
+                name="lipschitz",
+                type="float",
+                default=1.0,
+                minimum=0.0,
+                strict=True,
+                description="the initial estimate of the Lipschitz constant of "
+                "the smooth part's gradient, which backtracking adapts",
+            ),
+            MethodOption(
+                name="restart",
+                type="bool",
+                default=True,
+                description="restart the momentum when the objective rises or the "
+                "step turns against it",
+            ),
+        ),
+        description="find the posterior mode of a program whose non-smooth terms "
+        "declare proximal operators, by accelerated proximal gradient with exact "
+        "zeros",
+        build_fit=lambda options, seed: ProximalMAPMethod(
+            estimator=ProximalMAP(
+                max_iterations=_integer(options, "iterations"),
+                tolerance=_real(options, "tolerance"),
+                lipschitz=_real(options, "lipschitz"),
+                restart=_flag(options, "restart"),
+                seed=seed,
+            )
+        ),
+    )
+)
+
+_SUMMARY = MethodOption(
+    name="summary",
+    type="string",
+    description="the program's report bindings that summarize the data, "
+    "separated by commas",
+)
+_DISTANCE = MethodOption(
+    name="distance",
+    type="string",
+    default="scaled",
+    choices=DISTANCES,
+    description="how simulated summaries are compared with the observed ones: "
+    "euclidean, l1, scaled by their median absolute deviation, or mahalanobis",
+)
+
+register_method(
+    ExperimentMethod(
+        name="abc",
+        kind="fit",
+        options=(
+            _SUMMARY,
+            _DISTANCE,
+            MethodOption(
+                name="simulations",
+                type="int",
+                default=100_000,
+                minimum=1,
+                description="prior draws simulated",
+            ),
+            MethodOption(
+                name="draws",
+                type="int",
+                default=1000,
+                minimum=1,
+                description="the draws nearest the data that are kept",
+            ),
+            MethodOption(
+                name="batch",
+                type="int",
+                default=10_000,
+                minimum=1,
+                description="simulations run together",
+            ),
+        ),
+        description="approximate the posterior by rejection ABC, keeping the prior "
+        "draws whose simulated summaries lie nearest the observed ones",
+        build_fit=lambda options, seed: SimulationMethod(
+            estimator=ABCRejection(
+                summaries=_summaries(options),
+                distance=_text(options, "distance"),
+                simulations=_integer(options, "simulations"),
+                draws=_integer(options, "draws"),
+                batch=_integer(options, "batch"),
+                seed=seed,
+            )
+        ),
+    )
+)
+register_method(
+    ExperimentMethod(
+        name="abc_smc",
+        kind="fit",
+        options=(
+            _SUMMARY,
+            _DISTANCE,
+            MethodOption(
+                name="particles",
+                type="int",
+                default=1000,
+                minimum=2,
+                description="the population size, which is the number of draws",
+            ),
+            MethodOption(
+                name="alpha",
+                type="float",
+                default=0.5,
+                minimum=0.0,
+                maximum=1.0,
+                strict=True,
+                description="the fraction of live particles each round's "
+                "tolerance keeps",
+            ),
+            MethodOption(
+                name="min_acceptance",
+                type="float",
+                default=0.015,
+                minimum=0.0,
+                maximum=1.0,
+                description="the move acceptance rate below which the sampler stops",
+            ),
+            MethodOption(
+                name="epsilon",
+                type="float",
+                default=0.0,
+                minimum=0.0,
+                description="a target tolerance at which the sampler stops; zero "
+                "for none",
+            ),
+            MethodOption(
+                name="rounds",
+                type="int",
+                default=100,
+                minimum=1,
+                description="the most rounds",
+            ),
+        ),
+        description="approximate the posterior by adaptive sequential Monte Carlo "
+        "ABC with a shrinking tolerance",
+        build_fit=lambda options, seed: SimulationMethod(
+            estimator=ABCSMC(
+                summaries=_summaries(options),
+                distance=_text(options, "distance"),
+                particles=_integer(options, "particles"),
+                alpha=_real(options, "alpha"),
+                min_acceptance=_real(options, "min_acceptance"),
+                epsilon=_real(options, "epsilon"),
+                rounds=_integer(options, "rounds"),
+                seed=seed,
+            )
+        ),
+    )
+)
+register_method(
+    ExperimentMethod(
+        name="synthetic_likelihood",
+        kind="fit",
+        options=(
+            _SUMMARY,
+            MethodOption(
+                name="simulations",
+                type="int",
+                default=200,
+                minimum=2,
+                description="simulations per likelihood estimate, more than the "
+                "number of summary values",
+            ),
+            MethodOption(
+                name="chains",
+                type="int",
+                default=4,
+                minimum=1,
+                description="independent chains",
+            ),
+            MethodOption(
+                name="warmup",
+                type="int",
+                default=1000,
+                minimum=0,
+                description="adaptation iterations per chain",
+            ),
+            MethodOption(
+                name="draws",
+                type="int",
+                default=1000,
+                minimum=1,
+                description="retained draws per chain",
+            ),
+        ),
+        description="sample the posterior under the Gaussian synthetic likelihood "
+        "of the summaries by pseudo-marginal random-walk Metropolis",
+        build_fit=lambda options, seed: SimulationMethod(
+            estimator=SyntheticLikelihood(
+                summaries=_summaries(options),
+                simulations=_integer(options, "simulations"),
+                chains=_integer(options, "chains"),
+                warmup=_integer(options, "warmup"),
+                draws=_integer(options, "draws"),
                 seed=seed,
             )
         ),

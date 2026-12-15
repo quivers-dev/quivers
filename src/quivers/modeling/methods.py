@@ -30,6 +30,8 @@ from quivers.inference.modes import (
     observed_tensors,
 )
 from quivers.inference.pathfinder import Pathfinder
+from quivers.inference.proximal_map import ProximalMAP
+from quivers.inference.simulation import ABCRejection, ABCSMC, SyntheticLikelihood
 from quivers.inference.smc import SMCDraws
 from quivers.inference.svi import _prepare_optimizer
 
@@ -263,6 +265,90 @@ class ModeMethod(ValueModel):
             model.input,
             observed_tensors(model.tensor_data()),
             self.settings,
+        )
+        return ModelFit(model=model, posterior=posterior)
+
+
+class ProximalMAPMethod(ValueModel):
+    """Fit the posterior mode of a program with non-smooth terms.
+
+    Parameters
+    ----------
+    estimator : ProximalMAP
+        The accelerated proximal gradient search: its budget, tolerance,
+        Lipschitz estimate and restart rule.
+    """
+
+    estimator: ProximalMAP = dx.field(default_factory=ProximalMAP)
+
+    def run(self, model: BoundModel) -> ModelFit:
+        """Find the mode of the bound model's posterior.
+
+        Parameters
+        ----------
+        model : BoundModel
+            Checked program, validated data, and one-run input.
+
+        Returns
+        -------
+        ModelFit
+            The bound model and a `ProximalMAPDraws` holding the mode as one
+            draw, with exact zeros where its terms put them.
+
+        Raises
+        ------
+        TypeError
+            If the entry has no tensor executor.
+        quivers.inference.proximal_map.ProximalRefusal
+            If a term is not smooth and declares no proximal operator, or
+            its parameters depend on latents in a way the schemes cannot take.
+        """
+        posterior = self.estimator.run(
+            model.require_tensor_program(),
+            model.input,
+            observed_tensors(model.tensor_data()),
+        )
+        return ModelFit(model=model, posterior=posterior)
+
+
+class SimulationMethod(ValueModel):
+    """Fit the posterior by simulation, without evaluating the likelihood.
+
+    Parameters
+    ----------
+    estimator : ABCRejection | ABCSMC | SyntheticLikelihood
+        The simulation-based estimator, with the program's summaries.
+    """
+
+    estimator: ABCRejection | ABCSMC | SyntheticLikelihood = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def run(self, model: BoundModel) -> ModelFit:
+        """Simulate the bound model and fit its approximate posterior.
+
+        Parameters
+        ----------
+        model : BoundModel
+            Checked program, validated data, and one-run input.
+
+        Returns
+        -------
+        ModelFit
+            The bound model and the estimator's draws: `ABCDraws` for the
+            ABC samplers, an `MCMCResult` for the synthetic likelihood.
+
+        Raises
+        ------
+        TypeError
+            If the entry has no tensor executor.
+        quivers.inference.simulation.SimulationRefusal
+            If the program, its summaries, or the simulations cannot be used.
+        """
+        posterior = self.estimator.run(
+            model.require_tensor_program(),
+            model.input,
+            observed_tensors(model.tensor_data()),
         )
         return ModelFit(model=model, posterior=posterior)
 

@@ -35,6 +35,14 @@ from quivers.inference.modes import PosteriorMode
 from quivers.inference.smc import SMC
 from quivers.inference.smc import SMCDraws
 from quivers.inference.smc import SMCResult
+from quivers.inference.proximal_map import ProximalMAP
+from quivers.inference.proximal_map import ProximalMAPDraws
+from quivers.modeling.methods import ProximalMAPMethod
+from quivers.inference.simulation import ABCDraws
+from quivers.inference.simulation import ABCRejection
+from quivers.inference.simulation import ABCSMC
+from quivers.inference.simulation import SyntheticLikelihood
+from quivers.modeling.methods import SimulationMethod
 from quivers.qiec.evaluator import RuntimeClosure
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.evaluator import RuntimeRecord
@@ -225,6 +233,14 @@ def _builtin_types(formula: bool = False) -> dict[str, type]:
         SMCResult,
         SMCDraws,
         SMCMethod,
+        ProximalMAP,
+        ProximalMAPDraws,
+        ProximalMAPMethod,
+        ABCDraws,
+        ABCRejection,
+        ABCSMC,
+        SyntheticLikelihood,
+        SimulationMethod,
     )
     if formula:
         from quivers.formulas.family import (
