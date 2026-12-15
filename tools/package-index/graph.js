@@ -461,7 +461,7 @@ export function networkDiagram(graph, urls, signal, options = {}) {
         all.lastElementChild.replaceChildren(...rows);
     }
     all.ontoggle = () => { if (all.open) renderList(); };
-    return { frame, inspect: inspectEdge, connect() {
+    return { frame, directions, inspect: inspectEdge, connect() {
         const observer = new ResizeObserver(() => { if (lastWidth !== plot.clientWidth) draw(); });
         observer.observe(plot);
         signal.addEventListener("abort", () => {

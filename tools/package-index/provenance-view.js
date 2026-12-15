@@ -337,7 +337,7 @@ export function problemList(releaseURIs, results) {
 // The provenance pane of a package page. Returns a refresh function that
 // redraws when the claims about the release change.
 export function provenancePane(container, item, release, context, draw) {
-    let previous, controller;
+    let previous, controller, inspected;
     context.signal.addEventListener("abort", () => controller?.abort(), { once: true });
     return state => {
         const graph = labelEdges(provenanceGraph(item, release,
@@ -353,10 +353,20 @@ export function provenancePane(container, item, release, context, draw) {
         previous = key;
         controller?.abort();
         controller = new AbortController();
+        // Names and claims arrive after the first drawing; an edge whose
+        // details are open stays open when the view is drawn again.
+        const open = container.querySelector(".qv-edge-inspector:not([hidden])") ? inspected : undefined;
         container.replaceChildren();
-        draw(container, graph, AbortSignal.any([context.signal, controller.signal]),
-            (node) => edgeDetails(node, state.results, { ...context, view: state.view }));
+        const diagram = draw(container, graph, AbortSignal.any([context.signal, controller.signal]), (node, direction) => {
+            inspected = { claim: node.edge?.claim, key: node.key ?? node.uri + "|" + node.version, direction: direction?.key };
+            return edgeDetails(node, state.results, { ...context, view: state.view });
+        });
         if (problems) container.append(problems);
+        if (!open) return;
+        const node = graph.sides[open.direction]?.find(entry => entry.edge?.claim === open.claim &&
+            (entry.key ?? entry.uri + "|" + entry.version) === open.key);
+        const direction = diagram.directions?.find(entry => entry.key === open.direction);
+        if (node && direction) diagram.inspect(node, direction);
     };
 }
 

@@ -109,7 +109,7 @@ function releaseData(entries) {
     return section;
 }
 
-function releaseDetails(item, release, publisherLink, accountName) {
+function releaseDetails(item, release, publisherLink) {
     const details = el("details", null, "qv-release");
     const body = el("div", null, "qv-release-body");
     const dependencies = el("section");
@@ -144,10 +144,16 @@ function releaseDetails(item, release, publisherLink, accountName) {
     field("Commit", release.commit, true);
     // A version of a lineage names the publication that published it, and
     // any within-version republication with the same content.
-    if (release.publisher && release.publisher !== item.did) field("Published by", accountName(release.publisher));
+    if (release.publisher && release.publisher !== item.did) {
+        pins.append(el("dt", "Published by"), el("dd"));
+        pins.lastElementChild.append(publisherLink(release.publisher));
+    }
     field("Version record", release.uri, true);
     field("Record CID", release.cid, true);
-    for (const pair of release.pairs ?? []) field("Republished by " + accountName(pair.publisher), pair.uri, true);
+    for (const pair of release.pairs ?? []) {
+        pins.append(el("dt", "Republished by"), el("dd"));
+        pins.lastElementChild.append(publisherLink(pair.publisher), " ", el("code", pair.uri));
+    }
     sources.append(resources, pins);
     body.append(dependencies, sources);
     if (release.data?.length) body.append(releaseData(release.data));
@@ -768,7 +774,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         show("Module graph", "modules", release.modules.includes(name) ? name : "");
         show("Package graph", "packages", "");
         show("Provenance", "provenance", "");
-        const meta = releaseDetails(item, release, publisherLink, accountName);
+        const meta = releaseDetails(item, release, publisherLink);
         const previous = output.querySelector(".qv-package");
         if (previous?.dataset.release === release.uri)
             meta.open = previous.querySelector(".qv-release").open;
@@ -853,6 +859,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             }
             updateMetadata();
             resumeDescription();
+            // A handle that resolved before the page was attached names its
+            // publisher links here.
+            for (const node of page.querySelectorAll("[data-publisher]")) node.textContent = publisherName(node.dataset.publisher);
             const grant = grants.get(item.uri) ?? (item.status ? { status: item.status } : undefined);
             const standing = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
             label.replaceChildren(standing + " · ", publisherLink(item.did));

@@ -1205,7 +1205,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     const release = page.locator(".qv-release");
     await release.locator("summary").click();
     await expect(release).toContainText(OLD_COMMIT);
-    await expect(release).toContainText("Republished by quivers.dev");
+    await expect(release.locator("dt", { hasText: "Republished by" }).locator("xpath=following-sibling::dd[1]")).toContainText("@quivers.dev");
 
     await page.getByRole("navigation", { name: "Package views" }).getByRole("link", { name: "Provenance" }).click();
     await expect(page).toHaveURL(url => url.searchParams.get("view") === "provenance");
@@ -1366,4 +1366,50 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: grammarWorkspace.value.workspace.uri, version: "0.1.0" }));
     await expect(page.locator(".qv-workspace-claims > li p").first()).toHaveText(
         "Gathered from grammar 0.3.0, categorial 0.3.0, ccg 0.3.0, mg 0.3.0, tlg 0.3.0 · their histories continue");
+});
+
+test("the catalog graph, the module graph, and withdrawn claims draw provenance on request", async ({ page }) => {
+    const { provenanceNetwork, attestation } = await import("./fixtures.js");
+    const { INDEX, ATTESTATION } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { responseModels, targetReleases, derivation } = network.records;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await serveProvenance(page, network);
+    // The provenance directions of the catalog graph start unchecked.
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ view: "graph", node: responseModels.value.package.uri, version: "0.1.0" }));
+    const into = page.getByRole("checkbox", { name: "Derived into" });
+    await expect(into).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Derived from" })).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Same package" })).not.toBeChecked();
+    const derived = page.locator('.qv-network-node[data-direction="derived-into"]');
+    await expect(derived).toHaveCount(0);
+    await into.check();
+    await expect(derived).toHaveCount(5);
+    await expect(page.locator(`.qv-network-plot path[data-claim="${derivation.uri}"][data-kind="derivation"]:not(.qv-edge-hit)`)).toHaveCount(5);
+
+    // A target module shows the modules its symbols came from.
+    const eeg = targetReleases[0];
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: eeg.value.package.uri, version: "0.1.0",
+        module: "eeg.forward", view: "modules" }));
+    const sources = page.getByRole("checkbox", { name: "Show sources" });
+    await expect(sources).not.toBeChecked();
+    await sources.check();
+    const source = page.locator('.qv-network-node[data-kind="source-module"]');
+    await expect(source).toHaveCount(1);
+    await expect(source).toContainText("response_models.electromagnetic");
+    await expect(source).toHaveAttribute("href", /module=response_models\.electromagnetic/);
+
+    // A claim the index disputes leaves the default view.
+    network.put(INDEX, ATTESTATION, attestation(9, derivation, "disputes", { reason: "Not the same content." }));
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: responseModels.value.package.uri,
+        version: "0.1.0", view: "provenance" }));
+    const withdrawn = page.getByRole("checkbox", { name: "Show withdrawn" });
+    await expect(withdrawn).not.toBeChecked();
+    const paths = page.locator(`.qv-network-plot path[data-claim="${derivation.uri}"]:not(.qv-edge-hit)`);
+    await expect(paths).toHaveCount(0);
+    await withdrawn.check();
+    await expect(paths).toHaveCount(5);
+    for (const path of await paths.all()) await expect(path).toHaveAttribute("data-state", "disputed");
+    await page.locator(`.qv-network-plot path.qv-edge-hit[data-claim="${derivation.uri}"]`).first().dispatchEvent("click");
+    await expect(page.locator(".qv-edge-inspector")).toContainText("Dispute by quivers.dev");
 });
