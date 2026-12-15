@@ -43,6 +43,10 @@ minimum in `qvr.toml`. Use `qvr add worlds@1.2.0` to choose the minimum,
 `qvr add worlds --path ../worlds` for a local package. Add `--git URL` and
 optionally `--rev REF` to depend on a git repository.
 
+`qvr add --workspace @alice.example/parser_tools` depends on every member
+of a published workspace (see [depending on a workspace](#depending-on-a-workspace));
+`--as LABEL` names the entry, and `qvr remove --workspace LABEL` removes it.
+
 `qvr add` and `qvr remove worlds` refresh `qvr.lock`, keeping compatible
 selections from the existing lock. The commands check the edited package
 before writing either file. `qvr remove` also removes the dependency from
@@ -147,6 +151,45 @@ From a member directory, use `--workspace` to process the whole workspace.
 Use `--package packages/discourse` at the root to select one member. Members
 share a git source cache and keep separate lockfiles. A dependency from one
 member to another uses its relative path in `[dependencies]`.
+
+### Depending on a workspace
+
+A `[workspaces]` table depends on every member of a
+[published workspace release](#publish-a-workspace-release). Each entry gives
+the release the package was built against and the workspace by its publisher
+and name:
+
+```toml
+[workspaces]
+parser_tools = { version = "0.1.0", workspace = "@alice.example/parser_tools" }
+```
+
+The release is a node of [minimal version selection](#resolution-and-the-lockfile)
+like a package version: every requirement on one workspace names a release on
+one compatibility line, and the largest such release is selected. The
+selected release requires each member at the version it pins, as a minimum,
+so a member that another requirement needs at a later version on its line is
+selected at that later version. The members count as dependencies of every
+package that uses the workspace, which is what the package boundary checks at
+each import. A conflict explains itself through the workspace:
+
+```text
+Because app depends on parser_observers 2.x from 2.0.0
+  and workspace parser_tools 0.1.0 pins parser_observers 1.x from 1.1.0,
+  app is incompatible with workspace parser_tools 0.1.0 (no version of parser_observers is on both 1.x and 2.x).
+So, because app uses workspace parser_tools 0.1.x from 0.1.0, version solving failed.
+```
+
+A `[workspaces]` table in `qvr-workspace.toml` applies to every member it
+lists. When a member's own manifest names the same label, both must name one
+workspace on one compatibility line, and the larger minimum stands.
+
+A version published with a `[workspaces]` table records each workspace by its
+AT-URI in its version record's `workspaces` field, and lists every member of
+the release at its minimum among its `dependencies`, so a reader that ignores
+the field resolves the same build. A version record whose dependencies omit
+a member is refused when it is resolved. A version in a git index cannot
+depend on a workspace.
 
 ### Optional features
 
@@ -350,9 +393,21 @@ Nothing about the machine (cache locations, absolute paths, times) enters the fi
 library is recorded by its version alone.
 
 Data dependencies are pinned too, the root's under `[[data]]` and a dependency's under
-`[[package.data]]`. Format 3 records feature selections and lockfiles with
-explicit package selections. Otherwise, format 2 records data or atproto
-packages and format 1 covers the remaining lockfiles.
+`[[package.data]]`. A lockfile is written in the oldest format that holds
+its content, and every format stays readable. Format 4 records the
+[successions](#moving-a-package) a build crosses and the
+[workspace releases](#depending-on-a-workspace) it selects. Format 3 records
+feature selections and lockfiles with explicit package selections. Otherwise,
+format 2 records data or atproto packages and format 1 covers the remaining
+lockfiles.
+
+```toml
+[[workspace]]
+uri = "at://did:plc:alice/dev.quivers.workspace.workspace/parser_tools"
+version = "0.1.0"
+record = "bafyrei..."
+members = ["parser_observers", "state_measures"]
+```
 
 ```toml
 [[data]]
@@ -542,9 +597,80 @@ So, because app depends on helper from path /work/helper, version solving failed
 ```
 
 A grant's status is `active`; `deprecated`, which resolution follows and `qvr lock` reports; or
-`transferred`, which marks a name the index has repointed at the package's new publisher. A
-package that moves to another DID is a new package, and builds locked against the old one keep
-resolving it.
+`transferred`, which marks a name granted before an established succession joined the package
+to another publication.
+
+### Moving a package
+
+A package moves to another account by a *succession*: the new publisher's
+`dev.quivers.package.succession` record claims that its publication of the
+name succeeds the old one, carrying the old publication's releases, and the
+old publisher endorses it (`dev.quivers.provenance.endorsement`), or a
+trusted index attests for an account that is lost. Publications that
+established successions join are one package, a
+[lineage](../../semantics/provenance.md#lineages), whose versions are the
+carried releases and every release of its newest publication, the *head*.
+The trusted indexes are the atproto indexes in the root manifest's
+`[indexes]`, and the Quivers registry when a dependency uses it.
+
+A requirement on any publication of a lineage reaches its versions, whether
+it names the publication directly, through a grant, or in a version record
+published before the move, so two requirements through the old and the new
+publication select one version. A version both publications publish is
+*paired* when the succession records the new publisher's republished release
+beside the carried one; the two must have the same content (module pins,
+data pins, Quivers constraint, and dependencies by name, minimum, and
+lineage). A fresh lock takes the head's release of a paired version, and a
+lock that already pins the other release keeps it. Two refusals follow from
+the lineage:
+
+```text
+timecourse 0.2.0 was published by at://did:plc:alice/dev.quivers.package.package/timecourse
+after it endorsed the succession to at://did:plc:bob/dev.quivers.package.package/timecourse;
+it is not a version of the package
+package-succession-collision: at://did:plc:alice/dev.quivers.package.version/timecourse:0.1.0
+and at://did:plc:bob/dev.quivers.package.version/timecourse:0.1.0 both publish 0.1.0 of the
+lineage of at://did:plc:bob/dev.quivers.package.package/timecourse, and no succession pairs them
+```
+
+A claim without its endorsement joins nothing: two requirements through the
+two publications are then refused as two packages of one name, "and no
+established succession joins them". `qvr lock` records each succession the
+build crosses (when its requirements or the release it selects span two
+publications of a lineage), with the evidence that established it, and
+prints it under the package:
+
+```text
+locked timecourse 0.1.0 (at://did:plc:bob/dev.quivers.package.package/timecourse at 3f0c1d9e2a7b), 3 modules
+  succeeds at://did:plc:alice/dev.quivers.package.package/timecourse (endorsed by did:plc:alice)
+```
+
+```toml
+[[succession]]
+claim = "at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a"
+record = "bafyrei..."
+predecessor = "at://did:plc:alice/dev.quivers.package.package/timecourse"
+successor = "at://did:plc:bob/dev.quivers.package.package/timecourse"
+
+[[succession.evidence]]
+kind = "endorsement"
+uri = "at://did:plc:alice/dev.quivers.provenance.endorsement/3mbx2dq4a5c2b"
+record = "bafyrei..."
+```
+
+A strict replay (`qvr fetch`, `qvr build --offline`) reads lineages from these
+entries alone, and refuses a claim whose CID differs from its pin; `qvr fetch`
+caches the claim records with the version records. A lockfile written before
+a move keeps building, and `qvr update NAME` may cross the succession to the
+head's newer versions.
+
+`qvr publish` compares a version with the newest earlier version of the
+lineage of the publisher's publication, so a successor's first version is
+checked against the predecessor's, and refuses a version number the lineage
+already has. Republish a carried version as the successor's side of a pair
+with `qvr publish --republish @<old publisher>/<name>@<version>`, which
+refuses a release whose content differs. A version record names a dependency
+reached through a lineage by its head publication.
 
 ### Publish and grant a name
 
@@ -617,6 +743,17 @@ corresponding field. The catalog record lives in the publisher's
 repository beside the package record. Editing it leaves the package
 identity, version records, and lockfile pins intact.
 
+The package record names the repository the package was first published
+from, and each version record names its own. When the package's sources
+move to another repository, record the current one in the metadata record:
+
+```bash
+qvr metadata worlds --source https://example.org/lab/worlds.git
+```
+
+The package record itself stays unedited, since every version record pins
+it by CID. An empty `--source` clears the field.
+
 ### Publish a workspace release
 
 Publish the member packages before publishing their workspace. Use the member
@@ -637,9 +774,27 @@ qvr publish-workspace parser_tools 0.1.0 \
 
 The dry run reads the public member records and verifies their source
 directories against the workspace revision. When an earlier commit contains
-the same member directory, its published version can be reused.
+the same member directory, its published version can be reused. A member
+version published from another repository or directory is reused when its
+content is what the member directory at the workspace revision would
+publish: the same module pins, data pins, Quivers constraint, and
+dependencies; otherwise the refusal names each difference.
 `--exact-members` requires the member records to use the workspace commit
 itself. An explicit publisher allows a dry run without signing in.
+
+A workspace version states its member changes from the newest earlier
+release of the workspace. A member removed, or moved to another
+compatibility line or to an earlier version, is a major change; a member
+added, or moved by a minor version, is a minor change; a member moved by a
+patch is a patch. The required version is the earlier release's version
+raised by the largest change, by the leftmost-nonzero rule of
+[versions](#versions-and-compatibility), and a version that understates it is
+refused, naming each member change:
+
+```text
+workspace parser_tools 0.1.1 understates the change from 0.1.0: it is a major change, so the version must be at least 0.2.0:
+  major: state_measures removed (was 0.3.0)
+```
 
 Omit `--dry-run` to publish with the session from `qvr login`, or set
 `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` in CI. An identical
@@ -785,6 +940,57 @@ requires a separate grant to create or update the publisher’s
 `dev.quivers.actor.profile` record. The profile is public and stored in the
 publisher’s AT Protocol repository.
 
+### Provenance in the package index { #provenance-in-the-package-index }
+
+The package index reads every publisher's succession, derivation, and
+workspace derivation claims, with the endorsements, revocations, and the
+Quivers registry's attestations that bear on them, and applies the
+[trust rule](../../semantics/provenance.md#trust) with the registry as its
+trusted index. It checks each claim against the records alone, so a claim
+whose releases an index rebuilt (an attestation that checks `content`) is
+marked "verified by quivers.dev".
+
+A lineage is one row of the catalog, under its head publication, with
+"moved from" and the earlier publishers in small type. The head's page says
+where it moved from, at which version, and who agreed, for instance
+"Moved from alice.example at 1.2.0 · endorsed by both accounts". Its version
+list holds every version of the lineage, and a version an earlier publisher
+published reads "1.2.0 · alice.example, republished by lab.example" or
+"1.1.0 · published by alice.example". Selecting such a version shows that
+release's own source commit, documentation, and modules. The page of an
+earlier publication carries the banner "This package moved to lab.example
+at 1.2.0. Its versions here remain available to locked builds.", with a link
+to the head, and lists under "Published here after the move" any release it
+published after the succession, which builds never select. A succession that
+is claimed but not endorsed joins nothing; both pages say who claims it and
+who has not endorsed it. When the publisher's metadata names the repository
+new versions come from, the header shows it as "Developed in".
+
+The **Provenance** tab of a package version (`?view=provenance`) draws the
+release with three directions of edges: **Derived from** (source releases of
+a derivation), **Derived into** (target releases), and **Same package** (the
+other publications of its lineage). An established claim is drawn solid, a
+claimed one dashed, and disputed or revoked claims appear only when
+**Show withdrawn** is checked. Selecting an edge opens its claim: the author,
+the state, each endorsement and attestation with its record and date, the
+coverage of each source (for instance "63 of 63 exports accounted for
+(complete)"), the component table grouped by target module with a label for
+each pair (`same`, `renamed`, `adapted · minor`), dropped symbols with their
+reasons and what supersedes them, and for a succession the carried versions.
+"Open as module graph" switches to the module graph, where **Show sources**
+adds the source modules of each module and marks an "identical module" whose
+`core` pins are equal. The catalog's dependency graph offers the same three
+directions beside **Requires** and **Required by**, and draws a dependency
+on an earlier publication of a lineage to the lineage's head.
+
+A workspace release named by a
+[workspace claim](../../semantics/provenance.md#the-workspace-relation-as-an-image) has a
+**Provenance** section above its pinned members ("Factored out of",
+"Gathered from ... · their histories continue", "Merged from", and on a
+source release "Factored into" or "Merged into"), with the member map that
+explains the claim, and a **Workspace graph** of the related workspace
+releases and the members of the selected one.
+
 ### Version documentation and yanks
 
 Run `qvr info worlds` to see the publisher, grant status, available and
@@ -812,6 +1018,31 @@ is `lexicons/dev/quivers/package/version.json`). The wheel does not ship them.
 [`Publisher`][quivers.packages.atindex.Publisher] and
 [`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read and write the
 package and index records from Python.
+
+The provenance records are claims, and evidence about claims. Each record
+lives in the repository of the account that states it:
+
+| Record | Repository | States |
+| --- | --- | --- |
+| `dev.quivers.package.succession` | the new publisher | that its package or workspace record and an earlier one of the same name under another account are one package, listing the earlier releases it carries and any version it republished |
+| `dev.quivers.package.derivation` | the author of the target releases | how the targets' exports came from the sources' exports (or from files at a commit), symbol by symbol, with what was dropped and why |
+| `dev.quivers.workspace.derivation` | the author of the target workspace release | that a workspace release was factored, gathered, or merged from others, with the package-level claims it rests on |
+| `dev.quivers.provenance.endorsement` | a party whose records a claim uses as sources | agreement with the claim, pinned by CID |
+| `dev.quivers.index.attestation` | an index | that it attests to a claim (standing for parties that cannot endorse it) or disputes it |
+| `dev.quivers.provenance.revocation` | the author of the revoked record | the withdrawal of a claim, endorsement, or attestation |
+
+Claims are never edited: an endorsement or attestation pins its claim's CID,
+so an edited claim loses its evidence. A correction is a new claim plus a
+revocation of the old one. [Package provenance](../../semantics/provenance.md)
+defines when a claim is consistent and when it is established.
+[`ProvenanceView`][quivers.packages.atlineage.ProvenanceView] reads the
+records, [`successions`][quivers.packages.atlineage.successions] returns the
+established successions around a publication, and
+[`derivation_establishment`][quivers.packages.atprovenance.derivation_establishment]
+and
+[`workspace_establishment`][quivers.packages.atprovenance.workspace_establishment]
+evaluate the other claims under the indexes a manifest trusts
+([`trust_set`][quivers.packages.atlineage.trust_set]).
 
 ## Versions from interface diffs
 

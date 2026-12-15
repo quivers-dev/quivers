@@ -44,6 +44,32 @@ available to locked builds. A refusal is explained by the derivation PubGrub rep
 [@pubgrub2018solver]. An incompatible pair of requirements has no common version.
 Each requirement edge lifts the incompatibility one step toward the root of the build.
 
+**Lineages in a build.** An atproto listing is a [lineage](provenance.md#lineages), not a
+publication: a requirement $(p, v)$ on a publication $p$ is read as a requirement $(L, v)$ on the
+lineage $L$ that holds $p$, with respect to the successions established for the root's trusted
+indexes, and the versions of $L$ are the version numbers of $\mathrm{Rel}(L)$. Minimal version
+selection then runs unchanged with lineages for publications. Its refusals gain two cases:
+
+* a requirement names a version of $p$ that is an orphan, a release outside $\mathrm{Rel}(L)$; and
+* two releases of $\mathrm{Rel}(L)$ share a version without a within-version pair.
+
+The selected version $v$ of $L$ is realized by one release: the release of a within-version pair
+that the lockfile being replaced pins, and otherwise the successor's. A build *relies* on $L$ when
+the publications its requirements name, together with the selected release's, number two or more;
+the lockfile then records the successions of $L$ with their evidence, and a strict replay computes
+$L$ from those records alone, so a succession revoked after locking changes nothing until the
+build locks again.
+
+**Workspaces in a build.** A workspace release $w$ pins one release of each member, $M(w)$. A
+requirement $(W, u)$ on a workspace $W$ is a node of the requirement graph whose own requirements
+are $\{(m, v) : m@v \in M(W@u)\}$, every pinned member version a minimum. Requirements on $W$
+select the largest $u$ on one compatibility line, exactly as for a package, and the members of the
+selected release are dependencies of every package that requires $W$. Since a later release on the
+line must satisfy every requirement an earlier one stated, a workspace version is
+[computed from its member changes](../reference/qvr/packages.md#publish-a-workspace-release): with
+$w \sqsubseteq w'$ on one line, each member of $w$ is a member of $w'$ at a compatible version no
+earlier than its pin in $w$.
+
 A feature selection projects a manifest to the dependencies and modules
 available to that build. An item declared in several features is available
 when the selection includes any of them. A package used as a dependency
