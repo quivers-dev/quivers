@@ -39,6 +39,14 @@ The timings are made to be stable on a shared runner: the intra-op thread
 count is pinned, both computations are warmed up, the calls per repeat are
 calibrated so that a repeat lasts at least :data:`MIN_REPEAT_SECONDS`, and the
 garbage collector runs before and is paused during each repeat.
+
+The inputs a case names as ``varying`` (its latents, parameters and
+positions) are new at every timed call, as they are in an inference loop: the
+calls cycle through :data:`INPUT_SETS` copies of them and, untimed before each
+call, bump the version counter of the copies the call reads. The other inputs
+(data) are the same tensors at every call. A compiled path may thus cache
+what depends on data alone, as it may in use, but no result memoized on a
+varying tensor's identity or version can stand in for the computation.
 """
 
 from __future__ import annotations
@@ -112,6 +120,12 @@ MIN_REPEAT_SECONDS = 0.05
 
 MAX_CALLS = 200_000
 """The most calls one repeat makes."""
+
+INPUT_SETS = 16
+"""Copies of the varying inputs the timed calls cycle through. With the
+version bump before every call, no call sees a tensor of the same identity and
+version as any earlier call, so a cache keyed on them cannot stand in for the
+computation."""
 
 
 def compiled_program(source: str) -> MonadicProgram:
@@ -509,8 +523,12 @@ def collect_pairs(
     return qvr_times, reference_times, estimate
 
 
-def _repeat(run: Call, calls: int) -> float:
-    """Time one repeat.
+def _nothing() -> None:
+    """Prepare nothing before a call."""
+
+
+def _repeat(run: Call, calls: int, prepare: Callable[[], None] = _nothing) -> float:
+    """Time one repeat, call by call, leaving out each call's preparation.
 
     Parameters
     ----------
@@ -518,6 +536,9 @@ def _repeat(run: Call, calls: int) -> float:
         One call.
     calls : int
         The calls of the repeat.
+    prepare : Callable[[], None]
+        What runs before each call, untimed: the turn to the next set of
+        inputs.
 
     Returns
     -------
@@ -526,16 +547,20 @@ def _repeat(run: Call, calls: int) -> float:
     """
     gc.collect()
     gc.disable()
+    clock = time.perf_counter
     try:
-        start = time.perf_counter()
+        elapsed = 0.0
         for _ in range(calls):
+            prepare()
+            start = clock()
             run()
-        return (time.perf_counter() - start) / calls
+            elapsed += clock() - start
+        return elapsed / calls
     finally:
         gc.enable()
 
 
-def calibrate(run: Call) -> int:
+def calibrate(run: Call, prepare: Callable[[], None] = _nothing) -> int:
     """The calls a repeat makes so that it lasts :data:`MIN_REPEAT_SECONDS`.
 
     The count doubles until a run of that many calls lasts a tenth of the
@@ -546,6 +571,8 @@ def calibrate(run: Call) -> int:
     ----------
     run : Call
         One call of the reference.
+    prepare : Callable[[], None]
+        What runs, untimed, before each call.
 
     Returns
     -------
@@ -554,7 +581,7 @@ def calibrate(run: Call) -> int:
     """
     calls = 1
     while True:
-        elapsed = _repeat(run, calls) * calls
+        elapsed = _repeat(run, calls, prepare) * calls
         if elapsed >= MIN_REPEAT_SECONDS / 10.0 or calls >= MAX_CALLS:
             break
         calls *= 2
@@ -563,7 +590,12 @@ def calibrate(run: Call) -> int:
 
 
 def time_pair(
-    qvr: Call, reference: Call, *, min_pairs: int = MIN_PAIRS
+    qvr: Call,
+    reference: Call,
+    *,
+    min_pairs: int = MIN_PAIRS,
+    prepare_qvr: Callable[[], None] = _nothing,
+    prepare_reference: Callable[[], None] = _nothing,
 ) -> tuple[list[float], list[float], int, RatioEstimate]:
     """Time two calls against each other.
 
@@ -575,6 +607,10 @@ def time_pair(
         One call of the reference.
     min_pairs : int
         The pairs of repeats taken before the first estimate.
+    prepare_qvr : Callable[[], None]
+        What runs, untimed, before each call of the QVR program.
+    prepare_reference : Callable[[], None]
+        What runs, untimed, before each call of the reference.
 
     Returns
     -------
@@ -590,44 +626,121 @@ def time_pair(
     if min_pairs < 5:
         raise ValueError(f"a parity timing needs at least 5 pairs, not {min_pairs}")
     for _ in range(WARMUP):
+        prepare_qvr()
         qvr()
+        prepare_reference()
         reference()
-    calls = calibrate(reference)
+    calls = calibrate(reference, prepare_reference)
     # One untimed repeat of each at the calibrated count, so that caches and
     # allocator pools are in their steady state before the first pair.
-    _repeat(qvr, calls)
-    _repeat(reference, calls)
+    _repeat(qvr, calls, prepare_qvr)
+    _repeat(reference, calls, prepare_reference)
 
     def pair(index: int) -> tuple[float, float]:
         if index % 2 == 0:
-            qvr_time = _repeat(qvr, calls)
-            return qvr_time, _repeat(reference, calls)
-        reference_time = _repeat(reference, calls)
-        return _repeat(qvr, calls), reference_time
+            qvr_time = _repeat(qvr, calls, prepare_qvr)
+            return qvr_time, _repeat(reference, calls, prepare_reference)
+        reference_time = _repeat(reference, calls, prepare_reference)
+        return _repeat(qvr, calls, prepare_qvr), reference_time
 
     qvr_times, reference_times, estimate = collect_pairs(pair, min_pairs=min_pairs)
     return qvr_times, reference_times, calls, estimate
 
 
-def _leaves(inputs: Inputs, differentiate: Sequence[str]) -> dict[str, torch.Tensor]:
-    """Copies of the inputs, the differentiated ones as leaves that need gradients.
+def _input_sets(
+    inputs: Inputs, varying: Sequence[str], differentiate: Sequence[str]
+) -> list[dict[str, torch.Tensor]]:
+    """Copies of the inputs for the timed calls to cycle through.
+
+    The inputs that do not vary are copied once and shared by every set, as
+    data stay the same tensors across the calls of an inference loop. Each
+    varying input gets a fresh copy in every set, as a latent or a parameter
+    is a new tensor at every call of an inference loop. The differentiated
+    inputs are leaves that need gradients.
 
     Parameters
     ----------
     inputs : Inputs
         The inputs.
+    varying : Sequence[str]
+        The inputs that change between calls in real use.
     differentiate : Sequence[str]
-        The names to differentiate with respect to.
+        The inputs to differentiate with respect to, all of them varying.
 
     Returns
     -------
-    dict[str, torch.Tensor]
-        The copies.
+    list[dict[str, torch.Tensor]]
+        :data:`INPUT_SETS` sets of inputs.
     """
-    return {
+    shared = {
         name: value.detach().clone().requires_grad_(name in differentiate)
         for name, value in inputs.items()
+        if name not in varying
     }
+    return [
+        {
+            **shared,
+            **{
+                name: inputs[name]
+                .detach()
+                .clone()
+                .requires_grad_(name in differentiate)
+                for name in varying
+            },
+        }
+        for _ in range(INPUT_SETS)
+    ]
+
+
+class _Cycle:
+    """Calls of a computation that each see inputs no earlier call saw.
+
+    Before every call (untimed) the cycle turns to the next of its sets and
+    bumps the version counter of that set's varying tensors, so neither a
+    tensor's identity nor its version repeats between consecutive calls, and a
+    result memoized on them is never reused: in an inference loop the latents
+    are new values at every call.
+
+    Parameters
+    ----------
+    compute : Callable[[Mapping[str, torch.Tensor]], torch.Tensor | tuple[torch.Tensor, ...]]
+        The computation.
+    sets : Sequence[Mapping[str, torch.Tensor]]
+        The sets of inputs.
+    varying : Sequence[str]
+        The names of the inputs that vary.
+    """
+
+    def __init__(
+        self,
+        compute: Callable[
+            [Mapping[str, torch.Tensor]], torch.Tensor | tuple[torch.Tensor, ...]
+        ],
+        sets: Sequence[Mapping[str, torch.Tensor]],
+        varying: Sequence[str],
+    ) -> None:
+        self._compute = compute
+        self._sets = list(sets)
+        self._varying = [[inputs[name] for name in varying] for inputs in self._sets]
+        self._index = 0
+
+    def prepare(self) -> None:
+        """Turn to the next set and give its varying tensors a new version."""
+        self._index = (self._index + 1) % len(self._sets)
+        with torch.no_grad():
+            for tensor in self._varying[self._index]:
+                # An in-place no-op that advances the tensor's version counter.
+                tensor.mul_(1)
+
+    def __call__(self) -> torch.Tensor | tuple[torch.Tensor, ...]:
+        """Compute at the current set.
+
+        Returns
+        -------
+        torch.Tensor | tuple[torch.Tensor, ...]
+            The computation's value.
+        """
+        return self._compute(self._sets[self._index])
 
 
 def _gradient(
@@ -727,6 +840,7 @@ class ParityRecorder:
         differentiate: Sequence[str] = (),
         gradient_tolerance: Tolerance | None = None,
         seed: int | None = None,
+        varying: Sequence[str] | None = None,
         min_pairs: int = MIN_PAIRS,
     ) -> ParityResult:
         """Check that a QVR program agrees with its reference and keeps pace with it.
@@ -755,6 +869,14 @@ class ParityRecorder:
             For a random computation: the seed of the global generator before
             each call of the agreement checks, so that both computations draw
             the same numbers. The timed calls are never reseeded.
+        varying : Sequence[str] | None
+            The inputs that change between calls in real use (latents,
+            parameters, positions), which every timed call receives as fresh
+            tensors; the others (data) are the same tensors at every call.
+            ``None`` means the differentiated inputs. A case with no
+            differentiated input names them, or passes ``()`` when nothing
+            the computation reads changes between calls (a training step,
+            whose state changes inside it).
         min_pairs : int
             The pairs of repeats taken before the first estimate.
 
@@ -766,8 +888,10 @@ class ParityRecorder:
         Raises
         ------
         ValueError
-            If ``differentiate`` names an input that does not exist, or names
-            inputs without a ``gradient_tolerance``.
+            If ``differentiate`` or ``varying`` names an input that does not
+            exist, ``differentiate`` names inputs without a
+            ``gradient_tolerance``, or a case with no differentiated input
+            leaves ``varying`` unstated.
         AssertionError
             If the values or the gradients disagree.
         ParityFailure
@@ -775,15 +899,27 @@ class ParityRecorder:
             of the measurement in either mode: the lower bound of the
             interval of the ratio exceeds :data:`PARITY`.
         """
-        missing = [name for name in differentiate if name not in inputs]
+        if varying is None:
+            if not differentiate:
+                raise ValueError(
+                    f"{case}: name the inputs that change between calls in real use "
+                    "(varying=...), or pass varying=() when none do"
+                )
+            varying = tuple(differentiate)
+        varying = tuple(dict.fromkeys((*varying, *differentiate)))
+        missing = [name for name in varying if name not in inputs]
         if missing:
-            raise ValueError(f"{case}: no inputs named {missing} to differentiate")
+            raise ValueError(
+                f"{case}: no inputs named {missing} to vary or differentiate"
+            )
         if differentiate and gradient_tolerance is None:
             raise ValueError(
                 f"{case}: a differentiated case needs a gradient tolerance"
             )
-        qvr_leaves = _leaves(inputs, differentiate)
-        reference_leaves = _leaves(inputs, differentiate)
+        qvr_leaves = _input_sets(inputs, varying, differentiate)
+        reference_leaves = _input_sets(inputs, varying, differentiate)
+        qvr_inputs = _input_sets(inputs, varying, ())
+        reference_inputs = _input_sets(inputs, varying, ())
         with pinned_threads(THREADS):
             with torch.no_grad():
                 with _seeded(seed):
@@ -799,10 +935,10 @@ class ParityRecorder:
                 )
             if differentiate and gradient_tolerance is not None:
                 with _seeded(seed):
-                    actual_gradients = _gradient(qvr, qvr_leaves, differentiate)
+                    actual_gradients = _gradient(qvr, qvr_leaves[0], differentiate)
                 with _seeded(seed):
                     expected_gradients = _gradient(
-                        reference, reference_leaves, differentiate
+                        reference, reference_leaves[0], differentiate
                     )
                 for name, actual_gradient, expected_gradient in zip(
                     differentiate, actual_gradients, expected_gradients, strict=True
@@ -817,26 +953,40 @@ class ParityRecorder:
                         ),
                     )
             with torch.no_grad():
+                qvr_forward = _Cycle(qvr, qvr_inputs, varying)
+                reference_forward = _Cycle(reference, reference_inputs, varying)
                 timings = [
                     _timing(
                         "forward",
                         time_pair(
-                            lambda: qvr(inputs),
-                            lambda: reference(inputs),
+                            qvr_forward,
+                            reference_forward,
                             min_pairs=min_pairs,
+                            prepare_qvr=qvr_forward.prepare,
+                            prepare_reference=reference_forward.prepare,
                         ),
                     )
                 ]
             if differentiate:
+                qvr_backward = _Cycle(
+                    lambda leaves: _gradient(qvr, leaves, differentiate),
+                    qvr_leaves,
+                    varying,
+                )
+                reference_backward = _Cycle(
+                    lambda leaves: _gradient(reference, leaves, differentiate),
+                    reference_leaves,
+                    varying,
+                )
                 timings.append(
                     _timing(
                         "backward",
                         time_pair(
-                            lambda: _gradient(qvr, qvr_leaves, differentiate),
-                            lambda: _gradient(
-                                reference, reference_leaves, differentiate
-                            ),
+                            qvr_backward,
+                            reference_backward,
                             min_pairs=min_pairs,
+                            prepare_qvr=qvr_backward.prepare,
+                            prepare_reference=reference_backward.prepare,
                         ),
                     )
                 )

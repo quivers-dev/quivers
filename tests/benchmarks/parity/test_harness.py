@@ -10,6 +10,7 @@ change. The properties of the statistic itself are proved in
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import re
 import time
@@ -110,6 +111,7 @@ def test_a_slow_case_fails_naming_both_medians_the_ratio_and_its_interval() -> N
             qvr=_sleeping(0.012),
             reference=_sleeping(0.002),
             inputs=_inputs(),
+            varying=("x",),
             sizes="three entries",
             tolerance=EXACT,
             min_pairs=5,
@@ -134,6 +136,7 @@ def test_disagreeing_values_fail_before_any_timing() -> None:
             qvr=_sleeping(0.0, scale=1.0 + 1e-9),
             reference=_sleeping(0.0),
             inputs=_inputs(),
+            varying=("x",),
             sizes="three entries",
             tolerance=Tolerance(rtol=1e-12, atol=0.0),
         )
@@ -204,6 +207,7 @@ def test_a_seed_makes_random_computations_agree_without_reseeding_the_timing(
             qvr=draw,
             reference=draw,
             inputs=_inputs(),
+            varying=("x",),
             sizes="three entries",
             tolerance=EXACT,
         )
@@ -307,6 +311,7 @@ def test_timings_run_at_the_pinned_thread_count() -> None:
         qvr=counting,
         reference=_sleeping(0.004),
         inputs=_inputs(),
+        varying=("x",),
         sizes="three entries",
         tolerance=EXACT,
         min_pairs=5,
@@ -336,3 +341,81 @@ def test_the_report_names_every_mode_with_its_verdict() -> None:
     assert [timing["mode"] for timing in encoded["timings"]] == ["forward", "backward"]
     assert all(timing["passed"] == 1 for timing in encoded["timings"])
     assert all(timing["parity"] == PARITY for timing in encoded["timings"])
+
+
+def test_timed_calls_see_fresh_varying_inputs_and_the_same_data() -> None:
+    seen: list[tuple[int, int]] = []
+
+    def recording(inputs: Inputs) -> torch.Tensor:
+        seen.append((id(inputs["x"]), id(inputs["data"])))
+        return 2.0 * inputs["x"] + 0.0 * inputs["data"].sum()
+
+    ParityRecorder().check(
+        "harness_fresh",
+        qvr=recording,
+        reference=_sleeping(0.002),
+        inputs={**_inputs(), "data": torch.ones(2, dtype=torch.float64)},
+        sizes="three entries",
+        tolerance=EXACT,
+        varying=("x",),
+        min_pairs=5,
+    )
+    timed = seen[1:]
+    assert all(a[0] != b[0] for a, b in itertools.pairwise(timed))
+    assert len({x for x, _ in timed}) == harness.INPUT_SETS
+    assert len({data for _, data in timed}) == 1
+
+
+def test_a_case_that_does_not_say_what_varies_is_refused() -> None:
+    with pytest.raises(ValueError, match="change between calls"):
+        ParityRecorder().check(
+            "harness_unstated",
+            qvr=_sleeping(0.0),
+            reference=_sleeping(0.0),
+            inputs=_inputs(),
+            sizes="three entries",
+            tolerance=EXACT,
+        )
+    with pytest.raises(ValueError, match="to vary or differentiate"):
+        ParityRecorder().check(
+            "harness_unknown",
+            qvr=_sleeping(0.0),
+            reference=_sleeping(0.0),
+            inputs=_inputs(),
+            sizes="three entries",
+            tolerance=EXACT,
+            varying=("missing",),
+        )
+
+
+def test_a_result_memoized_on_its_inputs_cannot_pass_for_the_computation() -> None:
+    # A slow computation behind a cache keyed on each input's identity and
+    # version, the key a compiled path could use to skip recomputing.
+    cache: dict[tuple[int, int], torch.Tensor] = {}
+
+    def memoized(inputs: Inputs) -> torch.Tensor:
+        key = (id(inputs["x"]), inputs["x"]._version)
+        if key not in cache:
+            time.sleep(0.008)
+            cache[key] = 2.0 * inputs["x"]
+        return cache[key]
+
+    # With the same tensors at every call, the cache answers and the slow
+    # computation looks fast.
+    fixed = _inputs()
+    _, _, _, flattered = time_pair(
+        lambda: memoized(fixed), lambda: _sleeping(0.002)(fixed), min_pairs=5
+    )
+    assert flattered.verdict == "pass"
+    cache.clear()
+    with pytest.raises(ParityFailure):
+        ParityRecorder().check(
+            "harness_memoized",
+            qvr=memoized,
+            reference=_sleeping(0.002),
+            inputs=_inputs(),
+            sizes="three entries",
+            tolerance=EXACT,
+            varying=("x",),
+            min_pairs=5,
+        )

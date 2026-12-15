@@ -251,6 +251,7 @@ def _check_potential(
         qvr=lambda inputs: _joined(*potential.value_and_grad(inputs["z"])),
         reference=lambda inputs: _joined(*_value_and_grad(density, inputs["z"])),
         inputs={"z": _position(dimension)},
+        varying=("z",),
         sizes=sizes,
         tolerance=_VALUES,
     )
@@ -349,6 +350,7 @@ def test_eight_schools_leapfrog(
             "p": torch.randn(dimension, generator=generator, dtype=torch.float64),
         },
         sizes=f"10 coordinates, {LEAPFROG_STEPS} steps, float64",
+        varying=("z", "p"),
         tolerance=_VALUES,
     )
 
@@ -440,6 +442,8 @@ def _check_svi(
         sizes=sizes,
         tolerance=_VALUES,
         seed=2026,
+        # The data stay fixed; the guide's parameters change inside each step.
+        varying=(),
     )
 
 

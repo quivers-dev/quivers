@@ -232,6 +232,7 @@ def test_constrained_potential(program: MonadicProgram, parity: ParityRecorder) 
         qvr=compiled,
         reference=lambda inputs: reference(inputs["z"]),
         inputs={"z": _position()},
+        varying=("z",),
         sizes=f"{_position().numel()} unconstrained coordinates, {ROWS} rows",
         tolerance=_VALUES,
     )

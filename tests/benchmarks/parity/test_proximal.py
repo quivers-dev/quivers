@@ -179,5 +179,7 @@ def test_mxne_group_lasso(
         # Both stop at a relative change of 1e-10 of a unique minimizer whose
         # entries are of order one; their distance is a few 1e-9.
         tolerance=Tolerance(rtol=1e-7, atol=1e-7),
+        # A solve reads only the data; its iterates are made inside the call.
+        varying=(),
         min_pairs=5,
     )
