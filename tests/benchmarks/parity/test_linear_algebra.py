@@ -86,8 +86,8 @@ def _reference(inputs: Inputs) -> torch.Tensor:
         The log joint, of shape ``(1,)``.
     """
     lower = torch.linalg.cholesky(inputs["covariance"])
-    prior = MultivariateNormal(inputs["center"], scale_tril=lower)
-    likelihood = MultivariateNormal(inputs["mu"], scale_tril=lower)
+    prior = MultivariateNormal(inputs["center"], scale_tril=lower, validate_args=False)
+    likelihood = MultivariateNormal(inputs["mu"], scale_tril=lower, validate_args=False)
     return (
         prior.log_prob(inputs["mu"]) + likelihood.log_prob(inputs["y"]).sum()
     ).reshape(1)

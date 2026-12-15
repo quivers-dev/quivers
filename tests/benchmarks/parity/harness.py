@@ -140,6 +140,27 @@ def compiled_program(source: str) -> MonadicProgram:
     return exported
 
 
+def real(value: float) -> torch.Tensor:
+    """A float64 scalar, for a constant parameter of a reference's distribution.
+
+    A ``torch.distributions`` family given a Python float holds it as a
+    tensor of the default dtype (float32), and computes its log density with
+    float32 constants; a reference that must agree with float64 programs to
+    float64 precision passes its constants through this function.
+
+    Parameters
+    ----------
+    value : float
+        The constant.
+
+    Returns
+    -------
+    torch.Tensor
+        The constant as a zero-dimensional float64 tensor.
+    """
+    return torch.tensor(value, dtype=torch.float64)
+
+
 class Tolerance(dx.Model):
     """How closely two values must agree, as in :func:`torch.testing.assert_close`.
 

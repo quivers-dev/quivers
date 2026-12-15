@@ -18,6 +18,7 @@ from tests.benchmarks.parity.harness import (
     ParityRecorder,
     Tolerance,
     compiled_program,
+    real,
 )
 
 pytestmark = pytest.mark.perf
@@ -92,7 +93,7 @@ def _reference(inputs: Inputs) -> torch.Tensor:
     transition = inputs["transition"]
     for emission in inputs["emissions"]:
         alpha = torch.logsumexp(alpha + transition, -1) + emission
-    draw = Normal(0.0, 1.0).log_prob(inputs["z"]).sum()
+    draw = Normal(real(0.0), real(1.0), validate_args=False).log_prob(inputs["z"]).sum()
     return (torch.logsumexp(alpha, -1) + draw).reshape(1)
 
 

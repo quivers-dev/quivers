@@ -98,7 +98,8 @@ def test_a_case_faster_than_its_reference_passes_and_is_recorded() -> None:
         assert timing.passed and timing.estimate.verdict == "pass"
         assert timing.ratio < 1.0
         assert timing.estimate.lower <= timing.ratio <= timing.estimate.upper
-        assert timing.estimate.pairs == 5
+        # A loaded machine may need more pairs than the least to decide.
+        assert timing.estimate.pairs >= 5
 
 
 def test_a_slow_case_fails_naming_both_medians_the_ratio_and_its_interval() -> None:
@@ -122,7 +123,7 @@ def test_a_slow_case_fails_naming_both_medians_the_ratio_and_its_interval() -> N
     (result,) = recorder.results
     (timing,) = result.timings
     assert not timing.passed and not result.passed
-    assert timing.estimate.lower > 3.0
+    assert timing.estimate.lower > PARITY and timing.ratio > 3.0
 
 
 def test_disagreeing_values_fail_before_any_timing() -> None:

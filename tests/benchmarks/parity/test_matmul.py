@@ -18,6 +18,7 @@ from tests.benchmarks.parity.harness import (
     ParityRecorder,
     Tolerance,
     compiled_program,
+    real,
 )
 
 pytestmark = pytest.mark.perf
@@ -80,9 +81,13 @@ def _reference(inputs: Inputs) -> torch.Tensor:
     torch.Tensor
         The log joint, of shape ``(1,)``.
     """
-    prior = Normal(0.0, 1.0).log_prob(inputs["beta"]).sum()
+    prior = (
+        Normal(real(0.0), real(1.0), validate_args=False).log_prob(inputs["beta"]).sum()
+    )
     mean = torch.matmul(inputs["design"], inputs["beta"])
-    likelihood = Normal(mean, 0.5).log_prob(inputs["y"]).sum()
+    likelihood = (
+        Normal(mean, real(0.5), validate_args=False).log_prob(inputs["y"]).sum()
+    )
     return (prior + likelihood).reshape(1)
 
 
