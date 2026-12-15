@@ -715,6 +715,62 @@ def _qvr_qiec_specialize(value, environment):
     return specialized
 
 
+def _qvr_qiec_extent(extent, static_environment):
+    # A loop's extent: a literal, or an index term the static arguments close.
+    if isinstance(extent, int):
+        return extent
+    term = _qvr_qiec_specialize(extent, static_environment)
+    if not isinstance(term, dict) or term.get("kind") != "index-literal":
+        raise TypeError("QIEC loop extent is not closed by the static arguments")
+    return term["value"]
+
+
+def _qvr_qiec_fold(extent, state, step, collect):
+    # A pure step at every index; the states after every step when collected.
+    states = []
+    for position in range(extent):
+        state = step(state, position)
+        if collect:
+            states.append(state)
+    return tuple(states) if collect else state
+
+
+def _qvr_qiec_unwind(states):
+    items = []
+    while states:
+        items.append(states[0])
+        states = states[1]
+    items.reverse()
+    return tuple(items)
+
+
+def _qvr_qiec_loop(extent, state, step, collect, captures=()):
+    # A computation at every index. Steps that return at once run in a host
+    # loop; a step that performs an effect continues the loop from its bind,
+    # and the collected states are a persistent list, so a resumption taken
+    # twice continues each from its own history.
+    def run(position, state, states):
+        while position < extent:
+            computation = step(state, position)
+            if computation[0] != "pure":
+                return _qvr_qiec_bind(
+                    computation,
+                    lambda following: run(
+                        position + 1,
+                        following,
+                        (following, states) if collect else states,
+                    ),
+                    captures,
+                )
+            state = computation[1]
+            position += 1
+            if collect:
+                states = (state, states)
+        return _qvr_qiec_pure(_qvr_qiec_unwind(states) if collect else state)
+
+    return run(0, state, ())
+
+
 _qvr_qiec_ambient_handlers = _qvr_qiec_contextvars.ContextVar(
     "qvr_qiec_ambient_handlers", default=()
 )

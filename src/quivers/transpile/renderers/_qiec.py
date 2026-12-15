@@ -86,6 +86,8 @@ from quivers.transpile.qiec_ir import (
     IRQiecTableMap,
     IRQiecComprehension,
     IRQiecDistributionValue,
+    IRQiecIndexFold,
+    IRQiecLoop,
     IRQiecLetValue,
     IRQiecReduction,
     IRQiecRowwise,
@@ -1470,6 +1472,9 @@ def _free_runtime_capture(
                 value(argument, locally_bound)
         elif isinstance(item, IRQiecComprehension):
             value(item.body, locally_bound | {item.binder.name})
+        elif isinstance(item, IRQiecIndexFold):
+            value(item.initial, locally_bound)
+            value(item.body, locally_bound | {item.state.name, item.index.name})
         elif isinstance(item, IRQiecLetValue):
             for binding in item.bindings:
                 value(binding.value, locally_bound)
@@ -1511,6 +1516,9 @@ def _free_runtime_capture(
                 value(argument, locally_bound)
         elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             computation(item.body, locally_bound)
+        elif isinstance(item, IRQiecLoop):
+            value(item.initial, locally_bound)
+            computation(item.body, locally_bound | {item.state.name, item.index.name})
 
     computation(node, bound)
     return tuple(sorted(locals_)), tuple(sorted(attachments))
@@ -1573,6 +1581,9 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
                 value(argument)
         elif isinstance(item, IRQiecComprehension):
             value(item.body)
+        elif isinstance(item, IRQiecIndexFold):
+            value(item.initial)
+            value(item.body)
         elif isinstance(item, IRQiecLetValue):
             for binding in item.bindings:
                 value(binding.value)
@@ -1621,6 +1632,9 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
             for argument in item.arguments:
                 value(argument)
         elif isinstance(item, IRQiecNewInstance | IRQiecMask):
+            computation(item.body)
+        elif isinstance(item, IRQiecLoop):
+            value(item.initial)
             computation(item.body)
 
     for named in _runtime_computations(module):
@@ -1736,6 +1750,27 @@ def _extent_literal(term: IRQiecStatic) -> int:
     if isinstance(term, IRQiecIndexLiteral) and isinstance(term.value, int):
         return term.value
     raise UnsupportedConstruct("qvr-lower", ["qiec:open-extent"])
+
+
+def _runtime_extent(term: IRQiecStatic, data: Callable[[object], str]) -> str:
+    """An extent a host runtime reads as a number when a loop starts.
+
+    Parameters
+    ----------
+    term : IRQiecStatic
+        The extent.
+    data : Callable[[object], str]
+        Renders checked IR data as a literal of the host language.
+
+    Returns
+    -------
+    str
+        The literal number, or for an open extent the data that the
+        runtime's ``extent`` helper closes over the static environment.
+    """
+    if isinstance(term, IRQiecIndexLiteral) and isinstance(term.value, int):
+        return str(term.value)
+    return data(_ir_data(term))
 
 
 _DISTRIBUTION_ARGUMENT = re.compile(r"\b_qvr_qiec_family_operand_([0-9]+)\b")
@@ -2025,6 +2060,23 @@ def _python_computation(
         )
     if isinstance(node, IRQiecNewInstance):
         return f"_qvr_qiec_instance(lambda: {_python_computation(target, node.body, module)})"
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = (
+            "{"
+            + ", ".join(f"{name!r}: {_local_name(name)}" for name in capture_names)
+            + "}"
+        )
+        return (
+            f"_qvr_qiec_loop(_qvr_qiec_extent({_runtime_extent(node.extent, repr)}, "
+            f"qiec_static), {_python_value(target, node.initial)}, "
+            f"lambda {_local_name(node.state.name)}, {_local_name(node.index.name)}: "
+            f"{_python_computation(target, node.body, module, tail=False)}, "
+            f"{node.collect!r}, "
+            f"_qvr_qiec_capture({captures}, {attachment_ids!r}, qiec_attachments))"
+        )
     if isinstance(node, IRQiecMask):
         return (
             f"_qvr_qiec_mask({node.instance.text!r}, "
@@ -2145,6 +2197,13 @@ def _python_value(target: str, node: IRQiecValue) -> str:
         return (
             f"tuple({_python_value(target, node.body)} for {binder} in "
             f"range({_extent_literal(node.extent)}))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        return (
+            f"_qvr_qiec_fold(_qvr_qiec_extent({_runtime_extent(node.extent, repr)}, "
+            f"qiec_static), {_python_value(target, node.initial)}, "
+            f"lambda {_local_name(node.state.name)}, {_local_name(node.index.name)}: "
+            f"{_python_value(target, node.body)}, {node.collect!r})"
         )
     if isinstance(node, IRQiecLetValue):
         # Assignment expressions bind in order and are read by the later
@@ -2323,6 +2382,26 @@ def _julia_computation(
         return (
             f"_qvr_qiec_instance(() -> {_julia_computation(target, node.body, module)})"
         )
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = _julia_data(
+            {name: f"__QVR_LOCAL__{_local_name(name)}" for name in capture_names}
+        )
+        for name in capture_names:
+            captures = captures.replace(
+                _julia_string(f"__QVR_LOCAL__{_local_name(name)}"),
+                _local_name(name),
+            )
+        return (
+            f"_qvr_qiec_loop(_qvr_qiec_extent({_runtime_extent(node.extent, _julia_data)}, "
+            f"qiec_static), {_julia_value(target, node.initial)}, "
+            f"({_local_name(node.state.name)}, {_local_name(node.index.name)}) -> "
+            f"{_julia_computation(target, node.body, module, tail=False)}, "
+            f"{'true' if node.collect else 'false'}, "
+            f"_qvr_qiec_capture({captures}, {_julia_data(attachment_ids)}, qiec_attachments))"
+        )
     if isinstance(node, IRQiecCase):
         pairs = []
         for branch in node.branches:
@@ -2414,6 +2493,13 @@ def _julia_value(target: str, node: IRQiecValue) -> str:
         return (
             f"Tuple({_julia_value(target, node.body)} for {binder} in "
             f"0:({_extent_literal(node.extent)} - 1))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        return (
+            f"_qvr_qiec_fold(_qvr_qiec_extent({_runtime_extent(node.extent, _julia_data)}, "
+            f"qiec_static), {_julia_value(target, node.initial)}, "
+            f"({_local_name(node.state.name)}, {_local_name(node.index.name)}) -> "
+            f"{_julia_value(target, node.body)}, {'true' if node.collect else 'false'})"
         )
     if isinstance(node, IRQiecLetValue):
         bindings = ", ".join(
@@ -2662,6 +2748,28 @@ def _javascript_computation(
         return f"_qvr_qiec_resume(qiec_resume, {_javascript_value(target, node.value)}, [{', '.join(_javascript_value(target, value) for value in node.arguments)}])"
     if isinstance(node, IRQiecNewInstance):
         return f"_qvr_qiec_instance(function() {{ return {_javascript_computation(target, node.body, module)}; }})"
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = (
+            "{"
+            + ", ".join(
+                f"{json.dumps(name)}: {_local_name(name)}" for name in capture_names
+            )
+            + "}"
+        )
+        extent = _runtime_extent(
+            node.extent, lambda data: json.dumps(data, ensure_ascii=False)
+        )
+        return (
+            f"_qvr_qiec_loop(_qvr_qiec_extent({extent}, qiec_static), "
+            f"{_javascript_value(target, node.initial)}, "
+            f"function({_local_name(node.state.name)}, {_local_name(node.index.name)}) "
+            f"{{ return {_javascript_computation(target, node.body, module, tail=False)}; }}, "
+            f"{'true' if node.collect else 'false'}, "
+            f"_qvr_qiec_capture({captures}, {json.dumps(attachment_ids)}, qiec_attachments))"
+        )
     if isinstance(node, IRQiecMask):
         return f"_qvr_qiec_mask({json.dumps(node.instance.text)}, function() {{ return {_javascript_computation(target, node.body, module)}; }})"
     if isinstance(node, IRQiecCase):
@@ -2744,6 +2852,17 @@ def _javascript_value(target: str, node: IRQiecValue) -> str:
         return (
             f"Object.freeze(mapN(function({binder}) {{ return "
             f"{_javascript_value(target, node.body)}; }}, {_extent_literal(node.extent)}))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        extent = _runtime_extent(
+            node.extent, lambda data: json.dumps(data, ensure_ascii=False)
+        )
+        return (
+            f"_qvr_qiec_fold(_qvr_qiec_extent({extent}, qiec_static), "
+            f"{_javascript_value(target, node.initial)}, "
+            f"function({_local_name(node.state.name)}, {_local_name(node.index.name)}) "
+            f"{{ return {_javascript_value(target, node.body)}; }}, "
+            f"{'true' if node.collect else 'false'})"
         )
     if isinstance(node, IRQiecLetValue):
         bindings = " ".join(
@@ -2918,6 +3037,26 @@ def _scheme_computation(
         return f"(_qvr-qiec-resume qiec-resume {_scheme_value(target, node.value)} (list {' '.join(_scheme_value(target, value) for value in node.arguments)}))"
     if isinstance(node, IRQiecNewInstance):
         return f"(_qvr-qiec-instance (lambda () {_scheme_computation(target, node.body, module)}))"
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = (
+            "(list "
+            + " ".join(
+                f"(cons {_scheme_string(name)} {_local_name(name)})"
+                for name in capture_names
+            )
+            + ")"
+        )
+        return (
+            f"(_qvr-qiec-loop (_qvr-qiec-extent {_runtime_extent(node.extent, _scheme_data)} "
+            f"qiec-static) {_scheme_value(target, node.initial)} "
+            f"(lambda ({_local_name(node.state.name)} {_local_name(node.index.name)}) "
+            f"{_scheme_computation(target, node.body, module, tail=False)}) "
+            f"{'#t' if node.collect else '#f'} "
+            f"(_qvr-qiec-capture {captures} {_scheme_data(attachment_ids)} qiec-attachments))"
+        )
     if isinstance(node, IRQiecMask):
         return f"(_qvr-qiec-mask {_scheme_string(node.instance.text)} (lambda () {_scheme_computation(target, node.body, module)}))"
     if isinstance(node, IRQiecCase):
@@ -3006,6 +3145,13 @@ def _scheme_value(target: str, node: IRQiecValue) -> str:
         return (
             f"(_qvr-qiec-tuple (map (lambda ({binder}) {_scheme_value(target, node.body)}) "
             f"(iota {_extent_literal(node.extent)})))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        return (
+            f"(_qvr-qiec-fold (_qvr-qiec-extent {_runtime_extent(node.extent, _scheme_data)} "
+            f"qiec-static) {_scheme_value(target, node.initial)} "
+            f"(lambda ({_local_name(node.state.name)} {_local_name(node.index.name)}) "
+            f"{_scheme_value(target, node.body)}) {'#t' if node.collect else '#f'})"
         )
     if isinstance(node, IRQiecLetValue):
         bindings = " ".join(
@@ -3527,6 +3673,31 @@ def _stan_statements(
             )
         )
         return lines
+    if isinstance(node, IRQiecLoop):
+        lines, initial = _stan_expression(
+            node.initial, computation, indent, temporaries
+        )
+        state = _local_name(node.state.name)
+        index = _local_name(node.index.name)
+        following = f"qiec_next_{temporaries[0]}"
+        temporaries[0] += 1
+        state_type = _stan_type(node.state.type)
+        lines.extend(
+            (
+                f"{indent}{state_type} {state} = {initial};",
+                f"{indent}for ({index} in 0:({_extent_literal(node.extent)} - 1)) {{",
+                f"{indent}  {state_type} {following};",
+            )
+        )
+        lines.extend(
+            _stan_statements(
+                node.body, binders, computation, following, indent + "  ", temporaries
+            )
+        )
+        lines.extend((f"{indent}  {state} = {following};", f"{indent}}}"))
+        if target is None:
+            return [*lines, f"{indent}return {state};"]
+        return [*lines, f"{indent}{target} = {state};"]
     raise TypeError("the QIEC capability analyzer admitted a non-pure computation")
 
 
@@ -3643,6 +3814,21 @@ def _stan_expression(
             # The generated identifier is already hygienic; _stan_value
             # renders authored locals through their separate qv_ namespace.
             return name
+        if isinstance(item, IRQiecIndexFold):
+            # The capability analyzer admits a scalar state and no
+            # stacked result, so the fold is one local updated in a loop.
+            initial = expression(item.initial, block, output)
+            state = _local_name(item.state.name)
+            index = _local_name(item.index.name)
+            output.extend(
+                (
+                    f"{block}{_stan_type(item.state.type)} {state} = {initial};",
+                    f"{block}for ({index} in 0:({_extent_literal(item.extent)} - 1)) {{",
+                )
+            )
+            following = expression(item.body, block + "  ", output)
+            output.extend((f"{block}  {state} = {following};", f"{block}}}"))
+            return state
         if isinstance(item, IRQiecPrimitiveApplication):
             return _stan_primitive(
                 item.name,
@@ -3673,6 +3859,8 @@ def _bound_locals(node: IRQiecComputation) -> tuple[IRQiecLocal, ...]:
     """
     if isinstance(node, IRQiecIf):
         return (*_bound_locals(node.then), *_bound_locals(node.otherwise))
+    if isinstance(node, IRQiecLoop):
+        return _bound_locals(node.body)
     if not isinstance(node, IRQiecBind):
         return ()
     found: list[IRQiecLocal] = []

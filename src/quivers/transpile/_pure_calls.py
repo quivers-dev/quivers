@@ -69,6 +69,8 @@ from quivers.qiec.terms import (
     Handle,
     HandlerReturnAddress,
     If,
+    IndexFold,
+    IndexScan,
     InstanceAddress,
     KernelOptionValue,
     LetBinding,
@@ -200,6 +202,11 @@ LOG_MASS_CALL = "$log_mass"
 DISTRIBUTION_CALL = "$distribution"
 CONDITIONAL_CALL = "$conditional"
 APPLY_CALL = "$apply"
+#: The internal let function the compiled runtime runs a pure loop with:
+#: ``$index_fold(extent, initial, state -> index -> next, collect)``,
+#: where ``collect`` is 1 to stack the states after every step and 0 to
+#: keep the last.
+INDEX_FOLD_CALL = "$index_fold"
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -246,6 +253,68 @@ _UNARY_OPERATORS: dict[str, Literal["-", "not"]] = {
 _VALUE_TYPES: tuple[type, ...] = tuple(
     item for item in Value.__value__.__args__ if isinstance(item, type)
 )
+
+
+def unrolled_loop(value: IndexFold | IndexScan) -> Value:
+    """A pure loop at a literal extent as one binding per step.
+
+    A plan states a program as straight-line target statements, which
+    have no loop form, so a loop a program reads becomes a statement per
+    intermediate state. Each step reads the state before it by name, so
+    the statements grow linearly in the extent.
+
+    Parameters
+    ----------
+    value : IndexFold | IndexScan
+        The loop; its extent is an index literal.
+
+    Returns
+    -------
+    Value
+        A ``LetValue`` binding the initial state (unless it is a local or
+        a literal) and the state after every step but a fold's last, whose
+        body is that last step for a fold and the stacked states for a
+        scan.
+
+    Raises
+    ------
+    TypeError
+        If the extent is not a literal natural number.
+    """
+    if not (
+        isinstance(value.extent, IndexLiteral) and isinstance(value.extent.value, int)
+    ):
+        raise TypeError("only a loop at a literal extent unrolls")
+    state, index = value.binders
+    bindings: list[LetBinding] = []
+    current: Value = value.initial
+    if not isinstance(current, Var | LiteralValue):
+        start = Local(name=f"{state.name}_0", type=state.type)
+        bindings.append(LetBinding(binder=start, value=current))
+        current = Var(local=start)
+    scan = isinstance(value, IndexScan)
+    states: list[Value] = []
+    for position in range(value.extent.value):
+        step = replace_locals(
+            value.body,
+            {state: current, index: LiteralValue(value=position, type=INT)},
+        )
+        if not scan and position == value.extent.value - 1:
+            # The last state of a fold is the value itself.
+            current = step
+            break
+        following = Local(name=f"{state.name}_{position + 1}", type=state.type)
+        bindings.append(LetBinding(binder=following, value=step))
+        current = Var(local=following)
+        states.append(current)
+    body = (
+        TensorValue(items=tuple(states), result_type=value.result_type)
+        if scan
+        else current
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=value.result_type)
 
 
 class _LetFloater:
@@ -389,6 +458,10 @@ class _LetFloater:
                 scope[binding.binder] = Var(local=local)
             inner, body = self.value(value.body, scope)
             return (*hoisted, *inner), body
+        if isinstance(value, IndexFold | IndexScan) and isinstance(
+            value.extent, IndexLiteral
+        ):
+            return self.value(unrolled_loop(value), renamed)
         if isinstance(value, Projection):
             inner, source = self.value(value.value, renamed)
             return inner, _component(source, value.position, value.result_type)
@@ -1073,6 +1146,36 @@ def _expression(
                 ),
             )
         return result
+    if isinstance(value, IndexFold | IndexScan):
+        if target != RUNTIME_TARGET:
+            return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
+        if not (
+            isinstance(value.extent, IndexLiteral) and isinstance(value.extent.value, int)
+        ):
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:expression:{type(value).__name__}:{program}"],
+            )
+        state, index = value.binders
+        return LetExprCall(
+            func=INDEX_FOLD_CALL,
+            args=(
+                LetExprLiteral(value=value.extent.value, integral=True),
+                _expression(value.initial, cards, target, program, families=families),
+                LetExprLambda(
+                    param=state.name,
+                    body=LetExprLambda(
+                        param=index.name,
+                        body=_expression(
+                            value.body, cards, target, program, families=families
+                        ),
+                    ),
+                ),
+                LetExprLiteral(
+                    value=1 if isinstance(value, IndexScan) else 0, integral=True
+                ),
+            ),
+        )
     if isinstance(value, ConditionalValue):
         if target == RUNTIME_TARGET:
             return LetExprCall(

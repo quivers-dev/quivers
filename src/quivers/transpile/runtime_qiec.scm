@@ -488,6 +488,31 @@
           (list 'effect request
                 (lambda (value)
                   (_qvr-qiec-bind ((caddr computation) value) continuation captures))))))))
+;; A loop's extent: a literal, or an index term the static arguments close.
+(define (_qvr-qiec-extent extent static-environment)
+  (if (number? extent)
+      extent
+      (let ((term (_qvr-qiec-specialize extent static-environment)))
+        (if (equal? (_qvr-qiec-get term "kind" #f) "index-literal")
+            (_qvr-qiec-get term "value" #f)
+            (error 'qiec "QIEC loop extent is not closed by the static arguments")))))
+;; A pure step at every index; the states after every step when collected.
+(define (_qvr-qiec-fold extent state step collect)
+  (let loop ((position 0) (current state) (states '()))
+    (if (= position extent)
+        (if collect (_qvr-qiec-tuple (reverse states)) current)
+        (let ((following (step current position)))
+          (loop (+ position 1) following (if collect (cons following states) states))))))
+;; A computation at every index, its effects in index order.
+(define (_qvr-qiec-loop extent state step collect captures)
+  (let run ((position 0) (current state) (states '()))
+    (if (= position extent)
+        (_qvr-qiec-pure (if collect (_qvr-qiec-tuple (reverse states)) current))
+        (_qvr-qiec-bind (step current position)
+                        (lambda (following)
+                          (run (+ position 1) following
+                               (if collect (cons following states) states)))
+                        captures))))
 (define (_qvr-qiec-binding? value)
   (and (pair? value)
        (equal? (_qvr-qiec-get value "qiec" #f) "binding")

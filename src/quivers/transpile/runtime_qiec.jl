@@ -423,6 +423,60 @@ function _qvr_qiec_effect(request, static_environment)
     copy_request["handler_states"] = Any[controller["capture"]() for controller in controllers]
     return _QvrQiecEffect(copy_request, _qvr_qiec_pure)
 end
+# A loop's extent: a literal, or an index term the static arguments close.
+function _qvr_qiec_extent(extent, static_environment)
+    extent isa Integer && return extent
+    term = _qvr_qiec_specialize(extent, static_environment)
+    (term isa AbstractDict && get(term, "kind", nothing) == "index-literal") ||
+        error("QIEC loop extent is not closed by the static arguments")
+    return term["value"]
+end
+
+# A pure step at every index; the states after every step when collected.
+function _qvr_qiec_fold(extent, state, step, collect)
+    states = Any[]
+    for position in 0:(extent - 1)
+        state = step(state, position)
+        collect && push!(states, state)
+    end
+    return collect ? Tuple(states) : state
+end
+
+function _qvr_qiec_unwind(states)
+    items = Any[]
+    while states !== nothing
+        push!(items, states[1])
+        states = states[2]
+    end
+    return Tuple(reverse!(items))
+end
+
+# A computation at every index. Steps that return at once run in a host loop;
+# a step that performs an effect continues the loop from its bind, and the
+# collected states are a persistent list, so a resumption taken twice continues
+# each from its own history.
+function _qvr_qiec_loop(extent, state, step, collect, captures=Any[])
+    function run(position, state, states)
+        while position < extent
+            computation = step(state, position)
+            if !(computation isa _QvrQiecPure)
+                at = position
+                kept = states
+                return _qvr_qiec_bind(
+                    computation,
+                    following -> run(at + 1, following, collect ? (following, kept) : kept),
+                    captures,
+                )
+            end
+            state = computation.value
+            position += 1
+            collect && (states = (state, states))
+        end
+        return _qvr_qiec_pure(collect ? _qvr_qiec_unwind(states) : state)
+    end
+    return run(0, state, nothing)
+end
+
 function _qvr_qiec_bind(comp, continuation, captures=Any[])
     comp isa _QvrQiecPure && return continuation(comp.value)
     (comp isa _QvrQiecCall || comp isa _QvrQiecBind) && return _QvrQiecBind(comp, continuation, Any[captures...])

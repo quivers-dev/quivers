@@ -1429,6 +1429,41 @@ class IRQiecLetValue(IRQiecValue):
     kind: Literal["let"] = "let"
 
 
+class IRQiecIndexFold(IRQiecValue):
+    """A pure step applied at every index of an axis, threading a state.
+
+    Parameters
+    ----------
+    state
+        The local the step reads the current state through.
+    index
+        The ``Int`` local the step reads the current index through.
+    extent
+        The number of steps.
+    initial
+        The state before the first step.
+    body
+        The next state.
+    collect
+        Whether the value is the states after every step, stacked along
+        a leading axis of the extent (a scan), rather than the last state
+        (a fold).
+    result_type
+        The value's type.
+    kind
+        The discriminator; always ``"index-fold"``.
+    """
+
+    state: IRQiecLocal
+    index: IRQiecLocal
+    extent: IRQiecStatic
+    initial: IRQiecValue
+    body: IRQiecValue
+    collect: bool
+    result_type: IRQiecStatic
+    kind: Literal["index-fold"] = "index-fold"
+
+
 class IRQiecTransportValue(IRQiecValue):
     """Transport of a value along kernel-checked equality evidence.
 
@@ -1758,6 +1793,41 @@ class IRQiecMask(IRQiecComputation):
     instance: IRQiecId
     body: IRQiecComputation
     kind: Literal["mask"] = "mask"
+
+
+class IRQiecLoop(IRQiecComputation):
+    """A computation run at every index of an axis, threading a state.
+
+    Parameters
+    ----------
+    state
+        The local the body reads the current state through.
+    index
+        The ``Int`` local the body reads the current index through.
+    extent
+        The number of steps.
+    initial
+        The state before the first step.
+    body
+        The step; it returns the next state, and its effects run in index
+        order.
+    collect
+        Whether the result is the states after every step, stacked along a
+        leading axis of the extent, rather than the last state.
+    result_type
+        The result's type.
+    kind
+        The discriminator; always ``"loop"``.
+    """
+
+    state: IRQiecLocal
+    index: IRQiecLocal
+    extent: IRQiecStatic
+    initial: IRQiecValue
+    body: IRQiecComputation
+    collect: bool
+    result_type: IRQiecStatic
+    kind: Literal["loop"] = "loop"
 
 
 class IRQiecFieldDef(dx.Model):
@@ -2623,6 +2693,17 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             body=cast(IRQiecValue, _convert(value.body)),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
+    if isinstance(value, tm.IndexFold | tm.IndexScan):
+        state, index = value.binders
+        return IRQiecIndexFold(
+            state=cast(IRQiecLocal, _convert(state)),
+            index=cast(IRQiecLocal, _convert(index)),
+            extent=cast(IRQiecStatic, _convert(value.extent)),
+            initial=cast(IRQiecValue, _convert(value.initial)),
+            body=cast(IRQiecValue, _convert(value.body)),
+            collect=isinstance(value, tm.IndexScan),
+            result_type=cast(IRQiecStatic, _convert(value.result_type)),
+        )
     if isinstance(value, tm.LetValue):
         return IRQiecLetValue(
             bindings=tuple(
@@ -2786,6 +2867,17 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             value=cast(IRQiecValue, _convert(value.value)),
             origin=cast(IRQiecSourceOrigin, _convert(value.origin)),
             arguments=cast(tuple[IRQiecValue, ...], _convert(value.arguments)),
+        )
+    if isinstance(value, tm.Loop):
+        state, index = value.binders
+        return IRQiecLoop(
+            state=cast(IRQiecLocal, _convert(state)),
+            index=cast(IRQiecLocal, _convert(index)),
+            extent=cast(IRQiecStatic, _convert(value.extent)),
+            initial=cast(IRQiecValue, _convert(value.initial)),
+            body=cast(IRQiecComputation, _convert(value.body)),
+            collect=value.collect,
+            result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.Mask):
         return IRQiecMask(
@@ -3178,6 +3270,7 @@ type QiecFeature = Literal[
     "projective-tree-partition",
     "dpp-log-prob",
     "symbolic-traverse",
+    "loop",
     "directed-tree-log-partition",
     "rowwise",
     "tensor-kernel",
@@ -3338,6 +3431,7 @@ _GENERIC_RUNTIME = QiecTargetCapabilities(
             "reduction",
             "rowwise",
             "comprehension",
+            "loop",
             "let",
             "evidence",
             "transport",
@@ -3380,6 +3474,7 @@ _STAN_STATIC = QiecTargetCapabilities(
             "call",
             "recursion",
             "let",
+            "loop",
         }
     )
 )
@@ -3580,6 +3675,14 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecComprehension):
             required.add("comprehension")
             value(item.body)
+        elif isinstance(item, IRQiecIndexFold):
+            required.add("loop")
+            if item.collect:
+                required.add("tensor")
+            if not _is_scalar_type(item.state.type):
+                required.add("non-scalar-parameter")
+            value(item.initial)
+            value(item.body)
         elif isinstance(item, IRQiecLetValue):
             required.add("let")
             for binding in item.bindings:
@@ -3633,6 +3736,14 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
             visit(item.body)
         elif isinstance(item, IRQiecMask):
             required.add("tunnel")
+            visit(item.body)
+        elif isinstance(item, IRQiecLoop):
+            required.add("loop")
+            if item.collect:
+                required.add("tensor")
+            if not _is_scalar_type(item.state.type):
+                required.add("non-scalar-parameter")
+            value(item.initial)
             visit(item.body)
 
     visit(node)
@@ -4124,7 +4235,7 @@ def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
 def _traverse_bodies(module: QiecModule) -> tuple[StableId, ...]:
     """Find traversals over a symbolic extent in computations and handlers."""
     return _native_term_bodies(
-        module, lambda node: isinstance(node, tm.Traverse | tm.IndexFold)
+        module, lambda node: isinstance(node, tm.Traverse)
     )
 
 
@@ -4540,6 +4651,8 @@ __all__ = [
     "IRQiecKernelOption",
     "IRQiecTensorKernel",
     "IRQiecComprehension",
+    "IRQiecIndexFold",
+    "IRQiecLoop",
     "IRQiecLetBinding",
     "IRQiecLetValue",
     "IRQiecTransportValue",

@@ -201,10 +201,11 @@ def test_the_checked_body_is_one_call_whatever_the_extent(generic):
     assert _nodes(doubled.body, Call) == 1
     total = _computation(generic, "total")
     assert _nodes(total.body, IndexFold) == 1
-    # a literal extent keeps its unrolled form: one call per item, no loop
+    # a literal traversal keeps its unrolled form, one call per item, and
+    # a fold is one loop at any extent
     literal = _computation(generic, "literal")
     assert _nodes(literal.body, Traverse) == 0
-    assert _nodes(literal.body, IndexFold) == 0
+    assert _nodes(literal.body, IndexFold) == 1
     assert _nodes(literal.body, Call) == 3
 
 

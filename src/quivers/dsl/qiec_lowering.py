@@ -9626,6 +9626,19 @@ class _Elaborator(
                     f"{function_arg.name!r} is neither a lambda nor a function",
                     code="qiec-primitive",
                 )
+            signature = self.computation_signatures.get(function_arg.name)
+            if (
+                signature is not None
+                and self._function_value(function_arg.name, context) is None
+                and len(signature.parameters) != 2
+            ):
+                self._fail(
+                    function_arg,
+                    f"`{function_arg.name}` takes {len(signature.parameters)} "
+                    f"parameter(s); {name} applies it to the accumulator and "
+                    "the item",
+                    code="qiec-primitive",
+                )
             accumulator_name = self._fresh_anf_name("acc", context)
             item_name = self._fresh_anf_name("item", context)
             line, col = function_arg.line, function_arg.col
