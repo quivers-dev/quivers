@@ -672,8 +672,12 @@ diagonal and $L L^\top = a$, of each matrix in the last two axes of a real tenso
 two extents agree. Only the lower triangle of $a$ is read. It costs O(n^3) for an
 $n$-by-$n$ matrix and is differentiable, so `matmul(cholesky(K), z)` with standard-Normal
 `z` draws from $\mathcal N(0, K)$ in non-centered form. A matrix that is not numerically
-positive definite has no factor, and its entries are not numbers, so a sampler rejects that
-proposal. Transpile targets refuse `cholesky`. `layer_norm(v)` and `rms_norm(v)` normalize each row along the last axis and keep
+positive definite has no factor: the run fails with the code `linalg:singular-system` rather
+than returning entries that are not numbers. Pyro, NumPyro and Edward2 spell `cholesky` with
+their libraries' factorizations, and the other targets refuse it. `cholesky` is one of the
+[dense linear-algebra builtins](../reference/qvr/linear-algebra.md), which also solve, invert,
+decompose, and take determinants, matrix functions, and norms of batched matrices.
+`layer_norm(v)` and `rms_norm(v)` normalize each row along the last axis and keep
 the shape: `layer_norm(v)` is
 $(v - \bar v) / \sqrt{\overline{(v - \bar v)^2} + \epsilon}$, with the biased variance as
 `torch.nn.functional.layer_norm` computes it [@ba2016layer], and `rms_norm(v)` is

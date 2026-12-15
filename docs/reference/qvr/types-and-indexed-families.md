@@ -463,6 +463,7 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `real(c)`, `int(c)` | read a `Bool` as one or zero |
 | `matmul(a, b)` | sum the last axis of `a` against the first axis of a vector or matrix `b` |
 | `cholesky(a)` | the lower Cholesky factor of each symmetric positive-definite matrix in the last two axes of a real tensor |
+| `solve`, `inverse`, `eigh`, `svd`, `qr`, `expm`, ... | the [dense linear-algebra builtins](linear-algebra.md), batched over leading axes |
 | `layer_norm(v)`, `rms_norm(v)` | normalize each row along the last axis, with an optional real `eps` |
 
 The Torch evaluator can reduce the last axis of a dense floating-point

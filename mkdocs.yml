@@ -231,6 +231,7 @@ nav:
         - Records, variants, and function values: reference/qvr/records-variants-and-functions.qvr.md
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
+        - Dense linear algebra: reference/qvr/linear-algebra.md
       - Computations, effects, and programs:
         - Computations: reference/qvr/computations.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
