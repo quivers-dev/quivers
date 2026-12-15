@@ -37,18 +37,24 @@ import torch
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.kernel_functions import KernelFunction, StructureValue
 from quivers.qiec.kinds import NAT
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
     COMPLEX,
+    AbstractAxisExtent,
     AxisExtent,
     IndexLiteral,
+    IndexProduct,
+    IndexSum,
     IndexTerm,
+    IndexVariable,
     REAL,
     RecordType,
     RowField,
     TypeExpr,
     TypeRow,
+    multiply_indices,
     product_type,
     render_static,
 )
@@ -59,8 +65,16 @@ type OptionKind = Literal["bool", "int", "float", "str", "index"]
 type HostOption = bool | int | float | str
 """An option as an implementation reads it: index options are evaluated to ints."""
 
-type KernelOutput = torch.Tensor | tuple[torch.Tensor, ...]
-"""What an implementation returns: one tensor, or one per declared output."""
+type KernelOutput = torch.Tensor | tuple[torch.Tensor, ...] | StructureValue
+"""What an implementation returns: one tensor, one per declared output, or
+for a kernel whose result has a structure operand's type, a value as the
+runtime holds that type."""
+
+type OperandKind = Literal["tensor", "function", "structure"]
+"""What an operand is: a tensor, a function value, or a first-order value."""
+
+type KernelOperand = torch.Tensor | KernelFunction | StructureValue
+"""An operand as an implementation receives it."""
 
 
 class KernelTypeError(Exception):
@@ -126,10 +140,29 @@ class OperandSpec(QiecModel):
     optional
         Whether a call may omit it. Optional operands follow the required
         ones.
+    kind
+        What the implementation receives: a tensor (``"tensor"``); a
+        function value (``"function"``), as a
+        [`KernelFunction`][quivers.qiec.kernel_functions.KernelFunction];
+        or a value of any first-order type, a tensor or a record or
+        product of them (``"structure"``), as the runtime holds it.
+    expects
+        For a function operand, the function type the call needs, given
+        the call's typing: the types of the other operands in declared
+        order (``None`` for a function operand or an omitted optional one)
+        and the options with their defaults. Lowering elaborates
+        the operand at this type, which fixes the parameter types of an
+        anonymous function and the static arguments of a polymorphic
+        computation named as the operand; the rule still checks the
+        operand's type.
     """
 
     name: str
     optional: bool = False
+    kind: OperandKind = "tensor"
+    expects: Callable[[KernelTyping], TypeExpr] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 class OptionSpec(QiecModel):
@@ -177,18 +210,21 @@ class KernelTyping(QiecModel):
 
 
 class KernelCall(QiecModel):
-    """What a kernel's implementation reads: tensors and host options.
+    """What a kernel's implementation reads: operands and host options.
 
     Parameters
     ----------
     operands
-        The operand tensors in declared order, ``None`` for an omitted
-        optional operand.
+        The operands in declared order, ``None`` for an omitted optional
+        operand: a tensor for a tensor operand, a
+        [`KernelFunction`][quivers.qiec.kernel_functions.KernelFunction]
+        for a function operand, and the runtime's value for a structure
+        operand.
     options
         Every option by name with index options evaluated to integers.
     """
 
-    operands: tuple[torch.Tensor | None, ...] = dx.field(
+    operands: tuple[KernelOperand | None, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     options: Mapping[str, HostOption] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -224,6 +260,12 @@ class KernelNative(KernelSpelling):
     outputs
         For a record result, the positions of the declared outputs in the
         tuple the target's function returns, in declared output order.
+    ranks
+        For a function that takes no leading batch axes, the ranks each
+        operand may have, in declared order (empty for an operand of any
+        rank the kernel accepts); a call whose operands have other ranks
+        is refused for the target. Empty when the function batches as the
+        kernel does.
     kind
         The discriminator; always ``"native"``.
     """
@@ -241,6 +283,9 @@ class KernelNative(KernelSpelling):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     outputs: tuple[int, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    ranks: tuple[tuple[int, ...], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     kind: Literal["native"] = "native"
 
 
@@ -312,7 +357,8 @@ class TensorKernelSpec(QiecModel):
     name: str
     family: str
     summary: str
-    operands: tuple[OperandSpec, ...]
+    # Held opaquely, so an operand's function-valued `expects` is kept.
+    operands: tuple[OperandSpec, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     options: tuple[OptionSpec, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
@@ -671,12 +717,33 @@ def smaller_axis(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
     return first if left <= right else second
 
 
+def _positional(axis: IndexTerm) -> bool:
+    """Whether an axis is a positional extent, a Nat size.
+
+    Parameters
+    ----------
+    axis : IndexTerm
+        The axis.
+
+    Returns
+    -------
+    bool
+        True for a Nat literal, variable, sum, or product.
+    """
+    if type(axis) is IndexLiteral:
+        return isinstance(axis.value, int) and not isinstance(axis.value, bool)
+    return isinstance(axis, IndexVariable | IndexSum | IndexProduct) and (
+        axis.sort == NAT
+    )
+
+
 def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
     """The axis that enumerates pairs of entries of two axes, first-major.
 
-    Two positional extents give the positional extent of their product;
-    two axes named by finite types give the axis over the product type,
-    whose canonical order is the first type's major.
+    Two positional extents give the positional extent of their product, a
+    size polynomial when either is symbolic; two axes named by finite types
+    give the axis over the product type, whose canonical order is the first
+    type's major, abstract when either type reaches an abstract alphabet.
 
     Parameters
     ----------
@@ -693,8 +760,7 @@ def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
     Raises
     ------
     KernelTypeError
-        If the axes mix a named and a positional extent, or either
-        extent is abstract, whose product the index sort cannot state.
+        If the axes mix a named and a positional extent.
     """
     if (
         isinstance(first, AxisExtent)
@@ -709,13 +775,18 @@ def axis_product(kernel: str, first: IndexTerm, second: IndexTerm) -> IndexTerm:
             sort=NAT,
             axis=product_type(first.axis, second.axis),
         )
-    if (
-        type(first) is IndexLiteral
-        and type(second) is IndexLiteral
-        and isinstance(first.value, int)
-        and isinstance(second.value, int)
+    if isinstance(first, AxisExtent | AbstractAxisExtent) and isinstance(
+        second, AxisExtent | AbstractAxisExtent
     ):
-        return IndexLiteral(value=first.value * second.value, sort=NAT)
+        left, right = first.axis, second.axis
+        if isinstance(left, TypeExpr.__value__) and isinstance(
+            right, TypeExpr.__value__
+        ):
+            # A product reaching an abstract alphabet has the cardinality
+            # of its components once the alphabet is fixed.
+            return AbstractAxisExtent(axis=product_type(left, right))
+    if _positional(first) and _positional(second):
+        return multiply_indices(first, second)
     raise KernelTypeError(
         f"kernel:{kernel}:axis-product",
         f"{kernel} needs the product of the axes {render_static(first)} and "
