@@ -136,6 +136,22 @@ def test_flatten_is_row_major_and_unflatten_undoes_it() -> None:
     assert _run(module, "middle", (cube,)) == expected
 
 
+def test_a_split_is_written_as_a_size() -> None:
+    """``inner`` takes a size of static binders, and ``outer`` is the quotient.
+
+    Mutation caught: an option reader that accepts only a literal or a bare
+    binder, so ``nat_mul(m, 2)`` is refused as not static.
+    """
+    module = _module(
+        "define split[n : Nat, m : Nat](x : Real[Fin nat_mul(n, nat_mul(m, 2))]) : "
+        "Real[Fin n, Fin nat_mul(m, 2)] !{} =\n"
+        "    return unflatten(x, inner=nat_mul(m, 2))\n"
+    )
+    entries = tuple(float(entry) for entry in range(12))
+    rows = (entries[0:4], entries[4:8], entries[8:12])
+    assert _run(module, "split", (entries,), ("n=3", "m=2")) == rows
+
+
 @pytest.mark.parametrize(
     ("body", "code"),
     [

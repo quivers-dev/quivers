@@ -658,6 +658,52 @@ _SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
 _CONTEXTUAL_LIFTS = frozenset({"lift_first", "lift_second"})
 
 
+def _static_index(argument: surface.LetExprNode) -> surface.QiecIndexExpr | None:
+    """The Nat index an expression writes, if it writes one.
+
+    A static binder, a natural-number literal, and a size operation of
+    such indices (``nat_add(m, 1)``, ``nat_mul(n, m)``) are indices; any
+    other expression is not.
+
+    Parameters
+    ----------
+    argument : surface.LetExprNode
+        The authored expression.
+
+    Returns
+    -------
+    surface.QiecIndexExpr or None
+        The index it writes, or ``None``.
+    """
+    if isinstance(argument, surface.LetExprVar):
+        return surface.QiecIndexName(
+            name=argument.name, line=argument.line, col=argument.col
+        )
+    if (
+        isinstance(argument, surface.LetExprLiteral)
+        and argument.integral
+        and argument.value >= 0
+    ):
+        return surface.QiecIndexLiteral(
+            value=int(argument.value), line=argument.line, col=argument.col
+        )
+    if (
+        isinstance(argument, surface.LetExprCall)
+        and argument.func in _SIZE_OPERATIONS
+        and not any(argument.arg_names)
+    ):
+        operands = tuple(_static_index(operand) for operand in argument.args)
+        if any(operand is None for operand in operands):
+            return None
+        return surface.QiecIndexApplication(
+            constructor=argument.func,
+            arguments=tuple(operand for operand in operands if operand is not None),
+            line=argument.line,
+            col=argument.col,
+        )
+    return None
+
+
 def _contextual_rule_call(
     authored: surface.QiecCallComputation,
 ) -> tuple[surface.QiecCallComputation, surface.QiecValue, bool] | None:
@@ -6453,13 +6499,7 @@ class _Elaborator(
                 )
             if len(names) != len(authored.args):
                 raise TypeError("each family argument must have one source name")
-            # A first-class GP binds a materialized mean and kernel.
-            # The model-morphism recipe builds those values from its grid.
-            schemas = (
-                (record.parameter_names,)
-                if record.name == "GP"
-                else family_parameterizations(authored.func, record.parameter_names)
-            )
+            schemas = family_parameterizations(authored.func, record.parameter_names)
             _select_parameterization(authored.func, names, schemas)
             aliases = PARAMETER_ALIASES.get(authored.func, {})
             return tuple(record.parameter(aliases.get(name, name)) for name in names)
@@ -7602,19 +7642,13 @@ class _Elaborator(
         literal = literal_option(argument)
         if literal is not None:
             return literal
-        if isinstance(argument, surface.LetExprVar):
-            return self._lower_index(
-                surface.QiecIndexName(
-                    name=argument.name, line=argument.line, col=argument.col
-                ),
-                NAT,
-                scope,
-                static_bindings,
-            )
+        index = _static_index(argument)
+        if index is not None:
+            return self._lower_index(index, NAT, scope, static_bindings)
         self._fail(
             authored,
-            f"{authored.func}'s option {name!r} is static: write a literal or "
-            "a static Nat binder",
+            f"{authored.func}'s option {name!r} is static: write a literal, "
+            "a static Nat binder, or a size of them",
             code=f"kernel:{authored.func}:option",
         )
 
