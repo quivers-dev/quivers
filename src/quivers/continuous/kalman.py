@@ -47,7 +47,9 @@ definite where a factorization needs it raises
 
 from __future__ import annotations
 
+import functools
 import math
+from collections.abc import Sequence
 from typing import Literal
 
 import torch
@@ -141,6 +143,27 @@ def covariance_of(form: SpreadForm, value: torch.Tensor, width: int) -> torch.Te
     return torch.cholesky_solve(identity, factor)
 
 
+@functools.cache
+def _identity(width: int, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
+    """The identity matrix of a width, made once per dtype and device.
+
+    Parameters
+    ----------
+    width : int
+        The number of rows.
+    dtype : torch.dtype
+        Its dtype.
+    device : torch.device
+        Its device.
+
+    Returns
+    -------
+    torch.Tensor
+        ``I``, ``(width, width)``; never written to.
+    """
+    return torch.eye(width, dtype=dtype, device=device)
+
+
 def _symmetric(matrix: torch.Tensor) -> torch.Tensor:
     """The symmetric part of each matrix.
 
@@ -172,6 +195,8 @@ def _apply(matrix: torch.Tensor, vector: torch.Tensor) -> torch.Tensor:
     torch.Tensor
         ``(..., m)``.
     """
+    if matrix.dim() == 2 and vector.dim() == 1:
+        return matrix @ vector
     return (matrix @ vector.unsqueeze(-1)).squeeze(-1)
 
 
@@ -200,11 +225,13 @@ def predict(
     Returns
     -------
     tuple[torch.Tensor, torch.Tensor]
-        The predicted mean ``F m + c`` and covariance ``F P F^T + Q``.
+        The predicted mean ``F m + c`` and covariance ``F P F^T + Q``. The
+        covariance is symmetric up to rounding: the update that reads it
+        factors one triangle and symmetrizes its own result.
     """
     predicted = _apply(transition, mean) + offset
     spread = transition @ covariance @ transition.transpose(-1, -2) + noise
-    return predicted, _symmetric(spread)
+    return predicted, spread
 
 
 def _tempering(
@@ -250,11 +277,11 @@ def _evidence(factor: torch.Tensor, residual: torch.Tensor) -> torch.Tensor:
     """
     whitened = torch.linalg.solve_triangular(
         factor, residual.unsqueeze(-1), upper=False
-    ).squeeze(-1)
+    )
     log_determinant = 2.0 * torch.log(torch.diagonal(factor, dim1=-2, dim2=-1)).sum(-1)
     width = int(residual.shape[-1])
     return -0.5 * (
-        (whitened * whitened).sum(-1) + log_determinant + width * _LOG_TWO_PI
+        (whitened * whitened).sum((-2, -1)) + log_determinant + width * _LOG_TWO_PI
     )
 
 
@@ -307,8 +334,10 @@ def update(
     )
     scaled = noise if safe is None else noise / safe[..., None, None]
     loaded = loading @ covariance
-    innovation = _symmetric(loaded @ loading.transpose(-1, -2) + scaled)
-    unit = torch.eye(width, dtype=innovation.dtype, device=innovation.device)
+    # The factorization reads one triangle, so the innovation is not
+    # symmetrized.
+    innovation = loaded @ loading.transpose(-1, -2) + scaled
+    unit = _identity(width, innovation.dtype, innovation.device)
     if missing is not None:
         # A missing observation is not conditioned on, so its innovation,
         # which may be singular, is never factored.
@@ -321,10 +350,10 @@ def update(
     # K^T = S^{-1} H P, so the gain is K = P H^T S^{-1}.
     gain = torch.cholesky_solve(loaded, factor).transpose(-1, -2)
     updated_mean = mean + _apply(gain, residual)
-    identity = torch.eye(
-        int(mean.shape[-1]), dtype=covariance.dtype, device=covariance.device
+    complement = (
+        _identity(int(mean.shape[-1]), covariance.dtype, covariance.device)
+        - gain @ loading
     )
-    complement = identity - gain @ loading
     updated = _symmetric(
         complement @ covariance @ complement.transpose(-1, -2)
         + gain @ scaled @ gain.transpose(-1, -2)
@@ -641,9 +670,97 @@ def smooth(
     return torch.stack(means, dim=-2), torch.stack(covariances, dim=-3)
 
 
+def filter_fixed(
+    mean: torch.Tensor,
+    covariance: torch.Tensor,
+    transition: torch.Tensor,
+    offset: torch.Tensor,
+    noise: torch.Tensor,
+    observations: Sequence[
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+    ],
+    positions: Sequence[int],
+) -> torch.Tensor:
+    """The log likelihood of a filter whose coefficients read no position.
+
+    The same recursion as [`predict`][quivers.continuous.kalman.predict]
+    then [`update`][quivers.continuous.kalman.update] at every position, with
+    every observation scored at weight one, written as one loop whose
+    transposes and identities are formed once rather than at every step.
+
+    Parameters
+    ----------
+    mean : torch.Tensor
+        The message before the first position, ``(d,)``.
+    covariance : torch.Tensor
+        Its covariance, ``(d, d)``.
+    transition, offset, noise : torch.Tensor
+        ``F``, ``c``, and ``Q``.
+    observations : Sequence[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]
+        For each observation of a position, in order: its values at every
+        position ``(T, k)``, ``H``, ``d``, and ``R``.
+    positions : Sequence[int]
+        The positions, in the order the filter visits them.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log p(y_0, ..., y_{T-1})``, ``()``.
+
+    Raises
+    ------
+    SingularSystem
+        If an innovation covariance is not positive definite.
+    """
+    width = int(mean.shape[-1])
+    identity = _identity(width, covariance.dtype, covariance.device)
+    transposed = transition.transpose(-1, -2)
+    terms = [
+        (
+            values,
+            loading,
+            loading.transpose(-1, -2),
+            level,
+            spread,
+            0.5 * int(loading.shape[-2]) * _LOG_TWO_PI,
+        )
+        for values, loading, level, spread in observations
+    ]
+    total = torch.zeros((), dtype=mean.dtype, device=mean.device)
+    for position in positions:
+        mean = transition @ mean + offset
+        covariance = transition @ covariance @ transposed + noise
+        for values, loading, loading_t, level, spread, constant in terms:
+            loaded = loading @ covariance
+            factor = _cholesky(
+                loaded @ loading_t + spread,
+                "kalman_update",
+                "the innovation covariance H P H^T + R",
+            )
+            residual = values[position] - loading @ mean - level
+            whitened = torch.linalg.solve_triangular(
+                factor, residual.unsqueeze(-1), upper=False
+            )
+            total = (
+                total
+                - 0.5 * (whitened * whitened).sum()
+                - torch.log(torch.diagonal(factor)).sum()
+                - constant
+            )
+            gain = torch.cholesky_solve(loaded, factor).transpose(-1, -2)
+            mean = mean + gain @ residual
+            complement = identity - gain @ loading
+            covariance = complement @ covariance @ complement.transpose(
+                -1, -2
+            ) + gain @ spread @ gain.transpose(-1, -2)
+            covariance = 0.5 * (covariance + covariance.transpose(-1, -2))
+    return total
+
+
 __all__ = [
     "SpreadForm",
     "covariance_of",
+    "filter_fixed",
     "predict",
     "predict_factor",
     "smooth",

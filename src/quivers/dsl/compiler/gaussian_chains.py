@@ -19,12 +19,20 @@ then sums the states out.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 
 import didactic.api as dx
 import torch
 
+from quivers._traced import opaque_call
 from quivers._values import OPAQUE_BY_IDENTITY
-from quivers.continuous.kalman import SpreadForm, covariance_of, predict, update
+from quivers.continuous.kalman import (
+    SpreadForm,
+    covariance_of,
+    filter_fixed,
+    predict,
+    update,
+)
 
 type Env = dict[str, torch.Tensor]
 """The values one run binds, by name."""
@@ -220,6 +228,36 @@ def log_marginal(program: GaussianChainProgram, outer: Env) -> torch.Tensor:
     quivers.qiec.tensor_kernels.SingularSystem
         If a covariance is not positive definite.
     """
+    tensors = {
+        name: value for name, value in outer.items() if isinstance(value, torch.Tensor)
+    }
+    # A recorded run keeps the recursion as one call, so a traced graph
+    # replays the loop instead of holding every position's operations.
+    return opaque_call(partial(_filtered, program), tensors)
+
+
+def _filtered(program: GaussianChainProgram, outer: Env) -> torch.Tensor:
+    """Run the filter over a run's positions.
+
+    Parameters
+    ----------
+    program : GaussianChainProgram
+        The compiled chain.
+    outer : Env
+        The tensors the scanning program binds in the run.
+
+    Returns
+    -------
+    torch.Tensor
+        ``log p(o_1, ..., o_T)``, of shape ``(1,)``.
+
+    Raises
+    ------
+    ValueError
+        If an observed sequence does not have one value per position.
+    quivers.qiec.tensor_kernels.SingularSystem
+        If a covariance is not positive definite.
+    """
     env: Env = dict(outer)
     for label, name in program.labels.items():
         if name in outer:
@@ -256,44 +294,67 @@ def log_marginal(program: GaussianChainProgram, outer: Env) -> torch.Tensor:
     covariance = torch.zeros(width, width, dtype=mean.dtype, device=mean.device)
     total = torch.zeros((), dtype=mean.dtype, device=mean.device)
     order = range(length - 1, -1, -1) if program.reverse else range(length)
-    fixed_transition: _Coefficients | None = None
-    fixed_observations: list[_Coefficients] | None = None
-    for position in order:
+    responses = [
+        (
+            entries
+            if observation.response == program.entry
+            else sequences[observation.response]
+        ).to(mean.dtype)
+        for observation in program.observations
+    ]
+
+    def read(position: int) -> tuple[_Coefficients, list[_Coefficients]]:
         here = dict(env)
         here[program.entry] = entries[position]
         for name, values in sequences.items():
             here[name] = values[position]
-        if fixed_transition is None:
-            coefficients = _transition(program, here, like)
-            if not program.transition_varies:
-                fixed_transition = coefficients
-        else:
-            coefficients = fixed_transition
+        return _transition(program, here, like), _observations(program, here, like)
+
+    if length == 0:
+        return total.reshape(1)
+    # Coefficients that read no position are read once, at the first.
+    transition, observations = read(order[0])
+    if (
+        not program.transition_varies
+        and not program.observation_varies
+        and all(item.weight is None for item in observations)
+    ):
+        total = filter_fixed(
+            mean,
+            covariance,
+            transition.matrix,
+            transition.offset,
+            transition.covariance,
+            [
+                (values.reshape(length, -1), item.matrix, item.offset, item.covariance)
+                for values, item in zip(responses, observations, strict=True)
+            ],
+            order,
+        )
+        return total.reshape(1)
+    for position in order:
+        if program.transition_varies or program.observation_varies:
+            varying_transition, varying_observations = read(position)
+            if program.transition_varies:
+                transition = varying_transition
+            if program.observation_varies:
+                observations = varying_observations
         mean, covariance = predict(
             mean,
             covariance,
-            coefficients.matrix,
-            coefficients.offset,
-            coefficients.covariance,
+            transition.matrix,
+            transition.offset,
+            transition.covariance,
         )
-        if fixed_observations is None:
-            observations = _observations(program, here, like)
-            if not program.observation_varies:
-                fixed_observations = observations
-        else:
-            observations = fixed_observations
-        for observation, loading in zip(
-            program.observations, observations, strict=True
-        ):
-            value = _vector(here[observation.response]).to(mean.dtype)
+        for values, item in zip(responses, observations, strict=True):
             mean, covariance, evidence = update(
                 mean,
                 covariance,
-                value,
-                loading.matrix,
-                loading.offset,
-                loading.covariance,
-                loading.weight,
+                _vector(values[position]),
+                item.matrix,
+                item.offset,
+                item.covariance,
+                item.weight,
             )
             total = total + evidence
     return total.reshape(1)
