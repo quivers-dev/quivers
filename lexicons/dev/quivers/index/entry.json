@@ -23,7 +23,7 @@
           "status": {
             "type": "string",
             "knownValues": ["active", "deprecated", "transferred"],
-            "description": "Where the grant stands: in use, discouraged (resolution follows it and qvr lock reports it), or repointed at the package's new publisher."
+            "description": "Where the grant stands: in use; discouraged (resolution follows it and qvr lock reports it); or transferred, recorded by indexes that granted the name before an established succession joined the package to another publication. Resolution follows successions from the granted package, so an index need not repoint the grant."
           },
           "createdAt": { "type": "string", "format": "datetime" }
         }

@@ -23,6 +23,11 @@
             "maxLength": 640,
             "description": "A short, single-line plain-text description shown in the index."
           },
+          "source": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The repository new versions are published from, when it differs from the package record's source. Each version record names its own repository and commit."
+          },
           "tags": {
             "type": "array",
             "maxLength": 12,

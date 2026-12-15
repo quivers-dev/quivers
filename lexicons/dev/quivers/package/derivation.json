@@ -1,0 +1,61 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.derivation",
+  "description": "A claim, in the repository that publishes the target releases, that their exported symbols were taken, renamed, or adapted from the exported symbols of the source releases, or derived from files at a commit. Version histories never join. It takes effect for sources of other accounts when each endorses it or a trusted index attests for it.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["sources", "targets", "pairs", "createdAt"],
+        "properties": {
+          "sources": {
+            "type": "array",
+            "maxLength": 64,
+            "items": { "type": "ref", "ref": "dev.quivers.provenance.defs#release" },
+            "description": "The source releases. A claim whose sources are all files lists none here."
+          },
+          "targets": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 64,
+            "items": { "type": "ref", "ref": "dev.quivers.provenance.defs#release" },
+            "description": "Releases published by this repository's account."
+          },
+          "pairs": {
+            "type": "array",
+            "maxLength": 8192,
+            "items": { "type": "ref", "ref": "dev.quivers.provenance.defs#pair" },
+            "description": "The relation between source and target symbols. Every pair of a source and a target symbol with equal kind, identity, and body must appear."
+          },
+          "dropped": {
+            "type": "array",
+            "maxLength": 8192,
+            "items": { "type": "ref", "ref": "dev.quivers.provenance.defs#dropped" }
+          },
+          "complete": {
+            "type": "array",
+            "maxLength": 64,
+            "items": { "type": "integer", "minimum": 0 },
+            "description": "Indexes of sources every exported symbol of which this claim, with the other established claims about that source, relates or drops."
+          },
+          "fileSources": {
+            "type": "array",
+            "maxLength": 64,
+            "items": { "type": "ref", "ref": "dev.quivers.provenance.defs#fileSource" },
+            "description": "Files at a commit that target symbols were derived from."
+          },
+          "fromFiles": {
+            "type": "array",
+            "maxLength": 8192,
+            "items": { "type": "ref", "ref": "dev.quivers.provenance.defs#fromFile" },
+            "description": "Target symbols derived from the file sources. No label applies: a file is not an exported symbol."
+          },
+          "note": { "type": "string", "maxLength": 2048, "maxGraphemes": 512 },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

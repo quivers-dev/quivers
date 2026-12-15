@@ -23,7 +23,7 @@
           "source": {
             "type": "string",
             "maxLength": 2048,
-            "description": "The repository its versions' sources are published from."
+            "description": "The repository the package was first published from. Each version record names its own repository; the package's metadata record may name the current one."
           },
           "createdAt": { "type": "string", "format": "datetime" }
         }

@@ -737,9 +737,14 @@ skip yanked releases. Builds keep using the records and commits pinned in
 their lockfiles. The separate yank record lets an exact `qvr docs` lookup keep
 finding the release documentation.
 
-The record schemas ship as lexicons in `quivers/packages/lexicons/`.
+The record schemas are [atproto lexicons](https://atproto.com/specs/lexicon),
+published under the quivers.dev account as `com.atproto.lexicon.schema` records
+and resolvable by NSID. The repository keeps them in its `lexicons/` directory,
+one file per NSID at the path its segments name (`dev.quivers.package.version`
+is `lexicons/dev/quivers/package/version.json`). The wheel does not ship them.
 [`Publisher`][quivers.packages.atindex.Publisher] and
-[`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read them from Python.
+[`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read and write the
+package and index records from Python.
 
 ## Versions from interface diffs
 

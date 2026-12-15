@@ -65,6 +65,12 @@
             "items": { "type": "ref", "ref": "#data" },
             "description": "The pins of the data its manifest declares, which every build checks."
           },
+          "workspaces": {
+            "type": "array",
+            "maxLength": 64,
+            "items": { "type": "ref", "ref": "#workspaceDependency" },
+            "description": "Workspaces whose every member this version depends on. dependencies also lists each member, with the version the workspace release pinned as its minimum, for readers that ignore this field."
+          },
           "createdAt": { "type": "string", "format": "datetime" }
         }
       }
@@ -83,6 +89,23 @@
           "type": "string",
           "maxLength": 64,
           "description": "The version it was built against."
+        }
+      }
+    },
+    "workspaceDependency": {
+      "type": "object",
+      "required": ["workspace", "name", "minimum"],
+      "properties": {
+        "workspace": {
+          "type": "string",
+          "format": "at-uri",
+          "description": "The workspace record, at://<did>/dev.quivers.workspace.workspace/<name>, in DID form."
+        },
+        "name": { "type": "string", "maxLength": 256 },
+        "minimum": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "The workspace release version it was built against."
         }
       }
     },
