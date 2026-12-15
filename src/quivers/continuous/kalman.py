@@ -52,6 +52,7 @@ from typing import Literal
 
 import torch
 
+from quivers._positions import demand, evaluating
 from quivers.qiec.tensor_kernels import SingularSystem
 
 type SpreadForm = Literal["covariance", "precision", "scale_tril", "scale"]
@@ -82,9 +83,16 @@ def _cholesky(matrix: torch.Tensor, operation: str, what: str) -> torch.Tensor:
     SingularSystem
         If a matrix is not positive definite.
     """
-    factor, info = torch.linalg.cholesky_ex(matrix)
-    if bool((info != 0).any()):
-        raise SingularSystem(operation, f"{what} is not positive definite")
+    detail = f"{what} is not positive definite"
+    if evaluating():
+        # At many positions the refusal is recorded per position.
+        factor, info = torch.linalg.cholesky_ex(matrix)
+        demand(info == 0, lambda: SingularSystem(operation, detail))
+        return factor
+    try:
+        factor, _ = torch.linalg.cholesky_ex(matrix, check_errors=True)
+    except torch.linalg.LinAlgError as error:
+        raise SingularSystem(operation, detail) from error
     return factor
 
 
