@@ -242,8 +242,9 @@ def _unknown_part(static: StaticArgument) -> str | None:
     return None
 
 
-_UNROLLED = frozenset({"map", "fold", "logsumexp_over"})
-"""Collection operations expanded at their extent when they apply functions."""
+_UNROLLED = frozenset({"map", "fold", "scan", "logsumexp_over"})
+"""Collection operations that apply functions: ``fold`` and ``scan`` become
+loops, and ``map`` and ``logsumexp_over`` expand at their extent."""
 
 
 def function_domain(parameters: tuple[TypeExpr, ...]) -> TypeExpr:
@@ -3386,7 +3387,11 @@ class _NormalForm:
             It with each argument normalized.
         """
         if isinstance(authored, surface.QiecCallComputation):
-            if authored.callee == "traverse":
+            if authored.callee == "traverse" or (
+                authored.callee in ("fold", "scan")
+                and authored.callee not in self.elaborator.computation_signatures
+                and self.context.local_type(authored.callee) is None
+            ):
                 return authored
             return authored.with_(
                 arguments=tuple(self.expression(item) for item in authored.arguments)
@@ -3582,7 +3587,7 @@ class _NormalForm:
             True when its function is a function value, or a lambda whose
             body applies one.
         """
-        position = 2 if authored.func == "fold" else 1
+        position = 2 if authored.func in ("fold", "scan") else 1
         if len(authored.args) <= position:
             return False
         function = authored.args[position]
@@ -4097,7 +4102,9 @@ class _NormalForm:
             If the arity is wrong or the leading extent is not a literal.
         """
         elaborator = self.elaborator
-        position = 2 if authored.func == "fold" else 1
+        if authored.func in ("fold", "scan"):
+            return self._loop(authored)
+        position = 1
         if len(authored.args) != position + 1:
             elaborator._fail(
                 authored,
@@ -4177,6 +4184,56 @@ class _NormalForm:
         return surface.LetExprCall(
             func="logsumexp", args=(listed,), line=authored.line, col=authored.col
         )
+
+    def _loop(self, authored: surface.LetExprCall) -> surface.LetExprVar:
+        """Bind a ``fold`` or ``scan`` that applies functions as a loop.
+
+        The operation becomes its computation form, ``let r <- fold(...)``,
+        bound before the statement, so its step's applications run in a
+        :class:`~quivers.qiec.terms.Loop` at any extent rather than one
+        application per item.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            ``fold`` or ``scan`` whose function is a function value or a
+            lambda that applies one.
+
+        Returns
+        -------
+        surface.LetExprVar
+            A reference to the bound result.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the arity is wrong or the loop does not lower.
+        """
+        elaborator = self.elaborator
+        if len(authored.args) != 3:
+            elaborator._fail(
+                authored,
+                f"{authored.func} takes 3 arguments, got {len(authored.args)}",
+                code="qiec-primitive",
+            )
+        statement = surface.QiecCallComputation(
+            callee=authored.func,
+            arguments=(
+                self.expression(authored.args[0]),
+                self.expression(authored.args[1]),
+                authored.args[2],
+            ),
+            line=authored.line,
+            col=authored.col,
+        )
+        lowered = elaborator._lower_loop(
+            statement, self.scope, self.context, self.path, self.static_bindings
+        )
+        try:
+            inferred = infer_computation(lowered, elaborator.registry, self.context)
+        except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+            elaborator._fail_kernel(authored, error)
+        return self._bind(authored.func, statement, inferred.result, authored)
 
     def _applied(
         self, function: surface.LetExprNode, argument: surface.LetExprNode
