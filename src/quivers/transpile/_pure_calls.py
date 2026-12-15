@@ -43,6 +43,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.pure_builtins import PRIMITIVE_BUILTINS, PRIMITIVE_OPERATORS
 from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
+from quivers.qiec.elimination import annotated_type
 from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
@@ -1117,7 +1118,13 @@ def _expression(
             for argument in value.arguments
         )
         if target not in (RUNTIME_TARGET, NEUTRAL_TARGET):
-            return spell_kernel(target, value.kernel, operands, dict(options))
+            return spell_kernel(
+                target,
+                value.kernel,
+                operands,
+                dict(options),
+                tuple(_tensor_rank(argument) for argument in value.arguments),
+            )
         return LetExprCall(
             func=value.kernel,
             args=(*operands, *(node for _, node in options)),
@@ -1706,10 +1713,14 @@ def inline_call(
             free_local_names(argument) & (captured - {parameter.name})
         ):
             replaced[parameter] = argument
-        elif isinstance(argument, Lambda):
-            # A function value is read where the body applies it; the
-            # names its body reads must not be rebound around it.
-            if free_local_names(argument) & captured - {argument.parameter.name}:
+        elif isinstance(argument, Lambda) or (
+            isinstance(argument, ConstructorValue) and _is_static(argument)
+        ):
+            # A function value, or a closure's constructor, is read where
+            # the body applies or analyzes it; the names it reads must not
+            # be rebound around it.
+            bound = {argument.parameter.name} if isinstance(argument, Lambda) else set()
+            if free_local_names(argument) & captured - bound:
                 raise CallNotLowered(
                     f"passes `{callee.name}` a function that reads a name "
                     f"`{callee.name}` rebinds"
@@ -1766,6 +1777,7 @@ def computation_value(
         effects.
     """
     bindings: list[LetBinding] = []
+    scope = dict(replaced)
     node = term
     while isinstance(node, Bind):
         first = node.first
@@ -1781,19 +1793,173 @@ def computation_value(
                 then=Bind(binder=node.binder, first=first.then, then=node.then),
             )
             continue
-        bindings.append(
-            LetBinding(
-                binder=node.binder,
-                value=_step_value(
-                    first, replaced, node.binder.type, owner, computations, active
-                ),
-            )
-        )
+        value = _step_value(first, scope, node.binder.type, owner, computations, active)
+        known = _known_function(value)
+        if known is None:
+            bindings.append(LetBinding(binder=node.binder, value=value))
+        else:
+            # A step whose value is a function value is known where the
+            # rest of the body applies it or passes it on: the binder
+            # stands for the function, after the bindings it reads.
+            prefix, function = known
+            if free_local_names(function) & _bound_names(node.then):
+                raise CallNotLowered(
+                    f"binds a function value in `{owner.name}` that reads a "
+                    f"name the rest of the body rebinds"
+                )
+            bindings.extend(prefix)
+            scope[node.binder] = function
         node = node.then
-    result = _step_value(node, replaced, result_type, owner, computations, active)
+    result = _step_value(node, scope, result_type, owner, computations, active)
     if not bindings:
         return result
     return LetValue(bindings=tuple(bindings), body=result, result_type=result_type)
+
+
+def _tensor_rank(value: Value) -> int | None:
+    """The number of axes of a value's stated tensor type.
+
+    Parameters
+    ----------
+    value : Value
+        A kernel operand.
+
+    Returns
+    -------
+    int | None
+        The rank, or ``None`` when the value states no type or a type
+        that is not a tensor.
+    """
+    stated = annotated_type(value)
+    shape = tensor_shape(stated) if stated is not None else None
+    return None if shape is None else len(shape[1])
+
+
+def _is_static(value: Value) -> bool:
+    """Whether a value is known where it is read, so it may be read in place.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        True for a variable, a literal, a function value, and a
+        constructor whose fields are such values (as a closure is, its
+        fields the locals it captures).
+    """
+    if isinstance(value, Var | LiteralValue | Lambda):
+        return True
+    if isinstance(value, ConstructorValue):
+        return all(_is_static(field) for field in value.fields)
+    return False
+
+
+def _known_function(
+    value: Value,
+) -> tuple[tuple[LetBinding, ...], Lambda | ConstructorValue] | None:
+    """A step's value as the bindings it makes around a known function.
+
+    Parameters
+    ----------
+    value : Value
+        The value of a step.
+
+    Returns
+    -------
+    tuple[tuple[LetBinding, ...], Lambda | ConstructorValue] | None
+        The bindings, outermost first, and the function value or the
+        constructor they surround (a closure is a constructor after
+        closure conversion), or ``None`` when the value is neither or a
+        constructor field is not itself known in place.
+    """
+    prefix: list[LetBinding] = []
+    while isinstance(value, LetValue):
+        prefix.extend(value.bindings)
+        value = value.body
+    if isinstance(value, Lambda) or (
+        isinstance(value, ConstructorValue) and _is_static(value)
+    ):
+        return tuple(prefix), value
+    return None
+
+
+def _case_value(
+    term: Case,
+    replaced: Mapping[Local, Value],
+    result_type: TypeExpr,
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """A ``case`` on a constructor known where it is analyzed, reduced.
+
+    Parameters
+    ----------
+    term : Case
+        The case analysis.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for; the
+        scrutinee must read as a constructor through it.
+    result_type : TypeExpr
+        The type of the case's result.
+    owner : NamedComputation
+        The computation whose body holds the case.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the case, the owner last.
+
+    Returns
+    -------
+    Value
+        The selected branch's value, its fields read as the constructor's.
+
+    Raises
+    ------
+    CallNotLowered
+        If the scrutinee is not a constructor known where it is analyzed
+        (a value chosen at run time), or no branch matches it, or the
+        selected branch cannot be read as a value.
+    """
+    scrutinee = replace_locals(term.scrutinee, replaced)
+    if not isinstance(scrutinee, ConstructorValue):
+        raise CallNotLowered(
+            f"branches on a family value with `case` in `{owner.name}`"
+            f"{origin_line(term)}; the compiled runtime lowers only an `if` "
+            f"whose branches are pure, as `select`, and a `case` on a "
+            f"constructor known where it is analyzed"
+        )
+    matching = [
+        branch for branch in term.branches if branch.constructor == scrutinee.constructor
+    ]
+    if not matching:
+        raise CallNotLowered(
+            f"branches with `case` in `{owner.name}`{origin_line(term)} on a "
+            f"constructor no branch matches"
+        )
+    branch = matching[0]
+    if branch.static_arguments != scrutinee.static_arguments:
+        raise CallNotLowered(
+            f"branches with `case` in `{owner.name}`{origin_line(term)} on a "
+            f"constructor whose static arguments the branch rebinds"
+        )
+    scope = dict(replaced)
+    captured = _bound_names(branch.body)
+    bindings: list[LetBinding] = []
+    for local, field in zip(branch.fields, scrutinee.fields, strict=True):
+        if _is_static(field) and not (free_local_names(field) & captured):
+            scope[local] = field
+        else:
+            bindings.append(LetBinding(binder=local, value=field))
+    body = computation_value(
+        branch.body, scope, result_type, owner, computations, active
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
 
 
 def _step_value(
@@ -1892,11 +2058,7 @@ def _step_value(
             effects=True,
         )
     if isinstance(term, Case):
-        raise CallNotLowered(
-            f"branches on a family value with `case` in `{owner.name}`"
-            f"{origin_line(term)}; the compiled runtime lowers only an `if` "
-            f"whose branches are pure, as `select`"
-        )
+        return _case_value(term, replaced, result_type, owner, computations, active)
     if isinstance(term, Handle | NewInstance | Resume):
         raise CallNotLowered(handled_reason(owner, computations))
     raise CallNotLowered(

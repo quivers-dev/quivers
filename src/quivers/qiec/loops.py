@@ -50,10 +50,12 @@ from typing import Literal, cast
 import torch
 
 from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
+from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.numbers import NumberDomain, decide
 from quivers.qiec.primitives import IMPLEMENTATIONS
+from quivers.qiec.recurrences import recurrence_kind, run_recurrence, scan_pays
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.terms import (
     Comprehension,
@@ -101,6 +103,11 @@ _DOMAIN = NumberDomain()
 
 #: A generated line that reads the loop's index tensor ``i``.
 _READS_INDEX = re.compile(r"\bi\b")
+
+#: A generated line that inspects a value on the host (a range check, a
+#: branch, an inner Python loop), which a step read through `torch.func`
+#: cannot do.
+_HOST_LINE = re.compile(r"\b(_select|_check_rows|_decide|if|else|for|while)\b")
 
 #: The binary primitives spelled as Python operators, which take Python
 #: numbers and tensors alike and fold on literals.
@@ -247,6 +254,14 @@ class _Code:
     """
 
     __slots__ = ("text", "level", "axes", "rank", "literal", "items", "whole")
+
+    text: str
+    level: Level
+    axes: tuple[Local, ...]
+    rank: int | None
+    literal: Literal_ | None
+    items: tuple[_Code, ...] | None
+    whole: str | None
 
     def __init__(
         self,
@@ -400,10 +415,8 @@ def _free_names(value: object) -> frozenset[str]:
             found.add(item.local.name)
         elif isinstance(item, tuple):
             pending.extend(item)
-        elif hasattr(type(item), "__field_specs__"):
-            pending.extend(
-                getattr(item, name) for name in type(item).__field_specs__
-            )
+        elif isinstance(item, QiecModel):
+            pending.extend(getattr(item, name) for name in type(item).__field_specs__)
     return frozenset(found)
 
 
@@ -615,6 +628,8 @@ class _Compiler:
             "_arange": _arange,
             "_decide": _decide,
             "_DOMAIN": _DOMAIN,
+            "_scan_pays": scan_pays,
+            "_run_recurrence": run_recurrence,
         }
         self.constants: dict[int, str] = {}
         self.pre: list[str] = []
@@ -806,9 +821,7 @@ class _Compiler:
         if isinstance(value, Rowwise):
             source = self.value(value.value, ctx)
             text = _ROWWISE[value.operator].format(source.text)
-            return _Code(
-                self.bind(text, level, ctx), level, source.axes, source.rank
-            )
+            return _Code(self.bind(text, level, ctx), level, source.axes, source.rank)
         if isinstance(value, Comprehension):
             return self.comprehension(value, level, ctx)
         if isinstance(value, ConditionalValue):
@@ -920,7 +933,9 @@ class _Compiler:
             subterm has no batched form.
         """
         preamble: list[str] = []
-        batched = ctx.with_(block=preamble, hoist=False, stack=((self.index, "extent"),))
+        batched = ctx.with_(
+            block=preamble, hoist=False, stack=((self.index, "extent"),)
+        )
         mark = (len(self.pre), len(self.slices))
         try:
             code = self.value(value, batched)
@@ -997,7 +1012,9 @@ class _Compiler:
         """
         name = value.name
         operator = _OPERATORS.get(name)
-        fused = self.fused(value, level, ctx) if name in {"add_real", "sub_real"} else None
+        fused = (
+            self.fused(value, level, ctx) if name in {"add_real", "sub_real"} else None
+        )
         if fused is not None:
             return fused
         arguments = [self.value(argument, ctx) for argument in value.arguments]
@@ -1026,9 +1043,7 @@ class _Compiler:
             if operand.literal is not None:
                 negated = -operand.literal
                 return _Code(repr(negated), _INVARIANT, literal=negated)
-            return _Code(
-                self.bind(f"(-{operand.text})", level, ctx), level, axes, rank
-            )
+            return _Code(self.bind(f"(-{operand.text})", level, ctx), level, axes, rank)
         builtin = PRIMITIVE_BUILTINS.get(name)
         texts = self.aligned(arguments, rank, axes)
         texts = [
@@ -1098,9 +1113,9 @@ class _Compiler:
             factors = [self.value(term, ctx) for term in factor_terms]
             codes = [base, *factors]
             axes = _union(codes, ctx)
-            if any(
-                (factor.rank or 0) > rank for factor in factors
-            ) or any(factor.literal is not None for factor in factors[1:]):
+            if any((factor.rank or 0) > rank for factor in factors) or any(
+                factor.literal is not None for factor in factors[1:]
+            ):
                 return self.unfused(value, base, factors, level, ctx)
             texts = self.aligned(codes, rank, axes)
             literal = factors[0].literal
@@ -1153,9 +1168,7 @@ class _Compiler:
         )
         operator = "-" if value.name == "sub_real" else "+"
         x, y = self.aligned([base, product], rank, axes)
-        return _Code(
-            self.bind(f"({x} {operator} {y})", level, ctx), level, axes, rank
-        )
+        return _Code(self.bind(f"({x} {operator} {y})", level, ctx), level, axes, rank)
 
     def gather(self, value: Gather, level: Level, ctx: _Context) -> _Code:
         """Compile a selection along the outermost axis.
@@ -1200,7 +1213,10 @@ class _Compiler:
                     raise _NotBatchable()
                 if _leading_extent(value.value) == extent:
                     return _Code(
-                        source.text, source.level, (*source.axes, binder), source.rank - 1
+                        source.text,
+                        source.level,
+                        (*source.axes, binder),
+                        source.rank - 1,
                     )
                 text = f"_check_rows({source.text}, {len(source.axes)}, {extent})"
                 return _Code(
@@ -1274,7 +1290,9 @@ class _Compiler:
                 self.operand(item) if item.literal is not None else text
                 for item, text in zip(items, texts, strict=True)
             ]
-            text = f"torch.stack(torch.broadcast_tensors({', '.join(texts)}), {len(axes)})"
+            text = (
+                f"torch.stack(torch.broadcast_tensors({', '.join(texts)}), {len(axes)})"
+            )
             return _Code(self.bind(text, level, ctx), level, axes, rank)
         texts = [item.text for item in items]
         if all(item.literal is None for item in items):
@@ -1305,9 +1323,7 @@ class _Compiler:
             if source.axes:
                 raise _NotBatchable()
             function = self.constant(EAGER_BUILTINS["projective_tree_partition"])
-            return _Code(
-                self.bind(f"{function}({source.text})", level, ctx), level
-            )
+            return _Code(self.bind(f"{function}({source.text})", level, ctx), level)
         contraction = (
             self.contraction(value.value, level, ctx)
             if value.operator == "sum"
@@ -1326,9 +1342,7 @@ class _Compiler:
         text = _REDUCTIONS[value.operator].format(flat)
         return _Code(self.bind(text, level, ctx), level, source.axes, 0)
 
-    def contraction(
-        self, value: Value, level: Level, ctx: _Context
-    ) -> _Code | None:
+    def contraction(self, value: Value, level: Level, ctx: _Context) -> _Code | None:
         """A sum over an axis of products of scalars, as one contraction.
 
         Parameters
@@ -1369,16 +1383,18 @@ class _Compiler:
         if binder not in left.axes or binder not in right.axes:
             return None
         order = [axis for axis, _ in stack]
-        letters = {axis: chr(ord("a") + position) for position, axis in enumerate(order)}
+        letters = {
+            axis: chr(ord("a") + position) for position, axis in enumerate(order)
+        }
         out_axes = tuple(
-            axis for axis in order if axis != binder and (axis in left.axes or axis in right.axes)
+            axis
+            for axis in order
+            if axis != binder and (axis in left.axes or axis in right.axes)
         )
         text = _contract(left, right, binder, out_axes, letters)
         return _Code(self.bind(text, level, ctx), level, out_axes, 0)
 
-    def comprehension(
-        self, value: Comprehension, level: Level, ctx: _Context
-    ) -> _Code:
+    def comprehension(self, value: Comprehension, level: Level, ctx: _Context) -> _Code:
         """Compile a comprehension, batched over its axis when it can be.
 
         Parameters
@@ -1464,7 +1480,9 @@ class _Compiler:
         target.append(f"{entries} = []")
         target.append(f"for {position} in _arange({extent}).unbind(0):")
         target.extend(f"    {line}" for line in body)
-        target.append(f"    {entries}.append({self.operand(code) if code.literal is not None else code.text})")
+        target.append(
+            f"    {entries}.append({self.operand(code) if code.literal is not None else code.text})"
+        )
         rank = _rank(value.result_type)
         name = self.fresh("v")
         target.append(f"{name} = _stack({entries})")
@@ -1498,9 +1516,7 @@ class _Compiler:
         if condition.axes:
             raise _NotBatchable()
         if condition.literal is not None:
-            return self.value(
-                value.then if condition.literal else value.otherwise, ctx
-            )
+            return self.value(value.then if condition.literal else value.otherwise, ctx)
         target = self.pre if ctx.hoist and level == _INVARIANT else ctx.block
         name = self.fresh("c")
         branches: list[tuple[list[str], _Code]] = []
@@ -1653,15 +1669,15 @@ class _Compiler:
         lines = list(start)
         lines.append(f"s = {self.operand(initial)}")
         lines.append("if extent == 0:")
-        lines.append(
-            "    return _empty_states(s)" if collect else "    return s"
-        )
+        lines.append("    return _empty_states(s)" if collect else "    return s")
         lines.extend(self.pre)
         iterated = [name for name, _ in self.slices]
         sources = [source for _, source in self.slices]
         if any(_READS_INDEX.search(line) for line in (*self.pre, *body)):
             iterated.append("i")
             sources.append("_arange(extent).unbind(0)")
+        result = self.operand(code) if code.literal is not None else code.text
+        lines.extend(self.recurrence(body, result, iterated, sources, collect))
         if collect:
             lines.append("ss = []")
         if not iterated:
@@ -1669,22 +1685,72 @@ class _Compiler:
         elif len(iterated) == 1:
             lines.append(f"for {iterated[0]} in {sources[0]}:")
         else:
-            lines.append(
-                f"for {', '.join(iterated)} in zip({', '.join(sources)}):"
-            )
+            lines.append(f"for {', '.join(iterated)} in zip({', '.join(sources)}):")
         lines.extend(f"    {line}" for line in body)
-        result = self.operand(code) if code.literal is not None else code.text
         lines.append(f"    s = {result}")
         if collect:
             lines.append("    ss.append(s)")
             lines.append("return torch.stack(ss)")
         else:
             lines.append("return s")
-        arguments = "".join(f", a{position}" for position in range(len(self.free_order)))
+        arguments = "".join(
+            f", a{position}" for position in range(len(self.free_order))
+        )
         source = f"def run(extent{arguments}):\n" + "\n".join(
             f"    {line}" for line in lines
         )
         return source, tuple(self.free_order)
+
+    def recurrence(
+        self,
+        body: list[str],
+        result: str,
+        iterated: list[str],
+        sources: list[str],
+        collect: bool,
+    ) -> list[str]:
+        """Lines that run the loop as a blocked scan when that pays.
+
+        Parameters
+        ----------
+        body : list[str]
+            The step's lines.
+        result : str
+            The expression of the next state.
+        iterated : list[str]
+            The names the step reads per index.
+        sources : list[str]
+            Their sources, each ``<whole>.unbind(0)``.
+        collect : bool
+            Whether the loop keeps every state.
+
+        Returns
+        -------
+        list[str]
+            Lines that define the step as a function and return the scan's
+            result when the cost model prefers it, or no lines when the
+            step is not a map of an associative family
+            (`recurrence_kind`) or inspects values on the host.
+        """
+        kind = recurrence_kind(self.loop.body, self.state)
+        if kind is None or any(_HOST_LINE.search(line) for line in body):
+            return []
+        names = list(iterated) or ["i"]
+        wholes = [source.removesuffix(".unbind(0)") for source in sources] or [
+            "_arange(extent)"
+        ]
+        lines = [
+            f"if s.is_floating_point() and _scan_pays({kind!r}, extent, "
+            f"s.numel(), {len(body) + 1}, {collect}):",
+            f"    def step(s, {', '.join(names)}):",
+        ]
+        lines.extend(f"        {line}" for line in body)
+        lines.append(f"        return {result}")
+        lines.append(
+            f"    return _run_recurrence({kind!r}, step, s, "
+            f"({''.join(f'{whole}, ' for whole in wholes)}), {collect})"
+        )
+        return lines
 
 
 def _leading_extent(value: Value) -> str | None:
@@ -1915,14 +1981,14 @@ def _compiled(text: str) -> CompiledLoop:
     if not isinstance(loop, IndexFold | IndexScan):
         raise LoopRefused("the compiled loop was given a term that is not a loop")
     if _rank(loop.binders[0].type) is None:
-        raise LoopRefused(
-            "a compiled loop's state is a number or a tensor of numbers"
-        )
+        raise LoopRefused("a compiled loop's state is a number or a tensor of numbers")
     compiler = _Compiler(loop)
     try:
         source, free = compiler.compile()
     except _NotBatchable as error:
-        raise LoopRefused("a compiled loop batches a term it has no form for") from error
+        raise LoopRefused(
+            "a compiled loop batches a term it has no form for"
+        ) from error
     namespace = dict(compiler.namespace)
     exec(compile(source, "<compiled loop>", "exec"), namespace)  # noqa: S102
     run = cast(Callable[..., torch.Tensor], namespace["run"])
