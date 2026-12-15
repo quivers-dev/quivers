@@ -346,6 +346,9 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
+        # The checked plate of each site of the program being compiled,
+        # innermost last, by name.
+        self._site_plate_stack: list[dict[str, PlateShape]] = []
         # Operadic contraction declarations. Each entry is callable
         # from the DSL at define-binding sites; the value records the
         # compiled `EinsumWiring` plus the declared domain /

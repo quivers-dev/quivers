@@ -36,7 +36,7 @@ from typing import Literal
 from functools import partial
 from numbers import Integral, Real
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import torch
 import torch.distributions as D
 from torch.distributions import constraints as _constraints
@@ -85,7 +85,7 @@ from quivers.continuous.parameter_parts import (
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.bijectors import BijectorEntry, find_bijector
-from quivers.qiec.families import FAMILIES
+from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
 from quivers.dsl.ast_nodes import (
     DrawArg,
@@ -590,6 +590,11 @@ class MixedInlineDistribution(ContinuousMorphism):
         and the negative position of that parameter's axis. The literal
         is that number at every entry of the tensor so shaped. ``None``
         elsewhere, and by default everywhere.
+    event_fills : tuple[bool, ...] or None
+        For each parameter, whether a scalar binding fills it although it
+        has positive rank: the scalar is that number along the parameter's
+        own axes, which are the codomain's trailing event axes. By default
+        no parameter.
     """
 
     mappable: bool = True
@@ -609,12 +614,16 @@ class MixedInlineDistribution(ContinuousMorphism):
         param_batch_ndims: tuple[int | None, ...] | None = None,
         structural_batch_ndims: int = 0,
         literal_axes: tuple[tuple[tuple[int, int], ...] | None, ...] | None = None,
+        event_fills: tuple[bool, ...] | None = None,
     ) -> None:
         super().__init__(domain, codomain)
         self._param_spec = param_spec
         self._literal_axes = literal_axes or (None,) * len(param_spec)
         if len(self._literal_axes) != len(param_spec):
             raise ValueError("literal axes must match the parameter packing")
+        self._event_fills = event_fills or (False,) * len(param_spec)
+        if len(self._event_fills) != len(param_spec):
+            raise ValueError("event fills must match the parameter packing")
         self._dist_builder = dist_builder
         self._discrete = discrete
         self._support = support if support is not None else _constraints.real
@@ -722,6 +731,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             param_batch_ndims=self._param_batch_ndims,
             structural_batch_ndims=self._structural_batch_ndims,
             literal_axes=self._literal_axes,
+            event_fills=self._event_fills,
         )
 
     def validate_parameter(self, position: int, value: object) -> None:
@@ -905,6 +915,14 @@ class MixedInlineDistribution(ContinuousMorphism):
                         *(params[source].shape[axis] for source, axis in axes),
                     )
                 )
+        # A scalar binding filling a parameter of positive rank is that
+        # number along the parameter's own axes, the codomain's event axes.
+        for position, fill in enumerate(self._event_fills):
+            if fill:
+                rank = self._param_event_ranks[position]
+                event = self._codomain_event_shape()[-rank:]
+                value = params[position]
+                params[position] = value.expand(*value.shape[:-rank], *event)
         return [
             value.to(torch.bool)
             if constraint == "boolean"
@@ -915,6 +933,31 @@ class MixedInlineDistribution(ContinuousMorphism):
                 params, self._param_constraints, self._param_integers, strict=True
             )
         ]
+
+    def _codomain_event_shape(self) -> tuple[int, ...]:
+        """The codomain's event shape: its intrinsic shape, or its width.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The intrinsic shape of a structured codomain, otherwise
+            ``(dim,)``.
+
+        Raises
+        ------
+        ValueError
+            If the codomain carries no event width.
+        """
+        codomain = self.codomain
+        intrinsic = getattr(codomain, "intrinsic_shape", None)
+        if intrinsic:
+            return tuple(int(extent) for extent in intrinsic)
+        width = getattr(codomain, "dim", None)
+        if not isinstance(width, int):
+            raise ValueError(
+                f"{type(codomain).__name__} has no event width to fill a scalar along"
+            )
+        return (width,)
 
     def _parts_params(
         self, parts: ParameterParts, point_dtype: torch.dtype | None = None
@@ -3211,6 +3254,81 @@ def _dynamic_distribution_arguments(arguments):
     return False
 
 
+
+
+def _static_integer(
+    argument: object,
+) -> tuple[Callable[[Sequence[torch.Tensor]], int], int]:
+    """Read a bijector's integer parameter, which fixes its shapes.
+
+    Parameters
+    ----------
+    argument : object
+        The parameter's draw argument.
+
+    Returns
+    -------
+    tuple[Callable, int]
+        A builder returning the integer, and the integer as the probe.
+
+    Raises
+    ------
+    ValueError
+        If the argument is not an integer literal.
+    """
+    if isinstance(argument, DrawArgNamed):
+        argument = argument.value
+    if (
+        not isinstance(argument, DrawArgScalar)
+        or isinstance(argument.value, bool)
+        or not float(argument.value).is_integer()
+    ):
+        raise ValueError(
+            "an integer parameter of a bijector fixes its shapes, so it must be "
+            "an integer literal"
+        )
+    number = int(argument.value)
+    return (lambda params: number), number
+
+def _own_event_shape(
+    family: str,
+    record: DistributionFamily,
+    children: Mapping[str, tuple[Callable[[Sequence[torch.Tensor]], object], object]],
+) -> tuple[int, ...]:
+    """The event shape a law's own parameters give it.
+
+    Parameters
+    ----------
+    family : str
+        The family's name, for diagnostics.
+    record : DistributionFamily
+        Its contract, whose event sources carry the event axes.
+    children : Mapping[str, tuple[Callable, object]]
+        Each parameter's builder and probe value.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The trailing ``event_rank`` extents of the first event source's
+        probe.
+
+    Raises
+    ------
+    ValueError
+        If the family names no event source whose probe has that rank.
+    """
+    for source in record.event_sources:
+        child = children.get(source)
+        if child is None:
+            continue
+        probe = torch.as_tensor(child[1])
+        if probe.ndim >= record.event_rank:
+            return tuple(probe.shape[probe.ndim - record.event_rank :])
+    raise ValueError(
+        f"{family} under a pushforward fixes no event shape: none of its event "
+        f"sources {record.event_sources!r} has {record.event_rank} event axes"
+    )
+
 def _make_dynamic_operator_distribution(
     family,
     args,
@@ -3353,12 +3471,14 @@ def _make_dynamic_operator_distribution(
         children = [
             (
                 parameter,
-                value(
+                _static_integer(raw)
+                if "integer" in entry.contract.parameter(parameter).constraint
+                else value(
                     raw,
                     argument.family,
                     parameter,
                     entry.contract.parameter(parameter).rank,
-                    "integer" in entry.contract.parameter(parameter).constraint,
+                    False,
                 ),
             )
             for parameter, raw in bound
@@ -3373,13 +3493,13 @@ def _make_dynamic_operator_distribution(
             entry, {parameter: probe for parameter, (_, probe) in children}
         )
 
-    def value(argument, owner, name, rank, integer, reserve=None):
+    def value(argument, owner, name, rank, integer, reserve=None, own_event=False):
         if isinstance(argument, DrawArgNamed):
             argument = argument.value
         if isinstance(argument, DrawArgDist) and _is_bijector(argument):
             return bijector(argument)
         if isinstance(argument, DrawArgDist):
-            return node(argument.family, argument.args, reserve)
+            return node(argument.family, argument.args, reserve, own_event)
         if (
             owner == "Independent"
             and name == "reinterpreted_batch_ndims"
@@ -3396,7 +3516,7 @@ def _make_dynamic_operator_distribution(
             for item in argument.items
         ):
             children = [
-                value(item, owner, name, rank, integer, reserve)
+                value(item, owner, name, rank, integer, reserve, own_event)
                 for item in argument.items
             ]
             return (
@@ -3467,7 +3587,10 @@ def _make_dynamic_operator_distribution(
             probe = torch.ones(shape)
         return (lambda params: params[position]), probe
 
-    def node(current, arguments, reserve=None):
+    def node(current, arguments, reserve=None, own_event=False):
+        # ``own_event``: the node lies under a pushforward, so its event is
+        # the one its own parameters give rather than the draw's codomain,
+        # which is the bijection's image.
         bound, parameters = _bind_inline_arguments(
             current, tuple(arguments), families=families
         )
@@ -3485,16 +3608,35 @@ def _make_dynamic_operator_distribution(
             reserve = independent_ndims(raw.value) + (reserve or 0)
         own_ranks = _registry_event_ranks(current, parameters, families)
         own_integers = _registry_integer_parameters(current, parameters, families)
+        record = (families if families is not None else FAMILIES)[
+            FAMILY_ALIASES.get(current, current) or current
+        ]
+        pushes_forward = any(
+            parameter.constraint == "bijection" for parameter in record.parameters
+        )
         children = [
-            value(arg, current, name, rank, integer, reserve)
+            value(
+                arg,
+                current,
+                name,
+                rank,
+                integer,
+                reserve,
+                own_event or pushes_forward,
+            )
             for arg, name, rank, integer in zip(
                 bound, parameters, own_ranks, own_integers, strict=True
             )
         ]
-        event_rank = (families if families is not None else FAMILIES)[
-            FAMILY_ALIASES.get(current, current) or current
-        ].event_rank
-        event_shape = tuple(getattr(codomain, "event_shape", ())) if event_rank else ()
+        event_rank = record.event_rank
+        if not event_rank:
+            event_shape = ()
+        elif own_event:
+            event_shape = _own_event_shape(
+                current, record, dict(zip(parameters, children, strict=True))
+            )
+        else:
+            event_shape = tuple(getattr(codomain, "event_shape", ()))
 
         def build(params):
             values = {
@@ -4168,8 +4310,44 @@ def make_inline_distribution(
         literal_axes=_literal_axes(
             family, param_names, param_spec, fam_event_ranks, families
         ),
+        event_fills=_event_fills(args, fam_event_ranks, value_extents),
     )
     return (morph, tuple(var_name_order) if var_name_order else None)
+
+
+def _event_fills(
+    args: Sequence[DrawArg | int | float | str | Indexed],
+    event_ranks: tuple[int, ...],
+    value_extents: Mapping[str, tuple[int, ...]] | None,
+) -> tuple[bool, ...]:
+    """Which parameters of positive rank a checked scalar binding fills.
+
+    Parameters
+    ----------
+    args : Sequence[DrawArg | int | float | str | Indexed]
+        The family's arguments, in parameter order.
+    event_ranks : tuple[int, ...]
+        The intrinsic rank of each parameter.
+    value_extents : Mapping[str, tuple[int, ...]] or None
+        The checked extents of the program's bindings.
+
+    Returns
+    -------
+    tuple[bool, ...]
+        Per parameter, whether a binding the checker typed as a scalar
+        fills it although the parameter has positive rank.
+    """
+    fills: list[bool] = []
+    for arg, rank in zip(args, event_ranks, strict=True):
+        kind, value = _inline_argument(arg)
+        fills.append(
+            kind == "var"
+            and rank >= 1
+            and isinstance(value, str)
+            and value_extents is not None
+            and value_extents.get(value) == ()
+        )
+    return tuple(fills)
 
 
 def _literal_axes(

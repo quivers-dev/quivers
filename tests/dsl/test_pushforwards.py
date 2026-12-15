@@ -23,6 +23,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference.prior import PriorDraws
 from quivers.modeling import Model
 from quivers.qiec import QiecModule, validate_module
+from quivers.qiec.bijectors import find_bijector
 from quivers.qiec.execution import run_named
 from quivers.qiec.program_runtime import run_program, sample_program
 
@@ -288,3 +289,49 @@ def test_a_pure_definition_scores_a_pushforward() -> None:
         value = float(run_named(lowered, "pushed_density", (t, y)).value)  # type: ignore[arg-type]
         expected = float(_lognormal(np.array([(y - t) / 2.0]), 0.0, 1.0)[0])
         assert value == pytest.approx(expected - math.log(2.0), rel=1e-12)
+
+
+SIMPLEX = """object K : FinSet 3
+object One : FinSet 1
+program draw() : One -> One
+    let w <- sample Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=StickBreaking)
+    return w
+program score(y : Real[Fin K]) : One -> One
+    observe y <- Transformed(base=MultivariateNormal(loc=[0.3, -0.4], scale_tril=[[1.0, 0.0], [0.5, 0.8]]), transforms=StickBreaking)
+    return y
+export draw
+export score
+"""
+
+
+def test_a_bijection_that_changes_the_event_shape_compiles_at_its_image() -> None:
+    """A law on R^2 pushed onto the 3-simplex draws and scores 3-vectors.
+
+    The base keeps its own event shape (2,) while the draw lives on the
+    image (3,): the compiled runtime and the reference runtime both score
+    ``base.log_prob(f^-1(y)) - log|det J_f(f^-1(y))|``.
+    """
+    stick = find_bijector("StickBreaking")
+    assert stick is not None
+    bijection = stick.factory()
+    base = torch.distributions.MultivariateNormal(
+        torch.tensor([0.3, -0.4], dtype=torch.float64),
+        scale_tril=torch.tensor([[1.0, 0.0], [0.5, 0.8]], dtype=torch.float64),
+    )
+    x = torch.tensor([0.7, -0.2], dtype=torch.float64)
+    y = bijection.forward(x)
+    expected = float(base.log_prob(x) - bijection.forward_log_det_jacobian(x))
+    draws = (
+        Model(SIMPLEX, entry="draw").bind({}).prior_draws(num_samples=64, seed=0)
+    ).samples["w"]
+    assert draws.shape[-1] == 3
+    assert torch.allclose(draws.sum(-1), torch.ones((), dtype=draws.dtype))
+    assert bool((draws > 0).all())
+    compiled = Model(SIMPLEX, entry="score").bind({"y": y}).trace({})
+    assert compiled.log_joint is not None
+    assert float(compiled.log_joint.sum()) == pytest.approx(expected, rel=1e-9)
+    lowered = lower_flat_to_qiec(
+        interpret_source(SIMPLEX), module_name="s", file_path="s.qvr"
+    )
+    reference = run_program(lowered, "score", data={"y": y}, sites={})
+    assert float(reference.log_joint) == pytest.approx(expected, rel=1e-9)

@@ -268,6 +268,8 @@ from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
 from quivers.dsl.pure_builtins import EAGER_BUILTINS
 from quivers.dsl.kernel_options import literal_option
 from quivers._traced import opaque_call
+from quivers.qiec._distribution_axes import native_event_rank
+from quivers.qiec.kernel_functions import CapturingFunction
 from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.loops import compiled_loop_text
 from quivers.qiec.kernels import TENSOR_KERNELS
@@ -1446,6 +1448,41 @@ type _LetClosure = Callable[[dict], LetValue]
 """A compiled let expression: a function of the environment."""
 
 
+def _let_free_names(node: LetExprNode) -> frozenset[str]:
+    """The names a let expression reads that it does not bind.
+
+    Parameters
+    ----------
+    node : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of every variable read outside the scope of a binder of
+        it: a lambda's parameter, or a factor's binders.
+    """
+    if isinstance(node, LetExprVar):
+        return frozenset((node.name,))
+    if isinstance(node, LetExprLambda):
+        return _let_free_names(node.body) - {node.param}
+    if isinstance(node, LetExprFactor):
+        inner: frozenset[str] = frozenset()
+        if node.body is not None:
+            inner |= _let_free_names(node.body)
+        for case in node.cases:
+            inner |= _let_free_names(case.value)
+        return inner - {binder.var for binder in node.binders}
+    found: frozenset[str] = frozenset()
+    for name in type(node).__field_specs__:
+        current = getattr(node, name)
+        items = current if isinstance(current, tuple) else (current,)
+        for item in items:
+            if isinstance(item, LetExprNode):
+                found |= _let_free_names(item)
+    return found
+
+
 def _applied(
     function: Callable[..., LetValue], arguments: tuple[_LetClosure, ...]
 ) -> _LetClosure:
@@ -2481,6 +2518,7 @@ class _ProgramsMixin:
         dict[tuple[str, str], tuple[ContinuousMorphism, str]]
     ]
     _value_extents_stack: list[dict[str, tuple[int, ...]]]
+    _site_plate_stack: list[dict[str, PlateShape]]
     _contractions: dict
     _transformations: dict
     _trans_singletons: dict
@@ -5021,6 +5059,7 @@ class _ProgramsMixin:
                     checked_plates[site.name] = plate
         # a site a lowered call draws is the callee's, named in the program
         checked_plates.update(self._lowered_site_plates.get(decl.name, {}))
+        self._site_plate_stack.append(checked_plates)
         steps: list[Step] = []
         # A grouped latent is an enumeration axis, even when its extent
         # coincides with an observation plate. Track its lexical uses,
@@ -5922,6 +5961,7 @@ class _ProgramsMixin:
         self._parameter_space_stack.pop()
         self._sampleable_context_stack.pop()
         self._value_extents_stack.pop()
+        self._site_plate_stack.pop()
         prog = MonadicProgram(
             domain,
             codomain,
@@ -6674,8 +6714,6 @@ class _ProgramsMixin:
                 log_filter = table - evidence
             return total.reshape(1)
 
-        read_responses = frozenset(name for name in observed if name in reads)
-
         def _draw_finite(outer: dict[str, torch.Tensor], response: str) -> torch.Tensor:
             """One draw of ``response`` at every position, given what is bound.
 
@@ -6684,13 +6722,6 @@ class _ProgramsMixin:
             the response at each position from its observation given the
             drawn states.
             """
-            if response in read_responses:
-                raise ChainLawRefused(
-                    f"scan:marginal:draw:{cell.name}",
-                    f"the cell {cell.name!r} reads {response!r} other than by "
-                    f"observing it, so its sequence is not a draw given the "
-                    f"states; give {response!r} as data",
-                )
             env = dict(outer)
             for label, name in aliases.items():
                 if name in outer:
@@ -7107,11 +7138,6 @@ class _ProgramsMixin:
             labels=aliases,
             initial=scan.init,
             reverse=scan.reverse,
-            read_responses=frozenset(
-                name
-                for name in observed
-                if any(name in names for names in reads.values())
-            ),
             transition_varies=gaussian_varies(reads, transition_names, position),
             observation_varies=gaussian_varies(reads, observation_names, position),
         )
@@ -9113,6 +9139,18 @@ class _ProgramsMixin:
                 name=f"_{var_names[0]}", dim=math.prod(shape), intrinsic_shape=shape
             )
         record = self._distribution_families.get(family)
+        if (
+            record is not None
+            and checked_event
+            and any(parameter.constraint == "bijection" for parameter in record.parameters)
+        ):
+            # A pushforward lives where its bijection maps: the image
+            # shape the checked program gives the draw.
+            return Euclidean(
+                name=f"_{var_names[0]}",
+                dim=math.prod(checked_event),
+                intrinsic_shape=checked_event if len(checked_event) > 1 else None,
+            )
         if self._family_catalog is not None and self._family_catalog.is_custom(family):
             shape = (
                 checked_event
@@ -9346,10 +9384,23 @@ class _ProgramsMixin:
             fixed or the family has no event axes.
         """
         record = self._distribution_families.get(family)
-        if record is None or record.event_rank == 0:
+        if record is None:
+            return None
+        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        if any(parameter.constraint == "bijection" for parameter in record.parameters):
+            # A pushforward's event is the image of its bijection, which
+            # the record cannot fix: the checked plate's own event axes,
+            # the trailing extents of the site's checked value.
+            own = extents.get(site)
+            plates = self._site_plate_stack[-1] if self._site_plate_stack else {}
+            plate = plates.get(site)
+            if own is None or plate is None:
+                return None
+            rank = native_event_rank(plate)
+            return tuple(own[len(own) - rank :]) if rank else ()
+        if record.event_rank == 0:
             return None
         rank = record.event_rank
-        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
         for name in record.event_sources:
             argument = arguments.get(name)
             if isinstance(argument, DrawArgName):
@@ -9765,15 +9816,24 @@ class _ProgramsMixin:
         if isinstance(node, LetExprLambda):
             param = node.param
             body_fn = _ProgramsMixin._compile_let_expr(node.body, globals_=globals_)
+            captured = tuple(sorted(_let_free_names(node)))
 
-            def _lambda(env: dict):
-                # Returns a Python callable closed over the let-env.
-                def _closure(arg):
+            def _lambda(env: dict) -> CapturingFunction:
+                # A function closed over the let-env, the tensors it reads
+                # named, so a kernel taking it reads them as parameters.
+                names = tuple(
+                    name for name in captured if isinstance(env.get(name), torch.Tensor)
+                )
+
+                def _closure(held: tuple[torch.Tensor, ...], arg: LetValue) -> LetValue:
                     extended = dict(env)
+                    extended.update(zip(names, held, strict=True))
                     extended[param] = arg
                     return body_fn(extended)
 
-                return _closure
+                return CapturingFunction(
+                    body=_closure, held=tuple(env[name] for name in names)
+                )
 
             return _lambda
         if isinstance(node, LetExprBinOp):
