@@ -24,6 +24,7 @@ from quivers.cli.migrations import v0_76_0_to_v0_77_0 as arrow_release
 from quivers.cli.migrations import v0_77_0_to_v0_78_0 as tensor_release
 from quivers.cli.migrations import v0_83_0_to_v0_84_0 as data_release
 from quivers.cli.migrations import v0_85_0_to_v0_86_0 as working_release
+from quivers.cli.migrations import v0_89_0_to_v0_90_0 as open_hop
 from quivers.cli.migrations._common import SchemaView, parse_validated_source
 from quivers.cli.migrations._features import (
     Cut,
@@ -431,7 +432,7 @@ def test_core_hop_follows_the_identity_registry_release() -> None:
     assert ("v0.86.0", "v0.87.0") in IDENTITY_PAIRS
     assert ("v0.87.0", "v0.88.0") in IDENTITY_PAIRS
     assert ("v0.88.0", "v0.89.0") in IDENTITY_PAIRS
-    assert ("v0.89.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.89.0", "HEAD") not in IDENTITY_PAIRS
 
 
 def test_positive_support_preserves_released_names_and_adds_a_recipe() -> None:
@@ -856,3 +857,11 @@ def test_every_case_file_migrates_exactly() -> None:
 
         checks.append((f"{feature}/{before.name}", check))
     assert not _failures(checks), "\n".join(_failures(checks))
+
+
+def test_open_release_hop_targets_the_working_grammar() -> None:
+    open_release = (open_hop.SOURCE_REVISION, open_hop.TARGET_REVISION)
+    assert open_release == ("v0.89.0", "HEAD")
+    assert MIGRATORS[open_release] is open_hop.migrate
+    assert COVERAGE[open_release] == open_hop.SOURCE_RULE_COVERAGE
+    assert open_release not in IDENTITY_PAIRS
