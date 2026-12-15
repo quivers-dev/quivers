@@ -486,11 +486,44 @@ def lock_main(args: argparse.Namespace) -> int:
         lockfile = workspace.plan_lock(
             features=features, check=args.check, jobs=_lock_jobs(args)
         )
+        if args.check:
+            for line in _revoked_since_lock(workspace, lockfile):
+                print(line, file=sys.stderr)
         plans.append((workspace, lockfile))
     for workspace, locked in plans:
         workspace.write_lock(locked)
         _print_lock(workspace, locked)
     return 0
+
+
+def _revoked_since_lock(workspace: Workspace, planned: Lockfile) -> list[str]:
+    """Warn of each succession the current lockfile records that no longer holds.
+
+    A succession the new lock no longer records is reported when it is no
+    longer established for the package's trusted indexes, so a build that
+    crossed it will not cross it again.
+    """
+    current = read_lockfile(workspace.root)
+    if current is None:
+        return []
+    kept = {item.claim for item in planned.successions}
+    view = ProvenanceView()
+    trust = trust_set(read_manifest(workspace.root), view)
+    lines: list[str] = []
+    for entry in current.successions:
+        if entry.claim in kept:
+            continue
+        established = {
+            item.claim.uri for item in successions(entry.predecessor, view, trust)
+        }
+        if entry.claim not in established:
+            lines.append(
+                f"warning[succession-revoked-since-lock]: qvr.lock records the "
+                f"succession {entry.claim} from {entry.predecessor} to "
+                f"{entry.successor}, which is no longer established; the new lock "
+                "does not cross it"
+            )
+    return lines
 
 
 def _lock_jobs(args: argparse.Namespace) -> int:

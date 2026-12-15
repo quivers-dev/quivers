@@ -21,6 +21,7 @@ from quivers.packages.atlineage import (  # noqa: E402
     ProvenanceView,
     claim_succession,
     endorse,
+    revoke,
     succession_record,
     CarriedRelease,
 )
@@ -515,3 +516,64 @@ def test_info_reports_the_lineage(
     assert main() == 0
     out = capsys.readouterr().out
     assert f"moved from {ALICE_TC} (endorsement by {ALICE})" in out
+
+
+def test_revoked_endorsement(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Source(network, tmp_path, ALICE, "timecourse").publish("0.1.0", CLOCK)
+    app = _app(
+        tmp_path,
+        'timecourse = { version = "0.1.0", package = "@alice.test/timecourse" }\n',
+    )
+    workspace = Workspace(app)
+    workspace.lock()
+    Source(network, tmp_path, BOB, "timecourse").publish("0.1.0", CLOCK)
+    view = ProvenanceView()
+    claim = claim_succession(
+        network.repository(BOB),
+        view,
+        ALICE_TC,
+        republished={
+            _version_ref(network, ALICE, "timecourse", "0.1.0").uri: _version_ref(
+                network, BOB, "timecourse", "0.1.0"
+            )
+        },
+    )
+    endorsement = endorse(network.repository(ALICE), view, claim.claim.uri)
+    # The requirement moves to bob; the lock keeps alice's paired release, so
+    # it crosses the succession.
+    (app / "qvr.toml").write_text(
+        package_manifest(
+            "app",
+            "0.1.0",
+            'timecourse = { version = "0.1.0", package = "@bob.test/timecourse" }\n',
+            modules=("app.run",),
+        ),
+        encoding="utf-8",
+    )
+    crossed = workspace.lock()
+    pinned = crossed.package("timecourse")
+    assert pinned is not None and pinned.location == ALICE_TC
+    assert [item.claim for item in crossed.successions] == [claim.claim.uri]
+    workspace.fetch()
+    revoke(network.repository(ALICE), view, endorsement.ref.uri, "withdrawn")
+    # A strict replay reads the succession from the lockfile, not the network.
+    replayed, _modules = workspace.build(offline=True)
+    assert replayed == crossed
+    # Relocking no longer crosses it, and --check says why.
+    monkeypatch.chdir(app)
+    monkeypatch.setattr(sys, "argv", ["qvr", "lock", "--check"])
+    assert main() == 0
+    err = capsys.readouterr().err
+    assert (
+        f"warning[succession-revoked-since-lock]: qvr.lock records the succession {claim.claim.uri}"
+        in err
+    )
+    relocked = read_lockfile(app)
+    assert relocked is not None and relocked.successions == ()
+    moved = relocked.package("timecourse")
+    assert moved is not None and moved.location == BOB_TC
