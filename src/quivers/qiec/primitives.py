@@ -35,7 +35,15 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.identifiers import PrimitiveId
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.numbers import NumberDomain, host_index
-from quivers.qiec.types import BOOL, INT, REAL, STRING, TypeExpr, TypeVariable
+from quivers.qiec.types import (
+    BOOL,
+    COMPLEX,
+    INT,
+    REAL,
+    STRING,
+    TypeExpr,
+    TypeVariable,
+)
 
 type PrimitiveCapability = Literal[
     "arithmetic",
@@ -53,8 +61,13 @@ type PrimitiveCapability = Literal[
     "rule-log-weight",
     "bounded-index",
     "structural-equality",
+    "complex",
 ]
-"""The feature a target must support to render a primitive."""
+"""The feature a target must support to render a primitive.
+
+``complex`` marks every primitive whose argument or result is ``Complex``:
+a target renders them only when it declares complex scalars.
+"""
 
 
 class PrimitiveSignature(QiecModel):
@@ -632,6 +645,221 @@ def _power(
         lambda: ZeroDivisionError("pow_real raises zero to a negative power"),
     )
     return _refuse_new_nan("pow_real", torch.pow(base, exponent), base, exponent)
+
+
+def _complex_quotient(
+    _domain: NumberDomain, dividend: torch.Tensor, divisor: torch.Tensor
+) -> torch.Tensor:
+    """The complex quotient, refused for a zero divisor.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused.
+    dividend : torch.Tensor
+        The number divided.
+    divisor : torch.Tensor
+        The number divided by.
+
+    Returns
+    -------
+    torch.Tensor
+        ``dividend / divisor``.
+
+    Raises
+    ------
+    ZeroDivisionError
+        If the divisor is zero.
+    """
+    _refuse_zero_divisor("div_complex", divisor)
+    return dividend / divisor
+
+
+def _complex_reciprocal(_domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
+    """One over a complex number, refused at zero.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused.
+    value : torch.Tensor
+        The number.
+
+    Returns
+    -------
+    torch.Tensor
+        ``1 / value``.
+
+    Raises
+    ------
+    ZeroDivisionError
+        If the number is zero.
+    """
+    _refuse_zero_divisor("reciprocal_complex", value)
+    return torch.reciprocal(value)
+
+
+def _complex_power(
+    _domain: NumberDomain, base: torch.Tensor, exponent: torch.Tensor
+) -> torch.Tensor:
+    """The principal complex power ``exp(exponent * log(base))``.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused.
+    base : torch.Tensor
+        The base.
+    exponent : torch.Tensor
+        The exponent.
+
+    Returns
+    -------
+    torch.Tensor
+        ``base ** exponent`` on the principal branch of the logarithm,
+        with ``0 ** w = 0`` for ``Re(w) > 0`` and ``0 ** 0 = 1``.
+
+    Raises
+    ------
+    ZeroDivisionError
+        If the base is zero and the exponent's real part is negative, or
+        zero with a nonzero imaginary part, where the power has no value.
+    """
+    demand(
+        (base != 0) | (exponent.real > 0) | (exponent == 0),
+        lambda: ZeroDivisionError(
+            "pow_complex raises zero to an exponent whose real part is not positive"
+        ),
+    )
+    return torch.pow(base, exponent)
+
+
+def _make_complex(
+    domain: NumberDomain, real: torch.Tensor, imaginary: torch.Tensor
+) -> torch.Tensor:
+    """The complex number with the given real and imaginary parts.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numbers, whose real dtype the parts take.
+    real, imaginary : torch.Tensor
+        The parts.
+
+    Returns
+    -------
+    torch.Tensor
+        ``real + i imaginary`` in the domain's complex dtype, keeping the
+        gradient of both parts.
+    """
+    dtype = domain.real_dtype
+    return torch.complex(real.to(dtype=dtype), imaginary.to(dtype=dtype))
+
+
+def _polar(
+    domain: NumberDomain, modulus: torch.Tensor, angle: torch.Tensor
+) -> torch.Tensor:
+    """The complex number with a modulus and an argument.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numbers.
+    modulus : torch.Tensor
+        The modulus, nonnegative.
+    angle : torch.Tensor
+        The argument in radians.
+
+    Returns
+    -------
+    torch.Tensor
+        ``modulus * (cos(angle) + i sin(angle))``.
+
+    Raises
+    ------
+    ValueError
+        If a modulus is negative.
+    """
+    demand(
+        ~(modulus < 0),
+        lambda: ValueError("polar takes a nonnegative modulus"),
+    )
+    dtype = domain.real_dtype
+    return torch.polar(modulus.to(dtype=dtype), angle.to(dtype=dtype))
+
+
+def _cis(domain: NumberDomain, angle: torch.Tensor) -> torch.Tensor:
+    """The unit complex number ``cos(angle) + i sin(angle)``.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numbers.
+    angle : torch.Tensor
+        The angle in radians.
+
+    Returns
+    -------
+    torch.Tensor
+        ``exp(i angle)``.
+    """
+    dtype = domain.real_dtype
+    angle = angle.to(dtype=dtype)
+    return torch.complex(torch.cos(angle), torch.sin(angle))
+
+
+def _to_complex(domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
+    """A real number as the complex number with zero imaginary part.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numbers.
+    value : torch.Tensor
+        The real number.
+
+    Returns
+    -------
+    torch.Tensor
+        ``value + 0 i`` in the domain's complex dtype.
+    """
+    return value.to(dtype=domain.dtype("complex"))
+
+
+def _real_part(_domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
+    """The real part of a complex number.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused.
+    value : torch.Tensor
+        The complex number.
+
+    Returns
+    -------
+    torch.Tensor
+        ``Re(value)``.
+    """
+    return torch.real(value)
+
+
+def _imaginary_part(_domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
+    """The imaginary part of a complex number.
+
+    Parameters
+    ----------
+    _domain : NumberDomain
+        The run's numbers, unused.
+    value : torch.Tensor
+        The complex number.
+
+    Returns
+    -------
+    torch.Tensor
+        ``Im(value)``.
+    """
+    return torch.imag(value)
 
 
 def _first_minimum(
@@ -1337,6 +1565,54 @@ def _signature(
 
 _F = torch.nn.functional
 
+_COMPLEX_ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
+    _signature("real_to_complex", (REAL,), COMPLEX, "complex", _to_complex, total=True),
+    _signature("complex", (REAL, REAL), COMPLEX, "complex", _make_complex, total=True),
+    _signature("polar", (REAL, REAL), COMPLEX, "complex", _polar),
+    _signature("cis", (REAL,), COMPLEX, "complex", _cis, total=True),
+    _signature("re", (COMPLEX,), REAL, "complex", _real_part, total=True),
+    _signature("im", (COMPLEX,), REAL, "complex", _imaginary_part, total=True),
+    _signature("conj", (COMPLEX,), COMPLEX, "complex", _total(torch.conj_physical), total=True),
+    _signature("abs_complex", (COMPLEX,), REAL, "complex", _total(torch.abs), total=True),
+    _signature("arg", (COMPLEX,), REAL, "complex", _total(torch.angle), total=True),
+    _signature(
+        "add_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _total(torch.add), total=True
+    ),
+    _signature(
+        "sub_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _total(torch.sub), total=True
+    ),
+    _signature(
+        "mul_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _total(torch.mul), total=True
+    ),
+    _signature("div_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _complex_quotient),
+    _signature("neg_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.neg), total=True),
+    _signature("eq_complex", (COMPLEX, COMPLEX), BOOL, "complex", _total(torch.eq), total=True),
+    _signature("ne_complex", (COMPLEX, COMPLEX), BOOL, "complex", _total(torch.ne), total=True),
+    _signature("pow_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _complex_power),
+    _signature("exp_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.exp), total=True),
+    _signature("log_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.log), total=True),
+    _signature("sqrt_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sqrt), total=True),
+    _signature(
+        "square_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.square), total=True
+    ),
+    _signature("reciprocal_complex", (COMPLEX,), COMPLEX, "complex", _complex_reciprocal),
+    _signature("sin_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sin), total=True),
+    _signature("cos_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.cos), total=True),
+    _signature("tan_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.tan), total=True),
+    _signature("sinh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sinh), total=True),
+    _signature("cosh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.cosh), total=True),
+    _signature("tanh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.tanh), total=True),
+    _signature(
+        "select_complex", (BOOL, COMPLEX, COMPLEX), COMPLEX, "complex", _select, total=True
+    ),
+)
+"""The primitives of the complex field and its maps to and from the reals.
+
+Ordering comparisons, ``min`` and ``max`` have no complex entry: ℂ has no
+ordering compatible with its field operations, so ``z < w`` at ``Complex``
+is refused at lowering rather than given an arbitrary meaning.
+"""
+
 _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature(
         "check_index_range", (INT, INT), INT, "bounded-index", _check_index_range
@@ -1514,6 +1790,7 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
         "weight",
         _total(scale_weight),
     ),
+    *_COMPLEX_ENTRIES,
 )
 
 

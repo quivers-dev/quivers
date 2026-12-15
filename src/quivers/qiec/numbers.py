@@ -2,7 +2,8 @@
 
 Every value of a numeric type that the machine computes is a
 `torch.Tensor`: a ``Real`` or a ``LogWeight`` is a zero-dimensional
-floating tensor of the run's real dtype, an ``Int`` a zero-dimensional
+floating tensor of the run's real dtype, a ``Complex`` a zero-dimensional
+complex tensor whose real and imaginary parts have that dtype, an ``Int`` a zero-dimensional
 ``int64`` tensor, a ``Bool`` a zero-dimensional ``bool`` tensor, and a
 ``Tensor`` of one of those element types a tensor of its shape. A value of
 any other type keeps its host form: a string, a constructor, a product as a
@@ -56,6 +57,7 @@ from quivers.core.exact import (
 )
 from quivers.qiec.types import (
     BOOL,
+    COMPLEX,
     INT,
     REAL,
     IndexLiteral,
@@ -63,7 +65,7 @@ from quivers.qiec.types import (
     TypeExpr,
 )
 
-type NumberKind = Literal["real", "integer", "truth"]
+type NumberKind = Literal["real", "complex", "integer", "truth"]
 """What kind of number a numeric type holds."""
 
 type RealDtype = Literal["float16", "bfloat16", "float32", "float64", "rational"]
@@ -77,6 +79,7 @@ type Number = torch.Tensor
 _KINDS: dict[TypeExpr, NumberKind] = {
     REAL: "real",
     LOG_WEIGHT: "real",
+    COMPLEX: "complex",
     INT: "integer",
     BOOL: "truth",
 }
@@ -226,22 +229,39 @@ class NumberDomain(QiecModel):
         Returns
         -------
         torch.dtype
-            The real dtype, ``int64`` or ``bool``.
+            The real dtype, its complex counterpart, ``int64`` or ``bool``.
+
+        Raises
+        ------
+        InexactOperation
+            If the kind is complex and the domain is exact: the exact
+            domain holds rational numbers, which are not closed under the
+            complex operations the machine provides (``abs``, ``exp``,
+            ``cis``), so a run carrying complex numbers is refused.
         """
         if kind == "real":
             return self.real_dtype
+        if kind == "complex":
+            if self.is_exact:
+                raise InexactOperation(
+                    "the exact domain holds rational reals; complex numbers "
+                    "need a floating domain"
+                )
+            return complex_dtype(self.real_dtype)
         if kind == "integer":
             return torch.int64
         return torch.bool
 
-    def number(self, kind: NumberKind, value: bool | int | float) -> torch.Tensor:
+    def number(
+        self, kind: NumberKind, value: bool | int | float | complex
+    ) -> torch.Tensor:
         """A host scalar as a number of the machine.
 
         Parameters
         ----------
         kind : NumberKind
             The kind of number.
-        value : bool | int | float
+        value : bool | int | float | complex
             The scalar.
 
         Returns
@@ -306,6 +326,38 @@ class NumberDomain(QiecModel):
             ``0`` in the real dtype.
         """
         return self.number("real", 0.0)
+
+
+_COMPLEX_DTYPES: dict[torch.dtype, torch.dtype] = {
+    torch.float16: torch.complex32,
+    torch.float32: torch.complex64,
+    torch.float64: torch.complex128,
+}
+"""The complex dtype whose parts have each floating dtype."""
+
+
+def complex_dtype(real: torch.dtype) -> torch.dtype:
+    """The complex dtype whose real and imaginary parts have a real dtype.
+
+    Parameters
+    ----------
+    real : torch.dtype
+        A floating dtype.
+
+    Returns
+    -------
+    torch.dtype
+        ``complex32``, ``complex64`` or ``complex128`` for ``float16``,
+        ``float32`` or ``float64``.
+
+    Raises
+    ------
+    TypeError
+        If the dtype has no complex counterpart (``bfloat16``).
+    """
+    if real not in _COMPLEX_DTYPES:
+        raise TypeError(f"{real} has no complex counterpart")
+    return _COMPLEX_DTYPES[real]
 
 
 def _dtype_name(dtype: torch.dtype) -> RealDtype:
@@ -402,16 +454,18 @@ def _kind_admits(kind: NumberKind, dtype: torch.dtype) -> bool:
     Returns
     -------
     bool
-        Floating or integer dtypes for reals, integer dtypes for
-        integers, ``bool`` for truth values.
+        Floating or integer dtypes for reals; complex, floating or
+        integer dtypes for complex numbers, a real being the complex
+        number with zero imaginary part; integer dtypes for integers;
+        ``bool`` for truth values.
     """
     if dtype == torch.bool:
         return kind == "truth"
-    if dtype.is_floating_point:
-        return kind == "real"
     if dtype.is_complex:
-        return False
-    return kind in ("real", "integer")
+        return kind == "complex"
+    if dtype.is_floating_point:
+        return kind in ("real", "complex")
+    return kind in ("real", "complex", "integer")
 
 
 def _host_admits(kind: NumberKind, value: object) -> bool:
@@ -428,14 +482,17 @@ def _host_admits(kind: NumberKind, value: object) -> bool:
     -------
     bool
         A ``bool`` for truth values, an ``int`` that is no ``bool`` for
-        integers, an ``int`` or ``float`` that is no ``bool`` for reals.
+        integers, an ``int`` or ``float`` that is no ``bool`` for reals,
+        and any of those or a ``complex`` for complex numbers.
     """
     if isinstance(value, bool):
         return kind == "truth"
     if isinstance(value, int):
-        return kind in ("real", "integer")
+        return kind in ("real", "complex", "integer")
     if isinstance(value, float):
-        return kind == "real"
+        return kind in ("real", "complex")
+    if isinstance(value, complex):
+        return kind == "complex"
     return False
 
 
@@ -901,6 +958,7 @@ def discrete_key(
 __all__ = [
     "Number",
     "NumberDomain",
+    "complex_dtype",
     "NumberKind",
     "PositionDependentControl",
     "RealDtype",

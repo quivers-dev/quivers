@@ -157,9 +157,9 @@ from quivers.qiec.types import (
     ShapeIndex,
     StaticArgument,
     TypeApplication,
-    TypeConstructorRef,
     TypeExpr,
     TypeVariable,
+    SCALAR_TYPES,
     RecordType,
     VariantType,
     product_type,
@@ -2535,9 +2535,10 @@ def _parse_static(
             )
         if static_parts or index_parts:
             raise ValueError(f"unknown type constructor {head!r}")
-        if head not in {"Unit", "Bool", "Int", "Real", "String"}:
+        scalar = SCALAR_TYPES.get(head)
+        if scalar is None:
             raise ValueError(f"unknown closed runtime type {head!r}")
-        return TypeApplication(constructor=TypeConstructorRef.builtin(head))
+        return scalar
     if isinstance(binder, EffectBinder):
         if index_parts:
             raise ValueError(f"an effect application {text!r} takes no indices")
@@ -3100,8 +3101,8 @@ def _number_validator(
     RuntimeValidator
         A predicate accepting a tensor of the dimensions' rank whose
         extents match the literal dimensions and whose dtype holds the
-        kind: floating for reals, ``int64`` for integers, ``bool`` for
-        truth values.
+        kind: floating for reals, complex for complex numbers, ``int64``
+        for integers, ``bool`` for truth values.
     """
 
     def validate(value: object) -> bool:
@@ -3121,6 +3122,8 @@ def _number_validator(
             return False
         if kind == "real":
             dtype_fits = value.is_floating_point()
+        elif kind == "complex":
+            dtype_fits = value.is_complex()
         elif kind == "integer":
             dtype_fits = value.dtype == torch.int64
         else:

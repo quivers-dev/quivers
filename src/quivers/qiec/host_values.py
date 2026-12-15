@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from fractions import Fraction
-from numbers import Integral, Rational, Real
+from numbers import Complex, Integral, Rational, Real
 from typing import cast
 
 import torch
@@ -76,7 +76,12 @@ class HostValueError(ValueError):
         super().__init__(f"{path}: {detail}; expected {expected}")
 
 
-_KIND_NAMES = {"truth": "a Boolean", "integer": "an integer", "real": "a number"}
+_KIND_NAMES = {
+    "truth": "a Boolean",
+    "integer": "an integer",
+    "real": "a number",
+    "complex": "a complex number",
+}
 
 _MACHINE = (RuntimeRecord, RuntimeConstructor, RuntimeVariant, torch.Tensor)
 
@@ -111,19 +116,22 @@ def _tensor_reads_as(item: torch.Tensor, kind: str) -> bool:
     item : torch.Tensor
         The tensor, which may carry a gradient.
     kind : str
-        ``truth``, ``integer``, or ``real``.
+        ``truth``, ``integer``, ``real``, or ``complex``.
 
     Returns
     -------
     bool
         Whether its dtype holds that kind: Booleans for a truth, integers
-        for an integer, and integers or floating point for a real.
+        for an integer, integers or floating point for a real, and any of
+        those or complex for a complex number.
     """
-    if item.dtype == torch.bool or item.is_complex():
-        return kind == "truth" and item.dtype == torch.bool
+    if item.dtype == torch.bool:
+        return kind == "truth"
+    if item.is_complex():
+        return kind == "complex"
     if kind == "integer":
         return not item.is_floating_point()
-    return kind == "real"
+    return kind in ("real", "complex")
 
 
 def _number(
@@ -141,7 +149,8 @@ def _number(
     type_ : TypeExpr
         The number type, or a tensor type of numbers.
     kind : str
-        The type's number kind: ``truth``, ``integer``, or ``real``.
+        The type's number kind: ``truth``, ``integer``, ``real``, or
+        ``complex``.
     value : object
         The host value: a number, an array of numbers, or a tensor, whose
         entries may carry a gradient.
@@ -195,6 +204,8 @@ def _number(
                 or isinstance(item, Rational)
                 and item.denominator == 1
             ) and not isinstance(item, bool)
+        elif kind == "complex":
+            valid = isinstance(item, Complex) and not isinstance(item, bool)
         else:
             valid = isinstance(item, Real) and not isinstance(item, bool)
         if not valid:

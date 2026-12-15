@@ -87,6 +87,7 @@ from quivers.qiec.terms import (
 from quivers.qiec.types import (
     BOOL,
     INT,
+    SCALAR_TYPES,
     UNIT,
     AxisExtent,
     AbstractAxisExtent,
@@ -119,7 +120,7 @@ _REDUCTIONS: Mapping[str, ReductionOperator] = {
 }
 """The reductions ``op over x : T. e`` names, each the kernel's own."""
 
-_PRIMITIVE_TYPES = frozenset({"Unit", "Bool", "Int", "Real", "String", "LogWeight"})
+_PRIMITIVE_TYPES = frozenset({*SCALAR_TYPES, "LogWeight"})
 """The builtin types a tensor's element may be named by."""
 
 _INDEX_TERMS = (IndexVariable, IndexLiteral, IndexConstructor, IndexSum, ShapeIndex)

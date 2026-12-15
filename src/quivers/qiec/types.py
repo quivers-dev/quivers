@@ -8,7 +8,9 @@ between uniform parameters and refinable indices.
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
+from types import MappingProxyType
+
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 import didactic.api as dx
@@ -858,8 +860,22 @@ INT = TypeApplication(constructor=TypeConstructorRef.builtin("Int"))
 """The integer type."""
 REAL = TypeApplication(constructor=TypeConstructorRef.builtin("Real"))
 """The real-number type."""
-STRING = TypeApplication(constructor=TypeConstructorRef.builtin("String"))
+COMPLEX = TypeApplication(constructor=TypeConstructorRef.builtin("Complex"))
+"""The complex-number type, a pair of reals with the field operations of ℂ."""
+STRING =TypeApplication(constructor=TypeConstructorRef.builtin("String"))
 """The string type."""
+
+SCALAR_TYPES: Mapping[str, TypeApplication] = MappingProxyType(
+    {
+        "Unit": UNIT,
+        "Bool": BOOL,
+        "Int": INT,
+        "Real": REAL,
+        "Complex": COMPLEX,
+        "String": STRING,
+    }
+)
+"""The nullary builtin value types a source may name without declaring them."""
 
 
 def product_type(*components: TypeExpr) -> TypeApplication:
@@ -1350,6 +1366,7 @@ def render_row_fields(row: TypeRow, separator: str) -> str:
 
 __all__ = [
     "BOOL",
+    "COMPLEX",
     "EffectRef",
     "EffectVariable",
     "EqualityType",
@@ -1368,6 +1385,7 @@ __all__ = [
     "REAL",
     "RecordType",
     "RowField",
+    "SCALAR_TYPES",
     "STRING",
     "ShapeIndex",
     "StaticArgument",
