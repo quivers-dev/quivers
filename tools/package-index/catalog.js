@@ -12,8 +12,18 @@ export const WORKSPACE_METADATA = "dev.quivers.workspace.metadata";
 export const WORKSPACE_RELEASE = "dev.quivers.workspace.release";
 export const PROFILE = "dev.quivers.actor.profile";
 export const PROFILE_KEY = "self";
-const NAME = /^[a-z_][a-z0-9_]{0,255}$/;
-const VERSION = /^(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})$/;
+export const SUCCESSION = "dev.quivers.package.succession";
+export const DERIVATION = "dev.quivers.package.derivation";
+export const WORKSPACE_DERIVATION = "dev.quivers.workspace.derivation";
+export const ENDORSEMENT = "dev.quivers.provenance.endorsement";
+export const REVOCATION = "dev.quivers.provenance.revocation";
+export const ATTESTATION = "dev.quivers.index.attestation";
+// Collections a publisher's repository may hold about provenance. Each is
+// optional: a repository without one answers with an empty list or an error.
+export const PROVENANCE_COLLECTIONS = [SUCCESSION, DERIVATION, WORKSPACE_DERIVATION, ENDORSEMENT, REVOCATION];
+export const NAME = /^[a-z_][a-z0-9_]{0,255}$/;
+export const VERSION = /^(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})$/;
+export const TID = /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/;
 const PLC = /^did:plc:[a-z2-7]{24}$/;
 const WEB = /^did:web:([a-z0-9.-]+)$/i;
 
@@ -58,6 +68,25 @@ export function workspaceReference(uri) {
     if (typeof uri !== "string") return null;
     const [, did, name] = /^at:\/\/([^/]+)\/dev\.quivers\.workspace\.workspace\/([^/]+)$/.exec(uri) || [];
     return identity(did) && NAME.test(name) ? { did, name, uri } : null;
+}
+
+function keyedRelease(uri, collection, owner) {
+    if (typeof uri !== "string") return null;
+    const prefix = /^at:\/\/([^/]+)\//.exec(uri);
+    const did = prefix?.[1];
+    if (!identity(did) || !uri.startsWith(`at://${did}/${collection}/`)) return null;
+    const [name, version, extra] = uri.slice(`at://${did}/${collection}/`.length).split(":");
+    if (extra !== undefined || !NAME.test(name ?? "") || !VERSION.test(version ?? "")) return null;
+    return { did, name, version, uri, publication: `at://${did}/${owner}/${name}` };
+}
+
+// A version record's key is <name>:<version> in its publisher's repository.
+export function releaseReference(uri) {
+    return keyedRelease(uri, RELEASE, PACKAGE);
+}
+
+export function workspaceReleaseReference(uri) {
+    return keyedRelease(uri, WORKSPACE_RELEASE, WORKSPACE);
 }
 
 export function handleName(value) {
@@ -165,7 +194,10 @@ export function metadataFields(value) {
         seen.add(key);
         tags.push({ label, uri });
     }
-    return { description: line(value.description, 640), tags };
+    const source = publicURL(line(value.source, 2048));
+    const fields = { description: line(value.description, 640), tags };
+    if (source && !source.search && !source.hash) fields.source = source.href;
+    return fields;
 }
 
 function dataPins(rows) {
@@ -212,9 +244,14 @@ export function publications(did, packages, releases, yanks, metadata = []) {
             uri !== `at://${did}/${RELEASE}/${owner.name}:${v.version}` ||
             typeof v.git !== "string" || typeof v.commit !== "string" ||
             !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(v.commit)) continue;
-        const modules = array(v.modules).map(m => m?.path).filter(p =>
-            typeof p === "string" && p.length <= 1024 && p.split(".")[0] === owner.name &&
-            p.split(".").every(part => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part)));
+        const modulePath = p => typeof p === "string" && p.length <= 1024 && p.split(".")[0] === owner.name &&
+            p.split(".").every(part => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(part));
+        const modules = array(v.modules).map(m => m?.path).filter(modulePath);
+        // Module pins decide content identity between two version records.
+        const pins = array(v.modules).filter(m => modulePath(m?.path) &&
+            [m.core, m.interface].every(hash => typeof hash === "string" && hash.length <= 128))
+            .map(({ path, core, interface: face }) => ({ path, core, interface: face }))
+            .sort((a, b) => a.path.localeCompare(b.path));
         const dependencies = array(v.dependencies).filter(d =>
             typeof d?.name === "string" && reference(d.package)?.name === d.name &&
             typeof d.minimum === "string" && VERSION.test(d.minimum));
@@ -223,7 +260,7 @@ export function publications(did, packages, releases, yanks, metadata = []) {
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
             documentation: publicURL(v.documentation)?.href,
             description: typeof v.description === "string" ? v.description.slice(0, 1024) : "", dependencies, data: dataPins(v.data),
-            modules: [...new Set(modules)].sort(), yanked: unavailable.get(uri) === cid,
+            modules: [...new Set(modules)].sort(), pins, yanked: unavailable.get(uri) === cid,
         });
     }
     return [...byURI.values()].filter(p => p.versions.length).map(p => ({
@@ -422,13 +459,39 @@ export function registry(fetcher, signal) {
         for await (const page of records(did, collection)) result.push(...page);
         return result;
     }
-    function publisher(did) {
+    function repository(did) {
         if (!publishers.has(did)) publishers.set(did,
             Promise.all([
                 list(did, PACKAGE), list(did, RELEASE), list(did, YANK),
                 list(did, METADATA).catch(() => []),
-            ]).then(([p, r, y, m]) => publications(did, p, r, y, m)));
+                ...PROVENANCE_COLLECTIONS.map(collection => list(did, collection).catch(() => [])),
+            ]).then(([p, r, y, m, ...rest]) => ({
+                items: publications(did, p, r, y, m),
+                provenance: Object.fromEntries(PROVENANCE_COLLECTIONS.map((collection, i) => [collection, rest[i]])),
+            })));
         return publishers.get(did);
+    }
+    function publisher(did) {
+        return repository(did).then(({ items }) => items);
+    }
+    // The raw provenance records of one repository, keyed by collection.
+    function provenance(did) {
+        return repository(did).then(({ provenance }) => provenance);
+    }
+    let attested;
+    function attestations() {
+        attested ??= list(INDEX, ATTESTATION).catch(() => []);
+        return attested;
+    }
+    // Repositories holding a record that links to target at path. A hint
+    // only: the records are read and checked from those repositories.
+    async function linking(target, collection, path) {
+        const dids = new Set();
+        for await (const rows of pages("https://constellation.microcosm.blue/links",
+            { target, collection, path }, "linking_records")) {
+            for (const row of rows) if (row.collection === collection && TID.test(row.rkey) && identity(row.did)) dids.add(row.did);
+        }
+        return [...dids];
     }
     function workspaces(did) {
         if (!workspacePublishers.has(did)) workspacePublishers.set(did,
@@ -474,7 +537,9 @@ export function registry(fetcher, signal) {
             if (hydrated.has(did)) return;
             hydrated.add(did);
             try {
-                for (const item of await publisher(did)) update({ kind: "package", item });
+                const { items, provenance } = await repository(did);
+                for (const item of items) update({ kind: "package", item });
+                update({ kind: "provenance", did, records: provenance });
             } catch {
                 update({ kind: "unavailable", did });
             }
@@ -494,9 +559,17 @@ export function registry(fetcher, signal) {
             }
             await Promise.all(workers);
         }
+        // Claim authors are found like publishers, by the collections they
+        // hold. Their endorsers are read once a claim names them.
+        async function attestationsOf() {
+            update({ kind: "attestations", records: await attestations() });
+        }
         await report([["official", official()],
             ["backlinks", discover(backlinks(PACKAGE), seen, hydrate)],
-            ["relay", discover(relay(PACKAGE), seen, hydrate)]], update);
+            ["relay", discover(relay(PACKAGE), seen, hydrate)],
+            ["provenance-relay", Promise.all([SUCCESSION, DERIVATION].map(collection =>
+                discover(relay(collection), seen, hydrate)))],
+            ["attestations", attestationsOf()]], update);
     }
     function scanWorkspaces(update) {
         const seen = new Set();
@@ -506,11 +579,13 @@ export function registry(fetcher, signal) {
             } catch {
                 update({ kind: "workspace-unavailable", did });
             }
+            // Workspace claims live beside the workspace releases they target.
+            await provenance(did).then(records => update({ kind: "provenance", did, records }), () => {});
         }
         return report([
             ["workspace-backlinks", discover(backlinks(WORKSPACE), seen, hydrate)],
             ["workspace-relay", discover(relay(WORKSPACE), seen, hydrate)],
         ], update);
     }
-    return { scan, scanWorkspaces, publisher, workspaces, handle, profile, avatar, packageMetadata };
+    return { scan, scanWorkspaces, publisher, provenance, attestations, linking, workspaces, handle, profile, avatar, packageMetadata };
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { INDEX, ANCHOR, ENTRY, PACKAGE, METADATA, RELEASE, YANK, asGrant, identity, publications, publicURL, readText, reference, registry } from "./catalog.js";
+import { INDEX, ANCHOR, DERIVATION, ENTRY, PACKAGE, METADATA, RELEASE, SUCCESSION, YANK, asGrant, identity, publications, publicURL, readText, reference, registry } from "./catalog.js";
 import { ALICE, BOB, fixture, respond } from "./fixtures.js";
 
 const signal = new AbortController().signal;
@@ -53,7 +53,10 @@ test("official records stream before a delayed firehose and duplicate publishers
     const first = await published.promise;
     assert.equal(first.did, ALICE);
     assert.ok(events.some(e => e.kind === "grants"));
-    assert.equal(log.filter(u => u.hostname === "bsky.network").length, 1);
+    // The relay is asked once for each collection that names a publisher:
+    // packages, and the authors of successions and derivations.
+    assert.deepEqual(log.filter(u => u.hostname === "bsky.network").map(u => u.searchParams.get("collection")).sort(),
+        [DERIVATION, PACKAGE, SUCCESSION]);
     slow.resolve();
     await scan;
     assert.deepEqual(events.filter(e => e.kind === "package").map(e => e.item.did), [ALICE, BOB]);
