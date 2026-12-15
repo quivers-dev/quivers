@@ -11,3 +11,7 @@ reads. The registry gathers the catalogues of the
 ::: quivers.qiec.tensor_kernels
 
 ::: quivers.qiec.kernels
+    options:
+      members: false
+
+::: quivers.qiec.kernels.TENSOR_KERNELS
