@@ -1,0 +1,1700 @@
+"""Batched, differentiable signal processing along one tensor axis.
+
+These are the tensor kernels behind the QVR spectral builtins: the discrete
+Fourier transforms, convolution and correlation, linear time-invariant
+filtering (finite and infinite impulse response, causal and zero phase),
+polyphase rational resampling, the analytic signal, and the classical
+data windows. Each acts along one axis of a tensor of any rank, broadcasts
+over the others, keeps the autograd graph of every tensor argument
+(complex arguments by torch's Wirtinger convention), and runs as a fixed
+number of batched torch operations: no Python work is done per sample.
+
+Conventions follow NumPy and SciPy, so that a result can be compared
+entry for entry with ``numpy.fft``, ``scipy.signal.convolve``,
+``scipy.signal.lfilter``, ``scipy.signal.filtfilt``,
+``scipy.signal.resample_poly`` and ``scipy.signal.hilbert``.
+
+Infinite impulse response filtering
+-----------------------------------
+Torch has no recursive-filter kernel, so `lfilter` runs SciPy's compiled
+transposed direct form II recursion (``scipy.signal.lfilter``) inside a
+``torch.autograd.Function``. Writing the recursion as the lower-triangular
+Toeplitz system :math:`T_a y = T_b x + w`, with :math:`w` the initial
+state placed at the first samples, its adjoint is the same recursion run
+backward in time on conjugated coefficients,
+
+.. math::
+
+    \\lambda = T_a^{-\\mathsf H} \\bar y, \\qquad
+    \\bar x = T_b^{\\mathsf H} \\lambda, \\qquad
+    \\bar b_j = \\sum_t \\overline{x_{t-j}} \\lambda_t, \\qquad
+    \\bar a_j = -\\sum_t \\overline{y_{t-j}} \\lambda_t, \\qquad
+    \\bar w = \\lambda,
+
+so the backward pass is two more calls of the same kernel and two
+correlations, and is itself differentiable. Every tensor moves to the CPU
+for the recursion and back to its device after it.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Literal, cast
+
+import torch
+
+from quivers._lazy import lazy_module
+
+if TYPE_CHECKING:
+    import numpy as np
+    import scipy.signal as scipy_signal
+    import scipy.signal.windows as scipy_windows
+else:
+    np = lazy_module("numpy")
+    scipy_signal = lazy_module("scipy.signal")
+    scipy_windows = lazy_module("scipy.signal.windows")
+
+type Norm = Literal["backward", "ortho", "forward"]
+"""Which direction of a transform pair carries the factor ``1/n``."""
+
+type ConvolutionMode = Literal["full", "same", "valid"]
+"""Which part of the full linear convolution is kept, as in SciPy."""
+
+type ConvolutionMethod = Literal["auto", "direct", "fft"]
+"""How a convolution is computed; the results agree to rounding."""
+
+type PadType = Literal["odd", "even", "constant", "none"]
+"""How `filtfilt` extends a signal past its ends before filtering."""
+
+type WindowName = Literal["hann", "hamming", "blackman", "bartlett", "boxcar"]
+"""The cosine-sum and triangular windows `window` computes."""
+
+#: A convolution whose shorter operand has at most this many samples is
+#: computed directly; a longer one through the FFT. Direct convolution
+#: costs ``O(T K)`` and the FFT ``O((T + K) log(T + K))``; on CPU the FFT
+#: wins once the shorter operand exceeds a few dozen samples (see the
+#: signal benchmarks), and the threshold is fixed so the method, and so
+#: the rounding, depends on the shapes alone.
+DIRECT_CONVOLUTION_LIMIT = 48
+
+
+class SignalError(ValueError):
+    """A signal operation was given arguments outside its domain."""
+
+
+def _axis(value: torch.Tensor, axis: int) -> int:
+    """Normalize an axis to a nonnegative position.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The tensor.
+    axis : int
+        A position, negative counting from the end.
+
+    Returns
+    -------
+    int
+        The nonnegative position.
+
+    Raises
+    ------
+    SignalError
+        If the tensor has no such axis.
+    """
+    rank = value.dim()
+    if not -rank <= axis < rank:
+        raise SignalError(f"axis {axis} is outside a tensor of rank {rank}")
+    return axis % rank
+
+
+def _dtype_of(*values: torch.Tensor) -> torch.dtype:
+    """The floating or complex dtype a computation over operands takes.
+
+    Parameters
+    ----------
+    *values : torch.Tensor
+        The operands.
+
+    Returns
+    -------
+    torch.dtype
+        Their promoted dtype, the default floating dtype for integers.
+    """
+    dtype = values[0].dtype
+    for value in values[1:]:
+        dtype = torch.promote_types(dtype, value.dtype)
+    if not (dtype.is_floating_point or dtype.is_complex):
+        dtype = torch.get_default_dtype()
+    return dtype
+
+
+# ---------------------------------------------------------------------------
+# discrete Fourier transforms
+# ---------------------------------------------------------------------------
+
+
+def _length(n: int | None) -> int | None:
+    """Validate a requested transform length.
+
+    Parameters
+    ----------
+    n : int or None
+        The length, or ``None`` for the axis extent.
+
+    Returns
+    -------
+    int or None
+        The length.
+
+    Raises
+    ------
+    SignalError
+        If the length is not positive.
+    """
+    if n is not None and n < 1:
+        raise SignalError(f"a transform length must be positive, not {n}")
+    return n
+
+
+def dft(
+    value: torch.Tensor, axis: int = -1, n: int | None = None, norm: Norm = "backward"
+) -> torch.Tensor:
+    """The discrete Fourier transform along one axis.
+
+    .. math::
+
+        X_k = c \\sum_{t=0}^{n-1} x_t \\, e^{-2 \\pi i k t / n}
+
+    with :math:`c = 1` (``backward``), :math:`1/\\sqrt n` (``ortho``) or
+    :math:`1/n` (``forward``).
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Real or complex samples.
+    axis : int
+        The axis transformed.
+    n : int or None
+        The transform length: the axis is truncated or zero-padded to it.
+    norm : Norm
+        The normalization.
+
+    Returns
+    -------
+    torch.Tensor
+        Complex coefficients, ``n`` of them along the axis.
+    """
+    return torch.fft.fft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
+
+
+def idft(
+    value: torch.Tensor, axis: int = -1, n: int | None = None, norm: Norm = "backward"
+) -> torch.Tensor:
+    """The inverse discrete Fourier transform along one axis.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Complex (or real) coefficients.
+    axis : int
+        The axis transformed.
+    n : int or None
+        The output length.
+    norm : Norm
+        The normalization, the same word as the forward transform's so the
+        pair is an inverse.
+
+    Returns
+    -------
+    torch.Tensor
+        Complex samples.
+    """
+    return torch.fft.ifft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
+
+
+def rdft(
+    value: torch.Tensor, axis: int = -1, n: int | None = None, norm: Norm = "backward"
+) -> torch.Tensor:
+    """The discrete Fourier transform of real samples, nonnegative frequencies.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Real samples.
+    axis : int
+        The axis transformed.
+    n : int or None
+        The transform length.
+    norm : Norm
+        The normalization.
+
+    Returns
+    -------
+    torch.Tensor
+        The ``n // 2 + 1`` complex coefficients of frequencies ``0`` to
+        ``floor(n / 2)``.
+
+    Raises
+    ------
+    SignalError
+        If the samples are complex.
+    """
+    if value.is_complex():
+        raise SignalError("rdft takes real samples; use dft for complex ones")
+    return torch.fft.rfft(value, n=_length(n), dim=_axis(value, axis), norm=norm)
+
+
+def irdft(
+    value: torch.Tensor, n: int, axis: int = -1, norm: Norm = "backward"
+) -> torch.Tensor:
+    """The real samples whose `rdft` is the given half spectrum.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        ``n // 2 + 1`` complex coefficients along the axis (the
+        imaginary parts of the zero and, for even ``n``, Nyquist
+        coefficients are ignored, as Hermitian symmetry requires).
+    n : int
+        The output length; it is required because ``n`` and ``n + 1``
+        samples have half spectra of one length when ``n`` is even.
+    axis : int
+        The axis transformed.
+    norm : Norm
+        The normalization.
+
+    Returns
+    -------
+    torch.Tensor
+        ``n`` real samples.
+
+    Raises
+    ------
+    SignalError
+        If the axis does not hold ``n // 2 + 1`` coefficients.
+    """
+    position = _axis(value, axis)
+    if n < 1:
+        raise SignalError(f"a transform length must be positive, not {n}")
+    if value.shape[position] != n // 2 + 1:
+        raise SignalError(
+            f"irdft of length {n} takes {n // 2 + 1} coefficients, "
+            f"not {value.shape[position]}"
+        )
+    return torch.fft.irfft(value, n=n, dim=position, norm=norm)
+
+
+def dft_frequencies(
+    n: int, spacing: float = 1.0, *, dtype: torch.dtype | None = None
+) -> torch.Tensor:
+    """The frequencies of the `dft` coefficients, as ``numpy.fft.fftfreq``.
+
+    Parameters
+    ----------
+    n : int
+        The transform length.
+    spacing : float
+        The sample spacing (the inverse of the sampling rate).
+    dtype : torch.dtype or None
+        The real dtype, the default floating dtype by default.
+
+    Returns
+    -------
+    torch.Tensor
+        ``[0, 1, ..., ceil(n/2) - 1, -floor(n/2), ..., -1] / (n spacing)``.
+
+    Raises
+    ------
+    SignalError
+        If ``n`` or ``spacing`` is not positive.
+    """
+    if not spacing > 0:
+        raise SignalError("a sample spacing must be positive")
+    return torch.fft.fftfreq(_length(n) or 1, d=spacing, dtype=dtype)
+
+
+def rdft_frequencies(
+    n: int, spacing: float = 1.0, *, dtype: torch.dtype | None = None
+) -> torch.Tensor:
+    """The frequencies of the `rdft` coefficients, as ``numpy.fft.rfftfreq``.
+
+    Parameters
+    ----------
+    n : int
+        The transform length.
+    spacing : float
+        The sample spacing.
+    dtype : torch.dtype or None
+        The real dtype.
+
+    Returns
+    -------
+    torch.Tensor
+        ``[0, 1, ..., floor(n/2)] / (n spacing)``.
+
+    Raises
+    ------
+    SignalError
+        If ``n`` or ``spacing`` is not positive.
+    """
+    if not spacing > 0:
+        raise SignalError("a sample spacing must be positive")
+    return torch.fft.rfftfreq(_length(n) or 1, d=spacing, dtype=dtype)
+
+
+def analytic(value: torch.Tensor, axis: int = -1, n: int | None = None) -> torch.Tensor:
+    """The analytic signal, as ``scipy.signal.hilbert``.
+
+    The negative frequencies of the DFT are removed and the positive ones
+    doubled, so the real part is the signal and the imaginary part its
+    Hilbert transform; ``abs`` of the result is the amplitude envelope
+    and ``arg`` the instantaneous phase.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Real samples.
+    axis : int
+        The time axis.
+    n : int or None
+        The transform length; the output has ``n`` samples.
+
+    Returns
+    -------
+    torch.Tensor
+        The complex analytic signal.
+
+    Raises
+    ------
+    SignalError
+        If the samples are complex.
+    """
+    if value.is_complex():
+        raise SignalError("the analytic signal is defined for real samples")
+    position = _axis(value, axis)
+    length = _length(n) or value.shape[position]
+    spectrum = torch.fft.fft(value, n=length, dim=position)
+    gain = torch.zeros(length, dtype=_real_dtype(spectrum.dtype), device=value.device)
+    gain[0] = 1.0
+    if length % 2 == 0:
+        gain[length // 2] = 1.0
+        gain[1 : length // 2] = 2.0
+    else:
+        gain[1 : (length + 1) // 2] = 2.0
+    shape = [1] * value.dim()
+    shape[position] = length
+    return torch.fft.ifft(spectrum * gain.reshape(shape), dim=position)
+
+
+def _real_dtype(dtype: torch.dtype) -> torch.dtype:
+    """The real dtype of a complex dtype's parts, or the dtype itself.
+
+    Parameters
+    ----------
+    dtype : torch.dtype
+        A floating or complex dtype.
+
+    Returns
+    -------
+    torch.dtype
+        The part dtype.
+    """
+    return dtype.to_real() if dtype.is_complex else dtype
+
+
+# ---------------------------------------------------------------------------
+# convolution and correlation
+# ---------------------------------------------------------------------------
+
+
+def convolution_length(signal: int, kernel: int, mode: ConvolutionMode) -> int:
+    """The output length of a convolution, as SciPy's.
+
+    Parameters
+    ----------
+    signal : int
+        The first operand's length along the axis.
+    kernel : int
+        The second operand's length.
+    mode : ConvolutionMode
+        ``full`` (``T + K - 1``), ``same`` (``T``, centered) or ``valid``
+        (``|T - K| + 1``, the positions where one operand covers the
+        other).
+
+    Returns
+    -------
+    int
+        The length.
+
+    Raises
+    ------
+    SignalError
+        If an operand is empty or the mode is unknown.
+    """
+    if signal < 1 or kernel < 1:
+        raise SignalError("convolution operands must be nonempty")
+    if mode == "full":
+        return signal + kernel - 1
+    if mode == "same":
+        return signal
+    if mode == "valid":
+        return abs(signal - kernel) + 1
+    raise SignalError(
+        f"unknown convolution mode {mode!r}; the modes are full, same, valid"
+    )
+
+
+def _broadcast_along(
+    signal: torch.Tensor, kernel: torch.Tensor, axis: int
+) -> tuple[torch.Tensor, torch.Tensor, tuple[int, ...]]:
+    """Move the axis last and broadcast every other axis of two operands.
+
+    Parameters
+    ----------
+    signal, kernel : torch.Tensor
+        Operands of one rank, or the kernel a vector along the axis.
+    axis : int
+        The axis, of the signal.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor, tuple[int, ...]]
+        Both operands with the axis last and the others broadcast and
+        flattened to one batch axis (a kernel shared by every row keeps
+        one row), and the broadcast batch shape.
+
+    Raises
+    ------
+    SignalError
+        If the ranks differ (other than a vector kernel) or the other
+        axes do not broadcast.
+    """
+    position = _axis(signal, axis)
+    if kernel.dim() == 1 and signal.dim() > 1:
+        shape = [1] * signal.dim()
+        shape[position] = kernel.shape[0]
+        kernel = kernel.reshape(shape)
+    if kernel.dim() != signal.dim():
+        raise SignalError(
+            f"a kernel of rank {kernel.dim()} does not align with a signal of "
+            f"rank {signal.dim()}"
+        )
+    moved_signal = signal.movedim(position, -1)
+    moved_kernel = kernel.movedim(position, -1)
+    try:
+        batch = torch.broadcast_shapes(moved_signal.shape[:-1], moved_kernel.shape[:-1])
+    except RuntimeError as error:
+        raise SignalError(f"convolution operands do not broadcast: {error}") from error
+    moved_signal = moved_signal.expand(*batch, moved_signal.shape[-1])
+    shared = all(size == 1 for size in moved_kernel.shape[:-1])
+    rows_kernel = (
+        moved_kernel.reshape(1, moved_kernel.shape[-1])
+        if shared
+        else moved_kernel.expand(*batch, moved_kernel.shape[-1]).reshape(
+            -1, moved_kernel.shape[-1]
+        )
+    )
+    return moved_signal.reshape(-1, moved_signal.shape[-1]), rows_kernel, tuple(batch)
+
+
+def _full_direct(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
+    """Full linear convolution of matching rows by grouped ``conv1d``.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        ``(B, T)`` real rows.
+    kernel : torch.Tensor
+        ``(B, K)`` real rows, or ``(1, K)`` shared by every row.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(B, T + K - 1)``.
+    """
+    rows, length = signal.shape
+    taps = kernel.shape[-1]
+    weight = kernel.flip(-1)
+    if kernel.shape[0] == 1 and rows > 1:
+        out = torch.nn.functional.conv1d(
+            signal.unsqueeze(1), weight.unsqueeze(1), padding=taps - 1
+        )
+        return out.squeeze(1)
+    out = torch.nn.functional.conv1d(
+        signal.unsqueeze(0), weight.unsqueeze(1), padding=taps - 1, groups=rows
+    )
+    return out.squeeze(0)
+
+
+def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
+    """Full linear convolution of matching rows through the FFT.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        ``(B, T)`` rows, real or complex.
+    kernel : torch.Tensor
+        ``(B, K)`` or ``(1, K)`` rows.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(B, T + K - 1)``.
+    """
+    total = signal.shape[-1] + kernel.shape[-1] - 1
+    size = _fast_length(total)
+    if signal.is_complex() or kernel.is_complex():
+        product = torch.fft.fft(signal, n=size) * torch.fft.fft(kernel, n=size)
+        return torch.fft.ifft(product)[..., :total]
+    product = torch.fft.rfft(signal, n=size) * torch.fft.rfft(kernel, n=size)
+    return torch.fft.irfft(product, n=size)[..., :total]
+
+
+def _fast_length(n: int) -> int:
+    """The smallest 5-smooth integer at least ``n``, a fast FFT length.
+
+    Parameters
+    ----------
+    n : int
+        The minimum length.
+
+    Returns
+    -------
+    int
+        The length.
+    """
+    best = 1 << max(0, (n - 1).bit_length())
+    power5 = 1
+    while power5 < best:
+        power35 = power5
+        while power35 < best:
+            candidate = power35
+            while candidate < n:
+                candidate *= 2
+            best = min(best, candidate)
+            power35 *= 3
+        power5 *= 5
+    return best
+
+
+def _full_convolution(
+    signal: torch.Tensor, kernel: torch.Tensor, method: ConvolutionMethod
+) -> torch.Tensor:
+    """Full convolution of matching rows by the chosen method.
+
+    Parameters
+    ----------
+    signal, kernel : torch.Tensor
+        ``(B, T)`` and ``(B, K)`` rows of one dtype.
+    method : ConvolutionMethod
+        ``direct``, ``fft``, or ``auto`` (direct when the shorter operand
+        has at most `DIRECT_CONVOLUTION_LIMIT` samples).
+
+    Returns
+    -------
+    torch.Tensor
+        ``(B, T + K - 1)``.
+
+    Raises
+    ------
+    SignalError
+        If the method is unknown.
+    """
+    if method not in ("auto", "direct", "fft"):
+        raise SignalError(
+            f"unknown convolution method {method!r}; the methods are auto, direct, fft"
+        )
+    shorter = min(signal.shape[-1], kernel.shape[-1])
+    direct = method == "direct" or (
+        method == "auto" and shorter <= DIRECT_CONVOLUTION_LIMIT
+    )
+    if not direct:
+        return _full_fft(signal, kernel)
+    if signal.shape[-1] < kernel.shape[-1]:
+        signal, kernel = kernel, signal
+    if signal.is_complex() or kernel.is_complex():
+        signal = signal.to(torch.promote_types(signal.dtype, kernel.dtype))
+        kernel = kernel.to(signal.dtype)
+        real = _full_direct(signal.real, kernel.real) - _full_direct(
+            signal.imag, kernel.imag
+        )
+        imaginary = _full_direct(signal.real, kernel.imag) + _full_direct(
+            signal.imag, kernel.real
+        )
+        return torch.complex(real, imaginary)
+    return _full_direct(signal, kernel)
+
+
+def convolve(
+    signal: torch.Tensor,
+    kernel: torch.Tensor,
+    axis: int = -1,
+    mode: ConvolutionMode = "full",
+    method: ConvolutionMethod = "auto",
+) -> torch.Tensor:
+    """Linear convolution along one axis, as ``scipy.signal.convolve``.
+
+    .. math::
+
+        (x * k)_t = \\sum_j x_j \\, k_{t - j}
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        The first operand.
+    kernel : torch.Tensor
+        The second operand: the same rank, its other axes broadcasting
+        against the signal's, or a vector along the axis.
+    axis : int
+        The axis convolved.
+    mode : ConvolutionMode
+        The part of the full convolution kept (`convolution_length`).
+    method : ConvolutionMethod
+        The algorithm; ``auto`` decides by the shorter operand's length.
+
+    Returns
+    -------
+    torch.Tensor
+        The convolution, of the operands' promoted dtype.
+    """
+    dtype = _dtype_of(signal, kernel)
+    rows, taps, batch = _broadcast_along(signal.to(dtype), kernel.to(dtype), axis)
+    length, width = rows.shape[-1], taps.shape[-1]
+    out_length = convolution_length(length, width, mode)
+    full = _full_convolution(rows, taps, method)
+    start = 0
+    if mode == "same":
+        start = (width - 1) // 2
+    elif mode == "valid":
+        start = min(length, width) - 1
+    kept = full[..., start : start + out_length]
+    position = _axis(signal, axis)
+    return kept.reshape(*batch, out_length).movedim(-1, position)
+
+
+def correlate(
+    signal: torch.Tensor,
+    kernel: torch.Tensor,
+    axis: int = -1,
+    mode: ConvolutionMode = "full",
+    method: ConvolutionMethod = "auto",
+) -> torch.Tensor:
+    """Cross-correlation along one axis, as ``scipy.signal.correlate``.
+
+    .. math::
+
+        (x \\star k)_t = \\sum_j x_{j + t} \\, \\overline{k_j}
+
+    which is the convolution of ``x`` with the reversed conjugate of
+    ``k``.
+
+    Parameters
+    ----------
+    signal, kernel : torch.Tensor
+        The operands, aligned as in `convolve`.
+    axis : int
+        The axis.
+    mode : ConvolutionMode
+        The part kept.
+    method : ConvolutionMethod
+        The algorithm.
+
+    Returns
+    -------
+    torch.Tensor
+        The correlation.
+    """
+    position = _axis(signal, axis)
+    kernel_axis = 0 if kernel.dim() == 1 else position
+    reversed_kernel = kernel.flip(kernel_axis)
+    if reversed_kernel.is_complex():
+        reversed_kernel = reversed_kernel.conj()
+    return convolve(signal, reversed_kernel, position, mode, method)
+
+
+# ---------------------------------------------------------------------------
+# linear time-invariant filtering
+# ---------------------------------------------------------------------------
+
+
+def _normalized(
+    numerator: torch.Tensor, denominator: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pad two coefficient tensors to one length and divide by ``a[..., 0]``.
+
+    Parameters
+    ----------
+    numerator, denominator : torch.Tensor
+        ``b`` and ``a``, coefficients along the last axis, any leading
+        axes broadcasting.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``b / a[..., :1]`` and ``a / a[..., :1]``, broadcast to one shape
+        whose last axis has ``max(len(a), len(b))`` entries.
+
+    Raises
+    ------
+    SignalError
+        If either is empty or scalar, the leading axes do not broadcast,
+        or a leading coefficient ``a[0]`` is zero.
+    """
+    if numerator.dim() == 0 or denominator.dim() == 0:
+        raise SignalError("filter coefficients are vectors along their last axis")
+    if numerator.shape[-1] == 0 or denominator.shape[-1] == 0:
+        raise SignalError("filter coefficients are nonempty")
+    if bool((denominator[..., 0] == 0).any()):
+        raise SignalError("the leading denominator coefficient a[0] must be nonzero")
+    order = max(numerator.shape[-1], denominator.shape[-1])
+    dtype = _dtype_of(numerator, denominator)
+    b = torch.nn.functional.pad(numerator.to(dtype), (0, order - numerator.shape[-1]))
+    a = torch.nn.functional.pad(
+        denominator.to(dtype), (0, order - denominator.shape[-1])
+    )
+    try:
+        shape = torch.broadcast_shapes(b.shape, a.shape)
+    except RuntimeError as error:
+        raise SignalError(f"filter coefficients do not broadcast: {error}") from error
+    b, a = b.expand(shape), a.expand(shape)
+    return b / a[..., :1], a / a[..., :1]
+
+
+def _state_space(b: torch.Tensor, a: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """The transposed direct form II state matrix and input vector.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        Normalized coefficients, ``n >= 2`` along the last axis.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``A`` (``(..., n-1, n-1)``) and ``B`` (``(..., n-1)``) with
+        ``z_t = A z_{t-1} + B x_t`` and ``y_t = z_{t-1}[0] + b[0] x_t``.
+    """
+    order = b.shape[-1] - 1
+    shift = torch.diag(torch.ones(order - 1, dtype=b.dtype, device=b.device), 1)
+    first_column = torch.zeros(order, order, dtype=b.dtype, device=b.device)
+    first_column[:, 0] = 1.0
+    state = shift - a[..., 1:, None] * first_column
+    return state, b[..., 1:] - a[..., 1:] * b[..., :1]
+
+
+def _host(value: torch.Tensor) -> np.ndarray:
+    """A tensor's values as a contiguous host array, without its graph.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    numpy.ndarray
+        Its values.
+    """
+    return np.ascontiguousarray(value.detach().resolve_conj().cpu().numpy())
+
+
+def _recursion(
+    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor
+) -> torch.Tensor:
+    """Run the compiled transposed direct form II recursion on rows.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        ``(1, n)`` coefficients shared by every row, or ``(R, n)`` one
+        filter per row, ``a[:, 0] == 1``.
+    rows : torch.Tensor
+        ``(R, T)`` samples.
+    initial : torch.Tensor
+        ``(R, n - 1)`` initial states.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(R, T)`` outputs, on the rows' device and of their dtype.
+    """
+    samples = _host(rows)
+    states = _host(initial)
+    numerators, denominators = _host(b), _host(a)
+    if numerators.shape[0] == 1:
+        if numerators.shape[1] == 1:
+            out = samples * numerators[0, 0]
+        else:
+            out, _ = scipy_signal.lfilter(
+                numerators[0], denominators[0], samples, axis=-1, zi=states
+            )
+    else:
+        out = np.stack(
+            [
+                scipy_signal.lfilter(
+                    numerators[row], denominators[row], samples[row], zi=states[row]
+                )[0]
+                if numerators.shape[1] > 1
+                else samples[row] * numerators[row, 0]
+                for row in range(samples.shape[0])
+            ]
+        )
+    return torch.from_numpy(np.ascontiguousarray(out)).to(
+        device=rows.device, dtype=rows.dtype
+    )
+
+
+def _lags(left: torch.Tensor, right: torch.Tensor, count: int) -> torch.Tensor:
+    """``sum_t left[t] conj(right[t - j])`` for lags ``j = 0, ..., count - 1``.
+
+    Parameters
+    ----------
+    left, right : torch.Tensor
+        ``(R, T)`` rows.
+    count : int
+        How many lags.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(R, count)``.
+    """
+    length = left.shape[-1]
+    full = correlate(left, right, -1, "full")
+    lagged = full[..., length - 1 : length - 1 + count]
+    if lagged.shape[-1] < count:
+        lagged = torch.nn.functional.pad(lagged, (0, count - lagged.shape[-1]))
+    return lagged
+
+
+class _RecursiveFilter(torch.autograd.Function):
+    """``y = T_a^{-1} (T_b x + w)`` on rows, with a differentiable adjoint."""
+
+    @staticmethod
+    def forward(
+        ctx: torch.autograd.function.FunctionCtx,
+        b: torch.Tensor,
+        a: torch.Tensor,
+        rows: torch.Tensor,
+        initial: torch.Tensor,
+    ) -> torch.Tensor:
+        """Filter the rows.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The autograd context.
+        b, a : torch.Tensor
+            ``(1, n)`` or ``(R, n)`` coefficients, ``a[:, 0] == 1``.
+        rows : torch.Tensor
+            ``(R, T)`` samples.
+        initial : torch.Tensor
+            ``(R, n - 1)`` initial states.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(R, T)`` outputs.
+        """
+        out = _recursion(b, a, rows, initial)
+        ctx.save_for_backward(b, a, rows, out)
+        return out
+
+    @staticmethod
+    def backward(
+        ctx: torch.autograd.function.FunctionCtx, *grad_outputs: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The adjoint recursion and the coefficient correlations.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The autograd context.
+        *grad_outputs : torch.Tensor
+            The gradient of the outputs.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+            Gradients of ``b``, ``a``, the rows and the initial states.
+        """
+        (grad,) = grad_outputs
+        b, a, rows, out = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
+        order = b.shape[-1]
+        unit = torch.zeros_like(b)
+        unit[..., 0] = 1.0
+        rest = torch.zeros(
+            grad.shape[0], order - 1, dtype=grad.dtype, device=grad.device
+        )
+        reversed_grad = grad.flip(-1)
+        adjoint = _recursive_filter(unit, a.conj(), reversed_grad, rest).flip(-1)
+        grad_rows = _recursive_filter(b.conj(), a.conj(), reversed_grad, rest).flip(-1)
+        grad_b = _lags(adjoint, rows, order)
+        grad_a = -_lags(adjoint, out, order)
+        if b.shape[0] == 1 and grad.shape[0] != 1:
+            grad_b = grad_b.sum(0, keepdim=True)
+            grad_a = grad_a.sum(0, keepdim=True)
+        return grad_b, grad_a, grad_rows, adjoint[..., : order - 1]
+
+
+def _recursive_filter(
+    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor
+) -> torch.Tensor:
+    """Apply `_RecursiveFilter`, typed.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        ``(1, n)`` or ``(R, n)`` normalized coefficients.
+    rows : torch.Tensor
+        ``(R, T)`` samples.
+    initial : torch.Tensor
+        ``(R, n - 1)`` initial states.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(R, T)`` outputs.
+    """
+    return cast("torch.Tensor", _RecursiveFilter.apply(b, a, rows, initial))
+
+
+def _coefficient_rows(
+    coefficients: torch.Tensor, position: int, rank: int
+) -> torch.Tensor:
+    """Filter coefficients with the coefficient axis last.
+
+    Parameters
+    ----------
+    coefficients : torch.Tensor
+        A vector shared by every channel, or a tensor of the signal's rank
+        whose coefficient axis sits at the time axis and whose other axes
+        broadcast against the signal's.
+    position : int
+        The signal's time axis.
+    rank : int
+        The signal's rank.
+
+    Returns
+    -------
+    torch.Tensor
+        The coefficients, coefficient axis last.
+
+    Raises
+    ------
+    SignalError
+        If the rank is neither one nor the signal's.
+    """
+    if coefficients.dim() == 1:
+        return coefficients
+    if coefficients.dim() != rank:
+        raise SignalError(
+            f"filter coefficients of rank {coefficients.dim()} do not align with "
+            f"a signal of rank {rank}"
+        )
+    return coefficients.movedim(position, -1)
+
+
+def _filter_last(
+    b: torch.Tensor,
+    a: torch.Tensor,
+    moved: torch.Tensor,
+    initial: torch.Tensor | None,
+) -> torch.Tensor:
+    """Filter along the last axis with normalized, aligned coefficients.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        Normalized coefficients, last axis ``n``, leading axes
+        broadcasting against the signal's.
+    moved : torch.Tensor
+        Samples, time last.
+    initial : torch.Tensor or None
+        ``(..., n - 1)`` initial states broadcasting against the signal's
+        leading axes, or ``None`` for rest.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples.
+
+    Raises
+    ------
+    SignalError
+        If the initial state has the wrong length or nothing broadcasts.
+    """
+    order = b.shape[-1] - 1
+    dtype = _dtype_of(b, moved) if initial is None else _dtype_of(b, moved, initial)
+    b, a, moved = b.to(dtype), a.to(dtype), moved.to(dtype)
+    if initial is not None and initial.shape[-1] != order:
+        raise SignalError(
+            f"the initial state has {initial.shape[-1]} entries; this filter has "
+            f"{order} states"
+        )
+    try:
+        batch = torch.broadcast_shapes(
+            moved.shape[:-1],
+            b.shape[:-1],
+            () if initial is None else initial.shape[:-1],
+        )
+    except RuntimeError as error:
+        raise SignalError(
+            f"filter coefficients, initial state and signal do not broadcast: {error}"
+        ) from error
+    length = moved.shape[-1]
+    rows = moved.expand(*batch, length).reshape(-1, length)
+    shared = all(size == 1 for size in b.shape[:-1])
+    width = order + 1
+    b_rows = (
+        b.reshape(1, width) if shared else b.expand(*batch, width).reshape(-1, width)
+    )
+    a_rows = (
+        a.reshape(1, width) if shared else a.expand(*batch, width).reshape(-1, width)
+    )
+    states = (
+        torch.zeros(rows.shape[0], order, dtype=dtype, device=moved.device)
+        if initial is None
+        else initial.to(dtype).expand(*batch, order).reshape(-1, order)
+    )
+    out = _recursive_filter(b_rows, a_rows, rows, states)
+    return out.reshape(*batch, length)
+
+
+def lfilter(
+    numerator: torch.Tensor,
+    denominator: torch.Tensor,
+    signal: torch.Tensor,
+    axis: int = -1,
+    initial: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Filter along an axis by a rational transfer function, as SciPy's.
+
+    .. math::
+
+        a_0 y_t = \\sum_{j=0}^{q} b_j x_{t-j} - \\sum_{j=1}^{p} a_j y_{t-j}
+
+    Parameters
+    ----------
+    numerator : torch.Tensor
+        ``b``: a vector, or one filter per channel as a tensor of the
+        signal's rank with the coefficient axis at ``axis``.
+    denominator : torch.Tensor
+        ``a``, aligned as ``b``, with ``a[0] != 0``; ``[1]`` gives an FIR
+        filter.
+    signal : torch.Tensor
+        The samples, filtered along ``axis`` and broadcast over the rest.
+    axis : int
+        The time axis.
+    initial : torch.Tensor or None
+        The initial state of the transposed direct form II (SciPy's
+        ``zi``): ``max(len(a), len(b)) - 1`` entries along ``axis``, or a
+        vector of them; ``None`` starts at rest.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples.
+
+    Raises
+    ------
+    SignalError
+        If the coefficients are malformed or an argument does not align.
+    """
+    position = _axis(signal, axis)
+    b, a = _normalized(
+        _coefficient_rows(numerator, position, signal.dim()),
+        _coefficient_rows(denominator, position, signal.dim()),
+    )
+    state = (
+        None if initial is None else _coefficient_rows(initial, position, signal.dim())
+    )
+    moved = signal.movedim(position, -1)
+    return _filter_last(b, a, moved, state).movedim(-1, position)
+
+
+def lfilter_zi(numerator: torch.Tensor, denominator: torch.Tensor) -> torch.Tensor:
+    """The steady-state initial state for a unit step, as SciPy's ``lfilter_zi``.
+
+    Parameters
+    ----------
+    numerator, denominator : torch.Tensor
+        ``b`` and ``a``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``zi`` with ``lfilter(b, a, ones, zi=zi) == ones * sum(b) / sum(a)``.
+
+    Raises
+    ------
+    SignalError
+        If the coefficients are malformed or the filter has a pole at one,
+        where no steady state exists.
+    """
+    b, a = _normalized(numerator, denominator)
+    return _steady_state(b, a)
+
+
+def _steady_state(b: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
+    """The step steady state of normalized coefficients, batched.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        Normalized coefficients, last axis ``n``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(..., n - 1)`` states solving ``(I - A) z = B``.
+
+    Raises
+    ------
+    SignalError
+        If a filter has a pole at one.
+    """
+    order = b.shape[-1] - 1
+    if order == 0:
+        return b[..., :0]
+    state, drive = _state_space(b, a)
+    system = torch.eye(order, dtype=b.dtype, device=b.device) - state
+    solution, info = torch.linalg.solve_ex(system, drive)
+    if bool((info != 0).any()):
+        raise SignalError("the filter has a pole at z = 1 and no step steady state")
+    return solution
+
+
+def _odd_extension(value: torch.Tensor, count: int) -> torch.Tensor:
+    """Extend the last axis by point reflection about each end.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Samples, time last.
+    count : int
+        Samples added at each end.
+
+    Returns
+    -------
+    torch.Tensor
+        The extended samples.
+    """
+    left = 2 * value[..., :1] - value[..., 1 : count + 1].flip(-1)
+    right = 2 * value[..., -1:] - value[..., -count - 1 : -1].flip(-1)
+    return torch.cat((left, value, right), dim=-1)
+
+
+def _even_extension(value: torch.Tensor, count: int) -> torch.Tensor:
+    """Extend the last axis by mirror reflection about each end.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Samples, time last.
+    count : int
+        Samples added at each end.
+
+    Returns
+    -------
+    torch.Tensor
+        The extended samples.
+    """
+    left = value[..., 1 : count + 1].flip(-1)
+    right = value[..., -count - 1 : -1].flip(-1)
+    return torch.cat((left, value, right), dim=-1)
+
+
+def _constant_extension(value: torch.Tensor, count: int) -> torch.Tensor:
+    """Extend the last axis by repeating each end sample.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Samples, time last.
+    count : int
+        Samples added at each end.
+
+    Returns
+    -------
+    torch.Tensor
+        The extended samples.
+    """
+    left = value[..., :1].expand(*value.shape[:-1], count)
+    right = value[..., -1:].expand(*value.shape[:-1], count)
+    return torch.cat((left, value, right), dim=-1)
+
+
+def filtfilt(
+    numerator: torch.Tensor,
+    denominator: torch.Tensor,
+    signal: torch.Tensor,
+    axis: int = -1,
+    padtype: PadType = "odd",
+    padlen: int | None = None,
+) -> torch.Tensor:
+    """Zero-phase filtering forward and backward, as ``scipy.signal.filtfilt``.
+
+    The signal is extended at both ends (``padtype``), filtered forward from
+    the step steady state scaled by its first sample, filtered backward
+    from the steady state scaled by the last forward output, and trimmed.
+    The gain is :math:`|H(e^{i\\omega})|^2` and the phase zero.
+
+    Parameters
+    ----------
+    numerator, denominator : torch.Tensor
+        ``b`` and ``a``.
+    signal : torch.Tensor
+        The samples.
+    axis : int
+        The time axis.
+    padtype : PadType
+        ``odd`` (SciPy's default), ``even``, ``constant`` or ``none``.
+    padlen : int or None
+        Samples added at each end; ``3 * max(len(a), len(b))`` by
+        default, as SciPy's.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples.
+
+    Raises
+    ------
+    SignalError
+        If the padding is longer than the signal allows, negative, or of
+        an unknown type.
+    """
+    position = _axis(signal, axis)
+    b, a = _normalized(
+        _coefficient_rows(numerator, position, signal.dim()),
+        _coefficient_rows(denominator, position, signal.dim()),
+    )
+    moved = signal.movedim(position, -1)
+    length = moved.shape[-1]
+    count = 3 * b.shape[-1] if padlen is None else padlen
+    if padtype == "none":
+        count = 0
+    if count < 0:
+        raise SignalError("the padding length must be nonnegative")
+    if count >= length:
+        raise SignalError(
+            f"the padding length {count} must be less than the signal length {length}"
+        )
+    extensions = {
+        "odd": _odd_extension,
+        "even": _even_extension,
+        "constant": _constant_extension,
+    }
+    if padtype not in (*extensions, "none"):
+        raise SignalError(
+            f"unknown padding {padtype!r}; the paddings are odd, even, constant, none"
+        )
+    extended = moved if count == 0 else extensions[padtype](moved, count)
+    steady = _steady_state(b, a)
+    forward = _filter_last(b, a, extended, steady * extended[..., :1])
+    backward = _filter_last(b, a, forward.flip(-1), steady * forward[..., -1:])
+    result = backward.flip(-1)
+    if count:
+        result = result[..., count:-count]
+    return result.movedim(-1, position)
+
+
+def sosfilt(
+    sections: torch.Tensor, signal: torch.Tensor, axis: int = -1
+) -> torch.Tensor:
+    """Filter by a cascade of second-order sections, as ``scipy.signal.sosfilt``.
+
+    Parameters
+    ----------
+    sections : torch.Tensor
+        ``(S, 6)`` rows ``[b0, b1, b2, a0, a1, a2]``.
+    signal : torch.Tensor
+        The samples.
+    axis : int
+        The time axis.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples.
+
+    Raises
+    ------
+    SignalError
+        If the sections are not an ``(S, 6)`` matrix.
+    """
+    if sections.dim() != 2 or sections.shape[-1] != 6:
+        raise SignalError("second-order sections are an (S, 6) matrix")
+    out = signal
+    for row in range(sections.shape[0]):
+        out = lfilter(sections[row, :3], sections[row, 3:], out, axis)
+    return out
+
+
+def sosfiltfilt(
+    sections: torch.Tensor,
+    signal: torch.Tensor,
+    axis: int = -1,
+    padtype: PadType = "odd",
+    padlen: int | None = None,
+) -> torch.Tensor:
+    """Zero-phase filtering by second-order sections, as ``scipy.signal.sosfiltfilt``.
+
+    Parameters
+    ----------
+    sections : torch.Tensor
+        ``(S, 6)`` second-order sections.
+    signal : torch.Tensor
+        The samples.
+    axis : int
+        The time axis.
+    padtype : PadType
+        The end extension.
+    padlen : int or None
+        Samples added at each end; SciPy's default
+        ``3 * (2 S + 1 - min(#zero b2, #zero a2))``.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples.
+
+    Raises
+    ------
+    SignalError
+        If the sections are malformed or the padding too long.
+    """
+    if sections.dim() != 2 or sections.shape[-1] != 6:
+        raise SignalError("second-order sections are an (S, 6) matrix")
+    position = _axis(signal, axis)
+    moved = signal.movedim(position, -1)
+    length = moved.shape[-1]
+    if padlen is None:
+        trailing = min(
+            int((sections[:, 2] == 0).sum()), int((sections[:, 5] == 0).sum())
+        )
+        padlen = 3 * (2 * sections.shape[0] + 1 - trailing)
+    count = 0 if padtype == "none" else padlen
+    if count >= length:
+        raise SignalError(
+            f"the padding length {count} must be less than the signal length {length}"
+        )
+    extensions = {
+        "odd": _odd_extension,
+        "even": _even_extension,
+        "constant": _constant_extension,
+    }
+    if padtype not in (*extensions, "none"):
+        raise SignalError(
+            f"unknown padding {padtype!r}; the paddings are odd, even, constant, none"
+        )
+    extended = moved if count == 0 else extensions[padtype](moved, count)
+    steady = torch.stack(
+        [
+            lfilter_zi(sections[row, :3], sections[row, 3:])
+            for row in range(sections.shape[0])
+        ]
+    )
+    out = extended
+    first = out[..., :1]
+    for row in range(sections.shape[0]):
+        out = lfilter(
+            sections[row, :3], sections[row, 3:], out, -1, steady[row] * first
+        )
+        first = first * sections[row, :3].sum() / sections[row, 3:].sum()
+    out = out.flip(-1)
+    last = out[..., :1]
+    for row in range(sections.shape[0]):
+        out = lfilter(sections[row, :3], sections[row, 3:], out, -1, steady[row] * last)
+        last = last * sections[row, :3].sum() / sections[row, 3:].sum()
+    result = out.flip(-1)
+    if count:
+        result = result[..., count:-count]
+    return result.movedim(-1, position)
+
+
+# ---------------------------------------------------------------------------
+# rational resampling
+# ---------------------------------------------------------------------------
+
+
+def resample_length(length: int, up: int, down: int) -> int:
+    """The output length of `resample_poly`, ``ceil(length * up / down)``.
+
+    Parameters
+    ----------
+    length : int
+        Input samples.
+    up, down : int
+        The rate ratio, before reduction to lowest terms.
+
+    Returns
+    -------
+    int
+        Output samples.
+
+    Raises
+    ------
+    SignalError
+        If a factor is not positive.
+    """
+    if up < 1 or down < 1:
+        raise SignalError("resampling factors must be positive")
+    divisor = math.gcd(up, down)
+    up, down = up // divisor, down // divisor
+    return -(-length * up // down)
+
+
+def resample_poly(
+    signal: torch.Tensor,
+    up: int,
+    down: int,
+    taps: torch.Tensor,
+    axis: int = -1,
+) -> torch.Tensor:
+    """Polyphase rational resampling, as ``scipy.signal.resample_poly``.
+
+    The signal is upsampled by ``up`` (zeros inserted), filtered by
+    ``up * taps`` and decimated by ``down``, the factors reduced to lowest
+    terms, with the output aligned to the center of the filter as SciPy
+    aligns it (``padtype="constant"``, zero extension).
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        The samples.
+    up, down : int
+        The rate ratio.
+    taps : torch.Tensor
+        The anti-aliasing FIR filter, designed at the upsampled rate.
+    axis : int
+        The time axis.
+
+    Returns
+    -------
+    torch.Tensor
+        ``ceil(len * up / down)`` samples along the axis.
+
+    Raises
+    ------
+    SignalError
+        If a factor is not positive or the taps are not a nonempty vector.
+    """
+    out_length = resample_length(signal.shape[_axis(signal, axis)], up, down)
+    divisor = math.gcd(up, down)
+    up, down = up // divisor, down // divisor
+    if taps.dim() != 1 or taps.numel() == 0:
+        raise SignalError("resampling taps are a nonempty vector")
+    position = _axis(signal, axis)
+    if up == down == 1:
+        return signal
+    dtype = _dtype_of(signal, taps)
+    moved = signal.to(dtype).movedim(position, -1)
+    length = moved.shape[-1]
+    filter_ = taps.to(dtype) * up
+    half = (filter_.numel() - 1) // 2
+    pre_pad = down - half % down
+    pre_remove = (half + pre_pad) // down
+    post_pad = 0
+    while (
+        _upfirdn_length(filter_.numel() + pre_pad + post_pad, length, up, down)
+        < out_length + pre_remove
+    ):
+        post_pad += 1
+    filter_ = torch.nn.functional.pad(filter_, (pre_pad, post_pad))
+    stuffed = torch.zeros(
+        *moved.shape[:-1], (length - 1) * up + 1, dtype=dtype, device=moved.device
+    )
+    stuffed[..., ::up] = moved
+    rows = stuffed.reshape(-1, stuffed.shape[-1])
+    full = _full_convolution(rows, filter_[None], "auto")
+    decimated = full[..., ::down]
+    kept = decimated[..., pre_remove : pre_remove + out_length]
+    return kept.reshape(*moved.shape[:-1], out_length).movedim(-1, position)
+
+
+def _upfirdn_length(taps: int, length: int, up: int, down: int) -> int:
+    """The output length of SciPy's ``upfirdn``.
+
+    Parameters
+    ----------
+    taps : int
+        Filter length.
+    length : int
+        Input length.
+    up, down : int
+        The factors.
+
+    Returns
+    -------
+    int
+        ``((length - 1) * up + taps - 1) // down + 1``.
+    """
+    return ((length - 1) * up + taps - 1) // down + 1
+
+
+# ---------------------------------------------------------------------------
+# windows
+# ---------------------------------------------------------------------------
+
+
+def window(
+    name: WindowName,
+    length: int,
+    *,
+    symmetric: bool = True,
+    dtype: torch.dtype | None = None,
+) -> torch.Tensor:
+    """A classical data window, as ``scipy.signal.windows``.
+
+    Parameters
+    ----------
+    name : WindowName
+        ``hann``, ``hamming``, ``blackman``, ``bartlett`` or ``boxcar``.
+    length : int
+        The number of samples.
+    symmetric : bool
+        A symmetric window (filter design) or, when false, a periodic one
+        (spectral analysis, SciPy's ``sym=False`` and ``get_window``).
+    dtype : torch.dtype or None
+        The real dtype.
+
+    Returns
+    -------
+    torch.Tensor
+        ``length`` samples.
+
+    Raises
+    ------
+    SignalError
+        If the name is unknown or the length not positive.
+    """
+    if name not in ("hann", "hamming", "blackman", "bartlett", "boxcar"):
+        raise SignalError(
+            f"unknown window {name!r}; the windows are hann, hamming, blackman, "
+            "bartlett, boxcar"
+        )
+    if length < 1:
+        raise SignalError("a window length must be positive")
+    values = getattr(scipy_windows, name)(length, sym=symmetric)
+    return torch.as_tensor(np.array(values), dtype=dtype or torch.get_default_dtype())
+
+
+def kaiser(
+    length: int,
+    beta: float,
+    *,
+    symmetric: bool = True,
+    dtype: torch.dtype | None = None,
+) -> torch.Tensor:
+    """The Kaiser window, as ``scipy.signal.windows.kaiser``.
+
+    Parameters
+    ----------
+    length : int
+        The number of samples.
+    beta : float
+        The shape parameter, nonnegative.
+    symmetric : bool
+        Symmetric or periodic.
+    dtype : torch.dtype or None
+        The real dtype.
+
+    Returns
+    -------
+    torch.Tensor
+        ``length`` samples.
+
+    Raises
+    ------
+    SignalError
+        If the length is not positive or ``beta`` negative.
+    """
+    if length < 1:
+        raise SignalError("a window length must be positive")
+    if not beta >= 0:
+        raise SignalError("the Kaiser shape parameter must be nonnegative")
+    values = scipy_windows.kaiser(length, beta, sym=symmetric)
+    return torch.as_tensor(np.array(values), dtype=dtype or torch.get_default_dtype())
+
+
+def dpss(
+    length: int,
+    half_bandwidth: float,
+    count: int,
+    *,
+    symmetric: bool = True,
+    dtype: torch.dtype | None = None,
+) -> torch.Tensor:
+    """Discrete prolate spheroidal (Slepian) sequences, as SciPy's ``dpss``.
+
+    The tapers of Thomson's multitaper estimator: the ``count``
+    sequences of ``length`` samples most concentrated in the band
+    ``|f| < half_bandwidth / length``, unit-energy, ordered by
+    concentration.
+
+    Parameters
+    ----------
+    length : int
+        Samples per taper.
+    half_bandwidth : float
+        The time-half-bandwidth product ``NW``, positive and below
+        ``length / 2``.
+    count : int
+        How many tapers, between one and ``length``.
+    symmetric : bool
+        Symmetric or periodic tapers.
+    dtype : torch.dtype or None
+        The real dtype.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(count, length)``.
+
+    Raises
+    ------
+    SignalError
+        If an argument is outside its range.
+    """
+    if length < 1:
+        raise SignalError("a taper length must be positive")
+    if not 0 < half_bandwidth < length / 2:
+        raise SignalError("the time-half-bandwidth product must be in (0, length / 2)")
+    if not 1 <= count <= length:
+        raise SignalError("the taper count must be between one and the length")
+    values = scipy_windows.dpss(length, half_bandwidth, count, sym=symmetric)
+    return torch.as_tensor(np.array(values), dtype=dtype or torch.get_default_dtype())
+
+
+__all__ = [
+    "DIRECT_CONVOLUTION_LIMIT",
+    "ConvolutionMethod",
+    "ConvolutionMode",
+    "Norm",
+    "PadType",
+    "SignalError",
+    "WindowName",
+    "analytic",
+    "convolution_length",
+    "convolve",
+    "correlate",
+    "dft",
+    "dft_frequencies",
+    "dpss",
+    "filtfilt",
+    "idft",
+    "irdft",
+    "kaiser",
+    "lfilter",
+    "lfilter_zi",
+    "rdft",
+    "rdft_frequencies",
+    "resample_length",
+    "resample_poly",
+    "sosfilt",
+    "sosfiltfilt",
+    "window",
+]
