@@ -22,8 +22,11 @@ method of Auslender and Teboulle in the form of Becker, Candès and Grant
 (*Templates for convex cone problems*, 2011,
 [doi:10.1007/s12532-011-0029-5](https://doi.org/10.1007/s12532-011-0029-5)),
 whose iterates are convex combinations of proximal points and so remain in
-the domain of every :math:`g_k`, with backtracking on the Lipschitz estimate
-and the function-value restart of O'Donoghue and Candès (2015,
+the domain of every :math:`g_k`, with Beck and Teboulle's backtracking on
+the Lipschitz estimate (2009,
+[doi:10.1137/080716542](https://doi.org/10.1137/080716542)) from the
+curvature along a first step, and the gradient restart of O'Donoghue and
+Candès (2015,
 [doi:10.1007/s10208-013-9150-3](https://doi.org/10.1007/s10208-013-9150-3)).
 When a term's parameters depend on other latents, the latents are split into
 two blocks, the sites with terms and the rest, and updated alternately by
@@ -65,7 +68,6 @@ from quivers.inference.proximal import ProximalTerm, proximal_declaration
 from quivers.inference.registry import LatentRegistry, _require_one_run
 from quivers.qiec._json import JsonValue
 from quivers.inference.trace import trace
-
 
 
 class ProximalRefusal(ValueError):
@@ -273,6 +275,7 @@ class _Problem:
         self.terms = terms
         self.plans = JointPlans(model, x)
         self.evaluations = 0
+        self.resolution = 0.0
         self.prox_sites = tuple(name for name in registry.names if name in terms)
         self.free_sites = tuple(name for name in registry.names if name not in terms)
 
@@ -313,9 +316,38 @@ class _Problem:
             The scalar log joint.
         """
         self.evaluations += 1
-        return self.plans.log_joint(
+        value = self.plans.log_joint(
             {**self.trace_side(values), **self.observations}
         ).sum()
+        self.resolution = max(self.resolution, torch.finfo(value.dtype).eps)
+        return value
+
+    def accepts(self, value: float, bound: float, reference: float) -> bool:
+        """Whether a trial value satisfies its quadratic upper bound.
+
+        The bound is met up to the rounding of the objective: within eight
+        machine epsilons of the precision the log joint is computed in, of
+        the larger magnitude of the two objectives. Near a minimizer the
+        decrease the bound measures falls below that rounding, and a test
+        without the slack rejects every step there and inflates the
+        Lipschitz estimate without bound.
+
+        Parameters
+        ----------
+        value : float
+            The smooth part at the trial point.
+        bound : float
+            Its quadratic upper bound from the base point.
+        reference : float
+            The smooth part at the base point.
+
+        Returns
+        -------
+        bool
+            Whether the trial point is accepted.
+        """
+        slack = 8.0 * self.resolution * max(abs(value), abs(reference))
+        return math.isfinite(value) and value <= bound + slack
 
     def proximal_terms(
         self, values: Mapping[str, torch.Tensor]
@@ -467,25 +499,28 @@ class ProximalMAP(ValueModel):
         machine epsilons of its dtype if that is larger,
         :math:`\\lVert\\theta_{k+1}-\\theta_k\\rVert / \\max(1, \\lVert\\theta_{k+1}\\rVert)`,
         is at most this.
-    lipschitz : float
-        The initial Lipschitz estimate of the smooth part's gradient.
+    lipschitz : float | None
+        The initial Lipschitz estimate of the smooth part's gradient; when
+        absent, the curvature along a first unit proximal gradient step.
     backtrack : float
         The factor a rejected step multiplies the estimate by.
     relax : float
-        The factor in ``(0, 1]`` each accepted iteration multiplies the
-        estimate by, so that the step can grow again.
+        The factor in ``(0, 1]`` each accepted step of the alternating
+        scheme multiplies its block's estimate by, so that the step can grow
+        again. The accelerated scheme's estimate only grows, since shrinking
+        it between momentum steps keeps the iterate from settling.
     restart : bool
-        Whether to restart the momentum when the objective increases or the
-        step turns against it, :math:`(y_k - \\theta_{k+1})^\\top
-        (\\theta_{k+1} - \\theta_k) > 0` (O'Donoghue and Candès's function and
-        gradient schemes).
+        Whether to restart the momentum when the step turns against the
+        generalized gradient, :math:`(y_k - \\theta_{k+1})^\\top
+        (\\theta_{k+1} - \\theta_k) > 0` (O'Donoghue and Candès's gradient
+        scheme).
     seed : int
         The seed of the run that discovers the program's sites.
     """
 
     max_iterations: int = 5000
     tolerance: float = 1e-10
-    lipschitz: float = 1.0
+    lipschitz: float | None = None
     backtrack: float = 2.0
     relax: float = 0.9
     restart: bool = True
@@ -504,7 +539,9 @@ class ProximalMAP(ValueModel):
             raise ValueError("ProximalMAP: max_iterations must be a positive integer")
         if not (math.isfinite(self.tolerance) and self.tolerance > 0):
             raise ValueError("ProximalMAP: tolerance must be positive and finite")
-        if not (math.isfinite(self.lipschitz) and self.lipschitz > 0):
+        if self.lipschitz is not None and not (
+            math.isfinite(self.lipschitz) and self.lipschitz > 0
+        ):
             raise ValueError("ProximalMAP: lipschitz must be positive and finite")
         if not self.backtrack > 1:
             raise ValueError("ProximalMAP: backtrack must exceed one")
@@ -682,7 +719,11 @@ class ProximalMAP(ValueModel):
         x = {name: value.detach() for name, value in initial.items()}
         z = dict(x)
         theta = 1.0
-        lip = self.lipschitz
+        lip = (
+            self._secant(problem, x, proximal, tuple(x))
+            if self.lipschitz is None
+            else self.lipschitz
+        )
         f_x, _ = self._smooth(problem, x, proximal, gradient=False)
         phi_x = f_x + float(_penalty(x, proximal))
         if not math.isfinite(phi_x):
@@ -694,13 +735,16 @@ class ProximalMAP(ValueModel):
         stopped = "iterations"
         for iterations in range(1, self.max_iterations + 1):
             previous_lip = lip
-            lip = lip * self.relax
             while True:
-                if iterations > 1:
-                    ratio = lip / previous_lip
-                    theta_new = 2.0 / (1.0 + math.sqrt(1.0 + 4.0 * ratio / theta**2))
-                else:
-                    theta_new = theta
+                # The estimate only grows, as in Beck and Teboulle's
+                # backtracking; the weight for a step that changed from
+                # 1 / previous_lip to 1 / lip keeps the O(1/k^2) rate.
+                theta_new = (
+                    1.0
+                    if iterations == 1
+                    else 2.0
+                    / (1.0 + math.sqrt(1.0 + 4.0 * (lip / previous_lip) / theta**2))
+                )
                 y = _combine(x, z, 1.0 - theta_new, theta_new)
                 f_y, g_y = self._smooth(problem, y, proximal, gradient=True)
                 step = 1.0 / (theta_new * lip)
@@ -713,25 +757,28 @@ class ProximalMAP(ValueModel):
                     + _inner(g_y, difference)
                     + 0.5 * lip * _squared_norm(difference)
                 )
-                if math.isfinite(f_new) and f_new <= bound + 1e-12 * abs(bound):
+                if problem.accepts(f_new, bound, f_y):
                     break
                 lip *= self.backtrack
                 backtracks += 1
-            theta = theta_new
             phi_new = f_new + float(_penalty(x_new, proximal))
             change = math.sqrt(_squared_distance(x_new, x)) / max(
                 1.0, math.sqrt(_squared_norm(x_new))
             )
+            # O'Donoghue and Candes's gradient restart: the generalized
+            # gradient at y, a positive multiple of y - x_new, makes an acute
+            # angle with the step, so the momentum carries the iterate uphill.
             momentum = _inner(
                 {name: y[name] - x_new[name] for name in y},
                 {name: x_new[name] - x[name] for name in y},
             )
-            if self.restart and (phi_new > phi_x or momentum > 0):
+            if self.restart and momentum > 0:
                 z = dict(x_new)
                 theta = 1.0
                 restarts += 1
             else:
                 z = z_new
+                theta = theta_new
             x, phi_x = x_new, phi_new
             history.append(phi_x)
             if change <= _floor(self.tolerance, x):
@@ -799,10 +846,63 @@ class ProximalMAP(ValueModel):
                 + _inner({n: g_x[n] for n in block}, difference)
                 + 0.5 * lip * _squared_norm(difference)
             )
-            if math.isfinite(f_new) and f_new <= bound + 1e-12 * abs(bound):
+            if problem.accepts(f_new, bound, f_x):
                 return candidate, f_new, lip, backtracks
             lip *= self.backtrack
             backtracks += 1
+
+    def _secant(
+        self,
+        problem: _Problem,
+        point: Point,
+        proximal: Mapping[str, list[ProximalTerm]],
+        block: tuple[str, ...],
+    ) -> float:
+        """A starting Lipschitz estimate: the curvature along a first unit step.
+
+        The gradient's change over the proximal gradient step of unit length
+        from the point, divided by that step's length, is the curvature of
+        the smooth part along the step, a lower bound of its Lipschitz
+        constant that backtracking then raises as the iterates need.
+
+        Parameters
+        ----------
+        problem : _Problem
+            The objective.
+        point : Point
+            The starting point.
+        proximal : Mapping[str, list[ProximalTerm]]
+            The non-smooth terms.
+        block : tuple[str, ...]
+            The coordinates the estimate is for.
+
+        Returns
+        -------
+        float
+            The estimate; ``1`` when the unit step does not move the block,
+            which is then stationary, or the smooth part has no curvature
+            along it.
+        """
+        if not block:
+            return 1.0
+        _, gradient = self._smooth(problem, point, proximal, gradient=True)
+        moved = self._prox(
+            {name: point[name] - gradient[name] for name in block},
+            {name: terms for name, terms in proximal.items() if name in block},
+            1.0,
+        )
+        stepped = {**point, **moved}
+        length = math.sqrt(_squared_distance(moved, {n: point[n] for n in block}))
+        if length == 0.0:
+            return 1.0
+        _, after = self._smooth(problem, stepped, proximal, gradient=True)
+        change = math.sqrt(
+            _squared_distance(
+                {n: after[n] for n in block}, {n: gradient[n] for n in block}
+            )
+        )
+        curvature = change / length
+        return curvature if curvature > 0.0 and math.isfinite(curvature) else 1.0
 
     def _final_step(
         self,
@@ -854,8 +954,15 @@ class ProximalMAP(ValueModel):
             The estimate.
         """
         blocks = (problem.prox_sites, problem.free_sites)
-        lips = [self.lipschitz, self.lipschitz]
         x = {name: value.detach() for name, value in initial.items()}
+        lips = [
+            (
+                self._secant(problem, x, problem.proximal_terms(x), block)
+                if self.lipschitz is None
+                else self.lipschitz
+            )
+            for block in blocks
+        ]
         history: list[float] = []
         backtracks = iterations = 0
         stopped = "iterations"

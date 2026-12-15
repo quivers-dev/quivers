@@ -140,10 +140,8 @@ class Simulator:
     Raises
     ------
     SimulationRefusal
-        ``sbi-no-observation`` when no data value is an observed site,
-        ``sbi-unknown-summary`` when a summary names no report binding, and
-        ``sbi-summary-of-latents`` when a summary does not change with the
-        observed values, so it cannot tell simulations apart from the data.
+        ``sbi-no-observation`` when no data value is an observed site, and
+        ``sbi-unknown-summary`` when a summary names no report binding.
     ValueError
         If the input has several rows or the data lie outside their support.
     """
@@ -373,8 +371,10 @@ def distances(
     if kind == "l1":
         return difference.abs().sum(dim=1)
     if kind == "scaled":
-        median = reference.median(dim=0).values
-        spread = (reference - median).abs().median(dim=0).values
+        # The median of an even count is the mean of the middle two, which
+        # torch.quantile computes and torch.median does not.
+        median = torch.quantile(reference, 0.5, dim=0)
+        spread = torch.quantile((reference - median).abs(), 0.5, dim=0)
         if bool((spread <= 0).any()):
             raise SimulationRefusal(
                 "sbi-degenerate-summary",

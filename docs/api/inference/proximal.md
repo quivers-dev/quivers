@@ -65,10 +65,15 @@ $$
 
 backtracking $L$ upward until the quadratic upper bound
 $f(\theta^+) \le f(y) + \langle \nabla f(y), \theta^+ - y\rangle + \tfrac{L}{2}\lVert\theta^+ - y\rVert^2$
-holds and relaxing it by `relax` between iterations, so that the step tracks
-the local curvature. The momentum restarts when the objective rises or the
-step opposes the gradient [@odonoghue2015adaptive], which restores linear
-convergence on strongly convex problems.
+holds, up to a few machine epsilons of the precision the log joint is
+computed in. Without that slack, rounding near the minimizer rejects every
+step and inflates $L$ without bound. Unless `lipschitz` gives a starting
+value, $L$ starts at the curvature of $f$ along a first unit step, a lower
+bound of its Lipschitz constant, and only grows from there: an estimate that
+also shrank between momentum steps would keep the iterate from settling.
+The momentum restarts when the step turns against the generalized gradient,
+$(y - \theta^+)^\top(\theta^+ - \theta) > 0$ [@odonoghue2015adaptive], which
+restores linear convergence on strongly convex problems.
 
 The iteration stops when the relative change of the iterate falls below the
 tolerance, floored at four machine epsilons of the working precision, or
@@ -87,7 +92,8 @@ estimator then alternates between the blocks by
 [PALM](https://doi.org/10.1007/s10107-013-0701-9) [@bolte2014proximal]: a
 proximal gradient step on the proximal sites at the current parameters,
 then a gradient step on the remaining latents, each with its own
-backtracked step. PALM converges to a critical point of $F$, not
+backtracked step, whose estimate `relax` shrinks before each step so that
+the step can grow again. PALM converges to a critical point of $F$, not
 necessarily a global minimum, since the joint objective is no longer convex.
 
 ## Refusals
@@ -136,13 +142,17 @@ assert estimate.stopped_by == "tolerance"
 ```
 
 In an experiment the method is `infer proximal_map(...)`, with options
-`iterations`, `tolerance`, `lipschitz` (the initial $L$) and `restart`.
+`iterations`, `tolerance`, `lipschitz` (the initial $L$; the curvature
+estimate when absent) and `restart`.
 
 Cost per iteration: one evaluation of $f$ and its gradient per backtracking
 trial, plus the operators, which are linear in the size of the proximal
 sites. On a mixed-norm source estimate [@gramfort2012mixed] with $M$
 sensors, $S$ sources and $T$ times, the gradient is two dense products,
-$O(MST)$.
+$O(MST)$. At 306 sensors, 8196 sources and 100 times the estimator solves
+the problem in about as much time as a direct PyTorch FISTA at the exact
+Lipschitz constant, with fewer iterations; the parity suite
+(`tests/benchmarks/parity/test_proximal.py`) pins that ratio.
 
 ::: quivers.inference.proximal
 

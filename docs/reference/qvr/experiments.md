@@ -366,6 +366,10 @@ record it read, with the module that declares it.
 | `map` | a program's posterior mode, by L-BFGS | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0), `jacobian` (false) |
 | `laplace` | a program's posterior, by a Gaussian at the mode with the exact Hessian | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0), `draws` (1000) |
 | `smc` | a program's posterior, by likelihood-tempered sequential Monte Carlo | `particles` (1024), `steps` (5), `target_ess` (0.5), `pilot` (50) |
+| `proximal_map` | a program's posterior mode with exact zeros, by accelerated proximal gradient | `iterations` (5000), `tolerance` (1e-10), `lipschitz` (the curvature along a first step), `restart` (true) |
+| `abc` | a program's approximate posterior, by rejection ABC on report summaries | `summary`, `distance` (`"scaled"`), `simulations` (100000), `draws` (1000), `batch` (10000) |
+| `abc_smc` | a program's approximate posterior, by adaptive sequential Monte Carlo ABC | `summary`, `distance` (`"scaled"`), `particles` (1000), `alpha` (0.5), `min_acceptance` (0.015), `epsilon` (0.0), `rounds` (100) |
+| `synthetic_likelihood` | a program's posterior under the Gaussian synthetic likelihood of report summaries | `summary`, `simulations` (200), `chains` (4), `warmup` (1000), `draws` (1000) |
 
 An option the method does not have, a value of the wrong type, and a value outside the option's
 bounds are refused at the option. An omitted option takes its default, and writing the default out
@@ -397,6 +401,41 @@ covariance $\Lambda^{-1}$, and the log evidence. `smc` runs
 [`SMC`][quivers.inference.SMC] with NUTS rejuvenation; its draws are the final, equally weighted
 particles, and its record holds the temperature ladder, the effective sample size and acceptance
 at each step, and the estimated log evidence.
+
+`proximal_map` runs [`ProximalMAP`][quivers.inference.proximal_map.ProximalMAP]. It handles
+programs whose log joint has kinks, such as a lasso under a `Laplace` prior or a mixed-norm
+estimate under a `GroupLaplace` prior, by applying the
+[proximal operator](https://en.wikipedia.org/wiki/Proximal_operator) each non-smooth family
+declares, so the zeros of its mode are exact. A program with a non-smooth term that declares no
+operator is refused with a code. Its record holds the mode, the objective, the stopping reason,
+the gradient-mapping norm, and the number of exact zeros of each site; the
+[Proximal MAP page](../../api/inference/proximal.md) gives the algorithm.
+
+`abc`, `abc_smc`, and `synthetic_likelihood` never evaluate the likelihood. They simulate the
+program and compare simulated data with the data through *summaries*: `summary` names the
+program's `report` bindings that compute them, separated by commas, as in
+`summary = "ybar, spread"`, and an empty or missing `summary` is refused. `distance` is one of
+`"euclidean"`, `"l1"`, `"scaled"`, and `"mahalanobis"`. The ABC records hold the tolerance,
+acceptance rate, and effective sample size of each round; `synthetic_likelihood` returns chains,
+as `nuts` does. The [simulation-based inference page](../../api/inference/simulation.md) gives
+the algorithms.
+
+```qvr
+object Row : FinSet _
+object Out : Real 1
+program normal(y : Real[Fin Row]) : Row -> Out
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- Normal(loc=mu, scale=1.0)
+    report ybar = mean(y)
+    return y
+export normal
+
+experiment simulated
+    program normal
+    data y <- "y.json"
+    infer abc_smc(summary = "ybar", particles = 500)
+    seed 1
+```
 
 `sample` and `exact` run the entry as [`qvr run`](execution-and-tooling.md) does: a computation
 needs a value for every parameter; a program's parameters are its data and a sample site given a

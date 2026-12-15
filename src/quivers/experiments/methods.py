@@ -588,11 +588,11 @@ register_method(
             MethodOption(
                 name="lipschitz",
                 type="float",
-                default=1.0,
                 minimum=0.0,
                 strict=True,
                 description="the initial estimate of the Lipschitz constant of "
-                "the smooth part's gradient, which backtracking adapts",
+                "the smooth part's gradient, which backtracking raises; when "
+                "absent, the curvature along a first step",
             ),
             MethodOption(
                 name="restart",
@@ -609,7 +609,11 @@ register_method(
             estimator=ProximalMAP(
                 max_iterations=_integer(options, "iterations"),
                 tolerance=_real(options, "tolerance"),
-                lipschitz=_real(options, "lipschitz"),
+                lipschitz=(
+                    None
+                    if options["lipschitz"] is None
+                    else _real(options, "lipschitz")
+                ),
                 restart=_flag(options, "restart"),
                 seed=seed,
             )
