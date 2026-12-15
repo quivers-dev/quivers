@@ -680,3 +680,17 @@ def test_kernels_run_at_many_positions_and_refuse_a_failing_one(
     failing[2] = torch.zeros(3, 3, dtype=torch.float64)
     with pytest.raises(SingularSystem):
         map_positions(one, failing)
+
+
+def test_kernel_results_are_plain_tensors_without_a_conjugate_view():
+    real = _matrix(3, 2)
+    a = torch.complex(real, _matrix(3, 2, seed=1))
+    adjoint = _kernel("adjoint")(a)
+    assert isinstance(adjoint, torch.Tensor)
+    assert not adjoint.is_conj() and not adjoint.is_neg()
+    np.testing.assert_array_equal(adjoint.numpy(), a.numpy().conj().T)
+    svd = _kernel("svd")(a)
+    assert isinstance(svd, tuple)
+    assert not any(part.is_conj() or part.is_neg() for part in svd)
+    reconstructed = svd[1] @ torch.diag(svd[0]).to(a.dtype) @ svd[2].mH
+    torch.testing.assert_close(reconstructed, a, rtol=0, atol=_ATOL)

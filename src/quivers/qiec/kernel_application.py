@@ -339,6 +339,12 @@ def run_kernel(
     output: KernelOutput = spec.implementation(
         KernelCall(operands=padded, options=dict(options))
     )
+    # A conjugate or negative view (the adjoint of a complex matrix) is
+    # materialized here, so every kernel result is a plain tensor.
+    if isinstance(output, tuple):
+        output = tuple(_plain(part) for part in output)
+    else:
+        output = _plain(output)
     if not spec.outputs:
         return output
     if not isinstance(output, tuple) or len(output) != len(spec.outputs):
@@ -348,6 +354,22 @@ def run_kernel(
         )
     by_label = dict(zip(spec.outputs, output, strict=True))
     return tuple(by_label[label] for label in sorted(spec.outputs))
+
+
+def _plain(tensor: torch.Tensor) -> torch.Tensor:
+    """A tensor without a pending conjugation or negation.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        A kernel's output.
+
+    Returns
+    -------
+    torch.Tensor
+        The same values with the conjugate and negative bits resolved.
+    """
+    return tensor.resolve_conj().resolve_neg()
 
 
 def eager_kernel(name: str) -> Callable[..., tuple[torch.Tensor, ...] | torch.Tensor]:
