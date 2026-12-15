@@ -289,7 +289,7 @@ def _remove_main(args: argparse.Namespace) -> int:
 
 def _update_main(args: argparse.Namespace) -> int:
     workspace = _workspace(args)
-    old = read_lockfile(workspace.root) if args.dry_run else None
+    old = read_lockfile(workspace.root)
     lock = workspace.update(args.name, dry_run=args.dry_run, jobs=_lock_jobs(args))
     if args.dry_run and old is not None:
         _print_update(old, lock)
@@ -297,11 +297,31 @@ def _update_main(args: argparse.Namespace) -> int:
     pin = lock.package(args.name)
     assert pin is not None
     print(f"locked {pin.name} {pin.version.render()} in {workspace.root / 'qvr.lock'}")
+    for line in _succession_lines(_newly_crossed(old, lock), pin.location):
+        print(line)
     return 0
 
 
+def _newly_crossed(old: Lockfile | None, new: Lockfile) -> Lockfile:
+    """The new lockfile, keeping only the successions the old one lacks."""
+    known = {item.claim for item in old.successions} if old is not None else set()
+    return new.with_(
+        successions=tuple(item for item in new.successions if item.claim not in known)
+    )
+
+
 def _print_update(old: Lockfile, new: Lockfile) -> None:
+    """Print each changed selection, with the successions it newly crosses.
+
+    Parameters
+    ----------
+    old : Lockfile
+        The lockfile before the update.
+    new : Lockfile
+        The lockfile after it.
+    """
     names = sorted({pin.name for lock in (old, new) for pin in lock.packages})
+    crossed = _newly_crossed(old, new)
     changed = False
     for name in names:
         before, after = old.package(name), new.package(name)
@@ -321,6 +341,9 @@ def _print_update(old: Lockfile, new: Lockfile) -> None:
             print(f"update {name} {before.commit[:12]} -> {after.commit[:12]}")
         else:
             print(f"refresh pins for {name} {after.version.render()}")
+        if after is not None:
+            for line in _succession_lines(crossed, after.location):
+                print(line)
     if not changed:
         print("all package selections are current")
 

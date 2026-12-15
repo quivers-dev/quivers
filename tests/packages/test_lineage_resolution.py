@@ -36,8 +36,8 @@ from quivers.packages.lockfile import (  # noqa: E402
     render_lockfile,
 )
 from quivers.packages.bump import BumpError  # noqa: E402
-from quivers.packages.release import ReleaseError, publish_record  # noqa: E402
-from quivers.packages.resolve import ResolutionError  # noqa: E402
+from quivers.packages.release import ReleaseError, grant, publish_record  # noqa: E402
+from quivers.packages.resolve import Origin, ResolutionError  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
 from quivers.packages.workspace import Workspace  # noqa: E402
 
@@ -45,6 +45,8 @@ from tests.packages._network import (  # noqa: E402
     ALICE,
     BOB,
     CAROL,
+    INDEX,
+    INDEX_DID,
     FakeNetwork,
     fake_network,
 )
@@ -577,3 +579,118 @@ def test_revoked_endorsement(
     assert relocked is not None and relocked.successions == ()
     moved = relocked.package("timecourse")
     assert moved is not None and moved.location == BOB_TC
+
+
+def test_origin_keeps_the_named_publication_and_its_lineage() -> None:
+    through_alice = Origin(kind="atproto", location=ALICE_TC, lineage=BOB_TC)
+    through_bob = Origin(kind="atproto", location=BOB_TC, lineage=BOB_TC)
+    elsewhere = Origin(kind="atproto", location=ALICE_TC, lineage=ALICE_TC)
+    assert through_alice.reaches(through_bob)
+    assert not through_alice.reaches(elsewhere)
+    # Only an atproto origin is keyed by its lineage.
+    assert not Origin(kind="index", location="a", lineage="x").reaches(
+        Origin(kind="index", location="b", lineage="x")
+    )
+
+
+def test_a_requirement_through_a_moved_publication_names_it(
+    network: FakeNetwork, tmp_path: Path
+) -> None:
+    _move(network, tmp_path, models=True)
+    # carol also publishes a timecourse that no succession joins to bob's.
+    Source(network, tmp_path, CAROL, "timecourse").publish("0.1.0", CLOCK)
+    app = _app(
+        tmp_path,
+        'timecourse = { version = "0.1.0", package = "@carol.test/timecourse" }\n'
+        'models = { version = "0.1.0", package = "@carol.test/models" }\n',
+    )
+    with pytest.raises(ResolutionError) as raised:
+        Workspace(app).lock()
+    message = str(raised.value)
+    # models names alice's publication: its origin keeps that location, while
+    # its lineage (bob's head) is what decides that the two are different.
+    carol_tc = f"at://{CAROL}/{PACKAGE}/timecourse"
+    assert f"two packages, {carol_tc} and {ALICE_TC}" in message or (
+        f"two packages, {ALICE_TC} and {carol_tc}" in message
+    )
+    assert BOB_TC not in message.split("resolves to two packages", 1)[1].split(";")[0]
+
+
+def test_update_prints_the_succession_it_crosses(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Source(network, tmp_path, ALICE, "timecourse").publish("0.1.0", CLOCK)
+    app = _app(
+        tmp_path,
+        'timecourse = { version = "0.1.0", package = "@alice.test/timecourse" }\n',
+    )
+    Workspace(app).lock()
+    Source(network, tmp_path, BOB, "timecourse").publish("0.1.1", CLOCK_WIDER)
+    view = ProvenanceView()
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    endorse(network.repository(ALICE), view, claim.claim.uri)
+    monkeypatch.chdir(app)
+    monkeypatch.setattr(sys, "argv", ["qvr", "update", "timecourse", "--dry-run"])
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert "update timecourse 0.1.0 -> 0.1.1" in out
+    assert f"  succeeds {ALICE_TC} (endorsed by {ALICE})" in out
+    monkeypatch.setattr(sys, "argv", ["qvr", "update", "timecourse"])
+    assert main() == 0
+    out = capsys.readouterr().out
+    assert "locked timecourse 0.1.1" in out
+    assert f"  succeeds {ALICE_TC} (endorsed by {ALICE})" in out
+    # A second update crosses nothing new and prints no succession.
+    monkeypatch.setattr(sys, "argv", ["qvr", "update", "timecourse"])
+    assert main() == 0
+    assert "succeeds" not in capsys.readouterr().out
+
+
+def _grant_in_index(network: FakeNetwork, reference: str) -> None:
+    grant(INDEX, reference, repository=network.repository(INDEX_DID))
+
+
+def _search(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    directory: Path,
+    query: str,
+) -> list[str]:
+    monkeypatch.chdir(directory)
+    monkeypatch.setattr(sys, "argv", ["qvr", "search", query, "--index", INDEX])
+    assert main() == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def test_search_lists_one_row_per_lineage(
+    network: FakeNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Source(network, tmp_path, ALICE, "timecourse").publish("0.1.0", CLOCK)
+    _grant_in_index(network, "@alice.test/timecourse")
+    bob = Source(network, tmp_path, BOB, "timecourse")
+    bob.publish("0.1.1", CLOCK_WIDER)
+    # carol publishes timecourse too, outside any succession.
+    Source(network, tmp_path, CAROL, "timecourse").publish("0.9.0", CLOCK)
+    view = ProvenanceView()
+    claim = claim_succession(network.repository(BOB), view, ALICE_TC)
+    # Claimed but not endorsed: the grant's row is alice's publication alone.
+    (row,) = _search(monkeypatch, capsys, tmp_path, "time")
+    assert row == f"timecourse 0.1.0  @{ALICE}/timecourse (active)"
+    endorse(network.repository(ALICE), view, claim.claim.uri)
+    (row,) = _search(monkeypatch, capsys, tmp_path, "time")
+    # One row: the lineage's head and newest version, and where it moved
+    # from; carol's release joins no lineage and is not counted.
+    assert row == (
+        f"timecourse 0.1.1  @{BOB}/timecourse (active), moved from @{ALICE}/timecourse"
+    )
+    assert CAROL not in row
+    # A grant to the head itself lists the same row once.
+    _grant_in_index(network, "@bob.test/timecourse")
+    (row,) = _search(monkeypatch, capsys, tmp_path, "time")
+    assert row.startswith(f"timecourse 0.1.1  @{BOB}/timecourse (active)")

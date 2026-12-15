@@ -48,7 +48,9 @@ Each requirement edge lifts the incompatibility one step toward the root of the 
 publication: a requirement $(p, v)$ on a publication $p$ is read as a requirement $(L, v)$ on the
 lineage $L$ that holds $p$, with respect to the successions established for the root's trusted
 indexes, and the versions of $L$ are the version numbers of $\mathrm{Rel}(L)$. Minimal version
-selection then runs unchanged with lineages for publications. Its refusals gain two cases:
+selection then runs unchanged with lineages for publications. A requirement keeps $p$ as its
+origin beside $L$, so an explanation names the publication a manifest or version record wrote,
+while requirements are grouped and compared by $L$. Its refusals gain two cases:
 
 * a requirement names a version of $p$ that is an orphan, a release outside $\mathrm{Rel}(L)$; and
 * two releases of $\mathrm{Rel}(L)$ share a version without a within-version pair.

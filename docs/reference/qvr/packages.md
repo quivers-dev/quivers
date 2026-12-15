@@ -662,12 +662,22 @@ A strict replay (`qvr fetch`, `qvr build --offline`) reads lineages from these
 entries alone, and refuses a claim whose CID differs from its pin; `qvr fetch`
 caches the claim records with the version records. A lockfile written before
 a move keeps building, and `qvr update NAME` may cross the succession to the
-head's newer versions. When a succession that `qvr.lock` records is no longer
+head's newer versions; it then prints the `succeeds` lines of each succession
+it newly crosses, as `qvr lock` does. When a succession that `qvr.lock` records is no longer
 established (its endorsement was revoked, or a trusted index disputes it),
 `qvr lock --check` warns `succession-revoked-since-lock` and the new lock no
 longer crosses it. `qvr info @<publisher>/<name>` prints the lineage's head and
 each succession of the lineage as `moved from` or `moved to`, with its
-evidence.
+evidence. `qvr search` lists a lineage once, under its head, with its newest
+available version and the publications it moved from:
+
+```text
+timecourse 0.1.1  @did:plc:bob/timecourse (active), moved from @did:plc:alice/timecourse
+```
+
+A grant to any publication of the lineage reaches that row, and a
+publication no established succession joins is never counted in another
+lineage's row.
 
 `qvr publish` compares a version with the newest earlier version of the
 lineage of the publisher's publication, so a successor's first version is
