@@ -113,9 +113,11 @@ from quivers.qiec.types import (
 )
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._builtin_spellings import (
+    NEUTRAL_TARGET,
     RUNTIME_TARGET,
     builtin_spelling,
     spell_builtin,
+    spell_kernel,
 )
 from quivers.transpile._stan_measures import normal_interval_query
 from quivers.transpile.ir import IRQiecValueExpr
@@ -334,15 +336,22 @@ class _LetFloater:
     the comprehension of its value over the same axis and each read
     becomes that tensor at the index.
 
+    A plan's statements have no loop form, so a plan floater unrolls each
+    loop at a literal extent into a binding per step; the compiled runtime
+    runs a loop as one call and keeps it.
+
     Parameters
     ----------
     occupied : set[str]
         Every name the program already uses, which no hoisted binding
         may take.
+    unroll_loops : bool
+        Whether a loop at a literal extent becomes a binding per step.
     """
 
-    def __init__(self, occupied: set[str]) -> None:
+    def __init__(self, occupied: set[str], *, unroll_loops: bool = True) -> None:
         self.occupied = occupied
+        self.unroll_loops = unroll_loops
 
     def fresh(self, name: str) -> str:
         """A name no statement of the program uses yet.
@@ -462,8 +471,10 @@ class _LetFloater:
                 scope[binding.binder] = Var(local=local)
             inner, body = self.value(value.body, scope)
             return (*hoisted, *inner), body
-        if isinstance(value, IndexFold | IndexScan) and isinstance(
-            value.extent, IndexLiteral
+        if (
+            self.unroll_loops
+            and isinstance(value, IndexFold | IndexScan)
+            and isinstance(value.extent, IndexLiteral)
         ):
             return self.value(unrolled_loop(value), renamed)
         if isinstance(value, Projection):
@@ -1075,6 +1086,8 @@ def _expression(
             _expression(argument, cards, target, program, families=families)
             for argument in value.arguments
         )
+        if target not in (RUNTIME_TARGET, NEUTRAL_TARGET):
+            return spell_kernel(target, value.kernel, operands, dict(options))
         return LetExprCall(
             func=value.kernel,
             args=(*operands, *(node for _, node in options)),
@@ -1157,7 +1170,8 @@ def _expression(
         if target != RUNTIME_TARGET:
             return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
         if not (
-            isinstance(value.extent, IndexLiteral) and isinstance(value.extent.value, int)
+            isinstance(value.extent, IndexLiteral)
+            and isinstance(value.extent.value, int)
         ):
             raise UnsupportedConstruct(
                 f"qvr-{target}",
