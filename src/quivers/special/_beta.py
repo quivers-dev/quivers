@@ -172,6 +172,26 @@ def log_prefactor(
     )
 
 
+_TINY = 1e-300
+"""The magnitude the modified Lentz method puts in place of a zero divisor."""
+
+
+def _away_from_zero(value: torch.Tensor) -> torch.Tensor:
+    """``value``, with magnitudes below ``_TINY`` replaced by ``_TINY``.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A Lentz divisor.
+
+    Returns
+    -------
+    torch.Tensor
+        The divisor, kept off zero as the modified Lentz method requires.
+    """
+    return torch.where(value.abs() < _TINY, torch.full_like(value, _TINY), value)
+
+
 def _fraction(
     a: torch.Tensor, b: torch.Tensor, x: torch.Tensor, y: torch.Tensor
 ) -> torch.Tensor:
@@ -199,26 +219,29 @@ def _fraction(
     above = a + 1.0
     below = a - 1.0
     c = torch.ones_like(x)
-    d = 1.0 / (1.0 - total * x / above)
+    d = 1.0 / _away_from_zero(1.0 - total * x / above)
     h = d
+    converged = torch.zeros_like(x, dtype=torch.bool)
     m = 1
     while True:
-        delta = h
         for _ in range(FRACTION_CHUNK):
             twice = 2.0 * m
             even = (b - float(m)) * float(m) * x / ((below + twice) * (a + twice))
-            d = 1.0 / (d * even + 1.0)
-            c = even / c + 1.0
-            h = h * d * c
+            d = 1.0 / _away_from_zero(d * even + 1.0)
+            c = _away_from_zero(even / c + 1.0)
+            factor = d * c
             odd = -((a + float(m)) * (total + float(m)) * x) / (
                 (a + twice) * (above + twice)
             )
-            d = 1.0 / (d * odd + 1.0)
-            c = odd / c + 1.0
+            d = 1.0 / _away_from_zero(d * odd + 1.0)
+            c = _away_from_zero(odd / c + 1.0)
             delta = d * c
-            h = h * delta
+            # A converged element keeps its value: further steps would only
+            # add rounding, and past the fraction's useful length can
+            # underflow.
+            h = torch.where(converged, h, h * factor * delta)
+            converged = converged | ((delta.detach() - 1.0).abs() <= EPSILON)
             m += 1
-        converged = (delta.detach() - 1.0).abs() <= EPSILON
         if bool(converged.all()):
             break
         if m > FRACTION_LIMIT:

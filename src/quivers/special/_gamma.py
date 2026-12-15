@@ -51,6 +51,11 @@ import torch
 
 from quivers.special._iterate import EPSILON, NonConvergence
 from quivers.special._elementary import lgamma1p
+from quivers.special._fractions import (
+    continued_fraction,
+    fraction_start,
+    running_product_sum,
+)
 from quivers.special._temme import TEMME
 
 #: The shape above which the prefactor uses the Stirling form.
@@ -76,18 +81,24 @@ UNIFORM_SHAPE = 20.0
 #: The greatest ``|x - a| / a`` of the uniform region.
 UNIFORM_WIDTH = 0.4
 
-#: Steps of the power series. Outside the uniform region the term ratio
+#: Terms of the power series. Outside the uniform region the term ratio
 #: ``x / (a + n)`` is at most ``0.6``, and the slowest case, ``x = 0.6 a``,
-#: takes 69 steps.
+#: converges in 69 terms.
 SERIES_STEPS = 88
 
 #: Steps of the small-shape series for ``Q``, whose terms are
 #: ``1.5^n / n!`` at most.
 SMALL_STEPS = 40
 
-#: Steps of the continued fraction. Its slowest case is ``x = a + 1`` with
-#: a small shape, which takes 92 steps.
-FRACTION_STEPS = 128
+#: Terms of the continued fraction by the least ``x`` they serve, largest
+#: first, each a power of two whose three quarters exceed the terms the
+#: fraction needs there: at most 22 from ``x = 6``, 44 from ``x = 2.5``, and
+#: 93 at its slowest, ``x = a + 1`` with a small shape.
+FRACTION_TIERS: tuple[tuple[float, int], ...] = ((6.0, 32), (2.5, 64), (0.0, 128))
+
+#: The most elements one region evaluates at once, which bounds the
+#: ``(elements, steps)`` working tensors.
+BLOCK = 32768
 
 #: The bound on the Taylor series of ``log1pmx(u) / u^2``, used for ``|u|`` below it.
 _RATIO_CUT = 0.25
@@ -133,13 +144,21 @@ def log1pmx_ratio(value: torch.Tensor) -> torch.Tensor:
         ``-1/2 + u/3 - u^2/4 + ...``, whose derivatives are exact at zero.
     """
     small = value.abs() < _RATIO_CUT
-    safe_small = torch.where(small, value, torch.zeros_like(value))
-    series = torch.full_like(value, ((-1.0) ** (_RATIO_TERMS + 1)) / _RATIO_TERMS)
-    for k in range(_RATIO_TERMS - 1, 1, -1):
-        series = series * safe_small + ((-1.0) ** (k + 1)) / k
-    safe_large = torch.where(small, torch.ones_like(value), value)
+    some = bool(small.any())
+    every = some and bool(small.all())
+    series = direct = value
+    if some:
+        safe_small = (
+            value if every else torch.where(small, value, torch.zeros_like(value))
+        )
+        series = torch.full_like(value, ((-1.0) ** (_RATIO_TERMS + 1)) / _RATIO_TERMS)
+        for k in range(_RATIO_TERMS - 1, 1, -1):
+            series = series * safe_small + ((-1.0) ** (k + 1)) / k
+        if every:
+            return series
+    safe_large = torch.where(small, torch.ones_like(value), value) if some else value
     direct = (torch.log1p(safe_large) - safe_large) / (safe_large * safe_large)
-    return torch.where(small, series, direct)
+    return torch.where(small, series, direct) if some else direct
 
 
 def log1pmx(value: torch.Tensor) -> torch.Tensor:
@@ -174,21 +193,31 @@ def log_prefactor(shape: torch.Tensor, point: torch.Tensor) -> torch.Tensor:
         otherwise, and directly with an accurate ``lgamma(1 + a)`` below.
     """
     large = shape >= _STIRLING_SHAPE
-    big = torch.where(large, shape, torch.full_like(shape, _STIRLING_SHAPE))
-    near = point >= 0.5 * big
-    relative = torch.where(near, (point - big) / big, torch.zeros_like(point))
-    close = big * log1pmx(relative)
-    safe_point = torch.where(near, big, point)
-    far = big * (torch.log(safe_point) - torch.log(big)) - (safe_point - big)
-    stirling = (
-        torch.where(near, close, far)
-        - 0.5 * torch.log(big)
-        - _HALF_LOG_TWO_PI
-        - stirling_correction(big)
-    )
-    small = torch.where(large, torch.ones_like(shape), shape)
+    some = bool(large.any())
+    every = some and bool(large.all())
+    stirling = direct = shape
+    if some:
+        big = (
+            shape
+            if every
+            else torch.where(large, shape, torch.full_like(shape, _STIRLING_SHAPE))
+        )
+        near = point >= 0.5 * big
+        relative = torch.where(near, (point - big) / big, torch.zeros_like(point))
+        close = big * log1pmx(relative)
+        safe_point = torch.where(near, big, point)
+        far = big * (torch.log(safe_point) - torch.log(big)) - (safe_point - big)
+        stirling = (
+            torch.where(near, close, far)
+            - 0.5 * torch.log(big)
+            - _HALF_LOG_TWO_PI
+            - stirling_correction(big)
+        )
+        if every:
+            return stirling
+    small = torch.where(large, torch.ones_like(shape), shape) if some else shape
     direct = small * torch.log(point) - point - lgamma1p(small)
-    return torch.where(large, stirling, direct)
+    return torch.where(large, stirling, direct) if some else direct
 
 
 def _check(converged: torch.Tensor, name: str) -> None:
@@ -229,14 +258,12 @@ def _series_log_p(shape: torch.Tensor, point: torch.Tensor) -> torch.Tensor:
     Raises
     ------
     NonConvergence
-        If the fixed number of steps does not reach binary64 precision.
+        If ``SERIES_STEPS`` terms do not reach binary64 precision.
     """
-    term = torch.ones_like(point)
-    total = torch.ones_like(point)
-    for n in range(1, SERIES_STEPS + 1):
-        term = term * point / (shape + float(n))
-        total = total + term
-    _check(term.detach() <= EPSILON * total.detach(), "the incomplete gamma series")
+    steps = torch.arange(1, SERIES_STEPS + 1, dtype=point.dtype, device=point.device)
+    ratios = point.unsqueeze(-1) / (shape.unsqueeze(-1) + steps)
+    total, last = running_product_sum(ratios)
+    _check(last.detach() <= EPSILON * total.detach(), "the incomplete gamma series")
     return log_prefactor(shape, point) + torch.log(total)
 
 
@@ -256,21 +283,46 @@ def _small_log_q(shape: torch.Tensor, point: torch.Tensor) -> torch.Tensor:
     Raises
     ------
     NonConvergence
-        If the fixed number of steps does not reach binary64 precision.
+        If ``SMALL_STEPS`` terms do not reach binary64 precision.
     """
-    power = torch.ones_like(point)
-    total = torch.zeros_like(point)
-    term = total
-    for n in range(1, SMALL_STEPS + 1):
-        power = power * point * (-1.0 / n)
-        term = power / (shape + float(n))
-        total = total + term
+    steps = torch.arange(1, SMALL_STEPS + 1, dtype=point.dtype, device=point.device)
+    powers = torch.cumprod(-point.unsqueeze(-1) / steps, dim=-1)
+    terms = powers / (shape.unsqueeze(-1) + steps)
+    total = terms.sum(dim=-1)
     _check(
-        term.detach().abs() <= EPSILON * total.detach().abs(),
+        terms[..., -1].detach().abs() <= EPSILON * total.detach().abs(),
         "the small-shape incomplete gamma series",
     )
     exponent = shape * torch.log(point) - lgamma1p(shape)
     return torch.log(-torch.expm1(exponent) - torch.exp(exponent) * shape * total)
+
+
+def _fraction_terms(
+    shape: torch.Tensor, point: torch.Tensor, terms: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The continued fraction's convergents after ``terms`` and ``3 terms / 4`` terms.
+
+    Parameters
+    ----------
+    shape, point : torch.Tensor
+        Arguments of the fraction region.
+    terms : int
+        A power of two, at least four.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The two convergents of
+        ``g = (x + 1 - a) + K_{n>=1} (-n (n - a)) / (x + 1 - a + 2n)``.
+    """
+    lead = point + 1.0 - shape
+    n = torch.arange(1, terms + 1, dtype=point.dtype, device=point.device)
+    numerators = (shape.unsqueeze(-1) - n) * n
+    denominators = lead.unsqueeze(-1) + 2.0 * n
+    full, partial, _ = continued_fraction(
+        fraction_start(lead), numerators, denominators
+    )
+    return full, partial
 
 
 def _fraction_log_q(shape: torch.Tensor, point: torch.Tensor) -> torch.Tensor:
@@ -284,30 +336,37 @@ def _fraction_log_q(shape: torch.Tensor, point: torch.Tensor) -> torch.Tensor:
     Returns
     -------
     torch.Tensor
-        ``log Q(a, x)``.
+        ``log Q(a, x)``, from ``Q = x^a e^{-x} / (Gamma(a) g)`` with ``g``
+        the continued fraction of A&S 6.5.31. The number of terms depends
+        on ``x`` alone (``FRACTION_TIERS``): the fraction converges in at
+        most 93 terms at ``x = 1``, 44 at ``x = 2.5`` and 22 from ``x = 6``,
+        for every shape of the region.
 
     Raises
     ------
     NonConvergence
-        If the fixed number of steps does not reach binary64 precision.
+        If an element's convergent has not settled to rounding at three
+        quarters of its terms.
     """
-    b = point + 1.0 - shape
-    c = torch.full_like(point, 1e300)
-    d = 1.0 / b
-    h = d
-    # Once a step's factor is within rounding of one the fraction has
-    # converged; later factors only round about one.
-    converged = torch.zeros_like(point, dtype=torch.bool)
-    for n in range(1, FRACTION_STEPS + 1):
-        an = (shape - float(n)) * float(n)
-        b = b + 2.0
-        d = 1.0 / (d * an + b)
-        c = b + an / c
-        delta = d * c
-        h = h * delta
-        converged = converged | ((delta.detach() - 1.0).abs() <= EPSILON)
+    value = torch.zeros_like(point)
+    converged = torch.ones_like(point, dtype=torch.bool)
+    assigned = torch.zeros_like(point, dtype=torch.bool)
+    for floor, terms in FRACTION_TIERS:
+        tier = (point >= floor) & ~assigned
+        assigned = assigned | tier
+        if not bool(tier.any()):
+            continue
+        positions = torch.nonzero(tier).squeeze(-1)
+        full, partial = _fraction_terms(shape[positions], point[positions], terms)
+        value = value.index_put((positions,), full)
+        # The two convergents of a converged fraction differ by the
+        # rounding of the matrix products, a few units in the last place.
+        settled = (full.detach() - partial.detach()).abs() <= (
+            16.0 * EPSILON * full.detach().abs()
+        )
+        converged = converged.index_put((positions,), settled)
     _check(converged, "the incomplete gamma continued fraction")
-    return log_prefactor(shape, point) + torch.log(shape) + torch.log(h)
+    return log_prefactor(shape, point) + torch.log(shape) - torch.log(value)
 
 
 def _uniform(
@@ -421,9 +480,11 @@ def log_incomplete_gamma(
         if not bool(mask.any()):
             continue
         positions, (a, x) = _gather(mask, shape, point)
-        part, upper = evaluate(a, x)
-        value = value.index_put((positions,), part)
-        is_q = is_q.index_put((positions,), upper)
+        for start in range(0, positions.shape[0], BLOCK):
+            block = slice(start, start + BLOCK)
+            part, upper = evaluate(a[block], x[block])
+            value = value.index_put((positions[block],), part)
+            is_q = is_q.index_put((positions[block],), upper)
     return value, is_q
 
 
@@ -449,7 +510,8 @@ def _small_shape(
 
 
 __all__ = [
-    "FRACTION_STEPS",
+    "BLOCK",
+    "FRACTION_TIERS",
     "SERIES_STEPS",
     "SMALL_STEPS",
     "UNIFORM_SHAPE",

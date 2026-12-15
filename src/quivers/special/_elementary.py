@@ -66,12 +66,15 @@ def lgamma1p(value: torch.Tensor) -> torch.Tensor:
     """
     small = value.abs() < 0.2
     safe = torch.where(small, value, torch.zeros_like(value))
-    total = torch.zeros_like(value)
-    power = safe
-    for k in range(2, 31):
-        power = power * safe
-        total = total + ((-1.0) ** k) * _ZETA[k - 2] / k * power
-    series = -_EULER * safe + total
+    if not bool(small.any()):
+        return torch.lgamma(1.0 + value)
+    # Horner's rule for -gamma a + sum_{k=2}^{30} (-1)^k zeta(k) a^k / k.
+    total = torch.full_like(value, _ZETA[-1] / 30.0)
+    for k in range(29, 1, -1):
+        total = total * safe + ((-1.0) ** k) * _ZETA[k - 2] / k
+    series = (total * safe - _EULER) * safe
+    if bool(small.all()):
+        return series
     return torch.where(small, series, torch.lgamma(1.0 + value))
 
 
