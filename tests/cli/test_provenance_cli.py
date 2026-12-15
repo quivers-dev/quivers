@@ -875,19 +875,6 @@ def _release(
     return release, symbols
 
 
-def _symbol_json(
-    release: int, symbols: tuple[InterfaceSymbol, ...], path: str
-) -> JsonObject:
-    symbol = next(item for item in symbols if item.path == path)
-    return {
-        "release": release,
-        "path": path,
-        "kind": symbol.kind,
-        "identity": symbol.identity,
-        "body": symbol.body,
-    }
-
-
 def test_derive_and_publish(
     session: Session,
     network: FakeNetwork,
@@ -919,27 +906,33 @@ def test_derive_and_publish(
         + ", ".join(unaccounted[:5])
         + (", ..." if len(unaccounted) > 5 else "")
         + "\n"
-        f"wrote {draft}; add adapted pairs and drops, then run qvr provenance "
-        f"publish {draft}\n"
+        f"wrote {draft}; pair or drop each symbol it lists under unaccounted "
+        f"(by release and path), then run qvr provenance publish {draft}\n"
     )
     value = json.loads(draft.read_text())
     assert [
         (pair["source"]["path"], pair["target"]["path"], pair["relation"])
         for pair in value["pairs"]
     ] == [("models.core.keep", "core.main.keep", "same")]
+    targets_left = sorted(item.path for item in target if item.path != "core.main.keep")
+    assert value["unaccounted"] == {
+        "sources": [{"release": 0, "name": "models 0.1.0", "paths": unaccounted}],
+        "targets": [{"release": 0, "name": "core 0.1.0", "paths": targets_left}],
+    }
     tweak = (
         next(item for item in source if item.path == "models.core.tweak"),
         next(item for item in target if item.path == "core.main.tweak"),
     )
     level = change_level(*tweak)
+    # The author writes symbols by release and path; publish reads the rest.
     adapted = {
-        "source": _symbol_json(0, source, "models.core.tweak"),
-        "target": _symbol_json(0, target, "core.main.tweak"),
+        "source": {"release": 0, "path": "models.core.tweak"},
+        "target": {"release": 0, "path": "core.main.tweak"},
         "relation": "adapted",
         "change": level,
     }
     drops = [
-        {"symbol": _symbol_json(0, source, path), "reason": "not carried on"}
+        {"symbol": {"release": 0, "path": path}, "reason": "not carried on"}
         for path in unaccounted
         if path != "models.core.tweak"
     ]
@@ -948,7 +941,33 @@ def test_derive_and_publish(
         "pairs": [*value["pairs"], adapted],
         "dropped": drops,
         "complete": [0],
+        "unaccounted": {"sources": [], "targets": []},
     }
+    session.did = BOB
+    draft_refusals: dict[str, str] = {
+        "provenance-draft-unaccounted": json.dumps(
+            {**good, "unaccounted": value["unaccounted"]}
+        ),
+        "provenance-draft-unknown-path": json.dumps(
+            {
+                **good,
+                "pairs": [
+                    *value["pairs"],
+                    {**adapted, "target": {"release": 0, "path": "core.main.twerk"}},
+                ],
+            }
+        ),
+    }
+    for code, mutated in draft_refusals.items():
+        draft.write_text(mutated)
+        status, _, err = qvr(capsys, "publish", str(draft), *cache, *TRUST)
+        assert status == 1, code
+        assert err.startswith(f"qvr provenance: {code}: "), (code, err)
+    draft.write_text(draft_refusals["provenance-draft-unaccounted"])
+    assert (
+        "models 0.1.0: models.core.gone"
+        in qvr(capsys, "publish", str(draft), *cache, *TRUST)[2]
+    )
     kept = value["pairs"][0]
     other_level = next(item for item in ("patch", "minor", "major") if item != level)
     mutations: dict[str, str] = {
@@ -971,8 +990,8 @@ def test_derive_and_publish(
                     kept,
                     adapted,
                     {
-                        "source": _symbol_json(0, source, "models.dir.Fwd"),
-                        "target": _symbol_json(0, target, "core.main.fwd"),
+                        "source": {"release": 0, "path": "models.dir.Fwd"},
+                        "target": {"release": 0, "path": "core.main.fwd"},
                         "relation": "adapted",
                         "change": "major",
                     },

@@ -115,6 +115,12 @@ from quivers.packages.provenance import (
     prov_document,
 )
 from quivers.packages.provenance_sources import (
+    UNACCOUNTED_KEY,
+    DraftError,
+    complete_draft,
+    draft_releases,
+    release_interfaces,
+    unaccounted_section,
     ProvenanceSourceError,
     edge_continuity,
     file_blobs,
@@ -675,13 +681,32 @@ def _derive(context: _Context) -> Outcome:
                 shown.append("...")
             lines.append("  unaccounted: " + ", ".join(shown))
         summary.append(_dump(found))
+    written: JsonObject = {
+        **value,
+        UNACCOUNTED_KEY: unaccounted_section(
+            [(_describe(item), interfaces[item.uri]) for item in sources],
+            [(_describe(item), interfaces[item.uri]) for item in targets],
+            [
+                (
+                    pair.source.release,
+                    pair.source.path,
+                    pair.target.release,
+                    pair.target.path,
+                )
+                for pair in pairs
+            ],
+        ),
+    }
     if args.draft:
-        Path(args.draft).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+        Path(args.draft).write_text(
+            json.dumps(written, indent=2, sort_keys=True) + "\n"
+        )
         lines.append(
-            f"wrote {args.draft}; add adapted pairs and drops, then run qvr provenance "
+            f"wrote {args.draft}; pair or drop each symbol it lists under "
+            f"{UNACCOUNTED_KEY} (by release and path), then run qvr provenance "
             f"publish {args.draft}"
         )
-    return _outcome(lines, {"coverage": summary, "draft": value})
+    return _outcome(lines, {"coverage": summary, "draft": written})
 
 
 def _publish(context: _Context) -> Outcome:
@@ -692,15 +717,21 @@ def _publish(context: _Context) -> Outcome:
         raise CommandError("provenance-malformed", f"{args.draft}: {error}") from error
     repository = atindex.connect_owned_repository(None)
     try:
+        interfaces = release_interfaces(
+            context.view, draft_releases(value), context.cache
+        )
+        record = complete_draft(value, interfaces)
+    except DraftError as error:
+        raise CommandError(error.code, error.message) from error
+    try:
         draft = parse_derivation(
             StrongRef(
                 uri=record_uri(repository.did, DERIVATION_COLLECTION, "draft"), cid=""
             ),
-            value,
+            record,
         )
     except PackageIndexError as error:
         raise CommandError("provenance-malformed", str(error)) from error
-    interfaces = interfaces_of(context.view, draft, context.cache)
     blobs = file_blobs(draft, context.cache)
     try:
         claim = publish_derivation(

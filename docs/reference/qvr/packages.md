@@ -753,8 +753,8 @@ names the git cache releases are built through.
 | Command | What it does |
 | --- | --- |
 | `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/OTHER`) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
-| `derive --from REL... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. `--draft` writes the claim as a JSON record to complete with `adapted` pairs, drops, and `complete`. |
-| `publish FILE` | Checks the draft at source level (D1 to D8, against the established claims about the same sources) and publishes it. |
+| `derive --from REL... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
+| `publish FILE` | Completes the draft's symbols from the built releases, checks it at source level (D1 to D8, against the established claims about the same sources), and publishes it. |
 | `workspace --kind factored\|gathered\|merged --from REL... --to WSREL [--witness URI]... [--new REL]... [--note TEXT]` | Computes the member relation from the witnesses and the lineages, checks W1 to W5, and publishes the claim with its `members`. The sources are workspace releases, or package releases for `gathered`. |
 | `endorse URI [--note TEXT] [--source]` | Run as a party (an account whose releases the claim uses as sources). Prints the claim's state, checks it at record level, or at source level with `--source`, and endorses it, pinning its CID. |
 | `revoke URI --reason TEXT` | Withdraws a claim, endorsement, or attestation of the signed-in account. |
@@ -788,12 +788,43 @@ A derivation is drafted, completed by hand, and published:
 $ qvr provenance derive --from @alice.example/models@0.1.0 --to @bob.example/core@0.1.0 --draft split.json
 models 0.1.0: 3 exports, 1 related (1 same or renamed), 2 unaccounted
   unaccounted: models.core.gone, models.core.tweak
-wrote split.json; add adapted pairs and drops, then run qvr provenance publish split.json
+wrote split.json; pair or drop each symbol it lists under unaccounted (by release and path), then run qvr provenance publish split.json
 $ qvr provenance publish split.json
 claimed at://did:plc:bob/dev.quivers.package.derivation/3mby4kq2ftc2c
 alice.example endorses it with:
   qvr provenance endorse at://did:plc:bob/dev.quivers.package.derivation/3mby4kq2ftc2c
 ```
+
+In the draft, a symbol in a pair, a drop, a drop's `supersededBy`, or a
+`fromFiles` entry may be written as its release's index in `sources` or
+`targets` and its path alone. `publish` reads the kind, identity, and body
+from the built release, so the record keeps its full shape. A path that
+several exports of one release share (a type and a constructor, for
+instance) also takes its `kind`, and a symbol written in full is kept as
+written for the checks to compare. The edited draft above reads:
+
+```json
+{
+  "pairs": [
+    {"source": {"release": 0, "path": "models.core.keep", "kind": "computation", "identity": "...", "body": "..."},
+     "target": {"release": 0, "path": "core.main.keep", "kind": "computation", "identity": "...", "body": "..."},
+     "relation": "same"},
+    {"source": {"release": 0, "path": "models.core.tweak"},
+     "target": {"release": 0, "path": "core.main.tweak"},
+     "relation": "adapted", "change": "patch"}
+  ],
+  "dropped": [
+    {"symbol": {"release": 0, "path": "models.core.gone"}, "reason": "Each package fixes its scale."}
+  ],
+  "complete": [0],
+  "unaccounted": {"sources": [], "targets": []}
+}
+```
+
+The `unaccounted` section records what is left to decide. `publish` refuses
+the draft while the section lists a path, and removes the section from the
+record. A target symbol with no source leaves the list once the author
+judges it new; nothing in the record states that.
 
 `verify` exits with 0 for an established claim, 1 for an inconsistent one,
 and 3 for a claim that is claimed, disputed, or revoked, so a CI job can tell
@@ -818,6 +849,9 @@ and 3 for a claim that is claimed, disputed, or revoked, so a CI job can tell
 | `provenance-endorse-inconsistent` | `endorse` was asked to endorse a claim that fails its checks |
 | `provenance-not-a-party` | `endorse` was run by an account whose releases the claim does not use |
 | `provenance-reference` | a release, record, or account named on the command line cannot be read |
+| `provenance-draft-unaccounted` | the draft's `unaccounted` section still lists a path |
+| `provenance-draft-unknown-path` | a draft symbol's release does not export its path, or of its kind |
+| `provenance-draft-ambiguous-path` | several exports of one release share a draft symbol's path; add its `kind` |
 
 A workspace claim refused by W1 to W5 reports `workspace-witness-unestablished`,
 `workspace-witness-irrelevant`, `workspace-not-an-image`, `workspace-kind`, or

@@ -15,10 +15,12 @@ for readers and never a condition of consistency.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from typing import Literal
 
 from quivers.packages.atindex import PublishedVersion
 from quivers.packages.atlineage import ProvenanceView, SuccessionClaim
 from quivers.packages.atnames import COLLECTION, package_uri
+from quivers.packages.atrepo import JsonObject, JsonValue
 from quivers.packages.claims import Problem
 from quivers.packages.continuity import Continuity, history_continues
 from quivers.packages.git import GitCache, GitError, run_git, same_repository
@@ -353,7 +355,282 @@ def interfaces_of(
     )
 
 
+type DraftCode = Literal[
+    "provenance-malformed",
+    "provenance-draft-unaccounted",
+    "provenance-draft-unknown-path",
+    "provenance-draft-ambiguous-path",
+]
+"""The code of a derivation draft that cannot be completed into a record."""
+
+UNACCOUNTED_KEY = "unaccounted"
+"""The draft section listing symbols no pair or drop accounts for yet."""
+
+_SYMBOL_FIELDS = ("kind", "identity", "body")
+
+
+class DraftError(ValueError):
+    """A derivation draft that cannot be completed into a record.
+
+    Parameters
+    ----------
+    code : DraftCode
+        What is wrong.
+    message : str
+        Where, naming the release and the path.
+    """
+
+    def __init__(self, code: DraftCode, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code: DraftCode = code
+        self.message = message
+
+
+def unaccounted_section(
+    sources: Iterable[tuple[str, tuple[InterfaceSymbol, ...]]],
+    targets: Iterable[tuple[str, tuple[InterfaceSymbol, ...]]],
+    pairs: Iterable[tuple[int, str, int, str]],
+) -> JsonObject:
+    """The draft section of the symbols the inferred pairs leave unaccounted.
+
+    Parameters
+    ----------
+    sources : Iterable[tuple[str, tuple[InterfaceSymbol, ...]]]
+        Each source release's display name and exports, in claim order.
+    targets : Iterable[tuple[str, tuple[InterfaceSymbol, ...]]]
+        Each target release's display name and exports, in claim order.
+    pairs : Iterable[tuple[int, str, int, str]]
+        The pairs as ``(source release, source path, target release,
+        target path)``.
+
+    Returns
+    -------
+    JsonObject
+        ``{"sources": [...], "targets": [...]}``, one entry per release with
+        its index, name, and the sorted paths no pair uses; a source path is
+        accounted for once a pair relates it or a drop names it.
+    """
+    used = list(pairs)
+    section: JsonObject = {}
+    for side, releases, index_of in (
+        ("sources", sources, 0),
+        ("targets", targets, 2),
+    ):
+        entries: list[JsonValue] = []
+        for index, (name, symbols) in enumerate(releases):
+            taken = {pair[index_of + 1] for pair in used if pair[index_of] == index}
+            paths: list[JsonValue] = [
+                path for path in sorted({item.path for item in symbols} - taken)
+            ]
+            entries.append({"release": index, "name": name, "paths": paths})
+        section[side] = entries
+    return section
+
+
+def _table(value: JsonValue, where: str) -> dict[str, JsonValue]:
+    if not isinstance(value, dict):
+        raise DraftError("provenance-malformed", f"{where} must be a JSON object")
+    return value
+
+
+def _list(table: Mapping[str, JsonValue], key: str, where: str) -> list[JsonValue]:
+    found = table.get(key, [])
+    if not isinstance(found, list):
+        raise DraftError("provenance-malformed", f"{where}: {key} must be a list")
+    return found
+
+
+def _complete_symbol(
+    value: JsonValue,
+    releases: Mapping[int, tuple[str, tuple[InterfaceSymbol, ...]]],
+    where: str,
+) -> JsonObject:
+    table = _table(value, where)
+    release = table.get("release")
+    path = table.get("path")
+    if not isinstance(release, int) or not isinstance(path, str):
+        raise DraftError(
+            "provenance-malformed", f"{where} needs an integer release and a path"
+        )
+    if release not in releases:
+        raise DraftError(
+            "provenance-draft-unknown-path",
+            f"{where} names release {release}, which the draft does not list",
+        )
+    if all(isinstance(table.get(field), str) for field in _SYMBOL_FIELDS):
+        return dict(table)
+    name, symbols = releases[release]
+    kind = table.get("kind")
+    candidates = [
+        item
+        for item in symbols
+        if item.path == path and (not isinstance(kind, str) or item.kind == kind)
+    ]
+    if not candidates:
+        raise DraftError(
+            "provenance-draft-unknown-path",
+            f"{where}: {name} exports no {path}"
+            + (f" of kind {kind}" if isinstance(kind, str) else ""),
+        )
+    if len(candidates) > 1:
+        kinds = ", ".join(sorted(item.kind for item in candidates))
+        raise DraftError(
+            "provenance-draft-ambiguous-path",
+            f"{where}: {name} exports {path} as {kinds}; add the kind to choose one",
+        )
+    symbol = candidates[0]
+    return {
+        "release": release,
+        "path": path,
+        "kind": symbol.kind,
+        "identity": symbol.identity,
+        "body": symbol.body,
+    }
+
+
+def complete_draft(
+    draft: JsonValue, interfaces: Mapping[str, tuple[InterfaceSymbol, ...]]
+) -> JsonObject:
+    """Complete a derivation draft into the record it stands for.
+
+    A symbol in a pair, a drop, a drop's ``supersededBy``, or a ``fromFiles``
+    entry may be written as its release index and path alone, with its kind
+    to choose between exports sharing a path; its kind, identity, and body
+    are read from the built release. A symbol written in full (kind,
+    identity, and body) is kept as written, so the checks report a recorded
+    field that differs from the release. The draft's ``unaccounted`` section must be empty and is
+    removed.
+
+    Parameters
+    ----------
+    draft : JsonValue
+        The draft, in the shape of a ``dev.quivers.package.derivation``
+        record.
+    interfaces : Mapping[str, tuple[InterfaceSymbol, ...]]
+        Each source and target release's exports by record URI.
+
+    Returns
+    -------
+    JsonObject
+        The record value.
+
+    Raises
+    ------
+    DraftError
+        ``provenance-draft-unaccounted`` while the ``unaccounted`` section
+        lists a path; ``provenance-draft-unknown-path`` for a path the
+        release does not export; ``provenance-draft-ambiguous-path`` for a
+        path several exports share; ``provenance-malformed`` for a draft
+        not in the record's shape.
+    """
+    table = dict(_table(draft, "the draft"))
+    section = table.pop(UNACCOUNTED_KEY, None)
+    if section is not None:
+        listed: list[str] = []
+        for side in ("sources", "targets"):
+            for entry in _list(_table(section, UNACCOUNTED_KEY), side, UNACCOUNTED_KEY):
+                item = _table(entry, f"{UNACCOUNTED_KEY}.{side}")
+                for path in _list(item, "paths", f"{UNACCOUNTED_KEY}.{side}"):
+                    listed.append(f"{item.get('name', side)}: {path}")
+        if listed:
+            raise DraftError(
+                "provenance-draft-unaccounted",
+                "pair or drop each symbol the draft lists as unaccounted, then "
+                "remove it from the list: " + "; ".join(listed),
+            )
+
+    def releases(side: str) -> dict[int, tuple[str, tuple[InterfaceSymbol, ...]]]:
+        found: dict[int, tuple[str, tuple[InterfaceSymbol, ...]]] = {}
+        for index, entry in enumerate(_list(table, side, "the draft")):
+            item = _table(entry, f"{side}[{index}]")
+            ref = _table(item.get("ref"), f"{side}[{index}].ref")
+            uri = ref.get("uri")
+            if not isinstance(uri, str) or uri not in interfaces:
+                raise DraftError(
+                    "provenance-malformed", f"{side}[{index}] names no built release"
+                )
+            found[index] = (
+                f"{item.get('name', '')} {item.get('version', '')}".strip(),
+                interfaces[uri],
+            )
+        return found
+
+    sources, targets = releases("sources"), releases("targets")
+    pairs: list[JsonValue] = []
+    for index, entry in enumerate(_list(table, "pairs", "the draft")):
+        pair = dict(_table(entry, f"pairs[{index}]"))
+        pair["source"] = _complete_symbol(
+            pair.get("source"), sources, f"pairs[{index}].source"
+        )
+        pair["target"] = _complete_symbol(
+            pair.get("target"), targets, f"pairs[{index}].target"
+        )
+        pairs.append(pair)
+    table["pairs"] = pairs
+    if "dropped" in table:
+        drops: list[JsonValue] = []
+        for index, entry in enumerate(_list(table, "dropped", "the draft")):
+            drop = dict(_table(entry, f"dropped[{index}]"))
+            drop["symbol"] = _complete_symbol(
+                drop.get("symbol"), sources, f"dropped[{index}].symbol"
+            )
+            if "supersededBy" in drop:
+                drop["supersededBy"] = [
+                    _complete_symbol(item, targets, f"dropped[{index}].supersededBy")
+                    for item in _list(drop, "supersededBy", f"dropped[{index}]")
+                ]
+            drops.append(drop)
+        table["dropped"] = drops
+    if "fromFiles" in table:
+        derived: list[JsonValue] = []
+        for index, entry in enumerate(_list(table, "fromFiles", "the draft")):
+            item = dict(_table(entry, f"fromFiles[{index}]"))
+            item["target"] = _complete_symbol(
+                item.get("target"), targets, f"fromFiles[{index}].target"
+            )
+            derived.append(item)
+        table["fromFiles"] = derived
+    return table
+
+
+def draft_releases(draft: JsonValue) -> tuple[str, ...]:
+    """The release record URIs a derivation draft lists as sources and targets.
+
+    Parameters
+    ----------
+    draft : JsonValue
+        The draft.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The URIs, sources first.
+
+    Raises
+    ------
+    DraftError
+        ``provenance-malformed`` when a release has no URI.
+    """
+    table = _table(draft, "the draft")
+    uris: list[str] = []
+    for side in ("sources", "targets"):
+        for index, entry in enumerate(_list(table, side, "the draft")):
+            ref = _table(
+                _table(entry, f"{side}[{index}]").get("ref"), f"{side}[{index}]"
+            )
+            uri = ref.get("uri")
+            if not isinstance(uri, str):
+                raise DraftError("provenance-malformed", f"{side}[{index}] has no URI")
+            uris.append(uri)
+    return tuple(uris)
+
+
 __all__ = [
+    "UNACCOUNTED_KEY",
+    "DraftError",
+    "complete_draft",
+    "draft_releases",
+    "unaccounted_section",
     "ProvenanceSourceError",
     "edge_continuity",
     "file_blobs",
