@@ -18,6 +18,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from functools import partial
 from itertools import product as _cartesian_product
 from numbers import Integral, Real as RealNumber
 from typing import Literal, TypeVar, cast
@@ -27,6 +28,11 @@ import didactic.api as dx
 import torch
 from torch.distributions.distribution import Distribution as TorchDistribution
 from torch.distributions import constraints as _constraints
+from quivers.continuous.chain_draws import (
+    ChainLawRefused,
+    GaussianSequence,
+    finite_path,
+)
 from quivers.continuous.deterministic import (
     LearnedFunction,
     learned_function_draw_message,
@@ -55,8 +61,10 @@ from quivers.dsl.program_elaboration import (
 from quivers.continuous.inline import (
     UnsizedParameterError,
     get_inline_param_names,
+    literal_dtype_for,
     make_inline_distribution,
 )
+from quivers.continuous.literal_precision import run_literal_dtype
 from quivers.continuous.plate import PlateDraw, VectorisedObserve
 from quivers.continuous.program_steps import (
     Call,
@@ -64,6 +72,7 @@ from quivers.continuous.program_steps import (
     Indexed,
     Let,
     Observe,
+    ResponseLaw,
     Scan,
     Score,
     Step,
@@ -77,7 +86,7 @@ from quivers.continuous.program_steps import (
     reading,
     reads_of,
 )
-from quivers.continuous.programs import MonadicProgram, _lookup_arg, _parameter_dtype
+from quivers.continuous.programs import MonadicProgram, _lookup_arg
 from quivers.continuous._complex import hermitian_positive_definite
 from quivers.effects.checked_program import CheckedProgram
 from quivers.continuous.param_source import (
@@ -139,6 +148,7 @@ from quivers.dsl.ast_nodes import (
     LetExprList,
     LetFactorCase,
     LetExprLiteral,
+    LetExprImaginary,
     LetExprMethodCall,
     LetExprProjection,
     LetExprNode,
@@ -208,6 +218,7 @@ from quivers.transpile._pure_calls import (
     LOOP_CALL,
 )
 from quivers.dsl.compiler.sugar import desugar_step
+from quivers.dsl.draw_value_calls import hoist_value_calls
 from quivers.dsl.composite_lets import (
     expand_program_scans,
     ScanCall,
@@ -229,7 +240,11 @@ from quivers.dsl.compiler.gaussian_chains import (
     CompiledObservation,
     GaussianChainProgram,
 )
+from quivers.dsl.compiler.gaussian_chains import draw_response as gaussian_draw_response
 from quivers.dsl.compiler.gaussian_chains import log_marginal as gaussian_log_marginal
+from quivers.dsl.compiler.gaussian_chains import (
+    refuse_marginal as gaussian_refuse_marginal,
+)
 from quivers.dsl.compiler.gaussian_chains import varies as gaussian_varies
 from quivers.dsl.markov_chains import (
     GaussianTerm,
@@ -378,6 +393,36 @@ def _plated(family: ContinuousMorphism, batch: tuple[int, ...]) -> ContinuousMor
     if not batch:
         return family
     return PlateDraw(math.prod(batch), family, domain=family.domain, index_shape=batch)
+
+
+def _hoist_value_calls(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
+    """Bind the value calls in each draw's arguments to lets before the draw.
+
+    A draw argument such as ``loc=[complex(0.0, 1.0), complex(1.0, 0.0)]``
+    holds calls of pure builtins, which the inline families read only as
+    let-bound values; each such argument becomes a let step named for its
+    draw's position, and the draw reads that name.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        The program's surface steps.
+
+    Returns
+    -------
+    tuple[ProgramStep, ...]
+        The steps, with each draw preceded by the lets of its hoisted
+        arguments.
+    """
+    out: list[ProgramStep] = []
+    for step in steps:
+        if isinstance(step, SampleStep | ObserveStep | MarginalizeStep):
+            lets, step = hoist_value_calls(
+                step, f"__draw_argument_{step.line}_{step.col}_"
+            )
+            out.extend(lets)
+        out.append(step)
+    return tuple(out)
 
 
 def _per_row_parameters(
@@ -681,7 +726,7 @@ def _let_space(
             The rows (``None`` for a value shared by every row) and the
             width of one row, or ``None`` when they cannot be read.
         """
-        if isinstance(node, LetExprLiteral):
+        if isinstance(node, LetExprLiteral | LetExprImaginary):
             return (None, 1)
         if isinstance(node, LetExprVar):
             space = bound.get(node.name)
@@ -1488,6 +1533,56 @@ def _divide(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Te
     return cast("torch.Tensor", left / right)
 
 
+def _real_tensor(value: float, *meets: object) -> torch.Tensor:
+    """A real number as a dimensionless tensor at the working precision.
+
+    Parameters
+    ----------
+    value : float
+        The number, exact in double precision.
+    *meets : object
+        The operands the number is combined with; the tensors among them
+        fix its device and, with the run's working precision, its dtype.
+
+    Returns
+    -------
+    torch.Tensor
+        The number at the promotion of the floating dtypes it meets and
+        of the run's working precision, or at the default dtype when
+        neither is present.
+    """
+    tensors = [meet for meet in meets if isinstance(meet, torch.Tensor)]
+    dtype = literal_dtype_for(
+        *(tensor.dtype for tensor in tensors), run_literal_dtype()
+    )
+    device = tensors[0].device if tensors else None
+    return torch.tensor(float(value), dtype=dtype, device=device)
+
+
+def _tensor_operand(value: torch.Tensor | float, other: object) -> torch.Tensor:
+    """An operand as a tensor, a number taking the working precision.
+
+    Parameters
+    ----------
+    value : torch.Tensor or float
+        The operand.
+    other : object
+        The operand it is combined with.
+
+    Returns
+    -------
+    torch.Tensor
+        ``value`` itself when it is a tensor; an integral number as an
+        integer tensor; a real number through ``_real_tensor``.
+    """
+    if isinstance(value, torch.Tensor):
+        return value
+    if isinstance(value, int):
+        device = other.device if isinstance(other, torch.Tensor) else None
+        return torch.tensor(value, device=device)
+    return _real_tensor(value, other)
+
+
 def _tensor_operator(
     operation: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
 ) -> Callable[[torch.Tensor | float, torch.Tensor | float], torch.Tensor]:
@@ -1505,7 +1600,7 @@ def _tensor_operator(
     """
 
     def apply(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Tensor:
-        return operation(torch.as_tensor(left), torch.as_tensor(right))
+        return operation(_tensor_operand(left, right), _tensor_operand(right, left))
 
     return apply
 
@@ -2589,7 +2684,10 @@ class _ProgramsMixin:
                 else step.args,
                 index=step.index,
                 mode="marginal",
-                scope=tuple(self._surface_to_bind(s) for s in step.scope),
+                scope=tuple(
+                    self._surface_to_bind(s)
+                    for s in _hoist_value_calls(step.scope)
+                ),
                 over=step.over,
                 over_objs=step.over_objs,
                 reduction=step.reduction,
@@ -2619,7 +2717,7 @@ class _ProgramsMixin:
         of semantics.
         """
         out: list[ProgramStep] = []
-        for raw in steps:
+        for raw in _hoist_value_calls(steps):
             step = self._surface_to_bind(raw)
             if isinstance(step, LetStep):
                 out.append(step)
@@ -5584,8 +5682,10 @@ class _ProgramsMixin:
                     )
                 scan = scan_let_call(step.value)
                 if scan is not None and scan.marginal:
-                    steps.append(
-                        self._compile_marginal_chain(step, scan, decl, bound_vars)
+                    steps.extend(
+                        self._compile_marginal_chain(
+                            step, scan, decl, bound_vars, steps
+                        )
                     )
                     continue
                 if scan is not None and scan.step in self._scan_step_declarations:
@@ -6213,7 +6313,8 @@ class _ProgramsMixin:
         scan: ScanCall,
         decl: ProgramDecl,
         bound_vars: dict[str, AnySpace | None],
-    ) -> Score:
+        steps: Sequence[Step],
+    ) -> list[Step]:
         """Compile a marginalized chain to a score of its log marginal.
 
         The chain's cell returns the latent its block marginalizes, so
@@ -6244,11 +6345,14 @@ class _ProgramsMixin:
             The program the let belongs to.
         bound_vars : dict[str, AnySpace | None]
             The names bound so far; gains the let's.
+        steps : Sequence[Step]
+            The steps compiled before the chain.
 
         Returns
         -------
-        Score
-            The score step.
+        list[Step]
+            One observation step per observed sequence the run may draw,
+            whose law draws it from the chain, then the score step.
 
         Raises
         ------
@@ -6283,7 +6387,9 @@ class _ProgramsMixin:
         except StepResolutionError as error:
             raise CompileError(error.detail, step.line, step.col) from error
         if isinstance(messages, GaussianMessages):
-            return self._compile_gaussian_chain(step, scan, decl, bound_vars, cell)
+            return self._compile_gaussian_chain(
+                step, scan, decl, bound_vars, cell, steps
+            )
         state_space = (
             self._objects.get(cell.state_object.name)
             if isinstance(cell.state_object, TypeName)
@@ -6475,8 +6581,14 @@ class _ProgramsMixin:
         positions_reversed = scan.reverse
         init_name = scan.init
 
-        def _log_emissions(env: dict[str, torch.Tensor]) -> torch.Tensor:
-            """The block's log weight at each next state, ``(K,)``."""
+        def _log_emissions(
+            env: dict[str, torch.Tensor], given: frozenset[str] | None = None
+        ) -> torch.Tensor:
+            """The block's log weight at each next state, ``(K,)``.
+
+            Only the observations of ``given`` are scored, when it is
+            given; every observation otherwise.
+            """
             scores: list[torch.Tensor] = []
             for following in states:
                 atom = dict(env)
@@ -6485,6 +6597,8 @@ class _ProgramsMixin:
                     atom[name] = fn(atom)
                 score = torch.zeros(())
                 for family, arguments, response, shared in emissions:
+                    if given is not None and response not in given:
+                        continue
                     theta = _observation_parameter(atom, arguments, shared)
                     score = score + family.log_prob(theta, atom[response]).sum()
                 scores.append(score)
@@ -6561,6 +6675,104 @@ class _ProgramsMixin:
                 log_filter = table - evidence
             return total.reshape(1)
 
+        read_responses = frozenset(name for name in observed if name in reads)
+
+        def _draw_finite(
+            outer: dict[str, torch.Tensor], response: str
+        ) -> torch.Tensor:
+            """One draw of ``response`` at every position, given what is bound.
+
+            The states are drawn by forward filtering and backward sampling
+            given the entry and the other bound observed sequences, then
+            the response at each position from its observation given the
+            drawn states.
+            """
+            if response in read_responses:
+                raise ChainLawRefused(
+                    f"scan:marginal:draw:{cell.name}",
+                    f"the cell {cell.name!r} reads {response!r} other than by "
+                    f"observing it, so its sequence is not a draw given the "
+                    f"states; give {response!r} as data",
+                )
+            env = dict(outer)
+            for label, name in aliases.items():
+                if name in outer:
+                    env[label] = outer[name]
+            sequence = env[source_key]
+            entries = (
+                sequence.reshape(-1)
+                if entry_width is None
+                else sequence.reshape(-1, entry_width)
+            )
+            length = int(entries.shape[0])
+            sequences: dict[str, torch.Tensor] = {}
+            for name in observed:
+                if name == response or name not in env:
+                    continue
+                values = env[name]
+                if values.dim() > 0 and int(values.shape[0]) != length:
+                    values = values.reshape(values.shape[1:])
+                sequences[name] = values
+            given = frozenset({cell.entry, *sequences})
+            start = env[init_name].reshape(count)
+            log_filter = torch.log(start) - torch.log(start.sum())
+            log_filters = [log_filter]
+            pairs: list[torch.Tensor] = []
+            heres: list[dict[str, torch.Tensor]] = []
+            order = list(
+                range(length - 1, -1, -1) if positions_reversed else range(length)
+            )
+            for position in order:
+                here = dict(env)
+                here[cell.entry] = entries[position]
+                for name, values in sequences.items():
+                    here[name] = values[position]
+                previous_envs: list[dict[str, torch.Tensor]] = []
+                log_rows: list[torch.Tensor] = []
+                for previous in states:
+                    row_env = dict(here)
+                    row_env[cell.previous] = previous
+                    for name, fn in prefix:
+                        row_env[name] = fn(row_env)
+                    previous_envs.append(row_env)
+                    weights = _lookup_arg(row_env, transition_arg).reshape(count)
+                    log_rows.append(
+                        torch.log_softmax(weights, dim=-1)
+                        if parameterization == "logits"
+                        else torch.log(weights) - torch.log(weights.sum())
+                    )
+                weights_at = torch.stack(
+                    [_log_emissions(row_env, given) for row_env in previous_envs]
+                )
+                pair = torch.stack(log_rows) + weights_at
+                table = torch.logsumexp(log_filter.unsqueeze(-1) + pair, dim=0)
+                log_filter = table - torch.logsumexp(table, dim=0)
+                log_filters.append(log_filter)
+                pairs.append(pair)
+                heres.append(here)
+            # The state before the first visited position, then one per
+            # visited position.
+            path = finite_path(log_filters, pairs)
+            draws: list[torch.Tensor] = [torch.empty(0)] * length
+            for visit, position in enumerate(order):
+                atom = dict(heres[visit])
+                atom[cell.previous] = path[visit]
+                for name, fn in prefix:
+                    atom[name] = fn(atom)
+                atom[cell.latent] = path[visit + 1]
+                for name, fn in body_lets:
+                    atom[name] = fn(atom)
+                family, arguments, _, shared = next(
+                    emission for emission in emissions if emission[2] == response
+                )
+                value = family.rsample(_observation_parameter(atom, arguments, shared))
+                draws[position] = (
+                    value.reshape(value.shape[1:])
+                    if value.dim() > 0 and int(value.shape[0]) == 1
+                    else value
+                )
+            return torch.stack(draws)
+
         bound_vars[step.name] = None
         score = _compiled_step(
             _chain_marginal,
@@ -6579,7 +6791,21 @@ class _ProgramsMixin:
             else None
             for _, _, response, _ in emissions
         }
-        return Score(
+        drawn = [
+            self._chain_response_draw(
+                name,
+                family,
+                chain_reads - {name},
+                partial(_draw_finite, response=name),
+                partial(gaussian_refuse_marginal, cell.name, name),
+                1 + len(_response_event(family)),
+            )
+            for family, _, name, _ in emissions
+            if name != cell.entry and _draws_response(steps, name)
+        ]
+        return [
+            *drawn,
+            Score(
             name=step.name,
             role="likelihood",
             score=score,
@@ -6602,6 +6828,59 @@ class _ProgramsMixin:
                     for name, width in responses.items()
                 ),
             ),
+        ),
+        ]
+
+    def _chain_response_draw(
+        self,
+        name: str,
+        family: ContinuousMorphism,
+        reads: Iterable[str],
+        draw: Callable[[dict[str, torch.Tensor]], torch.Tensor],
+        refusal: Callable[[], ChainLawRefused],
+        value_rank: int,
+    ) -> Observe:
+        """The site of a chain's observed sequence, drawn from the chain when unbound.
+
+        The chain's score holds the sequence's density, so the site scores
+        nothing; a run given no value for it draws it with the chain's
+        states, given the responses that are bound.
+
+        Parameters
+        ----------
+        name : str
+            The observed name.
+        family : ContinuousMorphism
+            Its observation's family, whose support the site keeps.
+        reads : Iterable[str]
+            The names the draw reads.
+        draw : Callable[[dict[str, torch.Tensor]], torch.Tensor]
+            From a run's values to one draw of the whole sequence.
+        refusal : Callable[[], ChainLawRefused]
+            The refusal of a per-row law, which the positions of a chain
+            do not have.
+        value_rank : int
+            The number of axes of one run's sequence.
+
+        Returns
+        -------
+        Observe
+            The observation step.
+        """
+        names = frozenset(reads)
+
+        def marginal(env: dict[str, torch.Tensor]) -> TorchDistribution:
+            del env
+            raise refusal()
+
+        return Observe(
+            names=(name,),
+            morphism=MarginalizedFactor(family, value_rank),
+            args=(),
+            law=ResponseLaw(
+                marginal=reading(marginal, names),
+                draw=reading(draw, names),
+            ),
         )
 
     def _compile_gaussian_chain(
@@ -6611,7 +6890,8 @@ class _ProgramsMixin:
         decl: ProgramDecl,
         bound_vars: dict[str, AnySpace | None],
         cell: MarkovCell,
-    ) -> Score:
+        steps: Sequence[Step],
+    ) -> list[Step]:
         """Compile a chain with Gaussian messages to a score of its log marginal.
 
         The cell's transition is Gaussian with a location affine in the
@@ -6633,11 +6913,14 @@ class _ProgramsMixin:
             The names bound so far; gains the let's.
         cell : MarkovCell
             The chain's cell.
+        steps : Sequence[Step]
+            The steps compiled before the chain.
 
         Returns
         -------
-        Score
-            The score step.
+        list[Step]
+            One observation step per observed sequence the run may draw,
+            whose law draws it from the chain, then the score step.
 
         Raises
         ------
@@ -6827,6 +7110,11 @@ class _ProgramsMixin:
             labels=aliases,
             initial=scan.init,
             reverse=scan.reverse,
+            read_responses=frozenset(
+                name
+                for name in observed
+                if any(name in names for names in reads.values())
+            ),
             transition_varies=gaussian_varies(reads, transition_names, position),
             observation_varies=gaussian_varies(reads, observation_names, position),
         )
@@ -6859,30 +7147,45 @@ class _ProgramsMixin:
             else None
             for item in chain.observations
         }
-        return Score(
-            name=step.name,
-            role="likelihood",
-            score=score,
-            units=UnitFactorization(
-                latent=cell.latent,
-                axes=(),
-                sizes=(),
-                weights=score,
-                raw_weights=score,
-                rows=tuple(
-                    UnitRows(
-                        response=name,
-                        units=_single_unit(name, width_),
-                        one_row_per_unit=(
-                            "The states of the chain depend on one another, so no "
-                            "change that keeps the chain gives each position a log "
-                            "likelihood of its own"
-                        ),
-                    )
-                    for name, width_ in responses.items()
+        drawn = [
+            self._chain_response_draw(
+                name,
+                GaussianSequence(cell.name, name, state_space),
+                chain_reads - {name},
+                partial(gaussian_draw_response, program, response=name),
+                partial(gaussian_refuse_marginal, cell.name, name),
+                2,
+            )
+            for name in observed
+            if _draws_response(steps, name)
+        ]
+        return [
+            *drawn,
+            Score(
+                name=step.name,
+                role="likelihood",
+                score=score,
+                units=UnitFactorization(
+                    latent=cell.latent,
+                    axes=(),
+                    sizes=(),
+                    weights=score,
+                    raw_weights=score,
+                    rows=tuple(
+                        UnitRows(
+                            response=name,
+                            units=_single_unit(name, width_),
+                            one_row_per_unit=(
+                                "The states of the chain depend on one another, so no "
+                                "change that keeps the chain gives each position a log "
+                                "likelihood of its own"
+                            ),
+                        )
+                        for name, width_ in responses.items()
+                    ),
                 ),
             ),
-        )
+        ]
 
     def _compile_call(
         self, step: CallStep, bound_vars: dict[str, AnySpace | None]
@@ -9350,13 +9653,30 @@ class _ProgramsMixin:
                     value for value in tensors if value.is_floating_point()
                 )
                 reference = floating[0] if floating else tensors[0] if tensors else None
-                return torch.tensor(
-                    val,
-                    device=reference.device if reference is not None else None,
-                    dtype=None if node.integral else _parameter_dtype(floating),
-                )
+                if node.integral:
+                    return torch.tensor(
+                        val,
+                        device=reference.device if reference is not None else None,
+                    )
+                return _real_tensor(val, *(floating or tensors[:1]))
 
             return _literal
+        if isinstance(node, LetExprImaginary):
+            magnitude = node.value
+
+            def _imaginary(env: dict) -> torch.Tensor:
+                # The imaginary unit times the magnitude, at the complex
+                # counterpart of the working real precision.
+                tensors = tuple(
+                    value for value in env.values() if isinstance(value, torch.Tensor)
+                )
+                floating = tuple(
+                    value for value in tensors if value.is_floating_point()
+                )
+                part = _real_tensor(magnitude, *(floating or tensors[:1]))
+                return torch.complex(torch.zeros_like(part), part)
+
+            return _imaginary
         if isinstance(node, LetExprString):
             val = node.value
 
@@ -9461,9 +9781,9 @@ class _ProgramsMixin:
                     r = right_fn(env)
                 # Promote scalar / int values to tensors.
                 if not isinstance(l, torch.Tensor):
-                    l = torch.tensor(float(l))
+                    l = _real_tensor(l, r)
                 if not isinstance(r, torch.Tensor):
-                    r = torch.tensor(float(r))
+                    r = _real_tensor(r, l)
                 return apply_operator(l, r)
 
             return _binop
@@ -9632,9 +9952,7 @@ class _ProgramsMixin:
                 reads = tuple(arg_fns[2:])
 
                 def _loop(env: dict) -> LetValue:
-                    return opaque_call(
-                        loop.run, steps, *(read(env) for read in reads)
-                    )
+                    return opaque_call(loop.run, steps, *(read(env) for read in reads))
 
                 return _loop
 
@@ -9740,14 +10058,14 @@ class _ProgramsMixin:
                     if not callable(fn):
                         raise CompileError("logsumexp_over's weight must be a lambda")
                     if len(coll) == 0:
-                        return torch.tensor(-float("inf"))
+                        return _real_tensor(-math.inf)
                     weights = []
                     for x in coll:
                         w = fn(x)
                         if isinstance(w, torch.Tensor):
                             weights.append(w)
                         elif isinstance(w, int | float):
-                            weights.append(torch.tensor(float(w)))
+                            weights.append(_real_tensor(w, *weights))
                         else:
                             raise CompileError(
                                 "logsumexp_over's weight must be a number, not "
@@ -9758,7 +10076,7 @@ class _ProgramsMixin:
                     # logsumexp(a, b, ...) over an explicit list of args
                     coll = [fn(env) for fn in arg_fns]
                     coll = [
-                        torch.tensor(float(c)) if not isinstance(c, torch.Tensor) else c
+                        _real_tensor(c, *coll) if not isinstance(c, torch.Tensor) else c
                         for c in coll
                     ]
                     return torch.logsumexp(torch.stack(coll), dim=0)

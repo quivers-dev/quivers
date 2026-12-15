@@ -10,8 +10,8 @@ kernels. Tolerances are fixed in advance:
 * the reference machine runs in float64 and is compared at ``abs=1e-10``
   (the oracle and the kernels are both backward-stable recursions over
   at most twelve positions of systems with condition numbers below 1e2);
-* the compiled runtime runs in float32 and is compared at ``rel=1e-5``
-  (float32 relative precision accumulated over the positions).
+* the compiled runtime, given float64 parameters and data, runs in
+  float64 and is compared at the same ``abs=1e-10``.
 
 Each comparison is paired with a wrong oracle (the transition transposed,
 the observations reversed) that the same tolerance rejects.
@@ -35,7 +35,7 @@ from quivers.inference import trace
 
 _F64 = torch.float64
 _REFERENCE = 1e-10
-_COMPILED = 1e-5
+_COMPILED = 1e-10
 
 # ---------------------------------------------------------------------------
 # A model with learned affine maps and isotropic noise
@@ -133,7 +133,8 @@ def _weights() -> dict[str, torch.Tensor]:
 
 
 def _set_weights(model: torch.nn.Module) -> None:
-    """Set the learned maps to the known matrices."""
+    """Set the learned maps to the known matrices, in float64."""
+    model.double()
     found = 0
     for path, module in model.named_modules():
         name = path.split(".")[-1]
@@ -143,12 +144,12 @@ def _set_weights(model: torch.nn.Module) -> None:
         linear = module.source.linear
         with torch.no_grad():
             if name == "_function_transition":
-                linear.weight.copy_(torch.cat([B, A], dim=1).float())
-                linear.bias.copy_(B_SHIFT.float())
+                linear.weight.copy_(torch.cat([B, A], dim=1))
+                linear.bias.copy_(B_SHIFT)
                 found += 1
             elif name == "_function_emission":
-                linear.weight.copy_(C.float())
-                linear.bias.copy_(C_SHIFT.float())
+                linear.weight.copy_(C)
+                linear.bias.copy_(C_SHIFT)
                 found += 1
     assert found == 2
 
@@ -176,13 +177,17 @@ def test_the_compiled_runtime_equals_the_kalman_filter() -> None:
     model = loads(_learned()).morphism
     _set_weights(model)
     got = model.log_joint(
-        u.float()[None],
-        {"q": torch.tensor([[Q]]), "r": torch.tensor([[R]]), "o": o.float()[None]},
+        u[None],
+        {
+            "q": torch.tensor([[Q]], dtype=_F64),
+            "r": torch.tensor([[R]], dtype=_F64),
+            "o": o[None],
+        },
     )
     expected = _scale_prior() + float(_kalman(u, o))
-    assert float(got[0]) == pytest.approx(expected, rel=_COMPILED)
+    assert float(got[0]) == pytest.approx(expected, abs=_COMPILED)
     swapped = _scale_prior() + float(_kalman(u, o, q=R, r=Q))
-    assert float(got[0]) != pytest.approx(swapped, rel=_COMPILED)
+    assert float(got[0]) != pytest.approx(swapped, abs=_COMPILED)
 
 
 def test_a_reversed_chain_visits_the_positions_last_first_on_both_paths() -> None:
@@ -205,31 +210,33 @@ def test_a_reversed_chain_visits_the_positions_last_first_on_both_paths() -> Non
     model = loads(source).morphism
     _set_weights(model)
     got = model.log_joint(
-        u.float()[None],
-        {"q": torch.tensor([[Q]]), "r": torch.tensor([[R]]), "o": o.float()[None]},
+        u[None],
+        {
+            "q": torch.tensor([[Q]], dtype=_F64),
+            "r": torch.tensor([[R]], dtype=_F64),
+            "o": o[None],
+        },
     )
-    assert float(got[0]) == pytest.approx(expected, rel=_COMPILED)
+    assert float(got[0]) == pytest.approx(expected, abs=_COMPILED)
 
 
 def test_compiled_gradients_match_autograd_on_the_oracle() -> None:
     u, o = _series(seed=4)
     model = loads(_learned()).morphism
     _set_weights(model)
-    q = torch.tensor([[Q]], requires_grad=True)
-    r = torch.tensor([[R]], requires_grad=True)
-    model.log_joint(
-        u.float()[None], {"q": q, "r": r, "o": o.float()[None]}
-    ).sum().backward()
+    q = torch.tensor([[Q]], dtype=_F64, requires_grad=True)
+    r = torch.tensor([[R]], dtype=_F64, requires_grad=True)
+    model.log_joint(u[None], {"q": q, "r": r, "o": o[None]}).sum().backward()
     q64 = torch.tensor(Q, dtype=_F64, requires_grad=True)
     r64 = torch.tensor(R, dtype=_F64, requires_grad=True)
     half = D.HalfNormal(torch.tensor(1.0, dtype=_F64))
     (half.log_prob(q64) + half.log_prob(r64) + _kalman(u, o, q=q64, r=r64)).backward()  # type: ignore[arg-type]
     assert q.grad is not None and r.grad is not None
     assert q64.grad is not None and r64.grad is not None
-    assert float(q.grad) == pytest.approx(float(q64.grad), rel=1e-4)
-    assert float(r.grad) == pytest.approx(float(r64.grad), rel=1e-4)
+    assert float(q.grad) == pytest.approx(float(q64.grad), rel=1e-9)
+    assert float(r.grad) == pytest.approx(float(r64.grad), rel=1e-9)
     # The gradient in q is not the gradient in r.
-    assert float(q.grad) != pytest.approx(float(r64.grad), rel=1e-4)
+    assert float(q.grad) != pytest.approx(float(r64.grad), rel=1e-9)
 
 
 def test_the_trace_records_the_log_marginal_and_no_state_sites() -> None:
@@ -238,16 +245,16 @@ def test_the_trace_records_the_log_marginal_and_no_state_sites() -> None:
     _set_weights(model)
     recorded = trace(
         model,
-        u.float()[None],
+        u[None],
         observations={
-            "q": torch.tensor([[Q]]),
-            "r": torch.tensor([[R]]),
-            "o": o.float()[None],
+            "q": torch.tensor([[Q]], dtype=_F64),
+            "r": torch.tensor([[R]], dtype=_F64),
+            "o": o[None],
         },
     )
     assert not any(name.startswith("s@") or name == "s" for name in recorded.sites)
     assert float(recorded.sites["path"].value.reshape(())) == pytest.approx(
-        float(_kalman(u, o)), rel=_COMPILED
+        float(_kalman(u, o)), abs=_COMPILED
     )
 
 
@@ -352,9 +359,9 @@ def test_full_covariances_and_a_given_first_state_on_both_paths() -> None:
     assert float(other.log_joint) == pytest.approx(wrong_value, abs=_REFERENCE)
     assert float(run.log_joint) != pytest.approx(wrong_value, abs=_REFERENCE)
     got = program.morphism.log_joint(
-        y.float()[None], {name: value.float()[None] for name, value in values.items()}
+        y[None], {name: value[None] for name, value in values.items()}
     )
-    assert float(got[0]) == pytest.approx(expected, rel=_COMPILED)
+    assert float(got[0]) == pytest.approx(expected, abs=_COMPILED)
 
 
 # ---------------------------------------------------------------------------
@@ -411,10 +418,13 @@ def test_the_ar1_with_a_missing_sample_fixture_on_both_paths() -> None:
     expected = _rho_prior(0.5) + _gaps_fixture()
     assert float(run.log_joint) == pytest.approx(expected, abs=_REFERENCE)
     got = program.morphism.log_joint(
-        torch.tensor([_DRIVER]),
-        {"rho": torch.tensor([[0.5]]), "y": torch.tensor([_LEVELS])[..., None]},
+        torch.tensor([_DRIVER], dtype=_F64),
+        {
+            "rho": torch.tensor([[0.5]], dtype=_F64),
+            "y": torch.tensor([_LEVELS], dtype=_F64)[..., None],
+        },
     )
-    assert float(got[0]) == pytest.approx(expected, rel=_COMPILED)
+    assert float(got[0]) == pytest.approx(expected, abs=_COMPILED)
     # Scoring the gap's placeholder at weight one is another quantity.
     scored = tuple((1.0, spread) for _, spread in _DRIVER)
     other = program.run(

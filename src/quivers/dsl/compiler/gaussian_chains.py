@@ -25,6 +25,11 @@ import didactic.api as dx
 import torch
 
 from quivers._traced import opaque_call
+from quivers.continuous.chain_draws import (
+    ChainLawRefused,
+    gaussian_draw,
+    gaussian_path,
+)
 from quivers._values import OPAQUE_BY_IDENTITY
 from quivers.continuous.kalman import (
     SpreadForm,
@@ -124,6 +129,9 @@ class GaussianChainProgram(dx.Model):
     observation_varies : bool
         Whether an observation's location, spread, or weight reads
         anything that varies by position.
+    read_responses : frozenset[str]
+        The observed names a let, location, spread, or weight of the cell
+        reads, whose sequences the chain cannot draw by its states alone.
     """
 
     cell: str
@@ -149,6 +157,7 @@ class GaussianChainProgram(dx.Model):
     reverse: bool
     transition_varies: bool
     observation_varies: bool
+    read_responses: frozenset[str] = frozenset()
 
 
 class _Coefficients(dx.Model):
@@ -258,40 +267,10 @@ def _filtered(program: GaussianChainProgram, outer: Env) -> torch.Tensor:
     quivers.qiec.tensor_kernels.SingularSystem
         If a covariance is not positive definite.
     """
-    env: Env = dict(outer)
-    for label, name in program.labels.items():
-        if name in outer:
-            env[label] = outer[name]
-    entries = env[program.sequence]
-    entries = (
-        entries.reshape(-1)
-        if program.entry_width is None
-        else entries.reshape(-1, program.entry_width)
-    )
+    run = _run(program, outer, program.observed)
+    env, entries, sequences, like = run.env, run.entries, run.sequences, run.like
     length = int(entries.shape[0])
-    sequences: dict[str, torch.Tensor] = {}
-    for name in program.observed:
-        values = env[name]
-        if values.dim() > 0 and int(values.shape[0]) != length:
-            values = values.reshape(values.shape[1:])
-        if values.dim() == 0 or int(values.shape[0]) != length:
-            raise ValueError(
-                f"the marginalized chain over {program.cell!r} observes {name!r} "
-                f"at each of {length} positions, but its value has shape "
-                f"{tuple(env[name].shape)}"
-            )
-        sequences[name] = values
-    like = entries if entries.is_floating_point() else torch.zeros(())
-    for value in env.values():
-        if isinstance(value, torch.Tensor) and value.is_floating_point():
-            like = value
-            break
-    width = program.width
-    if program.initial is None:
-        mean = torch.zeros(width, dtype=like.dtype, device=like.device)
-    else:
-        mean = _vector(env[program.initial]).to(like.dtype)
-    covariance = torch.zeros(width, width, dtype=mean.dtype, device=mean.device)
+    mean, covariance = _first_message(program, env, like)
     total = torch.zeros((), dtype=mean.dtype, device=mean.device)
     order = range(length - 1, -1, -1) if program.reverse else range(length)
     responses = [
@@ -358,6 +337,230 @@ def _filtered(program: GaussianChainProgram, outer: Env) -> torch.Tensor:
             )
             total = total + evidence
     return total.reshape(1)
+
+
+class _Run(dx.Model):
+    """One run's values as a chain reads them."""
+
+    env: dict[str, torch.Tensor] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    entries: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    sequences: dict[str, torch.Tensor] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    like: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
+def _run(program: GaussianChainProgram, outer: Env, observed: Sequence[str]) -> _Run:
+    """The cell's view of a run: its labels, entries, and observed sequences.
+
+    Parameters
+    ----------
+    program : GaussianChainProgram
+        The compiled chain.
+    outer : Env
+        The values the scanning program binds in the run.
+    observed : Sequence[str]
+        The observed names whose sequences are read.
+
+    Returns
+    -------
+    _Run
+        The environment with the cell's labels bound, the entries, one
+        sequence per observed name, and a tensor of the run's dtype.
+
+    Raises
+    ------
+    ValueError
+        If an observed sequence does not have one value per position.
+    """
+    env: Env = dict(outer)
+    for label, name in program.labels.items():
+        if name in outer:
+            env[label] = outer[name]
+    entries = env[program.sequence]
+    entries = (
+        entries.reshape(-1)
+        if program.entry_width is None
+        else entries.reshape(-1, program.entry_width)
+    )
+    length = int(entries.shape[0])
+    sequences: dict[str, torch.Tensor] = {}
+    for name in observed:
+        values = env[name]
+        if values.dim() > 0 and int(values.shape[0]) != length:
+            values = values.reshape(values.shape[1:])
+        if values.dim() == 0 or int(values.shape[0]) != length:
+            raise ValueError(
+                f"the marginalized chain over {program.cell!r} observes {name!r} "
+                f"at each of {length} positions, but its value has shape "
+                f"{tuple(env[name].shape)}"
+            )
+        sequences[name] = values
+    like = entries if entries.is_floating_point() else torch.zeros(())
+    for value in env.values():
+        if isinstance(value, torch.Tensor) and value.is_floating_point():
+            like = value
+            break
+    return _Run(env=env, entries=entries, sequences=sequences, like=like)
+
+
+def _first_message(
+    program: GaussianChainProgram, env: Env, like: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The message before the first position: the point ``init``, or zero.
+
+    Parameters
+    ----------
+    program : GaussianChainProgram
+        The compiled chain.
+    env : Env
+        The run's values.
+    like : torch.Tensor
+        A tensor of the run's dtype and device.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        The mean and the zero covariance.
+    """
+    width = program.width
+    if program.initial is None:
+        mean = torch.zeros(width, dtype=like.dtype, device=like.device)
+    else:
+        mean = _vector(env[program.initial]).to(like.dtype)
+    return mean, torch.zeros(width, width, dtype=mean.dtype, device=mean.device)
+
+
+def draw_response(
+    program: GaussianChainProgram, outer: Env, response: str
+) -> torch.Tensor:
+    """Draw an observed sequence of the chain given the responses that are bound.
+
+    The states are drawn from their posterior given the entry, when the
+    block observes it, and every other observed sequence the run binds, by
+    forward filtering and backward sampling
+    ([`gaussian_path`][quivers.continuous.chain_draws.gaussian_path]); the
+    response is then drawn at each position from its observation given
+    the drawn state.
+
+    Parameters
+    ----------
+    program : GaussianChainProgram
+        The compiled chain.
+    outer : Env
+        The values the scanning program binds in the run.
+    response : str
+        The observed name to draw.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(T, k)``: one draw per position, in input order.
+
+    Raises
+    ------
+    ChainLawRefused
+        ``scan:marginal:draw:<cell>`` when a value of the cell reads the
+        response, so that its sequence is not drawn by the states alone.
+    ValueError
+        If a bound observed sequence does not have one value per position.
+    """
+    if response in program.read_responses:
+        raise ChainLawRefused(
+            f"scan:marginal:draw:{program.cell}",
+            f"the cell {program.cell!r} reads {response!r} other than by "
+            f"observing it, so its sequence is not a draw given the states; "
+            f"give {response!r} as data",
+        )
+    bound = [name for name in program.observed if name != response and name in outer]
+    run = _run(program, outer, bound)
+    env, entries, sequences, like = run.env, run.entries, run.sequences, run.like
+    length = int(entries.shape[0])
+    mean, covariance = _first_message(program, env, like)
+    order = list(range(length - 1, -1, -1) if program.reverse else range(length))
+    filtered: list[tuple[torch.Tensor, torch.Tensor]] = []
+    predicted: list[tuple[torch.Tensor, torch.Tensor]] = []
+    transitions: list[torch.Tensor] = []
+    readings: list[_Coefficients] = []
+    fixed: tuple[_Coefficients, list[_Coefficients]] | None = None
+    for position in order:
+        if fixed is None:
+            here = dict(env)
+            here[program.entry] = entries[position]
+            for name, values in sequences.items():
+                here[name] = values[position]
+            coefficients = (
+                _transition(program, here, like),
+                _observations(program, here, like),
+            )
+            if not program.transition_varies and not program.observation_varies:
+                fixed = coefficients
+        else:
+            coefficients = fixed
+        transition, observations = coefficients
+        mean, covariance = predict(
+            mean,
+            covariance,
+            transition.matrix,
+            transition.offset,
+            transition.covariance,
+        )
+        predicted.append((mean, covariance))
+        transitions.append(transition.matrix)
+        drawn: _Coefficients | None = None
+        for item, observation in zip(program.observations, observations, strict=True):
+            if item.response == response:
+                if drawn is None:
+                    drawn = observation
+                continue
+            if item.response == program.entry:
+                values = entries[position]
+            elif item.response in sequences:
+                values = sequences[item.response][position]
+            else:
+                continue
+            mean, covariance, _ = update(
+                mean,
+                covariance,
+                _vector(values).to(mean.dtype),
+                observation.matrix,
+                observation.offset,
+                observation.covariance,
+                observation.weight,
+            )
+        assert drawn is not None
+        readings.append(drawn)
+        filtered.append((mean, covariance))
+    states = gaussian_path(filtered, predicted, transitions)
+    draws: list[torch.Tensor] = [torch.empty(0)] * length
+    for visit, position in enumerate(order):
+        reading = readings[visit]
+        location = reading.matrix @ states[visit] + reading.offset
+        draws[position] = gaussian_draw(location, reading.covariance)
+    return torch.stack(draws)
+
+
+def refuse_marginal(cell: str, response: str) -> ChainLawRefused:
+    """The refusal of a per-row law of a chain's observed sequence.
+
+    Parameters
+    ----------
+    cell : str
+        The chain's cell.
+    response : str
+        The observed name.
+
+    Returns
+    -------
+    ChainLawRefused
+        ``scan:marginal:law:<cell>``.
+    """
+    return ChainLawRefused(
+        f"scan:marginal:law:{cell}",
+        f"the positions of {response!r} share the states of the chain over "
+        f"{cell!r}, so its law is not one law per row; draw {response!r} "
+        f"from the chain instead",
+    )
 
 
 def _transition(
@@ -486,6 +689,8 @@ __all__ = [
     "CompiledGaussianTerm",
     "CompiledObservation",
     "GaussianChainProgram",
+    "draw_response",
     "log_marginal",
+    "refuse_marginal",
     "varies",
 ]

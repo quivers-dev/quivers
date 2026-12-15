@@ -1248,6 +1248,36 @@ of, `kalman_predict`, `kalman_update`, their square-root forms `kalman_predict_f
 [`std.statespace`](../stdlib/statespace.qvr.md) writes the filter, the smoother, and the
 square-root and time-varying log likelihoods as QVR functions.
 
+#### Simulation
+
+An observed sequence other than the entry is a site of the run. Given as data, it is scored by the
+chain. Not given, as in an ancestral run, a predictive draw, or
+[`trace`][quivers.inference.trace] without it, it is drawn from the chain, given the entry and every
+other observed sequence the run binds. The states are drawn jointly from their posterior given those
+responses by forward filtering and backward sampling
+[@carter1994gibbs; @fruhwirth1994data], and the sequence is then drawn at each position from its
+observation given the drawn state. With finite messages the backward pass draws
+
+$$
+z_T \sim \tilde\alpha_T, \qquad
+\Pr(z_t = i \mid z_{t+1} = j) \propto \exp\bigl(\tilde\alpha_t(i) + \log A_{ij} + \log p(o_{t+1} \mid z_{t+1} = j, z_t = i)\bigr),
+$$
+
+and with Gaussian messages it draws $s_T \sim \mathcal{N}(m_T, P_T)$ and
+
+$$
+s_t \mid s_{t+1} \sim \mathcal{N}\bigl(m_t + J_t (s_{t+1} - m_{t+1}^{-}),\ P_t - J_t P_{t+1}^{-} J_t^\top\bigr),
+\qquad J_t = P_t F_{t+1}^\top \bigl(P_{t+1}^{-}\bigr)^{+},
+$$
+
+where the filtered messages condition on the bound responses alone. A drawn sequence is scored by
+the chain like data, so the joint of a simulated run is the density of what it drew. The positions of
+a sequence share the chain's states, so the sequence has no law per position: asking for one, as a
+per-row predictive mean does, raises
+[`ChainLawRefused`][quivers.continuous.chain_draws.ChainLawRefused] with
+`scan:marginal:law:<cell>`. A sequence that a value of the cell reads other than by observing it is
+not a draw given the states, and drawing it is refused with `scan:marginal:draw:<cell>`.
+
 #### Refusals
 
 Forms outside a declared algebra are refused where they are written, on both runtimes, with
