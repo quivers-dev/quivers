@@ -161,16 +161,50 @@ class Origin(dx.Model):
         ``workspace``.
     location : str
         The absolute directory, the repository, the index's repository,
-        the head publication of the package's lineage (its package AT-URI
-        in DID form when no succession joins it to another), or the
-        workspace's AT-URI in DID form.
+        the package publication the requirement names (its package AT-URI
+        in DID form), or the workspace's AT-URI in DID form.
     commit : str
         The git commit, for ``git``.
+    lineage : str
+        For ``atproto``, the head publication of the lineage that holds
+        ``location`` (``location`` itself when no established succession
+        joins it to another publication); empty otherwise.
     """
 
     kind: str
     location: str = ""
     commit: str = ""
+    lineage: str = ""
+
+    def package(self) -> str:
+        """The package this origin reaches, as a key.
+
+        Requirements naming two publications of one lineage reach one
+        package, so for ``atproto`` the key is the lineage head.
+
+        Returns
+        -------
+        str
+            ``kind:place:commit``, where the place is the lineage head for
+            ``atproto`` and the location otherwise.
+        """
+        place = self.lineage if self.kind == "atproto" else self.location
+        return f"{self.kind}:{place}:{self.commit}"
+
+    def reaches(self, other: Origin) -> bool:
+        """Whether two origins reach one package.
+
+        Parameters
+        ----------
+        other : Origin
+            The other origin.
+
+        Returns
+        -------
+        bool
+            True when their `package` keys are equal.
+        """
+        return self.package() == other.package()
 
     def pinned(self) -> bool:
         """Whether this origin fixes one version.
@@ -427,7 +461,7 @@ def _chain(
 
 
 def _node_key(node: Node) -> str:
-    return f"{node.name}@{node.version.render()}@{node.origin.kind}:{node.origin.location}:{node.origin.commit}"
+    return f"{node.name}@{node.version.render()}@{node.origin.package()}"
 
 
 def _who(requirement: Requirement, root: str) -> str:
@@ -878,7 +912,7 @@ class Resolver:
         """The origin of a requirement naming a package publication."""
         head = self._lineage(publication).head
         self._named.setdefault(head, set()).add(publication)
-        return Origin(kind="atproto", location=head)
+        return Origin(kind="atproto", location=publication, lineage=head)
 
     def _publication_releases(self, publication: str) -> tuple[PublishedVersion, ...]:
         did, name = split_package_uri(publication)
@@ -1210,7 +1244,7 @@ class Resolver:
                 or self._retains_pin(name, origin, version)
             ):
                 continue
-            available = self._lineage_available(origin.location, name)
+            available = self._lineage_available(origin.lineage, name)
             if version in available:
                 continue
             replacement = next(
@@ -1226,7 +1260,7 @@ class Resolver:
                     requirement
                     for requirement, node in visited
                     if node.name == name
-                    and node.origin == origin
+                    and node.origin.reaches(origin)
                     and node.version == version
                 )
                 pending.append(lower.with_(minimum=replacement))
@@ -1252,7 +1286,7 @@ class Resolver:
         pinned = self.locked.package(node.name)
         if node.name == self.refresh:
             if node.origin.kind == "atproto":
-                versions = self._lineage_available(node.origin.location, node.name)
+                versions = self._lineage_available(node.origin.lineage, node.name)
             else:
                 versions = self._indexes[node.origin.location].versions(node.name)
             candidates = [
@@ -1324,13 +1358,13 @@ class Resolver:
         assert minimum is not None
         if origin.kind == "atproto":
             versions = (
-                self._lineage_versions(origin.location, requirement.name)
+                self._lineage_versions(origin.lineage, requirement.name)
                 if self.cached_versions is None
                 else (minimum,)
             )
             if minimum not in versions:
                 published = ", ".join(version.render() for version in versions)
-                orphan = self._orphan_text(origin.location, minimum)
+                orphan = self._orphan_text(origin.lineage, minimum)
                 raise ResolutionError(
                     explain_missing(
                         requirement,
@@ -1346,7 +1380,7 @@ class Resolver:
                     )
                 )
             entry = self._lineage_version(
-                origin.location, requirement.name, minimum
+                origin.lineage, requirement.name, minimum
             ).release.entry
             node = Node(name=entry.name, version=entry.version, origin=origin)
             return node, _entry_manifest(entry), None
@@ -1408,7 +1442,7 @@ class Resolver:
         if node.origin.kind in ("index", "atproto"):
             if node.origin.kind == "atproto":
                 entry = self._lineage_version(
-                    node.origin.location, node.name, node.version
+                    node.origin.lineage, node.name, node.version
                 ).release.entry
             else:
                 entry = self._indexes[node.origin.location].entry(
@@ -1503,7 +1537,7 @@ class Resolver:
                 )
             pinned = [item for item in group if item.origin.pinned()]
             for item in pinned[1:]:
-                if item.origin != pinned[0].origin:
+                if not item.origin.reaches(pinned[0].origin):
                     raise ResolutionError(
                         explain_conflict(
                             pinned[0],
@@ -1515,7 +1549,7 @@ class Resolver:
                     )
             indexed = [item for item in group if not item.origin.pinned()]
             for item in indexed[1:]:
-                if item.origin != indexed[0].origin:
+                if not item.origin.reaches(indexed[0].origin):
                     raise ResolutionError(
                         explain_conflict(
                             indexed[0],
@@ -1627,7 +1661,7 @@ class Resolver:
         if source != origin.kind:
             return False
         if source == "atproto":
-            return self._same_lineage(location, origin.location)
+            return self._same_lineage(location, origin.lineage)
         return location == origin.location
 
     def _materialize(
@@ -1681,7 +1715,7 @@ class Resolver:
                     ),
                 )
             elif origin.kind == "atproto":
-                item = self._lineage_version(origin.location, name, version)
+                item = self._lineage_version(origin.lineage, name, version)
                 published = item.release
                 kept = self.prior.package(name) if self.prior is not None else None
                 if (
@@ -1691,7 +1725,7 @@ class Resolver:
                 ):
                     published = item.alternate
                 publication = publication_of(published)
-                reached[origin.location] = publication
+                reached[origin.lineage] = publication
                 if not self._retains_pin(
                     name, origin, version
                 ) and version not in self._publisher(did_of(publication)).available(
@@ -1766,7 +1800,7 @@ class Resolver:
                 continue
             else:
                 origin, version = selected[dependent.name]
-                if dependent.version != version or dependent.origin != origin:
+                if dependent.version != version or not dependent.origin.reaches(origin):
                     continue
                 owner = dependent.name
             used = edges.setdefault(owner, set())
