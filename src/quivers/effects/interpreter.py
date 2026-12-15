@@ -32,8 +32,11 @@ from typing import TypeIs
 import torch
 
 from quivers._positions import evaluating, lift, map_positions, map_runs
+from quivers.continuous.inline import literal_dtype_for
+from quivers.continuous.literal_precision import literal_precision
 from quivers.continuous.marginal import MarginalizedResponse
 from quivers.continuous.morphisms import ContinuousMorphism, MarginalizedFactor
+from quivers.continuous.parameter_parts import stack_parameters
 from quivers.core.morphisms import extract_morphism
 from quivers.continuous.plate import PlateDraw, VectorisedObserve
 from quivers.continuous.spaces import ContinuousSpace
@@ -1266,6 +1269,17 @@ class _HostSteps:
         self.program = run.kernel.program
         self.x = x
         self.axis = axis
+        # A constant let is an exact double-precision number, built at the
+        # run's working precision: the promotion of the input's floating
+        # dtype with those of the values given to the run.
+        self.literal_dtype = literal_dtype_for(
+            x.dtype,
+            *(
+                value.dtype
+                for value in run.observations.values()
+                if isinstance(value, torch.Tensor)
+            ),
+        )
         self._given_observations = frozenset(run.observations)
 
     def _one_run(
@@ -1476,12 +1490,14 @@ class _HostSteps:
         env = _environment(step, argument)
         morphism = step.program.step_module(spec)
         assert isinstance(morphism, ContinuousMorphism)
-        inp = step.program._resolve_input(
+        resolved = step.program._input_parts(
             spec,
             self._input(spec, env),
             env,
             lambda name: self.axis.carries(step.program, name),
         )
+        parts = None if isinstance(resolved, torch.Tensor) else resolved
+        inp = resolved if parts is None else stack_parameters(*parts)
         assert step.site is not None
         if isinstance(spec, Observe) and len(spec.names) == 1 and spec.names[0] in env:
             address = (
@@ -1552,9 +1568,13 @@ class _HostSteps:
             if not observations_scored(self.run):
                 drawing = _UnscoredObservation(drawing)
         if drawing is morphism:
-            return TorchSampleable(morphism=morphism, input=inp)
+            return TorchSampleable(morphism=morphism, input=inp, parts=parts)
         return TorchSampleable(
-            morphism=drawing, input=inp, declared=morphism, raw_morphism=raw_morphism
+            morphism=drawing,
+            input=inp,
+            declared=morphism,
+            raw_morphism=raw_morphism,
+            parts=parts,
         )
 
     def _parameters(
@@ -1698,16 +1718,17 @@ class _HostSteps:
         if callable(spec.value):
             stripped, carried = self._one_run(step, env)
             conditions = None if spec.under is None else self._conditions(step)
-            if (
-                spec.under is not None
-                and conditions is not None
-                and not conditions.unconditioned
-            ):
-                value = spec.under(conditions)(stripped)
-            elif spec.batched:
-                value = lift(spec.value, f"let step {spec.name!r}", stripped)
-            else:
-                value = spec.value(stripped)
+            with literal_precision(self.literal_dtype):
+                if (
+                    spec.under is not None
+                    and conditions is not None
+                    and not conditions.unconditioned
+                ):
+                    value = spec.under(conditions)(stripped)
+                elif spec.batched:
+                    value = lift(spec.value, f"let step {spec.name!r}", stripped)
+                else:
+                    value = spec.value(stripped)
             if isinstance(value, ChartView | CorpusChart):
                 # The checked program binds a deduction's answer, the
                 # inside weight of its goal.
@@ -1717,7 +1738,13 @@ class _HostSteps:
             self.axis.record(step.program, spec.name, carried)
             return value
         self.axis.record(step.program, spec.name, True)
-        return torch.full((self.x.shape[0],), spec.value, device=self.x.device)
+        return torch.full(
+            (self.x.shape[0],),
+            spec.value,
+            device=self.x.device,
+            # An integral constant keeps the integer dtype its value infers.
+            dtype=None if isinstance(spec.value, int) else self.literal_dtype,
+        )
 
     def _score(self, step: HostStep, argument: object) -> object:
         """Compute a score step's contribution.
@@ -1743,16 +1770,17 @@ class _HostSteps:
             return torch.zeros(self.x.shape[0], device=self.x.device)
         stripped, carried = self._one_run(step, _environment(step, argument))
         conditions = None if spec.under is None else self._conditions(step)
-        if (
-            spec.under is not None
-            and conditions is not None
-            and not conditions.unconditioned
-        ):
-            value = spec.under(conditions)(stripped)
-        elif spec.batched:
-            value = lift(spec.score, f"score step {spec.name!r}", stripped)
-        else:
-            value = spec.score(stripped)
+        with literal_precision(self.literal_dtype):
+            if (
+                spec.under is not None
+                and conditions is not None
+                and not conditions.unconditioned
+            ):
+                value = spec.under(conditions)(stripped)
+            elif spec.batched:
+                value = lift(spec.score, f"score step {spec.name!r}", stripped)
+            else:
+                value = spec.score(stripped)
         if carried:
             value = _with_run_axis(value)
         self.axis.record(step.program, spec.name, carried)
@@ -2638,6 +2666,8 @@ def run_repeated(
     x: torch.Tensor,
     repeats: int,
     observations: Mapping[str, torch.Tensor] | None = None,
+    *,
+    by_run: bool = False,
 ) -> torch.Tensor | dict[str, torch.Tensor]:
     """Make a call of a program many times over, every run independent.
 
@@ -2661,12 +2691,16 @@ def run_repeated(
         The number of calls.
     observations : Mapping[str, torch.Tensor] or None
         The values given, as `run_program` takes them.
+    by_run : bool
+        Lay the return values out by run rather than by call.
 
     Returns
     -------
     torch.Tensor or dict[str, torch.Tensor]
         The calls' return values, stacked along a leading axis of length
-        ``repeats`` ahead of what one call returns.
+        ``repeats`` ahead of what one call returns; or, ``by_run``, each
+        run's along one leading axis of length ``repeats * B``, a value
+        whose one run leads with the run axis held without it.
 
     Raises
     ------
@@ -2680,7 +2714,54 @@ def run_repeated(
     per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, observations or {})
-    return _run_mapped(program, kernel, x, sites, supplied, data, per_run_data, repeats)
+    return _run_mapped(
+        program, kernel, x, sites, supplied, data, per_run_data, repeats, by_run
+    )
+
+
+def values_per_run(
+    program: MonadicProgram, values: Mapping[str, torch.Tensor], runs: int
+) -> dict[str, bool]:
+    """Which values of a call of ``runs`` runs are given one per run.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    values : Mapping[str, torch.Tensor]
+        The values given at sites and for let bindings, and the host
+        data, by name, as `run_program` takes them.
+    runs : int
+        The number of runs of the call.
+
+    Returns
+    -------
+    dict[str, bool]
+        For each value, whether it is laid out one per run along a
+        leading axis of length ``runs``, rather than shared by every run.
+
+    Raises
+    ------
+    ValueError
+        If a site's value is laid out neither way, or host data are
+        refused as `run_program` refuses them.
+    TypeError
+        If host data have the wrong element type.
+    """
+    sites, supplied, data = _split_observations(program, values)
+    per_run_data = check_host_data(program, data, runs=runs)
+    kernel = _cached_kernel(program, tuple(sorted(data)))
+    per_run = {
+        label: _given_per_run(kernel, label, value, runs)
+        for label, value in sites.items()
+    }
+    per_run |= {
+        name: runs > 1 and value.dim() >= 1 and int(value.shape[0]) == runs
+        for name, value in supplied.items()
+    }
+    # A datum the program does not type is one value every run shares.
+    per_run |= {name: per_run_data.get(name, False) for name in data}
+    return per_run
 
 
 def _first_repeat(
@@ -2712,6 +2793,7 @@ def _run_mapped(
     data: dict[str, torch.Tensor],
     per_run_data: Mapping[str, bool],
     repeats: int,
+    by_run: bool = False,
 ) -> torch.Tensor | dict[str, torch.Tensor]:
     """Make ``repeats`` calls of a program's runs at once, mapped over positions.
 
@@ -2735,11 +2817,14 @@ def _run_mapped(
         Whether each host datum is given one value per run.
     repeats : int
         The number of calls.
+    by_run : bool
+        Lay the outputs out by run, as `run_repeated` describes.
 
     Returns
     -------
     torch.Tensor | dict[str, torch.Tensor]
-        The outputs, the repeat axis leading what one call returns.
+        The outputs, the repeat axis leading what one call returns, or
+        laid out by run.
 
     Raises
     ------
@@ -2833,9 +2918,14 @@ def _run_mapped(
             run's value; a call of many joins its runs along a value's own
             run axis when it has one, else along a new one.
         """
+        carries = axis.carries(program, name)
+        if by_run:
+            if carries:
+                return value.reshape(repeats * runs, *value.shape[2:])
+            return value
         if runs == 1:
             return value.reshape(repeats, *value.shape[1:])
-        if axis.carries(program, name):
+        if carries:
             return value.reshape(repeats, runs, *value.shape[2:])
         return value.reshape(repeats, runs, *value.shape[1:])
 
@@ -3635,4 +3725,5 @@ REFERENCE_EVALUATOR = _ReferenceEvaluator()
 __all__ = [
     "run_program",
     "run_repeated",
+    "values_per_run",
 ]
