@@ -65,8 +65,8 @@ def _merge(
     return MappingProxyType(dict(sorted(merged.items())))
 
 
-#: Every tensor kernel by its QVR builtin name.
 TENSOR_KERNELS: Mapping[str, TensorKernelSpec] = _merge(_CATALOGUES)
+"""Every tensor kernel of every catalogue, by its builtin name."""
 
 
 __all__ = ["TENSOR_KERNELS"]

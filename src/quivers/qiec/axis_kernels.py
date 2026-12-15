@@ -6,7 +6,7 @@ of positions under [`torch.func.vmap`][torch.func.vmap], a plate) never
 shift it. Every kernel is written with PyTorch operations that carry
 reverse-mode derivatives and batching rules, makes no data-dependent
 shape, and never reads a tensor entry on the host: a check of the data
-is stated through [`demand`][quivers._positions.demand], which raises
+is stated through the positions module's `demand`, which raises
 over many positions as over one. A failed check raises
 [`TensorKernelAbort`][quivers.qiec.axis_kernels.TensorKernelAbort] with a
 stable code.
@@ -178,7 +178,7 @@ def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch
     operator : AxisReduction
         The reduction. ``median`` is the middle order statistic, or the mean
         of the two middle ones when the extent is even, as
-        [`numpy.median`][numpy.median] computes it.
+        NumPy's `median` computes it.
     value : torch.Tensor
         The operand.
     dim : int
