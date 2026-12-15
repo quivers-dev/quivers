@@ -313,17 +313,17 @@ def test_a_scan_is_declined_with_its_reason() -> None:
 def test_a_draw_its_family_refuses_is_refused() -> None:
     """The first run of a layout scores its draws, as the machine scores each.
 
-    A draw whose layout its family's density refuses raises on the first
-    call, from a copy of the random state, so the run that follows the
-    check still draws what the machine draws.
+    A draw whose parameters its family's density refuses, a uniform law
+    whose lower bound exceeds its upper one, raises on the first call,
+    from a copy of the random state, so the run that follows the check
+    still draws what the machine draws.
     """
     source = """
 object Obs : FinSet 3
-object Dim : FinSet 2
-program logisticnormal_fixture : Obs -> Obs
-    observe y : Obs <- LogisticNormal(loc=0.0, scale=1.0) [over=Dim]
+program uniform_fixture : Obs -> Obs
+    observe y : Obs <- Uniform(low=1.0, high=0.0)
     return y
-export logisticnormal_fixture
+export uniform_fixture
 """
     program = _program(source)
     x = _input(program)
