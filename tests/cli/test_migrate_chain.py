@@ -1061,7 +1061,8 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert commit_id("v0.87.0") == commit_id("v0.86.0")
     assert compose_migration("v0.86.0", "v0.87.0")(source) == source
     assert _manifest.snapshot_for("v0.86.0") == "v0.86.0"
-    assert commit_id("v0.86.0") == commit_id("HEAD")
+    # the working grammar extends the v0.86.0 schema through the open hop
+    assert commit_id("v0.86.0") != commit_id("HEAD")
     assert compose_migration("v0.78.0", "HEAD")(source) == source
     assert compose_migration("v0.79.0", "HEAD")(source) == source
     assert _manifest.snapshot_for("v0.80.0") == "v0.78.0"

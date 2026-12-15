@@ -21,6 +21,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecComputation,
     QiecHandlerApplication,
     QiecLocalBinding,
+    QiecValue,
 )
 
 
@@ -268,6 +269,64 @@ class ExperimentBinding(dx.Model):
     col: int
 
 
+class ExperimentEvidence(dx.Model):
+    """An ``evidence`` clause: the estimator of each fit's log evidence.
+
+    Parameters
+    ----------
+    estimator
+        The registered evidence estimator's name.
+    options
+        Its options, in source order.
+    comparison
+        The comparison block's entries, in source order: ``compare`` names
+        the sweep whose arms are the compared models, ``units`` the sweep
+        whose arms are the units of a random-effects comparison, and
+        ``prior`` the prior model probabilities or Dirichlet counts.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    """
+
+    estimator: str
+    options: tuple[ExperimentValue, ...] = ()
+    comparison: tuple[ExperimentValue, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
+class ExperimentNull(dx.Model):
+    """A ``null`` clause: a statistic's resampling null over a group.
+
+    Parameters
+    ----------
+    name
+        The null's name in the record.
+    options
+        Its options (``draws``, ``seed``, ``chunk``), in source order.
+    element
+        The local the statistic reads the group element through.
+    group
+        The group, a value of the record type
+        ``{size : Real, identity : E, element : Int -> E, random : Real[Fin m] -> E}``.
+    statistic
+        The statistic: a ``return`` of a value or a call, reading ``element``.
+    line
+        The 1-based source line.
+    col
+        The 0-based source column.
+    """
+
+    name: str
+    element: str
+    group: QiecValue
+    statistic: QiecComputation
+    options: tuple[ExperimentValue, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
 class ExperimentDecl(dx.Model):
     """An ``experiment`` declaration.
 
@@ -304,6 +363,10 @@ class ExperimentDecl(dx.Model):
         The holes it fills.
     handlers
         The handlers it installs around the entry, outermost first.
+    evidence
+        Its ``evidence`` clauses, in source order.
+    nulls
+        Its ``null`` clauses, in source order.
     docs
         Its doc comment lines.
     line
@@ -325,6 +388,8 @@ class ExperimentDecl(dx.Model):
     tolerances: tuple[ExperimentValue, ...] = ()
     links: tuple[ExperimentLink, ...] = ()
     handlers: tuple[ExperimentHandler, ...] = ()
+    evidence: tuple[ExperimentEvidence, ...] = ()
+    nulls: tuple[ExperimentNull, ...] = ()
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
@@ -368,10 +433,12 @@ __all__ = [
     "ExperimentDataFile",
     "ExperimentDataSource",
     "ExperimentDecl",
+    "ExperimentEvidence",
     "ExperimentHandler",
     "ExperimentInfer",
     "ExperimentLink",
     "ExperimentBinding",
+    "ExperimentNull",
     "ExperimentReference",
     "ExperimentSweep",
     "ExperimentValue",

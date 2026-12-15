@@ -1801,8 +1801,9 @@ module.exports = grammar({
      * run is a checked, hashable term rather than a shell command. It is
      * not part of the module's code. Each clause word (``program``,
      * ``data``, ``fix``, ``infer``, ``seed``, ``sweep``, ``reference``,
-     * ``tolerance``) is a keyword only at the start of a clause, so
-     * ``data`` and ``seed`` stay ordinary names everywhere else. */
+     * ``tolerance``, ``evidence``, ``null``) is a keyword only at the start
+     * of a clause, so ``data``, ``seed``, and ``evidence`` stay ordinary
+     * names everywhere else. */
     experiment_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'experiment',
@@ -1824,6 +1825,8 @@ module.exports = grammar({
       $.experiment_reference,
       $.experiment_tolerance,
       $.experiment_handle,
+      $.experiment_evidence,
+      $.experiment_null,
       $.link_decl,
     ),
 
@@ -1910,6 +1913,35 @@ module.exports = grammar({
       'with',
       field('handler', $.qiec_handler_application),
       $._newline,
+    ),
+
+    /* ``evidence laplace(iterations = 500) [compare = model, units = subject]``
+     * estimates each fit's log evidence with a registered estimator; the
+     * optional block names the sweep whose arms are the compared models and
+     * the sweep whose arms are the units of a random-effects comparison. */
+    experiment_evidence: $ => seq(
+      'evidence',
+      field('estimator', $.identifier),
+      optional($._experiment_options),
+      optional(field('comparison', $.option_block)),
+      $._newline,
+    ),
+
+    /* ``null t(draws = 1000, seed = 3) over g in sign_flips[8]() <- tstat(y, g)``
+     * is the resampling null distribution of a statistic: its value at
+     * every element ``g`` of a group, enumerated exactly or sampled. */
+    experiment_null: $ => seq(
+      'null',
+      field('name', $.identifier),
+      optional($._experiment_options),
+      'over',
+      field('element', $.identifier),
+      'in',
+      field('group', $._qiec_value),
+      choice(
+        seq('=', field('value', $._qiec_value), $._newline),
+        seq('<-', field('first', $._qiec_inline_computation)),
+      ),
     ),
 
     /* A content hash pinned to a file: ``@blake3:`` and the hex digest. */
