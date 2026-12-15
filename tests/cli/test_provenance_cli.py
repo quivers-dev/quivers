@@ -683,7 +683,7 @@ def test_factored_needs_a_derivation_edge(
     factoring: Factoring,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    factoring.move_ccg(capsys, session)
+    succession = factoring.move_ccg(capsys, session)
     status, _, err = qvr(
         capsys,
         "workspace",
@@ -693,6 +693,8 @@ def test_factored_needs_a_derivation_edge(
         factoring.old,
         "--to",
         factoring.new,
+        "--witness",
+        succession,
         "--new",
         "@alice.test/reading@0.1.0",
         "--new",
