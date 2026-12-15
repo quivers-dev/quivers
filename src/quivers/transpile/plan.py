@@ -205,6 +205,7 @@ from quivers.transpile.qiec_ir import (
     _convert,
     project_for_target,
 )
+from quivers.transpile._law_resolution import resolve_laws
 from quivers.transpile._pure_calls import (
     _VALUE_TYPES,
     _TRANSPARENT,
@@ -3220,7 +3221,9 @@ def checked_module(
         ) from error
     _check_theory_layer(module, qiec_module)
     _refuse_holes(qiec_module, target)
-    qiec_module = _first_order(qiec_module, target)
+    # a target draws from a family construction, so each pure law a
+    # program draws from is stated as its construction
+    qiec_module = resolve_laws(_first_order(qiec_module, target))
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)

@@ -331,6 +331,7 @@ class Compiler(
         # because it cannot be lowered to compiled runtime steps.
         self._call_refusals: dict[str, CompileError] = {}
         self._lowered_site_plates: dict[str, dict[str, PlateShape]] = {}
+        self._lowered_value_extents: dict[str, dict[str, tuple[int, ...]]] = {}
         # Every ``program`` declaration of the module by name, parametric
         # or not: the scope model a program's sites are addressed through.
         self._program_decls: dict[str, ProgramDecl] = {}
