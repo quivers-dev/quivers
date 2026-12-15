@@ -33,6 +33,16 @@ def _tensor(value: object) -> torch.Tensor:
     return torch.as_tensor(value, dtype=torch.float64)
 
 
+def _sequence(value: object) -> Sequence[float]:
+    assert isinstance(value, Sequence)
+    return [_number(item) for item in value]
+
+
+def _number(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
 def _torch_class(family: str, **arguments: object) -> td.Distribution:
     return FAMILY_META[family].distribution_class(
         **{name: _tensor(value) for name, value in arguments.items()}
@@ -71,6 +81,16 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
         return (
             math.log(math.pi * series / boundary**2) + tilt - 0.5 * drift**2 * elapsed
         )
+    if family == "GroupLaplace":
+        # exp(-|x - mu| / b) over its integral, the sphere's area times
+        # int_0^inf r^(d-1) exp(-r / b) dr = Gamma(d) b^d.
+        center = [float(value) for value in _sequence(arguments["loc"])]
+        scale = float(_number(arguments["scale"]))
+        width = len(center)
+        log_area = math.log(2.0) + width / 2 * math.log(math.pi) - math.lgamma(width / 2)
+        log_mass = log_area + math.lgamma(width) + width * math.log(scale)
+        radius = math.dist([float(value) for value in _sequence(point)], center)
+        return -radius / scale - log_mass
     if family == "Kumaraswamy":
         distribution: td.Distribution = td.Kumaraswamy(
             _tensor(arguments["concentration1"]), _tensor(arguments["concentration0"])
@@ -317,6 +337,10 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
         ((1, 4, 2), (0, 0, 7)),
     ),
     "COMPoisson": ({"rate": 2.0, "dispersion": 1.3}, (0.0, 1.0, 4.0)),
+    "GroupLaplace": (
+        {"loc": (0.2, -0.4, 1.0), "scale": 0.7},
+        ((0.2, -0.4, 1.0), (1.5, 0.3, -2.0)),
+    ),
     "DiscreteWeibull": ({"probs": 0.4, "concentration": 1.3}, (0.0, 1.0, 4.0)),
     "ZeroInflatedAsymmetricLaplace": (
         {"zero_prob": 0.3, "loc": 0.1, "scale": 0.7, "quantile": 0.4},

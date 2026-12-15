@@ -99,6 +99,13 @@ program model : Row -> Row
     return v
 export model
 """,
+    "GroupLaplace": """object Row : FinSet 3
+object Dim : FinSet 2
+program model : Row -> Row
+    observe v : Row <- GroupLaplace(loc=[0.0, 1.0], scale=0.5) [over=Dim]
+    return v
+export model
+""",
     "AdditiveLogRatioNormal": """object Row : FinSet 3
 object Component : FinSet 3
 program model : Row -> Row
