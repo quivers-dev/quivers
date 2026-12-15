@@ -526,7 +526,7 @@ def _whole(value: Value, axes: list[tuple[Local, IndexTerm]]) -> Var | None:
         isinstance(index, Var) and index.local == binder
         for index, (binder, _) in zip(indices, axes, strict=True)
     ):
-        return value
+        return current
     return None
 
 

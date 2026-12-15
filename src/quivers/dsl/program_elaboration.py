@@ -156,6 +156,7 @@ from quivers.qiec.effects import (
 from quivers.qiec.discharge import clause_requests
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
 from quivers.qiec.family_shapes import (
+    ENTRYWISE_CONSTRAINTS,
     family_shape_equations,
     instantiate_family_shapes,
     match_family_shapes,
@@ -521,6 +522,32 @@ _MATRIX_CONSTRAINTS: frozenset[str] = frozenset({"lower_cholesky", "positive_def
 """Parameter constraints a matrix meets only as a whole: a broadcast scalar
 is no Cholesky factor or covariance, so a free name filling such a
 parameter is a matrix even beside a plate's event axes."""
+
+
+def _scalar_literal(argument: DrawArg | str | float | _Spread) -> int | float | None:
+    """The number a draw argument writes, when it is one literal.
+
+    Parameters
+    ----------
+    argument : DrawArg | str | float | _Spread
+        The argument.
+
+    Returns
+    -------
+    int | float | None
+        The literal, or ``None`` for any other argument.
+    """
+    if isinstance(argument, DrawArgNamed):
+        return _scalar_literal(argument.value)
+    if isinstance(argument, bool):
+        return None
+    if isinstance(argument, int | float):
+        return argument
+    if isinstance(argument, DrawArgScalar):
+        return argument.value
+    if isinstance(argument, str) and _is_number_text(argument):
+        return float(argument) if any(c in argument for c in ".eE") else int(argument)
+    return None
 
 
 def marginal_helper_name(program: str, latent: str) -> str:
@@ -11482,7 +11509,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         if parameter.rank == 1
                         else f"{name}_extent{axis}",
                     )
+        known = set(state.extents) | set(hints.values())
         patterns, event_shape = self._family_shape_patterns(record, state, hints)
+        # The extents this draw opened that no free name carries: only the
+        # other arguments and the step's axes can fix them.
+        unanchored = set(state.extents) - known
         declared = (
             tuple(axis.size for axis in plate.event[-record.event_rank :])
             if record.event_rank
@@ -11492,9 +11523,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         values: dict[int, Value] = {}
         tied: list[int] = []
+        spread: list[int] = []
         for position, (parameter, argument) in enumerate(pairs):
             if self._tied_free_name(parameter, argument, plate, scope) is not None:
                 tied.append(position)
+                continue
+            if self._spread_literal(record, parameter, argument, step):
+                spread.append(position)
                 continue
             value = self._draw_argument(argument, parameter, plate, scope, state, step)
             values[position] = value
@@ -11589,6 +11624,35 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     f"parameter {parameter.name!r} of family {record.name!r} has incompatible event extents",
                     code="qiec-program",
                 )
+        for position in spread:
+            parameter, argument = pairs[position]
+            number = _scalar_literal(argument)
+            assert number is not None
+            extents = tuple(
+                self._resolved_extent(t, state) for t in patterns[parameter.name]
+            )
+            if _index_variables_in(extents) & unanchored:
+                self._fail(
+                    step,
+                    f"family {record.name!r} reads the number written for its "
+                    f"{parameter.name!r} at every entry of a tensor whose "
+                    "extents neither another argument nor the step's axes "
+                    f"fix; write the {parameter.name} as a tensor",
+                    code="qiec-program",
+                )
+            literal = _literal(number, _element_of(parameter) == INT)
+            value: Value = literal
+            for depth in reversed(range(len(extents))):
+                value = Comprehension(
+                    binder=Local(
+                        name=f"__spread_{state.current_site_cell[0]}_{parameter.name}_{depth}",
+                        type=INT,
+                    ),
+                    extent=extents[depth],
+                    body=value,
+                    result_type=tensor_type(literal.type, extents[depth:]),
+                )
+            values[position] = value
         if state.extent_solution:
             # A free name's typing may fix an extent an argument lowered
             # before it reads.
@@ -11609,9 +11673,62 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             plate_sized=frozenset(
                 parameter.name
                 for position, (parameter, argument) in enumerate(pairs)
-                if position in tied or isinstance(argument, _Spread)
+                if position in tied
+                or position in spread
+                or isinstance(argument, _Spread)
             ),
         )
+
+    def _spread_literal(
+        self: _Elaborator,
+        record: DistributionFamily,
+        parameter: FamilyParameter,
+        argument: DrawArg | str | float | _Spread,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> bool:
+        """Whether one number fills a tensor parameter at every entry.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        parameter : FamilyParameter
+            The parameter the argument fills.
+        argument : DrawArg | str | float | _Spread
+            The argument.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step, for diagnostics.
+
+        Returns
+        -------
+        bool
+            True for a literal filling a parameter of positive rank whose
+            constraint holds entrywise; it is lowered once the draw fixes
+            the parameter's extents.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a literal fills a tensor parameter whose constraint holds
+            only of the tensor as a whole.
+        """
+        if (
+            not parameter.rank
+            or parameter.constraint in ("sampleable", "transform")
+            or _scalar_literal(argument) is None
+        ):
+            return False
+        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+            self._fail(
+                step,
+                f"family {record.name!r} takes its {parameter.name!r} as a "
+                f"tensor of {parameter.rank} axis(es) under the constraint "
+                f"{parameter.constraint!r}, which holds of the tensor as a "
+                f"whole, so no single number written for every entry meets "
+                f"it; write the {parameter.name} as a tensor",
+                code="qiec-program",
+            )
+        return True
 
     def _provisional_event(
         self: _Elaborator,
