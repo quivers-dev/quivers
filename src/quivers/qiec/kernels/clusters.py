@@ -134,37 +134,92 @@ def label_components(
         mask.shape[:-1], source.shape[:-1], target.shape[:-1]
     )
     rows = batch.numel()
-    mask = mask.expand(*batch, nodes).reshape(rows, nodes)
-    source = source.to(torch.int64).expand(*batch, edges).reshape(rows, edges)
-    target = target.to(torch.int64).expand(*batch, edges).reshape(rows, edges)
+    source = source.to(torch.int64)
+    target = target.to(torch.int64)
     in_range = (source >= 0) & (source < nodes) & (target >= 0) & (target < nodes)
     if not bool(in_range.all()):
         raise KernelAbort(
             "cluster:edge-range",
             f"connected_components takes edges between the {nodes} nodes of the mask",
         )
-    labels = torch.arange(nodes, dtype=torch.int64).expand(rows, nodes).contiguous()
+    # the rows' graphs are one disjoint union over rows * nodes nodes, row r
+    # holding nodes r * nodes to r * nodes + nodes - 1, so the least index of
+    # a component, less its row's offset, is its least node index in the row
+    offsets = torch.arange(rows, dtype=torch.int64) * nodes
+    labels = torch.arange(rows * nodes, dtype=torch.int64)
     if edges == 0 or nodes == 0:
-        return labels.reshape(*batch, nodes)
-    active = mask.gather(1, source) & mask.gather(1, target)
-    sentinel = torch.full_like(source, nodes)
+        return (labels.reshape(rows, nodes) - offsets[:, None]).reshape(*batch, nodes)
+    mask = mask.expand(*batch, nodes).reshape(rows, nodes)
+    if source.dim() == 1 and target.dim() == 1:
+        # edges shared by every row are read without a copy per row
+        row, edge = (mask[:, source] & mask[:, target]).nonzero(as_tuple=True)
+        first = offsets[row] + source[edge]
+        second = offsets[row] + target[edge]
+    else:
+        source = source.expand(*batch, edges).reshape(rows, edges)
+        target = target.expand(*batch, edges).reshape(rows, edges)
+        row, edge = (mask.gather(1, source) & mask.gather(1, target)).nonzero(
+            as_tuple=True
+        )
+        first = offsets[row] + source[row, edge]
+        second = offsets[row] + target[row, edge]
+    # only the edges between masked nodes join anything, so the rounds run
+    # over them and the nodes they touch, numbered in increasing order so
+    # that the least number in a component is its least node's
+    touched = torch.zeros(rows * nodes, dtype=torch.bool)
+    touched[first] = True
+    touched[second] = True
+    involved = touched.nonzero().squeeze(1)
+    number = torch.zeros(rows * nodes, dtype=torch.int64)
+    number[involved] = torch.arange(int(involved.shape[0]), dtype=torch.int64)
+    first, second = number[first], number[second]
+    least = torch.arange(int(involved.shape[0]), dtype=torch.int64)
     for _ in range(nodes + 1):
-        ends = (labels.gather(1, source), labels.gather(1, target))
-        low = torch.where(active, torch.minimum(*ends), sentinel)
-        high = torch.where(active, torch.maximum(*ends), torch.zeros_like(source))
-        hooked = labels.scatter_reduce(1, high, low, "amin", include_self=True)
+        ends = (least[first], least[second])
+        hooked = least.scatter_reduce(
+            0, torch.maximum(*ends), torch.minimum(*ends), "amin", include_self=True
+        )
         while True:
-            jumped = hooked.gather(1, hooked)
+            jumped = hooked[hooked]
             if torch.equal(jumped, hooked):
                 break
             hooked = jumped
-        if torch.equal(hooked, labels):
-            return labels.reshape(*batch, nodes)
-        labels = hooked
+        if torch.equal(hooked, least):
+            labels[involved] = involved[least]
+            return (labels.reshape(rows, nodes) - offsets[:, None]).reshape(
+                *batch, nodes
+            )
+        least = hooked
     raise KernelAbort(
         "cluster:iterations",
         f"connected_components did not settle in {nodes + 1} rounds",
     )
+
+
+def _tensor(call: KernelCall, index: int) -> torch.Tensor:
+    """An operand of a call, which the typing rule makes a tensor.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The call.
+    index : int
+        The operand's position.
+
+    Returns
+    -------
+    torch.Tensor
+        The operand.
+
+    Raises
+    ------
+    ValueError
+        If the operand is not a tensor.
+    """
+    operand = call.operands[index]
+    if not isinstance(operand, torch.Tensor):
+        raise ValueError(f"operand {index} of connected_components is not a tensor")
+    return operand
 
 
 def _components(call: KernelCall) -> KernelOutput:
@@ -184,9 +239,10 @@ def _components(call: KernelCall) -> KernelOutput:
     ------
     KernelAbort
         As `label_components` raises.
+    ValueError
+        If an operand is not a tensor.
     """
-    mask, source, target = call.operands
-    assert mask is not None and source is not None and target is not None
+    mask, source, target = (_tensor(call, index) for index in range(3))
     nodes = int(mask.shape[-1])
     demand(
         (source >= 0) & (source < nodes) & (target >= 0) & (target < nodes),
