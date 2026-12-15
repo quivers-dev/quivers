@@ -52,6 +52,7 @@ when the likelihood is invariant under reflecting a column.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import cast
 
 import torch
@@ -63,6 +64,16 @@ from torch.distributions.transforms import Transform
 from quivers.continuous._batch_selection import select_parameter
 from quivers.continuous._matrix import PositiveDefiniteTransform
 from quivers.continuous.bijectors import Bijector
+from quivers.qiec.bijectors import BijectorContract
+from quivers.qiec.families import FamilyParameter
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import (
+    IndexLiteral,
+    IndexTerm,
+    IndexVariable,
+    evaluate_index,
+    render_static,
+)
 
 __all__ = [
     "BijectorTransform",
@@ -119,6 +130,120 @@ def _frame_sizes(n: int, k: int | None) -> tuple[int, int]:
     if n < 1 or not 1 <= columns <= n:
         raise ValueError(f"a Stiefel frame needs 1 <= k <= n, not n={n}, k={columns}")
     return int(n), columns
+
+
+def _unsized(variable: IndexVariable) -> int:
+    """Refuse to count an axis whose extent is a size variable.
+
+    Parameters
+    ----------
+    variable : IndexVariable
+        The variable the extent mentions.
+
+    Returns
+    -------
+    int
+        Never returns.
+
+    Raises
+    ------
+    ValueError
+        Always: a manifold map fixes its coordinate count at construction,
+        so the axis it maps must have a known extent.
+    """
+    raise ValueError(
+        f"the coordinate axis has the symbolic extent {render_static(variable)}, "
+        "not a known count"
+    )
+
+
+def _coordinate_count(name: str, domain: tuple[IndexTerm, ...]) -> int:
+    """The number of coordinates on the last axis a manifold map takes.
+
+    Parameters
+    ----------
+    name : str
+        The bijector's name, for the message.
+    domain : tuple[IndexTerm, ...]
+        The shape of the coordinates.
+
+    Returns
+    -------
+    int
+        The extent of the last axis.
+
+    Raises
+    ------
+    ValueError
+        If the domain has no axis, or its last axis is not a natural-number
+        extent of known size.
+    """
+    if not domain:
+        raise ValueError(f"{name} maps a vector of coordinates, not a scalar")
+    try:
+        return evaluate_index(domain[-1], _unsized)
+    except TypeError as error:
+        raise ValueError(
+            f"{name} maps an axis counting coordinates, not {render_static(domain[-1])}"
+        ) from error
+
+
+def _static_size(name: str, parameter: str, static: Mapping[str, int]) -> int:
+    """An integer parameter fixed at construction.
+
+    Parameters
+    ----------
+    name : str
+        The bijector's name, for the message.
+    parameter : str
+        The parameter's name.
+    static : Mapping[str, int]
+        The values of the integer parameters given as literals.
+
+    Returns
+    -------
+    int
+        The parameter's value.
+
+    Raises
+    ------
+    ValueError
+        If the parameter is not given as an integer literal, or is not
+        positive.
+    """
+    if parameter not in static:
+        raise ValueError(
+            f"{name} takes {parameter!r} as an integer literal, which fixes the "
+            "shape it maps onto"
+        )
+    value = static[parameter]
+    if value < 1:
+        raise ValueError(f"{name} takes a positive {parameter!r}, not {value}")
+    return value
+
+
+def _matrix_shape(
+    domain: tuple[IndexTerm, ...], rows: int, columns: int
+) -> tuple[IndexTerm, ...]:
+    """The shape of matrices replacing a domain's coordinate axis.
+
+    Parameters
+    ----------
+    domain : tuple[IndexTerm, ...]
+        The shape of the coordinates; its leading axes are kept.
+    rows, columns : int
+        The matrix's sides.
+
+    Returns
+    -------
+    tuple[IndexTerm, ...]
+        The leading axes followed by ``(rows, columns)``.
+    """
+    return (
+        *domain[:-1],
+        IndexLiteral(value=rows, sort=NAT),
+        IndexLiteral(value=columns, sort=NAT),
+    )
 
 
 def stiefel_log_volume(n: int, k: int | None = None) -> float:
@@ -372,6 +497,15 @@ class CayleyBijector(Bijector):
         If ``k`` is not in ``1..n``.
     """
 
+    contract = BijectorContract(
+        name="Cayley",
+        parameters=(
+            FamilyParameter(name="n", constraint="nonnegative_integer", rank=0),
+            FamilyParameter(name="k", constraint="nonnegative_integer", rank=0),
+        ),
+        codomain="stiefel",
+        event_rank=1,
+    )
     _batch_parameter_names = ()
     jacobian_event_dim = 1
 
@@ -380,6 +514,47 @@ class CayleyBijector(Bijector):
         self.dimension = _dimension(self.n, self.k)
         self._lower = torch.tril_indices(self.k, self.k, -1)
         self._constant = (self.dimension + 0.25 * self.k * (self.k - 1)) * math.log(2.0)
+
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """Vectors of ``d = n k - k (k + 1) / 2`` coordinates map to ``n x k`` frames.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the coordinates.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            Unused: both parameters are integers.
+        static : Mapping[str, int]
+            The values of ``n`` and ``k``.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The domain's leading axes followed by ``(n, k)``.
+
+        Raises
+        ------
+        ValueError
+            If ``n`` or ``k`` is not an integer literal, ``k`` is not in
+            ``1..n``, or the last axis of the domain does not count ``d``
+            coordinates.
+        """
+        n, k = _frame_sizes(
+            _static_size("Cayley", "n", static), _static_size("Cayley", "k", static)
+        )
+        count = _coordinate_count("Cayley", domain)
+        if count != _dimension(n, k):
+            raise ValueError(
+                f"Cayley coordinates of V({n}, {k}) have {_dimension(n, k)} "
+                f"entries, not {count}"
+            )
+        return _matrix_shape(domain, n, k)
 
     def forward_shape(self, shape: torch.Size) -> torch.Size:
         """Coordinates to frames.
@@ -566,8 +741,52 @@ class HouseholderBijector(Bijector):
         If ``vectors`` has fewer than two axes or a zero normal.
     """
 
+    contract = BijectorContract(
+        name="Householder",
+        parameters=(FamilyParameter(name="vectors", constraint="real", rank=2),),
+        event_rank=1,
+    )
     jacobian_event_dim = 1
     _batch_parameter_names = ("vectors",)
+
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """Vectors of the normals' length map to vectors of that length.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the vectors mapped.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            The intrinsic shape ``(m, n)`` of the normals.
+        static : Mapping[str, int]
+            Unused.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The domain shape.
+
+        Raises
+        ------
+        ValueError
+            If the normals are not a matrix, or the vectors are not of
+            their length.
+        """
+        normals = parameters["vectors"]
+        if len(normals) != 2:
+            raise ValueError("Householder takes its normals as the rows of a matrix")
+        if not domain or domain[-1] != normals[-1]:
+            raise ValueError(
+                "Householder reflects vectors of its normals' length, not values "
+                f"of shape {tuple(render_static(axis) for axis in domain)}"
+            )
+        return domain
 
     def __init__(self, vectors: Tensor) -> None:
         vectors = torch.as_tensor(vectors)
@@ -737,6 +956,45 @@ class _SymmetricCoordinates(Bijector):
         self.n = int(n)
         self._rows, self._cols = torch.tril_indices(self.n, self.n)
 
+    @classmethod
+    def codomain_shape(
+        cls,
+        domain: tuple[IndexTerm, ...],
+        parameters: Mapping[str, tuple[IndexTerm, ...]],
+        static: Mapping[str, int],
+    ) -> tuple[IndexTerm, ...]:
+        """Vectors of ``n (n + 1) / 2`` coordinates map to ``n x n`` matrices.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The shape of the lower-triangle coordinates.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            Unused: the order is an integer.
+        static : Mapping[str, int]
+            The value of ``n``.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The domain's leading axes followed by ``(n, n)``.
+
+        Raises
+        ------
+        ValueError
+            If ``n`` is not a positive integer literal, or the last axis of
+            the domain does not count ``n (n + 1) / 2`` coordinates.
+        """
+        name = cls.__name__
+        n = _static_size(name, "n", static)
+        count = _coordinate_count(name, domain)
+        if count != _lower_size(n):
+            raise ValueError(
+                f"order-{n} lower-triangle coordinates have {_lower_size(n)} "
+                f"entries, not {count}"
+            )
+        return _matrix_shape(domain, n, n)
+
     def forward_shape(self, shape: torch.Size) -> torch.Size:
         """Coordinates to matrices.
 
@@ -829,6 +1087,15 @@ class SymmetricExpBijector(_SymmetricCoordinates):
         The matrix order.
     """
 
+    contract = BijectorContract(
+        name="SymmetricExp",
+        parameters=(
+            FamilyParameter(name="n", constraint="nonnegative_integer", rank=0),
+        ),
+        codomain="positive_definite",
+        event_rank=1,
+    )
+
     def forward(self, x: Tensor) -> Tensor:
         """``exp(S)``.
 
@@ -914,6 +1181,15 @@ class CholeskyBijector(_SymmetricCoordinates):
     n : int
         The matrix order.
     """
+
+    contract = BijectorContract(
+        name="CholeskyProduct",
+        parameters=(
+            FamilyParameter(name="n", constraint="nonnegative_integer", rank=0),
+        ),
+        codomain="positive_definite",
+        event_rank=1,
+    )
 
     def __init__(self, n: int) -> None:
         super().__init__(n)

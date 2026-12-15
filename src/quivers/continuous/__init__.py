@@ -59,6 +59,11 @@ from quivers.continuous import (
     spaces,
     unit_subsets,
 )
+
+# The manifold bijectors stay under their module, where `Stiefel` names the
+# constraint rather than the space exported here; importing the module
+# registers their contracts for pushforwards.
+from quivers.continuous import manifold_bijectors as manifold_bijectors
 from quivers.continuous._asymmetric_laplace import *  # noqa: F403
 from quivers.continuous._response_time import *  # noqa: F403
 from quivers.continuous._positive_hurdle import *  # noqa: F403

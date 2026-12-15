@@ -12,7 +12,9 @@ meaning and keeps the meaning of every form that checked: a name in the
 through it keeps its density.
 
 The bijector names the release adds are ``Affine``, ``StickBreaking``,
-``Linear``, ``LowerTriangular``, ``UpperTriangular`` and ``CholeskyAffine``.
+``Linear``, ``LowerTriangular``, ``UpperTriangular``, ``CholeskyAffine``,
+and the matrix-manifold maps ``Cayley``, ``SymmetricExp``,
+``CholeskyProduct`` and ``Householder``.
 They resolve only in the ``transforms`` position of a pushforward, so each
 is a contextual keyword: a declaration, parameter, or binding of one of
 these names elsewhere keeps its meaning. The keyword collision probe over
@@ -25,10 +27,14 @@ from quivers.cli.migrations._features import Feature, IdentityProbe, Keyword
 
 _NEW_BIJECTORS = (
     "Affine",
+    "Cayley",
     "CholeskyAffine",
+    "CholeskyProduct",
+    "Householder",
     "Linear",
     "LowerTriangular",
     "StickBreaking",
+    "SymmetricExp",
     "UpperTriangular",
 )
 

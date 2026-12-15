@@ -98,6 +98,28 @@ exponential of a symmetric matrix and
 parameterization; [`HouseholderBijector`][quivers.continuous.manifold_bijectors.HouseholderBijector]
 is a volume-preserving orthogonal map.
 
+A program names these maps in a pushforward as `Cayley(n=..., k=...)`, `SymmetricExp(n=...)`,
+`CholeskyProduct(n=...)` and `Householder(vectors=...)`. The sizes are integer literals, which fix
+the shape of the value: `Cayley(n=3, k=2)` takes a law on $\mathbb{R}^3$ ($d = nk - k(k+1)/2$)
+and its draws land on $V(3, 2)$ as $3 \times 2$ frames, while `SymmetricExp(n=2)` and
+`CholeskyProduct(n=2)` take a law on $\mathbb{R}^3$ ($n(n+1)/2$ coordinates) and their draws land
+on the cone of $2 \times 2$ positive-definite matrices. The checker refuses a base whose
+coordinates do not number $d$. An observed frame is scored at its Hausdorff density and an observed
+positive-definite matrix at its density over the lower triangle.
+
+```qvr
+object D : FinSet 3
+
+program frame(y : Real[Fin 3, Fin 2], m : Real[Fin D]) : D -> D
+    let s <- sample Normal(loc=0.0, scale=1.0)
+    observe y <- Transformed(base=MultivariateNormal(loc=m, scale_tril=[[1.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.2, 0.1, 1.0]]), transforms=Cayley(n=3, k=2))
+    return s
+
+program spd(m : Real[Fin D]) : D -> D
+    let sigma <- sample Transformed(base=MultivariateNormal(loc=m, scale_tril=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), transforms=SymmetricExp(n=2))
+    return sigma
+```
+
 ## Stationary series
 
 Each series law scores a residual with an `observed` mask and `first` segment starts. Segments
@@ -162,6 +184,63 @@ export model
 | `arma_autocovariance(ar, ma, scale, lags=L)` | $\gamma_0, \ldots, \gamma_{L-1}$ |
 | `arma_log_spectral_density(ar, ma, scale, frequencies)` | $\log f(\omega)$ |
 | `whittle_log_likelihood(y, log_spectral_density)` | Whittle log likelihood |
+
+### As families
+
+The sparse field and the series laws are also families, so a program draws or observes them
+directly. A family takes the same arguments as the class, with the precision or the SAR weights
+as coordinate triples and the masks as `Bool` data:
+
+| Family | Arguments |
+| --- | --- |
+| [`GaussianMarkov`][quivers.continuous.gmrf.GaussianMarkov] | `loc`, `rows`, `cols`, `values`, and optionally `null_space`, or `constraint_matrix` with `constraint_value` |
+| [`ArmaSeries`][quivers.continuous.stationary.ArmaSeries] | `loc`, `scale`, optional `ar`, `ma`, `white`, `observed`, `first`, `df` |
+| [`CovarianceSeries`][quivers.continuous.stationary.CovarianceSeries] | `loc`, `covariance`, optional `observed`, `first`, `df` |
+| [`SarSeries`][quivers.continuous.stationary.SarSeries] | `loc`, `rho`, `scale`, `rows`, `cols`, `values`, optional `observed`, `df` |
+
+```qvr
+object Resp : FinSet 1
+
+program model(x : Real[Fin 4], obs : Bool[Fin 4], a : Real[Fin 1]) : Resp -> Resp
+    let s <- sample HalfNormal(scale=1.0)
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let m = mu * x
+    observe y <- ArmaSeries(loc=m, scale=s, ar=a, ma=[0.3], observed=obs)
+    return y
+
+export model
+```
+
+A sample outside `observed` is integrated out, so it may hold any value, `nan` included. The
+coordinate triples share one `entries` axis, and the location, masks and null space share the
+event axis. A scalar location under `[over=Time]` is that number at every site, as for every
+family with a vector location. Copies of a null space along the batch must be equal, since the
+null space is structure the whole batch shares.
+
+A field given `constraint_matrix` $A$ and `constraint_value` $e$ is the field conditioned on
+$Ax = e$. Its density is taken on the affine subspace $\{x : Ax = e\}$:
+$\log p(x) - \log p_{Ax}(e) - \tfrac{1}{2}\log\det(AA^\top)$. Draws are corrected onto the
+subspace by conditioning by kriging, $x - Q^{-1}A^\top(AQ^{-1}A^\top)^{-1}(Ax - e)$, so an
+observed or ancestrally sampled constrained field is exact. A latent constrained field drawn by
+gradient-based inference would need coordinates of the subspace, which the family does not
+provide; observe it, or sample it ancestrally.
+
+Each family's learned-parameter kernel fixes the structure a parameter source cannot emit:
+[`ConditionalGaussianMarkov`][quivers.continuous._structured_conditionals.ConditionalGaussianMarkov]
+learns a first-order chain precision $Q = BB^\top$ with $B$ lower bidiagonal,
+[`ConditionalArmaSeries`][quivers.continuous._structured_conditionals.ConditionalArmaSeries] an
+AR(1) series through its partial autocorrelation,
+[`ConditionalCovarianceSeries`][quivers.continuous._structured_conditionals.ConditionalCovarianceSeries]
+a full covariance through its Cholesky factor, and
+[`ConditionalSarSeries`][quivers.continuous._structured_conditionals.ConditionalSarSeries] a SAR
+on the chain of coordinates with row-normalized weights.
+
+Assembling a pattern, factoring it and grouping a batch by mask read data on the host, so each
+law scores and draws through one recorded call that rebuilds it from its tensor arguments: the
+compiled runtime traces a program that uses these families, and every replay reads the current
+parameters.
+
+No transpile target has these families, so each target refuses them by capability.
 
 A matrix that is not positive definite, or a singular system, stops the run with the code
 `linalg:singular-system`; an index outside the matrix stops it with `sparse:index`. Derivatives
