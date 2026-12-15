@@ -16,6 +16,7 @@ import pytest
 import scipy.linalg
 import torch
 
+from quivers._positions import map_positions
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kernel_application import (
     eager_kernel,
@@ -643,3 +644,39 @@ def test_run_kernel_orders_record_outputs_by_label():
     outputs = run_kernel("svd", (a,), {"full": False})
     assert isinstance(outputs, tuple) and len(outputs) == 3
     assert outputs[0].shape == (3,)
+
+
+@pytest.mark.parametrize(
+    ("name", "operands", "options"),
+    [
+        ("cholesky", (), {}),
+        ("logdet_pd", (), {}),
+        ("solve", (torch.ones(3, dtype=torch.float64),), {}),
+        ("inverse", (), {}),
+        ("sqrtm_spd", (), {}),
+        ("powm_spd", (torch.tensor(0.3, dtype=torch.float64),), {}),
+        ("triangular_solve", (torch.ones(3, dtype=torch.float64),), {"lower": True}),
+    ],
+)
+def test_kernels_run_at_many_positions_and_refuse_a_failing_one(
+    name, operands, options
+):
+    matrices = _spd(3, seed=21, batch=(4,))
+
+    def one(matrix: torch.Tensor) -> torch.Tensor:
+        return sum(
+            (
+                part.sum()
+                for part in _scalar_outputs(_kernel(name)(matrix, *operands, **options))
+            ),
+            start=torch.zeros((), dtype=torch.float64),
+        )
+
+    mapped = map_positions(one, matrices)
+    looped = torch.stack([one(matrix) for matrix in matrices])
+    torch.testing.assert_close(mapped.values, looped, rtol=0, atol=_ATOL)
+    assert bool(mapped.accepted.all())
+    failing = matrices.clone()
+    failing[2] = torch.zeros(3, 3, dtype=torch.float64)
+    with pytest.raises(SingularSystem):
+        map_positions(one, failing)

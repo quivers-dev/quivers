@@ -2777,6 +2777,31 @@ def _infer_distribution(
     return expected
 
 
+def _first_order_record(type_: TypeExpr) -> TypeExpr:
+    """A kernel's record result as row elimination writes it.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A kernel's result type.
+
+    Returns
+    -------
+    TypeExpr
+        For a closed record, ``Unit`` for no field, the field's type for
+        one, else the product of the fields' first-order types in label
+        order; any other type unchanged.
+    """
+    if not isinstance(type_, RecordType) or not type_.row.closed:
+        return type_
+    fields = tuple(_first_order_record(field.type) for field in type_.row.fields)
+    if not fields:
+        return UNIT
+    if len(fields) == 1:
+        return fields[0]
+    return product_type(*fields)
+
+
 def infer_value(
     value: Value,
     registry: KernelRegistry,
@@ -3136,13 +3161,17 @@ def infer_value(
         except KernelTypeError as error:
             raise KernelError(error.message, error.code) from error
         registry.validate_type(value.result_type)
-        if value.result_type != actual:
-            raise KernelError(
-                f"{value.kernel} has type {render_static(actual)}, not the claimed "
-                f"{render_static(value.result_type)}",
-                f"kernel:{value.kernel}:result",
-            )
-        return actual
+        if value.result_type == actual:
+            return actual
+        if value.result_type == _first_order_record(actual):
+            # After row elimination a record result is the tuple of its
+            # fields in label order, which the machines then hold.
+            return value.result_type
+        raise KernelError(
+            f"{value.kernel} has type {render_static(actual)}, not the claimed "
+            f"{render_static(value.result_type)}",
+            f"kernel:{value.kernel}:result",
+        )
     if isinstance(value, Comprehension):
         if value.binder.type != INT:
             raise KernelError(

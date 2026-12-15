@@ -30,6 +30,7 @@ from collections.abc import Callable
 
 import torch
 
+from quivers._positions import demand
 from quivers.qiec.tensor_kernels import (
     KernelCall,
     KernelNative,
@@ -797,6 +798,28 @@ def _parameter(call: KernelCall, position: int, like: torch.Tensor) -> torch.Ten
     )
 
 
+def _require(valid: torch.Tensor, kernel: str, detail: str) -> None:
+    """Refuse an input the kernel has no value for.
+
+    The check goes through [`demand`][quivers._positions.demand], so under
+    an evaluation at many positions it is recorded per position instead of
+    branching on a tensor.
+
+    Parameters
+    ----------
+    valid : torch.Tensor
+        Whether the input has a value, as a boolean tensor.
+    kernel, detail : str
+        For the diagnostic.
+
+    Raises
+    ------
+    SingularSystem
+        If ``valid`` fails.
+    """
+    demand(valid, lambda: SingularSystem(kernel, detail))
+
+
 def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     """Require a result to be finite.
 
@@ -817,8 +840,7 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     SingularSystem
         If an entry is infinite or NaN.
     """
-    if not bool(torch.isfinite(result).all()):
-        raise SingularSystem(kernel, detail)
+    _require(torch.isfinite(result).all(), kernel, detail)
     return result
 
 
@@ -883,10 +905,11 @@ def _cholesky(call: KernelCall) -> torch.Tensor:
     """
     (matrix,) = _floating(_operand(call, 0))
     factor, info = torch.linalg.cholesky_ex(matrix)
-    if bool((info != 0).any()):
-        raise SingularSystem(
-            "cholesky", "a leading minor of the matrix is not positive definite"
-        )
+    _require(
+        (info == 0).all(),
+        "cholesky",
+        "a leading minor of the matrix is not positive definite",
+    )
     return factor
 
 
@@ -912,8 +935,7 @@ def _solve(call: KernelCall) -> torch.Tensor:
 
     def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
         solution, info = torch.linalg.solve_ex(a, b)
-        if bool((info != 0).any()):
-            raise SingularSystem("solve", "the matrix is singular")
+        _require((info == 0).all(), "solve", "the matrix is singular")
         return solution
 
     return _finite(
@@ -938,8 +960,11 @@ def _nonzero_diagonal(kernel: str, factor: torch.Tensor) -> None:
     SingularSystem
         If a diagonal entry is zero, which makes the factor singular.
     """
-    if bool((torch.diagonal(factor, dim1=-2, dim2=-1) == 0).any()):
-        raise SingularSystem(kernel, "the triangular factor has a zero on its diagonal")
+    _require(
+        (torch.diagonal(factor, dim1=-2, dim2=-1) != 0).all(),
+        kernel,
+        "the triangular factor has a zero on its diagonal",
+    )
 
 
 def _triangular_solve(call: KernelCall) -> torch.Tensor:
@@ -1053,8 +1078,7 @@ def _inverse(call: KernelCall) -> torch.Tensor:
     """
     (matrix,) = _floating(_operand(call, 0))
     inverse, info = torch.linalg.inv_ex(matrix)
-    if bool((info != 0).any()):
-        raise SingularSystem("inverse", "the matrix is singular")
+    _require((info == 0).all(), "inverse", "the matrix is singular")
     return _finite("inverse", inverse, "the matrix is singular to working precision")
 
 
@@ -1120,8 +1144,7 @@ def _logdet_pd(call: KernelCall) -> torch.Tensor:
     """
     (matrix,) = _floating(_operand(call, 0))
     factor, info = torch.linalg.cholesky_ex(matrix)
-    if bool((info != 0).any()):
-        raise SingularSystem("logdet_pd", "the matrix is not positive definite")
+    _require((info == 0).all(), "logdet_pd", "the matrix is not positive definite")
     return 2 * torch.log(torch.diagonal(factor, dim1=-2, dim2=-1).real).sum(-1)
 
 
@@ -1331,10 +1354,9 @@ def _matrix_power(call: KernelCall) -> torch.Tensor:
     power = int(call.options["n"])
     if power < 0:
         inverse, info = torch.linalg.inv_ex(matrix)
-        if bool((info != 0).any()):
-            raise SingularSystem(
-                "matrix_power", "a negative power of a singular matrix"
-            )
+        _require(
+            (info == 0).all(), "matrix_power", "a negative power of a singular matrix"
+        )
         return torch.linalg.matrix_power(inverse, -power)
     return torch.linalg.matrix_power(matrix, power)
 
@@ -1369,24 +1391,24 @@ class _SpectralFunction(torch.autograd.Function):
     ``v (L o g) v^*`` where ``L[i, j]`` is the divided difference
     ``(f(w_i) - f(w_j)) / (w_i - w_j)``, and ``f'(w_i)`` where the two
     eigenvalues coincide. It is defined at repeated eigenvalues, where the
-    derivative of ``eigh`` itself is not.
+    derivative of ``eigh`` itself is not. The eigenvalues are returned as
+    a second, non-differentiable output so the caller can require them to
+    be positive without a second decomposition; the vectorizing rule is
+    generated, so the function runs under ``torch.func.vmap``.
     """
+
+    generate_vmap_rule = True
 
     @staticmethod
     def forward(  # type: ignore[override]
-        ctx: torch.autograd.function.FunctionCtx,
-        matrix: torch.Tensor,
-        exponent: torch.Tensor,
-        kind: str,
-    ) -> torch.Tensor:
+        matrix: torch.Tensor, exponent: torch.Tensor, kind: str
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Apply the function to the eigenvalues.
 
         Parameters
         ----------
-        ctx : torch.autograd.function.FunctionCtx
-            The autograd context.
         matrix : torch.Tensor
-            Positive-definite matrices.
+            Self-adjoint matrices.
         exponent : torch.Tensor
             The exponent of ``"pow"``; unused by the other kinds.
         kind : str
@@ -1394,31 +1416,45 @@ class _SpectralFunction(torch.autograd.Function):
 
         Returns
         -------
-        torch.Tensor
-            The function of each matrix.
-
-        Raises
-        ------
-        SingularSystem
-            If a matrix is not positive definite.
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+            The function of each matrix, then its eigenvalues, eigenvectors,
+            mapped eigenvalues, and the derivative at each eigenvalue.
         """
-        name = {"log": "logm_spd", "sqrt": "sqrtm_spd", "pow": "powm_spd"}[kind]
-        try:
-            values, vectors = torch.linalg.eigh(matrix)
-        except torch.linalg.LinAlgError as error:
-            raise SingularSystem(
-                name, f"the eigenvalue iteration failed: {error}"
-            ) from error
-        if bool((values <= 0).any()):
-            raise SingularSystem(name, "the matrix is not positive definite")
+        values, vectors = torch.linalg.eigh(matrix)
         mapped, slopes = _spectral(values, exponent, kind)
+        result = (vectors * mapped.unsqueeze(-2).to(vectors.dtype)) @ vectors.mH
+        return result, values, vectors, mapped, slopes
+
+    @staticmethod
+    def setup_context(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx,
+        inputs: tuple[torch.Tensor, torch.Tensor, str],
+        output: tuple[
+            torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
+        ],
+    ) -> None:
+        """Keep what the derivative reads.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            The autograd context.
+        inputs : tuple[torch.Tensor, torch.Tensor, str]
+            The matrices, the exponent, and the kind.
+        output : tuple[torch.Tensor, ...]
+            The forward outputs.
+        """
+        _, exponent, kind = inputs
+        _, values, vectors, mapped, slopes = output
+        ctx.mark_non_differentiable(values, vectors, mapped, slopes)
         ctx.save_for_backward(values, vectors, mapped, slopes, exponent)
         ctx.kind = kind  # type: ignore[attr-defined]
-        return (vectors * mapped.unsqueeze(-2).to(vectors.dtype)) @ vectors.mH
 
     @staticmethod
     def backward(  # type: ignore[override]
-        ctx: torch.autograd.function.FunctionCtx, grad: torch.Tensor
+        ctx: torch.autograd.function.FunctionCtx,
+        grad: torch.Tensor,
+        *_: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor | None, None]:
         """The Daleckii-Krein derivative.
 
@@ -1427,7 +1463,9 @@ class _SpectralFunction(torch.autograd.Function):
         ctx : torch.autograd.function.FunctionCtx
             The autograd context.
         grad : torch.Tensor
-            The gradient of the output.
+            The gradient of the function's value.
+        *_ : torch.Tensor
+            The gradients of the non-differentiable outputs.
 
         Returns
         -------
@@ -1505,8 +1543,16 @@ def _spectral_kernel(kind: str) -> _Implementation:
             if kind == "pow"
             else torch.zeros((), dtype=_real_dtype(matrix.dtype), device=matrix.device)
         )
-        result = _SpectralFunction.apply(matrix, exponent, kind)
-        assert isinstance(result, torch.Tensor)
+        name = {"log": "logm_spd", "sqrt": "sqrtm_spd", "pow": "powm_spd"}[kind]
+        try:
+            outputs = _SpectralFunction.apply(matrix, exponent, kind)
+        except torch.linalg.LinAlgError as error:
+            raise SingularSystem(
+                name, f"the eigenvalue iteration failed: {error}"
+            ) from error
+        assert isinstance(outputs, tuple)
+        result, values = outputs[0], outputs[1]
+        _require((values > 0).all(), name, "the matrix is not positive definite")
         return result
 
     return implementation
