@@ -59,6 +59,12 @@ def _point(support: str, shape: tuple[int, ...], generator: torch.Generator) -> 
     if support == "lower_cholesky":
         lower = torch.tril(normal, diagonal=-1)
         return lower + torch.diag_embed(normal.diagonal(dim1=-2, dim2=-1).exp())
+    if support == "positive_definite":
+        return normal @ normal.mT + torch.eye(shape[-1], dtype=torch.float64)
+    if support == "stiefel":
+        # Orthonormal columns, the sign of each fixed by the diagonal of R.
+        q, r = torch.linalg.qr(normal)
+        return q * torch.sign(r.diagonal(dim1=-2, dim2=-1)).unsqueeze(-2)
     raise ValueError(f"no generator for the support {support!r}")
 
 
