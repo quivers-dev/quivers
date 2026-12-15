@@ -625,12 +625,12 @@ lock that already pins the other release keeps it. Two refusals follow from
 the lineage:
 
 ```text
-timecourse 0.2.0 was published by at://did:plc:alice/dev.quivers.package.package/timecourse
-after it endorsed the succession to at://did:plc:bob/dev.quivers.package.package/timecourse;
+worlds 0.2.0 was published by at://did:plc:alice/dev.quivers.package.package/worlds
+after it endorsed the succession to at://did:plc:bob/dev.quivers.package.package/worlds;
 it is not a version of the package
-package-succession-collision: at://did:plc:alice/dev.quivers.package.version/timecourse:0.1.0
-and at://did:plc:bob/dev.quivers.package.version/timecourse:0.1.0 both publish 0.1.0 of the
-lineage of at://did:plc:bob/dev.quivers.package.package/timecourse, and no succession pairs them
+package-succession-collision: at://did:plc:alice/dev.quivers.package.version/worlds:0.1.0
+and at://did:plc:bob/dev.quivers.package.version/worlds:0.1.0 both publish 0.1.0 of the
+lineage of at://did:plc:bob/dev.quivers.package.package/worlds, and no succession pairs them
 ```
 
 A claim without its endorsement joins nothing: two requirements through the
@@ -641,16 +641,16 @@ publications of a lineage), with the evidence that established it, and
 prints it under the package:
 
 ```text
-locked timecourse 0.1.0 (at://did:plc:bob/dev.quivers.package.package/timecourse at 3f0c1d9e2a7b), 3 modules
-  succeeds at://did:plc:alice/dev.quivers.package.package/timecourse (endorsed by did:plc:alice)
+locked worlds 0.1.0 (at://did:plc:bob/dev.quivers.package.package/worlds at 3f0c1d9e2a7b), 3 modules
+  succeeds at://did:plc:alice/dev.quivers.package.package/worlds (endorsed by did:plc:alice)
 ```
 
 ```toml
 [[succession]]
 claim = "at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a"
 record = "bafyrei..."
-predecessor = "at://did:plc:alice/dev.quivers.package.package/timecourse"
-successor = "at://did:plc:bob/dev.quivers.package.package/timecourse"
+predecessor = "at://did:plc:alice/dev.quivers.package.package/worlds"
+successor = "at://did:plc:bob/dev.quivers.package.package/worlds"
 
 [[succession.evidence]]
 kind = "endorsement"
@@ -672,7 +672,7 @@ evidence. `qvr search` lists a lineage once, under its head, with its newest
 available version and the publications it moved from:
 
 ```text
-timecourse 0.1.1  @did:plc:bob/timecourse (active), moved from @did:plc:alice/timecourse
+worlds 0.1.1  @did:plc:bob/worlds (active), moved from @did:plc:alice/worlds
 ```
 
 A grant to any publication of the lineage reaches that row, and a
@@ -777,17 +777,17 @@ names the git cache releases are built through.
 A move, run by the successor and endorsed by the predecessor:
 
 ```text
-$ qvr provenance move timecourse --from @alice.example --republish 0.1.0
-checked timecourse 0.1.0: 3 module pins, 0 data pins, dependencies, Quivers (any) equal
+$ qvr provenance move worlds --from @alice.example --republish 0.1.0
+checked worlds 0.1.0: 3 module pins, 0 data pins, dependencies, Quivers (any) equal
 claimed at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a
-  carried: timecourse 0.1.0 (republished by bob.example)
+  carried: worlds 0.1.0 (republished by bob.example)
 the predecessor endorses it with:
   qvr provenance endorse at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a
-$ qvr provenance show @bob.example/timecourse
-timecourse (lineage of 2 publications)
-  at://did:plc:alice/dev.quivers.package.package/timecourse
+$ qvr provenance show @bob.example/worlds
+worlds (lineage of 2 publications)
+  at://did:plc:alice/dev.quivers.package.package/worlds
     0.1.0  carried, republished by bob.example
-  at://did:plc:bob/dev.quivers.package.package/timecourse  (head)
+  at://did:plc:bob/dev.quivers.package.package/worlds  (head)
     0.1.0  same content as the predecessor's 0.1.0
   succession established: claim 3mbx2c7xkqk2a, endorsed by alice.example
 derived into: (none)
@@ -1027,10 +1027,10 @@ exact_members = false
 display_name = "Grammars"
 description = "QVR packages for grammar formalisms."
 
-[bootstrap.timecourse]                  # a dependency checked from a reviewed commit
-repository = "quivers-dev/recordings"
+[bootstrap.worlds]                      # a dependency checked from a reviewed commit
+repository = "example/worlds"
 commit = "<40 hexadecimal digits>"
-path = "packages/timecourse"            # where its qvr.toml is; "." by default
+path = "packages/worlds"                # where its qvr.toml is; "." by default
 
 [source]
 packages = ["examples/proof_ports"]     # further packages checked, never published
@@ -1210,11 +1210,15 @@ skip yanked releases. Builds keep using the records and commits pinned in
 their lockfiles. The separate yank record lets an exact `qvr docs` lookup keep
 finding the release documentation.
 
-The record schemas are [atproto lexicons](https://atproto.com/specs/lexicon),
-published under the quivers.dev account as `com.atproto.lexicon.schema` records
-and resolvable by NSID. The repository keeps them in its `lexicons/` directory,
-one file per NSID at the path its segments name (`dev.quivers.package.version`
-is `lexicons/dev/quivers/package/version.json`). The wheel does not ship them.
+The record schemas are [atproto lexicons](https://atproto.com/specs/lexicon)
+defined in the repository's `lexicons/` directory, one file per NSID at the
+path its segments name (`dev.quivers.package.version` is
+`lexicons/dev/quivers/package/version.json`). The wheel does not ship them.
+The repository tool `tools/lexicons/publish.py` writes each file as a
+`com.atproto.lexicon.schema` record, keyed by its NSID, into the publishing
+account's repository and prints the `_lexicon` TXT record each authority needs
+for resolution by NSID; `tools/lexicons/check.py` compares the published
+records and TXT records with the files.
 [`Publisher`][quivers.packages.atindex.Publisher] and
 [`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read and write the
 package and index records from Python.
