@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import functools
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from typing import Protocol
 
 import mpmath as mp
 import pytest
@@ -21,38 +22,104 @@ import torch
 from quivers.continuous import inline
 from quivers.continuous._horseshoe import Horseshoe
 from quivers.continuous._von_mises import VonMises
+from quivers.continuous.literal_precision import literal_precision, run_literal_dtype
+from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
+from quivers.dsl.compiler import programs as compiler_programs
+from quivers.effects import interpreter
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
+from quivers.inference import trace
+from quivers.qiec import reference_families as rf
+from quivers.program import Program
+from quivers.qiec.distributions import _family_log_prob
+from quivers.effects.trace_types import SampleSite
+from quivers.qiec.entries import HostValue
 from quivers.special._exponential_integral import (
     log_scaled_exp1,
     log_scaled_exp1_float,
+    log_scaled_exp1_half_square,
+    log_scaled_exp1_half_square_float,
 )
 
 mp.mp.dps = 50
 
+
+class Digits(Protocol):
+    """A 50-digit mpmath number, as these tests use it."""
+
+    def __add__(self, other: Number | float, /) -> Digits: ...
+    def __radd__(self, other: int | float, /) -> Digits: ...
+    def __sub__(self, other: Number | float, /) -> Digits: ...
+    def __rsub__(self, other: int | float, /) -> Digits: ...
+    def __mul__(self, other: Number | float, /) -> Digits: ...
+    def __rmul__(self, other: int | float, /) -> Digits: ...
+    def __truediv__(self, other: Number | float, /) -> Digits: ...
+    def __rtruediv__(self, other: int | float, /) -> Digits: ...
+    def __pow__(self, other: Number | float, /) -> Digits: ...
+    def __rpow__(self, other: int | float, /) -> Digits: ...
+    def __neg__(self) -> Digits: ...
+    def __abs__(self) -> Digits: ...
+    def __lt__(self, other: Number | float, /) -> bool: ...
+    def __gt__(self, other: Number | float, /) -> bool: ...
+    def __float__(self) -> float: ...
+
+
+type Number = Digits | int
+
 EPS = torch.finfo(torch.float64).eps
 ULPS = 8
 
-Exact = Callable[[mp.mpf | int | bool, dict[str, mp.mpf | int]], mp.mpf]
+Exact = Callable[[Number | int | bool, dict[str, Number | int]], Number]
 
 
 def _tolerance(exact: float) -> float:
     return ULPS * EPS * max(1.0, abs(exact))
 
 
-def _lphi(z: mp.mpf) -> mp.mpf:
+def _monadic(program: Program) -> MonadicProgram:
+    morphism = program.morphism
+    assert isinstance(morphism, MonadicProgram)
+    return morphism
+
+
+type Site = float | int | bool | list[Site]
+
+
+def _host(value: Site) -> HostValue:
+    if isinstance(value, list):
+        return tuple(_host(item) for item in value)
+    return value
+
+
+def _reference_joint(
+    program: Program, data: Mapping[str, HostValue], sites: Mapping[str, Site]
+) -> float:
+    joint = program.run(
+        "model", data=data, sites={name: _host(value) for name, value in sites.items()}
+    ).log_joint
+    assert joint is not None
+    return float(joint)
+
+
+def _site_dtypes(sites: Iterable[SampleSite]) -> set[torch.dtype]:
+    values = [site.value for site in sites]
+    assert all(isinstance(value, torch.Tensor) for value in values)
+    return {value.dtype for value in values if isinstance(value, torch.Tensor)}
+
+
+def _lphi(z: Number) -> Number:
     return -z * z / 2 - mp.log(2 * mp.pi) / 2
 
 
-def _normal(x: mp.mpf, m: mp.mpf, s: mp.mpf) -> mp.mpf:
+def _normal(x: Number, m: Number, s: Number) -> Number:
     return _lphi((x - m) / s) - mp.log(s)
 
 
-def _lbeta(a: mp.mpf, b: mp.mpf) -> mp.mpf:
+def _lbeta(a: Number, b: Number) -> Number:
     return mp.loggamma(a) + mp.loggamma(b) - mp.loggamma(a + b)
 
 
-def _studentt(x: mp.mpf, df: mp.mpf, m: mp.mpf, s: mp.mpf) -> mp.mpf:
+def _studentt(x: Number, df: Number, m: Number, s: Number) -> Number:
     z = (x - m) / s
     return (
         mp.loggamma((df + 1) / 2)
@@ -63,19 +130,19 @@ def _studentt(x: mp.mpf, df: mp.mpf, m: mp.mpf, s: mp.mpf) -> mp.mpf:
     )
 
 
-def _gamma(x: mp.mpf, a: mp.mpf, b: mp.mpf) -> mp.mpf:
+def _gamma(x: Number, a: Number, b: Number) -> Number:
     return a * mp.log(b) - mp.loggamma(a) + (a - 1) * mp.log(x) - b * x
 
 
-def _lsig(y: mp.mpf) -> mp.mpf:
+def _lsig(y: Number) -> Number:
     return -mp.log(1 + mp.exp(-y))
 
 
-def _poisson(k: int, rate: mp.mpf) -> mp.mpf:
+def _poisson(k: Number | bool, rate: Number) -> Number:
     return k * mp.log(rate) - rate - mp.loggamma(k + 1)
 
 
-def _horseshoe_by_quadrature(x: mp.mpf, tau: mp.mpf) -> mp.mpf:
+def _horseshoe_by_quadrature(x: Number, tau: Number) -> Number:
     """The marginal by integrating the half-Cauchy local scale numerically."""
     return mp.log(
         mp.quad(
@@ -542,18 +609,20 @@ def _compiled(
     family: str, parameters: dict[str, float | int], point: float | int | bool
 ) -> torch.Tensor:
     program = _program(family, tuple(parameters.items()))
-    return program.morphism.log_joint(
-        torch.zeros(1, dtype=torch.long),
-        {"y": torch.tensor([0.0], dtype=torch.float64), "s": _site(point)},
-    ).squeeze()
+    return (
+        _monadic(program)
+        .log_joint(
+            torch.zeros(1, dtype=torch.long),
+            {"y": torch.tensor([0.0], dtype=torch.float64), "s": _site(point)},
+        )
+        .squeeze()
+    )
 
 
 @pytest.mark.parametrize("family,parameters,point,exact", POINTS)
 def test_reference_machine_matches_fifty_digits(family, parameters, point, exact):
     program = _program(family, tuple(parameters.items()))
-    actual = float(
-        program.run("model", data={"y": [0.0]}, sites={"s": point}).log_joint
-    )
+    actual = float(_reference_joint(program, {"y": (0.0,)}, {"s": point}))
     expected = _exact(exact, point, parameters)
     assert abs(actual - expected) <= _tolerance(expected), (actual, expected)
 
@@ -624,9 +693,14 @@ program model() : Resp -> Resp
 export model
 """
     )
-    actual = program.morphism.log_joint(
-        torch.zeros(1, dtype=torch.long), {"y": torch.tensor([2]), "s": torch.tensor(3)}
-    ).squeeze()
+    actual = (
+        _monadic(program)
+        .log_joint(
+            torch.zeros(1, dtype=torch.long),
+            {"y": torch.tensor([2]), "s": torch.tensor(3)},
+        )
+        .squeeze()
+    )
     expected = float(_poisson(3, mp.mpf("2.3")) + _poisson(2, mp.mpf("1.5")))
     assert actual.dtype == torch.float64
     assert abs(float(actual) - expected) <= _tolerance(expected)
@@ -635,7 +709,7 @@ export model
 _FLOAT64_PROGRAM = """
 object Resp : FinSet 3
 
-program model(mu : Real[Fin 3]) : Resp -> Resp
+program model(mu : Number[Fin 3]) : Resp -> Resp
     let s <- sample HalfNormal(scale=1.0)
     let t <- sample Gamma(concentration=2.3, rate=1.7)
     let sd = s * t + 0.05
@@ -660,8 +734,8 @@ def test_float64_inputs_give_a_float64_joint_on_both_machines(x_dtype):
         if x_dtype == torch.long
         else torch.zeros(1, 1, dtype=x_dtype)
     )
-    compiled = program.morphism.log_joint(x, values)
-    reference = REFERENCE_EVALUATOR.log_joint(program.morphism, x, values)
+    compiled = _monadic(program).log_joint(x, values)
+    reference = REFERENCE_EVALUATOR.log_joint(_monadic(program), x, values)
     s, t = mp.mpf("0.7"), mp.mpf("1.2")
     scale = s * t + mp.mpf("0.05")
     expected = float(
@@ -725,3 +799,561 @@ def test_horseshoe_distribution_shapes_and_draws():
     with pytest.raises(ValueError):
         Horseshoe(torch.tensor(-1.0, dtype=torch.float64), validate_args=True)
 
+
+# ---------------------------------------------------------------------------
+# truncation of a base with no closed-form interval mass
+
+
+def _cauchy(x: Number) -> Number:
+    return -mp.log(
+        mp.pi * mp.mpf("1.7") * (1 + ((x - mp.mpf("0.3")) / mp.mpf("1.7")) ** 2)
+    )
+
+
+def _laplace(x: Number) -> Number:
+    return -mp.log(2 * mp.mpf("1.7")) - abs(x - mp.mpf("0.3")) / mp.mpf("1.7")
+
+
+def _lognormal(x: Number) -> Number:
+    return _normal(mp.log(x), mp.mpf("0.3"), mp.mpf("0.8")) - mp.log(x)
+
+
+def _gumbel(x: Number) -> Number:
+    z = (x - mp.mpf("0.3")) / mp.mpf("1.7")
+    return -mp.log(mp.mpf("1.7")) - z - mp.exp(-z)
+
+
+def _logistic(x: Number) -> Number:
+    z = (x - mp.mpf("0.3")) / mp.mpf("1.7")
+    return -z - mp.log(mp.mpf("1.7")) - 2 * mp.log(1 + mp.exp(-z))
+
+
+def _weibull(x: Number) -> Number:
+    shape, scale = mp.mpf("1.7"), mp.mpf("1.3")
+    return (
+        mp.log(shape / scale) + (shape - 1) * mp.log(x / scale) - (x / scale) ** shape
+    )
+
+
+def _student(x: Number) -> Number:
+    return _studentt(x, mp.mpf("3.3"), mp.mpf("0.3"), mp.mpf("1.7"))
+
+
+#: (base, low, high or None, point, exact base log density). The mass of
+#: each interval is computed by the reference machine's quadrature.
+TRUNCATIONS = [
+    ("Cauchy(loc=0.3, scale=1.7)", 0.0, None, 0.7, _cauchy),
+    ("Cauchy(loc=0.3, scale=1.7)", 0.0, 50.0, 0.7, _cauchy),
+    ("Laplace(loc=0.3, scale=1.7)", -0.5, None, 0.7, _laplace),
+    ("Laplace(loc=0.3, scale=1.7)", -0.5, 2.0, 0.7, _laplace),
+    ("LogNormal(loc=0.3, scale=0.8)", 0.5, None, 0.7, _lognormal),
+    ("LogNormal(loc=0.3, scale=0.8)", 0.5, 3.0, 0.7, _lognormal),
+    ("Gumbel(loc=0.3, scale=1.7)", -0.5, None, 0.7, _gumbel),
+    ("Logistic(loc=0.3, scale=1.7)", 1.0, None, 1.2, _logistic),
+    ("StudentT(df=3.3, loc=0.3, scale=1.7)", -0.5, 2.0, 0.7, _student),
+    ("StudentT(df=3.3, loc=0.3, scale=1.7)", -0.5, None, 0.7, _student),
+    ("Weibull(scale=1.3, concentration=1.7)", 0.2, 2.5, 0.7, _weibull),
+]
+
+
+@functools.cache
+def _truncated_program(base: str, low: float, high: float | None):
+    bound = "" if high is None else f", high={high!r}"
+    return loads(
+        f"""
+object Resp : FinSet 1
+
+program model() : Resp -> Resp
+    let s <- sample Restrict(base={base}, low={low!r}{bound})
+    observe y : Resp <- Normal(loc=0.0, scale=1.0)
+    return y
+
+export model
+"""
+    )
+
+
+def _truncated_exact(
+    low: float, high: float | None, point: float, density: Callable[[Number], Number]
+) -> float:
+    upper = mp.inf if high is None else mp.mpf(repr(high))
+    lower = mp.mpf(repr(low))
+    # The kink of a Laplace density at its location is a breakpoint.
+    location = mp.mpf("0.3")
+    nodes = [lower, location, upper] if lower < location < upper else [lower, upper]
+    mass = mp.quad(lambda t: mp.exp(density(t)), nodes)
+    return float(density(mp.mpf(repr(point))) - mp.log(mass) + _ANCHOR)
+
+
+def _truncated_reference(
+    base: str, low: float, high: float | None, point: float
+) -> float:
+    program = _truncated_program(base, low, high)
+    return float(_reference_joint(program, {"y": (0.0,)}, {"s": point}))
+
+
+@pytest.mark.parametrize(
+    "base,low,high,point,density",
+    [pytest.param(*case, id=f"{case[0]}-{case[1]}-{case[2]}") for case in TRUNCATIONS],
+)
+def test_truncated_densities_match_fifty_digits_on_both_machines(
+    base, low, high, point, density
+):
+    expected = _truncated_exact(low, high, point, density)
+    reference = _truncated_reference(base, low, high, point)
+    assert abs(reference - expected) <= _tolerance(expected), (reference, expected)
+    compiled = _monadic(_truncated_program(base, low, high)).log_joint(
+        torch.zeros(1, dtype=torch.long),
+        {
+            "y": torch.tensor([0.0], dtype=torch.float64),
+            "s": torch.tensor(point, dtype=torch.float64),
+        },
+    )
+    assert compiled.dtype == torch.float64
+    assert abs(float(compiled.squeeze()) - expected) <= _tolerance(expected)
+
+
+def test_a_quadrature_resolved_to_1e_12_is_outside_the_tolerance(monkeypatch):
+    # An interval mass off by one part in 10^12, the resolution of a
+    # quadrature that stops at an absolute tolerance of 1e-12, moves the
+    # log density by 1e-12, hundreds of ulps outside the tolerance.
+    base, low, high, point, density = TRUNCATIONS[9]
+    expected = _truncated_exact(low, high, point, density)
+    exact_integrate = rf._integrate
+    monkeypatch.setattr(
+        rf,
+        "_integrate",
+        lambda function, lower, upper: (
+            exact_integrate(function, lower, upper) * (1.0 + 1e-12)
+        ),
+    )
+    rounded = _truncated_reference(base, low, high, point)
+    assert abs(rounded - expected) > 100 * _tolerance(expected)
+
+
+def test_kronrod_rules_integrate_their_degrees_exactly():
+    # The 15-point Kronrod rule is exact through degree 22 and its 7-point
+    # Gauss rule through degree 13: both see x^13 + x^12 exactly, and only
+    # the Kronrod rule sees x^22 + x^21 exactly.
+    value, error, _ = rf._kronrod_panel(lambda x: x**13 + x**12, -1.0, 1.0)
+    assert abs(value - 2.0 / 13.0) <= 4 * EPS and error <= 4 * EPS
+    value, error, _ = rf._kronrod_panel(lambda x: x**22 + x**21, -1.0, 1.0)
+    assert abs(value - 2.0 / 23.0) <= 4 * EPS and error > 1e-3
+
+
+def test_the_quadrature_refuses_what_it_cannot_certify(monkeypatch):
+    # A Gaussian over [-5, 5] needs more than three panels to reach Float64
+    # rounding; with a budget of two bisections, the quadrature refuses
+    # instead of returning an uncertified value.
+    monkeypatch.setattr(rf, "_QUADRATURE_PANELS", 2)
+    with pytest.raises(rf.DistributionError, match="could not certify"):
+        rf._integrate(lambda x: math.exp(-x * x), -5.0, 5.0)
+    monkeypatch.setattr(rf, "_QUADRATURE_PANELS", 20000)
+    integral = rf._integrate(lambda x: math.exp(-x * x), -5.0, 5.0)
+    assert abs(integral - float(mp.sqrt(mp.pi) * mp.erf(5))) <= 4 * EPS
+
+
+# ---------------------------------------------------------------------------
+# far tails
+
+
+def _half(density: Callable[[Number], Number]) -> Callable[[Number], Number]:
+    return lambda x: mp.log(2) + density(x)
+
+
+#: (family, parameters, exact log density). Each is scored at +-1e300.
+TAILS = [
+    (
+        "Normal",
+        {"loc": 0.3, "scale": 1.7},
+        lambda x: _normal(x, mp.mpf("0.3"), mp.mpf("1.7")),
+    ),
+    ("Cauchy", {"loc": 0.3, "scale": 1.7}, _cauchy),
+    ("StudentT", {"df": 3.3, "loc": 0.3, "scale": 1.7}, _student),
+    ("Gumbel", {"loc": 0.3, "scale": 1.7}, _gumbel),
+    ("HalfNormal", {"scale": 1.7}, _half(lambda x: _normal(x, 0, mp.mpf("1.7")))),
+    (
+        "HalfCauchy",
+        {"scale": 1.7},
+        _half(
+            lambda x: -mp.log(mp.pi * mp.mpf("1.7") * (1 + (x / mp.mpf("1.7")) ** 2))
+        ),
+    ),
+    (
+        "HalfStudentT",
+        {"df": 3.3, "scale": 1.7},
+        _half(lambda x: _studentt(x, mp.mpf("3.3"), 0, mp.mpf("1.7"))),
+    ),
+    (
+        "InverseGaussian",
+        {"mu": 1.3, "shape": 2.1},
+        lambda x: (
+            (mp.log(mp.mpf("2.1") / (2 * mp.pi * x**3)) / 2)
+            - mp.mpf("2.1") * (x - mp.mpf("1.3")) ** 2 / (2 * mp.mpf("1.3") ** 2 * x)
+        ),
+    ),
+    ("Weibull", {"scale": 1.3, "concentration": 1.7}, _weibull),
+]
+
+_LARGEST = mp.mpf(torch.finfo(torch.float64).max)
+
+
+@pytest.mark.parametrize("point", [1e300, -1e300])
+@pytest.mark.parametrize(
+    "family,parameters,density", [pytest.param(*case, id=case[0]) for case in TAILS]
+)
+def test_far_tails_are_scored_without_overflow(family, parameters, density, point):
+    positive = family.startswith("Half") or family in ("InverseGaussian", "Weibull")
+    actual = _family_log_prob(family, parameters, point)
+    if positive and point < 0:
+        assert actual == -math.inf
+        return
+    exact = density(mp.mpf(repr(point)))
+    if exact < -_LARGEST:
+        assert actual == -math.inf
+        return
+    expected = float(exact)
+    assert abs(actual - expected) <= _tolerance(expected), (actual, expected)
+
+
+@pytest.mark.parametrize(
+    "z", [5e-324, 1e-300, 1e-160, 1.4e-150, 1e-150, 1e-20, 0.3, 40.0]
+)
+def test_log_scaled_exp1_of_a_half_square_matches_fifty_digits(z):
+    for signed in (z, -z):
+        # The float itself, not its shortest decimal: 5e-324 is subnormal.
+        u = mp.mpf(signed) ** 2 / 2
+        expected = float(mp.log(mp.exp(u) * mp.e1(u)))
+        tensor = float(
+            log_scaled_exp1_half_square(torch.tensor(signed, dtype=torch.float64))
+        )
+        assert abs(tensor - expected) <= _tolerance(expected)
+        assert abs(log_scaled_exp1_half_square_float(signed) - expected) <= _tolerance(
+            expected
+        )
+
+
+def test_log_scaled_exp1_of_a_half_square_gradients():
+    z = torch.tensor(
+        [1e-200, -1e-200, 0.5, -3.0], dtype=torch.float64, requires_grad=True
+    )
+    log_scaled_exp1_half_square(z).sum().backward()
+    assert z.grad is not None
+    # d/dz log(-gamma - log(z^2 / 2)) = -2 / (z (-gamma - log(z^2 / 2))).
+    tiny = mp.mpf("1e-200")
+    slope = float(-2 / (tiny * (-mp.euler - mp.log(tiny**2 / 2))))
+    assert abs(float(z.grad[0]) - slope) <= 8 * EPS * abs(slope)
+    assert abs(float(z.grad[1]) + slope) <= 8 * EPS * abs(slope)
+    smooth = torch.tensor([0.5, -3.0, 1e-3], dtype=torch.float64, requires_grad=True)
+    assert torch.autograd.gradcheck(log_scaled_exp1_half_square, (smooth,))
+    zero = torch.zeros(1, dtype=torch.float64, requires_grad=True)
+    log_scaled_exp1_half_square(zero).sum().backward()
+    assert zero.grad is not None and float(zero.grad) == 0.0
+    with pytest.raises(ValueError, match="finite z"):
+        log_scaled_exp1_half_square_float(math.inf)
+
+
+@pytest.mark.parametrize("point", [1e-300, -5e-324])
+def test_the_horseshoe_density_is_finite_next_to_zero_on_both_machines(point):
+    # The float itself, not its shortest decimal: 5e-324 is subnormal.
+    expected = float(_horseshoe_exact(mp.mpf(point), {"scale": 1}) + _ANCHOR)
+    program = _program("Horseshoe", (("scale", 1.0),))
+    reference = float(_reference_joint(program, {"y": (0.0,)}, {"s": point}))
+    compiled = float(_compiled("Horseshoe", {"scale": 1.0}, point))
+    for actual in (reference, compiled):
+        assert math.isfinite(actual)
+        assert abs(actual - expected) <= _tolerance(expected), (actual, expected)
+
+
+def _horseshoe_exact(x: Number, a: dict[str, Number | int]) -> Number:
+    tau = mp.mpf(a["scale"])
+    u = x**2 / (2 * tau**2)
+    return mp.log(mp.exp(u) * mp.e1(u)) - mp.log(tau) - mp.log(2 * mp.pi**3) / 2
+
+
+# ---------------------------------------------------------------------------
+# let-bound literals
+
+
+_LET_PROGRAM = """
+object Resp : FinSet 3
+
+program model() : Resp -> Resp
+    let c = {expression}
+    let s <- sample HalfNormal(scale=1.0)
+    let sd = s + c
+    observe y : Resp <- Normal(loc=0.0, scale=sd)
+    return y
+
+export model
+"""
+
+#: (expression, its exact value): a constant, and computed expressions that
+#: read no floating binding, whose literals meet no floating value.
+LET_LITERALS = [
+    ("0.05", mp.mpf("0.05")),
+    ("0.025 * 2.0", mp.mpf("0.025") * 2),
+    ("0.1 - 0.05", mp.mpf("0.1") - mp.mpf("0.05")),
+    ("-(-0.05)", mp.mpf("0.05")),
+    ("1.0 / 20.0", mp.mpf(1) / 20),
+    ("exp(-3.0)", mp.exp(-3)),
+    ("sum([0.02, 0.03])", mp.mpf("0.02") + mp.mpf("0.03")),
+]
+
+_LET_VALUES = {
+    "y": torch.tensor([0.5, 1.0, 2.0], dtype=torch.float64),
+    "s": torch.tensor(0.7, dtype=torch.float64),
+}
+
+
+def _let_exact(constant: Number) -> float:
+    s = mp.mpf("0.7")
+    scale = s + constant
+    return float(
+        mp.log(2)
+        + _normal(s, 0, mp.mpf(1))
+        + sum(_normal(mp.mpf(y), 0, scale) for y in ("0.5", "1.0", "2.0"))
+    )
+
+
+@functools.cache
+def _let_program(expression: str):
+    return loads(_LET_PROGRAM.format(expression=expression))
+
+
+@pytest.mark.parametrize("x_dtype", [torch.long, torch.float64])
+@pytest.mark.parametrize(
+    "expression,constant", [pytest.param(*case, id=case[0]) for case in LET_LITERALS]
+)
+def test_let_bound_literals_take_the_working_precision_on_both_machines(
+    expression, constant, x_dtype
+):
+    program = _let_program(expression)
+    expected = _let_exact(constant)
+    x = (
+        torch.zeros(1, dtype=x_dtype)
+        if x_dtype == torch.long
+        else torch.zeros(1, 1, dtype=x_dtype)
+    )
+    compiled = _monadic(program).log_joint(x, _LET_VALUES)
+    reference = REFERENCE_EVALUATOR.log_joint(_monadic(program), x, _LET_VALUES)
+    run = _reference_joint(program, {"y": (0.5, 1.0, 2.0)}, {"s": 0.7})
+    for value in (compiled, reference):
+        assert value.dtype == torch.float64
+        assert abs(float(value.squeeze()) - expected) <= _tolerance(expected)
+    assert abs(float(run) - expected) <= _tolerance(expected)
+
+
+def test_a_float32_computed_let_literal_is_outside_the_tolerance(monkeypatch):
+    program = loads(_LET_PROGRAM.format(expression="0.025 * 2.0"))
+    expected = _let_exact(mp.mpf("0.05"))
+    monkeypatch.setattr(compiler_programs, "run_literal_dtype", lambda: torch.float32)
+    rounded = float(
+        _monadic(program)
+        .log_joint(torch.zeros(1, dtype=torch.long), _LET_VALUES)
+        .squeeze()
+    )
+    assert abs(rounded - expected) > 1000 * _tolerance(expected)
+
+
+def test_a_float32_constant_let_is_outside_the_tolerance(monkeypatch):
+    program = loads(_LET_PROGRAM.format(expression="0.05"))
+    expected = _let_exact(mp.mpf("0.05"))
+    monkeypatch.setattr(
+        interpreter, "literal_dtype_for", lambda *dtypes, absent=None: torch.float32
+    )
+    rounded = float(
+        _monadic(program)
+        .log_joint(torch.zeros(1, dtype=torch.long), _LET_VALUES)
+        .squeeze()
+    )
+    assert abs(rounded - expected) > 1000 * _tolerance(expected)
+
+
+def test_drawing_with_nothing_given_keeps_the_input_precision():
+    from_float32 = trace(_monadic(_let_program("0.025 * 2.0")), torch.zeros(1, 1))
+    assert _site_dtypes(from_float32.sites.values()) == {torch.float32}
+    from_float64 = trace(
+        _monadic(_let_program("0.025 * 2.0")), torch.zeros(1, 1, dtype=torch.float64)
+    )
+    assert _site_dtypes(from_float64.sites.values()) == {torch.float64}
+
+
+def test_a_working_precision_is_a_floating_dtype():
+    with pytest.raises(ValueError, match="floating dtype"):
+        with literal_precision(torch.int64):
+            pass
+    assert run_literal_dtype() is None
+    with literal_precision(torch.float64):
+        assert run_literal_dtype() == torch.float64
+    assert run_literal_dtype() is None
+
+
+# ---------------------------------------------------------------------------
+# vector and matrix families
+
+
+_VECTOR_PROGRAM = """
+object Resp : FinSet 1
+object K : FinSet {size}
+
+program model() : Resp -> Resp
+    let s{annotation} <- sample {family}({arguments}){over}
+    observe y : Resp <- Normal(loc=0.0, scale=1.0)
+    return y
+
+export model
+"""
+
+
+def _lkj3_log_mass(eta: Number) -> Number:
+    # The unnormalized density of a 3 x 3 factor separates over its free
+    # entries: (1 - a^2)^(eta - 1/2) over the second row's off-diagonal a,
+    # and (1 - b^2 - c^2)^(eta - 1) over the disk of the third row's (b, c).
+    return mp.log(
+        mp.sqrt(mp.pi) * mp.gamma(eta + mp.mpf(1) / 2) / mp.gamma(eta + 1) * mp.pi / eta
+    )
+
+
+def _lkj_unnormalized(factor: list[list[str]], eta: Number) -> Number:
+    size = len(factor)
+    return sum(
+        (2 * (eta - 1) + size - 1 - i) * mp.log(mp.mpf(factor[i][i]))
+        for i in range(1, size)
+    )
+
+
+_L3 = [["1.0", "0.0", "0.0"], ["0.6", "0.8", "0.0"], ["-0.3", "0.4", None]]
+_L3[2][2] = mp.nstr(mp.sqrt(1 - mp.mpf("0.09") - mp.mpf("0.16")), 30)
+
+
+def _stick_breaking(point: list[str], loc: list[str], scale: list[str]) -> Number:
+    remaining = mp.mpf(1)
+    total = mp.mpf(0)
+    size = len(point)
+    for i in range(size - 1):
+        x = mp.mpf(point[i])
+        z = x / remaining
+        real = mp.log(z / (1 - z)) + mp.log(size - 1 - i)
+        total += _normal(real, mp.mpf(loc[i]), mp.mpf(scale[i]))
+        total -= mp.log(z * (1 - z) * remaining)
+        remaining -= x
+    return total
+
+
+#: (family, size, arguments, annotate, point, exact, machines).
+VECTOR_CASES = [
+    (
+        "OrderedProbit",
+        3,
+        "eta=0.3, cutpoints=[-1.0, 0.5, 1.5]",
+        "",
+        2,
+        mp.log(
+            mp.ncdf(mp.mpf("1.5") - mp.mpf("0.3"))
+            - mp.ncdf(mp.mpf("0.5") - mp.mpf("0.3"))
+        ),
+        ("reference", "compiled"),
+    ),
+    (
+        "OneHotCategorical",
+        3,
+        "probs=[0.2, 0.5, 0.3]",
+        "over",
+        [0, 1, 0],
+        mp.log(mp.mpf("0.5")),
+        ("reference", "compiled"),
+    ),
+    (
+        "LKJCholesky",
+        2,
+        "concentration=2.0",
+        "annotation",
+        [[1.0, 0.0], [0.6, 0.8]],
+        2 * (mp.mpf(2) - 1) * mp.log(mp.mpf("0.8"))
+        - mp.log(mp.quad(lambda r: 1 - r * r, [-1, 1])),
+        ("reference", "compiled"),
+    ),
+    (
+        "LKJCholesky",
+        3,
+        "concentration=2.5",
+        "annotation",
+        [[float(mp.mpf(v)) for v in row] for row in _L3],
+        _lkj_unnormalized(_L3, mp.mpf("2.5")) - _lkj3_log_mass(mp.mpf("2.5")),
+        ("reference", "compiled"),
+    ),
+    (
+        "LogisticNormal",
+        3,
+        "loc=0.3, scale=0.8",
+        "over",
+        [0.2, 0.3, 0.5],
+        _stick_breaking(["0.2", "0.3", "0.5"], ["0.3", "0.3"], ["0.8", "0.8"]),
+        ("reference", "compiled"),
+    ),
+    (
+        "LogisticNormal",
+        5,
+        "loc=-0.4, scale=1.3",
+        "annotation",
+        [0.1, 0.2, 0.3, 0.15, 0.25],
+        _stick_breaking(
+            ["0.1", "0.2", "0.3", "0.15", "0.25"], ["-0.4"] * 4, ["1.3"] * 4
+        ),
+        ("reference", "compiled"),
+    ),
+]
+
+
+@functools.cache
+def _vector_program(family: str, size: int, arguments: str, annotate: str):
+    return loads(
+        _VECTOR_PROGRAM.format(
+            size=size,
+            family=family,
+            arguments=arguments,
+            annotation=" : K" if annotate == "annotation" else "",
+            over=" [over=K]" if annotate == "over" else "",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "family,size,arguments,annotate,point,exact,machines",
+    [pytest.param(*case, id=f"{case[0]}-{case[1]}") for case in VECTOR_CASES],
+)
+def test_vector_families_match_fifty_digits(
+    family, size, arguments, annotate, point, exact, machines
+):
+    program = _vector_program(family, size, arguments, annotate)
+    expected = float(exact + _ANCHOR)
+    if "reference" in machines:
+        reference = float(_reference_joint(program, {"y": (0.0,)}, {"s": point}))
+        assert abs(reference - expected) <= _tolerance(expected), (reference, expected)
+    if "compiled" in machines:
+        site = torch.tensor(point)
+        if site.is_floating_point():
+            site = torch.tensor(point, dtype=torch.float64)
+        compiled = _monadic(program).log_joint(
+            torch.zeros(1, dtype=torch.long),
+            {"y": torch.tensor([0.0], dtype=torch.float64), "s": site},
+        )
+        assert compiled.dtype == torch.float64
+        assert abs(float(compiled.squeeze()) - expected) <= _tolerance(expected)
+
+
+def test_reference_gp_and_lkj_factor_densities_match_fifty_digits():
+    mean = [mp.mpf("0.0"), mp.mpf("0.5")]
+    kernel = mp.matrix([[mp.mpf("1.0"), mp.mpf("0.6")], [mp.mpf("0.6"), mp.mpf("1.0")]])
+    point = mp.matrix([mp.mpf("0.3") - mean[0], mp.mpf("0.8") - mean[1]])
+    quadratic = (point.T * mp.inverse(kernel) * point)[0]
+    gp = float(-mp.log(2 * mp.pi) - mp.log(mp.det(kernel)) / 2 - quadratic / 2)
+    actual = _family_log_prob(
+        "GP", {"mean": [0.0, 0.5], "kernel": [[1.0, 0.6], [0.6, 1.0]]}, [0.3, 0.8]
+    )
+    assert abs(actual - gp) <= _tolerance(gp)
+    factor = [[float(mp.mpf(v)) for v in row] for row in _L3]
+    unnormalized = float(_lkj_unnormalized(_L3, mp.mpf("2.5")))
+    actual = _family_log_prob("LKJCorrelationFactor", {"concentration": 2.5}, factor)
+    assert abs(actual - unnormalized) <= _tolerance(unnormalized)
