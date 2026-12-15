@@ -79,8 +79,10 @@ from quivers.packages.manifest import (
     ManifestError,
     find_package_root,
     parse_manifest,
+    with_member_workspaces,
 )
 from quivers.packages.atindex import PublishedVersion, Publisher
+from quivers.packages.atworkspace import PublishedWorkspaceRelease
 from quivers.packages.atnames import split_package_uri
 from quivers.packages.index import PackageIndex
 from quivers.packages.resolve import (
@@ -91,7 +93,12 @@ from quivers.packages.resolve import (
     UnlistedVersion,
     check_runtime,
 )
-from quivers.packages.release_cache import load_cached_versions, store_cached_versions
+from quivers.packages.release_cache import (
+    load_cached_versions,
+    load_cached_workspaces,
+    store_cached_versions,
+    store_cached_workspaces,
+)
 from quivers.packages.versions import Version
 from quivers.dsl.modules.loader import STANDARD_LIBRARY_ROOT
 from quivers.packages.sources import (
@@ -977,7 +984,9 @@ class Workspace:
             path = self.root / MANIFEST_NAME
             original = path.read_bytes()
             text = edit(original.decode("utf-8"))
-            manifest = parse_manifest(text, where=str(path))
+            manifest = with_member_workspaces(
+                parse_manifest(text, where=str(path)), self.root
+            )
             locked = read_lockfile(self.root) if relock else None
             updated = (
                 self._lockfile(
@@ -1253,6 +1262,7 @@ class Workspace:
             handles=resolution.handles,
             features=resolution.root.manifest.active_features,
             selective=resolution.selective,
+            workspaces=resolution.locked_workspaces(),
         )
 
     def _checked_pins(
@@ -1297,6 +1307,7 @@ class Workspace:
         resolution = resolver.resolve()
         self._check_against(locked, resolution)
         store_cached_versions(self.cache.directory, locked, resolver.versions_read)
+        store_cached_workspaces(self.cache.directory, locked, resolver.workspaces_read)
         return locked
 
     def build(
@@ -1330,7 +1341,10 @@ class Workspace:
         locked = self.require_lock()
         if offline:
             resolution = _offline_resolution(
-                self, locked, load_cached_versions(self.cache.directory, locked)
+                self,
+                locked,
+                load_cached_versions(self.cache.directory, locked),
+                load_cached_workspaces(self.cache.directory, locked),
             )
         else:
             resolution = self.resolve(locked=locked)
@@ -1435,6 +1449,17 @@ class Workspace:
             if grant not in locked.grants:
                 stale.append(
                     f"{grant.index} grants {grant.name} to {grant.package}, which the "
+                    "lockfile does not record"
+                )
+        resolved = resolution.locked_workspaces()
+        for release in locked.workspaces:
+            if all(item.uri != release.uri for item in resolved):
+                stale.append(f"workspace {release.uri} is no longer part of the build")
+        for release in resolved:
+            if release not in locked.workspaces:
+                stale.append(
+                    f"workspace {release.uri} resolves to release "
+                    f"{release.version.render()} (record {release.record}), which the "
                     "lockfile does not record"
                 )
         for handle in resolution.handles:
@@ -1712,6 +1737,7 @@ def _offline_resolution(
     workspace: Workspace,
     locked: Lockfile,
     versions: Mapping[str, PublishedVersion],
+    workspaces: Mapping[str, PublishedWorkspaceRelease],
 ) -> Resolution:
     """Match the manifest to the fetched snapshot without resolving live names."""
     cache = GitCache(workspace.cache.directory, offline=True)
@@ -1720,6 +1746,7 @@ def _offline_resolution(
         locked=locked,
         strict_pins=True,
         cached_versions=versions,
+        cached_workspaces=workspaces,
         standard_library_root=workspace.standard_library_root,
     )
     resolution = resolver.resolve()
@@ -1756,7 +1783,12 @@ def package_build(workspace: Workspace) -> Resolution:
     if any(package.source == "atproto" for package in locked.packages):
         versions = load_cached_versions(workspace.cache.directory, locked)
         if versions:
-            return _offline_resolution(workspace, locked, versions)
+            return _offline_resolution(
+                workspace,
+                locked,
+                versions,
+                load_cached_workspaces(workspace.cache.directory, locked),
+            )
     return workspace.locked_build(locked)
 
 

@@ -18,6 +18,13 @@ Two requirements on one name that resolve to different packages, such as
 ``worlds`` from two publishers, are refused, since a build has one package
 of each name.
 
+A manifest's ``[workspaces]`` table depends on published workspaces. A
+workspace release is a node of the requirement graph like a package
+version: requirements on one workspace select the largest minimum on one
+compatibility line, and each visited release requires every member it pins,
+with the pinned version as the member's minimum. The members of the selected
+release count as dependencies of every package that uses the workspace.
+
 A package from a directory, a git commit, or the standard library is pinned:
 its version is the one its manifest says, every requirement on it must name
 that same source, and every indexed requirement on it must be satisfied by
@@ -50,12 +57,25 @@ from quivers.packages.atnames import (
     split_package_uri,
 )
 from quivers.packages.atrepo import is_atproto_index
+from quivers.packages.atworkspace import (
+    PublishedWorkspaceRelease,
+    WorkspacePublisher,
+    split_workspace_uri,
+    workspace_uri,
+)
 from quivers.packages.git import GitCache
-from quivers.packages.index import IndexEntry, PackageIndex, PackageIndexError
+from quivers.packages.index import (
+    IndexEntry,
+    IndexRequirement,
+    IndexWorkspace,
+    PackageIndex,
+    PackageIndexError,
+)
 from quivers.packages.lockfile import (
     LockedGrant,
     LockedHandle,
     LockedIndex,
+    LockedWorkspace,
     Lockfile,
 )
 from quivers.packages.manifest import (
@@ -104,10 +124,12 @@ class Origin(dx.Model):
     Attributes
     ----------
     kind : str
-        ``path``, ``git``, ``index``, ``atproto``, or ``builtin``.
+        ``path``, ``git``, ``index``, ``atproto``, ``builtin``, or
+        ``workspace``.
     location : str
-        The absolute directory, the repository, the index's repository, or
-        the package's AT-URI in DID form.
+        The absolute directory, the repository, the index's repository,
+        the package's AT-URI in DID form, or the workspace's AT-URI in DID
+        form.
     commit : str
         The git commit, for ``git``.
     """
@@ -124,9 +146,9 @@ class Origin(dx.Model):
         bool
             True for a directory, a git commit, and the standard library;
             false for a version looked up in an index or a publisher's
-            repository.
+            repository, and for a workspace release.
         """
-        return self.kind not in ("index", "atproto")
+        return self.kind not in ("index", "atproto", "workspace")
 
 
 class Node(dx.Model):
@@ -152,9 +174,11 @@ class Node(dx.Model):
         Returns
         -------
         str
-            ``name version``.
+            ``name version``, or ``workspace name version`` for a
+            workspace release.
         """
-        return f"{self.name} {self.version.render()}"
+        text = f"{self.name} {self.version.render()}"
+        return f"workspace {text}" if self.origin.kind == "workspace" else text
 
 
 class Requirement(dx.Model):
@@ -214,6 +238,12 @@ class Resolution(dx.Model):
         The atproto index grants read, by index and name.
     handles : tuple[LockedHandle, ...]
         The publisher handles resolved, by handle.
+    workspaces : tuple[PublishedWorkspaceRelease, ...]
+        The selected release of each workspace a ``[workspaces]`` table or
+        a published version depends on, by workspace URI.
+    selective : bool
+        Whether selections were retained from a lockfile or raised by an
+        update, so they can exceed the largest declared minima.
     """
 
     root: Package
@@ -222,7 +252,26 @@ class Resolution(dx.Model):
     indexes: tuple[LockedIndex, ...] = ()
     grants: tuple[LockedGrant, ...] = ()
     handles: tuple[LockedHandle, ...] = ()
+    workspaces: tuple[PublishedWorkspaceRelease, ...] = ()
     selective: bool = False
+
+    def locked_workspaces(self) -> tuple[LockedWorkspace, ...]:
+        """The selected workspace releases as a lockfile pins them.
+
+        Returns
+        -------
+        tuple[LockedWorkspace, ...]
+            One pin per workspace, by URI.
+        """
+        return tuple(
+            LockedWorkspace(
+                uri=release.workspace,
+                version=release.version,
+                record=release.cid,
+                members=tuple(member.name for member in release.members),
+            )
+            for release in sorted(self.workspaces, key=lambda item: item.workspace)
+        )
 
     def package(self, name: str) -> Package | None:
         """The selected package of a name, the root included.
@@ -276,6 +325,9 @@ class Resolution(dx.Model):
 def _requirement_text(
     name: str, origin: Origin, minimum: Version | None, root: Path
 ) -> str:
+    if origin.kind == "workspace":
+        assert minimum is not None
+        return f"workspace {name} {minimum.render_line()} from {minimum.render()}"
     if minimum is not None:
         return f"{name} {minimum.render_line()} from {minimum.render()}"
     if origin.kind == "path":
@@ -321,6 +373,17 @@ def _who(requirement: Requirement, root: str) -> str:
     return root if requirement.dependent is None else requirement.dependent.describe()
 
 
+def _verb(requirement: Requirement) -> str:
+    """How an explanation says a dependent requires what it requires."""
+    if requirement.dependent is not None and requirement.dependent.origin.kind == (
+        "workspace"
+    ):
+        return "pins"
+    if requirement.origin.kind == "workspace":
+        return "uses"
+    return "depends on"
+
+
 def _lift(
     steps: list[tuple[str, Requirement]],
     who: dict[str, str],
@@ -337,12 +400,12 @@ def _lift(
         who[side] = parent
         if position == len(steps) - 1:
             lines.append(
-                f"So, because {parent} depends on {step.written}, version solving "
-                "failed."
+                f"So, because {parent} {_verb(step)} {step.written}, version "
+                "solving failed."
             )
             return
         lines.append(
-            f"And because {parent} depends on {step.written}, "
+            f"And because {parent} {_verb(step)} {step.written}, "
             + describe.format(**who)
             + "."
         )
@@ -379,8 +442,8 @@ def explain_conflict(
     """
     who = {"left": _who(left, root), "right": _who(right, root)}
     lines = [
-        f"Because {who['left']} depends on {left.written}",
-        f"  and {who['right']} depends on {right.written},",
+        f"Because {who['left']} {_verb(left)} {left.written}",
+        f"  and {who['right']} {_verb(right)} {right.written},",
     ]
     if who["left"] == who["right"]:
         lines.append(f"  {who['left']} cannot be satisfied ({reason}).")
@@ -418,7 +481,7 @@ def explain_missing(
     """
     who = {"left": _who(requirement, root)}
     lines = [
-        f"Because {who['left']} depends on {requirement.written}",
+        f"Because {who['left']} {_verb(requirement)} {requirement.written}",
         f"  and {reason},",
         f"  {who['left']} is forbidden.",
     ]
@@ -455,6 +518,7 @@ class Resolver:
         fresh_indexes: frozenset[str] = frozenset(),
         strict_pins: bool = False,
         cached_versions: Mapping[str, PublishedVersion] | None = None,
+        cached_workspaces: Mapping[str, PublishedWorkspaceRelease] | None = None,
         features: tuple[str, ...] | None = None,
         standard_library_root: Path = STANDARD_LIBRARY_ROOT,
     ) -> None:
@@ -469,7 +533,10 @@ class Resolver:
         self.fresh_indexes = fresh_indexes
         self.strict_pins = strict_pins
         self.cached_versions = cached_versions
+        self.cached_workspaces = cached_workspaces
         self.versions_read: dict[str, PublishedVersion] = {}
+        self.workspaces_read: dict[str, PublishedWorkspaceRelease] = {}
+        self._workspace_publishers: dict[str, WorkspacePublisher] = {}
         self.features = locked.features if locked is not None else features
         self.candidates: set[Version] = set()
         target = locked.package(refresh) if locked is not None else None
@@ -530,6 +597,37 @@ class Resolver:
         if uri not in self.versions_read:
             self.versions_read[uri] = self._publisher(did).version(name, version)
         return self.versions_read[uri]
+
+    def _workspace_publisher(self, did: str) -> WorkspacePublisher:
+        found = self._workspace_publishers.get(did)
+        if found is None:
+            found = WorkspacePublisher(self._publisher(did).repository)
+            self._workspace_publishers[did] = found
+        return found
+
+    def _workspace_release(
+        self, uri: str, version: Version
+    ) -> PublishedWorkspaceRelease:
+        """One release of a workspace, read once, or from the release cache."""
+        did, name = split_workspace_uri(uri)
+        key = f"{uri}@{version.render()}"
+        if self.cached_workspaces is not None:
+            cached = self.cached_workspaces.get(key)
+            if cached is None:
+                raise ResolutionError(
+                    f"workspace {name} {version.render()} ({uri}) is missing from "
+                    "the release cache. Run qvr fetch online."
+                )
+            return cached
+        if key not in self.workspaces_read:
+            self.workspaces_read[key] = self._workspace_publisher(did).release(
+                name, version
+            )
+        return self.workspaces_read[key]
+
+    def _workspace_versions(self, uri: str) -> tuple[Version, ...]:
+        did, name = split_workspace_uri(uri)
+        return self._workspace_publisher(did).versions(name)
 
     def _did(self, actor: str) -> str:
         """The DID of a publisher a manifest names by DID or handle."""
@@ -671,6 +769,15 @@ class Resolver:
                     ),
                 )
             )
+        for workspace in manifest.workspaces:
+            found.append(
+                self._workspace_requirement(
+                    dependent,
+                    workspace.name,
+                    workspace_uri(self._did(workspace.publisher), workspace.name),
+                    workspace.minimum,
+                )
+            )
         if dependent is None or dependent.name != STANDARD_LIBRARY_NAME:
             if manifest.dependency(STANDARD_LIBRARY_NAME) is None:
                 origin = Origin(kind="builtin")
@@ -685,6 +792,18 @@ class Resolver:
                     )
                 )
         return found
+
+    def _workspace_requirement(
+        self, dependent: Node | None, name: str, uri: str, minimum: Version
+    ) -> Requirement:
+        origin = Origin(kind="workspace", location=uri)
+        return Requirement(
+            dependent=dependent,
+            name=name,
+            origin=origin,
+            minimum=minimum,
+            written=_requirement_text(name, origin, minimum, self.sources.root),
+        )
 
     def resolve(self) -> Resolution:
         """Resolve the root package's build.
@@ -729,13 +848,16 @@ class Resolver:
                     by_node[key] = requirement
                     pending.extend(self._node_requirements(node, manifest, directory))
             selected = self._select(visited, by_node, root.name)
+            workspaces = self._select_workspaces(visited, by_node, root.name)
             if self.locked is not None and not (self.refresh or self.preserve):
                 break
             pending = self._replace_yanked(selected, visited)
             if not pending:
                 break
             selective = True
-        return self._materialize(root, selected, visited).with_(selective=selective)
+        return self._materialize(root, selected, workspaces, visited).with_(
+            selective=selective
+        )
 
     def _replace_yanked(
         self,
@@ -779,6 +901,17 @@ class Resolver:
         minimum = requirement.minimum
         if self.locked is None or minimum is None or node.origin.pinned():
             return None
+        if node.origin.kind == "workspace":
+            release = self.locked.workspace(node.origin.location)
+            if (
+                (self.refresh or self.preserve or self.locked.selective)
+                and release is not None
+                and self.keep is None
+                and minimum.compatible(release.version)
+                and minimum.key() < release.version.key()
+            ):
+                return release.version
+            return None
         pinned = self.locked.package(node.name)
         if node.name == self.refresh:
             if node.origin.kind == "atproto":
@@ -809,8 +942,34 @@ class Resolver:
 
     def _visit(
         self, requirement: Requirement, by_node: Mapping[str, Requirement]
-    ) -> tuple[Node, Manifest, Path | None]:
+    ) -> tuple[Node, Manifest | None, Path | None]:
         origin = requirement.origin
+        if origin.kind == "workspace":
+            minimum = requirement.minimum
+            assert minimum is not None
+            versions = (
+                self._workspace_versions(origin.location)
+                if self.cached_workspaces is None
+                else (minimum,)
+            )
+            if minimum not in versions:
+                published = ", ".join(version.render() for version in versions)
+                raise ResolutionError(
+                    explain_missing(
+                        requirement,
+                        f"{origin.location} has no release {minimum.render()} "
+                        + (
+                            f"(it has {published})"
+                            if published
+                            else "(it publishes no release)"
+                        ),
+                        by_node,
+                        self.sources.root_package().name,
+                    )
+                )
+            self._workspace_release(origin.location, minimum)
+            node = Node(name=requirement.name, version=minimum, origin=origin)
+            return node, None, None
         if origin.kind == "builtin":
             package = standard_library(self.standard_library_root)
             node = Node(name=package.name, version=package.version, origin=origin)
@@ -889,8 +1048,25 @@ class Resolver:
             )
 
     def _node_requirements(
-        self, node: Node, manifest: Manifest, directory: Path | None
+        self, node: Node, manifest: Manifest | None, directory: Path | None
     ) -> list[Requirement]:
+        if node.origin.kind == "workspace":
+            release = self._workspace_release(node.origin.location, node.version)
+            members: list[Requirement] = []
+            for member in release.members:
+                origin = Origin(kind="atproto", location=member.package)
+                members.append(
+                    Requirement(
+                        dependent=node,
+                        name=member.name,
+                        origin=origin,
+                        minimum=member.version,
+                        written=_requirement_text(
+                            member.name, origin, member.version, self.sources.root
+                        ),
+                    )
+                )
+            return members
         if node.origin.kind in ("index", "atproto"):
             if node.origin.kind == "atproto":
                 did, _name = split_package_uri(node.origin.location)
@@ -920,6 +1096,13 @@ class Resolver:
                         ),
                     )
                 )
+            for workspace in entry.workspaces:
+                self._check_expansion(node, entry.dependencies, workspace)
+                found.append(
+                    self._workspace_requirement(
+                        node, workspace.name, workspace.workspace, workspace.minimum
+                    )
+                )
             if node.name != STANDARD_LIBRARY_NAME:
                 origin = Origin(kind="builtin")
                 found.append(
@@ -933,7 +1116,26 @@ class Resolver:
                     )
                 )
             return found
+        assert manifest is not None
         return self._requirements(manifest, directory, node)
+
+    def _check_expansion(
+        self,
+        node: Node,
+        dependencies: tuple[IndexRequirement, ...],
+        workspace: IndexWorkspace,
+    ) -> None:
+        """Refuse a published version whose dependencies omit a workspace member."""
+        release = self._workspace_release(workspace.workspace, workspace.minimum)
+        missing = expansion_gaps(dependencies, release)
+        if missing:
+            raise ResolutionError(
+                f"{node.describe()} ({node.origin.location}) uses workspace "
+                f"{workspace.name} {workspace.minimum.render()} but its dependencies "
+                "omit "
+                + "; ".join(missing)
+                + ": a version that uses a workspace lists every member it pins"
+            )
 
     def _select(
         self,
@@ -944,6 +1146,8 @@ class Resolver:
         grouped: dict[str, list[Requirement]] = {}
         reached: dict[int, Node] = {}
         for requirement, node in visited:
+            if requirement.origin.kind == "workspace":
+                continue
             grouped.setdefault(requirement.name, []).append(requirement)
             reached[id(requirement)] = node
         selected: dict[str, tuple[Origin, Version]] = {}
@@ -1029,6 +1233,43 @@ class Resolver:
             selected[name] = (chosen.origin, chosen.minimum)
         return selected
 
+    def _select_workspaces(
+        self,
+        visited: list[tuple[Requirement, Node]],
+        by_node: Mapping[str, Requirement],
+        root: str,
+    ) -> dict[str, tuple[Origin, Version]]:
+        """Select one release per workspace: the largest minimum on one line."""
+        grouped: dict[str, list[Requirement]] = {}
+        for requirement, _node in visited:
+            if requirement.origin.kind == "workspace":
+                grouped.setdefault(requirement.origin.location, []).append(requirement)
+        selected: dict[str, tuple[Origin, Version]] = {}
+        for key in sorted(grouped):
+            group = grouped[key]
+            first = group[0]
+            for item in group[1:]:
+                assert item.minimum is not None and first.minimum is not None
+                if not first.minimum.compatible(item.minimum):
+                    raise ResolutionError(
+                        explain_conflict(
+                            first,
+                            item,
+                            f"no release of workspace {item.name} is on both "
+                            f"{first.minimum.render_line()} and "
+                            f"{item.minimum.render_line()}",
+                            by_node,
+                            root,
+                        )
+                    )
+            chosen = max(
+                group,
+                key=lambda item: item.minimum.key() if item.minimum else (0, 0, 0),
+            )
+            assert chosen.minimum is not None
+            selected[key] = (chosen.origin, chosen.minimum)
+        return selected
+
     def _retains_pin(self, name: str, origin: Origin, version: Version) -> bool:
         pinned = self.locked.package(name) if self.locked is not None else None
         return (
@@ -1042,8 +1283,24 @@ class Resolver:
         self,
         root: Package,
         selected: Mapping[str, tuple[Origin, Version]],
+        workspaces: Mapping[str, tuple[Origin, Version]],
         visited: list[tuple[Requirement, Node]],
     ) -> Resolution:
+        releases: dict[str, PublishedWorkspaceRelease] = {}
+        for key, (origin, version) in sorted(workspaces.items()):
+            release = self._workspace_release(origin.location, version)
+            locked = self.locked.workspace(key) if self.locked is not None else None
+            if self.strict_pins and (
+                locked is None
+                or locked.version != version
+                or locked.record != release.cid
+            ):
+                raise ResolutionError(
+                    f"qvr.lock does not select workspace {release.name} "
+                    f"{version.render()} ({release.uri}, record {release.cid}). Run "
+                    "qvr lock online."
+                )
+            releases[key] = release
         packages: dict[str, Package] = {}
         for name, (origin, version) in sorted(selected.items()):
             pinned = self.locked.package(name) if self.locked is not None else None
@@ -1136,11 +1393,22 @@ class Resolver:
         for requirement, _node in visited:
             dependent = requirement.dependent
             if dependent is None:
-                edges[root.name].add(requirement.name)
+                owner = root.name
+            elif dependent.origin.kind == "workspace":
+                # A workspace's members are dependencies of the packages that
+                # use it, through the requirement on the workspace.
                 continue
-            origin, version = selected[dependent.name]
-            if dependent.version == version and dependent.origin == origin:
-                edges.setdefault(dependent.name, set()).add(requirement.name)
+            else:
+                origin, version = selected[dependent.name]
+                if dependent.version != version or dependent.origin != origin:
+                    continue
+                owner = dependent.name
+            used = edges.setdefault(owner, set())
+            if requirement.origin.kind == "workspace":
+                release = releases[requirement.origin.location]
+                used.update(member.name for member in release.members)
+            else:
+                used.add(requirement.name)
         indexes = tuple(
             LockedIndex(
                 name=self._index_names[url],
@@ -1164,7 +1432,46 @@ class Resolver:
             indexes=indexes,
             grants=grants,
             handles=handles,
+            workspaces=tuple(releases[key] for key in sorted(releases)),
         )
+
+
+def expansion_gaps(
+    dependencies: tuple[IndexRequirement, ...], release: PublishedWorkspaceRelease
+) -> list[str]:
+    """The members of a workspace release a version's dependencies do not cover.
+
+    A version that uses a workspace lists each member the release pins among
+    its dependencies, with a minimum at least the pinned version and on its
+    compatibility line, so readers that ignore the ``workspaces`` field
+    resolve the same build.
+
+    Parameters
+    ----------
+    dependencies : tuple[IndexRequirement, ...]
+        The version's dependencies.
+    release : PublishedWorkspaceRelease
+        The workspace release at the minimum the version names.
+
+    Returns
+    -------
+    list[str]
+        One description per member not covered, empty when every member is.
+    """
+    listed = {dependency.name: dependency for dependency in dependencies}
+    gaps: list[str] = []
+    for member in release.members:
+        dependency = listed.get(member.name)
+        if dependency is None:
+            gaps.append(f"{member.name} (pinned at {member.version.render()})")
+        elif not member.version.compatible(dependency.minimum) or (
+            dependency.minimum.key() < member.version.key()
+        ):
+            gaps.append(
+                f"{member.name} {member.version.render()} (it lists "
+                f"{dependency.minimum.render()})"
+            )
+    return gaps
 
 
 def _origin_text(origin: Origin) -> str:
@@ -1201,6 +1508,7 @@ __all__ = [
     "Resolution",
     "ResolutionError",
     "Resolver",
+    "expansion_gaps",
     "explain_conflict",
     "explain_missing",
 ]

@@ -23,7 +23,12 @@ and the CID of its version record, which a build checks, so a rewritten
 record is refused. The atproto facts resolution read are recorded too: each
 index grant (``[[grant]]``) and each publisher handle's DID (``[[handle]]``),
 so a locked build resolves to the same packages after a grant is repointed or
-a handle moves.
+a handle moves. Each established succession resolution followed between two
+publications of one package (``[[succession]]``) is recorded with the
+records that established it, and each workspace release a ``[workspaces]``
+dependency selected (``[[workspace]]``) with its member names, so a locked
+build replays from the lockfile alone after a succession is revoked or a
+later workspace release appears.
 
 A build checks every pin before compiling anything, so a dependency whose
 content moved under an unchanged version or commit is refused. The file is
@@ -45,15 +50,16 @@ from quivers.packages.atnames import GrantStatus, grant_status
 from quivers.packages.manifest import LOCKFILE_NAME, TomlValue
 from quivers.packages.versions import Version, VersionError
 
-LOCK_FORMAT = 3
+LOCK_FORMAT = 4
 """The newest lockfile layout this module reads and writes.
 
-Layout 3 records feature choices and selective resolution. Layout 2
-records data and atproto pins. Lockfiles that need none of those fields
-use layout 1.
+Layout 4 records successions and workspace releases. Layout 3 records
+feature choices and selective resolution. Layout 2 records data and atproto
+pins. Lockfiles that need none of those fields use layout 1: a lockfile is
+written in the oldest layout that holds its content.
 """
 
-_READABLE_FORMATS = (1, 2, LOCK_FORMAT)
+_READABLE_FORMATS = (1, 2, 3, LOCK_FORMAT)
 
 type DataKind = Literal["file", "layers"]
 """How a locked data dependency was read."""
@@ -239,6 +245,73 @@ class LockedHandle(dx.Model):
     did: str
 
 
+class LockedEvidence(dx.Model):
+    """One record that established a succession, pinned by CID.
+
+    Attributes
+    ----------
+    kind : str
+        What the record is: ``endorsement`` (a party's endorsement of the
+        claim) or ``attestation`` (a trusted index standing for a party).
+    uri : str
+        The record's AT-URI.
+    record : str
+        Its CID.
+    """
+
+    kind: str
+    uri: str
+    record: str
+
+
+class LockedSuccession(dx.Model):
+    """An established succession resolution followed, as the lockfile pins it.
+
+    The claim's carried releases and within-version pairs are not copied:
+    the claim's CID pins them.
+
+    Attributes
+    ----------
+    claim : str
+        The succession claim's AT-URI.
+    record : str
+        The claim's CID.
+    predecessor : str
+        The predecessor publication's AT-URI.
+    successor : str
+        The successor publication's AT-URI.
+    evidence : tuple[LockedEvidence, ...]
+        The records that established it, by URI.
+    """
+
+    claim: str
+    record: str
+    predecessor: str
+    successor: str
+    evidence: tuple[LockedEvidence, ...] = ()
+
+
+class LockedWorkspace(dx.Model):
+    """A workspace release a ``[workspaces]`` dependency selected.
+
+    Attributes
+    ----------
+    uri : str
+        The workspace record's AT-URI in DID form.
+    version : Version
+        The selected release.
+    record : str
+        The CID of the release record.
+    members : tuple[str, ...]
+        The names of its members, sorted.
+    """
+
+    uri: str
+    version: Version
+    record: str
+    members: tuple[str, ...] = ()
+
+
 class Lockfile(dx.Model):
     """A resolved, pinned build.
 
@@ -262,6 +335,10 @@ class Lockfile(dx.Model):
         The root package's selected features, if it declares features.
     selective : bool
         Whether the selected releases can exceed the largest declared minima.
+    successions : tuple[LockedSuccession, ...]
+        The established successions resolution followed, by claim.
+    workspaces : tuple[LockedWorkspace, ...]
+        The workspace releases selected, by workspace URI.
     """
 
     root: str
@@ -273,6 +350,26 @@ class Lockfile(dx.Model):
     handles: tuple[LockedHandle, ...] = ()
     features: tuple[str, ...] | None = None
     selective: bool = False
+    successions: tuple[LockedSuccession, ...] = ()
+    workspaces: tuple[LockedWorkspace, ...] = ()
+
+    def workspace(self, uri: str) -> LockedWorkspace | None:
+        """The locked release of a workspace.
+
+        Parameters
+        ----------
+        uri : str
+            The workspace record's AT-URI in DID form.
+
+        Returns
+        -------
+        LockedWorkspace | None
+            The release, or ``None`` when the build selected none.
+        """
+        for workspace in self.workspaces:
+            if workspace.uri == uri:
+                return workspace
+        return None
 
     def datum(self, name: str) -> LockedData | None:
         """The pin of one of the root package's data dependencies.
@@ -435,6 +532,8 @@ def render_lockfile(lock: Lockfile) -> str:
     ):
         layout = 2
     if lock.features is not None or lock.selective:
+        layout = 3
+    if lock.successions or lock.workspaces:
         layout = LOCK_FORMAT
     lines = [
         "# Written by `qvr lock` from qvr.toml and the package indexes; do not edit.",
@@ -474,6 +573,38 @@ def render_lockfile(lock: Lockfile) -> str:
                 "[[handle]]",
                 f"handle = {_string(handle.handle)}",
                 f"did = {_string(handle.did)}",
+            ]
+        )
+    for succession in sorted(lock.successions, key=lambda item: item.claim):
+        lines.extend(
+            [
+                "",
+                "[[succession]]",
+                f"claim = {_string(succession.claim)}",
+                f"record = {_string(succession.record)}",
+                f"predecessor = {_string(succession.predecessor)}",
+                f"successor = {_string(succession.successor)}",
+            ]
+        )
+        for evidence in sorted(succession.evidence, key=lambda item: item.uri):
+            lines.extend(
+                [
+                    "",
+                    "[[succession.evidence]]",
+                    f"kind = {_string(evidence.kind)}",
+                    f"uri = {_string(evidence.uri)}",
+                    f"record = {_string(evidence.record)}",
+                ]
+            )
+    for workspace in sorted(lock.workspaces, key=lambda item: item.uri):
+        lines.extend(
+            [
+                "",
+                "[[workspace]]",
+                f"uri = {_string(workspace.uri)}",
+                f"version = {_string(workspace.version.render())}",
+                f"record = {_string(workspace.record)}",
+                f"members = {_strings(tuple(sorted(workspace.members)))}",
             ]
         )
     for datum in sorted(lock.data, key=lambda item: item.name):
@@ -615,11 +746,15 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
             + ", ".join(str(item) for item in _READABLE_FORMATS)
             + "; run `qvr lock` to write the lockfile again"
         )
-    if version != LOCK_FORMAT and any(
-        key in document for key in ("features", "selective")
+    assert isinstance(version, int)
+    if version < 3 and any(key in document for key in ("features", "selective")):
+        raise LockfileError(f"{where}: features and selective pins need lock-version 3")
+    if version < LOCK_FORMAT and any(
+        key in document for key in ("succession", "workspace")
     ):
         raise LockfileError(
-            f"{where}: features and selective pins need lock-version {LOCK_FORMAT}"
+            f"{where}: successions and workspace releases need lock-version "
+            f"{LOCK_FORMAT}"
         )
     if version == 1 and (
         any(key in document for key in ("data", "grant", "handle"))
@@ -717,7 +852,17 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
     selective = document.get("selective", False)
     if not isinstance(selective, bool):
         raise LockfileError(f"{where}: selective must be a boolean")
+    successions = tuple(
+        _read_succession(table, f"{where}: succession")
+        for table in _tables(document, "succession", where)
+    )
+    workspaces = tuple(
+        _read_workspace(table, f"{where}: workspace")
+        for table in _tables(document, "workspace", where)
+    )
     return Lockfile(
+        successions=successions,
+        workspaces=workspaces,
         root=_field(document, "root", where),
         dependencies=_names(document, "dependencies", where),
         indexes=indexes,
@@ -731,6 +876,41 @@ def parse_lockfile(text: str, *, where: str = LOCKFILE_NAME) -> Lockfile:
         features=_names(document, "features", where)
         if "features" in document
         else None,
+    )
+
+
+def _read_succession(table: dict[str, TomlValue], where: str) -> LockedSuccession:
+    claim = _field(table, "claim", where)
+    here = f"{where} {claim}"
+    evidence = tuple(
+        LockedEvidence(
+            kind=_field(item, "kind", f"{here}: evidence"),
+            uri=_field(item, "uri", f"{here}: evidence"),
+            record=_field(item, "record", f"{here}: evidence"),
+        )
+        for item in _tables(table, "evidence", here)
+    )
+    return LockedSuccession(
+        claim=claim,
+        record=_field(table, "record", here),
+        predecessor=_field(table, "predecessor", here),
+        successor=_field(table, "successor", here),
+        evidence=evidence,
+    )
+
+
+def _read_workspace(table: dict[str, TomlValue], where: str) -> LockedWorkspace:
+    uri = _field(table, "uri", where)
+    here = f"{where} {uri}"
+    try:
+        version = Version.parse(_field(table, "version", here))
+    except VersionError as error:
+        raise LockfileError(f"{here}: {error}") from error
+    return LockedWorkspace(
+        uri=uri,
+        version=version,
+        record=_field(table, "record", here),
+        members=_names(table, "members", here),
     )
 
 
@@ -762,11 +942,14 @@ __all__ = [
     "DataKind",
     "LOCK_FORMAT",
     "LockedData",
+    "LockedEvidence",
     "LockedGrant",
     "LockedHandle",
     "LockedIndex",
     "LockedModule",
     "LockedPackage",
+    "LockedSuccession",
+    "LockedWorkspace",
     "Lockfile",
     "LockfileError",
     "SourceKind",

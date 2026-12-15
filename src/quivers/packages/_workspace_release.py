@@ -1,4 +1,9 @@
-"""Publish a workspace snapshot alongside its member packages."""
+"""Publish a workspace snapshot alongside its member packages.
+
+A release's version must state its member changes from the newest earlier
+release of the workspace (`quivers.packages.workspace_versions`): a version
+that understates them is refused, naming each member change.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,7 @@ from urllib.parse import urlsplit
 
 from quivers.packages.atindex import Publisher, _now, record_key
 from quivers.packages.atnames import COLLECTION, DISCOVERY_ANCHOR, is_did
+from quivers.packages.atworkspace import WorkspacePublisher
 from quivers.packages.atrepo import (
     JsonObject,
     JsonValue,
@@ -22,6 +28,7 @@ from quivers.packages.metadata import _line
 from quivers.packages.projects import workspace_members
 from quivers.packages.release import _hosted_readme
 from quivers.packages.versions import Version
+from quivers.packages.workspace_versions import WorkspaceDiff, diff_workspace_members
 
 _WORKSPACE = "dev.quivers.workspace.workspace"
 _METADATA = "dev.quivers.workspace.metadata"
@@ -157,6 +164,61 @@ def _member_pins(
     return pins
 
 
+def _member_versions(pins: list[JsonValue]) -> dict[str, Version]:
+    versions: dict[str, Version] = {}
+    for pin in pins:
+        assert isinstance(pin, dict)
+        release = pin["release"]
+        assert isinstance(release, dict) and isinstance(release["uri"], str)
+        name, _, text = release["uri"].rpartition("/")[2].partition(":")
+        versions[name] = Version.parse(text)
+    return versions
+
+
+def workspace_change(
+    repository: RecordRepository,
+    name: str,
+    version: Version,
+    members: dict[str, Version],
+) -> WorkspaceDiff | None:
+    """The member changes from a workspace's newest earlier release.
+
+    Parameters
+    ----------
+    repository : RecordRepository
+        The workspace publisher's repository.
+    name : str
+        The workspace's name.
+    version : Version
+        The version of the new release.
+    members : dict[str, Version]
+        The new release's member pins, by member name.
+
+    Returns
+    -------
+    WorkspaceDiff | None
+        The classified changes, or ``None`` when no earlier release exists.
+
+    Raises
+    ------
+    PackageIndexError
+        If the earlier release's record is malformed.
+    """
+    publisher = WorkspacePublisher(repository)
+    earlier = [
+        found for found in publisher.versions(name) if found.key() < version.key()
+    ]
+    if not earlier:
+        return None
+    previous = publisher.release(name, earlier[-1])
+    return diff_workspace_members(
+        name,
+        previous.version,
+        {member.name: member.version for member in previous.members},
+        members,
+    )
+
+
 def _write_metadata(
     repo: RecordRepository, name: str, workspace: str, fields: JsonObject
 ) -> None:
@@ -239,6 +301,9 @@ def publish_workspace(
     members = _member_pins(
         repository, mirror, root, url, commit, subdir, exact_members=exact_members
     )
+    change = workspace_change(repository, name, version, _member_versions(members))
+    if change is not None:
+        change.check(version)
     docs = (
         documentation_url(documentation)
         if documentation
@@ -300,4 +365,6 @@ def publish_workspace(
         "version": version.render(),
         "members": members,
         "cid": release.cid if release else None,
+        "change": change.level if change is not None else "initial",
+        "required": change.required().render() if change is not None else None,
     }
