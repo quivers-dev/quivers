@@ -62,7 +62,7 @@ A constructor may be nullary or recursive. No constructor can be added after the
 the checker knows every constructor a `case` must cover. Index values are static terms, not runtime
 integers. A `Nat` literal stands for an index only where a declaration binds a `Nat`.
 
-## Natural-number extent addition
+## Natural-number extent arithmetic
 
 The built-in Nat sort admits `nat_add(a, b)` in index positions. It states
 an exact shape relation, rather than adding runtime integer values:
@@ -84,6 +84,29 @@ from exact tensor-length evidence. Coupled equations such as
 `n + m = 5` leaves them underdetermined. Conflicting, negative, and
 nonintegral solutions are refused.
 
+`nat_mul(a, b)` multiplies two Nat indices in the same positions. A size is
+held as a [polynomial](https://en.wikipedia.org/wiki/Polynomial) in its Nat
+variables, so the checker identifies sizes that differ only by commuting,
+associating, or distributing: `Fin nat_mul(n, m)` and `Fin nat_mul(m, n)` are one
+axis, and `nat_mul(nat_add(n, 1), m)` is `nat_add(m, nat_mul(m, n))`, the form
+types and messages print. A product that is not the size a position requires
+is refused as a type mismatch (`qiec-kind`):
+
+<!-- compile: qiec -->
+```qvr
+define transpose_size[n : Nat, m : Nat](
+    x : Real[Fin nat_mul(n, m)],
+) : Real[Fin nat_mul(m, n)] !{} =
+    return x
+```
+
+Binding infers a factor from tensor-length evidence once the other factors
+are known: an axis `Fin nat_mul(n, m)` of length 12 beside an axis `Fin n` of
+length 3 fixes `m` at 4. A product alone, with no other evidence, leaves its
+factors undetermined, and a length that is no multiple of the known factors is
+refused. [Product axes](finite-axes.md#product-axes) uses these sizes for the
+axis that merges two positional axes.
+
 A Nat used only in tensor shapes may specialize to zero. It does not
 introduce a finite-set object; using it in a categorical finite-object
 position retains that position's cardinality requirements. Nat addition
@@ -92,9 +115,9 @@ unconstrained Nat subtraction: cancellation may remove a constant already
 present in a checked sum, but `n - 1` requires evidence absent from a bare
 Nat binder.
 
-This uses the existing index-application grammar. In a user-defined index
-sort, a constructor named `nat_add` remains a nominal constructor; it is
-not reinterpreted as arithmetic. Program calls retain their current
+Both use the index-application grammar. In a user-defined index sort, a
+constructor named `nat_add` or `nat_mul` remains a nominal constructor; it
+is not reinterpreted as arithmetic. Program calls retain their current
 restriction to names and numeric literals as explicit static actuals;
 this addition extends checked index expressions, without changing that
 call grammar or converting indices into runtime values.

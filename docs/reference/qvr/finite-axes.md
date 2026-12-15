@@ -142,6 +142,77 @@ expression does not perform, so selecting by one is refused. Select with a binde
 type, or with a constructed value, instead. Elements compare with `==` and `!=` against a binder:
 `for s : Subject. select(s == Bo, 1.0, 0.0)` is one at `Bo`.
 
+A symbol of an enumerated object may be written bare wherever a value of that object is expected:
+as an index of its axis, or compared with a binder over it. `v[late]` reads the axis of the object
+whose symbol `late` is, and `Component.late` is the same element written in full. A bare symbol
+that names elements of two axes of the tensor is refused, asking for the qualified form. A
+constructed index may combine binders and closed parts: `r[<venous = v>]` reads the `venous`
+alternative at the binder `v`, and `t[(a, Pair.second)]` reads a product axis at a pair.
+
+A `case` function applies to a binder over a variant, one branch per alternative, each reading the
+alternative's payload as a binder over its own type:
+
+<!-- compile: qiec -->
+```qvr
+object Flow : {s, f}
+object Venous : {v, q, w}
+family Component : Type = <coupled : Flow, venous : Venous>
+
+define assemble(a : Real[Flow], b : Real[Venous]) : Real[Component] !{} =
+    let pick = case { coupled(c) => a[c], venous(v) => b[v] }
+    return for k : Component. pick(k)
+```
+
+The alternatives are laid out in their order, each over its payload's elements, so `assemble` lists
+the entries of `a` and then those of `b`. A case function on any other binder is refused, as is one
+without a branch for each alternative.
+
+## Product axes
+
+`A * B` is an axis over pairs, `A` varying slowest, and `Fin nat_mul(n, m)` the positional axis of
+`n` times `m` positions ([size arithmetic](types-and-indexed-families.md#natural-number-extent-arithmetic)).
+`flatten(x)` merges the last two axes of `x` into their product, and `unflatten(y)` splits its last
+axis, a product, into the outermost factor and the rest. An `axis` option names another position:
+`flatten(x, axis=0)` merges the first two axes. Neither moves an entry, so each undoes the other:
+
+<!-- compile: qiec -->
+```qvr
+object A : {a1, a2}
+object B : {b1, b2, b3}
+
+define pairs(x : Real[A, B]) : Real[A * B] !{} =
+    return flatten(x)
+
+define table(y : Real[A * B]) : Real[A, B] !{} =
+    return unflatten(y)
+
+define rows[n : Nat, m : Nat](x : Real[Fin nat_mul(n, m)]) : Real[Fin n, Fin m] !{} =
+    return unflatten(x, inner=m)
+```
+
+An axis named by a type splits into the factors its type names. A positional axis splits at a
+written extent: `inner` is the size of the inner factor, `outer` that of the outer one, and the
+factor not written is the exact quotient of the axis by the one written. A split whose factors do
+not multiply to the axis is refused with `kernel:unflatten:extent`, writing `inner` or `outer` for a
+named axis with `kernel:unflatten:option`, and merging an axis named by a type with a positional
+one with `kernel:flatten:axis-product`. The axes `unflatten` produces are put in canonical order.
+
+`matmul` contracts a product axis like any other, so `Real[Fin 2, Fin nat_mul(n, m)]` multiplies
+`Real[Fin nat_mul(m, n), Fin 2]`, and `kron` of matrices over `A, B` and `C, D` is a matrix over
+`A * C, B * D`, positional sizes multiplying.
+
+## Abstract alphabets
+
+A functor parameter's `alphabet` item is a finite type whose symbols are known only once the functor
+is applied. A body may tabulate, reduce, and select along it, and may build variants, records,
+products, and families over such alphabets; the size of each is the sum or product of its parts'
+sizes, fixed at the application. A binder over an abstract alphabet compares with other binders but
+not with a symbol, which the body cannot name. Axes over two different parameters' alphabets are
+distinct even when an application gives them equal sizes. An `alphabet` item is matched by an
+enumerated object or by an index sort whose constructors take no arguments; generic code that forms
+values of the alphabet, such as a variant's payload, needs an enumerated object, since index
+constructors are static.
+
 ## Typed reductions
 
 `op over w : World. e` reduces `e` over the elements of `World`, where `op` is `sum`, `mean`,

@@ -317,7 +317,7 @@ coupled affine equations; binding solves them together and refuses
 conflicting or nonintegral evidence. An underdetermined relation requires
 further data or explicit static arguments. These relations concern
 shapes, without introducing runtime count parameters or new axes. The
-[index reference](../reference/qvr/types-and-indexed-families.md#natural-number-extent-addition)
+[index reference](../reference/qvr/types-and-indexed-families.md#natural-number-extent-arithmetic)
 gives an executable typed computation and the distinction from runtime
 `Nat` values.
 
