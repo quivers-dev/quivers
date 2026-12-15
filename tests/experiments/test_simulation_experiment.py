@@ -16,6 +16,7 @@ import pytest
 
 from quivers.experiments import plan_experiment, run_experiment
 from quivers.inference.simulation import SimulationRefusal
+from quivers.qiec.serialization import JsonValue
 from tests.experiments._support import items, obj, pin_of, store_of
 
 Y = np.array([0.9, 1.4, 0.2, 1.1, 0.7, 1.9, 0.4, 1.2, 0.8, 1.6])
@@ -46,7 +47,7 @@ def _module(root: Path, infer: str) -> Path:
     return module
 
 
-def _draws(record: object) -> np.ndarray:
+def _draws(record: JsonValue) -> np.ndarray:
     return np.asarray(items(record, "outputs", "draws", "mu"), dtype=float)
 
 

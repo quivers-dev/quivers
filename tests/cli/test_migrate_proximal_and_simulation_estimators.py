@@ -9,6 +9,7 @@ computation spelled ``GroupLaplace`` is still the computation it names.
 from __future__ import annotations
 
 import pytest
+import torch
 
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as release
 from quivers.cli.migrations._features import IdentityProbe, tree_signature
@@ -59,4 +60,6 @@ def test_the_names_the_feature_covers_are_registered() -> None:
 def test_a_computation_spelled_like_the_family_is_still_called() -> None:
     source = _probe("names-spelled-like-the-new-family-and-methods").source.decode()
     module = lower_qvr_to_qiec(parse(source + "export proximal_map\n"))
-    assert float(invoke_entry(module, "proximal_map", (1.5,)).value) == 1.5
+    value = invoke_entry(module, "proximal_map", (1.5,)).value
+    assert isinstance(value, float | torch.Tensor)
+    assert float(value) == 1.5
