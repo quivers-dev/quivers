@@ -193,13 +193,17 @@ define smooth(x : Real[Fin 3]) : Real[Fin 3] !{} =
     return lfilter([0.5, 0.5], [1.0], x)
 
 define restarted(x : Real[Fin 3], first : Bool[Fin 3]) : Real[Fin 3] !{} =
-    let previous = [x[0], x[0], x[1]]
-    return for t : Fin 3. select(first[t], x[t], 0.5 * x[t] + 0.5 * previous[t])
+    let previous = [0.0, x[0], x[1]]
+    return for t : Fin 3. 0.5 * x[t] + 0.5 * select(first[t], 0.0, previous[t])
 """
     compiled = loads(source)
     assert _value(compiled, "smooth", (2.0, 4.0, 6.0)).tolist() == [1.0, 3.0, 5.0]
+    # A restart clears the filter's memory: the moving average at a
+    # segment's first sample sees a zero before it, as lfilter does at 0.
     value = _value(compiled, "restarted", (2.0, 4.0, 6.0), (True, False, True))
-    assert value.tolist() == [2.0, 3.0, 6.0]
+    assert value.tolist() == [1.0, 3.0, 3.0]
+    unbroken = _value(compiled, "restarted", (2.0, 4.0, 6.0), (True, False, False))
+    assert unbroken.tolist() == [1.0, 3.0, 5.0]
 
 
 def test_compiled_program_agrees_and_differentiates():
