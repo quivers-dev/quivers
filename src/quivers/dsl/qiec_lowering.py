@@ -157,7 +157,7 @@ from quivers.qiec.hefty import (
     elaborator_obstacle,
 )
 from quivers.qiec.tunneling import tunnel_body
-from quivers.qiec.types import SCALAR_TYPES, RecordType, VariantType
+from quivers.qiec.types import COMPLEX, SCALAR_TYPES, RecordType, VariantType
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -3321,7 +3321,12 @@ class _Elaborator(
                 self._items(surface.QiecEffectDecl),
             )
         }
+        # An enumerated object's family registers itself, with its symbol
+        # constructors, when a type first names the object, which a family
+        # or constructor header may do before this pass.
         for family in self.families.values():
+            if self.registry.families.get(family.id) == family:
+                continue
             try:
                 self.registry.register_family(family)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -3335,6 +3340,8 @@ class _Elaborator(
         for constructor in registration_order(
             self.families.values(), self.constructors.values()
         ):
+            if self.registry.constructors.get(constructor.id) == constructor:
+                continue
             try:
                 self.registry.register_constructor(constructor)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -7519,6 +7526,45 @@ class _Elaborator(
             )
         return dimensions
 
+    def _field_tensor(
+        self,
+        authored: surface.LetExprCall,
+        position: int,
+        argument_type: TypeExpr,
+        ranks: tuple[int, ...] | None = None,
+    ) -> tuple[TypeExpr, tuple[IndexTerm, ...]]:
+        """The field and dimensions of a ``Real`` or ``Complex`` tensor argument.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        position : int
+            The argument's position.
+        argument_type : TypeExpr
+            Its type.
+        ranks : tuple[int, ...] or None
+            The ranks the argument may have, or ``None`` for any rank of
+            one or more.
+
+        Returns
+        -------
+        tuple[TypeExpr, tuple[IndexTerm, ...]]
+            Its element type, ``Real`` or ``Complex``, and its dimensions.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not a tensor of reals or complex numbers of
+            an admitted rank.
+        """
+        split = tensor_shape(argument_type)
+        if split is not None and split[0] == COMPLEX:
+            return COMPLEX, self._real_tensor(
+                authored, position, tensor_type(REAL, tuple(split[1])), ranks
+            )
+        return REAL, self._real_tensor(authored, position, argument_type, ranks)
+
     def _bound_operand(
         self,
         stem: str,
@@ -7601,8 +7647,17 @@ class _Elaborator(
                 "matmul takes two tensors: matmul(a, b)",
                 code="qiec-primitive",
             )
-        left = self._real_tensor(authored, 0, types[0])
-        right = self._real_tensor(authored, 1, types[1], (1, 2))
+        left_field, left = self._field_tensor(authored, 0, types[0])
+        right_field, right = self._field_tensor(authored, 1, types[1], (1, 2))
+        field = COMPLEX if COMPLEX in (left_field, right_field) else REAL
+        arguments = tuple(
+            self._converted(
+                argument, type_, field, authored.args[index], (*path, index)
+            )[0]
+            for index, (argument, type_) in enumerate(
+                zip(arguments, types, strict=True)
+            )
+        )
         if left[-1] != right[0]:
             self._fail(
                 authored,
@@ -7611,7 +7666,9 @@ class _Elaborator(
                 f"second, of extent {render_static(right[0])}; they differ",
                 code="qiec-primitive",
             )
-        return self._finite_contraction(authored, arguments, left, right, context, path)
+        return self._finite_contraction(
+            authored, arguments, left, right, context, path, field=field
+        )
 
     def _lower_arrow_operation(
         self,
@@ -7778,14 +7835,39 @@ class _Elaborator(
         path: tuple[str | int, ...],
         *,
         noisy_or: bool = False,
+        field: TypeExpr = REAL,
     ) -> Value:
-        """Contract compatible real tensors over one positional axis."""
+        """Contract compatible tensors of one field over one positional axis.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            The source node.
+        arguments : tuple[Value, ...]
+            The two operands, both of the field.
+        left, right : tuple[IndexTerm, ...]
+            Their axes; the last of ``left`` is summed against the first of
+            ``right``.
+        context : CheckContext
+            Value bindings in scope.
+        path : tuple[str | int, ...]
+            Structural path of the operation, which names the binders.
+        noisy_or : bool
+            Whether the join is the noisy-or of a fuzzy rule (``Real`` only).
+        field : TypeExpr
+            The operands' element type, ``Real`` or ``Complex``.
+
+        Returns
+        -------
+        Value
+            The contraction.
+        """
         bindings: list[LetBinding] = []
         a = self._bound_operand(
-            "matmul_left", arguments[0], tensor_type(REAL, left), context, bindings
+            "matmul_left", arguments[0], tensor_type(field, left), context, bindings
         )
         b = self._bound_operand(
-            "matmul_right", arguments[1], tensor_type(REAL, right), context, bindings
+            "matmul_right", arguments[1], tensor_type(field, right), context, bindings
         )
         stem = "_".join(str(item) for item in path)
         taken = {local.name for local in context.locals} | {
@@ -7820,27 +7902,27 @@ class _Elaborator(
             row = Gather(
                 value=row,
                 index=Var(local=binder),
-                result_type=tensor_type(REAL, left[axis + 1 :]),
+                result_type=tensor_type(field, left[axis + 1 :]),
             )
         inner = fresh("inner")
         column = fresh("column") if len(right) == 2 else None
         right_entry: Value = Gather(
             value=b,
             index=Var(local=inner),
-            result_type=REAL if column is None else tensor_type(REAL, right[1:]),
+            result_type=field if column is None else tensor_type(field, right[1:]),
         )
         if column is not None:
             right_entry = Gather(
-                value=right_entry, index=Var(local=column), result_type=REAL
+                value=right_entry, index=Var(local=column), result_type=field
             )
         product = self._primitive(
-            "mul_real",
-            (Gather(value=row, index=Var(local=inner), result_type=REAL), right_entry),
+            "mul_complex" if field == COMPLEX else "mul_real",
+            (Gather(value=row, index=Var(local=inner), result_type=field), right_entry),
             authored,
             (*path, "product"),
         )
         body = self._finite_join(
-            product, inner, left[-1], authored, path, noisy_or=noisy_or
+            product, inner, left[-1], authored, path, noisy_or=noisy_or, field=field
         )
         trailing: tuple[IndexTerm, ...] = ()
         if column is not None:
@@ -7849,14 +7931,14 @@ class _Elaborator(
                 binder=column,
                 extent=right[1],
                 body=body,
-                result_type=tensor_type(REAL, trailing),
+                result_type=tensor_type(field, trailing),
             )
         for axis in reversed(range(len(leading))):
             body = Comprehension(
                 binder=lead_binders[axis],
                 extent=leading[axis],
                 body=body,
-                result_type=tensor_type(REAL, (*leading[axis:], *trailing)),
+                result_type=tensor_type(field, (*leading[axis:], *trailing)),
             )
         return self._let(bindings, body, context, authored)
 
@@ -7869,8 +7951,32 @@ class _Elaborator(
         path: tuple[str | int, ...],
         *,
         noisy_or: bool,
+        field: TypeExpr = REAL,
     ) -> Value:
-        """Join one finite axis with the numerical convention of its rule."""
+        """Join one finite axis with the numerical convention of its rule.
+
+        Parameters
+        ----------
+        entry : Value
+            The entry at the binder.
+        binder : Local
+            The axis's binder.
+        extent : IndexTerm
+            The axis.
+        authored : object
+            The source node.
+        path : tuple[str | int, ...]
+            Structural path, which names the primitives.
+        noisy_or : bool
+            Whether the join is the noisy-or of a fuzzy rule (``Real`` only).
+        field : TypeExpr
+            The entries' element type.
+
+        Returns
+        -------
+        Value
+            The sum over the axis, or the noisy-or of the entries.
+        """
         if noisy_or:
             from quivers.core._util import EPS
 
@@ -7892,9 +7998,9 @@ class _Elaborator(
                 binder=binder,
                 extent=extent,
                 body=entry,
-                result_type=tensor_type(REAL, (extent,)),
+                result_type=tensor_type(field, (extent,)),
             ),
-            result_type=REAL,
+            result_type=field,
         )
         if noisy_or:
             body = self._primitive("expm1", (body,), authored, (*path, "join"))
