@@ -165,8 +165,10 @@ def _literal(value: object) -> str | None:
         if any(part is None for part in parts):
             return None
         return f"slice({', '.join(cast(list[str], parts))})"
-    if isinstance(value, tuple | list):
-        items = [_literal(item) for item in value]
+    if type(value) is torch.Size:
+        return f"_Size({list(value)!r})"
+    if type(value) in (tuple, list):
+        items = [_literal(item) for item in cast(tuple[object, ...], value)]
         if any(item is None for item in items):
             return None
         text = ", ".join(cast(list[str], items))
@@ -317,7 +319,10 @@ class _Recorder(TorchFunctionMode):
         self.seeded = False
         self.generators: dict[int, torch.Generator] = {}
         self.names: dict[int, str] = {}
-        self.namespace: dict[str, object] = {"_GuardFailed": _GuardFailed}
+        self.namespace: dict[str, object] = {
+            "_GuardFailed": _GuardFailed,
+            "_Size": torch.Size,
+        }
         self.keep: list[object] = []
         self.constants: dict[int, str] = {}
         self.guards: list[tuple[str, object]] = []
@@ -404,8 +409,19 @@ class _Recorder(TorchFunctionMode):
                     "used by a later call"
                 )
             return self.constant(value)
-        if isinstance(value, tuple | list):
-            items = [self.text(item) for item in value]
+        if type(value) is torch.Size:
+            return f"_Size({list(value)!r})"
+        if type(value) in (tuple, list) or type(value) is dict:
+            pass
+        elif isinstance(value, tuple | list | dict) and any(
+            isinstance(leaf, torch.Tensor) for leaf in pytree.tree_leaves(value)
+        ):
+            raise TraceRefused(
+                f"a call takes tensors inside a {type(value).__name__}, which a "
+                "graph cannot spell"
+            )
+        if type(value) in (tuple, list):
+            items = [self.text(item) for item in cast(tuple[object, ...], value)]
             if isinstance(value, tuple):
                 return (
                     f"({', '.join(items)},)"
@@ -413,7 +429,7 @@ class _Recorder(TorchFunctionMode):
                     else f"({', '.join(items)})"
                 )
             return f"[{', '.join(items)}]"
-        if isinstance(value, dict):
+        if type(value) is dict:
             entries = [
                 f"{self.text(key)}: {self.text(item)}" for key, item in value.items()
             ]

@@ -380,3 +380,15 @@ def test_unread_draws_still_draw() -> None:
     torch.manual_seed(3)
     eager = [wasteful(loc) for _ in range(3)]
     assert all(torch.equal(a, b) for a, b in zip(traced, eager, strict=True))
+
+
+def test_sizes_stay_sizes() -> None:
+    """A size argument replays as a size, not as the data of a new tensor."""
+
+    def fresh(rate: torch.Tensor) -> torch.Tensor:
+        return rate.new(torch.Size((4,))).fill_(1.0) * rate
+
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0):
+        rate = torch.full((1,), scale)
+        assert torch.equal(_call(cache, owner, fresh, rate), fresh(rate))
