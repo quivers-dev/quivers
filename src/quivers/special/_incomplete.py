@@ -16,15 +16,21 @@ import torch
 from typing import Literal
 
 from quivers.special._beta import log_incomplete_beta
+from quivers.special._beta import log_prefactor as beta_log_prefactor
 from quivers.special._derivatives import (
     BoundaryRule,
+    ClosedPartial,
     Kernel,
     MultiIndex,
-    evaluate_derivatives,
     make_derivative_function,
 )
 from quivers.special._elementary import log1mexp
-from quivers.special._gamma import UNIFORM_SHAPE, UNIFORM_WIDTH, log_incomplete_gamma
+from quivers.special._gamma import (
+    UNIFORM_SHAPE,
+    UNIFORM_WIDTH,
+    log_incomplete_gamma,
+)
+from quivers.special._gamma import log_prefactor as gamma_log_prefactor
 
 type GammaKind = Literal["p", "q", "log_p", "log_q"]
 """Which incomplete gamma function: ``P``, ``Q``, or a logarithm of one."""
@@ -187,17 +193,6 @@ def _gamma_kernel(kind: GammaKind) -> Kernel:
     return kernel
 
 
-_GAMMA = {
-    kind: make_derivative_function(
-        f"IncompleteGamma{kind.title().replace('_', '')}",
-        _gamma_kernel(kind),
-        _gamma_boundary(kind),
-        2,
-    )
-    for kind in ("p", "q", "log_p", "log_q")
-}
-
-
 #: The shapes on which Torch's own ``gammainc`` and ``gammaincc`` (the Cephes
 #: series and continued fraction) are accurate to ``5e-13`` relative, away
 #: from the uniform region: below ``1e-4`` the complement loses digits to
@@ -206,30 +201,27 @@ _GAMMA = {
 TRUSTED_SHAPES = (1e-4, 200.0)
 
 
-def _gamma_value(
-    kind: GammaKind, shape: torch.Tensor, point: torch.Tensor
-) -> torch.Tensor:
-    """An incomplete gamma function's value, by Torch where Torch is accurate.
+def _gamma_value(kind: GammaKind) -> Kernel:
+    """The value evaluator of an incomplete gamma function on the interior.
 
     Parameters
     ----------
     kind : GammaKind
         The function.
-    shape, point : torch.Tensor
-        Broadcast arguments.
 
     Returns
     -------
-    torch.Tensor
-        The value: from ``torch.special.gammainc`` and ``gammaincc`` at
-        interior points with a shape in ``TRUSTED_SHAPES`` outside the
-        uniform region (the logarithm taken of whichever of ``P`` and ``Q``
-        is below one half, through ``log1p`` of the other, and only where
-        that one is above ``1e-300``), and from the region-wise kernel
-        everywhere else. No graph is recorded; derivatives come from the
-        kernel.
+    Kernel
+        Evaluates the function without a graph: by ``torch.special.gammainc``
+        and ``gammaincc`` at shapes in ``TRUSTED_SHAPES`` outside the uniform
+        region (the logarithm taken of whichever of ``P`` and ``Q`` is below
+        one half, through ``log1p`` of the other, and only where that one is
+        above ``1e-300``), and by the region-wise kernel everywhere else.
     """
-    with torch.no_grad():
+    kernel = _gamma_kernel(kind)
+
+    def value(arguments: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        shape, point = arguments
         low, high = TRUSTED_SHAPES
         trusted = (
             (shape >= low)
@@ -238,29 +230,67 @@ def _gamma_value(
                 (shape >= UNIFORM_SHAPE)
                 & ((point - shape).abs() < UNIFORM_WIDTH * shape)
             )
-            & (point > 0)
-            & torch.isfinite(point)
         )
-        safe_shape = torch.where(trusted, shape, torch.ones_like(shape))
-        safe_point = torch.where(trusted, point, torch.ones_like(point))
-        lower = torch.special.gammainc(safe_shape, safe_point)
-        upper = torch.special.gammaincc(safe_shape, safe_point)
         if kind == "p":
-            value = lower
+            result = torch.special.gammainc(shape, point)
         elif kind == "q":
-            value = upper
+            result = torch.special.gammaincc(shape, point)
         else:
+            lower = torch.special.gammainc(shape, point)
+            upper = torch.special.gammaincc(shape, point)
             own, other = (lower, upper) if kind == "log_p" else (upper, lower)
-            value = torch.where(own <= 0.5, torch.log(own), torch.log1p(-other))
+            result = torch.where(own <= 0.5, torch.log(own), torch.log1p(-other))
             trusted = trusted & ((own > 0.5) | (own > 1e-300))
-        positions = torch.nonzero(~trusted.reshape(-1)).squeeze(-1)
-        rest = evaluate_derivatives(
-            _gamma_kernel(kind),
-            _gamma_boundary(kind),
-            ((0, 0),),
-            (shape.reshape(-1)[positions], point.reshape(-1)[positions]),
-        )[0]
-        return value.reshape(-1).index_put((positions,), rest).reshape(value.shape)
+        if bool(trusted.all()):
+            return result
+        positions = torch.nonzero(~trusted).squeeze(-1)
+        rest = kernel((shape[positions], point[positions]))
+        return result.index_put((positions,), rest)
+
+    return value
+
+
+def _gamma_density(kind: GammaKind) -> ClosedPartial:
+    """The derivative of an incomplete gamma function in its point.
+
+    Parameters
+    ----------
+    kind : GammaKind
+        The function.
+
+    Returns
+    -------
+    ClosedPartial
+        ``x^{a-1} e^{-x} / Gamma(a)``, negated for ``Q``, divided by the
+        value for a logarithm (``exp`` of a difference of logarithms).
+    """
+
+    def partial(
+        arguments: tuple[torch.Tensor, ...], value: torch.Tensor
+    ) -> torch.Tensor:
+        shape, point = arguments
+        log_density = (
+            gamma_log_prefactor(shape, point) + torch.log(shape) - torch.log(point)
+        )
+        sign = 1.0 if kind in ("p", "log_p") else -1.0
+        if kind.startswith("log_"):
+            return sign * torch.exp(log_density - value)
+        return sign * torch.exp(log_density)
+
+    return partial
+
+
+_GAMMA = {
+    kind: make_derivative_function(
+        f"IncompleteGamma{kind.title().replace('_', '')}",
+        _gamma_kernel(kind),
+        _gamma_boundary(kind),
+        2,
+        value=_gamma_value(kind),
+        closed={(0, 1): _gamma_density(kind)},
+    )
+    for kind in ("p", "q", "log_p", "log_q")
+}
 
 
 def _gamma(
@@ -278,17 +308,9 @@ def _gamma(
     Returns
     -------
     torch.Tensor
-        The value, differentiable to every order: from ``_gamma_value`` when
-        no argument requires a gradient, and from the kernel otherwise.
+        The value, differentiable to every order.
     """
-    arguments = _floating(a, x)
-    if torch.is_grad_enabled() and any(
-        argument.requires_grad for argument in arguments
-    ):
-        # The forward pass of a differentiated call evaluates the kernel's
-        # derivatives, which carry its value along.
-        return _GAMMA[kind]((0, 0), arguments, None)
-    return _gamma_value(kind, *arguments)
+    return _GAMMA[kind]((0, 0), _floating(a, x), None)
 
 
 def gammainc(a: torch.Tensor | float, x: torch.Tensor | float) -> torch.Tensor:
@@ -413,12 +435,42 @@ def _beta_kernel(kind: BetaKind) -> Kernel:
     return kernel
 
 
+def _beta_density(kind: BetaKind) -> ClosedPartial:
+    """The derivative of an incomplete beta function in its point.
+
+    Parameters
+    ----------
+    kind : BetaKind
+        The function.
+
+    Returns
+    -------
+    ClosedPartial
+        ``x^{a-1} (1 - x)^{b-1} / B(a, b)``, negated for ``1 - I``, divided
+        by the value for a logarithm (``exp`` of a difference of logarithms).
+    """
+
+    def partial(
+        arguments: tuple[torch.Tensor, ...], value: torch.Tensor
+    ) -> torch.Tensor:
+        a, b, x = arguments
+        y = 1.0 - x
+        log_density = beta_log_prefactor(a, b, x, y) - torch.log(x) - torch.log(y)
+        sign = 1.0 if kind in ("i", "log_i") else -1.0
+        if kind.startswith("log_"):
+            return sign * torch.exp(log_density - value)
+        return sign * torch.exp(log_density)
+
+    return partial
+
+
 _BETA = {
     kind: make_derivative_function(
         f"IncompleteBeta{kind.title().replace('_', '')}",
         _beta_kernel(kind),
         _beta_boundary(kind),
         3,
+        closed={(0, 0, 1): _beta_density(kind)},
     )
     for kind in ("i", "ic", "log_i", "log_ic")
 }

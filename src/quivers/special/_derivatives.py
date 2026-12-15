@@ -17,11 +17,22 @@ pass of the function for ``alpha`` evaluates the kernel once with the graph
 kept and differentiates it to every ``alpha + e_i`` an argument that
 requires a gradient asks for, so a value and its gradient cost one forward
 and one backward pass of the kernel, not one pass per argument.
+
+Two declarations make the common cases cheaper without changing a value:
+
+* a *closed partial* gives ``partial^beta f`` by a formula (the density, for
+  the derivative of a distribution function in its point), which is used
+  in place of autograd for ``beta`` and differentiated by autograd for the
+  derivatives above it;
+* a *value evaluator* gives ``f`` without a graph (a native routine where
+  it is accurate), which is used whenever every wanted derivative is a
+  closed partial or the value itself, so no graph of the kernel is built.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 
 import torch
 
@@ -31,6 +42,13 @@ type MultiIndex = tuple[int, ...]
 #: A kernel: flat binary64 interior arguments to the function's values,
 #: elementwise, through differentiable Torch operations.
 type Kernel = Callable[[tuple[torch.Tensor, ...]], torch.Tensor]
+
+#: A closed partial: flat binary64 interior arguments and the function's
+#: value there to one partial derivative, through differentiable Torch
+#: operations.
+type ClosedPartial = Callable[[tuple[torch.Tensor, ...], torch.Tensor], torch.Tensor]
+
+_NO_CLOSED: Mapping[MultiIndex, ClosedPartial] = MappingProxyType({})
 
 #: A boundary rule: given the flattened binary64 arguments and a derivative
 #: multi-index, a mask of the elements the kernel does not evaluate
@@ -88,6 +106,8 @@ def _interior_derivatives(
     kernel: Kernel,
     indices: tuple[MultiIndex, ...],
     arguments: tuple[torch.Tensor, ...],
+    value: Kernel | None = None,
+    closed: Mapping[MultiIndex, ClosedPartial] = _NO_CLOSED,
 ) -> dict[MultiIndex, torch.Tensor]:
     """Partial derivatives of an elementwise kernel by nested autograd.
 
@@ -99,6 +119,11 @@ def _interior_derivatives(
         The derivatives wanted.
     arguments : tuple[torch.Tensor, ...]
         Flat binary64 interior arguments.
+    value : Kernel | None
+        An evaluator of the function without a graph, used when no
+        derivative needs the kernel's graph; the kernel when ``None``.
+    closed : Mapping[MultiIndex, ClosedPartial]
+        The partial derivatives given by formulas.
 
     Returns
     -------
@@ -106,27 +131,42 @@ def _interior_derivatives(
         Each wanted derivative, detached.
     """
     arity = len(arguments)
-    order = tuple(max(index[axis] for index in indices) for axis in range(arity))
-    leaves = tuple(
-        argument.detach().requires_grad_(order[axis] > 0)
-        for axis, argument in enumerate(arguments)
-    )
-    # Every wanted index and the chain of parents below it.
+    # Every wanted index and the chain of parents below it, down to the
+    # nearest closed partial.
     needed: set[MultiIndex] = set()
     for index in indices:
         current = index
         while any(current):
             needed.add(current)
+            if current in closed:
+                break
             _, current = _parent(current)
+    # The arguments autograd differentiates in: the axis of each derivative
+    # not given by a formula.
+    differentiated = {_parent(index)[0] for index in needed if index not in closed}
+    zero = (0,) * arity
+    if not differentiated:
+        with torch.no_grad():
+            base = (value or kernel)(arguments)
+            known = {zero: base}
+            for index in needed:
+                known[index] = closed[index](arguments, base)
+        return {index: known[index].detach() for index in indices}
+    leaves = tuple(
+        argument.detach().requires_grad_(axis in differentiated)
+        for axis, argument in enumerate(arguments)
+    )
     deepest = max((sum(index) for index in needed), default=0)
-    known: dict[MultiIndex, torch.Tensor] = {}
     with torch.enable_grad():
-        known[(0,) * arity] = kernel(leaves)
+        known = {zero: kernel(leaves)}
+        for index in needed:
+            if index in closed:
+                known[index] = closed[index](leaves, known[zero])
         for depth in range(1, deepest + 1):
             # The children of one parent are differentiated in one pass.
             groups: dict[MultiIndex, list[tuple[int, MultiIndex]]] = {}
             for index in sorted(needed):
-                if sum(index) == depth:
+                if sum(index) == depth and index not in closed:
                     axis, parent = _parent(index)
                     groups.setdefault(parent, []).append((axis, index))
             for parent, children in groups.items():
@@ -152,6 +192,8 @@ def evaluate_derivatives(
     boundary: BoundaryRule,
     indices: tuple[MultiIndex, ...],
     arguments: tuple[torch.Tensor, ...],
+    value: Kernel | None = None,
+    closed: Mapping[MultiIndex, ClosedPartial] = _NO_CLOSED,
 ) -> tuple[torch.Tensor, ...]:
     """Evaluate several partial derivatives of a kernel function in one pass.
 
@@ -165,6 +207,11 @@ def evaluate_derivatives(
         The derivatives' multi-indices.
     arguments : tuple[torch.Tensor, ...]
         Arguments of one broadcast shape.
+    value : Kernel | None
+        An evaluator of the function on the interior without a graph; the
+        kernel when ``None``.
+    closed : Mapping[MultiIndex, ClosedPartial]
+        The partial derivatives given by formulas on the interior.
 
     Returns
     -------
@@ -177,11 +224,19 @@ def evaluate_derivatives(
         argument.detach().reshape(-1).to(torch.float64) for argument in arguments
     )
     mask, _ = boundary(flat, indices[0])
+    if not bool(mask.any()):
+        # Every argument is interior: no gather and no scatter.
+        inside = _interior_derivatives(kernel, indices, flat, value, closed)
+        return tuple(inside[index].reshape(shape).to(dtype) for index in indices)
     interior = torch.nonzero(~mask).squeeze(-1)
-    inside: dict[MultiIndex, torch.Tensor] = {}
+    inside = {}
     if interior.numel():
         inside = _interior_derivatives(
-            kernel, indices, tuple(argument[interior] for argument in flat)
+            kernel,
+            indices,
+            tuple(argument[interior] for argument in flat),
+            value,
+            closed,
         )
     results: list[torch.Tensor] = []
     for index in indices:
@@ -194,7 +249,13 @@ def evaluate_derivatives(
 
 
 def make_derivative_function(
-    name: str, kernel: Kernel, boundary: BoundaryRule, arity: int
+    name: str,
+    kernel: Kernel,
+    boundary: BoundaryRule,
+    arity: int,
+    *,
+    value: Kernel | None = None,
+    closed: Mapping[MultiIndex, ClosedPartial] = _NO_CLOSED,
 ) -> Derivative:
     """Build the differentiable evaluator of every partial derivative.
 
@@ -209,6 +270,12 @@ def make_derivative_function(
         multi-index.
     arity : int
         The number of differentiable arguments.
+    value : Kernel | None
+        An evaluator of the function on the interior without a graph, used
+        whenever no wanted derivative needs the kernel's graph; the kernel
+        when ``None``.
+    closed : Mapping[MultiIndex, ClosedPartial]
+        The partial derivatives given by formulas on the interior.
 
     Returns
     -------
@@ -229,7 +296,9 @@ def make_derivative_function(
         ):
             if known is not None:
                 return known
-            return evaluate_derivatives(kernel, boundary, (index,), arguments)[0]
+            return evaluate_derivatives(
+                kernel, boundary, (index,), arguments, value, closed
+            )[0]
         result: torch.Tensor = _Derivative.apply(index, known, *arguments)  # pyright: ignore[reportAssignmentType]
         return result
 
@@ -247,19 +316,21 @@ def make_derivative_function(
                 if ctx.needs_input_grad[position + 2]  # type: ignore[attr-defined]
             )
             if known is not None and not needed:
-                value = known
+                result = known
                 following: dict[int, torch.Tensor] = {}
             else:
                 requested = (index,) + tuple(
                     _successor(index, position) for position in needed
                 )
-                values = evaluate_derivatives(kernel, boundary, requested, arguments)
-                value = values[0] if known is None else known
+                values = evaluate_derivatives(
+                    kernel, boundary, requested, arguments, value, closed
+                )
+                result = values[0] if known is None else known
                 following = dict(zip(needed, values[1:], strict=True))
             ctx.index = index  # type: ignore[attr-defined]
             ctx.following = following  # type: ignore[attr-defined]
             ctx.save_for_backward(*arguments)
-            return value
+            return result
 
         @staticmethod
         def backward(  # type: ignore[override]
@@ -290,6 +361,7 @@ def make_derivative_function(
 
 __all__ = [
     "BoundaryRule",
+    "ClosedPartial",
     "Derivative",
     "Kernel",
     "MultiIndex",

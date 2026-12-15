@@ -15,7 +15,10 @@ the continued fraction of Abramowitz and Stegun 26.5.8,
     I_x(a, b) = \\frac{x^a (1 - x)^b}{a B(a, b)}
     \\cfrac{1}{1 + \\cfrac{d_1}{1 + \\cfrac{d_2}{1 + \\cdots}}},
 
-by the modified Lentz method. The orientation chosen is the one in which
+evaluated from a fixed depth outward for the whole batch at once, beside a
+copy a few levels shallower that confirms the depth suffices. The depth is
+chosen once per batch from the shapes, so the evaluation is a fixed
+sequence of whole-tensor operations with one check. The orientation chosen is the one in which
 the fraction converges fastest (``x < (a + 1) / (a + b + 2)``); where that
 gives a value above one half and the shape is at most one, the value may be
 arbitrarily near one, and its complement is summed directly by the power
@@ -42,12 +45,22 @@ from quivers.special._elementary import lgamma1p
 _STIRLING_SHAPE = 10.0
 _HALF_LOG_TWO_PI = 0.5 * math.log(2.0 * math.pi)
 
-#: Steps of the continued fraction between convergence checks.
-FRACTION_CHUNK = 16
-
-#: The bound on continued-fraction steps; the slowest case, ``x`` near the
-#: mean with both shapes large, needs a few times ``sqrt(max(a, b))``.
+#: The bound on continued-fraction depth; the slowest case, ``x`` near the
+#: mean with both shapes large, needs a few times ``sqrt(b x)`` levels.
 FRACTION_LIMIT = 100_000
+
+#: Levels by which the checking evaluation of the continued fraction is
+#: shallower than the evaluation returned.
+FRACTION_CHECK = 4
+
+#: The relative difference between the two depths at which a fraction counts
+#: as settled.
+SETTLED = 4.0 * EPSILON
+
+#: The depths a batch is evaluated at: each about half again the last, so a
+#: batch evaluates at most half again the depth its slowest element needs
+#: and a traced graph has few distinct depths.
+_DEPTHS = (12, 16, 24, 32, 48, 64, 96, 128, 192, 256)
 
 #: Steps of the power series of the complement between convergence checks.
 SERIES_STEPS = 64
@@ -172,24 +185,74 @@ def log_prefactor(
     )
 
 
-_TINY = 1e-300
-"""The magnitude the modified Lentz method puts in place of a zero divisor."""
-
-
-def _away_from_zero(value: torch.Tensor) -> torch.Tensor:
-    """``value``, with magnitudes below ``_TINY`` replaced by ``_TINY``.
+def _depth(b: torch.Tensor, x: torch.Tensor) -> int:
+    """The depth at which to evaluate a batch of continued fractions first.
 
     Parameters
     ----------
-    value : torch.Tensor
-        A Lentz divisor.
+    b : torch.Tensor
+        The second shapes, in the orientation evaluated.
+    x : torch.Tensor
+        The points, below the mean ``(a + 1) / (a + b + 2)``.
 
     Returns
     -------
-    torch.Tensor
-        The divisor, kept off zero as the modified Lentz method requires.
+    int
+        A depth from ``_DEPTHS``, or a power of two beyond them: the
+        fraction needs about ``12 + 2.5 sqrt(b x)`` levels to binary64
+        precision (fitted over shapes from ``1e-5`` to ``3e4``), and the
+        batch is evaluated at the largest element's need.
     """
-    return torch.where(value.abs() < _TINY, _TINY, value)
+    need = 12.0 + 2.5 * math.sqrt(float((b * x).detach().max()))
+    for depth in _DEPTHS:
+        if depth >= need:
+            return depth
+    return 1 << math.ceil(math.log2(need))
+
+
+def _backward(
+    a: torch.Tensor, b: torch.Tensor, x: torch.Tensor, depth: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The continued fraction at a depth and ``FRACTION_CHECK`` levels shallower.
+
+    Parameters
+    ----------
+    a, b : torch.Tensor
+        Positive shapes.
+    x : torch.Tensor
+        Points below the mean ``(a + 1) / (a + b + 2)``.
+    depth : int
+        The number of pairs of partial numerators ``d_{2m}, d_{2m+1}``.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        ``1 / (1 + d_1 / (1 + d_2 / (1 + ...)))`` truncated after ``depth``
+        pairs, and the same truncated ``FRACTION_CHECK`` pairs earlier, each
+        evaluated from its innermost level outward, which is stable for a
+        fraction whose tails converge.
+    """
+    m = torch.arange(1, depth + 1, dtype=x.dtype, device=x.device)
+    shape, other, point, both = (
+        a.unsqueeze(-1),
+        b.unsqueeze(-1),
+        x.unsqueeze(-1),
+        (a + b).unsqueeze(-1),
+    )
+    twice = shape + 2.0 * m
+    even = (other - m) * m * point / ((twice - 1.0) * twice)
+    odd = -(shape + m) * (both + m) * point / (twice * (twice + 1.0))
+    # Row 0 is the fraction to `depth`; row 1 drops its last levels.
+    kept = (m <= depth - FRACTION_CHECK).to(x.dtype)
+    evens = torch.stack((even, even * kept)).unbind(-1)
+    odds = torch.stack((odd, odd * kept)).unbind(-1)
+    tail = torch.zeros((2, *x.shape), dtype=x.dtype, device=x.device)
+    for level in range(depth - 1, -1, -1):
+        tail = odds[level] / (1.0 + tail)
+        tail = evens[level] / (1.0 + tail)
+    first = -(a + b) * x / (a + 1.0)
+    fraction = 1.0 / (1.0 + first / (1.0 + tail))
+    return fraction[0], fraction[1]
 
 
 def _fraction(
@@ -213,52 +276,27 @@ def _fraction(
     Raises
     ------
     NonConvergence
-        If an element has not converged in ``FRACTION_LIMIT`` steps.
+        If the fraction at some element does not settle to binary64
+        precision by depth ``FRACTION_LIMIT``.
     """
-    total = a + b
-    c = torch.ones_like(x)
-    d = 1.0 / _away_from_zero(1.0 - total * x / (a + 1.0))
-    h = d
-    converged = torch.zeros_like(x, dtype=torch.bool)
-    offsets = torch.arange(FRACTION_CHUNK, dtype=x.dtype, device=x.device)
-    shape, other, point, both = (
-        a.unsqueeze(-1),
-        b.unsqueeze(-1),
-        x.unsqueeze(-1),
-        total.unsqueeze(-1),
-    )
-    first = 1
+    depth = _depth(b, x)
     while True:
-        # The chunk's partial numerators `d_{2m}` and `d_{2m+1}`, for every
-        # `m` of the chunk at once.
-        m = first + offsets
-        twice = 2.0 * m
-        even = (other - m) * m * point / ((shape + twice - 1.0) * (shape + twice))
-        odd = -(shape + m) * (both + m) * point / (
-            (shape + twice) * (shape + twice + 1.0)
-        )
-        for step in range(FRACTION_CHUNK):
-            d = 1.0 / _away_from_zero(d * even[..., step] + 1.0)
-            c = _away_from_zero(even[..., step] / c + 1.0)
-            factor = d * c
-            d = 1.0 / _away_from_zero(d * odd[..., step] + 1.0)
-            c = _away_from_zero(odd[..., step] / c + 1.0)
-            delta = d * c
-            # A converged element keeps its value: further steps would only
-            # add rounding, and past the fraction's useful length can
-            # underflow.
-            h = torch.where(converged, h, h * factor * delta)
-            converged = converged | ((delta.detach() - 1.0).abs() <= EPSILON)
-        first += FRACTION_CHUNK
-        if bool(converged.all()):
+        value, check = _backward(a, b, x, depth)
+        # Two depths whose roundings differ agree to a few units in the
+        # last place once the fraction has settled.
+        settled = (
+            value.detach() - check.detach()
+        ).abs() <= SETTLED * value.detach().abs()
+        if bool(settled.all()):
             break
-        if first > FRACTION_LIMIT:
+        if depth >= FRACTION_LIMIT:
             raise NonConvergence(
-                f"the incomplete beta continued fraction did not converge in "
-                f"{FRACTION_LIMIT} steps at {int((~converged).sum())} of "
-                f"{converged.numel()} arguments"
+                f"the incomplete beta continued fraction did not settle by "
+                f"depth {FRACTION_LIMIT} at {int((~settled).sum())} of "
+                f"{settled.numel()} arguments"
             )
-    return log_prefactor(a, b, x, y) - torch.log(a) + torch.log(h)
+        depth = min(2 * depth, FRACTION_LIMIT)
+    return log_prefactor(a, b, x, y) - torch.log(a) + torch.log(value)
 
 
 def lgamma_shift(b: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
@@ -388,7 +426,7 @@ def log_incomplete_beta(
 
 
 __all__ = [
-    "FRACTION_CHUNK",
+    "FRACTION_CHECK",
     "FRACTION_LIMIT",
     "SERIES_STEPS",
     "lgamma_shift",
