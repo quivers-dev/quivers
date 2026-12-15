@@ -248,6 +248,7 @@ from quivers.dsl.step_resolution import (
 from quivers.dsl.family_schemas import FAMILY_ALIASES, PARAMETER_ALIASES
 from quivers.dsl.pure_builtins import EAGER_BUILTINS
 from quivers.dsl.kernel_options import literal_option
+from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelAbort
 from quivers.program import Program
@@ -1387,6 +1388,77 @@ _LET_SPECIAL_CALLS: frozenset[str] = frozenset(
         INDEX_FOLD_CALL,
     }
 )
+
+
+type _LetClosure = Callable[[dict], LetValue]
+"""A compiled let expression: a function of the environment."""
+
+
+def _applied(
+    function: Callable[..., LetValue], arguments: tuple[_LetClosure, ...]
+) -> _LetClosure:
+    """A call of a function resolved at compile time on compiled arguments.
+
+    The common arities get closures of their own, so a call evaluates its
+    arguments and applies the function with no further Python work.
+
+    Parameters
+    ----------
+    function : Callable[..., LetValue]
+        The function applied.
+    arguments : tuple[_LetClosure, ...]
+        The compiled arguments, in order.
+
+    Returns
+    -------
+    _LetClosure
+        The compiled call.
+    """
+    if len(arguments) == 0:
+        return lambda _env: function()
+    if len(arguments) == 1:
+        (first,) = arguments
+        return lambda env: function(first(env))
+    if len(arguments) == 2:
+        first, second = arguments
+        return lambda env: function(first(env), second(env))
+    if len(arguments) == 3:
+        first, second, third = arguments
+        return lambda env: function(first(env), second(env), third(env))
+    return lambda env: function(*[argument(env) for argument in arguments])
+
+
+def _builtin_applied(
+    name: str, function: Callable[..., LetValue], arguments: tuple[_LetClosure, ...]
+) -> _LetClosure:
+    """A call of a builtin of the eager table, its misuse named.
+
+    Parameters
+    ----------
+    name : str
+        The builtin's name, for the diagnostic.
+    function : Callable[..., LetValue]
+        Its eager implementation.
+    arguments : tuple[_LetClosure, ...]
+        The compiled arguments, in order.
+
+    Returns
+    -------
+    _LetClosure
+        The compiled call.
+    """
+    call = _applied(function, arguments)
+
+    def _builtin_call(env: dict) -> LetValue:
+        try:
+            return call(env)
+        except TypeError as error:
+            raise CompileError(
+                f"builtin {name!r} does not accept "
+                f"{len(arguments)} argument(s): {error}"
+            ) from error
+
+    return _builtin_call
 
 
 def _family_log_prob(arguments: list[LetValue]) -> torch.Tensor:
@@ -9374,23 +9446,24 @@ class _ProgramsMixin:
             if node.arg_names:
                 # A tensor kernel takes its operands positionally or by
                 # name, and its static options by name as host literals.
-                kernel = EAGER_BUILTINS[func_name]
-                operand_names = {
+                # The options are bound once, here, so a call only runs the
+                # kernel on its operands.
+                declared = tuple(
                     operand.name for operand in TENSOR_KERNELS[func_name].operands
-                }
-                positional = tuple(
+                )
+                positional = [
                     fn
                     for name, fn in zip(node.arg_names, arg_fns, strict=True)
                     if not name
-                )
+                ]
                 named_operands = {
                     name: fn
                     for name, fn in zip(node.arg_names, arg_fns, strict=True)
-                    if name in operand_names
+                    if name in declared
                 }
                 options: dict[str, bool | int | float | str] = {}
                 for name, argument in zip(node.arg_names, node.args, strict=True):
-                    if not name or name in operand_names:
+                    if not name or name in declared:
                         continue
                     literal = literal_option(argument)
                     if literal is None:
@@ -9398,15 +9471,18 @@ class _ProgramsMixin:
                             f"{func_name}'s option {name!r} is static: write a literal"
                         )
                     options[name] = literal
-
-                def _kernel_call(env: dict):
-                    return kernel(
-                        *(fn(env) for fn in positional),
-                        **{name: fn(env) for name, fn in named_operands.items()},
-                        **options,
+                ordered = list(positional)
+                for operand_name in declared[len(positional) :]:
+                    if operand_name not in named_operands:
+                        break
+                    ordered.append(named_operands.pop(operand_name))
+                if named_operands:
+                    raise CompileError(
+                        f"{func_name}'s operand(s) "
+                        f"{', '.join(repr(name) for name in named_operands)} follow "
+                        "an operand the call omits"
                     )
-
-                return _kernel_call
+                return _applied(bound_kernel(func_name, options), tuple(ordered))
 
             # Built-in tensor operations.  Covers the standard
             # `torch.nn.functional` activation pool, common
@@ -9448,6 +9524,17 @@ class _ProgramsMixin:
                             f"call to {func_name!r}: expected {_arity} "
                             f"positional argument(s), got {len(arg_fns)}"
                         )
+
+            if (
+                func_name in _TENSOR_BUILTINS
+                and func_name not in _LET_SPECIAL_CALLS
+                and not (func_name == "logsumexp" and len(arg_fns) > 1)
+            ):
+                # A builtin the call reaches directly: resolved here, once,
+                # so a call evaluates its arguments and applies it.
+                return _builtin_applied(
+                    func_name, _TENSOR_BUILTINS[func_name], tuple(arg_fns)
+                )
 
             def _call(env: dict):
                 # Higher-order combinators come first; they consume
