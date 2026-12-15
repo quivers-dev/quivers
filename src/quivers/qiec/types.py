@@ -390,9 +390,7 @@ def _from_polynomial(polynomial: Mapping[_Monomial, int]) -> IndexTerm:
     for monomial, coefficient in polynomial.items():
         if not monomial or coefficient == 0:
             continue
-        summand = (
-            monomial[0] if len(monomial) == 1 else IndexProduct(factors=monomial)
-        )
+        summand = monomial[0] if len(monomial) == 1 else IndexProduct(factors=monomial)
         summands.extend([summand] * coefficient)
     if not summands:
         return IndexLiteral(value=constant, sort=NAT)
@@ -462,6 +460,58 @@ def multiply_indices(*terms: IndexTerm) -> IndexTerm:
                 )
         product = expanded
     return _from_polynomial(product)
+
+
+def divide_indices(dividend: IndexTerm, divisor: IndexTerm) -> IndexTerm | None:
+    """The exact quotient of a size by a monomial size, if it exists.
+
+    The divisor is a positive constant times a product of variables; each
+    monomial of the dividend is divided by it, and the quotient exists when
+    every division leaves a nonnegative integer coefficient and no negative
+    power. A quotient so found is the only one, since a size polynomial is a
+    product of its quotient and divisor exactly as written.
+
+    Parameters
+    ----------
+    dividend : IndexTerm
+        A Nat size.
+    divisor : IndexTerm
+        A positive Nat literal, a variable, a product, or a literal multiple
+        of one, as a canonical sum of equal monomials.
+
+    Returns
+    -------
+    IndexTerm or None
+        The quotient, with ``multiply_indices(quotient, divisor)`` equal to
+        ``dividend``; ``None`` when the division is not exact or the
+        divisor is not a positive monomial.
+
+    Raises
+    ------
+    TypeError
+        If either term is not a Nat literal, variable, product, or sum.
+    """
+    terms = [
+        (monomial, coefficient)
+        for monomial, coefficient in _polynomial(divisor).items()
+        if coefficient
+    ]
+    if len(terms) != 1:
+        return None
+    ((factors, scale),) = terms
+    quotient: dict[_Monomial, int] = {}
+    for monomial, coefficient in _polynomial(dividend).items():
+        if not coefficient:
+            continue
+        remaining = list(monomial)
+        for factor in factors:
+            if factor not in remaining:
+                return None
+            remaining.remove(factor)
+        if coefficient % scale:
+            return None
+        quotient[tuple(remaining)] = coefficient // scale
+    return _from_polynomial(quotient)
 
 
 def index_variables(term: IndexTerm) -> tuple[IndexVariable, ...]:
@@ -1132,7 +1182,7 @@ REAL = TypeApplication(constructor=TypeConstructorRef.builtin("Real"))
 """The real-number type."""
 COMPLEX = TypeApplication(constructor=TypeConstructorRef.builtin("Complex"))
 """The complex-number type, a pair of reals with the field operations of ℂ."""
-STRING =TypeApplication(constructor=TypeConstructorRef.builtin("String"))
+STRING = TypeApplication(constructor=TypeConstructorRef.builtin("String"))
 """The string type."""
 
 SCALAR_TYPES: Mapping[str, TypeApplication] = MappingProxyType(
@@ -1682,6 +1732,7 @@ __all__ = [
     "index_sort",
     "index_variables",
     "map_index_variables",
+    "divide_indices",
     "multiply_indices",
     "product_type",
     "bind_effect_rows",

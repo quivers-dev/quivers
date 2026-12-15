@@ -88,6 +88,8 @@ from quivers.qiec.terms import (
     RecordValue,
     Reduction,
     ReductionOperator,
+    KernelOptionValue,
+    TensorKernel,
     TupleValue,
     Value,
     Var,
@@ -113,8 +115,13 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
     VariantType,
+    divide_indices,
+    product_type,
     render_axis,
+    render_static,
 )
+from quivers.qiec.kernel_application import checked_options, kernel_result_type
+from quivers.qiec.tensor_kernels import KernelTypeError
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -748,9 +755,214 @@ class _AxisElaboration:
                 static_bindings,
                 path,
             )
+        if (
+            isinstance(authored, surface.LetExprCall)
+            and authored.func == "unflatten"
+            and authored.func not in self._lambda_macros
+            and authored.func not in self.computation_signatures
+            and context.local_type(authored.func) is None
+        ):
+            return self._lower_unflatten(
+                authored, scope, context, static_bindings, path
+            )
         return _RowElaboration._lower_value(
             self, authored, scope, context, static_bindings, path, expected
         )
+
+    def _lower_unflatten(
+        self: _Elaborator,
+        authored: surface.LetExprCall,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Lower ``unflatten(x)``, splitting a product axis into two.
+
+        A named product axis is split into its outermost factor type and the
+        product of the rest, read from its type. A positional axis is split
+        at the written ``inner`` extent, or ``outer``, or both; an omitted
+        factor is the exact quotient of the axis by the written one. The
+        split axes are put in canonical order.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the call.
+
+        Returns
+        -------
+        Value
+            The checked kernel application, canonically ordered.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the call is malformed, writes a factor of a named axis, omits
+            both factors of a positional one, or names factors whose product
+            is not the axis.
+        """
+        names = authored.arg_names or ("",) * len(authored.args)
+        operand_node: surface.LetExprNode | None = None
+        given: dict[str, KernelOptionValue] = {}
+        for name, argument in zip(names, authored.args, strict=True):
+            if name in ("", "x"):
+                if operand_node is not None:
+                    self._fail(
+                        authored,
+                        "unflatten takes one operand",
+                        code="kernel:unflatten:arguments",
+                    )
+                operand_node = argument
+                continue
+            if name in given:
+                self._fail(
+                    authored,
+                    f"unflatten's option {name!r} is given twice",
+                    code="kernel:unflatten:arguments",
+                )
+            given[name] = self._kernel_option(
+                authored, name, argument, scope, static_bindings
+            )
+        if operand_node is None:
+            self._fail(
+                authored,
+                "unflatten is missing its operand 'x'",
+                code="kernel:unflatten:arity",
+            )
+        operand = self._lower_value(
+            operand_node, scope, context, static_bindings, (*path, 0)
+        )
+        operand_type = self._value_type(operand, context, operand_node)
+        split = tensor_shape(operand_type)
+        axis = given.get("axis", -1)
+        if split is None or not split[1]:
+            self._fail(
+                authored,
+                f"unflatten splits an axis of a tensor, not "
+                f"{self._render(operand_type)}",
+                code="kernel:unflatten:operand",
+            )
+        dimensions = tuple(split[1])
+        if (
+            not isinstance(axis, int)
+            or isinstance(axis, bool)
+            or not -len(dimensions) <= axis < len(dimensions)
+        ):
+            self._fail(
+                authored,
+                f"unflatten acts at axis {axis!r}, which a tensor of "
+                f"{len(dimensions)} axes does not have",
+                code="kernel:unflatten:axis",
+            )
+        dimension = dimensions[axis % len(dimensions)]
+        given.update(self._unflatten_factors(authored, dimension, given))
+        try:
+            options = checked_options("unflatten", (operand_type,), given)
+            result = kernel_result_type("unflatten", (operand_type,), options)
+        except KernelTypeError as error:
+            self._fail(authored, error.message, code=error.code)
+        value = TensorKernel(
+            kernel="unflatten",
+            arguments=(operand,),
+            options=options,
+            result_type=result,
+        )
+        return self._canonical(value, result, context, authored, path)
+
+    def _unflatten_factors(
+        self: _Elaborator,
+        authored: surface.LetExprCall,
+        dimension: IndexTerm,
+        given: Mapping[str, KernelOptionValue],
+    ) -> dict[str, KernelOptionValue]:
+        """The ``outer`` and ``inner`` factors an ``unflatten`` splits into.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call, blamed on failure.
+        dimension : IndexTerm
+            The axis split.
+        given : Mapping[str, KernelOptionValue]
+            The options the call wrote.
+
+        Returns
+        -------
+        dict[str, KernelOptionValue]
+            Both factors.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a named axis is given a factor or is no product, or a
+            positional one is given neither factor or one it is no multiple
+            of.
+        """
+        written = {name: given[name] for name in ("outer", "inner") if name in given}
+        if isinstance(dimension, AxisExtent | AbstractAxisExtent):
+            if written:
+                self._fail(
+                    authored,
+                    f"unflatten reads the factors of {render_axis(dimension.axis)} "
+                    "from its type; outer and inner are written only for a "
+                    "positional axis",
+                    code="kernel:unflatten:option",
+                )
+            components = (
+                product_components(dimension.axis)
+                if isinstance(dimension.axis, TypeExpr.__value__)
+                else None
+            )
+            if components is None:
+                self._fail(
+                    authored,
+                    f"unflatten splits a product axis, and "
+                    f"{render_axis(dimension.axis)} is not a product",
+                    code="kernel:unflatten:extent",
+                )
+            rest = (
+                components[1] if len(components) == 2 else product_type(*components[1:])
+            )
+            tables = self._declaration_tables()
+            return {
+                "outer": axis_extent(cast(AxisType, components[0]), tables),
+                "inner": axis_extent(cast(AxisType, rest), tables),
+            }
+        if not written:
+            self._fail(
+                authored,
+                f"unflatten splits the positional axis {render_static(dimension)} "
+                "at a written extent: give inner, outer, or both",
+                code="kernel:unflatten:option",
+            )
+        factors: dict[str, KernelOptionValue] = dict(written)
+        for name, other in (("outer", "inner"), ("inner", "outer")):
+            if name in factors:
+                continue
+            known = factors[other]
+            quotient = (
+                None
+                if isinstance(known, bool | int | float | str)
+                else divide_indices(dimension, known)
+            )
+            if quotient is None:
+                self._fail(
+                    authored,
+                    f"unflatten splits {render_static(dimension)}, which is not "
+                    f"a multiple of {render_static(cast(IndexTerm, known))}",
+                    code="kernel:unflatten:extent",
+                )
+            factors[name] = quotient
+        return factors
 
     def _tabulate(
         self: _Elaborator,
