@@ -41,8 +41,10 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     PrimitiveApplication,
+    Projection,
     Reduction,
     TensorValue,
+    TupleValue,
     Value,
     Var,
 )
@@ -154,6 +156,7 @@ class _Classifier:
         self.rank = _rank(Var(local=state))
         self.log = log
         self.env: dict[str, _Class] = {state.name: "log" if log else "diagonal"}
+        self.tuples: dict[str, tuple[_Class | None, ...]] = {}
 
     def stateful(self) -> frozenset[str]:
         """The names of the locals that depend on the state.
@@ -183,17 +186,33 @@ class _Classifier:
             return "constant"
         if isinstance(value, Var):
             return self.env.get(value.local.name, "constant")
+        if isinstance(value, Projection):
+            items = self.components(value.value)
+            if items is None or not 0 <= value.position < len(items):
+                return None
+            return items[value.position]
         if isinstance(value, LetValue):
-            saved = dict(self.env)
+            saved = dict(self.env), dict(self.tuples)
             try:
                 for binding in value.bindings:
+                    name = binding.binder.name
+                    if isinstance(binding.value, TupleValue):
+                        items = self.components(binding.value)
+                        if items is None:
+                            return None
+                        self.tuples[name] = items
+                        moving: list[_Class] = [
+                            held for held in items if held in _MOVING
+                        ]
+                        self.env[name] = moving[0] if moving else "constant"
+                        continue
                     held = self.of(binding.value)
                     if held is None:
                         return None
-                    self.env[binding.binder.name] = held
+                    self.env[name] = held
                 return self.of(value.body)
             finally:
-                self.env = saved
+                self.env, self.tuples = saved
         if self.log:
             return self.log_of(value)
         return self.real_of(value)
@@ -240,6 +259,27 @@ class _Classifier:
         if isinstance(value, TensorValue):
             classes = [self.item(item) for item in value.items]
             return None if any(held is None for held in classes) else "dense"
+        return None
+
+    def components(self, value: object) -> tuple[_Class | None, ...] | None:
+        """Classify the components of a tuple term.
+
+        Parameters
+        ----------
+        value : object
+            A tuple, or a local bound to one in the step; anything else,
+            literal data included, is not a tuple the step builds.
+
+        Returns
+        -------
+        tuple[_Class | None, ...] | None
+            The class of each component, or ``None`` when the term is not
+            a tuple the step builds.
+        """
+        if isinstance(value, TupleValue):
+            return tuple(self.item(item) for item in value.items)
+        if isinstance(value, Var):
+            return self.tuples.get(value.local.name)
         return None
 
     def item(self, item: object) -> _Class | None:

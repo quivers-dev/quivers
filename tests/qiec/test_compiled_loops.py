@@ -6,7 +6,7 @@ step is affine (or linear in the log semiring) as a blocked scan. Each test
 here holds the compiled form to the machine's evaluation of the same term:
 values on random inputs, gradients against the sequential loop, the
 recurrence families that are recognized and the steps that are not, and the
-routing of programs whose loops take function arguments onto the compiled
+routing of programs whose loops apply function values onto the compiled
 plan.
 """
 
@@ -19,6 +19,7 @@ import torch
 
 import quivers.qiec.recurrences as recurrences
 from quivers.dsl import loads
+from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.effects.joint_plan import JointPlan, compiled_joint
 from quivers.qiec import invoke_entry
 from quivers.qiec.loops import compile_loop
@@ -325,18 +326,45 @@ ODE_STEPS = 12
 ODE_STEP = 0.05
 
 
+#: Fixed-step methods as higher-order computations, the step of each a
+#: computation applying the field it is passed, scanned over the times.
+METHODS = """
+define euler_step(f : Real * Real[Fin 2] -> Real[Fin 2] !{}, h : Real, t : Real, x : Real[Fin 2]) : Real[Fin 2] !{} =
+    return x + h * f(t, x)
+
+define midpoint_step(f : Real * Real[Fin 2] -> Real[Fin 2] !{}, h : Real, t : Real, x : Real[Fin 2]) : Real[Fin 2] !{} =
+    let k1 = f(t, x)
+    return x + h * f(t + 0.5 * h, x + 0.5 * h * k1)
+
+define heun_step(f : Real * Real[Fin 2] -> Real[Fin 2] !{}, h : Real, t : Real, x : Real[Fin 2]) : Real[Fin 2] !{} =
+    let k1 = f(t, x)
+    let k2 = f(t + h, x + h * k1)
+    return x + 0.5 * h * (k1 + k2)
+
+define rk4_step(f : Real * Real[Fin 2] -> Real[Fin 2] !{}, h : Real, t : Real, x : Real[Fin 2]) : Real[Fin 2] !{} =
+    let k1 = f(t, x)
+    let k2 = f(t + 0.5 * h, x + 0.5 * h * k1)
+    let k3 = f(t + 0.5 * h, x + 0.5 * h * k2)
+    let k4 = f(t + h, x + h * k3)
+    return x + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+
+define linear_field(a : Real[Fin 2, Fin 2], b : Real[Fin 2]) : Real * Real[Fin 2] -> Real[Fin 2] !{} =
+    return p -> matmul(a, p[1]) + b
+"""
+
+
 def _ode_program(method: str, field: str) -> str:
-    """A program integrating a field by one of std.ode's fixed-step methods.
+    """A program integrating a field by a fixed-step method written as a scan.
 
     Parameters
     ----------
     method : str
-        The method's name in ``std.ode``.
+        The method: ``euler``, ``midpoint``, ``heun`` or ``rk4``, whose
+        step `METHODS` defines.
     field : str
         The field: ``logistic``, a computation the program defines; or a
         call that returns a function value, ``closed(0.0)`` (the logistic
-        field as a function value) or ``std.ode.linear_field`` of ``a``
-        and ``b``.
+        field as a function value) or ``linear_field(a, b)``.
 
     Returns
     -------
@@ -347,11 +375,9 @@ def _ode_program(method: str, field: str) -> str:
     binding = "" if named else f"    let f <- {field}\n"
     name = field if named else "f"
     return f"""
-import std.ode as O
-
 object Step : FinSet {ODE_STEPS}
 object One : FinSet 1
-
+{METHODS}
 define logistic(t : Real, x : Real[Fin 2]) : Real[Fin 2] !{{}} =
     return x * (1.0 - x) + 0.0 * t
 
@@ -359,7 +385,7 @@ define closed(c : Real) : Real * Real[Fin 2] -> Real[Fin 2] !{{}} =
     return p -> p[1] * (1.0 - p[1]) + 0.0 * p[0] + c
 
 define trajectory(a : Real[Fin 2, Fin 2], b : Real[Fin 2], ts : Real[Fin {ODE_STEPS}], x0 : Real[Fin 2]) : Real[Fin {ODE_STEPS}, Fin 2] !{{}} =
-{binding}    let xs <- O.{method}[2, {ODE_STEPS}]({name}, {ODE_STEP}, x0, ts)
+{binding}    let xs <- scan(ts, x0, x -> t -> {method}_step({name}, {ODE_STEP}, t, x))
     return xs
 
 program growth(a : Real[Fin 2, Fin 2], b : Real[Fin 2], ts : Real[Fin Step], x0 : Real[Fin 2]) : One -> One
@@ -426,9 +452,7 @@ def _ode_reference(
 
 
 @pytest.mark.parametrize("method", ["euler", "midpoint", "heun", "rk4"])
-@pytest.mark.parametrize(
-    "field", ["logistic", "closed(0.0)", "O.linear_field[2](a, b)"]
-)
+@pytest.mark.parametrize("field", ["logistic", "closed(0.0)", "linear_field(a, b)"])
 def test_a_loop_over_a_function_argument_runs_on_the_compiled_plan(
     method: str, field: str
 ) -> None:
@@ -449,3 +473,67 @@ def test_a_loop_over_a_function_argument_runs_on_the_compiled_plan(
     assert value.dtype == torch.float64
     expected = _ode_reference(method, field, values)
     torch.testing.assert_close(value.reshape(()), expected, rtol=1e-12, atol=1e-12)
+
+
+CHOSEN = """
+object Step : FinSet 5
+object One : FinSet 1
+
+define grow(c : Real) : Real * Real[Fin 1] -> Real[Fin 1] !{} =
+    return p -> c * p[1]
+
+define shrink(c : Real) : Real * Real[Fin 1] -> Real[Fin 1] !{} =
+    return p -> -1.0 * c * p[1]
+
+define rk4_step(f : Real * Real[Fin 1] -> Real[Fin 1] !{}, h : Real, t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
+    let k1 = f(t, x)
+    let k2 = f(t + 0.5 * h, x + 0.5 * h * k1)
+    let k3 = f(t + 0.5 * h, x + 0.5 * h * k2)
+    let k4 = f(t + h, x + h * k3)
+    return x + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+
+define pick(c : Real) : Real * Real[Fin 1] -> Real[Fin 1] !{} =
+    if c > 0.0 then
+        let f <- grow(c)
+        return f
+    else
+        let f <- shrink(c)
+        return f
+
+define trajectory(c : Real, ts : Real[Fin 5], x0 : Real[Fin 1]) : Real[Fin 5, Fin 1] !{} =
+    let f <- pick(c)
+    let xs <- scan(ts, x0, x -> t -> rk4_step(f, 0.1, t, x))
+    return xs
+
+program growth(c : Real, ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
+    let path <- trajectory(c, ts, x0)
+    let level = map(path, row -> row[0])
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Step <- Normal(loc=level, scale=0.1)
+    return w
+
+export growth
+"""
+
+
+@pytest.mark.parametrize("c", [0.7, -0.7])
+def test_a_loop_over_a_function_chosen_at_run_time_runs_on_the_compiled_plan(
+    c: float,
+) -> None:
+    program = loads(CHOSEN).morphism
+    assert isinstance(program, MonadicProgram)
+    values = {
+        "c": torch.tensor(c, dtype=torch.float64),
+        "ts": torch.arange(5, dtype=torch.float64) * 0.1,
+        "x0": torch.tensor([0.5], dtype=torch.float64),
+        "w": torch.zeros(1, dtype=torch.float64),
+        "y": torch.linspace(0.4, 0.6, 5, dtype=torch.float64),
+    }
+    run = torch.zeros(1, 1)
+    assert isinstance(compiled_joint(program, run, dict(values)), JointPlan)
+    value = program.log_joint(run, dict(values))
+    expected = REFERENCE_EVALUATOR.log_joint(program, run, dict(values))
+    assert value.dtype == torch.float64
+    torch.testing.assert_close(
+        value.reshape(()), expected.reshape(()), rtol=1e-12, atol=1e-12
+    )
