@@ -1,4 +1,4 @@
-import { el, initials } from "./dom.js";
+import { avatarIcon, el, initials } from "./dom.js";
 import { handleInput } from "./handle-input.js";
 import { handleName, identity, METADATA, PROFILE, reference } from "./catalog.js";
 import { recordEditScope, recordWriteCollections } from "./record-edit.js";
@@ -63,7 +63,7 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
     dialog.append(form);
     root.append(dialog);
 
-    let session, writable = new Set(), blobURL, boot;
+    let session, writable = new Set(), boot;
     function notify(text) {
         notice.textContent = text;
         notice.hidden = !text;
@@ -79,8 +79,6 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
         return element;
     }
     function paint() {
-        if (blobURL) URL.revokeObjectURL(blobURL);
-        blobURL = undefined;
         if (!session) {
             host.replaceChildren(button("Sign in", () => {
                 message.textContent = "";
@@ -93,8 +91,7 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
         const menu = el("details", null, "qv-account-menu");
         const summary = el("summary");
         summary.setAttribute("aria-label", "Account menu");
-        const fallback = el("span", "?", "qv-avatar");
-        fallback.setAttribute("aria-hidden", "true");
+        const fallback = avatarIcon(did, registry.avatar(did));
         summary.append(fallback);
         const links = el("div");
         const profile = el("a", "Publisher profile");
@@ -129,23 +126,6 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
             if (!menu.isConnected || !handle) return;
             fallback.textContent = initials(handle);
             summary.setAttribute("aria-label", "Account menu for @" + handle);
-        });
-        void registry.avatar(did).then(avatar => {
-            if (!menu.isConnected || !avatar || signal.aborted) return;
-            const image = el("img", null, "qv-avatar");
-            image.alt = "";
-            image.referrerPolicy = "no-referrer";
-            const fromRepository = typeof avatar !== "string";
-            const url = fromRepository ? URL.createObjectURL(avatar) : avatar;
-            if (fromRepository) blobURL = url;
-            image.onload = () => { if (menu.isConnected) fallback.replaceWith(image); };
-            image.onerror = () => {
-                if (blobURL === url) {
-                    URL.revokeObjectURL(url);
-                    blobURL = undefined;
-                }
-            };
-            image.src = url;
         });
     }
 
@@ -218,7 +198,6 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
         host.remove();
         notice.remove();
         dialog.remove();
-        if (blobURL) URL.revokeObjectURL(blobURL);
     }, { once: true });
 
     return {

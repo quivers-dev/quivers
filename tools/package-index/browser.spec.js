@@ -152,6 +152,8 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await page.setViewportSize({ width, height: 820 });
     const community = Promise.withResolvers();
     const errors = [], requests = [];
+    const portrait = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
+    let avatarReads = 0;
     page.on("request", req => requests.push(new URL(req.url()).pathname));
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", async route => {
@@ -181,6 +183,17 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
             return route.fulfill({ body, contentType: "text/plain" });
         }
         if (["constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) await community.promise;
+        if (url.hostname === "pds.example" && url.searchParams.get("collection") === "app.bsky.actor.profile" &&
+            url.searchParams.get("repo") === ALICE) {
+            avatarReads++;
+            return route.fulfill({ json: { uri: `at://${ALICE}/app.bsky.actor.profile/self`, value: {
+                $type: "app.bsky.actor.profile",
+                avatar: { $type: "blob", mimeType: "image/png", size: portrait.length, ref: { $link: "b" + "a".repeat(24) } },
+            } } });
+        }
+        if (url.hostname === "pds.example" && url.pathname.endsWith("/com.atproto.sync.getBlob")) {
+            return route.fulfill({ body: portrait, contentType: "image/png" });
+        }
         if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
             const data = respond(url.href);
             if (url.searchParams.get("collection") === METADATA && url.searchParams.get("repo") === ALICE) {
@@ -376,8 +389,14 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await expect(page.getByRole("group", { name: "Requires" }).getByRole("link")).toHaveAccessibleDescription(/@alice.example/);
     await indexViews.getByRole("link", { name: "Publishers" }).click();
     await expect(page.locator(".qv-publisher-row")).toHaveCount(2);
-    await page.getByRole("link", { name: "@alice.example" }).click();
+    const aliceRow = page.locator(".qv-publisher-row").filter({ has: page.getByRole("link", { name: "@alice.example" }) });
+    const bobRow = page.locator(".qv-publisher-row").filter({ has: page.getByRole("link", { name: "@bob.example" }) });
+    await expect(aliceRow.locator("img.qv-avatar")).toBeVisible();
+    await expect(bobRow.locator(".qv-avatar")).toHaveText("BE");
+    await aliceRow.getByRole("link", { name: "@alice.example" }).click();
     await expect(page.getByRole("heading", { name: "Alice", exact: true })).toBeVisible();
+    await expect(page.locator(".qv-publisher-title img.qv-avatar")).toBeVisible();
+    expect(avatarReads).toBe(1);
     await expect(page.getByText("Grammars for example languages.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
     await indexViews.getByRole("link", { name: "Packages", exact: true }).click();

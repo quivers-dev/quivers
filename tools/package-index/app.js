@@ -1,4 +1,4 @@
-import { editButton, el } from "./dom.js";
+import { avatarIcon, editButton, el } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
 import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA } from "./catalog.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
@@ -238,6 +238,10 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         return a;
     }
 
+    function publisherAvatar(did, name = publisherName(did)) {
+        return avatarIcon(name, client.avatar(did));
+    }
+
     function getReader(release) {
         if (!readers.has(release.uri)) readers.set(release.uri,
             import("./reader.js").then(({ reader }) => reader(release, signal))
@@ -381,7 +385,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 .map(([did, publications]) => ({ did, ...publications }));
             rows.sort((a, b) => (handles.get(a.did) || a.did).localeCompare(handles.get(b.did) || b.did));
             const page = pageSlice(rows, pageNumber);
-            container.append(rows.length ? publisherRows(page.items, { publisherLink }) :
+            container.append(rows.length ? publisherRows(page.items, { publisherLink, publisherAvatar }) :
                 empty(needle ? "No publishers match this search." : "No publishers found yet."));
             withPagination(container, page);
         } else {
@@ -474,7 +478,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const title = el("div", null, "qv-publisher-title");
         const heading = el("h1", profile.displayName || publisherName(did));
         heading.tabIndex = -1;
-        title.append(heading);
+        title.append(publisherAvatar(did, heading.textContent), heading);
         page.append(link("‹ Publishers", "?view=publishers"), title);
         if (profile.displayName) page.append(el("p", publisherName(did), "qv-identity"));
         if (profile.description) page.append(el("p", profile.description, "qv-publisher-bio"));

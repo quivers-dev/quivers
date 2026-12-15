@@ -298,6 +298,7 @@ export function workspacePublications(did, workspaces, releases, metadata = []) 
 
 export function registry(fetcher, signal) {
     const identities = new Map(), handles = new Map(), publishers = new Map(), workspacePublishers = new Map();
+    const avatars = new Map();
     const json = async address => JSON.parse(await readText(fetcher, address, signal, 5_000_000));
     async function resolve(did) {
         const url = identity(did);
@@ -353,7 +354,14 @@ export function registry(fetcher, signal) {
             throw new Error("Invalid package metadata record");
         return record;
     }
-    async function avatar(did) {
+    function avatar(did) {
+        if (!avatars.has(did)) {
+            if (avatars.size === 48) avatars.delete(avatars.keys().next().value);
+            avatars.set(did, readAvatar(did));
+        }
+        return avatars.get(did);
+    }
+    async function readAvatar(did) {
         try {
             const { base } = await account(did);
             const collection = "app.bsky.actor.profile";

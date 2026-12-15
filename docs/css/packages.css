@@ -62,7 +62,10 @@
 .qv-list-meta { justify-content: end; color: var(--qv-muted); font-size: .69rem; padding-top: .15rem; }
 #qv-packages .qv-list-main p { margin: .14rem 0 0; }
 #qv-packages .qv-by { color: var(--qv-muted); font-size: .7rem; }
-#qv-packages .qv-publisher-row span { color: var(--qv-muted); font-size: .72rem; }
+#qv-packages .qv-publisher-row { align-items: center; }
+#qv-packages .qv-publisher-row > span { color: var(--qv-muted); font-size: .72rem; }
+.qv-publisher-name { display: flex; align-items: center; gap: .5rem; }
+.qv-publisher-name .qv-avatar { font-size: .65rem; }
 .qv-package-link, .qv-publisher-link, .qv-package-head h1, .qv-modules a, .qv-identity, .qv-release code {
     overflow-wrap: anywhere;
 }
@@ -74,6 +77,7 @@
 .qv-guide-links { display: flex; flex-wrap: wrap; gap: .45rem 1.2rem; margin-top: 1.1rem; padding-top: .55rem; border-top: 1px solid var(--qv-faint); }
 #qv-packages .qv-guide-links a { font-size: .72rem; }
 .qv-publisher-title { display: flex; align-items: center; gap: .4rem; margin: .35rem 0; }
+.qv-publisher-title .qv-avatar { width: 2.2rem; height: 2.2rem; margin-inline-end: .15rem; font-size: .85rem; }
 #qv-packages .qv-publisher h1 { font-size: clamp(1.4rem, 2.8vw, 2rem); margin: 0; min-inline-size: 0; overflow-wrap: anywhere; }
 #qv-packages .qv-publisher h2 { margin: 1.1rem 0 .45rem; padding-top: .65rem; font-size: 1.12rem; }
 #qv-packages .qv-publisher > .qv-empty { margin-block: .35rem 0; padding: 0; }
@@ -251,6 +255,7 @@
 .qv-account-menu summary::-webkit-details-marker { display: none; }
 .qv-avatar {
     display: grid;
+    flex: none;
     place-items: center;
     width: 1.5rem;
     height: 1.5rem;

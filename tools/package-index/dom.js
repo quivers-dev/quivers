@@ -28,3 +28,23 @@ export function initials(label) {
     return (words.length > 1 ? Array.from(words[0])[0] + Array.from(words[1])[0] :
         Array.from(words[0]).slice(0, 2).join("")).toUpperCase();
 }
+
+export function avatarIcon(label, source) {
+    const fallback = el("span", initials(label), "qv-avatar");
+    fallback.setAttribute("aria-hidden", "true");
+    void source.then(avatar => {
+        if (!avatar || !fallback.isConnected) return;
+        const image = el("img", null, "qv-avatar");
+        image.alt = "";
+        image.referrerPolicy = "no-referrer";
+        const blob = typeof avatar !== "string";
+        const url = blob ? URL.createObjectURL(avatar) : avatar;
+        image.onload = () => {
+            fallback.replaceWith(image);
+            if (blob) URL.revokeObjectURL(url);
+        };
+        image.onerror = () => { if (blob) URL.revokeObjectURL(url); };
+        image.src = url;
+    });
+    return fallback;
+}

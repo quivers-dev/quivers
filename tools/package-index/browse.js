@@ -55,14 +55,16 @@ export function packageRows(items, { nodes, summary, publisherLink, open, versio
     return table;
 }
 
-export function publisherRows(items, { publisherLink }) {
+export function publisherRows(items, { publisherLink, publisherAvatar }) {
     const table = el("ul", null, "qv-catalog");
     for (const { did, packages, workspaces = [] } of items) {
         const row = el("li", null, "qv-publisher-row");
         const counts = [];
         if (packages.length) counts.push(packages.length + (packages.length === 1 ? " package" : " packages"));
         if (workspaces.length) counts.push(workspaces.length + (workspaces.length === 1 ? " workspace" : " workspaces"));
-        row.append(publisherLink(did), el("span", counts.join(", ")));
+        const name = el("div", null, "qv-publisher-name");
+        name.append(publisherAvatar(did), publisherLink(did));
+        row.append(name, el("span", counts.join(", ")));
         table.append(row);
     }
     return table;
