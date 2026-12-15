@@ -121,6 +121,7 @@ def _check(
     sizes: str,
     differentiate: tuple[str, ...],
     tolerance: Tolerance = _VALUES,
+    varying: tuple[str, ...] | None = None,
 ) -> None:
     run = torch.zeros(1, 1)
     parity.check(
@@ -131,6 +132,7 @@ def _check(
         sizes=sizes,
         tolerance=tolerance,
         differentiate=differentiate,
+        varying=varying,
         gradient_tolerance=_GRADIENTS,
     )
 
@@ -309,6 +311,7 @@ def test_realistic_sparse_solve(parity: ParityRecorder) -> None:
         inputs,
         f"{SIDE * SIDE} x {SIDE * SIDE} grid Laplacian, float64",
         (),
+        varying=("vals", "b", "s"),
     )
 
 

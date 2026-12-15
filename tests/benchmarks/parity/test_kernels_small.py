@@ -128,6 +128,7 @@ def _check(
     inputs: dict[str, torch.Tensor],
     sizes: str,
     differentiate: tuple[str, ...],
+    varying: tuple[str, ...] | None = None,
 ) -> None:
     run = torch.zeros(1, 1)
     parity.check(
@@ -138,6 +139,7 @@ def _check(
         sizes=sizes,
         tolerance=_VALUES,
         differentiate=differentiate,
+        varying=varying,
         gradient_tolerance=_GRADIENTS,
     )
 
@@ -515,6 +517,7 @@ def test_small_sparse_solve(parity: ParityRecorder) -> None:
         inputs,
         f"{GRID} x {GRID} tridiagonal, float64",
         (),
+        varying=("vals", "b", "s"),
     )
 
 
