@@ -16,7 +16,10 @@ in ``test_dense_linalg.py``, ``test_spectral.py`` and ``test_axis_kernels.py``.
 - ``realistic_kalman_update``: one update of a 64-dimensional state on 306
   observations;
 - ``realistic_sparse_solve``: a 10^4 x 10^4 grid Laplacian system;
-- ``realistic_pointwise``: a chain of pointwise builtins over 10^5 samples.
+- ``realistic_pointwise``: a chain of pointwise builtins over 10^5 samples;
+- ``realistic_gammainc`` and ``realistic_betainc``: the regularized
+  incomplete gamma and beta functions at 10^5 points, against SciPy's,
+  differentiated in the integration limit.
 
 Tolerances follow from conditioning: the covariances and the shifted grid
 Laplacian have condition numbers below 1e2, so values agree to about 1e-10
@@ -26,6 +29,8 @@ terms, which the pinned 1e-9 relative tolerance covers.
 
 from __future__ import annotations
 
+from typing import cast
+
 import numpy as np
 import pytest
 import scipy.sparse
@@ -34,6 +39,12 @@ import torch
 from torch.distributions import HalfNormal, Normal
 
 from quivers.continuous.programs import MonadicProgram
+from tests.benchmarks.parity._special_references import (
+    BetaInc,
+    GammaInc,
+    beta_inputs,
+    gamma_inputs,
+)
 from tests.benchmarks.parity.harness import (
     Computation,
     Inputs,
@@ -328,4 +339,54 @@ def test_realistic_pointwise(parity: ParityRecorder) -> None:
         inputs,
         f"{LONG} samples, float64",
         ("x", "s"),
+    )
+
+
+def test_realistic_gammainc(parity: ParityRecorder) -> None:
+    program = _program(
+        "a : Real[Fin Long], x : Real[Fin Long]",
+        "    let m = gammainc(a, x)",
+        "Long",
+    )
+    generator = _generator()
+    inputs = _with_scale(generator, (LONG,), **gamma_inputs(generator, LONG))
+
+    def reference(values: Inputs) -> torch.Tensor:
+        mean = cast("torch.Tensor", GammaInc.apply(values["a"], values["x"]))
+        return _likelihood(values, mean)
+
+    _check(
+        parity,
+        program,
+        "realistic_gammainc",
+        reference,
+        inputs,
+        f"{LONG} points, shapes 0.5 to 50, float64",
+        ("x", "s"),
+    )
+
+
+def test_realistic_betainc(parity: ParityRecorder) -> None:
+    program = _program(
+        "a : Real[Fin Long], b : Real[Fin Long], u : Real[Fin Long]",
+        "    let m = betainc(a, b, u)",
+        "Long",
+    )
+    generator = _generator()
+    inputs = _with_scale(generator, (LONG,), **beta_inputs(generator, LONG))
+
+    def reference(values: Inputs) -> torch.Tensor:
+        mean = cast(
+            "torch.Tensor", BetaInc.apply(values["a"], values["b"], values["u"])
+        )
+        return _likelihood(values, mean)
+
+    _check(
+        parity,
+        program,
+        "realistic_betainc",
+        reference,
+        inputs,
+        f"{LONG} points, shapes 0.5 to 20, float64",
+        ("u", "s"),
     )

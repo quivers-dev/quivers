@@ -21,7 +21,10 @@ for the sparse family, SciPy) calls:
   two observations;
 - ``small_sparse_solve``: a 16 x 16 tridiagonal positive-definite system;
 - ``small_pointwise``: a chain of pointwise builtins (``softplus``, ``exp``,
-  ``log1p``, ``lgamma``) over 32 samples.
+  ``log1p``, ``lgamma``) over 32 samples;
+- ``small_gammainc`` and ``small_betainc``: the regularized incomplete gamma
+  and beta functions at 32 points, against SciPy's, differentiated in the
+  integration limit.
 
 Tolerances follow from conditioning: every matrix has a condition number below
 1e2, so values agree to about 1e-10 relative and gradients to 1e-8.
@@ -40,6 +43,12 @@ import torch
 from torch.distributions import HalfNormal, Normal
 
 from quivers.continuous.programs import MonadicProgram
+from tests.benchmarks.parity._special_references import (
+    BetaInc,
+    GammaInc,
+    beta_inputs,
+    gamma_inputs,
+)
 from tests.benchmarks.parity.harness import (
     Computation,
     Inputs,
@@ -537,4 +546,54 @@ def test_small_pointwise(parity: ParityRecorder) -> None:
         inputs,
         f"{SAMPLES} samples, float64",
         ("x", "s"),
+    )
+
+
+def test_small_gammainc(parity: ParityRecorder) -> None:
+    program = _program(
+        "a : Real[Fin Sample], x : Real[Fin Sample]",
+        "    let m = gammainc(a, x)",
+        "Sample",
+    )
+    generator = _generator()
+    inputs = _with_scale(generator, SAMPLES, **gamma_inputs(generator, SAMPLES))
+
+    def reference(values: Inputs) -> torch.Tensor:
+        mean = cast("torch.Tensor", GammaInc.apply(values["a"], values["x"]))
+        return _likelihood(values, mean)
+
+    _check(
+        parity,
+        program,
+        "small_gammainc",
+        reference,
+        inputs,
+        f"{SAMPLES} points, shapes 0.5 to 50, float64",
+        ("x", "s"),
+    )
+
+
+def test_small_betainc(parity: ParityRecorder) -> None:
+    program = _program(
+        "a : Real[Fin Sample], b : Real[Fin Sample], u : Real[Fin Sample]",
+        "    let m = betainc(a, b, u)",
+        "Sample",
+    )
+    generator = _generator()
+    inputs = _with_scale(generator, SAMPLES, **beta_inputs(generator, SAMPLES))
+
+    def reference(values: Inputs) -> torch.Tensor:
+        mean = cast(
+            "torch.Tensor", BetaInc.apply(values["a"], values["b"], values["u"])
+        )
+        return _likelihood(values, mean)
+
+    _check(
+        parity,
+        program,
+        "small_betainc",
+        reference,
+        inputs,
+        f"{SAMPLES} points, shapes 0.5 to 20, float64",
+        ("u", "s"),
     )
