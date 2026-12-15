@@ -32,6 +32,8 @@ from quivers.qiec.kernel_application import eager_kernel
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.primitives import (
+    NUMERICAL_SPECIAL_FUNCTIONS,
+    PRIMITIVES,
     _interval_upper,
     _log1mexp,
     _log_ndtr,
@@ -504,6 +506,7 @@ EAGER_BUILTINS: Mapping[str, Callable] = {
     "erfinv": lambda a: torch.erfinv(a),
     "lgamma": lambda a: torch.lgamma(a),
     "digamma": lambda a: torch.digamma(a),
+    **NUMERICAL_SPECIAL_FUNCTIONS,
     "sum": lambda a: torch.sum(a, dim=-1),
     "mean": lambda a: torch.mean(a, dim=-1),
     "min": lambda a, b=None: (
@@ -698,6 +701,10 @@ _BUILTIN_PRIMITIVES: Mapping[str, Mapping[tuple[TypeExpr, ...], str]] = {
             "cosh",
             "tanh",
         )
+    },
+    **{
+        name: {PRIMITIVES[name].parameters: name}
+        for name in NUMERICAL_SPECIAL_FUNCTIONS
     },
     "min": {(INT, INT): "min_int", (REAL, REAL): "min_real"},
     "max": {(INT, INT): "max_int", (REAL, REAL): "max_real"},

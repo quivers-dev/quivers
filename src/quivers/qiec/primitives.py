@@ -35,6 +35,7 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.identifiers import PrimitiveId
 from quivers.qiec.canonical import LOG_WEIGHT
 from quivers.qiec.numbers import NumberDomain, host_index
+from quivers import special
 from quivers.qiec.types import (
     BOOL,
     COMPLEX,
@@ -55,6 +56,7 @@ type PrimitiveCapability = Literal[
     "conversion",
     "math",
     "special",
+    "numerical-special",
     "activation",
     "weight",
     "probability",
@@ -67,6 +69,11 @@ type PrimitiveCapability = Literal[
 
 ``complex`` marks every primitive whose argument or result is ``Complex``:
 a target renders them only when it declares complex scalars.
+``numerical-special`` marks the special functions a host computes only
+through a numerical library (the incomplete gamma and beta functions,
+``polygamma``, the Bessel functions, the orthogonal polynomials and
+spherical harmonics, and the log-space helpers that come with them): a
+target renders them only when it declares that library.
 """
 
 
@@ -1613,6 +1620,147 @@ ordering compatible with its field operations, so ``z < w`` at ``Complex``
 is refused at lowering rather than given an arbitrary meaning.
 """
 
+def _host_tensor(
+    function: Callable[[torch.Tensor], torch.Tensor],
+) -> Callable[[torch.Tensor | float], torch.Tensor]:
+    """A unary Torch function that also accepts a Python number.
+
+    Parameters
+    ----------
+    function : Callable[[torch.Tensor], torch.Tensor]
+        A function of one tensor.
+
+    Returns
+    -------
+    Callable[[torch.Tensor | float], torch.Tensor]
+        The function applied to its argument as a tensor of the default
+        floating dtype.
+    """
+
+    def apply(argument: torch.Tensor | float) -> torch.Tensor:
+        """Apply the function to the argument as a tensor.
+
+        Parameters
+        ----------
+        argument : torch.Tensor | float
+            A tensor or a number.
+
+        Returns
+        -------
+        torch.Tensor
+            The result.
+        """
+        if not isinstance(argument, torch.Tensor):
+            argument = torch.as_tensor(argument, dtype=torch.get_default_dtype())
+        return function(argument)
+
+    return apply
+
+
+NUMERICAL_SPECIAL_FUNCTIONS: Mapping[str, Callable[..., torch.Tensor]] = (
+    MappingProxyType(
+        {
+            "gammainc": special.gammainc,
+            "gammaincc": special.gammaincc,
+            "log_gammainc": special.log_gammainc,
+            "log_gammaincc": special.log_gammaincc,
+            "betainc": special.betainc,
+            "betaincc": special.betaincc,
+            "log_betainc": special.log_betainc,
+            "log_betaincc": special.log_betaincc,
+            "polygamma": special.polygamma,
+            "log_add": special.log_add,
+            "log_diff": special.log_diff,
+            "log1pexp": special.log1pexp,
+            "xlogy": special.xlogy,
+            "xlog1py": special.xlog1py,
+            "ndtr": special.ndtr,
+            "ndtri": _host_tensor(torch.special.ndtri),
+            "erfcx": _host_tensor(torch.special.erfcx),
+            "sinc": _host_tensor(torch.special.sinc),
+            "finite": special.finite,
+            "i0": _host_tensor(torch.special.i0),
+            "i0e": _host_tensor(torch.special.i0e),
+            "i1": _host_tensor(torch.special.i1),
+            "i1e": _host_tensor(torch.special.i1e),
+            "legendre": special.legendre,
+            "chebyshev_t": special.chebyshev_t,
+            "chebyshev_u": special.chebyshev_u,
+            "hermite": special.hermite,
+            "hermite_e": special.hermite_e,
+            "laguerre": special.laguerre,
+            "gegenbauer": special.gegenbauer,
+            "jacobi": special.jacobi,
+            "assoc_legendre": special.assoc_legendre,
+            "assoc_legendre_normalized": special.assoc_legendre_normalized,
+            "sph_harm_real": special.sph_harm_real,
+            "bernstein": special.bernstein,
+        }
+    )
+)
+"""The ``numerical-special`` functions by name, each a primitive and a builtin.
+
+Each broadcasts tensors or numbers and gives NaN outside its domain.
+"""
+
+_NUMERICAL_SPECIAL_TYPES: Mapping[str, tuple[TypeExpr, ...]] = {
+    **dict.fromkeys(
+        ("gammainc", "gammaincc", "log_gammainc", "log_gammaincc"), (REAL, REAL)
+    ),
+    **dict.fromkeys(
+        ("betainc", "betaincc", "log_betainc", "log_betaincc"), (REAL, REAL, REAL)
+    ),
+    **dict.fromkeys(("log_add", "log_diff", "xlogy", "xlog1py"), (REAL, REAL)),
+    **dict.fromkeys(
+        (
+            "log1pexp",
+            "ndtr",
+            "ndtri",
+            "erfcx",
+            "sinc",
+            "finite",
+            "i0",
+            "i0e",
+            "i1",
+            "i1e",
+        ),
+        (REAL,),
+    ),
+    **dict.fromkeys(
+        ("polygamma", "legendre", "chebyshev_t", "chebyshev_u", "hermite", "hermite_e"),
+        (INT, REAL),
+    ),
+    **dict.fromkeys(("laguerre", "gegenbauer"), (INT, REAL, REAL)),
+    "jacobi": (INT, REAL, REAL, REAL),
+    **dict.fromkeys(
+        ("assoc_legendre", "assoc_legendre_normalized", "bernstein"), (INT, INT, REAL)
+    ),
+    "sph_harm_real": (INT, INT, REAL, REAL),
+}
+"""Each ``numerical-special`` primitive's argument types."""
+
+#: The ``numerical-special`` primitives defined at every argument of their
+#: types; the others refuse an argument at which they give NaN.
+_NUMERICAL_SPECIAL_TOTAL = frozenset(
+    {"log_add", "log1pexp", "ndtr", "erfcx", "sinc", "finite", "i0", "i0e", "i1", "i1e"}
+)
+
+_NUMERICAL_SPECIAL_ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
+    tuple(
+        _signature(
+            name,
+            _NUMERICAL_SPECIAL_TYPES[name],
+            BOOL if name == "finite" else REAL,
+            "numerical-special",
+            _total(function)
+            if name in _NUMERICAL_SPECIAL_TOTAL
+            else _partial(name, function),
+            total=name in _NUMERICAL_SPECIAL_TOTAL,
+        )
+        for name, function in NUMERICAL_SPECIAL_FUNCTIONS.items()
+    )
+)
+
 _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature(
         "check_index_range", (INT, INT), INT, "bounded-index", _check_index_range
@@ -1745,6 +1893,7 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature("erfinv", (REAL,), REAL, "special", _partial("erfinv", torch.erfinv)),
     _signature("lgamma", (REAL,), REAL, "special", _partial("lgamma", torch.lgamma)),
     _signature("digamma", (REAL,), REAL, "special", _partial("digamma", torch.digamma)),
+    *_NUMERICAL_SPECIAL_ENTRIES,
     _signature("sigmoid", (REAL,), REAL, "activation", _total(torch.sigmoid)),
     _signature("relu", (REAL,), REAL, "activation", _total(_F.relu)),
     _signature("relu6", (REAL,), REAL, "activation", _total(_F.relu6)),
@@ -1838,6 +1987,7 @@ def primitive(name: str) -> PrimitiveSignature:
 __all__ = [
     "IMPLEMENTATIONS",
     "Implementation",
+    "NUMERICAL_SPECIAL_FUNCTIONS",
     "PRIMITIVES",
     "PrimitiveCapability",
     "PrimitiveSignature",
