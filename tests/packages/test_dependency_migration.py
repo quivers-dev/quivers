@@ -300,13 +300,17 @@ def test_an_emitted_lens_is_the_lens_the_migration_applies(
     migrator = DependencyMigrator(
         Workspace(root), "worlds", Version.parse("1.0.0"), Version.parse("2.0.0")
     )
-    computed = DependencyLens.between(migrator.old_interface, migrator.new_interface)
+    (old_interface,) = migrator.old_interfaces
+    (new_interface,) = migrator.new_interfaces
+    computed = DependencyLens.between(old_interface, new_interface)
     assert DependencyLens.from_json(computed.to_json()) == computed
     assert migrator.lens == computed
+    locked = migrator.old_build.package("worlds")
+    assert locked is not None
     old = package_version_interface(
-        Path(migrator.old_package.directory), cache_at(tmp_path, "other")
+        Path(locked.directory), cache_at(tmp_path, "other")
     ).interface
-    assert old == migrator.old_interface
+    assert old == old_interface
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])

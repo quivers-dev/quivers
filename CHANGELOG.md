@@ -15,6 +15,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Changed
 
 - A declaration the checked core does not keep (a record, a signature, a nested module, a notation, a pattern synonym, a deduction signature, a `meta` definition) has an interface identity computed from its resolved syntax, in which its name, its module, and the import aliases it is written through do not enter, and references are the identities of what they name. The interface identities of such symbols differ from those computed from their declaring lines, so `qvr bump` across this change can report them as changed or renamed. Semiring declarations are identified by their content hash.
+- The content hash of a structure declaration (a theory, a relation, a deduction, an object, a program, and the other declarations the checked module records as structure terms) no longer includes the declaration's own name, as a computation's or a family's does not, so renaming one keeps its hash and `qvr bump` reports the change as a rename. The content hashes of these declarations, and of the modules that hold them, differ from those computed before.
 
 - The Minimalist Grammar reading-time example, Tenure in Minimalist Parsing, computes its Tenure values with `mg.memory` from the `mg` package. The gallery's package-backed examples require the current releases of `grammar`, `categorial`, `ccg`, and `mg`.
 

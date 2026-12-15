@@ -250,6 +250,38 @@ same machinery:
    those places by hand against the new interface.
 4. **Lock.** `qvr lock` pins the new version; `qvr build` then checks everything against it.
 
+### Symbols that moved to another module
+
+A symbol that keeps its content hash but moves to another module of the dependency (or is renamed
+there too) is a rename whose new path names another module. The migration then edits the import
+statements the uses go through, not only the names:
+
+- an import whose every use moved to one module names that module (`import shapes.core as C`
+  becomes `import shapes.measure as C`);
+- an import whose uses now live in several modules is split into one import per module. An aliased
+  import keeps its alias for the module that receives the most uses, and each other module takes
+  the alias `<alias>_<last module segment>`, made unique against every name in the module, with
+  each qualified use respelled through its module's alias:
+
+  ```text
+  import shapes.core as S                  import shapes.core as S
+                                           import shapes.edges as S_edges
+                                           import shapes.measure as S_measure
+
+  S.area(...)                       ->     S_measure.area(...)
+  S.perimeter(...)                         S_edges.boundary(...)
+  ```
+
+- a selection import `import shapes.core (Shape, area)` becomes one selection import per module
+  (`import shapes.core (Shape)` and `import shapes.measure (area)`), and a `hiding` list follows
+  its names' new modules.
+
+A use whose module changes but that is named through no import statement (through `open`, or
+through a module another module re-exports) is listed as unmigratable with the import to add. The
+result passes the same gates as any other migration: it must parse, and a module in which a moved
+name would resolve to anything but its symbol (a declaration of the same name already in scope) is
+refused.
+
 A dependency lens only respells names, so it preserves meaning in the sense of the hash gate: each
 migrated module's declarations have the content hashes against the new dependency that they had
 against the old one, and a migrated run record replays to the same values.
