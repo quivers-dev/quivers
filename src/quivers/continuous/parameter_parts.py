@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 import torch
+from torch._C._functorch import is_functorch_wrapped_tensor
 
 type ParameterParts = tuple[
     tuple[torch.Tensor, ...], tuple[int, ...], tuple[int | None, ...]
@@ -213,6 +214,16 @@ def stack_parameters(
         As `parameter_rows` raises.
     """
     dtype, blocks, batch = _parameter_blocks(parts, event_ranks, dims)
+    if any(is_functorch_wrapped_tensor(block) for block in blocks):
+        # A run mapped over positions cannot write its batched parameters
+        # into an unbatched buffer; it packs them out of place.
+        return torch.cat(
+            [
+                block.expand(batch, *block.shape[1:]).reshape(batch, -1)
+                for block in blocks
+            ],
+            dim=-1,
+        )
     widths = [math.prod(block.shape[1:]) for block in blocks]
     device = blocks[0].device if blocks else None
     packed = torch.empty(batch, sum(widths), dtype=dtype, device=device)
