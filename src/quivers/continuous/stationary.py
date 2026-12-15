@@ -1291,11 +1291,13 @@ class ArmaSeries(_SeriesLaw):
             outputs.append(state[..., 0])
             shock = torch.randn(*shape, 1, dtype=dtype, device=device)
             state = (transition @ state[..., None])[..., 0] + loading * shock
-        draws = _student_draws(torch.stack(outputs, -1), parameters.get("df"), segment)
+        draws = torch.stack(outputs, -1)
         white = parameters.get("white")
         if white is not None:
             draws = draws + white[:, None] * torch.randn_like(draws)
-        return draws
+        # The Student radius scales a whole segment, white noise included,
+        # as the elliptical density does.
+        return _student_draws(draws, parameters.get("df"), segment)
 
 
 # ---------------------------------------------------------------------------
