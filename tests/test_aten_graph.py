@@ -343,3 +343,19 @@ def test_an_in_place_update_through_a_view_of_an_input_is_refused() -> None:
 
     with pytest.raises(GraphRefused, match="in place"):
         record_graph(function, [torch.ones(4)])
+
+
+def test_inputs_at_other_offsets_of_their_storage_are_read_where_they_sit() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        head = position.clone()[:2].view(2, 1).expand(2, 3)
+        shifted = torch.as_strided(position, (2,), (1,), position.storage_offset() + 1)
+        return (head * 2.0).sum(0), shifted * 3.0
+
+    rows = torch.arange(12.0, dtype=torch.float64).reshape(4, 3)
+    graph, _ = record_graph(function, [rows[0]])
+    for row in rows:
+        replayed = graph.run([row])
+        exact = function(row)
+        assert replayed is not None
+        assert torch.equal(replayed[0], exact[0])
+        assert torch.equal(replayed[1], exact[1])

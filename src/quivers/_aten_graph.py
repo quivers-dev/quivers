@@ -124,11 +124,15 @@ _VIEWS = frozenset(
         _aten("t", "default"),
         _aten("transpose", "int"),
         _aten("slice", "Tensor"),
+        _aten("select", "int"),
+        _aten("diagonal", "default"),
+        _aten("unfold", "default"),
         _aten("as_strided", "default"),
         _aten("contiguous", "default"),
     }
 )
-"""Operations that return their operand itself when the layout is unchanged."""
+"""Operations that may return a view of their operand: the graph treats a result
+that shares its operand's storage as a view of the operand's root."""
 
 _ESCAPES = frozenset(
     {
@@ -676,6 +680,8 @@ class AtenGraph:
     inputs of the recorded layout, or ``None`` when a guard finds that the
     function would take another path there, or when a tensor the graph
     holds by reference has been updated in place since the recording.
+    ``source`` holds the generated function's text, ``operations`` the
+    number of aten calls it makes.
 
     Parameters
     ----------
@@ -717,6 +723,7 @@ class AtenGraph:
     ) -> None:
         self._generators = generators
         self._code = code
+        self.source = ""
         self._live = live
         self._held = held
         self._outputs = outputs
@@ -863,7 +870,8 @@ def _compile(
     storages: dict[int, torch.Tensor] = {
         _storage(tensor): tensor for tensor in inputs if tensor.numel()
     }
-    mutating = False
+    overwritten: set[int] = set()
+    targets = {_storage(tensor) for call in calls for tensor in _written(call)}
 
     def external(tensor: torch.Tensor) -> None:
         """Note a tensor the run read but did not make.
@@ -931,10 +939,19 @@ def _compile(
             external(tensor)
         # A random draw is replayed at every call, from the same generator,
         # so each replay draws afresh where the function would.
-        reads = _draws(call.func) or any(dependent(tensor) for tensor in operands)
+        # A buffer the run fills in place is made afresh at every call; a
+        # buffer made from its operand's layout alone is otherwise constant.
+        reads = (
+            _draws(call.func)
+            or any(_storage(tensor) in targets for tensor in _tensors(call.result))
+            or (
+                call.func not in _METADATA_FACTORIES
+                and any(dependent(tensor) for tensor in operands)
+            )
+        )
         written = _written(call)
         if written:
-            mutating = True
+            overwritten.update(_storage(tensor) for tensor in written)
             foreign = {
                 _storage(tensor) for tensor in (*inputs, *live.values(), *held.values())
             }
@@ -944,6 +961,13 @@ def _compile(
                         f"{call.func} updates in place a tensor the graph does not make"
                     )
         if not reads:
+            continue
+        chosen = _selected(call, lambda tensor: not dependent(tensor))
+        if chosen is not None and not (
+            isinstance(chosen, torch.Tensor) and dependent(chosen)
+        ):
+            # A selection by a uniform constant mask of a constant operand
+            # returns the same tensor at every call.
             continue
         if _draws(call.func):
             generator = _generator(call)
@@ -985,10 +1009,141 @@ def _compile(
         tuple(live.values()),
         held,
         results,
-        mutating,
+        overwritten,
         namespace,
         tuple(generators),
     )
+
+
+class _Line:
+    """One line of generated code.
+
+    Parameters
+    ----------
+    target : str
+        The name it binds.
+    code : str
+        Its text.
+    uses : set[str]
+        The names it reads.
+    effect : bool
+        Whether it must run when nothing reads its target: an in-place
+        update, or a draw that advances a generator.
+    """
+
+    __slots__ = ("target", "code", "uses", "effect")
+
+    def __init__(self, target: str, code: str, uses: set[str], effect: bool) -> None:
+        self.target = target
+        self.code = code
+        self.uses = uses
+        self.effect = effect
+
+
+_AS_STRIDED = _aten("as_strided", "default")
+"""A view of a tensor's storage at a given size, stride and offset."""
+
+_CLONE = _aten("clone", "default")
+"""A copy of a tensor."""
+
+_METADATA_FACTORIES = frozenset(
+    {
+        _aten("zeros_like", "default"),
+        _aten("ones_like", "default"),
+        _aten("full_like", "default"),
+        _aten("new_zeros", "default"),
+        _aten("new_ones", "default"),
+        _aten("new_full", "default"),
+    }
+)
+"""Operations whose result depends on their operand's layout, not its values."""
+
+_WHERE = _aten("where", "self")
+"""Elementwise selection by a boolean mask."""
+
+_POWER = _aten("pow", "Tensor_Scalar")
+"""A tensor raised to a scalar power."""
+
+
+def _layout_of(tensor: torch.Tensor) -> tuple[torch.Size, torch.dtype, tuple[int, ...]]:
+    """A tensor's shape, dtype and strides.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    tuple[torch.Size, torch.dtype, tuple[int, ...]]
+        What two tensors must share for one to stand for the other.
+    """
+    return tensor.shape, tensor.dtype, tensor.stride()
+
+
+def _selected(call: _Call, constant: Callable[[torch.Tensor], bool]) -> Argument:
+    """The operand a selection by a uniform constant mask returns, if any.
+
+    Parameters
+    ----------
+    call : _Call
+        A recorded call.
+    constant : Callable[[torch.Tensor], bool]
+        Whether a tensor is the same at every call of the graph.
+
+    Returns
+    -------
+    Argument
+        For ``where(mask, a, b)`` with a constant boolean mask that is
+        all true, ``a``; all false, ``b``; otherwise ``None``.
+    """
+    if call.func is not _WHERE or len(call.args) != 3:
+        return None
+    mask = call.args[0]
+    if not (
+        isinstance(mask, torch.Tensor) and mask.dtype == torch.bool and constant(mask)
+    ):
+        return None
+    if mask.numel() and bool(mask.all()):
+        return call.args[1]
+    if not bool(mask.any()):
+        return call.args[2]
+    return None
+
+
+def _same_value(
+    call: _Call, computed: Callable[[torch.Tensor], bool]
+) -> torch.Tensor | None:
+    """An operand a call returns unchanged, element for element and in layout.
+
+    Parameters
+    ----------
+    call : _Call
+        A recorded call.
+    computed : Callable[[torch.Tensor], bool]
+        Whether a tensor is computed or read at each call of the graph.
+
+    Returns
+    -------
+    torch.Tensor | None
+        The operand whose shape, dtype, strides and values the result has:
+        the selected operand of a selection by a uniform constant mask, or
+        the base of a power with exponent one; ``None`` otherwise.
+    """
+    result = call.result
+    if not isinstance(result, torch.Tensor):
+        return None
+    chosen = _selected(call, lambda tensor: not computed(tensor))
+    if (
+        chosen is None
+        and call.func is _POWER
+        and len(call.args) == 2
+        and call.args[1] == 1
+    ):
+        chosen = call.args[0]
+    if isinstance(chosen, torch.Tensor) and _layout_of(chosen) == _layout_of(result):
+        return chosen
+    return None
 
 
 def _generate(
@@ -998,7 +1153,7 @@ def _generate(
     live: tuple[torch.Tensor, ...],
     held: dict[int, torch.Tensor],
     results: tuple[torch.Tensor, ...],
-    mutating: bool,
+    overwritten: set[int],
     namespace: dict[str, object],
     generators: tuple[torch.Generator, ...],
 ) -> AtenGraph:
@@ -1019,8 +1174,9 @@ def _generate(
         constants were computed from them, so each is checked.
     results : tuple[torch.Tensor, ...]
         The function's results.
-    mutating : bool
-        Whether a replayed call updates a tensor in place.
+    overwritten : set[int]
+        The storages a replayed call updates in place; a tensor over one
+        of them is never replaced by another that has its value.
     namespace : dict[str, object]
         The generated code's globals, filled here.
     generators : tuple[torch.Generator, ...]
@@ -1076,7 +1232,9 @@ def _generate(
         """
         if isinstance(value, torch.Tensor):
             found = names.get(id(value))
-            return found if found else constant(value)
+            name = found if found else constant(value)
+            uses.add(name.split("[", 1)[0])
+            return name
         if isinstance(value, list):
             return "[" + ", ".join(text(item) for item in value) + "]"
         if isinstance(value, tuple):
@@ -1090,32 +1248,113 @@ def _generate(
         namespace[name] = value
         return name
 
-    lines: list[str] = []
-    seen: dict[tuple[object, ...], list[str]] = {}
-    operations = 0
+    lines: list[_Line] = []
+    seen: dict[tuple[object, ...], tuple[list[str], bool]] = {}
+    roots: dict[int, torch.Tensor] = {}
+    returned_storages = {_storage(tensor) for tensor in results if tensor.numel()}
+    uses: set[str] = set()
+
+    def free(value: object) -> bool:
+        """Whether no replayed call updates a value's storage in place.
+
+        Parameters
+        ----------
+        value : object
+            A recorded value.
+
+        Returns
+        -------
+        bool
+            Whether the value is not a tensor, or its storage is never
+            overwritten.
+        """
+        return not isinstance(value, torch.Tensor) or _storage(value) not in overwritten
+
+    def computed(tensor: torch.Tensor) -> bool:
+        """Whether the graph computes or reads a tensor at each call.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The tensor.
+
+        Returns
+        -------
+        bool
+            Whether its name is an input, a live tensor, or a line's target.
+        """
+        name = names.get(id(tensor))
+        return name is not None and not name.startswith("k")
+
     for index, node in enumerate(nodes):
         call = node.call
         result = call.result
         operands = _tensors(cast(Argument, (call.args, call.kwargs)))
-        if (call.func in _ALIASES or call.func in _VIEWS) and isinstance(
-            result, torch.Tensor
+        same = _same_value(call, computed)
+        if same is not None and free(same) and free(result):
+            names[id(result)] = text(same)
+            continue
+        operand = operands[0] if operands else None
+        offset: str | None = None
+        if (
+            (call.func in _ALIASES or call.func in _VIEWS)
+            and isinstance(result, torch.Tensor)
+            and operand is not None
+            and operand is call.args[0]
+            and result.numel()
+            and _storage(result) == _storage(operand)
         ):
-            operand = operands[0] if operands else None
-            if (
-                operand is not None
-                and operand is call.args[0]
-                and (
-                    (call.func in _ALIASES and not mutating)
-                    or _same_layout(result, operand)
-                )
-            ):
-                names[id(result)] = text(operand)
+            # A view of a view is a view of their root: the graph views the
+            # root directly, so a chain of views costs one call, and a view
+            # with its root's layout costs none.
+            root = roots.get(id(operand), operand)
+            if free(result) and free(root) and _same_layout(result, root):
+                names[id(result)] = text(root)
                 continue
+            roots[id(result)] = root
+            if root is not operand or call.func is _AS_STRIDED:
+                call = _Call(
+                    _AS_STRIDED,
+                    (
+                        root,
+                        list(result.shape),
+                        list(result.stride()),
+                        result.storage_offset(),
+                    ),
+                    {},
+                    result,
+                )
+                if names.get(id(root), "k")[0] in "ip":
+                    # An input or a tensor read by reference may sit at
+                    # another offset of its storage at the next call: the
+                    # view keeps its place relative to the root's.
+                    relative = result.storage_offset() - root.storage_offset()
+                    offset = f"{text(root)}.storage_offset() + {relative}"
+        if (
+            call.func is _CLONE
+            and isinstance(result, torch.Tensor)
+            and operand is not None
+            and free(result)
+            and free(operand)
+            and _layout_of(result) == _layout_of(operand)
+            and _storage(result) not in returned_storages
+        ):
+            # A copy nothing overwrites and no result shares is its source.
+            names[id(result)] = text(operand)
+            continue
+        uses = set()
         arguments = [text(argument) for argument in call.args]
+        if offset is not None:
+            arguments[3] = offset
         keywords = [f"{key}={text(value)}" for key, value in call.kwargs.items()]
         signature = (call.func, *arguments, *keywords)
-        if not mutating and not _draws(call.func) and signature in seen:
-            for tensor, name in zip(_tensors(result), seen[signature], strict=True):
+        if (
+            not _draws(call.func)
+            and signature in seen
+            and all(free(tensor) for tensor in _tensors(result))
+            and seen[signature][1]
+        ):
+            for tensor, name in zip(_tensors(result), seen[signature][0], strict=True):
                 names[id(tensor)] = name
             continue
         callee: Callable[..., object] = call.func._op
@@ -1125,24 +1364,28 @@ def _generate(
                     callee = binding
                     break
         namespace[f"f{index}"] = callee
-        operations += 1
         source = f"f{index}({', '.join([*arguments, *keywords])})"
+        effect = bool(_written(call)) or _draws(call.func)
         if isinstance(result, torch.Tensor):
             target = f"t{index}"
-            lines.append(f"    {target} = {source}")
+            lines.append(_Line(target, f"{target} = {source}", uses, effect))
             names[id(result)] = target
-            seen[signature] = [target]
+            seen[signature] = ([target], free(result))
         else:
             target = f"r{index}"
-            lines.append(f"    {target} = {source}")
+            lines.append(_Line(target, f"{target} = {source}", uses, effect))
             produced: list[str] = []
             assert isinstance(result, (tuple, list))
             for position, item in enumerate(result):
                 if isinstance(item, torch.Tensor):
                     names[id(item)] = f"{target}[{position}]"
                     produced.append(f"{target}[{position}]")
-            seen[signature] = produced
+            seen[signature] = (
+                produced,
+                all(free(item) for item in _tensors(result)),
+            )
 
+    uses = set()
     outputs = [text(tensor) for tensor in results]
     flags = [guard for guard in guards if isinstance(guard.value, bool)]
     others = [guard for guard in guards if not isinstance(guard.value, bool)]
@@ -1158,16 +1401,25 @@ def _generate(
         ]
         namespace["VF"] = torch._C._VariableFunctions
         if len(terms) == 1:
-            lines.append(f"    g = {terms[0]}")
+            flag = f"g = {terms[0]}"
         else:
-            lines.append(f"    g = VF.all(VF.stack([{', '.join(terms)}]))")
+            flag = f"g = VF.all(VF.stack([{', '.join(terms)}]))"
+        lines.append(_Line("g", flag, set(uses), False))
         returned.append("g")
     returned.extend(text(guard.tensor) for guard in others)
-    lines.append(f"    return ({''.join(f'{item}, ' for item in returned)})")
-    source = f"def graph({', '.join(parameters)}):\n" + "\n".join(lines) + "\n"
+    live_names = {item.split("[", 1)[0] for item in returned} | uses
+    kept: list[str] = []
+    for line in reversed(lines):
+        if line.effect or line.target in live_names:
+            kept.append(f"    {line.code}")
+            live_names |= line.uses
+    kept.reverse()
+    operations = sum(1 for line in kept if not line.startswith("    g ="))
+    kept.append(f"    return ({''.join(f'{item}, ' for item in returned)})")
+    source = f"def graph({', '.join(parameters)}):\n" + "\n".join(kept) + "\n"
     exec(compile(source, "<aten graph>", "exec"), namespace)
     code = cast(Callable[..., tuple[torch.Tensor, ...]], namespace["graph"])
-    return AtenGraph(
+    graph = AtenGraph(
         code,
         live,
         tuple((tensor, tensor._version) for tensor in held.values()),
@@ -1177,6 +1429,8 @@ def _generate(
         operations,
         generators,
     )
+    graph.source = source
+    return graph
 
 
 class AtenGraphs:
