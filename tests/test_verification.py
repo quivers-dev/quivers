@@ -705,7 +705,10 @@ def test_the_plan_command_appends_its_outputs(
     assert first == "existing=value"
     outputs = dict(line.split("=", 1) for line in rest)
     suite = Suite.load()
-    selected = None if changed is None else {"documentation blocks"}
+    # The gates that declare `everything` run on every change.
+    selected = (
+        None if changed is None else {"documentation blocks", "performance parity"}
+    )
     assert outputs == plan(suite, selected)
 
 
