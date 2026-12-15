@@ -644,14 +644,14 @@ def _matrix(kernel: str, call: KernelCall, first: int, order: int) -> SparseMatr
     Raises
     ------
     KernelAbort
-        If an index is outside the matrix.
+        If an index is outside the matrix or not a whole number.
     """
-    rows = _operand(call, first).detach().cpu().numpy().astype(np.int64)
-    cols = _operand(call, first + 1).detach().cpu().numpy().astype(np.int64)
     values = _real_operand(call, first + 2)
     try:
-        return sp.sparse_coo(rows, cols, values, order, order)
-    except SparseStructureError as error:
+        return sp.sparse_coo(
+            _operand(call, first), _operand(call, first + 1), values, order, order
+        )
+    except (SparseStructureError, TypeError) as error:
         raise KernelAbort("sparse:index", f"{kernel}: {error}") from error
 
 
