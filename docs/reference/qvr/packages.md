@@ -713,7 +713,9 @@ published as several claims. The checks and their codes are defined in
 `qvr provenance derive` drafts a claim with every content-identical pair
 already in it, and `qvr provenance publish` checks the completed draft
 against the rebuilt interfaces of every release before writing it (see
-[provenance commands](#provenance-commands)).
+[provenance commands](#provenance-commands)). [Moving, splitting, and merging
+packages](../../guides/moving-and-splitting-packages.md) walks through each
+case.
 
 ### Workspace provenance { #workspace-provenance }
 

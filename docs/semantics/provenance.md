@@ -6,6 +6,8 @@ another publisher, a package can be split into several, several can be merged in
 packages can be gathered into a workspace. This page defines the two relations that describe
 those changes, and the checks that make a claim of either one verifiable from published records.
 [`quivers.packages.provenance`](../api/packages/provenance.md) implements the checks.
+[Moving, splitting, and merging packages](../guides/moving-and-splitting-packages.md) walks through
+the commands.
 
 The two relations differ in what they join:
 
