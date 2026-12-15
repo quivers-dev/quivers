@@ -23,6 +23,8 @@ Cover:
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 import torch
 from torch.distributions import Normal
@@ -294,3 +296,50 @@ def test_a_potential_replays_its_graph_and_agrees_with_its_exact_path(
     value, gradient = potential.value_and_grad(rejected)
     assert torch.equal(value, exact.value_and_grad(rejected)[0])
     assert torch.equal(gradient, torch.zeros(4))
+
+
+def test_a_guard_miss_after_a_draw_restores_the_generator() -> None:
+    def function(location: torch.Tensor) -> tuple[torch.Tensor]:
+        noise = torch.randn(4, dtype=torch.float64)
+        if bool(location.sum() > 0):
+            return (location + noise,)
+        return (location - noise,)
+
+    positive = torch.ones(4, dtype=torch.float64)
+    negative = -positive
+    torch.manual_seed(5)
+    graph, _ = record_graph(function, [positive])
+    state = torch.get_rng_state()
+    assert graph.run([negative]) is None
+    assert torch.equal(torch.get_rng_state(), state)
+    replayed = graph.run([positive])
+    torch.set_rng_state(state)
+    exact = function(positive)
+    assert replayed is not None and torch.equal(replayed[0], exact[0])
+
+
+def test_a_deep_copy_of_a_parameter_reads_the_parameter_at_every_call() -> None:
+    weight = torch.nn.Parameter(torch.ones(3, dtype=torch.float64))
+
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        copied = copy.deepcopy(weight).requires_grad_(False)
+        return (position * copied,)
+
+    position = torch.ones(3, dtype=torch.float64)
+    graph, _ = record_graph(function, [position])
+    with torch.no_grad():
+        weight.mul_(3.0)
+    replayed = graph.run([position])
+    assert replayed is not None
+    assert torch.equal(replayed[0], function(position)[0])
+    assert torch.equal(replayed[0], torch.full((3,), 3.0, dtype=torch.float64))
+
+
+def test_an_in_place_update_through_a_view_of_an_input_is_refused() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        alias = position.view(2, 2)
+        alias.mul_(2.0)
+        return (alias.sum(0),)
+
+    with pytest.raises(GraphRefused, match="in place"):
+        record_graph(function, [torch.ones(4)])

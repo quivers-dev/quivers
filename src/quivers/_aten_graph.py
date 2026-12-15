@@ -246,15 +246,18 @@ class _Tape(TorchDispatchMode):
 class _Sources(TorchFunctionMode):
     """Refuses a run that hands input-dependent data outside the dispatcher.
 
+    A dependent tensor's data handed to NumPy, DLPack or raw storage could
+    come back as a tensor no recorded call made, so the run is refused.
+
     Parameters
     ----------
-    dependent : Callable[[torch.Tensor], bool]
-        Whether a tensor's value depends on an input of the run.
+    recording : _Recording
+        The dependence record of the run.
     """
 
-    def __init__(self, dependent: Callable[[torch.Tensor], bool]) -> None:
+    def __init__(self, recording: _Recording) -> None:
         super().__init__()
-        self._dependent = dependent
+        self._recording = recording
 
     def __torch_function__(
         self,
@@ -289,13 +292,15 @@ class _Sources(TorchFunctionMode):
         """
         del types
         name = getattr(func, "__name__", "")
-        if name in _ESCAPES and args:
-            subject = args[0]
-            if isinstance(subject, torch.Tensor) and self._dependent(subject):
-                raise GraphRefused(
-                    f"the run reads input-dependent data through Tensor.{name}, "
-                    "outside the operations a graph replays"
-                )
+        subject = args[0] if args else None
+        dependent = isinstance(subject, torch.Tensor) and self._recording.depends(
+            subject
+        )
+        if name in _ESCAPES and dependent:
+            raise GraphRefused(
+                f"the run reads input-dependent data through Tensor.{name}, "
+                "outside the operations a graph replays"
+            )
         return func(*args, **(kwargs or {}))
 
 
@@ -324,9 +329,10 @@ class _Recording:
         Returns
         -------
         bool
-            Whether it is an input, or the result of a call reading one.
+            Whether it is an input, requires a gradient (a parameter read
+            by reference), or is the result of a call reading one.
         """
-        return id(tensor) in self.dependent
+        return id(tensor) in self.dependent or tensor.requires_grad
 
 
 def _tensors(
@@ -373,6 +379,58 @@ def _written(call: _Call) -> list[torch.Tensor]:
             value = call.args[index]
         written.extend(_tensors(cast(Argument, value)))
     return written
+
+
+def _storage(tensor: torch.Tensor) -> int:
+    """The address of a tensor's storage, shared by all its views.
+
+    Parameters
+    ----------
+    tensor : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    int
+        Its storage's data pointer.
+    """
+    return tensor.untyped_storage().data_ptr()
+
+
+def _generator(call: _Call) -> torch.Generator:
+    """The generator a recorded random draw read.
+
+    Parameters
+    ----------
+    call : _Call
+        A call of an overload that draws.
+
+    Returns
+    -------
+    torch.Generator
+        The generator passed to the call, or the default generator of the
+        device its result lives on.
+
+    Raises
+    ------
+    GraphRefused
+        If the call passed no generator and its result lives on a device
+        whose default generator cannot be read and restored here.
+    """
+    for value in (*call.args, *call.kwargs.values()):
+        if isinstance(value, torch.Generator):
+            return value
+    results = _tensors(call.result)
+    device = results[0].device if results else torch.device("cpu")
+    if device.type == "cpu":
+        return torch.default_generator
+    if device.type == "cuda":
+        index = torch.cuda.current_device() if device.index is None else device.index
+        return torch.cuda.default_generators[index]
+    raise GraphRefused(
+        f"{call.func} draws from the default generator of {device}, which a "
+        "graph cannot restore when a guard sends the call to the function"
+    )
 
 
 def _draws(func: OpOverload) -> bool:
@@ -640,6 +698,10 @@ class AtenGraph:
         before the remaining guards.
     operations : int
         How many aten calls the generated function makes.
+    generators : tuple[torch.Generator, ...]
+        The generators the graph's random draws read, restored when a
+        guard sends the call to the function so that the function draws
+        what it would have drawn.
     """
 
     def __init__(
@@ -651,7 +713,9 @@ class AtenGraph:
         checks: tuple[Scalar, ...],
         combined: bool,
         operations: int,
+        generators: tuple[torch.Generator, ...],
     ) -> None:
+        self._generators = generators
         self._code = code
         self._live = live
         self._held = held
@@ -681,13 +745,33 @@ class AtenGraph:
             if tensor._version != version:
                 self.stale = True
                 return None
+        states = [generator.get_state() for generator in self._generators]
         with torch.no_grad():
             produced = self._code(*inputs, *self._live)
-        count = self._outputs
-        position = count
+        if self._holds(produced):
+            return tuple(produced[: self._outputs])
+        for generator, state in zip(self._generators, states, strict=True):
+            generator.set_state(state)
+        return None
+
+    def _holds(self, produced: tuple[torch.Tensor, ...]) -> bool:
+        """Whether every guard read its recorded value.
+
+        Parameters
+        ----------
+        produced : tuple[torch.Tensor, ...]
+            The generated function's results, then its guards.
+
+        Returns
+        -------
+        bool
+            Whether the combined flag holds and each numeric read equals
+            its recorded value (NaN equal to NaN).
+        """
+        position = self._outputs
         if self._combined:
             if not bool(produced[position]):
-                return None
+                return False
             position += 1
         for expected, read in zip(self._checks, produced[position:], strict=True):
             value = read.item()
@@ -697,8 +781,8 @@ class AtenGraph:
                 and math.isnan(value)
                 and math.isnan(expected)
             ):
-                return None
-        return tuple(produced[:count])
+                return False
+        return True
 
 
 def record_graph(
@@ -734,7 +818,7 @@ def record_graph(
     """
     recording = _Recording(inputs)
     tape = _Tape(recording)
-    with _Sources(recording.depends), tape:
+    with _Sources(recording), tape:
         results = tuple(function(*inputs))
     if not all(isinstance(result, torch.Tensor) for result in results):
         raise GraphRefused("the function returns something other than tensors")
@@ -775,6 +859,10 @@ def _compile(
     live: dict[int, torch.Tensor] = {}
     nodes: list[_Node] = []
     guards: list[_Guard] = []
+    generators: list[torch.Generator] = []
+    storages: dict[int, torch.Tensor] = {
+        _storage(tensor): tensor for tensor in inputs if tensor.numel()
+    }
     mutating = False
 
     def external(tensor: torch.Tensor) -> None:
@@ -787,8 +875,37 @@ def _compile(
         """
         if id(tensor) in recording.produced or id(tensor) in names:
             return
+        source = storages.get(_storage(tensor)) if tensor.numel() else None
+        if source is not None:
+            # A tensor made outside the dispatcher over the storage of one
+            # the graph computes or reads by reference (a parameter's data
+            # wrapped anew, a subclass made over a clone): the graph views
+            # the same elements of its source at every call.
+            if source.dtype != tensor.dtype:
+                raise GraphRefused(
+                    "the run reinterprets the storage of an input-dependent "
+                    f"tensor as {tensor.dtype}"
+                )
+            nodes.append(
+                _Node(
+                    _Call(
+                        _aten("as_strided", "default"),
+                        (
+                            source,
+                            list(tensor.shape),
+                            list(tensor.stride()),
+                            tensor.storage_offset(),
+                        ),
+                        {},
+                        tensor,
+                    )
+                )
+            )
+            names[id(tensor)] = ""
+            return
         if tensor.requires_grad:
             live[id(tensor)] = tensor
+            storages.setdefault(_storage(tensor), tensor)
         else:
             held[id(tensor)] = tensor
 
@@ -818,17 +935,20 @@ def _compile(
         written = _written(call)
         if written:
             mutating = True
+            foreign = {
+                _storage(tensor) for tensor in (*inputs, *live.values(), *held.values())
+            }
             for tensor in written:
-                if (
-                    not dependent(tensor)
-                    or id(tensor) in live
-                    or any(tensor is source for source in inputs)
-                ):
+                if not dependent(tensor) or _storage(tensor) in foreign:
                     raise GraphRefused(
                         f"{call.func} updates in place a tensor the graph does not make"
                     )
         if not reads:
             continue
+        if _draws(call.func):
+            generator = _generator(call)
+            if all(generator is not known for known in generators):
+                generators.append(generator)
         if call.func is _SCALAR_READ:
             (operand,) = call.args
             assert isinstance(operand, torch.Tensor)
@@ -852,6 +972,8 @@ def _compile(
         nodes.append(node)
         for tensor in _tensors(result):
             names[id(tensor)] = ""
+            if tensor.numel():
+                storages.setdefault(_storage(tensor), tensor)
 
     for tensor in results:
         external(tensor)
@@ -865,6 +987,7 @@ def _compile(
         results,
         mutating,
         namespace,
+        tuple(generators),
     )
 
 
@@ -877,6 +1000,7 @@ def _generate(
     results: tuple[torch.Tensor, ...],
     mutating: bool,
     namespace: dict[str, object],
+    generators: tuple[torch.Generator, ...],
 ) -> AtenGraph:
     """Generate the straight-line code of a graph.
 
@@ -899,6 +1023,8 @@ def _generate(
         Whether a replayed call updates a tensor in place.
     namespace : dict[str, object]
         The generated code's globals, filled here.
+    generators : tuple[torch.Generator, ...]
+        The generators the replayed draws read.
 
     Returns
     -------
@@ -1049,6 +1175,7 @@ def _generate(
         tuple(guard.value for guard in others),
         combined,
         operations,
+        generators,
     )
 
 
