@@ -45,11 +45,13 @@ from __future__ import annotations
 
 import copy
 import math
+from collections.abc import Hashable, Mapping
 from typing import Literal
 
 import didactic.api as dx
 import torch
 
+from quivers._aten_graph import inherits_behaviour
 from quivers._positions import rejects_position
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.morphisms import ContinuousMorphism
@@ -334,6 +336,31 @@ class TemperedPotential(PotentialFn):
         """
         trace_side, log_det_total = self._trace_side(z)
         densities, _ = self._densities({**trace_side, **self._observations})
+        return self._split(z, densities, log_det_total)
+
+    def _split(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_det_total: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The prior and likelihood parts of the scores at a position.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position, whose device and dtype the parts take.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            :math:`\\log p(z)` with the log-Jacobian and
+            :math:`\\log L(z)`, scalars.
+        """
         latent = set(self._registry.names) | set(self._conditioned)
         log_prior = log_det_total
         log_likelihood = torch.zeros((), device=z.device, dtype=z.dtype)
@@ -402,9 +429,76 @@ class TemperedPotential(PotentialFn):
         """
         _require_partitionable_joint(self._model)
         log_prior, log_likelihood = self._parts(z)
+        return self._tempered(log_prior, log_likelihood)
+
+    def _tempered(
+        self, log_prior: torch.Tensor, log_likelihood: torch.Tensor
+    ) -> torch.Tensor:
+        """The tempered log-density from its two parts.
+
+        Parameters
+        ----------
+        log_prior : torch.Tensor
+            :math:`\\log p(z)` with the log-Jacobian.
+        log_likelihood : torch.Tensor
+            :math:`\\log L(z)`.
+
+        Returns
+        -------
+        torch.Tensor
+            :math:`\\log p(z) + \\beta \\log L(z)`, the prior alone at
+            temperature zero.
+        """
         if self._temperature == 0.0:
             return log_prior
         return log_prior + self._temperature * log_likelihood
+
+    def graph_state(self) -> Hashable | None:
+        """The temperature, and the sites the likelihood leaves out.
+
+        Returns
+        -------
+        Hashable | None
+            The values the tempered density branches on besides the
+            prepared joint's scores; ``None`` for a subclass that replaces
+            a method of this class.
+        """
+        if not inherits_behaviour(type(self), TemperedPotential):
+            return None
+        return (
+            self._temperature,
+            frozenset(self._conditioned),
+            frozenset(self._potential_scores),
+        )
+
+    def _scored(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_p: torch.Tensor,
+        log_det_total: torch.Tensor,
+    ) -> torch.Tensor:
+        """The tempered log-density from the prepared joint's scores.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_p : torch.Tensor
+            The joint of the run, unused: the parts are summed by role.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        torch.Tensor
+            The scalar `_joint_density` computes from the same scores.
+        """
+        del log_p
+        _require_partitionable_joint(self._model)
+        return self._tempered(*self._split(z, densities, log_det_total))
 
 
 def _check_temperature(temperature: float) -> float:

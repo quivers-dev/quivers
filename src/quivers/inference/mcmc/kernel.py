@@ -37,6 +37,7 @@ from quivers._aten_graph import (
     GraphRefused,
     ModuleStamp,
     given_layout,
+    inherits_behaviour,
     tensor_layout,
 )
 from quivers._positions import evaluating, map_positions, rejects_position
@@ -551,12 +552,6 @@ class PotentialFn:
         self._graphs = AtenGraphs()
         self._stamp = ModuleStamp(model)
         self._given = given_layout(observations)
-        # A subclass that defines its own density (a tempered potential, a
-        # counting one) is evaluated by its own methods.
-        self._own_density = all(
-            getattr(type(self), name) is getattr(PotentialFn, name)
-            for name in ("log_density", "_joint_density", "_trace_side")
-        )
 
     @property
     def num_evaluations(self) -> int:
@@ -680,6 +675,12 @@ class PotentialFn:
             position as outside the support.
         """
         refuse_subsampling(type(self).__name__)
+        if not torch.is_grad_enabled() and z.numel():
+            # Without a gradient to carry, the layout's graph stands in for
+            # the interpreted density.
+            replayed = self._graph_log_density(z)
+            if replayed is not None:
+                return replayed
         self._counts[0] += 1
         try:
             result = self._joint_density(z)
@@ -788,6 +789,48 @@ class PotentialFn:
         """
         trace_side, log_det_total = self._trace_side(z)
         log_p = self._plans.log_joint({**trace_side, **self._observations})
+        return log_p.sum() + log_det_total
+
+    def graph_state(self) -> Hashable | None:
+        """The Python state a recorded graph of the density depends on.
+
+        Returns
+        -------
+        Hashable | None
+            ``()``: the density is the plan's joint and the log-Jacobian,
+            with no other Python state; ``None`` for a subclass that
+            replaces a method of this class, whose state it cannot vouch
+            for, so the subclass's own methods evaluate every position.
+        """
+        return () if inherits_behaviour(type(self), PotentialFn) else None
+
+    def _scored(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_p: torch.Tensor,
+        log_det_total: torch.Tensor,
+    ) -> torch.Tensor:
+        """The density at a position from the prepared joint's scores there.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label, as
+            `JointPlan.score` returns them.
+        log_p : torch.Tensor
+            The joint of the run, shape ``(1,)``.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        torch.Tensor
+            The scalar `_joint_density` computes from the same scores.
+        """
+        del z, densities
         return log_p.sum() + log_det_total
 
     def _trace_side(
@@ -924,7 +967,8 @@ class PotentialFn:
         (`quivers._aten_graph`) replays for a later position whose key is
         the same: the layouts of the position, the data and the values the
         handlers on the stack fix, the identities of the program's tensors,
-        and the default dtype.
+        the default dtype, whether distributions validate their arguments,
+        and the potential's `graph_state`.
 
         Parameters
         ----------
@@ -935,8 +979,8 @@ class PotentialFn:
         -------
         Hashable | None
             The key, or ``None`` where no recorded graph may stand in for
-            the density: a subclass defines its own density, a datum is
-            not a tensor, a position is being evaluated by a caller that
+            the density: the potential declares no graph state
+            (`graph_state`), a datum is not a tensor, a position is being evaluated by a caller that
             needs the interpreted path, the program has no prepared
             joint, or a handler on the stack does more than fix sites.
 
@@ -945,7 +989,8 @@ class PotentialFn:
         ValueError
             If a plate is subsampled, as `log_density` raises it.
         """
-        if not self._own_density or self._given is None or evaluating():
+        state = self.graph_state()
+        if state is None or self._given is None or evaluating():
             return None
         if _machine_obstacle(self._model) is not None:
             return None
@@ -962,22 +1007,14 @@ class PotentialFn:
             fixed_layout,
             self._stamp(),
             torch.get_default_dtype(),
+            bool(Distribution._validate_args),
+            state,
         )
 
     def _graph_value_and_grad(
         self, z: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor] | None:
         """`value_and_grad` by the position layout's aten graph.
-
-        The value and gradient of the prepared joint at a position are
-        recorded once per layout of the position, the data, the values
-        the handlers on the stack fix, and the program's tensors
-        (`quivers._aten_graph`), and later positions replay the recorded
-        aten calls with no Python in between. Where a guard of the graph
-        does not hold (a position the run would reject, or that takes
-        another branch), no plan describes the layout, or a subclass
-        defines its own density, the caller's exact path evaluates the
-        position.
 
         Parameters
         ----------
@@ -995,9 +1032,84 @@ class PotentialFn:
         ValueError
             If a plate is subsampled, as `log_density` raises it.
         """
-        key = self.graph_key(z)
-        if key is None:
+        produced = self._graph_run(z, differentiate=True)
+        if produced is None:
             return None
+        self._counts[0] += 1
+        density, gradient = produced
+        if not torch.isfinite(density):
+            return (
+                torch.tensor(float("-inf"), device=z.device, dtype=z.dtype),
+                torch.zeros_like(z),
+            )
+        if not torch.isfinite(gradient).all():
+            return density, torch.zeros_like(z)
+        return density, gradient
+
+    def _graph_log_density(self, z: torch.Tensor) -> torch.Tensor | None:
+        """`log_density` by the position layout's aten graph, without a gradient.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            Flat unconstrained position, shape ``(D,)``, not empty.
+
+        Returns
+        -------
+        torch.Tensor | None
+            What `log_density` returns, or ``None`` when the exact path
+            must evaluate the position.
+
+        Raises
+        ------
+        ValueError
+            If a plate is subsampled, as `log_density` raises it.
+        """
+        produced = self._graph_run(z, differentiate=False)
+        if produced is None:
+            return None
+        self._counts[0] += 1
+        (density,) = produced
+        if not torch.isfinite(density):
+            return torch.tensor(float("-inf"), device=z.device, dtype=z.dtype)
+        return density
+
+    def _graph_run(
+        self, z: torch.Tensor, differentiate: bool
+    ) -> tuple[torch.Tensor, ...] | None:
+        """The density, and its gradient if asked, by the layout's aten graph.
+
+        The density of the prepared joint at a position (and its gradient)
+        is recorded once per `graph_key` (`quivers._aten_graph`), and later
+        positions replay the recorded aten calls with no Python in between.
+        Where a guard of the graph does not hold (a position the run would
+        reject, or that takes another branch), no plan describes the
+        layout, or the potential declares no graph state, the caller's
+        exact path evaluates the position.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            Flat unconstrained position, shape ``(D,)``, not empty.
+        differentiate : bool
+            Also return the gradient with respect to the position.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...] | None
+            The density as `_joint_density` computes it, then its gradient
+            when ``differentiate``; ``None`` when the exact path must
+            evaluate the position.
+
+        Raises
+        ------
+        ValueError
+            If a plate is subsampled, as `log_density` raises it.
+        """
+        state = self.graph_key(z)
+        if state is None:
+            return None
+        key = (state, differentiate)
         fixed = fixed_site_values() or {}
         names = tuple(self._observations)
         fixed_names = tuple(fixed)
@@ -1011,10 +1123,10 @@ class PotentialFn:
         plans = self._plans
         x = self._x
 
-        def value_and_gradient(
+        def density_and_gradient(
             position: torch.Tensor, *given: torch.Tensor
-        ) -> tuple[torch.Tensor, torch.Tensor]:
-            """The exact path's joint and gradient, without its error handling.
+        ) -> tuple[torch.Tensor, ...]:
+            """The exact path's density and gradient, without its error handling.
 
             Parameters
             ----------
@@ -1025,8 +1137,8 @@ class PotentialFn:
 
             Returns
             -------
-            tuple[torch.Tensor, torch.Tensor]
-                The Jacobian-corrected log joint and its gradient.
+            tuple[torch.Tensor, ...]
+                The density, then its gradient when differentiating.
 
             Raises
             ------
@@ -1035,31 +1147,26 @@ class PotentialFn:
             """
             observed = dict(zip(names, given[: len(names)], strict=True))
             held = dict(zip(fixed_names, given[len(names) :], strict=True))
-            with torch.enable_grad():
-                leaf = position.detach().clone().requires_grad_(True)
+            with torch.set_grad_enabled(differentiate):
+                leaf = (
+                    position.detach().clone().requires_grad_(True)
+                    if differentiate
+                    else position
+                )
                 trace_side, log_det_total = self._trace_side(leaf)
                 values = {**trace_side, **observed}
                 plan = plans.plan(values)
                 if not isinstance(plan, JointPlan):
                     raise GraphRefused(plan)
-                log_p = plan.score(x, values, held)[1]
-                density = log_p.sum() + log_det_total
+                density = self._scored(
+                    leaf, *plan.score(x, values, held), log_det_total
+                )
+                if not differentiate:
+                    return (density,)
                 gradient = torch.autograd.grad(density, leaf)[0]
             return density.detach(), gradient.detach()
 
-        produced = self._graphs.run(key, value_and_gradient, inputs)
-        if produced is None:
-            return None
-        self._counts[0] += 1
-        density, gradient = produced
-        if not torch.isfinite(density):
-            return (
-                torch.tensor(float("-inf"), device=z.device, dtype=z.dtype),
-                torch.zeros_like(z),
-            )
-        if not torch.isfinite(gradient).all():
-            return density, torch.zeros_like(z)
-        return density, gradient
+        return self._graphs.run(key, density_and_gradient, inputs)
 
     def value_and_grad_batch(
         self, positions: torch.Tensor

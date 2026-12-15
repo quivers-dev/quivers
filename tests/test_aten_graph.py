@@ -26,7 +26,10 @@ Cover:
    keeps every step interpreted, draw for draw; a subclass that replaces a
    method of the class declaring the graph state declares none.
 9. The objective of a posterior mode, with or without the Jacobian, replays
-   its graph and agrees with its own path bit for bit.
+   its graph and agrees with its own path bit for bit; so does a tempered
+   potential at temperatures zero, between, and one; and a log density
+   evaluated without a gradient replays a graph of its own, while one
+   evaluated with a gradient keeps its autograd graph.
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ from quivers.inference.guides import Guide
 from quivers.inference.mcmc import PotentialFn
 from quivers.inference.modes import _Objective
 from quivers.inference.registry import LatentRegistry
+from quivers.inference.smc import TemperedPotential
 from quivers.inference.trace import trace
 
 DATA = torch.linspace(-1.0, 2.0, 7, dtype=torch.float64)
@@ -274,6 +278,13 @@ export regression
 """
 
 
+class _InterpretedPotential(PotentialFn):
+    """A potential whose own `log_density` evaluates every position."""
+
+    def log_density(self, z: torch.Tensor) -> torch.Tensor:
+        return super().log_density(z)
+
+
 def test_a_potential_replays_its_graph_and_agrees_with_its_exact_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -286,8 +297,7 @@ def test_a_potential_replays_its_graph_and_agrees_with_its_exact_path(
     recorded = trace(program, x, observations=dict[str, object](observations))
     registry = LatentRegistry.from_trace(program, recorded)
     potential = PotentialFn(program, registry, x, observations)
-    exact = PotentialFn(program, registry, x, observations)
-    exact._own_density = False
+    exact = _InterpretedPotential(program, registry, x, observations)
     potential.value_and_grad(torch.zeros(4))
     scored: list[int] = []
     original = JointPlan.score
@@ -493,3 +503,65 @@ def test_a_mode_objective_replays_its_graph_and_agrees_with_its_own_path(
     assert any(
         isinstance(entry, AtenGraph) for entry in objective._graphs._graphs.values()
     )
+
+
+class _InterpretedTemperedPotential(TemperedPotential):
+    """A tempered potential whose own `log_density` evaluates every position."""
+
+    def log_density(self, z: torch.Tensor) -> torch.Tensor:
+        return super().log_density(z)
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.3, 1.0])
+def test_a_tempered_potential_replays_its_graph_and_agrees_with_its_own_path(
+    temperature: float,
+) -> None:
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    generator = torch.Generator().manual_seed(12)
+    design = torch.randn(12, 3, generator=generator, dtype=torch.float64)
+    observations = {"design": design, "y": design @ torch.ones(3, dtype=torch.float64)}
+    x = torch.zeros(1, 1)
+    recorded = trace(program, x, observations=dict[str, object](observations))
+    registry = LatentRegistry.from_trace(program, recorded)
+    tempered = TemperedPotential(program, registry, x, observations).at_temperature(
+        temperature
+    )
+    exact = _InterpretedTemperedPotential(
+        program, registry, x, observations, temperature
+    )
+    assert exact.graph_state() is None
+    tempered.value_and_grad(torch.zeros(4, dtype=torch.float64))
+    for position in _positions():
+        z = torch.cat([position, position])
+        graph_value, graph_gradient = tempered.value_and_grad(z)
+        exact_value, exact_gradient = exact.value_and_grad(z)
+        assert torch.equal(graph_value, exact_value)
+        assert torch.equal(graph_gradient, exact_gradient)
+    assert any(
+        isinstance(entry, AtenGraph) for entry in tempered._graphs._graphs.values()
+    )
+
+
+def test_a_log_density_without_a_gradient_replays_its_graph() -> None:
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    generator = torch.Generator().manual_seed(12)
+    design = torch.randn(12, 3, generator=generator)
+    observations = {"design": design, "y": design @ torch.ones(3)}
+    x = torch.zeros(1, 1)
+    recorded = trace(program, x, observations=dict[str, object](observations))
+    registry = LatentRegistry.from_trace(program, recorded)
+    potential = PotentialFn(program, registry, x, observations)
+    exact = _InterpretedPotential(program, registry, x, observations)
+    positions = [torch.cat([p.float(), p[:2].float()]) for p in _positions()]
+    with torch.no_grad():
+        potential.log_density(torch.zeros(4))
+        for z in [*positions, torch.tensor([0.0, 0.0, 0.0, -200.0])]:
+            assert torch.equal(potential.log_density(z), exact.log_density(z))
+    assert any(
+        isinstance(entry, AtenGraph) for entry in potential._graphs._graphs.values()
+    )
+    with torch.enable_grad():
+        leaf = positions[0].clone().requires_grad_(True)
+        assert potential.log_density(leaf).requires_grad
