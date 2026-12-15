@@ -25,6 +25,7 @@ from quivers.dsl.parser import ParseError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.experiments._lockfile import write_lock
 from quivers.experiments.check import check_experiment, write_reference
+from quivers.experiments.comparison import compare_evidence
 from quivers.experiments.errors import ExperimentError
 from quivers.experiments.plan import (
     ExperimentPlan,
@@ -117,6 +118,7 @@ def _run(args: argparse.Namespace) -> int:
         stop_after=getattr(args, "stop_after", None),
     )
     json_output = bool(args.json)
+    comparisons = compare_evidence(plan, runs) if len(runs) == len(plan.points) else ()
     if json_output:
         sys.stdout.write(
             json.dumps(
@@ -124,6 +126,11 @@ def _run(args: argparse.Namespace) -> int:
                     "ok": True,
                     "experiment": plan.name,
                     "hash": plan.hash,
+                    **(
+                        {"comparisons": [item.to_json() for item in comparisons]}
+                        if comparisons
+                        else {}
+                    ),
                     "points": [
                         {
                             "hash": run.point.hash,
@@ -156,6 +163,28 @@ def _run(args: argparse.Namespace) -> int:
         sys.stdout.write(f"experiment {plan.name} {plan.hash}\n")
         for run in runs:
             _report_point(run, json_output)
+        for item in comparisons:
+            given = "".join(f" {value.name}={value.value}" for value in item.given)
+            probabilities = ", ".join(
+                f"{model}: {probability:.4g}"
+                for model, probability in zip(item.models, item.posterior, strict=True)
+            )
+            sys.stdout.write(
+                f"comparison {item.estimator} over {item.compare}{given} "
+                f"{item.hash}: posterior {{{probabilities}}}\n"
+            )
+            effects = item.random_effects
+            if effects is not None:
+                exceedance = ", ".join(
+                    f"{model}: {value:.4g}"
+                    for model, value in zip(
+                        item.models, effects.protected_exceedance, strict=True
+                    )
+                )
+                sys.stdout.write(
+                    f"  random effects over {item.units}: protected exceedance "
+                    f"{{{exceedance}}}, omnibus risk {effects.omnibus_risk:.4g}\n"
+                )
     if args.export:
         write_crate([run.record for run in runs], file=plan.file, directory=args.export)
     return 0
