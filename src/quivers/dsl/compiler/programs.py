@@ -2685,8 +2685,7 @@ class _ProgramsMixin:
                 index=step.index,
                 mode="marginal",
                 scope=tuple(
-                    self._surface_to_bind(s)
-                    for s in _hoist_value_calls(step.scope)
+                    self._surface_to_bind(s) for s in _hoist_value_calls(step.scope)
                 ),
                 over=step.over,
                 over_objs=step.over_objs,
@@ -6677,9 +6676,7 @@ class _ProgramsMixin:
 
         read_responses = frozenset(name for name in observed if name in reads)
 
-        def _draw_finite(
-            outer: dict[str, torch.Tensor], response: str
-        ) -> torch.Tensor:
+        def _draw_finite(outer: dict[str, torch.Tensor], response: str) -> torch.Tensor:
             """One draw of ``response`` at every position, given what is bound.
 
             The states are drawn by forward filtering and backward sampling
@@ -6806,29 +6803,29 @@ class _ProgramsMixin:
         return [
             *drawn,
             Score(
-            name=step.name,
-            role="likelihood",
-            score=score,
-            units=UnitFactorization(
-                latent=cell.latent,
-                axes=(),
-                sizes=(),
-                weights=score,
-                raw_weights=score,
-                rows=tuple(
-                    UnitRows(
-                        response=name,
-                        units=_single_unit(name, width),
-                        one_row_per_unit=(
-                            "The states of the chain depend on one another, so no "
-                            "change that keeps the chain gives each position a log "
-                            "likelihood of its own"
-                        ),
-                    )
-                    for name, width in responses.items()
+                name=step.name,
+                role="likelihood",
+                score=score,
+                units=UnitFactorization(
+                    latent=cell.latent,
+                    axes=(),
+                    sizes=(),
+                    weights=score,
+                    raw_weights=score,
+                    rows=tuple(
+                        UnitRows(
+                            response=name,
+                            units=_single_unit(name, width),
+                            one_row_per_unit=(
+                                "The states of the chain depend on one another, so no "
+                                "change that keeps the chain gives each position a log "
+                                "likelihood of its own"
+                            ),
+                        )
+                        for name, width in responses.items()
+                    ),
                 ),
             ),
-        ),
         ]
 
     def _chain_response_draw(
@@ -9137,12 +9134,12 @@ class _ProgramsMixin:
             record is not None
             and record.event_rank == 1
             and record.event_sources
-            and record.support == "real"
+            and record.support in ("real", "complex")
             and not record.discrete
         ):
-            # A multivariate real family samples a vector over its event
-            # axis: the ``[over=...]`` axis when one is written, else the
-            # extent the checked program gives its event source.
+            # A multivariate real or complex family samples a vector over
+            # its event axis: the ``[over=...]`` axis when one is written,
+            # else the extent the checked program gives its event source.
             width = (
                 event_size
                 if event_size is not None
@@ -9163,6 +9160,32 @@ class _ProgramsMixin:
                     col,
                 )
             return Euclidean(name=f"_{var_names[0]}", dim=width)
+        if (
+            record is not None
+            and record.event_rank == 1
+            and not record.event_sources
+            and record.support == "simplex"
+        ):
+            # A simplex family whose parameters fix no width draws a point
+            # of the simplex over its event axis: the ``[over=...]`` axis
+            # when one is written, else the extent the checked program
+            # gives the draw.
+            width = (
+                event_size
+                if event_size is not None
+                else checked_event[-1]
+                if checked_event is not None
+                else None
+            )
+            if width is None:
+                raise CompileError(
+                    f"{family} draw of {var_names[0]!r} fixes no simplex "
+                    f"dimension: name its axis with ``[over=K]`` or annotate "
+                    f"it (``{var_names[0]} : K <- {family}(...)``)",
+                    line,
+                    col,
+                )
+            return Simplex(name=f"_{var_names[0]}", dim=width)
         if event_size is not None and event_size > 1:
             if family in (
                 "Normal",

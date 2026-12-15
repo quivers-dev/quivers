@@ -54,6 +54,8 @@ import torch
 import torch.distributions as D
 from torch import Tensor
 from torch.distributions import constraints
+from torch.distributions.constraint_registry import biject_to
+from torch.distributions.transforms import Transform
 from torch.distributions.utils import lazy_property
 
 
@@ -107,6 +109,21 @@ class _ComplexVector(ComplexConstraint):
         """
         return value.is_complex() & torch.isfinite(value).all(-1)
 
+    def unconstrained_dim(self, constrained_dim: int) -> int:
+        """Count the real coordinates of a complex vector.
+
+        Parameters
+        ----------
+        constrained_dim : int
+            The vector's length.
+
+        Returns
+        -------
+        int
+            Twice the length: the real parts, then the imaginary parts.
+        """
+        return 2 * constrained_dim
+
 
 class _ComplexSymmetric(ComplexConstraint):
     """Finite complex symmetric matrices, ``M = M^T``."""
@@ -154,6 +171,23 @@ class _HermitianPositiveDefinite(ComplexConstraint):
         hermitian = torch.isclose(value, value.mH, rtol=1e-6, atol=1e-8).all(-1).all(-1)
         _, info = torch.linalg.cholesky_ex(value)
         return hermitian & (info == 0)
+
+    def unconstrained_dim(self, constrained_dim: int) -> int:
+        """Count the real coordinates of a Hermitian positive-definite matrix.
+
+        Parameters
+        ----------
+        constrained_dim : int
+            The matrix size ``p``.
+
+        Returns
+        -------
+        int
+            ``p * p``: the ``p`` log diagonal entries of its Cholesky
+            factor and the real and imaginary parts of the ``p (p - 1) / 2``
+            entries below the diagonal.
+        """
+        return constrained_dim * constrained_dim
 
 
 class _ComplexLowerCholesky(ComplexConstraint):
@@ -590,8 +624,374 @@ class ComplexWishart(D.Distribution):
         )
 
 
+class ComplexVectorTransform(Transform):
+    """Real coordinates onto complex vectors: ``(x, y) -> x + i y``.
+
+    The last axis of a coordinate holds the ``n`` real parts and then the
+    ``n`` imaginary parts of a complex ``n``-vector. Lebesgue measure on the
+    coordinates is Lebesgue measure on the complex vector's real and
+    imaginary parts, the measure the complex families' densities are
+    stated against, so the volume factor is one.
+    """
+
+    domain = constraints.independent(constraints.real, 1)
+    codomain = complex_vector
+    bijective = True
+
+    def __eq__(self, other: object) -> bool:
+        """Every instance is the same map.
+
+        Parameters
+        ----------
+        other : object
+            The other transform.
+
+        Returns
+        -------
+        bool
+            Whether it is a `ComplexVectorTransform`.
+        """
+        return isinstance(other, ComplexVectorTransform)
+
+    def __hash__(self) -> int:
+        """A hash agreeing with equality.
+
+        Returns
+        -------
+        int
+            The hash of the class.
+        """
+        return hash(ComplexVectorTransform)
+
+    def _call(self, x: Tensor) -> Tensor:
+        """The complex vectors of the coordinates.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Coordinates ``(..., 2 n)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Complex vectors ``(..., n)``.
+        """
+        real, imaginary = x.chunk(2, dim=-1)
+        return torch.complex(real, imaginary)
+
+    def _inverse(self, y: Tensor) -> Tensor:
+        """The coordinates of complex vectors.
+
+        Parameters
+        ----------
+        y : torch.Tensor
+            Complex vectors ``(..., n)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Coordinates ``(..., 2 n)``.
+        """
+        return torch.cat((y.real, y.imag), dim=-1)
+
+    def log_abs_det_jacobian(self, x: Tensor, y: Tensor) -> Tensor:
+        """Zero: the map only relabels coordinates.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Coordinates.
+        y : torch.Tensor
+            Their image.
+
+        Returns
+        -------
+        torch.Tensor
+            Zeros of shape ``x.shape[:-1]``.
+        """
+        del y
+        return x.new_zeros(x.shape[:-1])
+
+    def forward_shape(self, shape: torch.Size) -> torch.Size:
+        """The shape of the complex vectors.
+
+        Parameters
+        ----------
+        shape : torch.Size
+            Coordinate shape ``(..., 2 n)``.
+
+        Returns
+        -------
+        torch.Size
+            ``(..., n)``.
+
+        Raises
+        ------
+        ValueError
+            If the last axis has odd length.
+        """
+        if shape[-1] % 2:
+            raise ValueError(f"complex coordinates come in pairs, not {shape[-1]}")
+        return torch.Size((*shape[:-1], shape[-1] // 2))
+
+    def inverse_shape(self, shape: torch.Size) -> torch.Size:
+        """The shape of the coordinates.
+
+        Parameters
+        ----------
+        shape : torch.Size
+            Complex vector shape ``(..., n)``.
+
+        Returns
+        -------
+        torch.Size
+            ``(..., 2 n)``.
+        """
+        return torch.Size((*shape[:-1], 2 * shape[-1]))
+
+
+def _matrix_size(coordinates: int) -> int:
+    """The size ``p`` of a Hermitian matrix with ``p * p`` coordinates.
+
+    Parameters
+    ----------
+    coordinates : int
+        The number of real coordinates.
+
+    Returns
+    -------
+    int
+        ``p``.
+
+    Raises
+    ------
+    ValueError
+        If ``coordinates`` is not a square.
+    """
+    size = math.isqrt(coordinates)
+    if size * size != coordinates:
+        raise ValueError(
+            f"a Hermitian matrix has a square number of coordinates, not {coordinates}"
+        )
+    return size
+
+
+class HermitianCholeskyTransform(Transform):
+    r"""Real coordinates onto Hermitian positive-definite matrices.
+
+    A coordinate vector of length ``p * p`` holds the ``p`` logarithms of
+    the diagonal of a lower-triangular factor ``L`` and then the real and
+    imaginary parts of its ``p (p - 1) / 2`` entries below the diagonal,
+    row by row; its image is ``W = L L^*``. The volume factor against the
+    real coordinates of ``W`` (its diagonal and the real and imaginary parts
+    below it) is
+
+    $$
+    \log \lvert J \rvert = p \log 2 + \sum_{k=1}^{p} (2 (p - k) + 2)
+    \log L_{kk},
+    $$
+
+    the complex Cholesky factor's $2^p \prod_k L_{kk}^{2 (p - k) + 1}$
+    times the $L_{kk}$ of the exponential on the diagonal.
+    """
+
+    domain = constraints.independent(constraints.real, 1)
+    codomain = hermitian_positive_definite
+    bijective = True
+
+    def __eq__(self, other: object) -> bool:
+        """Every instance is the same map.
+
+        Parameters
+        ----------
+        other : object
+            The other transform.
+
+        Returns
+        -------
+        bool
+            Whether it is a `HermitianCholeskyTransform`.
+        """
+        return isinstance(other, HermitianCholeskyTransform)
+
+    def __hash__(self) -> int:
+        """A hash agreeing with equality.
+
+        Returns
+        -------
+        int
+            The hash of the class.
+        """
+        return hash(HermitianCholeskyTransform)
+
+    @staticmethod
+    def _factor(x: Tensor) -> Tensor:
+        """The lower-triangular factor the coordinates spell.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Coordinates ``(..., p * p)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Complex lower-triangular factors ``(..., p, p)`` with a positive
+            real diagonal.
+        """
+        size = _matrix_size(x.shape[-1])
+        rows, columns = torch.tril_indices(size, size, offset=-1, device=x.device)
+        below = rows.numel()
+        dtype = _complex_dtype(x)
+        entries = torch.cat(
+            (
+                x[..., :size].exp().to(dtype),
+                torch.complex(x[..., size : size + below], x[..., size + below :]),
+            ),
+            dim=-1,
+        )
+        diagonal = torch.arange(size, device=x.device) * (size + 1)
+        positions = torch.cat((diagonal, rows * size + columns)).expand(entries.shape)
+        flat = entries.new_zeros(*x.shape[:-1], size * size)
+        return flat.scatter(-1, positions, entries).reshape(*x.shape[:-1], size, size)
+
+    def _call(self, x: Tensor) -> Tensor:
+        """The Hermitian matrices of the coordinates.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Coordinates ``(..., p * p)``.
+
+        Returns
+        -------
+        torch.Tensor
+            ``L L^*``, ``(..., p, p)``.
+        """
+        factor = self._factor(x)
+        return factor @ factor.mH
+
+    def _inverse(self, y: Tensor) -> Tensor:
+        """The coordinates of Hermitian positive-definite matrices.
+
+        Parameters
+        ----------
+        y : torch.Tensor
+            Matrices ``(..., p, p)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Coordinates ``(..., p * p)``.
+        """
+        factor = torch.linalg.cholesky(y)
+        size = y.shape[-1]
+        rows, columns = torch.tril_indices(size, size, offset=-1, device=y.device)
+        below = factor[..., rows, columns]
+        return torch.cat(
+            (
+                factor.diagonal(dim1=-2, dim2=-1).real.log(),
+                below.real,
+                below.imag,
+            ),
+            dim=-1,
+        )
+
+    def log_abs_det_jacobian(self, x: Tensor, y: Tensor) -> Tensor:
+        """The volume factor of the map at the coordinates.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Coordinates ``(..., p * p)``.
+        y : torch.Tensor
+            Their image, which the factor does not need.
+
+        Returns
+        -------
+        torch.Tensor
+            Log volume factors of shape ``x.shape[:-1]``.
+        """
+        del y
+        size = _matrix_size(x.shape[-1])
+        powers = (
+            2.0 * (size - torch.arange(1, size + 1, dtype=x.dtype, device=x.device))
+            + 2.0
+        )
+        return size * math.log(2.0) + (powers * x[..., :size]).sum(-1)
+
+    def forward_shape(self, shape: torch.Size) -> torch.Size:
+        """The shape of the matrices.
+
+        Parameters
+        ----------
+        shape : torch.Size
+            Coordinate shape ``(..., p * p)``.
+
+        Returns
+        -------
+        torch.Size
+            ``(..., p, p)``.
+        """
+        size = _matrix_size(shape[-1])
+        return torch.Size((*shape[:-1], size, size))
+
+    def inverse_shape(self, shape: torch.Size) -> torch.Size:
+        """The shape of the coordinates.
+
+        Parameters
+        ----------
+        shape : torch.Size
+            Matrix shape ``(..., p, p)``.
+
+        Returns
+        -------
+        torch.Size
+            ``(..., p * p)``.
+        """
+        return torch.Size((*shape[:-2], shape[-1] * shape[-1]))
+
+
+@biject_to.register(_ComplexVector)
+def _biject_complex_vector(support: _ComplexVector) -> Transform:
+    """Real and imaginary coordinates for a complex latent.
+
+    Parameters
+    ----------
+    support : _ComplexVector
+        The complex-vector constraint.
+
+    Returns
+    -------
+    Transform
+        `ComplexVectorTransform`.
+    """
+    del support
+    return ComplexVectorTransform()
+
+
+@biject_to.register(_HermitianPositiveDefinite)
+def _biject_hermitian(support: _HermitianPositiveDefinite) -> Transform:
+    """Cholesky coordinates for a Hermitian positive-definite latent.
+
+    Parameters
+    ----------
+    support : _HermitianPositiveDefinite
+        The constraint.
+
+    Returns
+    -------
+    Transform
+        `HermitianCholeskyTransform`.
+    """
+    del support
+    return HermitianCholeskyTransform()
+
+
 __all__ = [
     "ComplexNormal",
+    "ComplexVectorTransform",
+    "HermitianCholeskyTransform",
     "ComplexWishart",
     "complex_lower_cholesky",
     "ComplexConstraint",

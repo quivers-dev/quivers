@@ -63,7 +63,12 @@ from quivers.effects.trace_types import Trace
 
 @runtime_checkable
 class ReducedSupport(Protocol):
-    """A support with fewer free coordinates than its constrained vector."""
+    """A support that counts its own free coordinates.
+
+    A linear subspace has fewer free coordinates than its constrained
+    vector; a complex vector has two per entry, its real and imaginary
+    parts; a Hermitian matrix of order ``p`` has ``p * p``.
+    """
 
     def unconstrained_dim(self, constrained_dim: int) -> int:
         """Count the free coordinates of a constrained vector.
@@ -572,7 +577,11 @@ def _constrained_shape(
     tuple[int, ...]
         One constrained draw's plate and event axes.
     """
-    if support in (_constraints.corr_cholesky, _constraints.positive_definite):
+    if support in (_constraints.corr_cholesky, _constraints.positive_definite) or (
+        support.event_dim == 2 and len(event_shape) < 2
+    ):
+        # A square-matrix support of order ``dimension``, whose space
+        # declares no rectangle of its own.
         event = (dimension, dimension)
     elif dimension == 1 and support.event_dim == 0:
         event = ()
@@ -630,6 +639,7 @@ def _trace_latent_values(
     *,
     include_observed: bool = False,
     selected: frozenset[str] | None = None,
+    runs: int | None = None,
 ) -> dict[str, torch.Tensor]:
     """Extract one constrained draw, including discrete and dynamically scanned sites.
 
@@ -645,11 +655,15 @@ def _trace_latent_values(
         registry sites; independent ancestral extraction omits these sites.
     selected : frozenset[str] or None
         Restrict extraction to named sites, or retain every latent site.
+    runs : int or None
+        The number of independent runs the trace holds, one draw each
+        along a leading axis; ``None`` for a trace of one draw.
 
     Returns
     -------
     dict[str, torch.Tensor]
-        Detached values at their declared constrained shape.
+        Detached values at their declared constrained shape, behind an
+        axis of length ``runs`` when it is given.
 
     Raises
     ------
@@ -685,8 +699,9 @@ def _trace_latent_values(
         value = record.value
         assert isinstance(value, torch.Tensor)
         parts = value.chunk(len(names), dim=-1) if len(names) > 1 else (value,)
+        lead = () if runs is None else (runs,)
         for name, value in zip(names, parts, strict=True):
-            values[name] = value.detach().reshape(shape)
+            values[name] = value.detach().reshape((*lead, *shape))
     return values
 
 
