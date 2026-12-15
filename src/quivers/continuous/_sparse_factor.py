@@ -9,7 +9,8 @@ that is not positive, is not positive definite and is refused.
 
 The derivative of ``log det A`` with respect to the stored entry ``A_ij`` is
 ``(A^{-1})_ji``, so its gradient needs the inverse only on the pattern of
-``A``. The [Takahashi equations](https://doi.org/10.1145/361573.361583)
+``A``. The Takahashi equations, in the form of
+[Erisman and Tinney (1975)](https://doi.org/10.1145/360680.360704),
 compute the inverse ``Σ`` on the pattern of ``L + L^T``, which contains it:
 
 $$\\Sigma_{ji} = -\\sum_{k \\in S_i} L_{ki} \\Sigma_{kj} \\quad (j \\in S_i),
