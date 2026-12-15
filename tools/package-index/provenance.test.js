@@ -9,6 +9,8 @@ import {
     lineages, moduleSources, parseClaims, parseEvidence, provenanceGraph, recordView,
 } from "./provenance.js";
 import { MOVER, attestation, provenanceNetwork, revocation, respond, tid } from "./fixtures.js";
+import { packageGraph } from "./connections.js";
+import { packageConnections } from "./discovery.js";
 
 const CLAIMS = [SUCCESSION, DERIVATION, WORKSPACE_DERIVATION];
 const clone = value => structuredClone(value);
@@ -423,4 +425,28 @@ test("a publisher's repository adds five tolerant provenance listings, and the i
     network.put(INDEX, ATTESTATION, attestation(60, network.records.succession, "attests"));
     assert.equal((await api.attestations()).length, 1);
     assert.equal(requests.filter(([did, name]) => did === MOVER && name === ATTESTATION).length, 0);
+});
+
+test("dependency edges to a predecessor are drawn to the head of its lineage", () => {
+    const network = provenanceNetwork();
+    const loaded = load(network);
+    const { oldPackage, newPackage, responseModels } = network.records;
+    const lineageOf = uri => loaded.joined.byURI.get(uri)?.head.uri ?? uri;
+    assert.equal(lineageOf(oldPackage.uri), newPackage.uri);
+    // The catalog holds one row per lineage: the predecessor is not a node.
+    const rows = loaded.items.filter(item => lineageOf(item.uri) === item.uri);
+    const nodes = packageConnections(rows, lineageOf);
+    const consumer = responseModels.value.package.uri;
+    assert.deepEqual(nodes.get(consumer).outgoing.map(edge => edge.uri), [newPackage.uri]);
+    assert.ok(nodes.get(newPackage.uri).incoming.some(edge => edge.uri === consumer));
+    // Without the lineage the edge has no node to land on.
+    assert.deepEqual(packageConnections(rows).get(consumer).outgoing, []);
+    const head = loaded.items.find(item => item.uri === newPackage.uri);
+    const graph = packageGraph(head, head.versions[0], loaded.items, lineageOf);
+    assert.ok(graph.incoming.some(edge => edge.uri === consumer));
+    // The predecessor is the same package, not a dependent of it.
+    assert.ok(!graph.incoming.some(edge => edge.uri === oldPackage.uri));
+    const source = loaded.items.find(item => item.uri === consumer);
+    assert.deepEqual(packageGraph(source, source.versions[0], loaded.items, lineageOf).outgoing.map(edge => edge.uri), [newPackage.uri]);
+    assert.deepEqual(packageGraph(source, source.versions[0], loaded.items).outgoing.map(edge => edge.uri), [oldPackage.uri]);
 });
