@@ -138,23 +138,22 @@ export p
 
 def test_a_scan_cell_draw_at_a_vector_location_is_laid_out_by_its_extent() -> None:
     program = loads(SCAN)
-    x = torch.tensor([[0, 3, 1]])
+    x = torch.tensor([[0, 3, 1], [1, 4, 2]])
     run = trace(program.morphism, x)
-    cand = [
-        name for name in run.sites if name.startswith("h$h_cand") or "h_cand" in name
-    ]
-    assert cand
-    per_position = run.sites[cand[0]].value
-    assert per_position.shape[-1] == 4
-    sequence = torch.stack(
-        [run.sites[name].value.reshape(4) for name in sorted(cand)], dim=0
-    ).unsqueeze(0)
-    # A whole-sequence value under the site's label is (batch, seq_len, 4).
-    label = cand[0].split("@")[0]
+    cand = run.sites["h_cand"]
+    assert cand.value.shape == (2, 3, 4)
+    assert set(run.sites) == {"h$x_in", "g", "centre", "h_cand"}
+    assert isinstance(run.output, torch.Tensor)
+    torch.testing.assert_close(run.output, cand.value[:, -1])
+
+    previous = torch.cat((torch.zeros_like(cand.value[:, :1]), cand.value[:, :-1]), 1)
+    expected = D.Normal(run.sites["g"].value * previous, 0.5).log_prob(cand.value)
+    torch.testing.assert_close(cand.log_prob, expected.sum(dim=(1, 2)))
+
     values = {
         name: site.value
         for name, site in run.sites.items()
-        if site.morphism is not None and not name.startswith(label + "@")
+        if site.morphism is not None
     }
-    values[label] = sequence
-    assert torch.isfinite(program.morphism.log_joint(x, values)).all()
+    assert run.log_joint is not None
+    torch.testing.assert_close(program.morphism.log_joint(x, values), run.log_joint)
