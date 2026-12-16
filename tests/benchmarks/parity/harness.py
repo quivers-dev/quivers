@@ -648,7 +648,11 @@ def time_pair(
 
 
 def _input_sets(
-    inputs: Inputs, varying: Sequence[str], differentiate: Sequence[str]
+    inputs: Inputs,
+    varying: Sequence[str],
+    differentiate: Sequence[str],
+    *,
+    count: int = INPUT_SETS,
 ) -> list[dict[str, torch.Tensor]]:
     """Copies of the inputs for the timed calls to cycle through.
 
@@ -666,11 +670,14 @@ def _input_sets(
         The inputs that change between calls in real use.
     differentiate : Sequence[str]
         The inputs to differentiate with respect to, all of them varying.
+    count : int
+        The number of sets. The gradient agreement check uses one, and
+        each timed phase uses :data:`INPUT_SETS` per implementation.
 
     Returns
     -------
     list[dict[str, torch.Tensor]]
-        :data:`INPUT_SETS` sets of inputs.
+        Independent sets of varying inputs with shared tensors for constant data.
     """
     shared = {
         name: value.detach().clone().requires_grad_(name in differentiate)
@@ -688,7 +695,7 @@ def _input_sets(
                 for name in varying
             },
         }
-        for _ in range(INPUT_SETS)
+        for _ in range(count)
     ]
 
 
@@ -916,10 +923,6 @@ class ParityRecorder:
             raise ValueError(
                 f"{case}: a differentiated case needs a gradient tolerance"
             )
-        qvr_leaves = _input_sets(inputs, varying, differentiate)
-        reference_leaves = _input_sets(inputs, varying, differentiate)
-        qvr_inputs = _input_sets(inputs, varying, ())
-        reference_inputs = _input_sets(inputs, varying, ())
         with pinned_threads(THREADS):
             with torch.no_grad():
                 with _seeded(seed):
@@ -935,26 +938,33 @@ class ParityRecorder:
                 )
             if differentiate and gradient_tolerance is not None:
                 with _seeded(seed):
-                    actual_gradients = _gradient(qvr, qvr_leaves[0], differentiate)
+                    actual_gradients = _gradient(
+                        qvr,
+                        _input_sets(inputs, varying, differentiate, count=1)[0],
+                        differentiate,
+                    )
                 with _seeded(seed):
                     expected_gradients = _gradient(
-                        reference, reference_leaves[0], differentiate
+                        reference,
+                        _input_sets(inputs, varying, differentiate, count=1)[0],
+                        differentiate,
                     )
-                for name, actual_gradient, expected_gradient in zip(
-                    differentiate, actual_gradients, expected_gradients, strict=True
-                ):
+                for position, name in enumerate(differentiate):
                     torch.testing.assert_close(
-                        actual_gradient,
-                        expected_gradient,
+                        actual_gradients[position],
+                        expected_gradients[position],
                         rtol=gradient_tolerance.rtol,
                         atol=gradient_tolerance.atol,
                         msg=lambda message, name=name: (
                             f"{case}: gradients with respect to {name} disagree\n{message}"
                         ),
                     )
+                del actual_gradients, expected_gradients
             with torch.no_grad():
-                qvr_forward = _Cycle(qvr, qvr_inputs, varying)
-                reference_forward = _Cycle(reference, reference_inputs, varying)
+                qvr_forward = _Cycle(qvr, _input_sets(inputs, varying, ()), varying)
+                reference_forward = _Cycle(
+                    reference, _input_sets(inputs, varying, ()), varying
+                )
                 timings = [
                     _timing(
                         "forward",
@@ -967,15 +977,18 @@ class ParityRecorder:
                         ),
                     )
                 ]
+                # Large fixtures need independent inputs for both sides of a
+                # pair. Their forward and backward cycles can live separately.
+                del qvr_forward, reference_forward
             if differentiate:
                 qvr_backward = _Cycle(
                     lambda leaves: _gradient(qvr, leaves, differentiate),
-                    qvr_leaves,
+                    _input_sets(inputs, varying, differentiate),
                     varying,
                 )
                 reference_backward = _Cycle(
                     lambda leaves: _gradient(reference, leaves, differentiate),
-                    reference_leaves,
+                    _input_sets(inputs, varying, differentiate),
                     varying,
                 )
                 timings.append(

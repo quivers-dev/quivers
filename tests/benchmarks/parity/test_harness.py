@@ -14,6 +14,7 @@ import itertools
 import json
 import re
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 
@@ -364,6 +365,78 @@ def test_timed_calls_see_fresh_varying_inputs_and_the_same_data() -> None:
     assert all(a[0] != b[0] for a, b in itertools.pairwise(timed))
     assert len({x for x, _ in timed}) == harness.INPUT_SETS
     assert len({data for _, data in timed}) == 1
+
+
+def test_timing_phases_keep_independent_inputs_and_release_previous_storage(
+    monkeypatch,
+):
+    inputs = {**_inputs(), "data": torch.ones(2, dtype=torch.float64)}
+    phase = "agreement"
+    live = {"qvr": [], "reference": []}
+
+    def compute(side, values):
+        live[side].append(
+            (
+                weakref.ref(values["x"]),
+                values["x"].data_ptr(),
+                values["x"]._version,
+                values["data"].data_ptr(),
+                torch.is_grad_enabled(),
+            )
+        )
+        return values["x"].square() + values["data"].sum()
+
+    def measured(qvr, reference, *, min_pairs, prepare_qvr, prepare_reference):
+        nonlocal phase
+        assert min_pairs == 7
+        if phase == "agreement":
+            for seen in live.values():
+                value, gradient = seen
+                assert value[0]() is inputs["x"] and not value[-1]
+                assert (
+                    gradient[0]() is None and gradient[1] != value[1] and gradient[-1]
+                )
+        else:
+            assert phase == "forward"
+            assert all(ref() is None for seen in live.values() for ref, *_ in seen)
+
+        phase = "forward" if phase == "agreement" else "backward"
+        for seen in live.values():
+            seen.clear()
+        for _ in range(2 * harness.INPUT_SETS):
+            prepare_qvr()
+            qvr()
+            prepare_reference()
+            reference()
+        qvr_storage, reference_storage = (
+            {storage for _, storage, *_ in seen} for seen in live.values()
+        )
+        assert len(qvr_storage) == len(reference_storage) == harness.INPUT_SETS
+        assert qvr_storage.isdisjoint(reference_storage)
+        assert inputs["x"].data_ptr() not in qvr_storage | reference_storage
+        for seen in live.values():
+            assert len({(storage, version) for _, storage, version, *_ in seen}) == len(
+                seen
+            )
+            assert len({data for _, _, _, data, _ in seen}) == 1
+            assert all(grad == (phase == "backward") for *_, grad in seen)
+        assert live["qvr"][0][3] != live["reference"][0][3]
+        repeats = [1.0] * min_pairs
+        return repeats, repeats, 1, estimate_ratio(repeats, repeats)
+
+    monkeypatch.setattr(harness, "time_pair", measured)
+    recorded = ParityRecorder().check(
+        "harness_phases",
+        qvr=lambda values: compute("qvr", values),
+        reference=lambda values: compute("reference", values),
+        inputs=inputs,
+        sizes="three entries",
+        tolerance=EXACT,
+        differentiate=("x",),
+        gradient_tolerance=EXACT,
+        min_pairs=7,
+    )
+    assert [timing.mode for timing in recorded.timings] == ["forward", "backward"]
 
 
 def test_a_case_that_does_not_say_what_varies_is_refused() -> None:
