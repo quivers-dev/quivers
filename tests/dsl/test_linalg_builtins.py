@@ -1037,14 +1037,11 @@ program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
 export model
 """
 
-#: Calls on complex tables that Stan computes through its complex Hermitian
-#: eigendecomposition and singular value decomposition.
+#: Calls on complex tables through the real embedding or native complex helpers.
 _STAN_COMPLEX_BODIES = (
-    "let e = eigh(z)\n    let mu = e.values + eigvalsh(z) + re(diagonal(e.vectors))",
+    "let mu = eigvalsh(z) + logdet_pd(z) * v",
     "let f = svd(z, full=true)\n"
     "    let mu = f.s + svdvals(z) + re(diagonal(f.u)) + re(diagonal(f.v))",
-    "let mu = re(diagonal(logm_spd(z))) + re(diagonal(sqrtm_spd(z)))"
-    " + re(diagonal(powm_spd(z, 0.5))) + logdet_pd(z) * v",
     "let mu = re(diagonal(pinv(z, 1e-10))) + re(diagonal(pinv(z, 1e-10, hermitian=true)))"
     " + re(lstsq(z, w, 1e-10)) + real(matrix_rank(z, 1e-10)) * v",
     'let mu = (vector_norm(w, ord="0.5") + matrix_norm(z, ord="nuc")'
@@ -1081,6 +1078,10 @@ _STAN_REAL_ONLY = {
     "slogdet": "slogdet(z).logabs * v",
     "triangular_solve": "re(triangular_solve(z, w, lower=true))",
     "cholesky_solve": "re(cholesky_solve(z, w))",
+    "eigh": "eigh(z).values",
+    "logm_spd": "re(diagonal(logm_spd(z)))",
+    "sqrtm_spd": "re(diagonal(sqrtm_spd(z)))",
+    "powm_spd": "re(diagonal(powm_spd(z, 0.5)))",
 }
 
 

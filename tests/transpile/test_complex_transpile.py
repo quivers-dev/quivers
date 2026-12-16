@@ -52,6 +52,40 @@ program p(x : Real[Fin 8]) : One -> Val
 export p
 """
 
+_HERMITIAN = """object One : FinSet 1
+object Val : Real 1
+program p : One -> Val
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let h = complex([[4.0, 1.0], [1.0, 3.0]], [[0.0, -a], [a, 0.0]])
+    let roots = eigvalsh(h)
+    let m = roots[0] + 2.0 * roots[1] + logdet_pd(h)
+    observe y <- Normal(loc=m, scale=1.0)
+    return y
+export p
+"""
+
+_RECTANGULAR_SVD = """object One : FinSet 1
+object Val : Real 1
+program p : One -> Val
+    let a <- sample Normal(loc=0.0, scale=1.0)
+    let h = complex([[1.0, 0.0], [0.0, 2.0], [0.0, 0.0]], [[0.0, 0.0], [0.0, 0.0], [a, 0.0]])
+    let f = svd(h, full=true)
+    let u = f.u
+    let singular = f.s
+    let gram = matmul(adjoint(u), u)
+    let error = gram - [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    let inverse = pinv(h, 1e-12)
+    let residual = matmul(matmul(h, inverse), h) - h
+    let diag_error = diagonal(error)
+    let edge0 = error[0, 2]
+    let edge1 = error[1, 2]
+    let last = residual[2, 0]
+    let m = singular[0] + 2.0 * singular[1] + sum(re(diag_error * conj(diag_error))) + re(edge0 * conj(edge0) + edge1 * conj(edge1) + last * conj(last))
+    observe y <- Normal(loc=m, scale=1.0)
+    return y
+export p
+"""
+
 _COMPUTATIONS = """define f(x : Real) : Real !{} =
     let z = complex(x, x)
     let w = exp(z) / conj(z) + polar(2.0, x) * cis(x)
@@ -305,6 +339,18 @@ def _probe_case(name: str) -> _ProbeCase:
     _ProbeCase
         The case.
     """
+    if name in ("hermitian", "rectangular-svd"):
+        source = _HERMITIAN if name == "hermitian" else _RECTANGULAR_SVD
+        samples = (0.0, 0.75, -1.5)
+        return (
+            source,
+            [{"params": {"a": a}, "data": {"y": 1.5}} for a in samples],
+            {"a": [], "y": []},
+            [
+                _runtime_score(source, "a", torch.tensor(a, dtype=DTYPE))[0]
+                for a in samples
+            ],
+        )
     if name == "family":
         return (
             _FAMILY,
@@ -345,6 +391,8 @@ _PROBED = ("gen", "numpyro", "pyro", "stan", "turing", "pymc", "edward2", "webpp
         *((target, "scalar") for target in (*_PROBED, "bugs", "jags")),
         *((target, "spectral") for target in _PROBED),
         *((target, "family") for target in (*_PROBED, "bugs", "jags")),
+        ("stan", "hermitian"),
+        ("stan", "rectangular-svd"),
     ],
 )
 def test_target_scores_complex_programs_as_the_runtime_does(

@@ -2188,7 +2188,7 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "numpyro": _native("jnp", "linalg", "eigh", outputs=(0, 1)),
         "edward2": _native("tf", "linalg", "eigh", outputs=(0, 1)),
         "pymc": _pt("linalg", "eigh", outputs=(0, 1)),
-        **_both("eigh", (_M,), fields=("values", "vectors")),
+        **_both("eigh", (_M,), fields=("values", "vectors"), real_on_stan=True),
     },
     "qr": {
         "pyro": _native(
@@ -2250,9 +2250,18 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "pymc": _pt("linalg", "expm"),
         **_both("expm", (_M,), real_on_stan=True),
     },
-    "logm_spd": {"pymc": _pymc("logm_spd"), **_both("logm_spd", (_M,))},
-    "sqrtm_spd": {"pymc": _pymc("sqrtm_spd"), **_both("sqrtm_spd", (_M,))},
-    "powm_spd": {"pymc": _pymc("powm_spd"), **_both("powm_spd", (_M, _NUMBER))},
+    "logm_spd": {
+        "pymc": _pymc("logm_spd"),
+        **_both("logm_spd", (_M,), real_on_stan=True),
+    },
+    "sqrtm_spd": {
+        "pymc": _pymc("sqrtm_spd"),
+        **_both("sqrtm_spd", (_M,), real_on_stan=True),
+    },
+    "powm_spd": {
+        "pymc": _pymc("powm_spd"),
+        **_both("powm_spd", (_M, _NUMBER), real_on_stan=True),
+    },
     "vector_norm": {
         "pymc": _pymc("vector_norm", keywords=("ord",)),
         **_both("vector_norm", (_V,), positional=("ord",), numeric=("ord",)),
