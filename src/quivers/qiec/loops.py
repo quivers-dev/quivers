@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Literal, cast
 
@@ -56,6 +56,7 @@ from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.numbers import NumberDomain, decide
 from quivers.qiec.primitives import IMPLEMENTATIONS
 from quivers.qiec.recurrences import recurrence_kind, run_recurrence, scan_pays
+from quivers.qiec.elimination import nodes
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.tabulation import reads
 from quivers.qiec.terms import (
@@ -258,9 +259,21 @@ class _Code:
         For a step's slice of a value computed for every index before the
         loop, the name of that whole value, whose leading axis is the
         index.
+    table : int
+        For a product, the number of axes of the table of products it
+        holds field by field: every component carries those axes first.
     """
 
-    __slots__ = ("text", "level", "axes", "rank", "literal", "items", "whole")
+    __slots__ = (
+        "text",
+        "level",
+        "axes",
+        "rank",
+        "literal",
+        "items",
+        "whole",
+        "table",
+    )
 
     text: str
     level: Level
@@ -269,6 +282,7 @@ class _Code:
     literal: Literal_ | None
     items: tuple[_Code, ...] | None
     whole: str | None
+    table: int
 
     def __init__(
         self,
@@ -279,8 +293,10 @@ class _Code:
         literal: Literal_ | None = None,
         items: tuple[_Code, ...] | None = None,
         whole: str | None = None,
+        table: int = 0,
     ) -> None:
         self.whole = whole
+        self.table = table
         self.text = text
         self.level = level
         self.axes = axes
@@ -634,6 +650,8 @@ class _Compiler:
             "_check_rows": _check_rows,
             "_select": _select,
             "_stack": _stack,
+            "_fields": _fields,
+            "_entries": _entries,
             "_empty_states": _empty_states,
             "_arange": _arange,
             "_decide": _decide,
@@ -643,6 +661,7 @@ class _Compiler:
         }
         self.constants: dict[int, str] = {}
         self.pre: list[str] = []
+        self.entry: list[str] = []
         self.free: dict[str, str] = {}
         self.free_order: list[str] = []
         self.slices: list[tuple[str, str]] = []
@@ -812,16 +831,13 @@ class _Compiler:
             return self.value(value.body, inner)
         if isinstance(value, TupleValue):
             items = tuple(self.value(item, ctx) for item in value.items)
-            if any(item.axes for item in items):
-                raise _NotBatchable()
-            text = "(" + "".join(f"{item.text}, " for item in items) + ")"
-            return _Code(text, level, rank=None, items=items)
+            return self.product(items, level, ctx, 0)
         if isinstance(value, Projection):
             source = self.value(value.value, ctx)
-            if source.axes:
-                raise _NotBatchable()
             if source.items is not None:
                 return source.items[value.position]
+            if source.axes:
+                raise _NotBatchable()
             text = f"{source.text}[{value.position}]"
             return _Code(text, level, rank=_rank(value.result_type))
         if isinstance(value, TensorValue):
@@ -882,16 +898,19 @@ class _Compiler:
             return found
         name = self.free.get(local.name)
         if name is None:
-            if _rank(local.type) is None:
-                if not _is_product(local.type):
-                    raise LoopRefused(
-                        f"a compiled loop reads `{local.name}`, which is neither "
-                        "a number, a tensor of numbers, nor a product of them"
-                    )
+            if not compiled_type(local.type):
+                raise LoopRefused(
+                    f"a compiled loop reads `{local.name}`, which is neither "
+                    "a number, a tensor of numbers, a product of them, nor a "
+                    "table of such products"
+                )
             name = f"a{len(self.free_order)}"
             self.free[local.name] = name
             self.free_order.append(local.name)
-        return _Code(name, _INVARIANT, rank=_rank(local.type))
+            table = _product_table(local.type)
+            if table is not None:
+                self.entry.append(f"{name} = _fields({name}, {table[0]})")
+        return _held(name, local.type, _INVARIANT)
 
     def literal(self, value: LiteralValue) -> _Code:
         """Compile a literal.
@@ -1202,7 +1221,62 @@ class _Compiler:
         _NotBatchable
             For a selection with no batched form.
         """
-        rank = _rank(value.result_type)
+        source_type = _value_type(value.value)
+        if source_type is not None and _product_table(source_type) is not None:
+            whole = self.value(value.value, ctx)
+            return self.leafwise(
+                whole,
+                lambda leaf: self.select(
+                    value, leaf, cast(int, leaf.rank) - 1, level, ctx
+                ),
+                -1,
+                level,
+                ctx,
+            )
+        return self.select(value, None, _rank(value.result_type), level, ctx)
+
+    def select(
+        self,
+        value: Gather,
+        given: _Code | None,
+        rank: int | None,
+        level: Level,
+        ctx: _Context,
+    ) -> _Code:
+        """Compile a selection of a tensor along its outermost axis.
+
+        Parameters
+        ----------
+        value : Gather
+            The selection.
+        given : _Code | None
+            The code of the tensor selected from, when it is one component
+            of a table of products the caller compiled; ``None`` to compile
+            the selection's own source.
+        rank : int | None
+            The rank of the selected element.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            Its code.
+
+        Raises
+        ------
+        LoopRefused
+            For a component of a table of products selected by the index of
+            a loop's step.
+        _NotBatchable
+            For a selection with no batched form.
+        """
+
+        def source_code() -> _Code:
+            return given if given is not None else self.value(value.value, ctx)
+
         index = value.index
         if isinstance(index, Var):
             held = ctx.env.get(index.local)
@@ -1215,7 +1289,7 @@ class _Compiler:
             for position, (binder, extent) in enumerate(ctx.stack):
                 if binder != target:
                     continue
-                source = self.value(value.value, ctx)
+                source = source_code()
                 later = {item for item, _ in ctx.stack[position:]}
                 if any(axis in later for axis in source.axes):
                     raise _NotBatchable()
@@ -1241,13 +1315,17 @@ class _Compiler:
                 and not ctx.stack
                 and self.level(value.value, ctx) == _INVARIANT
             ):
+                if given is not None:
+                    raise LoopRefused(
+                        "a compiled loop's step selects no table of products"
+                    )
                 source = self.value(value.value, ctx)
                 whole = self.fresh("b")
                 self.pre.append(f"{whole} = _check_rows({source.text}, 0, extent)")
                 rows = self.fresh("x")
                 self.slices.append((rows, f"{whole}.unbind(0)"))
                 return _Code(rows, _INDEXED, rank=rank, whole=whole)
-        source = self.value(value.value, ctx)
+        source = source_code()
         selector = self.value(index, ctx)
         if selector.axes:
             raise _NotBatchable()
@@ -1429,8 +1507,11 @@ class _Compiler:
             its index whose rows count it.
         """
         rank = _rank(value.result_type)
-        if rank is None:
-            raise LoopRefused("a compiled loop maps only to tensors of numbers")
+        if rank is None and _product_table(value.result_type) is None:
+            raise LoopRefused(
+                "a compiled loop maps only to tensors of numbers and tables of "
+                "their products"
+            )
         if isinstance(value.extent, IndexLiteral) and isinstance(
             value.extent.value, int
         ):
@@ -1448,9 +1529,40 @@ class _Compiler:
             if ctx.stack:
                 raise
             return self.per_entry(value, extent, level, ctx)
-        outer = tuple(axis for axis in body.axes if axis != value.binder)
+        return self.leafwise(
+            body,
+            lambda leaf: self.tabulated(leaf, value.binder, extent, level, ctx),
+            1,
+            level,
+            ctx,
+        )
+
+    def tabulated(
+        self, body: _Code, binder: Local, extent: str, level: Level, ctx: _Context
+    ) -> _Code:
+        """A comprehension's tensor from its body's code batched over its axis.
+
+        Parameters
+        ----------
+        body : _Code
+            The body's code, a tensor.
+        binder : Local
+            The comprehension's index.
+        extent : str
+            The expression of its extent.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            The tensor, whose element gains the index's axis.
+        """
+        outer = tuple(axis for axis in body.axes if axis != binder)
         text = body.text
-        if value.binder not in body.axes:
+        if binder not in body.axes:
             held = self.operand(body) if body.literal is not None else body.text
             depth = len(outer)
             text = self.bind(
@@ -1459,7 +1571,74 @@ class _Compiler:
                 level,
                 ctx,
             )
-        return _Code(text, level, outer, rank)
+        return _Code(text, level, outer, cast(int, body.rank) + 1)
+
+    def leafwise(
+        self,
+        code: _Code,
+        each: Callable[[_Code], _Code],
+        table: int,
+        level: Level,
+        ctx: _Context,
+    ) -> _Code:
+        """A code with one operation applied to every tensor it holds.
+
+        Parameters
+        ----------
+        code : _Code
+            A tensor, or a product held component by component.
+        each : Callable[[_Code], _Code]
+            The operation on one tensor.
+        table : int
+            How many axes the operation adds to (or, negative, takes from)
+            a table of products.
+        level : Level
+            What the result reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        _Code
+            The operation's result, of the same structure.
+        """
+        if code.items is None:
+            return each(code)
+        items = tuple(
+            self.leafwise(item, each, table, level, ctx) for item in code.items
+        )
+        return self.product(items, level, ctx, code.table + table)
+
+    def product(
+        self, items: tuple[_Code, ...], level: Level, ctx: _Context, table: int
+    ) -> _Code:
+        """A product held component by component.
+
+        Parameters
+        ----------
+        items : tuple[_Code, ...]
+            The components.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+        table : int
+            The number of axes of the table of products it holds, which
+            every component carries first.
+
+        Returns
+        -------
+        _Code
+            The product, whose text is the tuple of its components.
+        """
+        texts = [
+            self.operand(item) if item.literal is not None else item.text
+            for item in items
+        ]
+        text = "(" + "".join(f"{item}, " for item in texts) + ")"
+        return _Code(
+            text, level, _union(items, ctx), rank=None, items=items, table=table
+        )
 
     def run_extent(self, value: Comprehension, level: Level, ctx: _Context) -> str:
         """The expression of an extent known only at run time.
@@ -1490,16 +1669,18 @@ class _Compiler:
             comprehension's index.
         """
         bound = {value.binder.name, *(binder.name for binder, _ in ctx.stack)}
-        for item in _walk(value.body):
+        for item in nodes(value.body):
             if not (
                 isinstance(item, Gather)
                 and isinstance(item.index, Var)
                 and item.index.local == value.binder
                 and not (_free_names(item.value) & bound)
-                and _rank(cast(TypeExpr, _value_type(item.value))) is not None
+                and compiled_type(cast(TypeExpr, _value_type(item.value)))
             ):
                 continue
             source = self.value(item.value, ctx)
+            while source.items is not None and source.table and source.items:
+                source = source.items[0]
             if source.axes or source.items is not None:
                 continue
             return self.bind(f"{source.text}.shape[0]", level, ctx, prefix="n")
@@ -1543,10 +1724,12 @@ class _Compiler:
         target.append(
             f"    {entries}.append({self.operand(code) if code.literal is not None else code.text})"
         )
-        rank = _rank(value.result_type)
         name = self.fresh("v")
+        if _product_table(value.result_type) is not None:
+            target.append(f"{name} = _fields({entries}, 1)")
+            return _held(name, value.result_type, level)
         target.append(f"{name} = _stack({entries})")
-        return _Code(name, level, rank=rank)
+        return _Code(name, level, rank=_rank(value.result_type))
 
     def conditional(
         self, value: ConditionalValue, level: Level, ctx: _Context
@@ -1736,10 +1919,16 @@ class _Compiler:
         lines: list[str] = []
         env: dict[Local, _Code] = {}
         if parameter is not None:
-            env[parameter] = _Code("p", _STATEFUL, rank=_rank(parameter.type))
+            table = _product_table(parameter.type)
+            if table is not None:
+                self.entry.append(f"p = _fields(p, {table[0]})")
+            env[parameter] = _held("p", parameter.type, _STATEFUL)
         code = self.value(body, _Context(lines, False, env))
         result = self.operand(code) if code.literal is not None else code.text
+        if code.items is not None and code.table:
+            result = f"_entries({result}, {code.table})"
         lines.append(f"return {result}")
+        lines[:0] = self.entry
         names = sorted(
             {local.name for local in reads(body)}
             - ({parameter.name} if parameter is not None else set())
@@ -1813,6 +2002,7 @@ class _Compiler:
             lines.append("return torch.stack(ss)")
         else:
             lines.append("return s")
+        lines[:0] = self.entry
         arguments = "".join(
             f", a{position}" for position in range(len(self.free_order))
         )
@@ -2141,9 +2331,13 @@ def loop_free_names(loop: Loop) -> tuple[str, ...]:
 def compiled_type(type_: TypeExpr) -> bool:
     """Whether a compiled value holds values of a type as tensors.
 
-    Numbers, tensors of numbers, and products of such values are; a
-    record, a variant, a law, a function, or text is a host value, which
-    the compiled runtime holds an entry at a time.
+    Numbers, tensors of numbers, products of such values (a closed
+    record is the product of its fields), and tables of such products are;
+    a variant, a law, a function, or text is a host value, which the
+    compiled runtime holds an entry at a time. A compiled value holds a
+    table of products field by field, one tensor per component with the
+    table's axes first, and takes and returns it as the runtimes hold it,
+    nested tuples of entries.
 
     Parameters
     ----------
@@ -2155,7 +2349,168 @@ def compiled_type(type_: TypeExpr) -> bool:
     bool
         Whether a compiled value or function computes values of the type.
     """
-    return _rank(type_) is not None or _is_product(type_)
+    return (
+        _rank(type_) is not None
+        or _is_product(type_)
+        or _product_table(type_) is not None
+    )
+
+
+type _Table = torch.Tensor | float | int | bool | tuple[_Table, ...] | list[_Table]
+"""A product, or a table of products, as a runtime or a compiled value holds it."""
+
+
+def _product_table(type_: TypeExpr) -> tuple[int, TypeExpr] | None:
+    """The axes and the element of a tensor of products of numeric values.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    tuple[int, TypeExpr] | None
+        The number of the tensor's axes and its element, a product of
+        numbers and tensors of numbers; ``None`` for any other type.
+    """
+    split = tensor_shape(type_)
+    if split is None or not split[1] or not _is_product(split[0]):
+        return None
+    return len(split[1]), split[0]
+
+
+def _held(text: str, type_: TypeExpr, level: Level, table: int = 0) -> _Code:
+    """The code of a value of a type held under a name.
+
+    Parameters
+    ----------
+    text : str
+        The expression holding it; a table of products is held field by
+        field.
+    type_ : TypeExpr
+        Its type.
+    level : Level
+        What it reads.
+    table : int
+        The axes of the table of products it is a component of.
+
+    Returns
+    -------
+    _Code
+        A tensor's code, or a product's, its components read by position.
+    """
+    split = _product_table(type_)
+    if split is not None:
+        return _held(text, split[1], level, table + split[0])
+    if _is_product(type_):
+        arguments = cast(tuple[TypeExpr, ...], getattr(type_, "arguments"))
+        items = tuple(
+            _held(f"{text}[{position}]", argument, level, table)
+            for position, argument in enumerate(arguments)
+        )
+        return _Code(text, level, rank=None, items=items, table=table)
+    rank = _rank(type_)
+    return _Code(text, level, rank=None if rank is None else rank + table)
+
+
+def _fields(entries: _Table, depth: int) -> _Table:
+    """A table of products held field by field from its nested entries.
+
+    Parameters
+    ----------
+    entries : _Table
+        The table as a runtime holds it: ``depth`` levels of sequences of
+        entries, each a tuple of components.
+    depth : int
+        The number of the table's axes.
+
+    Returns
+    -------
+    _Table
+        The tuple of components, each the stack of that component over
+        the table's axes.
+
+    Raises
+    ------
+    ValueError
+        If the table is empty, which has no component to stack.
+    """
+    if depth == 0:
+        return entries
+    if not isinstance(entries, list | tuple):
+        raise ValueError("a table of products is held as a sequence of entries")
+    rows = [_fields(entry, depth - 1) for entry in entries]
+    if not rows:
+        raise ValueError("a compiled value takes no empty table of products")
+    return _stacked(rows)
+
+
+def _stacked(rows: Sequence[_Table]) -> _Table:
+    """Values of one product structure stacked component by component.
+
+    Parameters
+    ----------
+    rows : Sequence[_Table]
+        The values, tuples of the same structure or tensors.
+
+    Returns
+    -------
+    _Table
+        The structure whose every tensor stacks the rows' tensors there.
+    """
+    first = rows[0]
+    if isinstance(first, tuple):
+        return tuple(
+            _stacked([cast(tuple[_Table, ...], row)[position] for row in rows])
+            for position in range(len(first))
+        )
+    return torch.stack([torch.as_tensor(row) for row in rows])
+
+
+def _entries(fields: _Table, depth: int) -> _Table:
+    """A table of products held field by field as nested entries.
+
+    Parameters
+    ----------
+    fields : _Table
+        The tuple of components, each with the table's axes first.
+    depth : int
+        The number of the table's axes.
+
+    Returns
+    -------
+    _Table
+        ``depth`` levels of tuples of entries, each a tuple of components,
+        as the evaluator and the kernels hold a table of products.
+    """
+    if depth == 0:
+        return fields
+    leaf = fields
+    while isinstance(leaf, tuple):
+        leaf = leaf[0]
+    count = cast(torch.Tensor, leaf).shape[0]
+    return tuple(_entries(_entry(fields, row), depth - 1) for row in range(count))
+
+
+def _entry(fields: _Table, row: int) -> _Table:
+    """One row of a structure of tensors.
+
+    Parameters
+    ----------
+    fields : _Table
+        Tensors, or tuples of them.
+    row : int
+        The row.
+
+    Returns
+    -------
+    _Table
+        The same structure of each tensor's row.
+    """
+    if isinstance(fields, tuple):
+        return tuple(_entry(item, row) for item in fields)
+    return cast(torch.Tensor, fields)[row]
 
 
 class CompiledValue:
@@ -2267,30 +2622,3 @@ def _compiled_value(text: str) -> CompiledValue:
     exec(compile(source, "<compiled value>", "exec"), namespace)  # noqa: S102
     run = cast(Callable[..., object], namespace["run"])
     return CompiledValue(run, free, source)
-
-
-def _walk(term: object) -> Iterator[object]:
-    """Every term reachable from a term through its fields, outermost first.
-
-    Parameters
-    ----------
-    term : object
-        The term.
-
-    Yields
-    ------
-    object
-        Each term, the given one first.
-    """
-    pending: list[object] = [term]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, tuple):
-            pending.extend(reversed(item))
-            continue
-        if not isinstance(item, QiecModel):
-            continue
-        yield item
-        pending.extend(
-            reversed([getattr(item, name) for name in type(item).__field_specs__])
-        )

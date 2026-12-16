@@ -244,3 +244,69 @@ def test_a_map_over_data_of_any_size_is_compiled(size: int) -> None:
         + Normal(b * data["x"] + 1.0, one).log_prob(data["y"]).sum()
     )
     torch.testing.assert_close(density, expected, rtol=0.0, atol=1e-12)
+
+
+_RECORDS_SOURCE = """
+record Pt {x : Real[Fin 2], y : Real}
+object Obs : FinSet 3
+
+program prog(xs : Real[Fin 3], m : Real[Fin 2, Fin 2]) : Obs -> Obs
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    let ps = map(xs, v -> {x = [m[0, 0] * v + m[0, 1] * w, m[1, 0] * v + m[1, 1] * w], y = v + w})
+    let mu = map(ps, p -> p.x[0] * p.y + p.x[1])
+    observe y : Obs <- Normal(loc=mu, scale=1.0)
+    return w
+
+export prog
+"""
+
+_SIZED_RECORDS_SOURCE = """record Pt {a : Real, b : Real}
+object Out : Real 1
+program regression[n : Nat](x : Real[Fin n], y : Real[Fin n]) : n -> Out
+    let s <- sample Normal(loc=0.0, scale=1.0)
+    let ps = map(x, v -> {a = s * v, b = v * v})
+    let mu = map(ps, p -> p.a + p.b)
+    observe y : n <- Normal(loc=mu, scale=1.0)
+    return s
+export regression
+"""
+
+
+def test_a_map_of_records_is_compiled_field_by_field() -> None:
+    program = _program(_RECORDS_SOURCE)
+    xs = torch.tensor([0.5, -1.0, 2.0], dtype=torch.float64)
+    m = torch.tensor([[1.0, 0.5], [-0.3, 2.0]], dtype=torch.float64)
+    w = torch.tensor(0.7, dtype=torch.float64)
+    values = {
+        "xs": xs,
+        "m": m,
+        "w": w,
+        "y": torch.tensor([0.1, 0.2, 0.3], dtype=torch.float64),
+    }
+    assert isinstance(compiled_joint(program, _RUN, dict(values)), JointPlan)
+    value = program.log_joint(_RUN, dict(values)).reshape(())
+    point = torch.stack([m @ torch.stack([v, w]) for v in xs])
+    mu = point[:, 0] * (xs + w) + point[:, 1]
+    one = torch.tensor(1.0, dtype=torch.float64)
+    expected = (
+        Normal(0.0 * one, one).log_prob(w) + Normal(mu, one).log_prob(values["y"]).sum()
+    )
+    torch.testing.assert_close(value, expected, rtol=0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("size", [1, 5])
+def test_a_map_of_records_over_data_of_any_size_is_compiled(size: int) -> None:
+    data = {
+        "x": torch.linspace(0.5, 1.5, size, dtype=torch.float64),
+        "y": torch.linspace(-0.5, 0.5, size, dtype=torch.float64),
+    }
+    bound = Model(_SIZED_RECORDS_SOURCE).bind(data)
+    s = torch.tensor([0.25], dtype=torch.float64)
+    density = bound.trace({"s": s}).log_joint.sum()
+    one = torch.tensor(1.0, dtype=torch.float64)
+    mu = s * data["x"] + data["x"] ** 2
+    expected = (
+        Normal(0.0 * one, one).log_prob(s).sum()
+        + Normal(mu, one).log_prob(data["y"]).sum()
+    )
+    torch.testing.assert_close(density, expected, rtol=0.0, atol=1e-12)
