@@ -18,6 +18,8 @@ from collections.abc import Callable
 import pytest
 import torch
 
+from quivers.continuous.parameter_parts import stack_parameters
+from quivers.continuous.plate import VectorisedObserve
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.compiler._prelude import CompileError
@@ -245,6 +247,33 @@ def test_a_regression_runs_through_its_plan(
     assert not any(isinstance(entry, str) for entry in graphs.values())
 
 
+def test_each_layout_of_a_plan_replays_its_own_graph(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """Runs of one plan at two run counts record and replay two graphs."""
+    program, x, data = regression
+    plan = compiled_forward(program, x, data)
+    assert isinstance(plan, ForwardPlan)
+    for count in (3, 5, 3, 5):
+        shape = torch.Size([count])
+        expected = _runs(
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, shape, data),
+            count,
+            2,
+        )
+        actual = _runs(
+            lambda: program.rsample(x, sample_shape=shape, observations=data),
+            count,
+            2,
+        )
+        assert not isinstance(expected, Exception)
+        assert not isinstance(actual, Exception)
+        assert all(_same(a, b) for a, b in zip(expected, actual, strict=True))
+    graphs = forward_plan._GRAPHS.entries(plan)
+    assert len(graphs) == 2
+    assert not any(isinstance(entry, str) for entry in graphs.values())
+
+
 def test_given_values_clamp_and_score_as_the_machine_does(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
 ) -> None:
@@ -335,3 +364,22 @@ export uniform_fixture
     actual = _runs(lambda: program.rsample(x), 0, 1)
     assert isinstance(expected, Exception)
     assert type(actual) is type(expected)
+
+
+def test_an_observation_draws_at_its_parts_as_at_its_packed_parameters(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """Drawing at the parts equals drawing at the packed parameters."""
+    program, _, _ = regression
+    (observe,) = [
+        module for module in program.modules() if isinstance(module, VectorisedObserve)
+    ]
+    mean = torch.randn(6, dtype=torch.float64)
+    for scale in (torch.tensor(0.7, dtype=torch.float64), torch.rand(6) + 0.5):
+        parts = ((mean, scale.to(torch.float64)), (0, 0), (None, None))
+        for shape in (torch.Size(), torch.Size([4])):
+            torch.manual_seed(11)
+            direct = observe.rsample_parts(parts, shape)
+            torch.manual_seed(11)
+            packed = observe.rsample(stack_parameters(*parts), shape)
+            assert _same(direct, packed)

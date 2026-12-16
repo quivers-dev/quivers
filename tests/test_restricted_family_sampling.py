@@ -91,6 +91,18 @@ CASES = {
         0.0,
         math.inf,
     ),
+    "normal-above-a-nonzero-centre": (
+        lambda: Restrict(D.Normal(1.5, 0.5), low=1.5),
+        lambda n: 1.5 + D.HalfNormal(0.5).sample((n,)),
+        1.5,
+        math.inf,
+    ),
+    "laplace-below-its-centre": (
+        lambda: Restrict(D.Laplace(2.0, 1.0), high=2.0),
+        lambda n: 2.0 - D.Exponential(1.0).sample((n,)),
+        -math.inf,
+        2.0,
+    ),
     "truncated-normal-off-centre": (
         lambda: Restrict(D.Normal(1.0, 2.0), low=0.0, high=1.0),
         lambda n: _rejection_reference(D.Normal(1.0, 2.0), 0.0, 1.0, n),

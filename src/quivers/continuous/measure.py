@@ -21,7 +21,7 @@ from torch import Tensor
 from torch.distributions import constraints as _constraints, biject_to, transform_to
 from torch.distributions.distribution import Distribution
 from torch.distributions.transforms import Transform, SigmoidTransform
-from quivers._positions import anywhere, demand, depends_on_position
+from quivers._positions import anywhere, demand, depends_on_position, everywhere
 from quivers._independent import independent_ndims
 
 from quivers.continuous.bijectors import Bijector
@@ -1092,6 +1092,16 @@ class Restrict(Measure):
         ------
         ValueError
             If an active batch entry has zero or nonfinite mass."""
+        fold = _symmetric_fold(self.base, self.low, self.high)
+        if fold is not None:
+            # A base symmetric about the cut holds half its mass on each
+            # side and puts each draw's distance from the cut on the kept
+            # side with probability one half whichever side it fell, so
+            # the reflected base draw is a draw of the base conditioned on
+            # the kept side. The base's `sample` draws without gradient.
+            center, upward = fold
+            distance = (self.base.sample(sample_shape) - center.detach()).abs()
+            return center.detach() + distance if upward else center.detach() - distance
         with torch.no_grad():
             mass = self.log_normalizer()
             if not bool((~active | torch.isfinite(mass)).all()):
@@ -1116,20 +1126,17 @@ class Restrict(Measure):
         Tensor
             A boolean mask of the draws' shape.
         """
-        ok = torch.ones_like(draws, dtype=torch.bool)
-        if self.low is not None:
-            above = (draws > self.low) | (
-                (draws == self.low)
-                & torch.as_tensor(self.lower_closed, device=draws.device)
+        sides = [
+            _beyond(draws, bound, closed, upper)
+            for bound, closed, upper in (
+                (self.low, self.lower_closed, False),
+                (self.high, self.upper_closed, True),
             )
-            ok = ok & above
-        if self.high is not None:
-            below = (draws < self.high) | (
-                (draws == self.high)
-                & torch.as_tensor(self.upper_closed, device=draws.device)
-            )
-            ok = ok & below
-        return ok
+            if bound is not None
+        ]
+        if not sides:
+            return torch.ones_like(draws, dtype=torch.bool)
+        return sides[0] if len(sides) == 1 else sides[0] & sides[1]
 
     def _sample_by_inversion(
         self, sample_shape: torch.Size, active: Tensor
@@ -2652,6 +2659,46 @@ def _symmetric_fold_log_normalizer(
     -------
     Tensor | None
         Log half-mass when a fixed symmetry center certifies it, otherwise None."""
+    loc = getattr(base, "loc", None)
+    if not isinstance(loc, Tensor):
+        return None
+    if loc.requires_grad or depends_on_position(loc):
+        # A fixed cut that happens to equal a learnable center has a
+        # nonzero location derivative. A constant half-mass would erase it.
+        return None
+    if _symmetric_fold(base, low, high) is None:
+        return None
+    return torch.full_like(loc, -math.log(2.0))
+
+
+def _symmetric_fold(
+    base: Distribution,
+    low: Tensor | None,
+    high: Tensor | None,
+) -> tuple[Tensor, bool] | None:
+    """The centre and kept side of a one-sided cut at a base's centre of symmetry.
+
+    A base whose density is symmetric about its location (Normal,
+    Cauchy, Laplace, StudentT) restricted to one side of that location
+    is the base folded onto that side.
+
+    Parameters
+    ----------
+    base : Distribution
+        Underlying distribution or raw measure.
+    low : Tensor | None
+        Lower event bound; None leaves that side unbounded.
+    high : Tensor | None
+        Upper event bound; None leaves that side unbounded.
+
+    Returns
+    -------
+    tuple[Tensor, bool] | None
+        The base's location and whether the kept side lies above it,
+        when the restriction is one-sided, the base belongs to a
+        symmetric location family, and the cut equals the location at
+        every entry; otherwise None.
+    """
     one_sided = (low is None) != (high is None)
     if not one_sided:
         return None
@@ -2668,17 +2715,12 @@ def _symmetric_fold_log_normalizer(
     loc = getattr(base, "loc", None)
     if not isinstance(loc, Tensor):
         return None
-    if loc.requires_grad or depends_on_position(loc):
-        # A fixed cut that happens to equal a learnable center has a
-        # nonzero location derivative. A constant half-mass would erase it.
-        return None
     cut = low if high is None else high
     if cut is None:
         return None
-    cut = cut.to(dtype=loc.dtype)
-    if not bool((loc == cut).all()):
+    if not everywhere(loc == cut.to(dtype=loc.dtype)):
         return None
-    return torch.full_like(loc, -math.log(2.0))
+    return loc, high is None
 
 
 def truncated_law(
@@ -2737,6 +2779,39 @@ def normalize_at_boundary(d: Distribution) -> Distribution:
             if abs(float(norm)) > 1e-10:
                 return Normalize(d)
     return d
+
+
+def _beyond(
+    draws: Tensor, bound: Tensor | float, closed: bool | Tensor, upper: bool
+) -> Tensor:
+    """Which draws lie on the inner side of one endpoint of an interval.
+
+    A closed endpoint given as a Python bool is one comparison, ``>=``
+    or ``<=``; a Boolean tensor of endpoint policies admits the endpoint
+    itself where it is true.
+
+    Parameters
+    ----------
+    draws : Tensor
+        Candidate draws.
+    bound : Tensor | float
+        The endpoint.
+    closed : bool | Tensor
+        Whether the endpoint belongs to the interval.
+    upper : bool
+        Whether the endpoint bounds the interval from above.
+
+    Returns
+    -------
+    Tensor
+        A boolean mask of the broadcast shape of the draws and endpoint.
+    """
+    if isinstance(closed, bool):
+        if upper:
+            return draws <= bound if closed else draws < bound
+        return draws >= bound if closed else draws > bound
+    strict = draws < bound if upper else draws > bound
+    return strict | ((draws == bound) & closed.to(draws.device))
 
 
 __all__ = [

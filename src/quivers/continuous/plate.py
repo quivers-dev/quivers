@@ -107,7 +107,11 @@ import torch
 from quivers._positions import demand
 from quivers.core.objects import EnumSet, FinSet
 from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
-from quivers.continuous.parameter_parts import ParameterParts, stack_parameters
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    parameter_rows,
+    stack_parameters,
+)
 from quivers.continuous.param_source import LookupSource
 from quivers.continuous.spaces import (
     CholeskyFactor,
@@ -857,6 +861,66 @@ class VectorisedObserve(ContinuousMorphism):
         """
         return self._rsample(x, sample_shape, None)
 
+    def rsample_parts(
+        self, parts: ParameterParts, sample_shape: torch.Size = torch.Size()
+    ) -> torch.Tensor:
+        """Sample at parameters given as parts.
+
+        Observations whose rows carry no array, with parameters that
+        already hold the plate's rows (or a plate of one row), are drawn
+        by the family at the parts directly when it samples parts
+        itself; otherwise the parts are packed and drawn as `rsample`
+        draws them.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The family's parameters, as a draw step passes them.
+        sample_shape : torch.Size
+            Leading independent sampling dimensions.
+
+        Returns
+        -------
+        torch.Tensor
+            ``rsample`` at the parameters packed by `stack_parameters`.
+        """
+        family_parts = getattr(self._family, "rsample_parts", None)
+        plate = self.response.shape[0]
+        if not self._array_shape and callable(family_parts):
+            _, _, rows = parameter_rows(*parts)
+            if rows == plate or plate == 1:
+                drawn = family_parts(parts, sample_shape)
+                assert isinstance(drawn, torch.Tensor)
+                return self._at_response_layout(drawn, len(sample_shape))
+        return self.rsample(stack_parameters(*parts), sample_shape)
+
+    def _at_response_layout(self, drawn: torch.Tensor, lead: int) -> torch.Tensor:
+        """A draw at the response's layout, as a given value is held in a run.
+
+        A response that leaves out a one-dimensional codomain's event
+        axis (`_align_response`) draws without it.
+
+        Parameters
+        ----------
+        drawn : torch.Tensor
+            The family's draw.
+        lead : int
+            The number of leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            The draw, without a trailing event axis of one the response
+            leaves out.
+        """
+        if (
+            drawn.dim() == lead + self.response.dim() + 1
+            and int(drawn.shape[-1]) == 1
+            and tuple(drawn.shape[lead:-1]) == tuple(self.response.shape)
+        ):
+            return drawn.squeeze(-1)
+        return drawn
+
     def rsample_event(self, x, sample_shape, event):
         """Draw the underlying response law through the same observation layout.
 
@@ -992,19 +1056,7 @@ class VectorisedObserve(ContinuousMorphism):
             return self._family.rsample_event(theta, sample_shape, payload)
 
         if not self._array_shape:
-            # A draw holds its values at the response's layout, as a given
-            # value is held in a run: a response that leaves out a
-            # one-dimensional codomain's event axis (`_align_response`)
-            # draws without it.
-            drawn = draw(x)
-            lead = len(sample_shape)
-            if (
-                drawn.dim() == lead + self.response.dim() + 1
-                and int(drawn.shape[-1]) == 1
-                and tuple(drawn.shape[lead:-1]) == tuple(self.response.shape)
-            ):
-                return drawn.squeeze(-1)
-            return drawn
+            return self._at_response_layout(draw(x), len(sample_shape))
         draws = draw(self._array_rows(x))
         lead = tuple(sample_shape)
         event = tuple(draws.shape[len(lead) + 1 :])

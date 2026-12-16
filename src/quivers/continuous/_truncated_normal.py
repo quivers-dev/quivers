@@ -9,7 +9,7 @@ import torch
 from torch import Tensor
 from torch.distributions import Distribution, constraints
 
-from quivers._positions import demand
+from quivers._positions import anywhere, demand
 from quivers.continuous._ordered import _log1mexp
 
 
@@ -28,14 +28,18 @@ def _log_ndtr(value: Tensor) -> Tensor:
     """
     finite = torch.isfinite(value)
     tail = finite & (value < -1)
-    safe_tail = torch.where(tail, value, -1.0)
-    tail_result = (
-        torch.special.erfcx(-safe_tail / math.sqrt(2)).log()
-        - 0.5 * safe_tail.square()
-        - math.log(2)
-    )
     safe_center = torch.where(finite & ~tail, value, 0.0)
-    result = torch.where(tail, tail_result, torch.special.log_ndtr(safe_center))
+    result = torch.special.log_ndtr(safe_center)
+    # The tail form is computed only where an entry takes it; where none
+    # does, every entry already holds its value.
+    if anywhere(tail):
+        safe_tail = torch.where(tail, value, -1.0)
+        tail_result = (
+            torch.special.erfcx(-safe_tail / math.sqrt(2)).log()
+            - 0.5 * safe_tail.square()
+            - math.log(2)
+        )
+        result = torch.where(tail, tail_result, result)
     endpoint = torch.where(value < 0, -torch.inf, 0.0)
     return torch.where(finite, result, endpoint)
 
@@ -99,17 +103,20 @@ def _inverse_log_ndtr(log_probability: Tensor) -> Tensor:
     reflect = log_probability > -math.log(2)
     left_probability = torch.where(reflect, _log1mexp(log_probability), log_probability)
     tail = left_probability < -32
-    safe_tail = torch.where(tail, left_probability, -32.0)
-    quantile = -torch.sqrt(-2 * safe_tail)
-    for _ in range(8):
-        log_cdf = _log_ndtr(quantile)
-        inverse_derivative = math.sqrt(math.pi / 2) * torch.special.erfcx(
-            -quantile / math.sqrt(2)
-        )
-        quantile = quantile - (log_cdf - safe_tail) * inverse_derivative
     safe_center = torch.where(tail, -1.0, left_probability)
-    central_quantile = torch.special.ndtri(safe_center.exp())
-    result = torch.where(tail, quantile, central_quantile)
+    result = torch.special.ndtri(safe_center.exp())
+    # The Newton iterations run only where an entry lies in the far tail;
+    # where none does, every entry already holds its quantile.
+    if anywhere(tail):
+        safe_tail = torch.where(tail, left_probability, -32.0)
+        quantile = -torch.sqrt(-2 * safe_tail)
+        for _ in range(8):
+            log_cdf = _log_ndtr(quantile)
+            inverse_derivative = math.sqrt(math.pi / 2) * torch.special.erfcx(
+                -quantile / math.sqrt(2)
+            )
+            quantile = quantile - (log_cdf - safe_tail) * inverse_derivative
+        result = torch.where(tail, quantile, result)
     return torch.where(reflect, -result, result)
 
 
@@ -235,6 +242,21 @@ class TruncatedNormal(Distribution):
                 "TruncatedNormal quantiles require probabilities in [0, 1]"
             ),
         )
+        return self._quantile(value)
+
+    def _quantile(self, value: Tensor) -> Tensor:
+        """Invert cumulative probabilities known to lie in [0, 1].
+
+        Parameters
+        ----------
+        value : Tensor
+            Cumulative probabilities in [0, 1].
+
+        Returns
+        -------
+        Tensor
+            Quantiles, including the bounds at probabilities zero and one.
+        """
         low, high = self._bounds()
         reflect = low > 0
         left = torch.where(reflect, -high, low)
@@ -298,7 +320,8 @@ class TruncatedNormal(Distribution):
             dtype=self.loc.dtype,
             device=self.loc.device,
         )
-        return self.icdf(uniforms)
+        # A uniform draw lies in [0, 1), so its quantile needs no check.
+        return self._quantile(uniforms)
 
     def expand(
         self, batch_shape: Sequence[int], _instance: TruncatedNormal | None = None

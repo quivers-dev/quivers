@@ -10,7 +10,7 @@ import torch
 import torch.distributions as distributions
 
 from quivers.continuous.family_spec import ParamSpec
-from quivers.continuous import inline
+from quivers.continuous import inline, param_transforms
 from quivers.dsl import loads
 
 
@@ -141,3 +141,13 @@ export funnel
     torch.testing.assert_close(actual, expected, rtol=0, atol=1e-6)
     gradient = torch.autograd.grad(actual, v)[0]
     torch.testing.assert_close(gradient, -v / 9 - 4.5, rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.nan])
+def test_a_broadcast_parameter_is_checked_at_its_one_entry(bad: float) -> None:
+    """A parameter broadcast along an axis is refused for its one entry."""
+    good = torch.tensor([[1.0], [2.0]]).expand(2, 50)
+    assert param_transforms.positive_parameter(good) is good
+    bad_entry = torch.tensor([[1.0], [bad]]).expand(2, 50)
+    with pytest.raises(ValueError, match="greater than zero"):
+        param_transforms.positive_parameter(bad_entry)

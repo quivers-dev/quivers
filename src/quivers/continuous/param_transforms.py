@@ -42,6 +42,33 @@ def _identity(value: Tensor) -> Tensor:
     return value
 
 
+def _distinct_entries(value: Tensor) -> Tensor:
+    """The entries of a value, each held once.
+
+    An axis a value is broadcast along (stride zero) repeats one entry,
+    so a check of the value reads that entry once rather than once per
+    repetition.
+
+    Parameters
+    ----------
+    value : Tensor
+        The value.
+
+    Returns
+    -------
+    Tensor
+        A view keeping one index of every broadcast axis.
+    """
+    if 0 not in value.stride():
+        return value
+    return value[
+        tuple(
+            slice(0, 1) if stride == 0 and size > 1 else slice(None)
+            for size, stride in zip(value.shape, value.stride(), strict=True)
+        )
+    ]
+
+
 def positive_parameter(value: Tensor) -> Tensor:
     """Preserve a positive parameter, refusing a value outside its domain.
 
@@ -61,7 +88,7 @@ def positive_parameter(value: Tensor) -> Tensor:
         If any entry is nonpositive or NaN.
     """
     reject_unless(
-        value > 0,
+        _distinct_entries(value) > 0,
         lambda: ValueError("an inline positive parameter must be greater than zero"),
     )
     return value
@@ -93,7 +120,7 @@ def _validate_parameter(
         If any entry violates the constraint.
     """
     reject_unless(
-        constraint.check(value),
+        constraint.check(_distinct_entries(value)),
         lambda: ValueError(
             description or f"inline parameter must satisfy {constraint}"
         ),
