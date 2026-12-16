@@ -121,13 +121,18 @@ them on its own.
 | `kalman_update_factor(mean, factor, observation, loading, offset, noise_factor, weight)` | $m$, $S$, $y$, $H$, $d$, $L_R$, $w$ | `{mean, factor, log_evidence}` by the QR array algorithm |
 | `rts_step(filtered_mean, filtered_covariance, predicted_mean, predicted_covariance, transition, smoothed_mean, smoothed_covariance)` | $m_t$, $P_t$, $m_{t+1}^-$, $P_{t+1}^-$, $F$, $m_{t+1}^s$, $P_{t+1}^s$ | `{mean, covariance}` $= (m_t + J (m_{t+1}^s - m_{t+1}^-),\ P_t + J (P_{t+1}^s - P_{t+1}^-) J^\top)$ with $J = P_t F^\top (P_{t+1}^-)^{-1}$ |
 
-The types are $m : $ `F[..., D]`, $P, S : $ `F[..., D, D]`, $F : $ `F[..., E, D]` with $E$ the next
-state's dimension, $c : $ `F[..., E]`, $y, d : $ `F[..., K]`, $H : $ `F[..., K, D]`, and
-$R, L_R : $ `F[..., K, K]`. The weight $w$ is optional, a `Real[...]`: it is $1$ when omitted; $0$
-leaves the message unchanged and the evidence $0$, for a missing observation; and any other value
-tempers the observation's density to the power $w$, adding
-$\tfrac12 \log\lvert 2\pi R / w\rvert - \tfrac{w}{2} \log\lvert 2\pi R\rvert$ to the evidence of the
-update with noise $R / w$. A weight of $1$ never factors $R$, so an exact observation ($R$ singular)
+The state mean $m$ has type `F[..., D]`, and its covariance $P$ and factor $S$
+have type `F[..., D, D]`. The transition $F$ has type `F[..., E, D]`, and the
+state offset $c$ has type `F[..., E]`, where $E$ is the next state's dimension.
+The observation $y$ and offset $d$ have type `F[..., K]`, the loading $H$ has
+type `F[..., K, D]`, and the noise $R$ and its factor $L_R$ have type `F[..., K, K]`.
+
+The optional real weight $w$ defaults to $1$. A weight of $0$ represents a missing
+observation, leaves the message unchanged, and contributes zero evidence.
+Other weights temper the density to the power $w$. The update uses noise
+$R / w$ and adds
+$\tfrac12 \log\lvert 2\pi R / w\rvert - \tfrac{w}{2} \log\lvert 2\pi R\rvert$
+to its log evidence. A weight of $1$ never factors $R$, so an exact observation ($R$ singular)
 is admitted.
 
 ## Failure
