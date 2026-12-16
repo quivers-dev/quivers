@@ -387,11 +387,9 @@ class TestSurfaceCompileErrors:
     its own test so a regression hides nothing."""
 
     def test_categorical_with_literal_first_arg_errors(self) -> None:
-        """A grouped block's prior must reference a NAMED probs
-        tensor, not a literal — otherwise the runtime has nothing
-        to broadcast against."""
+        """A grouped categorical prior requires an explicit simplex tensor."""
         from quivers.dsl import loads
-        from quivers.dsl.compiler import CompileError
+        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -407,9 +405,15 @@ class TestSurfaceCompileErrors:
             return answer
         export demo
         """
-        with pytest.raises(CompileError, match="named probs") as raised:
+        with pytest.raises(
+            QiecDiagnosticError, match="write the probs as a tensor"
+        ) as raised:
             loads(textwrap.dedent(src))
-        assert (raised.value.line, raised.value.col) == (9, 4)
+        assert (raised.value.code, raised.value.line, raised.value.column) == (
+            "qiec-program",
+            9,
+            4,
+        )
 
     def test_body_without_observe_errors(self) -> None:
         """The body must end with an observe step (or a nested
