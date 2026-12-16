@@ -689,6 +689,13 @@ class WebPPLRenderer(RendererBase):
         dist_obj = self._object_literal(ctx, rendered_args)
         dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
         sample_call = self._call(ctx, self._ident(ctx, "sample"), (dist_call,))
+        if webppl_name in _WEBPPL_TENSOR_SAMPLES:
+            # Subsequent model expressions consume vectors as JavaScript arrays.
+            unpack = self._fresh(ctx, "mem")
+            ctx.sb.vertex(unpack, "member_expression")
+            ctx.sb.edge(unpack, self._ident(ctx, "T"), "object")
+            ctx.sb.edge(unpack, self._prop_ident(ctx, "toScalars"), "property")
+            sample_call = self._call(ctx, unpack, (sample_call,))
         # Wrap the residual event axes (the ones the source declared
         # with `[over=<Axis>]` beyond the family's own event rank)
         # innermost, then the batch axis outermost. A `Normal` site
@@ -3122,6 +3129,9 @@ _WEBPPL_TENSOR_ARGS: dict[str, frozenset[str]] = {
     "MultivariateNormal": frozenset({"loc"}),
     "GP": frozenset({"loc"}),
 }
+
+#: Native WebPPL constructors whose samples are vector tensors.
+_WEBPPL_TENSOR_SAMPLES = frozenset({"Dirichlet", "MultivariateGaussian"})
 
 #: Argument slots whose WebPPL parameter type is a matrix tensor, keyed
 #: as `_WEBPPL_TENSOR_ARGS` is: `MultivariateGaussian` declares its

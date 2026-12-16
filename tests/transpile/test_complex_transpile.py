@@ -421,6 +421,51 @@ def test_target_scores_complex_programs_as_the_runtime_does(
     )
 
 
+@pytest.mark.parametrize("target", ["webppl"])
+def test_target_samples_complex_coordinates_as_an_array(
+    target: str, scratch: pathlib.Path
+) -> None:
+    """A native complex-family draw feeds scalar indexing inside inference.
+
+    Parameters
+    ----------
+    target : str
+        The WebPPL probe target.
+    scratch : pathlib.Path
+        The container's writable fixture directory.
+    """
+    image, _, _ = _BACKENDS_WITH_IMAGES[target]
+    source = transpile(parse(_FAMILY), target=target)
+    (scratch / "model.wppl").write_bytes(
+        source
+        + b"""
+var posterior = Infer({method: "SMC", particles: 2}, function() {
+  return model(1.5, [0.4, -0.7]);
+});
+console.log(JSON.stringify(posterior.support()));
+"""
+    )
+    script = scratch / "sample_model.py"
+    script.write_text(
+        """import json
+from pathlib import Path
+import subprocess
+
+result = subprocess.run(
+    ["webppl", "model.wppl"], capture_output=True, text=True, timeout=60
+)
+if result.returncode:
+    raise RuntimeError(result.stderr)
+support = next(line for line in result.stdout.splitlines() if line.startswith("["))
+Path("result.json").write_text(json.dumps(json.loads(support)))
+"""
+    )
+    result = _docker.run_probe_script(
+        image=image, script=script, scratch=scratch, timeout=120
+    )
+    assert result == [1.5]
+
+
 @pytest.mark.parametrize("target", ["gen", "turing"])
 def test_julia_targets_load_fftw_only_where_a_transform_is_called(target: str) -> None:
     spectral = transpile(parse(_SPECTRAL), target=target)

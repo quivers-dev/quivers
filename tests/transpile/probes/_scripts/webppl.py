@@ -154,6 +154,7 @@ def _split_top_level_comma(text: str) -> tuple[str, str]:
 
 
 _SAMPLE_DECL_RE = re.compile(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*sample\s*\(")
+_TENSOR_SAMPLE_RE = re.compile(r"\bT\s*\.\s*toScalars\s*\(\s*(sample\s*\()")
 _REPEAT_DECL_RE = re.compile(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*repeat\s*\(")
 _MAPINDEXED_DECL_RE = re.compile(
     r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*mapIndexed\s*\("
@@ -520,6 +521,43 @@ def _rewrite_sample(source: str, grafted: frozenset[str]) -> str:
     return "".join(out)
 
 
+def _unwrap_tensor_samples(source: str) -> str:
+    """Expose native tensor draws to the existing clamped sample rewrites.
+
+    Parameters
+    ----------
+    source : str
+        The generated WebPPL program. Each tensor draw is converted to
+        an array before the surrounding model reads it.
+
+    Returns
+    -------
+    str
+        The program with the conversion removed at those draws. The
+        clamped value is already an array.
+
+    Raises
+    ------
+    ValueError
+        If the conversion has anything besides one draw as its argument.
+    """
+    out: list[str] = []
+    cursor = 0
+    for match in _TENSOR_SAMPLE_RE.finditer(source):
+        if match.start() < cursor:
+            continue
+        outer = source.index("(", match.start(), match.start(1))
+        end = _find_matching(source, outer)
+        sample_end = _find_matching(source, match.end() - 1)
+        if source[sample_end + 1 : end].strip():
+            raise ValueError("webppl probe expected one native tensor draw")
+        out.append(source[cursor : match.start()])
+        out.append(source[match.start(1) : sample_end + 1])
+        cursor = end + 1
+    out.append(source[cursor:])
+    return "".join(out)
+
+
 def _rewrite_observe(source: str, grafted: frozenset[str]) -> str:
     """Replace each ``observe(<dist>, <val>);`` with a score
     accumulation::
@@ -704,7 +742,7 @@ def _build_driver(
     grafted = _grafted_dist_names(rendered)
     # The bridge is replaced first, so its own `sample` and `factor`
     # are never mistaken for the model's.
-    rewritten = _rewrite_qiec_bridge(rendered)
+    rewritten = _unwrap_tensor_samples(_rewrite_qiec_bridge(rendered))
     rewritten = _rewrite_plated_samples(rewritten, grafted)
     rewritten = _rewrite_sample(rewritten, grafted)
     rewritten = _rewrite_observe(rewritten, grafted)
