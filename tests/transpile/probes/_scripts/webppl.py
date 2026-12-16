@@ -91,6 +91,24 @@ _NODE_STACK_KIB = 40_000
 _STACK_HEADROOM_KIB = 8 * 1024
 _CALLS_PATH = "/io/driver-points.json"
 
+# The CPS transform nests the continuation for each statement. Formatting those
+# levels dominates compilation for large probes. Preload the same generator the
+# WebPPL CLI will use and preserve its options, including source-map generation.
+_COMPACT_CODEGEN = """\
+const fs = require("node:fs");
+const { createRequire } = require("node:module");
+const webpplRequire = createRequire(fs.realpathSync(process.argv[1]));
+const generator = webpplRequire("escodegen");
+const generate = generator.generate;
+
+generator.generate = function (ast, options = {}) {
+  return generate.call(this, ast, {
+    ...options,
+    format: { ...options.format, compact: true },
+  });
+};
+"""
+
 
 def _node_stack_size() -> int:
     """Give V8 a compiler stack that fits its process stack.
@@ -800,10 +818,14 @@ def main() -> None:
     driver = _build_driver(source, names)
     wppl_path = io / "driver.wppl"
     wppl_path.write_text(driver)
+    codegen_path = io / "probe-codegen.cjs"
+    codegen_path.write_text(_COMPACT_CODEGEN)
     completed = subprocess.run(
         [
             "node",
             f"--stack-size={_node_stack_size()}",
+            "--require",
+            str(codegen_path),
             _WEBPPL_BIN,
             str(wppl_path),
             "--require",
