@@ -313,7 +313,11 @@ def _finite_evidence(
             table = torch.logsumexp(log_filter.unsqueeze(-1) + link, dim=0)
             evidence = torch.logsumexp(table, dim=0)
             total = total + evidence
-            log_filter = table - evidence
+            normalizer = evidence
+            if not use_tree:
+                # An impossible chain keeps its log weights at negative infinity.
+                normalizer = evidence.clamp_min(torch.finfo(evidence.dtype).min)
+            log_filter = table - normalizer
     return total
 
 
