@@ -7,3 +7,9 @@ and differentiates with respect to every tensor argument. The recursive filters 
 compiled recursion inside an autograd function whose backward pass is the adjoint recursion.
 
 ::: quivers.core.signal
+    options:
+      filters:
+        - "!^_"
+        - "!^segmented_fir$"
+
+::: quivers.core.segmented_fir
