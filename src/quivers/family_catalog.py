@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator, Mapping
 from copy import copy
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Never, SupportsIndex
+from typing import Never, Protocol, SupportsIndex, runtime_checkable
 
 import torch
 from torch.distributions import Distribution, constraints
@@ -20,6 +20,46 @@ type DistributionFactory = Callable[[Mapping[str, torch.Tensor]], Distribution]
 """Build one native law from checked, named natural-scale parameters."""
 
 
+@runtime_checkable
+class EventShapedFactory(Protocol):
+    """A law builder that is told the extents of one value.
+
+    A family whose value extents no parameter fixes, such as a declared
+    family whose value type has its own index binder, needs the shape the
+    checked program gives its draw or observation to build a law.
+    """
+
+    @property
+    def support(self) -> constraints.Constraint:
+        """The native support of the law.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint
+            The support.
+        """
+        ...
+
+    def at_event(
+        self, arguments: Mapping[str, torch.Tensor], event_shape: tuple[int, ...]
+    ) -> Distribution:
+        """Build the law at named parameters and a value shape.
+
+        Parameters
+        ----------
+        arguments : Mapping[str, torch.Tensor]
+            The parameters by name.
+        event_shape : tuple[int, ...]
+            The extents of one value.
+
+        Returns
+        -------
+        torch.distributions.Distribution
+            The law.
+        """
+        ...
+
+
 @dataclass(frozen=True, eq=False, init=False)
 class FamilyCatalog(Mapping[str, DistributionFamily]):
     """An immutable, compilation-local extension of the builtin family catalog.
@@ -30,7 +70,9 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
     """
 
     _definitions: Mapping[str, DistributionFamily]
-    _implementations: Mapping[str, DistributionFactory | FamilySpec]
+    _implementations: Mapping[
+        str, DistributionFactory | EventShapedFactory | FamilySpec
+    ]
     _supports: Mapping[str, constraints.Constraint]
 
     def __init__(self) -> None:
@@ -162,7 +204,7 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
     def with_family(
         self,
         semantic: DistributionFamily,
-        implementation: DistributionFactory | FamilySpec,
+        implementation: DistributionFactory | EventShapedFactory | FamilySpec,
         *,
         support: constraints.Constraint | None = None,
     ) -> FamilyCatalog:
@@ -172,8 +214,9 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         ----------
         semantic : DistributionFamily
             Checked parameter, sample-carrier, shape, support and measure contract.
-        implementation : DistributionFactory or FamilySpec
-            Factory receiving named tensors, or an existing native family record.
+        implementation : DistributionFactory or EventShapedFactory or FamilySpec
+            Factory receiving named tensors, a factory also told the extents
+            of one value, or an existing native family record.
             The implementation must return the normalized law declared by the
             contract; mathematical correctness remains the author's obligation.
         support : torch.distributions.constraints.Constraint or None
@@ -208,6 +251,10 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
                 )
             if support is not None:
                 raise ValueError("FamilySpec already declares its native support")
+            support = implementation.support
+        elif isinstance(implementation, EventShapedFactory):
+            if support is not None:
+                raise ValueError("an event-shaped factory declares its native support")
             support = implementation.support
         elif not callable(implementation):
             raise TypeError(
@@ -331,7 +378,13 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             )
         return result
 
-    def build(self, name: str, arguments: Mapping[str, torch.Tensor]) -> Distribution:
+    def build(
+        self,
+        name: str,
+        arguments: Mapping[str, torch.Tensor],
+        *,
+        event_shape: tuple[int, ...] | None = None,
+    ) -> Distribution:
         """Construct and validate a custom law without sampling or detaching it.
 
         Parameters
@@ -340,6 +393,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             Custom family name.
         arguments : Mapping[str, torch.Tensor]
             Named natural-scale values retaining batch and intrinsic axes.
+        event_shape : tuple[int, ...] or None
+            The extents of one value, which an event-shaped factory needs.
 
         Returns
         -------
@@ -351,7 +406,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         KeyError
             If the custom implementation is absent.
         TypeError, ValueError
-            If arguments or the returned native law violate the checked contract.
+            If arguments or the returned native law violate the checked
+            contract, or an event-shaped factory is given no event shape.
         """
         record = self._definitions[name]
         if set(arguments) != set(record.parameter_names):
@@ -402,6 +458,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             and implementation.mixed_builder_override is not None
             else build_torch_distribution(implementation, values)
             if isinstance(implementation, FamilySpec)
+            else _shaped(name, implementation, values, event_shape)
+            if isinstance(implementation, EventShapedFactory)
             else implementation(MappingProxyType(values))
         )
         if not isinstance(result, Distribution):
@@ -483,4 +541,41 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         )
 
 
-__all__ = ["DistributionFactory", "FamilyCatalog"]
+def _shaped(
+    name: str,
+    implementation: EventShapedFactory,
+    values: Mapping[str, torch.Tensor],
+    event_shape: tuple[int, ...] | None,
+) -> Distribution:
+    """Build a law from an event-shaped factory.
+
+    Parameters
+    ----------
+    name : str
+        The family.
+    implementation : EventShapedFactory
+        Its factory.
+    values : Mapping[str, torch.Tensor]
+        The parameters by name.
+    event_shape : tuple[int, ...] or None
+        The extents of one value.
+
+    Returns
+    -------
+    torch.distributions.Distribution
+        The law.
+
+    Raises
+    ------
+    TypeError
+        If no event shape is given.
+    """
+    if event_shape is None:
+        raise TypeError(
+            f"custom family {name!r} is built at the extents of one value, "
+            "and none were given"
+        )
+    return implementation.at_event(MappingProxyType(dict(values)), event_shape)
+
+
+__all__ = ["DistributionFactory", "EventShapedFactory", "FamilyCatalog"]

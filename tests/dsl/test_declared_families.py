@@ -11,10 +11,13 @@ import math
 import statistics
 
 import pytest
+import torch
 
 from quivers.dsl import lower_flat_to_qiec
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.inference.prior import PriorDraws
+from quivers.modeling import Model
 from quivers.qiec import KernelError, QiecModule
 from quivers.qiec.program_runtime import run_program, sample_program
 from quivers.qiec.serialization import dumps, loads
@@ -143,3 +146,32 @@ def test_malformed_declarations_are_refused(source: str, fragment: str) -> None:
     with pytest.raises((QiecDiagnosticError, KernelError)) as raised:
         _lower(source + PROGRAMS)
     assert fragment in str(raised.value)
+
+
+def test_the_compiled_runtime_scores_a_declared_family_with_its_gradient() -> None:
+    """The compiled log joint and its gradient in ``mu`` are the closed form."""
+    y = [1.5, -0.25, 4.0]
+    mu = torch.tensor(0.3, dtype=torch.float64, requires_grad=True)
+    trace = Model(FAMILY + PROGRAMS, entry="score").bind({"y": y}).trace({"mu": mu})
+    assert trace.log_joint is not None
+    joint = trace.log_joint.sum()
+    expected = _normal(0.3, 0.0, 1.0) + sum(_normal(v, 0.3, 2.0) for v in y)
+    assert float(joint) == pytest.approx(expected, rel=1e-12)
+    (gradient,) = torch.autograd.grad(joint, mu)
+    # d/dmu of N(mu; 0, 1) + sum N(y; mu, 2) is -mu + sum(y - mu) / 4.
+    assert float(gradient) == pytest.approx(
+        -0.3 + sum(v - 0.3 for v in y) / 4.0, rel=1e-12
+    )
+
+
+def test_the_compiled_runtime_samples_a_declared_family_by_its_sampler() -> None:
+    """Compiled draws have the sampler's mean and spread."""
+    draws = (
+        Model(FAMILY + PROGRAMS, entry="draw")
+        .bind({})
+        .prior_draws(num_samples=2000, seed=0)
+    )
+    assert isinstance(draws, PriorDraws)
+    values = draws.samples["w"].double().reshape(-1)
+    assert float(values.mean()) == pytest.approx(3.0, abs=4 * 0.5 / math.sqrt(2000))
+    assert float(values.std()) == pytest.approx(0.5, rel=0.08)

@@ -161,8 +161,9 @@ def declare_laws(elaborator: _Elaborator) -> None:
         If a member binds its own static binders, an option is unknown, or
         a contract is malformed.
     """
-    for declaration in elaborator._items(QiecDistributionDecl | QiecBijectorDecl):
-        assert isinstance(declaration, QiecDistributionDecl | QiecBijectorDecl)
+    for declaration in elaborator.statements:
+        if not isinstance(declaration, QiecDistributionDecl | QiecBijectorDecl):
+            continue
         if any(member.binders for member in declaration.members):
             elaborator._fail(
                 declaration,
