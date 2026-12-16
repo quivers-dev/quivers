@@ -28,9 +28,10 @@ files = [
 jobs = 2
 tools = "languages"
 
+# Keep long-running library workers on shorter hosted runner jobs.
 [[bucket]]
 name = "library"
-jobs = 6
+jobs = 10
 
 # Gates run on a change that can affect them, and on every change to `main`.
 # A gate claims the collected tests that carry its `marker`, that stand under
