@@ -410,6 +410,7 @@ class _Recorder(TorchFunctionMode):
         ] = {}
         self.facts: dict[int, tuple[str, torch.Tensor]] = {}
         self.origins: dict[int, torch.Tensor] = {}
+        self.factorization_errors: dict[int, Callable[[], Exception]] = {}
         self.pieces: dict[int, list[tuple[int, int, torch.Tensor]]] = {}
         self.written: dict[
             tuple[object, ...] | None, tuple[str, torch.Size, torch.Tensor]
@@ -1621,6 +1622,40 @@ def recorded_true(value: torch.Tensor) -> bool:
     )
 
 
+def checked_factorization(
+    factorization: Callable[..., tuple[torch.Tensor, torch.Tensor]],
+    operands: tuple[torch.Tensor, ...],
+    error: Callable[[], Exception],
+) -> torch.Tensor:
+    """Run a checked Torch factorization with its kernel diagnostic.
+
+    Parameters
+    ----------
+    factorization : Callable
+        A Torch factorization that accepts ``check_errors=True``.
+    operands : tuple of Tensor
+        The factorization's operands.
+    error : Callable
+        The diagnostic raised when Torch rejects the matrix.
+
+    Returns
+    -------
+    torch.Tensor
+        The factorization's value. A recorded run keeps the diagnostic
+        at the original operation without wrapping its successful replay.
+    """
+    recorder = _ACTIVE[-1] if _ACTIVE else None
+    first = len(recorder.lines) if recorder is not None else 0
+    try:
+        result, _ = factorization(*operands, check_errors=True)
+    except torch.linalg.LinAlgError as cause:
+        raise error() from cause
+    if recorder is not None:
+        for position in range(first, len(recorder.lines)):
+            recorder.factorization_errors[position] = error
+    return result
+
+
 def known_lower_cholesky(value: torch.Tensor) -> bool:
     """Whether the active recorder can prove this is a checked factor.
 
@@ -2134,6 +2169,8 @@ class TracedGraph:
     origins : Mapping[int, int]
         The position in the recorded run of the call each line of the
         source makes, by line number.
+    factorization_errors : Mapping[int, Callable[[], Exception]]
+        Checked diagnostics for recorded factorization calls by position.
     reads : tuple[tuple[str, object, bool, int], ...]
         Each read of tensor data the run made: the expression the graph
         computes it by, the value it had, whether it is a truth, and how
@@ -2148,6 +2185,7 @@ class TracedGraph:
         "calls",
         "generators",
         "origins",
+        "factorization_errors",
         "reads",
     )
 
@@ -2160,6 +2198,7 @@ class TracedGraph:
         calls: int,
         generators: tuple[torch.Generator, ...],
         origins: Mapping[int, int],
+        factorization_errors: Mapping[int, Callable[[], Exception]],
         reads: tuple[tuple[str, object, bool, int], ...],
     ) -> None:
         self.generators = generators
@@ -2169,6 +2208,7 @@ class TracedGraph:
         self.source = source
         self.calls = calls
         self.origins = origins
+        self.factorization_errors = factorization_errors
         self.reads = reads
 
     def replay(self, args: tuple[object, ...]) -> object:
@@ -2202,8 +2242,8 @@ class TracedGraph:
         another path: the generators are restored and `_Diverged` is
         raised, for the caller to record that path. When a replayed call
         raises and every read before it agrees with the recorded run's,
-        the run reaches that call with the same values, so its error is
-        the run's own and is raised as it is.
+        the run reaches that call with the same values and raises its
+        error. A checked factorization retains the kernel's diagnostic.
 
         Parameters
         ----------
@@ -2234,17 +2274,22 @@ class TracedGraph:
             raise _Diverged() from None
         except Exception as error:
             torch._C._set_grad_enabled(enabled)
-            if not self._reached(error):
+            position = self._raising_position(error)
+            if position is None:
                 for generator, state in zip(generators, states, strict=True):
                     generator.set_state(state)
                 raise _Diverged() from error
+            if isinstance(error, torch.linalg.LinAlgError):
+                diagnostic = self.factorization_errors.get(position)
+                if diagnostic is not None:
+                    raise diagnostic() from error
             raise
         except BaseException:
             torch._C._set_grad_enabled(enabled)
             raise
 
-    def _reached(self, error: Exception) -> bool:
-        """Whether the run reaches the call that raised, by the recorded path.
+    def _raising_position(self, error: Exception) -> int | None:
+        """Locate a failed call on the graph's recorded path.
 
         Parameters
         ----------
@@ -2253,10 +2298,9 @@ class TracedGraph:
 
         Returns
         -------
-        bool
-            Whether the raising line is a recorded call and every read of
-            tensor data the run made before recording it holds the value
-            it had; ``False`` when that cannot be established.
+        int or None
+            The position of the recorded call if every preceding guard
+            holds, otherwise ``None``.
         """
         trace_back = error.__traceback__
         frame = None
@@ -2267,7 +2311,7 @@ class TracedGraph:
                 line = trace_back.tb_lineno
             trace_back = trace_back.tb_next
         if frame is None or line is None or line not in self.origins:
-            return False
+            return None
         position = self.origins[line]
         scope = self.graph.__globals__
         for expression, expected, truth, read in self.reads:
@@ -2277,10 +2321,10 @@ class TracedGraph:
                 value = eval(expression, scope, dict(frame.f_locals))  # noqa: S307
                 holds = bool(value) == expected if truth else value == expected
             except Exception:  # noqa: BLE001
-                return False
+                return None
             if not holds:
-                return False
-        return True
+                return None
+        return position
 
 
 def trace(
@@ -2403,7 +2447,15 @@ def trace(
     calls = len(lines)
     generators = tuple(recorder.generators.values())
     return result, TracedGraph(
-        graph, tree, positions, source, calls, generators, origins, reads
+        graph,
+        tree,
+        positions,
+        source,
+        calls,
+        generators,
+        origins,
+        recorder.factorization_errors,
+        reads,
     )
 
 

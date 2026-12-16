@@ -776,18 +776,21 @@ class AtenGraph:
         -------
         tuple[torch.Tensor, ...] | None
             The results, or ``None`` when the function itself must run:
-            a guard read a value other than the recorded one, or a tensor
-            the graph holds was updated in place (the graph is then
-            `stale`).
+            a guard read a value other than the recorded one, a
+            factorization failed, or a tensor the graph holds was updated
+            in place (the graph is then `stale`).
         """
         for tensor, version in self._held:
             if tensor._version != version:
                 self.stale = True
                 return None
         states = [generator.get_state() for generator in self._generators]
-        with torch.no_grad():
-            produced = self._code(*inputs, *self._live)
-        if self._holds(produced):
+        try:
+            with torch.no_grad():
+                produced = self._code(*inputs, *self._live)
+        except torch.linalg.LinAlgError:
+            produced = None
+        if produced is not None and self._holds(produced):
             return tuple(produced[: self._outputs])
         for generator, state in zip(self._generators, states, strict=True):
             generator.set_state(state)

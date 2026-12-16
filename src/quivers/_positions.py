@@ -431,9 +431,10 @@ def rejects_position(error: BaseException) -> bool:
     budget at extreme count shapes.
     The code object of the innermost traceback frame identifies the
     validator, independently of the error message.
-    A `torch.linalg.LinAlgError` is a factorization of a matrix that
-    the position makes numerically non-positive-definite. Every other
-    error is a defect of the program or its data.
+    A linear algebra factorization can fail on the matrix a position
+    produces. This includes a `torch.linalg.LinAlgError` that a checked
+    tensor kernel reports as `SingularSystem`. Other errors indicate
+    defects in the program or its data.
 
     Parameters
     ----------
@@ -451,6 +452,11 @@ def rejects_position(error: BaseException) -> bool:
         return False
     if isinstance(error, torch.linalg.LinAlgError):
         return True
+    if isinstance(error.__cause__, torch.linalg.LinAlgError):
+        from quivers.qiec.tensor_kernels import SingularSystem
+
+        if isinstance(error, SingularSystem):
+            return True
     if not isinstance(error, ValueError | RuntimeError):
         return False
     frame = error.__traceback__

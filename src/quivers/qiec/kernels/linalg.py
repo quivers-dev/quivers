@@ -31,7 +31,7 @@ from collections.abc import Callable
 import torch
 
 from quivers._positions import demand, evaluating
-from quivers._traced import known_lower_cholesky
+from quivers._traced import checked_factorization, known_lower_cholesky
 from quivers.qiec.tensor_kernels import (
     KernelCall,
     KernelExample,
@@ -908,11 +908,9 @@ def _factored(
         result, info = factorization(*operands)
         _require((info == 0).all(), kernel, detail)
         return result
-    try:
-        result, _ = factorization(*operands, check_errors=True)
-    except torch.linalg.LinAlgError as error:
-        raise SingularSystem(kernel, detail) from error
-    return result
+    return checked_factorization(
+        factorization, operands, lambda: SingularSystem(kernel, detail)
+    )
 
 
 def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:

@@ -654,9 +654,10 @@ class PotentialFn:
         this are a ``ValueError`` from Torch distribution validation
         or the inline positive-parameter validator (a scale that
         underflows to zero, a latent pushed onto its boundary), and
-        a `torch.linalg.LinAlgError` from factorizing a matrix the
-        position makes non-positive-definite. They are recognised by
-        where they are raised, not by their message. Every other
+        a factorization error from a matrix the position makes
+        non-positive-definite. Checked kernels report this error with
+        their own diagnostic. Validations are recognized by their type
+        or raising frame. Every other
         error (a shape or dtype mismatch, an error in a custom score
         function, a missing name) propagates, and so do the
         validation errors that hold at every position, which
@@ -711,6 +712,8 @@ class PotentialFn:
         once and shared by the rows. Each row's value is the
         `log_density` of that row up to rounding, and a row outside the
         model's support scores ``-inf`` without affecting the others.
+        When a checked factorization aborts the mapped call, score each
+        row separately to retain the valid rows and their gradients.
 
         Every step has to declare that it can be evaluated this way. A
         step whose value is a Python callable the program cannot inspect
@@ -771,6 +774,12 @@ class PotentialFn:
         try:
             mapped = map_positions(self._joint_density, positions)
         except (ValueError, RuntimeError) as error:
+            from quivers.qiec.tensor_kernels import SingularSystem
+
+            if isinstance(error, SingularSystem):
+                return torch.stack(
+                    [self.log_density(position) for position in positions]
+                )
             if not rejects_position(error):
                 raise
             return outside
