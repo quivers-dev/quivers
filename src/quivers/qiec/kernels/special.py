@@ -1050,3 +1050,6 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         outputs=("nodes", "weights"),
     ),
 )
+
+
+__all__: list[str] = []

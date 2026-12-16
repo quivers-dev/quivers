@@ -1728,7 +1728,6 @@ __all__ = [
     "UNIT",
     "VariantType",
     "check_static_arguments",
-    "evaluate_index",
     "index_sort",
     "index_variables",
     "map_index_variables",

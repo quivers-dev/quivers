@@ -326,11 +326,4 @@ class _Walker:
         raise self._fail(f"`{name}(...)`", expression)
 
 
-__all__ = [
-    "LINEAR_IN_FIRST",
-    "LINEAR_OPERATIONS",
-    "AffineObstacle",
-    "AffineReading",
-    "affinity",
-    "reads_any",
-]
+__all__: list[str] = []

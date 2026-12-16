@@ -15,10 +15,13 @@ from __future__ import annotations
 import random
 from typing import TYPE_CHECKING, Literal, Protocol, overload, runtime_checkable
 
+from quivers._lazy import lazy_module
 from quivers._values import HeldValue
 
 if TYPE_CHECKING:
-    from quivers.qiec.distributions import RuntimeDistribution
+    from quivers.qiec import distributions
+else:
+    distributions = lazy_module("quivers.qiec.distributions")
 
 
 @runtime_checkable
@@ -203,7 +206,7 @@ class TailedLaw(HostedLaw, Protocol):
 class HostingBackend(Protocol):
     """A backend that gives the reference backend a host form of its laws."""
 
-    def hosted(self, distribution: RuntimeDistribution) -> HostedLaw:
+    def hosted(self, distribution: distributions.RuntimeDistribution) -> HostedLaw:
         """The host form of a law of this backend.
 
         Parameters

@@ -3768,6 +3768,4 @@ REFERENCE_EVALUATOR = _ReferenceEvaluator()
 
 __all__ = [
     "run_program",
-    "run_repeated",
-    "values_per_run",
 ]

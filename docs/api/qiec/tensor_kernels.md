@@ -12,6 +12,8 @@ reads. The registry gathers the catalogues of the
 
 ::: quivers.qiec.kernels
     options:
-      members: false
-
-::: quivers.qiec.kernels.TENSOR_KERNELS
+      members:
+        - TENSOR_KERNELS
+        - AXIS_FORMS
+        - axis_kernel_name
+        - label_components

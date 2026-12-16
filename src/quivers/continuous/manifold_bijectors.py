@@ -80,13 +80,13 @@ __all__ = [
     "CayleyBijector",
     "CholeskyBijector",
     "HouseholderBijector",
-    "Stiefel",
     "StiefelUniform",
     "SymmetricExpBijector",
     "orthogonal",
     "stiefel",
     "stiefel_log_volume",
     "stiefel_projection",
+    "StiefelConstraint",
 ]
 
 
@@ -1544,3 +1544,7 @@ class StiefelUniform(Distribution):
                     [frames[..., :1] * sign[..., None, None], frames[..., 1:]], dim=-1
                 )
             return frames
+
+
+StiefelConstraint = Stiefel
+"""A constraint for orthonormal frames."""

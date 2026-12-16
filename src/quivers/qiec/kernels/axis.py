@@ -1779,4 +1779,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
 """The axis catalogue."""
 
 
-__all__ = ["AXIS_FORMS", "KERNELS", "axis_kernel_name"]
+__all__ = [
+    "AXIS_FORMS",
+    "axis_kernel_name",
+]

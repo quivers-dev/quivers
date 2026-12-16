@@ -466,4 +466,4 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
 )
 
 
-__all__ = ["KERNELS", "label_components"]
+__all__ = ["label_components"]

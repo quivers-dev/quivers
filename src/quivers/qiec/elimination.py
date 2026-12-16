@@ -2478,7 +2478,6 @@ __all__ = [
     "Elimination",
     "EliminationError",
     "Strategy",
-    "annotated_type",
     "eliminate",
     "first_order_module",
     "free_locals",

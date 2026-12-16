@@ -37,13 +37,14 @@ from quivers.qiec.types import IndexLiteral, TypeExpr
 
 if TYPE_CHECKING:
     from quivers.qiec import entries, execution, program_runtime
-    from quivers.qiec.module import QiecModule
+    from quivers.qiec import module as qiec_module
 else:
     # the entry and execution layers import the evaluator, which imports
     # this module; they are read only when a declared law is sampled
     entries = lazy_module("quivers.qiec.entries")
     execution = lazy_module("quivers.qiec.execution")
     program_runtime = lazy_module("quivers.qiec.program_runtime")
+    qiec_module = lazy_module("quivers.qiec.module")
 
 type MemberEvaluator = Callable[
     [ComputationId, tuple[IndexLiteral, ...], tuple[HeldValue, ...]], HeldValue
@@ -181,7 +182,7 @@ class DeclaredFamilyBackend:
 
     def __init__(
         self,
-        module: QiecModule,
+        module: qiec_module.QiecModule,
         family: DeclaredFamily,
         evaluate: MemberEvaluator,
         inner: DistributionBackend,
@@ -1070,7 +1071,7 @@ class TailedDeclaredHostLaw(DeclaredHostLaw):
 
 
 def declared_family_table(
-    module: QiecModule,
+    module: qiec_module.QiecModule,
 ) -> Mapping[str, DeclaredFamily]:
     """The families a module declares, by name.
 
@@ -1087,4 +1088,9 @@ def declared_family_table(
     return {family.name: family for family in module.declared_families}
 
 
-__all__ = ["DeclaredFamilyBackend", "MemberEvaluator", "declared_family_table"]
+__all__ = [
+    "DeclaredFamilyBackend",
+    "DeclaredHostLaw",
+    "MemberEvaluator",
+    "declared_family_table",
+]

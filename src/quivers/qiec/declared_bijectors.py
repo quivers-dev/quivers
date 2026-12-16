@@ -40,11 +40,12 @@ from quivers.qiec.types import IndexBinder, IndexLiteral, IndexTerm
 
 if TYPE_CHECKING:
     from quivers.qiec import execution
-    from quivers.qiec.module import QiecModule
+    from quivers.qiec import module as qiec_module
 else:
     # execution imports the evaluator, which resolves declared bijectors
     # through this module; it is read only when a member runs
     execution = lazy_module("quivers.qiec.execution")
+    qiec_module = lazy_module("quivers.qiec.module")
 
 _DOMAIN = "__domain__"
 """The pseudo-parameter under which a shape rule matches the domain."""
@@ -110,7 +111,7 @@ class DeclaredBijection:
 
     def __init__(
         self,
-        module: QiecModule,
+        module: qiec_module.QiecModule,
         bijector: DeclaredBijector,
         parameters: Mapping[str, torch.Tensor | int],
     ) -> None:
@@ -465,7 +466,7 @@ class DeclaredBijection:
 
 
 def declared_bijector_entry(
-    module: QiecModule | None, bijector: DeclaredBijector
+    module: qiec_module.QiecModule | None, bijector: DeclaredBijector
 ) -> BijectorEntry:
     """A declared bijector as a registry entry.
 
@@ -537,7 +538,9 @@ def declared_bijector_entry(
     return BijectorEntry(contract=bijector.contract, factory=factory, shape=shape)
 
 
-def declared_bijector_table(module: QiecModule) -> Mapping[str, BijectorEntry]:
+def declared_bijector_table(
+    module: qiec_module.QiecModule,
+) -> Mapping[str, BijectorEntry]:
     """The bijectors a module declares, by name, as registry entries.
 
     Parameters

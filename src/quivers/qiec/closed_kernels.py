@@ -129,4 +129,4 @@ def _entries(
     )
 
 
-__all__ = ["closed_kernel_literals"]
+__all__: list[str] = []

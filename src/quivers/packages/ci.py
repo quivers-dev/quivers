@@ -2175,3 +2175,6 @@ def verify(
         _workspace_release(
             identity, public, GitCache(root / ".qvr" / "publish"), check=True
         )
+
+
+__all__ = ["CiError"]

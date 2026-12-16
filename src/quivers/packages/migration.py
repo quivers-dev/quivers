@@ -1320,4 +1320,6 @@ __all__ = [
     "MigratedFile",
     "SiteReport",
     "file_resolutions",
+    "ImportRewrite",
+    "Place",
 ]

@@ -882,4 +882,4 @@ class TraceHandler(EffectHandler):
         return total
 
 
-__all__ = ["TraceHandler", "stacked_occurrences"]
+__all__ = ["TraceHandler"]

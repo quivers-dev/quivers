@@ -282,6 +282,7 @@ if TYPE_CHECKING:
         CompileError,
     )
     from quivers.family_catalog import DistributionFactory, FamilyCatalog
+    from quivers.family_catalog import EventShapedFactory
 
 __all__ = [
     "DistributionFactory",
@@ -551,5 +552,10 @@ __all__ = [
     "ParseError",
     "CompileError",
 ]
+
+__all__ += [
+    "EventShapedFactory",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)

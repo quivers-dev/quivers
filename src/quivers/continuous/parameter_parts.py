@@ -298,7 +298,4 @@ __all__ = [
     "ParameterParts",
     "PartsDensity",
     "PartsScoring",
-    "parameter_dtype",
-    "parameter_rows",
-    "stack_parameters",
 ]

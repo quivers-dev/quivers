@@ -7838,7 +7838,6 @@ __all__ = [
     "EvaluationError",
     "EvaluationTraceHook",
     "Evaluator",
-    "trip_count",
     "Forward",
     "FuelExhaustedError",
     "HandlerManifest",

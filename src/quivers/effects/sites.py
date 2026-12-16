@@ -252,4 +252,4 @@ class TorchSampleable(ValueModel):
         return self.raw_morphism.log_prob(self.input, value)
 
 
-__all__ = ["TorchSampleable", "draw_rank"]
+__all__ = ["TorchSampleable"]

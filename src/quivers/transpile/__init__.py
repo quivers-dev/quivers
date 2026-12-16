@@ -309,6 +309,8 @@ if TYPE_CHECKING:
         registered_node_types,
         unregister,
     )
+    from quivers.transpile.ir import IRNativeLaw, native_laws
+    from quivers.transpile.qiec_ir import IRQiecBijectorValue
 
 
 # Every other public name binds on first access. The leaf modules reach
@@ -555,6 +557,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     "transpile": "quivers.transpile._entry",
     "unregister": "quivers.transpile.renderer_registry",
     "unsupported_for": "quivers.transpile._support",
+    "IRNativeLaw": "quivers.transpile.ir",
+    "native_laws": "quivers.transpile.ir",
+    "IRQiecBijectorValue": "quivers.transpile.qiec_ir",
 }
 
 
@@ -843,4 +848,10 @@ __all__ = [
     "transpile",
     "unregister",
     "unsupported_for",
+]
+
+__all__ += [
+    "IRNativeLaw",
+    "IRQiecBijectorValue",
+    "native_laws",
 ]

@@ -1625,4 +1625,4 @@ _FORMULAS: dict[str, _Formula] = {
     ),
 }
 
-__all__ = ["PAIR", "ComplexPairError", "mentions_complex", "real_pairs"]
+__all__: list[str] = []

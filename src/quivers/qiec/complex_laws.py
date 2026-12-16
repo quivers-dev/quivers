@@ -982,4 +982,4 @@ _CONSTRUCTIONS: dict[
 }
 
 
-__all__ = ["ComplexLawError", "real_constructions"]
+__all__: list[str] = []

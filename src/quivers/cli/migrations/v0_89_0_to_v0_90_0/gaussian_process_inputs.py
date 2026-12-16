@@ -155,3 +155,6 @@ morphism gp : Loc -> Vals [role=kernel] ~ GP
         ),
     ),
 )
+
+
+__all__: list[str] = []

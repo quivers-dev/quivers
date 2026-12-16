@@ -1315,5 +1315,9 @@ __all__ = [
     "trust_set",
     "workspace_derivation_record",
     "workspace_establishment",
-    "workspace_members",
+    "published_workspace_members",
 ]
+
+
+published_workspace_members = workspace_members
+"""The member references of a published workspace release."""

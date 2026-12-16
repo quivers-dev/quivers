@@ -47,4 +47,4 @@ def literal_option(argument: LetExprNode) -> LiteralOption | None:
     return None
 
 
-__all__ = ["LiteralOption", "literal_option"]
+__all__: list[str] = []

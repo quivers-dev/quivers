@@ -72,15 +72,15 @@ from abc import abstractmethod
 from collections.abc import Callable
 from functools import cached_property
 
+import numpy as np
 import torch
 from torch import Tensor
 from torch.distributions import Chi2, Distribution, constraints
 
+from quivers.continuous.sparse import SparseMatrix
 
 if TYPE_CHECKING:
     from quivers.continuous._host_laws import LawArgument
-    from quivers.continuous.sparse import SparseMatrix
-    import numpy as np
 
 __all__ = [
     "ArmaSeries",

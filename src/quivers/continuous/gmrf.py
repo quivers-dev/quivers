@@ -63,10 +63,10 @@ import torch.distributions as D
 from torch import Tensor
 from torch.distributions import constraints
 
+from quivers.continuous.sparse import SparseMatrix
 
 if TYPE_CHECKING:
     from quivers.continuous._host_laws import LawArgument
-    from quivers.continuous.sparse import SparseMatrix
 
 _LOG_2PI = math.log(2.0 * math.pi)
 

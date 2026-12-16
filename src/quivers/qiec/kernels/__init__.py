@@ -1,6 +1,6 @@
 """Every registered tensor kernel, merged from the catalogues.
 
-Each catalogue module exports ``KERNELS``, a tuple of
+Each catalogue module defines ``KERNELS``, a tuple of
 [`TensorKernelSpec`][quivers.qiec.tensor_kernels.TensorKernelSpec]. This
 module merges them into [`TENSOR_KERNELS`][quivers.qiec.kernels.TENSOR_KERNELS],
 the one mapping the builtin registry, the checker, the reference machine,
@@ -24,6 +24,8 @@ from quivers.qiec.kernels import (
     statespace,
     structured,
 )
+from quivers.qiec.kernels.axis import AXIS_FORMS, axis_kernel_name
+from quivers.qiec.kernels.clusters import label_components
 from quivers.qiec.tensor_kernels import TensorKernelSpec
 
 _CATALOGUES: tuple[tuple[TensorKernelSpec, ...], ...] = (
@@ -76,3 +78,9 @@ TENSOR_KERNELS: Mapping[str, TensorKernelSpec] = _merge(_CATALOGUES)
 
 
 __all__ = ["TENSOR_KERNELS"]
+
+__all__ += [
+    "AXIS_FORMS",
+    "axis_kernel_name",
+    "label_components",
+]

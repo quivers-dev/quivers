@@ -51,7 +51,7 @@ from quivers.packages.manifest import (
     parse_manifest,
 )
 from quivers.packages.project import dependency_edit
-from quivers.packages.provenance import Export, label
+from quivers.packages.provenance import Export, Relation, label
 from quivers.packages.versions import CHANGE_LEVELS, ChangeLevel, Version
 
 type DerivationMigrationCode = Literal[
@@ -63,9 +63,6 @@ type DerivationMigrationCode = Literal[
     "migration-target-version",
 ]
 """The codes a derivation migration refusal carries."""
-
-type Relation = Literal["same", "renamed", "adapted"]
-"""The label of a derivation pair."""
 
 FOLLOWABLE_LEVEL: ChangeLevel = "minor"
 
@@ -972,9 +969,13 @@ __all__ = [
     "Relation",
     "Restriction",
     "UnmigratableSymbol",
-    "compose",
     "endpoint_label",
     "followable",
     "restrict",
     "restricted_lens",
+    "compose_derivation_steps",
 ]
+
+
+compose_derivation_steps = compose
+"""Compose the symbol mappings of successive derivation steps."""

@@ -440,4 +440,4 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
 """The reshape catalogue."""
 
 
-__all__ = ["KERNELS"]
+__all__: list[str] = []

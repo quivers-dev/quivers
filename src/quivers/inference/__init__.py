@@ -171,6 +171,37 @@ if TYPE_CHECKING:
         single_path,
         stream,
     )
+    from quivers.inference.modes import constrained_draws_of
+    from quivers.inference.proximal import (
+        ProximalDeclaration,
+        ProximalTerm,
+        RoughReader,
+        TermBuilder,
+        declare_proximal,
+        group_soft_threshold,
+        project_interval,
+        proximal_declaration,
+        soft_threshold,
+    )
+    from quivers.inference.proximal_map import (
+        ProximalMAP,
+        ProximalMAPDraws,
+        ProximalRefusal,
+    )
+    from quivers.inference.reporting import ReportsDiagnostics
+    from quivers.inference.simulation import (
+        ABCDraws,
+        ABCRejection,
+        ABCSMC,
+        DISTANCES,
+        Distance,
+        SimulationRefusal,
+        Simulator,
+        SyntheticLikelihood,
+        distances,
+        parse_summaries,
+        synthetic_log_likelihood,
+    )
 
 __all__ = [
     "LaplaceApproximation",
@@ -297,5 +328,34 @@ __all__ = [
     "alternating_mask",
     "half_mask",
 ]
+
+__all__ += [
+    "ABCDraws",
+    "ABCRejection",
+    "ABCSMC",
+    "DISTANCES",
+    "Distance",
+    "ProximalDeclaration",
+    "ProximalMAP",
+    "ProximalMAPDraws",
+    "ProximalRefusal",
+    "ProximalTerm",
+    "ReportsDiagnostics",
+    "RoughReader",
+    "SimulationRefusal",
+    "Simulator",
+    "SyntheticLikelihood",
+    "TermBuilder",
+    "constrained_draws_of",
+    "declare_proximal",
+    "distances",
+    "group_soft_threshold",
+    "parse_summaries",
+    "project_interval",
+    "proximal_declaration",
+    "soft_threshold",
+    "synthetic_log_likelihood",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)

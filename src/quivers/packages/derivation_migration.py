@@ -791,5 +791,9 @@ __all__ = [
     "granting_index",
     "locked_sources",
     "release_entry",
-    "release_interface",
+    "migration_release_interface",
 ]
+
+
+migration_release_interface = release_interface
+"""Build the interface used by a dependency migration."""

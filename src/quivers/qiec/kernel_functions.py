@@ -27,13 +27,16 @@ from typing import TYPE_CHECKING, Protocol, cast
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._traced import GraphCache, tensor_layout
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec._scalar_field import ScalarFieldProgram
 
 if TYPE_CHECKING:
-    from quivers.ode.solvers import Field
+    from quivers.ode import solvers
+else:
+    solvers = lazy_module("quivers.ode.solvers")
 
 
 class RecordValue(Protocol):
@@ -447,7 +450,7 @@ class FlatField(QiecModel):
         )
         return _TRACED.call_flat(self, key, self._evaluate, (time, state, *parameters))
 
-    def direct_tensor_field(self) -> Field | None:
+    def direct_tensor_field(self) -> solvers.Field | None:
         """Prepare an already-compiled field with one-dimensional tensor layouts.
 
         Returns
@@ -734,11 +737,15 @@ __all__ = [
     "FlatField",
     "KernelFunction",
     "PythonFunction",
-    "RecordValue",
     "StructureLayout",
     "StructureValue",
     "flatten",
     "is_record",
     "output_layout",
     "plain_function",
+    "KernelRecordValue",
 ]
+
+
+KernelRecordValue = RecordValue
+"""The record protocol for a kernel operand."""

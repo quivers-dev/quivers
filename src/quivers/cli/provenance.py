@@ -1277,4 +1277,4 @@ def main(args: argparse.Namespace) -> int:
     return outcome.status
 
 
-__all__ = ["CommandError", "Outcome", "Verdict", "main", "run"]
+__all__: list[str] = []

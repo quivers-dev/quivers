@@ -262,6 +262,35 @@ if TYPE_CHECKING:
         tree_marginals,
         tree_partition,
     )
+    from quivers.core.signal import (
+        ConvolutionMethod,
+        ConvolutionMode,
+        DIRECT_CONVOLUTION_LIMIT,
+        Norm,
+        PadType,
+        SignalError,
+        WindowName,
+        analytic,
+        convolution_length,
+        convolve,
+        correlate,
+        dft,
+        dft_frequencies,
+        dpss,
+        filtfilt,
+        idft,
+        irdft,
+        kaiser,
+        lfilter,
+        lfilter_zi,
+        rdft,
+        rdft_frequencies,
+        resample_length,
+        resample_poly,
+        sosfilt,
+        sosfiltfilt,
+        window,
+    )
 
 __all__ = [
     # laws
@@ -502,5 +531,36 @@ __all__ = [
     "RationalAlgebra",
     "as_rational",
 ]
+
+__all__ += [
+    "ConvolutionMethod",
+    "ConvolutionMode",
+    "DIRECT_CONVOLUTION_LIMIT",
+    "Norm",
+    "PadType",
+    "SignalError",
+    "WindowName",
+    "analytic",
+    "convolution_length",
+    "convolve",
+    "correlate",
+    "dft",
+    "dft_frequencies",
+    "dpss",
+    "filtfilt",
+    "idft",
+    "irdft",
+    "kaiser",
+    "lfilter",
+    "lfilter_zi",
+    "rdft",
+    "rdft_frequencies",
+    "resample_length",
+    "resample_poly",
+    "sosfilt",
+    "sosfiltfilt",
+    "window",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)
