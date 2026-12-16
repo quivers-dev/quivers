@@ -52,6 +52,7 @@ import torch
 from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
 from quivers.qiec._affine_field import affine_field_locals
 from quivers.qiec._models import QiecModel
+from quivers.qiec._scalar_field import ScalarFieldProgram, scalar_field_program
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.numbers import NumberDomain, decide
@@ -2613,9 +2614,11 @@ class CompiledValue:
     affine_parameters : tuple[int, int] or None
         The capture positions of an affine field's matrix and offset,
         when both are identified in the checked function body.
+    scalar_program : ScalarFieldProgram or None
+        The arithmetic program of a supported scalar vector field.
     """
 
-    __slots__ = ("run", "free", "source", "affine_parameters")
+    __slots__ = ("run", "free", "source", "affine_parameters", "scalar_program")
 
     def __init__(
         self,
@@ -2623,11 +2626,13 @@ class CompiledValue:
         free: tuple[str, ...],
         source: str,
         affine_parameters: tuple[int, int] | None = None,
+        scalar_program: ScalarFieldProgram | None = None,
     ) -> None:
         self.run = run
         self.free = free
         self.source = source
         self.affine_parameters = affine_parameters
+        self.scalar_program = scalar_program
 
 
 def compile_value(term: Value) -> CompiledValue:
@@ -2717,4 +2722,5 @@ def _compiled_value(text: str) -> CompiledValue:
     positions = None
     if affine is not None and all(name in free for name in affine):
         positions = (free.index(affine[0]), free.index(affine[1]))
-    return CompiledValue(run, free, source, positions)
+    scalar = None if parameter is None else scalar_field_program(source, parameter.type)
+    return CompiledValue(run, free, source, positions, scalar)

@@ -18,7 +18,11 @@ from typing import cast
 # Minimum Torch version exposed by the project's runtime dependency.
 _TORCH_ABI = "0x020b000000000000"
 _HERE = Path(__file__).resolve().parent
-_SOURCES = ("_incomplete_native.cpp", "_incomplete_dispatch.cpp")
+_SOURCES = (
+    "_incomplete_native.cpp",
+    "_incomplete_dispatch.cpp",
+    "../ode/_scalar_rk4.cpp",
+)
 
 
 def _extension() -> str:

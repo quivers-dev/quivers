@@ -8,6 +8,10 @@ import torch
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.effects.interpreter import REFERENCE_EVALUATOR
+from quivers.ode import _scalar_rk4 as scalar_solver
+from quivers.ode.solvers import IntegrationAbort, integrate_fixed
+from quivers.ode.tableaus import RK4
+from quivers.qiec._scalar_field import ScalarFieldProgram
 from quivers.qiec.kernel_functions import FlatField
 from quivers.qiec.kernels._affine_ode import affine_rk4
 
@@ -120,8 +124,10 @@ def test_affine_rk4_preserves_reversed_nonuniform_time_gradients() -> None:
     )
 
 
+@pytest.mark.parametrize("differentiate_captures", [False, True])
 def test_compiled_rk4_replays_live_field_parameters_and_times(
     monkeypatch: pytest.MonkeyPatch,
+    differentiate_captures: bool,
 ) -> None:
     source = """
 import std.ode as O
@@ -134,7 +140,7 @@ define trajectory(rate : Real, ts : Real[Fin 4], x0 : Real[Fin 1]) : Real[Fin 4,
     return xs
 where
     define field(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{} =
-        return x * (rate - x) + 0.125 * t
+        return x * (rate - x) - t
 
 program score(rate : Real, ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
     let path <- trajectory(rate, ts, x0)
@@ -149,14 +155,27 @@ export score
     def reject_field_replay(*_: object) -> torch.Tensor:
         raise AssertionError("the compiled field entered the graph cache")
 
+    native_calls = 0
+    native = scalar_solver._scalar_path
+
+    def count_native(*args):
+        nonlocal native_calls
+        native_calls += 1
+        return native(*args)
+
     monkeypatch.setattr(FlatField, "__call__", reject_field_replay)
+    monkeypatch.setattr(scalar_solver, "_scalar_path", count_native)
     program = loads(source).morphism
     assert isinstance(program, MonadicProgram)
     run = torch.zeros(1, 1, dtype=torch.float64)
     values = {
-        "rate": torch.tensor(0.6, dtype=torch.float64, requires_grad=True),
+        "rate": torch.tensor(
+            0.6, dtype=torch.float64, requires_grad=differentiate_captures
+        ),
         "ts": torch.tensor(
-            [0.5, 0.3, 0.0, -0.1], dtype=torch.float64, requires_grad=True
+            [0.5, 0.3, 0.0, -0.1],
+            dtype=torch.float64,
+            requires_grad=differentiate_captures,
         ),
         "x0": torch.tensor([0.2], dtype=torch.float64, requires_grad=True),
         "w": torch.tensor(0.3, dtype=torch.float64),
@@ -166,8 +185,10 @@ export score
         run,
         {
             **values,
-            "rate": (values["rate"].detach() + 0.1).requires_grad_(),
-            "ts": (values["ts"].detach() + 0.2).requires_grad_(),
+            "rate": (values["rate"].detach() + 0.1).requires_grad_(
+                differentiate_captures
+            ),
+            "ts": (values["ts"].detach() + 0.2).requires_grad_(differentiate_captures),
         },
     )
 
@@ -178,7 +199,7 @@ export score
     actual = program.log_joint(run, values).squeeze()
 
     def field(time: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
-        return state * (values["rate"] - state) + 0.125 * time
+        return state * (values["rate"] - state) - time
 
     state = values["x0"]
     path = [state]
@@ -197,10 +218,89 @@ export score
     )
 
     torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
-    parameters = (values["rate"], values["ts"], values["x0"])
+    assert native_calls == (0 if differentiate_captures else 2)
+    parameters = tuple(
+        values[name] for name in ("rate", "ts", "x0") if values[name].requires_grad
+    )
     torch.testing.assert_close(
         torch.autograd.grad(actual, parameters),
         torch.autograd.grad(expected, parameters),
         rtol=1e-12,
         atol=1e-12,
     )
+
+
+def test_compiled_scalar_rk4_keeps_initial_state_higher_gradients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    native = scalar_solver._scalar_path
+    calls = 0
+
+    def count_native(*args):
+        nonlocal calls
+        calls += 1
+        return native(*args)
+
+    monkeypatch.setattr(scalar_solver, "_scalar_path", count_native)
+    program = loads(_ODE_PROGRAM).morphism
+    assert isinstance(program, MonadicProgram)
+    run = torch.zeros(1, 1, dtype=torch.float64)
+    initial = torch.tensor([0.16], dtype=torch.float64, requires_grad=True)
+    values = {
+        "ts": torch.linspace(0.0, 0.4, _STEPS, dtype=torch.float64).square(),
+        "x0": initial,
+        "w": torch.tensor(0.3, dtype=torch.float64),
+        "y": torch.linspace(0.1, 0.2, _STEPS, dtype=torch.float64),
+    }
+    actual = program.log_joint(run, values)
+    assert calls == 1
+
+    def field(
+        time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
+    ) -> torch.Tensor:
+        del parameters
+        return torch.add(state * (1.0 - state), time, alpha=0.0)
+
+    path = integrate_fixed(field, initial, values["ts"], (), RK4)
+    expected = (
+        torch.distributions.Normal(values["w"].new_zeros(()), 1.0).log_prob(values["w"])
+        + torch.distributions.Normal(path[:, 0], 0.1).log_prob(values["y"]).sum()
+    ).reshape_as(actual)
+    torch.testing.assert_close(actual, expected, atol=1e-12, rtol=1e-12)
+    (actual_first,) = torch.autograd.grad(actual.sum(), initial, create_graph=True)
+    (expected_first,) = torch.autograd.grad(expected.sum(), initial, create_graph=True)
+    torch.testing.assert_close(actual_first, expected_first, atol=1e-12, rtol=1e-12)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual_first.sum(), initial),
+        torch.autograd.grad(expected_first.sum(), initial),
+        atol=1e-12,
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize(
+    ("grid", "code", "message"),
+    [
+        ((0.0, 0.0, 1.0), "ode:times", "strictly increasing or strictly decreasing"),
+        ((0.0, 0.1, 1.0), "ode:non-finite", "not finite at t = 0.1"),
+    ],
+)
+def test_scalar_rk4_reports_the_original_failure(
+    grid: tuple[float, ...],
+    code: str,
+    message: str,
+) -> None:
+    # The field squares the state. The first positive step overflows.
+    program = ScalarFieldProgram(instructions=(2, 1, 1), constants=(), result=2)
+    initial = torch.tensor([1e200], dtype=torch.float64)
+    times = torch.tensor(grid, dtype=torch.float64)
+
+    def field(
+        time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
+    ) -> torch.Tensor:
+        del time, parameters
+        return state.square()
+
+    with pytest.raises(IntegrationAbort, match=message) as raised:
+        scalar_solver.scalar_rk4(program, initial, times, (), field)
+    assert raised.value.code == code

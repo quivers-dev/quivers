@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping
 import torch
 
 from quivers._traced import opaque_call
+from quivers.ode._scalar_rk4 import scalar_rk4
 from quivers.ode.adjoint import odeint as integrate_ode
 from quivers.ode.delays import DelayedField
 from quivers.ode.sde import SCHEMES, StochasticMethod, sdeint as integrate_sde
@@ -440,6 +441,11 @@ def _ode(call: KernelCall) -> KernelOutput:
     )
     if direct_rk4 and flat.device.type == "cpu":
         field = flat_field.direct_tensor_field() or flat_field
+    scalar_program = (
+        function.scalar_program
+        if direct_rk4 and isinstance(function, PythonFunction)
+        else None
+    )
     affine_parameters = (
         function.affine_parameters
         if direct_rk4
@@ -480,6 +486,10 @@ def _ode(call: KernelCall) -> KernelOutput:
         torch.Tensor
             The state trajectory in the flattened coordinates.
         """
+        if scalar_program is not None:
+            scalar_rows = scalar_rk4(scalar_program, start, at, tuple(held), field)
+            if scalar_rows is not None:
+                return scalar_rows
         if affine_parameters is not None:
             matrix = held[affine_parameters[0]]
             offset = held[affine_parameters[1]]

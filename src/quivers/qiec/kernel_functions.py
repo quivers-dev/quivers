@@ -30,6 +30,7 @@ import torch
 from quivers._traced import GraphCache, tensor_layout
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers.qiec._scalar_field import ScalarFieldProgram
 
 if TYPE_CHECKING:
     from quivers.ode.solvers import Field
@@ -565,6 +566,8 @@ class PythonFunction(QiecModel):
     affine_parameters
         Optional capture positions of the matrix and offset of a
         checked time-independent affine field.
+    scalar_program
+        The optional arithmetic program of a checked scalar vector field.
     body_is_compiled
         Whether the runtime compiled the body to Torch operations.
     """
@@ -575,6 +578,9 @@ class PythonFunction(QiecModel):
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     affine_parameters: tuple[int, int] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    scalar_program: ScalarFieldProgram | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     body_is_compiled: bool = dx.field(
         default=False, opaque=True, extras=OPAQUE_BY_VALUE
@@ -628,6 +634,8 @@ class CapturingFunction(QiecModel):
     affine_parameters
         Optional capture positions of the matrix and offset of a
         checked time-independent affine field.
+    scalar_program
+        The optional arithmetic program of a checked scalar vector field.
     body_is_compiled
         Whether the runtime compiled the body to Torch operations.
     """
@@ -638,6 +646,9 @@ class CapturingFunction(QiecModel):
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     affine_parameters: tuple[int, int] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    scalar_program: ScalarFieldProgram | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     body_is_compiled: bool = dx.field(
         default=False, opaque=True, extras=OPAQUE_BY_VALUE
@@ -670,6 +681,7 @@ class CapturingFunction(QiecModel):
             body=self._applied,
             held=self.held,
             affine_parameters=self.affine_parameters,
+            scalar_program=self.scalar_program,
             body_is_compiled=self.body_is_compiled,
         )
 

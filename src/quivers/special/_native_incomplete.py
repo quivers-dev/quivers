@@ -2,29 +2,18 @@
 
 from __future__ import annotations
 
-import ctypes
-import sys
 from collections.abc import Callable
-from pathlib import Path
 from typing import cast
 
 import torch
 from torch import library
 
-from quivers.special._native_build import native_library
+from quivers.special._native_library import native_operator
 
 type NativeResult = tuple[torch.Tensor, torch.Tensor | None]
 type SpecialOperator = Callable[..., NativeResult]
 type FakeRegistration = Callable[[str], Callable[[SpecialOperator], SpecialOperator]]
 
-if sys.platform != "win32":
-    # Resolve the stable ABI against the process's Torch installation. The
-    # native extension has no packaged or repairable LibTorch dependency.
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    torch_cpu = Path(torch.__file__).resolve().parent / "lib" / f"libtorch_cpu{suffix}"
-    ctypes.CDLL(str(torch_cpu), mode=ctypes.RTLD_GLOBAL)
-
-torch.ops.load_library(str(native_library()))
 _register_fake = cast(FakeRegistration, getattr(library, "register_fake"))
 
 
@@ -91,6 +80,5 @@ def _beta_fake(
     return _gamma_fake(a, x, upper, logarithm, density)
 
 
-_operators = getattr(torch.ops, "quivers_special")
-gamma_cpu = cast(SpecialOperator, getattr(_operators, "gamma").default)
-beta_cpu = cast(SpecialOperator, getattr(_operators, "beta").default)
+gamma_cpu = cast(SpecialOperator, native_operator("quivers_special", "gamma"))
+beta_cpu = cast(SpecialOperator, native_operator("quivers_special", "beta"))
