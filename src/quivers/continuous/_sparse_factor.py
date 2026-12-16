@@ -731,11 +731,14 @@ class _PermutedSparseSolve:
 class _DenseSymmetricSolve:
     """A small symmetric factor whose transpose uses the same solve."""
 
-    factor: tuple[np.ndarray, bool]
+    factor: np.ndarray
 
     def solve(self, rhs: np.ndarray, trans: Literal["N", "T"] = "N") -> np.ndarray:
         """Solve against the positive-definite matrix in either orientation."""
-        return scipy_dense.cho_solve(self.factor, rhs, check_finite=False)
+        solution, info = scipy_dense.lapack.dpotrs(self.factor, rhs, lower=True)
+        if info:
+            raise NotPositiveDefinite(f"Cholesky solve rejected argument {-info}")
+        return solution
 
 
 # At this order a float64 dense matrix fits in eight KiB. Direct LAPACK
@@ -758,13 +761,10 @@ def _symmetric_solve_factor(pattern: SparsePattern, values: np.ndarray) -> _Solv
         # A Cholesky factor reads one triangle. Use it only when the two
         # triangles agree, and preserve the sparse diagnostic on failure.
         if np.array_equal(dense, dense.T):
-            try:
-                factor = scipy_dense.cho_factor(
-                    dense, lower=True, overwrite_a=True, check_finite=False
-                )
-            except np.linalg.LinAlgError:
-                pass
-            else:
+            factor, info = scipy_dense.lapack.dpotrf(
+                dense, lower=True, clean=False, overwrite_a=True
+            )
+            if not info:
                 return _DenseSymmetricSolve(factor)
     key = id(pattern)
     with _SOLVE_ORDERINGS_LOCK:
@@ -1027,9 +1027,11 @@ def _solve(matrix: SparseMatrix, right: Tensor, positive_definite: bool) -> Tens
             f"sparse solve of an order-{n} system with right-hand sides of shape "
             f"{tuple(right.shape)}"
         )
-    batch = torch.broadcast_shapes(matrix.values.shape[:-1], right.shape[:-2])
-    values = matrix.values.expand(*batch, matrix.values.shape[-1])
-    right = right.expand(*batch, *right.shape[-2:])
+    values = matrix.values
+    if values.shape[:-1] != right.shape[:-2]:
+        batch = torch.broadcast_shapes(values.shape[:-1], right.shape[:-2])
+        values = values.expand(*batch, values.shape[-1])
+        right = right.expand(*batch, *right.shape[-2:])
     return cast(
         Tensor, _SparseSolve.apply(values, right, (matrix.pattern,), positive_definite)
     )

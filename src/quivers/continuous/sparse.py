@@ -786,6 +786,9 @@ def sparse_coo(
         )
     index_batch = slot.shape[:-1]
     slot = slot.to(values.device)
+    if slot.ndim == values.ndim == 1:
+        assembled = values.new_zeros((pattern.nnz,)).scatter_add(0, slot, values)
+        return SparseMatrix(pattern=pattern, values=assembled)
     batch = torch.broadcast_shapes(index_batch, values.shape[:-1])
     slot = slot.reshape(*index_batch, count).expand(*batch, count)
     assembled = values.new_zeros((*batch, pattern.nnz)).scatter_add(
