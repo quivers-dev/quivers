@@ -1233,6 +1233,27 @@ def test_normal_stratum_preserves_the_separate_draw_and_score(
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
 
 
+@pytest.mark.parametrize("first_invalid", [False, True])
+def test_packed_normal_validation_names_the_first_invalid_site(
+    first_invalid: bool,
+) -> None:
+    """A combined check keeps each site's original support error."""
+    left = torch.tensor([[float("nan") if first_invalid else -float("inf"), 0.0]])
+    right = torch.tensor([[0.0, float("nan")]])
+    normals = {
+        "left": torch.distributions.Normal(torch.zeros_like(left), 1.0),
+        "right": torch.distributions.Normal(torch.ones_like(right), 2.0),
+    }
+    values = {"left": left, "right": right}
+    invalid = "left" if first_invalid else "right"
+    with pytest.raises(ValueError) as expected:
+        normals[invalid].log_prob(values[invalid])
+    with pytest.raises(ValueError) as actual:
+        normal_guide._packed_log_probs(values, normals)
+    assert str(actual.value) == str(expected.value)
+    assert actual.value.__context__ is None
+
+
 class _OffsetNormalGuide(AutoNormalGuide):
     """A guide with a scoring method that changes its draw's reported density."""
 

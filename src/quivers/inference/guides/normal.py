@@ -13,6 +13,7 @@ from typing import cast
 import torch
 import torch.distributions as D
 import torch.nn as nn
+from torch._C._functorch import is_functorch_wrapped_tensor
 
 from quivers._aten_graph import inherits_behaviour
 from quivers.continuous.programs import MonadicProgram
@@ -20,14 +21,17 @@ from quivers.inference.guides.base import Guide, GuideDraw, _site_attribute
 from quivers.inference.registry import LatentRegistry, LatentSite
 
 
+_NORMAL_VALUE_VALIDATOR = D.Normal._validate_sample
+
+
 def _packed_log_probs(
     coordinates: Mapping[str, torch.Tensor], distributions: Mapping[str, D.Normal]
 ) -> dict[str, torch.Tensor]:
     """Score one CPU run's same-precision Normal coordinates together.
 
-    Every site's own Normal validates its value first. Splitting the
-    resulting pointwise density keeps the site's event and plate axes
-    available for the original reductions.
+    Compatible stock Normal values share a support check. Incompatible
+    validations and failures go through the original site validators.
+    Splitting the density preserves the axes for the site reductions.
 
     Parameters
     ----------
@@ -59,13 +63,41 @@ def _packed_log_probs(
             )
         ):
             return {}
-    for value, normal in zip(values, normals, strict=True):
-        if normal._validate_args:
+    checked = tuple(
+        (value, normal)
+        for value, normal in zip(values, normals, strict=True)
+        if normal._validate_args
+    )
+    combined_check = len(checked) == len(values) and all(
+        type(value) is torch.Tensor
+        and value.layout == torch.strided
+        and not is_functorch_wrapped_tensor(value)
+        and value.ndim >= 2
+        and value.shape[0] == 1
+        and normal.batch_shape in (value.shape, value.shape[1:])
+        and not normal.event_shape
+        and normal.support is D.constraints.real
+        and getattr(normal._validate_sample, "__func__", None)
+        is _NORMAL_VALUE_VALIDATOR
+        for value, normal in checked
+    )
+    if not combined_check:
+        for value, normal in checked:
             normal._validate_sample(value)
     points = torch.cat([value.flatten(1) for value in values], dim=1)
     locations = torch.cat([normal.loc.reshape(1, -1) for normal in normals], dim=1)
     scales = torch.cat([normal.scale.reshape(1, -1) for normal in normals], dim=1)
-    scores = D.Normal(locations, scales, validate_args=False).log_prob(points)
+    packed = D.Normal(locations, scales, validate_args=False)
+    if combined_check:
+        try:
+            packed._validate_sample(points)
+        except ValueError:
+            combined_check = False
+        if not combined_check:
+            # Raise the original site's error without the packed error as context.
+            for value, normal in checked:
+                normal._validate_sample(value)
+    scores = packed.log_prob(points)
     split = scores.split(tuple(value.numel() for value in values), dim=1)
     return {
         name: score.reshape(value.shape)
