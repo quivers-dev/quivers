@@ -7,6 +7,8 @@ import torch
 
 from quivers._traced import TracedGraph, trace
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.continuous._sparse_factor import solve as solve_sparse
+from quivers.continuous.sparse import sparse_coo
 from quivers.qiec.kernel_application import (
     bound_kernel,
     eager_kernel,
@@ -202,13 +204,12 @@ def test_a_host_kernel_is_one_call_of_a_traced_graph() -> None:
 
 def test_an_undeclared_host_kernel_is_refused_by_the_tracer() -> None:
     rows, cols, values = _tridiagonal(6)
-    implementation = kernel_spec("sparse_solve").implementation
-    call = KernelCall(operands=(None,) * 4, options={"positive_definite": True})
 
-    def unmarked(*operands: torch.Tensor) -> torch.Tensor:
-        output = implementation(call.rebound(operands=operands))
-        assert isinstance(output, torch.Tensor)
-        return output
+    def unmarked(
+        row: torch.Tensor, col: torch.Tensor, entries: torch.Tensor, rhs: torch.Tensor
+    ) -> torch.Tensor:
+        matrix = sparse_coo(row, col, entries, 6, 6)
+        return solve_sparse(matrix, rhs, positive_definite=True)
 
     _, graph = trace(unmarked, (rows, cols, values, torch.ones(6, dtype=torch.float64)))
     assert isinstance(graph, str)
