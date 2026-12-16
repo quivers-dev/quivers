@@ -85,20 +85,15 @@ def double_precision() -> Iterator[None]:
 class ModeNotFound(ValueError):
     """The optimizer stopped before the gradient vanished.
 
-    Parameters
-    ----------
-    message : str
-        Why the search failed, with the largest gradient entry reached.
+    Its message says why the search failed, with the largest gradient entry
+    reached.
     """
 
 
 class LaplaceCurvatureError(ValueError):
     """The negative Hessian at the mode is not positive definite.
 
-    Parameters
-    ----------
-    message : str
-        The smallest eigenvalue found.
+    Its message gives the smallest eigenvalue found.
     """
 
 
