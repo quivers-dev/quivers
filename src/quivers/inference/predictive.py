@@ -1,24 +1,34 @@
 """Posterior predictive sampling.
 
 Given a trained posterior representation (either a variational
-guide or an MCMC chain), `Predictive` repeatedly samples
-latents from the posterior and traces the model forward to produce
-posterior predictive draws of every site.
+guide or an MCMC chain), `Predictive` samples latents from the
+posterior and runs the model forward once per draw, every draw's runs
+made at once (`quivers.inference.forward_runs`), to produce posterior
+predictive draws of every site.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import torch
 
+from quivers._lazy import lazy_module
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference._posterior import sample_count
+from quivers.effects.interpreter import values_per_run
+from quivers.inference.forward import forward_runs
 from quivers.inference.guides import Guide
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.prior import PriorDraws
-from quivers.inference.trace import Trace, trace
+from quivers.inference.trace import Trace, _replay_trace
 from quivers.effects.observation_scoring import observation_scoring
+
+if TYPE_CHECKING:
+    from quivers.inference import _likelihood
+else:
+    _likelihood = lazy_module("quivers.inference._likelihood")
 
 
 def _require_replayed_sites(
@@ -38,7 +48,9 @@ def _require_replayed_sites(
     ValueError
         If a retained label is absent from the program's sample sites.
     """
-    if stray := sorted(set(latents) - set(recorded.sites)):
+    if stray := sorted(
+        set(latents) - recorded.sites.keys() - recorded.occurrences.keys()
+    ):
         raise ValueError(
             f"Predictive: the posterior holds draws of {stray}, which "
             "are not sample sites of the model"
@@ -96,7 +108,6 @@ def posterior_expectations(
         moments are invalid. No response-replication average is substituted
         for a native analytic expectation.
     """
-    from quivers.inference._likelihood import observation_sites
     from quivers.inference._posterior import (
         constrained_draws,
         draw_count,
@@ -163,9 +174,9 @@ def posterior_expectations(
                     latents = {
                         name: value[chain, draw] for name, value in draws.items()
                     }
-                    recorded = trace(model, x, values | latents)
+                    recorded = _replay_trace(model, x, values, latents)
                     _require_replayed_sites(recorded, latents)
-                    grouped = observation_sites(recorded, set(names))
+                    grouped = _likelihood.observation_sites(recorded, set(names))
                     if missing := set(names) - set(grouped):
                         raise TypeError(
                             f"response sites {sorted(missing)} expose no native conditional distribution"
@@ -187,8 +198,8 @@ def posterior_expectations(
                                     f"response {name!r} changes its native category axis between draws"
                                 )
                             moments.append(mean)
-                        result[name] = (
-                            moments[0] if len(moments) == 1 else torch.stack(moments)
+                        result[name] = _likelihood._stack_response_occurrences(
+                            recorded, name, moments
                         )
                     yield result
 
@@ -209,8 +220,14 @@ class Predictive:
     posterior), an `MCMCResult` (Monte Carlo posterior), or independent
     `PriorDraws` from the retained prior law.
     Variational case: draws ``num_samples`` fresh guide samples.
-    MCMC case: iterates over the recorded posterior draws (one
-    forward trace per draw, up to ``num_samples`` if specified).
+    MCMC case: uses the recorded posterior draws (up to
+    ``num_samples`` if specified).
+
+    Every draw is made in one forward run mapped over draws and rows
+    (`quivers.inference.forward_runs`). Each site thus takes all of its
+    draws from the stream at once, in site order: the same seed and
+    the same ``num_samples`` reproduce the draws exactly, and a run of
+    more draws does not extend a run of fewer.
 
     An input of ``B`` rows is ``B`` independent runs of the model.
     A guide's `Guide.rsample` gives each run its own draw of a site
@@ -262,28 +279,6 @@ class Predictive:
             ),
         )
 
-    def _iter_recorded_latents(self) -> Iterator[dict[str, torch.Tensor]]:
-        """Return ``num_samples`` recorded posterior draws, one dict each,
-        flattening the chain and sample axes.
-
-        Yields
-        ------
-        dict[str, torch.Tensor]
-            One dict per selected draw, each site at its
-            `LatentSite.constrained_shape`: one value every run of the
-            predictive call shares.
-        """
-        assert isinstance(self.posterior, (MCMCResult, PriorDraws))
-        samples = self.posterior.samples
-        chain_samples = self.posterior.num_chains * self.posterior.num_samples
-        # Random selection without replacement (when num_samples
-        # equals the total, this is a permutation).
-        perm = torch.randperm(chain_samples)[: self.num_samples]
-        for idx in perm.tolist():
-            chain = idx // self.posterior.num_samples
-            step = idx % self.posterior.num_samples
-            yield {name: draws[chain, step] for name, draws in samples.items()}
-
     @torch.no_grad()
     def __call__(
         self,
@@ -312,45 +307,101 @@ class Predictive:
         ------
         ValueError
             If an `MCMCResult` holds draws of a name that is not a
-            sample site of the model.
+            sample site of the model, or the input has no row axis.
         """
         observations = observations if observations is not None else {}
-        if isinstance(self.posterior, Guide):
-            latents_iter = (self.posterior.rsample(x) for _ in range(self.num_samples))
-        else:
-            latents_iter = self._iter_recorded_latents()
-
-        from quivers.inference._posterior import collect_site_draws
-
-        def values() -> Iterator[dict[str, torch.Tensor]]:
-            """Stream site values from the existing predictive traces.
-
-            Yields
-            ------
-            dict[str, torch.Tensor]
-                One execution's site tensors in recorded trace order.
-
-            Raises
-            ------
-            ValueError
-                If a retained posterior name is absent from the execution.
-            """
-            for latents in latents_iter:
-                all_obs = {**latents, **observations}
-                recorded = trace(self.model, x, observations=all_obs)
-                _require_replayed_sites(recorded, latents)
-                yield {
-                    name: site.value
-                    for name, site in recorded.sites.items()
-                    if not site.is_deterministic
-                }
-
-        return {
-            name: value.squeeze(0)
-            for name, value in collect_site_draws(
-                values(), (1, self.num_samples)
-            ).items()
+        if x.dim() == 0:
+            raise ValueError("Predictive reads one run per row of the input")
+        rows = int(x.shape[0])
+        count = self.num_samples
+        latents = self._latents_by_run(x, rows)
+        # Every predictive draw is ``rows`` runs, the draws one after
+        # another along the run axis; a value given one per row is read by
+        # each draw's runs, a shared value by every run.
+        per_row = values_per_run(self.model, observations, rows)
+        given = {
+            name: value.repeat(count, *([1] * (value.dim() - 1)))
+            if per_row[name]
+            else value
+            for name, value in observations.items()
         }
+        inputs = x.repeat(count, *([1] * (x.dim() - 1)))
+        ran = forward_runs(self.model, inputs, {**latents, **given})
+        if stray := sorted(set(latents) - set(ran.sites)):
+            raise ValueError(
+                f"Predictive: the posterior holds draws of {stray}, which "
+                "are not sample sites of the model"
+            )
+        return {
+            name: self._by_draw(value, rows, ran.run_axes[name])
+            for name, value in ran.sites.items()
+        }
+
+    def _latents_by_run(self, x: torch.Tensor, rows: int) -> dict[str, torch.Tensor]:
+        """Each predictive draw's latents, laid out one per run.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input of one draw, ``rows`` runs.
+        rows : int
+            The runs of one draw.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            Each latent's value in every run of every draw, the draws one
+            after another along a leading axis of length
+            ``num_samples * rows``.
+        """
+        count = self.num_samples
+        if isinstance(self.posterior, Guide):
+            draws = [self.posterior.rsample(x) for _ in range(count)]
+            registry = self.posterior.registry
+            latents: dict[str, torch.Tensor] = {}
+            for name in draws[0]:
+                stacked = torch.stack([draw[name] for draw in draws])
+                if registry[name].is_plate:
+                    # A plated draw is one value every run of a draw shares.
+                    latents[name] = stacked.repeat_interleave(rows, dim=0)
+                else:
+                    latents[name] = stacked.reshape(count * rows, *stacked.shape[2:])
+            return latents
+        samples = self.posterior.samples
+        chains = self.posterior.num_chains
+        recorded = self.posterior.num_samples
+        # Random selection without replacement (when num_samples equals
+        # the total, this is a permutation).
+        chosen = torch.randperm(chains * recorded)[:count]
+        return {
+            name: draws.reshape(chains * recorded, *draws.shape[2:])[
+                chosen
+            ].repeat_interleave(rows, dim=0)
+            for name, draws in samples.items()
+        }
+
+    def _by_draw(self, value: torch.Tensor, rows: int, carried: bool) -> torch.Tensor:
+        """A site's values laid out by predictive draw.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The site's value in every run, ``(num_samples * rows, ...)``.
+        rows : int
+            The runs of one draw.
+        carried : bool
+            Whether one run's value leads with the run axis of length one.
+
+        Returns
+        -------
+        torch.Tensor
+            ``(num_samples, rows, ...)``, as a trace of ``rows`` runs holds
+            a draw; for one run, ``(num_samples, 1, ...)`` for a value that
+            leads with the run axis and ``(num_samples, ...)`` otherwise.
+        """
+        if rows == 1 and not carried:
+            return value
+        return value.reshape(self.num_samples, rows, *value.shape[1:])
 
 
 __all__ = ["Predictive", "posterior_expectations"]

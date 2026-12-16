@@ -4,11 +4,13 @@ from collections.abc import Callable, Iterator, Mapping
 from copy import copy
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Never, SupportsIndex
+from typing import TYPE_CHECKING, Never, Protocol, SupportsIndex, runtime_checkable
 
 import torch
 from torch.distributions import Distribution, constraints
 
+from quivers._lazy import lazy_module
+from quivers.qiec.bijectors import BijectorEntry, find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kinds import NAT
@@ -16,8 +18,53 @@ from quivers.qiec.types import IndexLiteral
 from quivers.continuous.family_spec import FamilySpec, build_torch_distribution
 from quivers.continuous.param_transforms import _validate_parameter
 
+if TYPE_CHECKING:
+    from quivers.continuous import declared_laws as _declared_laws
+else:
+    _declared_laws = lazy_module("quivers.continuous.declared_laws")
+
 type DistributionFactory = Callable[[Mapping[str, torch.Tensor]], Distribution]
 """Build one native law from checked, named natural-scale parameters."""
+
+
+@runtime_checkable
+class EventShapedFactory(Protocol):
+    """A law builder that is told the extents of one value.
+
+    A family whose value extents no parameter fixes, such as a declared
+    family whose value type has its own index binder, needs the shape the
+    checked program gives its draw or observation to build a law.
+    """
+
+    @property
+    def support(self) -> constraints.Constraint:
+        """The native support of the law.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint
+            The support.
+        """
+        ...
+
+    def at_event(
+        self, arguments: Mapping[str, torch.Tensor], event_shape: tuple[int, ...]
+    ) -> Distribution:
+        """Build the law at named parameters and a value shape.
+
+        Parameters
+        ----------
+        arguments : Mapping[str, torch.Tensor]
+            The parameters by name.
+        event_shape : tuple[int, ...]
+            The extents of one value.
+
+        Returns
+        -------
+        torch.distributions.Distribution
+            The law.
+        """
+        ...
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -26,17 +73,22 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
 
     A catalog compares by identity and holds native implementations by identity.
     It never registers callbacks globally or serializes their executable code.
-    Use :meth:`with_family` to obtain a new catalog sharing existing definitions.
+    Use :meth:`with_family` to obtain a new catalog sharing existing definitions,
+    and :meth:`with_bijector` for one holding a compilation-local bijector.
     """
 
     _definitions: Mapping[str, DistributionFamily]
-    _implementations: Mapping[str, DistributionFactory | FamilySpec]
+    _implementations: Mapping[
+        str, DistributionFactory | EventShapedFactory | FamilySpec
+    ]
     _supports: Mapping[str, constraints.Constraint]
+    _bijectors: Mapping[str, BijectorEntry]
 
     def __init__(self) -> None:
         object.__setattr__(self, "_definitions", MappingProxyType({}))
         object.__setattr__(self, "_implementations", MappingProxyType({}))
         object.__setattr__(self, "_supports", MappingProxyType({}))
+        object.__setattr__(self, "_bijectors", MappingProxyType({}))
 
     def __getitem__(self, name: str) -> DistributionFamily:
         """Look up a checked contract.
@@ -139,6 +191,14 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         """
         return self._supports[name]
 
+    def _broadcasts_density(self, name: str) -> bool:
+        """Whether a declared scalar density scores compact parameters."""
+        implementation = self._implementations.get(name)
+        return (
+            isinstance(implementation, _declared_laws.DeclaredLawFactory)
+            and implementation.broadcasts_density
+        )
+
     def parameter_names(self, name: str) -> tuple[str, ...]:
         """Return the canonical named constructor schema of a checked family.
 
@@ -162,7 +222,7 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
     def with_family(
         self,
         semantic: DistributionFamily,
-        implementation: DistributionFactory | FamilySpec,
+        implementation: DistributionFactory | EventShapedFactory | FamilySpec,
         *,
         support: constraints.Constraint | None = None,
     ) -> FamilyCatalog:
@@ -172,8 +232,9 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         ----------
         semantic : DistributionFamily
             Checked parameter, sample-carrier, shape, support and measure contract.
-        implementation : DistributionFactory or FamilySpec
-            Factory receiving named tensors, or an existing native family record.
+        implementation : DistributionFactory or EventShapedFactory or FamilySpec
+            Factory receiving named tensors, a factory also told the extents
+            of one value, or an existing native family record.
             The implementation must return the normalized law declared by the
             contract; mathematical correctness remains the author's obligation.
         support : torch.distributions.constraints.Constraint or None
@@ -208,6 +269,10 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
                 )
             if support is not None:
                 raise ValueError("FamilySpec already declares its native support")
+            support = implementation.support
+        elif isinstance(implementation, EventShapedFactory):
+            if support is not None:
+                raise ValueError("an event-shaped factory declares its native support")
             support = implementation.support
         elif not callable(implementation):
             raise TypeError(
@@ -246,7 +311,57 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             "_supports",
             MappingProxyType({**self._supports, semantic.name: support}),
         )
+        object.__setattr__(result, "_bijectors", self._bijectors)
         return result
+
+    def with_bijector(self, entry: BijectorEntry) -> FamilyCatalog:
+        """Return an isolated catalog holding one more compilation-local bijector.
+
+        Parameters
+        ----------
+        entry : BijectorEntry
+            The bijector: its contract, a factory building a
+            [`Bijector`][quivers.continuous.bijectors.Bijector] at its
+            parameters, and its shape rule.
+
+        Returns
+        -------
+        FamilyCatalog
+            New catalog; existing compilations retain their original bindings.
+
+        Raises
+        ------
+        ValueError
+            If the catalog or the bijector registry already has a bijector
+            of the name.
+        """
+        name = entry.contract.name
+        if name in self._bijectors or find_bijector(name) is not None:
+            raise ValueError(f"bijector {name!r} is already defined")
+        result = FamilyCatalog()
+        for field in ("_definitions", "_implementations", "_supports"):
+            object.__setattr__(result, field, getattr(self, field))
+        object.__setattr__(
+            result, "_bijectors", MappingProxyType({**self._bijectors, name: entry})
+        )
+        return result
+
+    def bijector(self, name: str) -> BijectorEntry | None:
+        """The bijector of a name: the catalog's own, else a registered one.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        BijectorEntry | None
+            The bijector, or ``None`` when neither the catalog nor the
+            registry has one of the name.
+        """
+        own = self._bijectors.get(name)
+        return own if own is not None else find_bijector(name)
 
     def with_catalog(self, other: FamilyCatalog) -> FamilyCatalog:
         """Combine immutable extensions without replacing executable identities.
@@ -273,6 +388,14 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         if not isinstance(other, FamilyCatalog):
             raise TypeError("catalog composition requires a FamilyCatalog")
         result = self
+        for name, entry in other._bijectors.items():
+            if name in result._bijectors:
+                if result._bijectors[name] is not entry:
+                    raise ValueError(
+                        f"bijector {name!r} has conflicting catalog definitions"
+                    )
+                continue
+            result = result.with_bijector(entry)
         for name, semantic in other._definitions.items():
             implementation = other._implementations[name]
             support = other._supports[name]
@@ -329,9 +452,16 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
                 implementation,
                 support=self._supports[name],
             )
+        object.__setattr__(result, "_bijectors", self._bijectors)
         return result
 
-    def build(self, name: str, arguments: Mapping[str, torch.Tensor]) -> Distribution:
+    def build(
+        self,
+        name: str,
+        arguments: Mapping[str, torch.Tensor],
+        *,
+        event_shape: tuple[int, ...] | None = None,
+    ) -> Distribution:
         """Construct and validate a custom law without sampling or detaching it.
 
         Parameters
@@ -340,6 +470,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             Custom family name.
         arguments : Mapping[str, torch.Tensor]
             Named natural-scale values retaining batch and intrinsic axes.
+        event_shape : tuple[int, ...] or None
+            The extents of one value, which an event-shaped factory needs.
 
         Returns
         -------
@@ -351,7 +483,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         KeyError
             If the custom implementation is absent.
         TypeError, ValueError
-            If arguments or the returned native law violate the checked contract.
+            If arguments or the returned native law violate the checked
+            contract, or an event-shaped factory is given no event shape.
         """
         record = self._definitions[name]
         if set(arguments) != set(record.parameter_names):
@@ -402,6 +535,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             and implementation.mixed_builder_override is not None
             else build_torch_distribution(implementation, values)
             if isinstance(implementation, FamilySpec)
+            else _shaped(name, implementation, values, event_shape)
+            if isinstance(implementation, EventShapedFactory)
             else implementation(MappingProxyType(values))
         )
         if not isinstance(result, Distribution):
@@ -483,4 +618,41 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         )
 
 
-__all__ = ["DistributionFactory", "FamilyCatalog"]
+def _shaped(
+    name: str,
+    implementation: EventShapedFactory,
+    values: Mapping[str, torch.Tensor],
+    event_shape: tuple[int, ...] | None,
+) -> Distribution:
+    """Build a law from an event-shaped factory.
+
+    Parameters
+    ----------
+    name : str
+        The family.
+    implementation : EventShapedFactory
+        Its factory.
+    values : Mapping[str, torch.Tensor]
+        The parameters by name.
+    event_shape : tuple[int, ...] or None
+        The extents of one value.
+
+    Returns
+    -------
+    torch.distributions.Distribution
+        The law.
+
+    Raises
+    ------
+    TypeError
+        If no event shape is given.
+    """
+    if event_shape is None:
+        raise TypeError(
+            f"custom family {name!r} is built at the extents of one value, "
+            "and none were given"
+        )
+    return implementation.at_event(MappingProxyType(dict(values)), event_shape)
+
+
+__all__ = ["DistributionFactory", "EventShapedFactory", "FamilyCatalog"]

@@ -1,4 +1,4 @@
-"""Checked Real matrix multiplication preserves common precision and gradients."""
+"""Checked matrix multiplication preserves common precision and gradients."""
 
 from fractions import Fraction
 
@@ -181,3 +181,51 @@ export define prefix(x : Real[Fin 3, Fin 2, Fin 4], y : Real[Fin 3, Fin 4, Fin 2
     x = torch.randn(3, 2, 4, generator=rng, dtype=torch.float64)
     y = torch.randn(3, 4, 2, generator=rng, dtype=torch.float64)
     torch.testing.assert_close(program.run("prefix", x, y).value, x[:2] @ y[:2])
+
+
+@pytest.mark.parametrize(
+    ("left_shape", "right_shape", "result_shape"),
+    [
+        ((2, 3, 4), (2, 4, 5), (2, 3, 5)),
+        ((3, 4), (2, 4, 5), (2, 3, 5)),
+        ((4,), (2, 4, 5), (2, 5)),
+        ((2, 3, 4, 5), (3, 5, 6), (2, 3, 4, 6)),
+    ],
+)
+def test_checked_complex_batched_matmul_dispatches_and_differentiates(
+    monkeypatch, left_shape, right_shape, result_shape
+):
+    def tensor_type(shape):
+        return "Complex[" + ", ".join(f"Fin {size}" for size in shape) + "]"
+
+    program = loads(f"""
+export define product(x : {tensor_type(left_shape)}, y : {tensor_type(right_shape)}) : {tensor_type(result_shape)} !{{}} =
+    return matmul(x, y)
+""")
+    rng = torch.Generator().manual_seed(21)
+    left = torch.randn(
+        left_shape, generator=rng, dtype=torch.complex128, requires_grad=True
+    )
+    stored = torch.randn(
+        (*right_shape[:-2], right_shape[-1], right_shape[-2]),
+        generator=rng,
+        dtype=torch.complex128,
+        requires_grad=True,
+    )
+    right = stored.mH
+    native = torch.matmul
+    calls = []
+
+    def observed(a, b):
+        calls.append((tuple(a.shape), tuple(b.shape)))
+        return native(a, b)
+
+    monkeypatch.setattr(torch, "matmul", observed)
+    actual = program.run("product", left, right).value
+    expected = native(left, right)
+    assert calls == [(left_shape, right_shape)]
+    torch.testing.assert_close(actual, expected)
+    inputs = (left, stored)
+    actual_gradients = torch.autograd.grad(actual.abs().square().sum(), inputs)
+    expected_gradients = torch.autograd.grad(expected.abs().square().sum(), inputs)
+    torch.testing.assert_close(actual_gradients, expected_gradients)

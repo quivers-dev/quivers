@@ -38,6 +38,7 @@ from quivers.qiec.types import (
     EqualityType,
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
@@ -330,6 +331,8 @@ def _static_children(term: StaticArgument) -> tuple[StaticArgument, ...]:
         return tuple(term.arguments)
     if isinstance(term, IndexSum):
         return tuple(term.terms)
+    if isinstance(term, IndexProduct):
+        return tuple(term.factors)
     if isinstance(term, ShapeIndex):
         return tuple(term.dimensions)
     if isinstance(term, EqualityType):
@@ -349,8 +352,8 @@ def _unify(
     """Extend a solution so two terms become equal, where that is decidable.
 
     Distinct constructors are distinct and constructors are injective,
-    which is all the unifier assumes. A sum of index variables is not
-    solved: an equation involving one is left undecided, which never
+    which is all the unifier assumes. A sum or product of index variables
+    is not solved: an equation involving one is left undecided, which never
     yields a contradiction.
 
     Parameters
@@ -378,7 +381,9 @@ def _unify(
                 return
             solution[key] = other
             return
-    if isinstance(left, IndexSum) or isinstance(right, IndexSum):
+    if isinstance(left, IndexSum | IndexProduct) or isinstance(
+        right, IndexSum | IndexProduct
+    ):
         return
     if _closed_distinct(left, right):
         raise _Contradiction

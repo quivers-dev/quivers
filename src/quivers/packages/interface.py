@@ -2,8 +2,10 @@
 
 What dependents of a package rely on is more than the names its modules
 export. A `PackageInterface` lists one `InterfaceSymbol` per exported
-declaration, per constructor, per sample site of an exported program, and
-per data parameter of an exported program, each with:
+declaration, per export of an exported module (at any depth, so the members
+of ``module Classic = Scale(Fast)`` are ``...Classic.rates``), per
+constructor, per sample site of an exported program, and per data parameter
+of an exported program, each with:
 
 * a *path*, how dependents spell it (``worlds.boolean.World``,
   ``worlds.boolean.model.prior``);
@@ -20,6 +22,18 @@ per data parameter of an exported program, each with:
 * the ``body``, the declaration's whole content hash, which a change to a
   body alone moves.
 
+A declaration the checked core does not keep (a record, a signature, a
+nested module, a notation, a pattern synonym, a deduction signature, a
+``meta`` definition, a theory or semiring the core does not lower) is
+identified by its *resolved syntax*: the syntax tree of its declaring
+statements, with positions, layout, and comments dropped, its own name
+dropped, each local binder replaced by the ordinal of its first binding,
+and each reference to another declaration replaced by that declaration's
+identity (its content hash, or recursively its resolved syntax). Import
+aliases, module paths, and the declaration's name therefore never enter,
+so moving such a declaration to another module or package keeps its
+identity, while a change to anything it says or refers to changes it.
+
 `qvr bump` compares two interfaces symbol by symbol; the dependency lenses
 (`quivers.packages.lenses`) map one onto the other.
 """
@@ -27,20 +41,31 @@ per data parameter of an exported program, each with:
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 import didactic.api as dx
 
 from quivers.dsl.modules import (
+    AppliedModule,
+    HoleModule,
     InterfaceEntry,
+    ModuleGraph,
     ModuleIdentity,
+    NestedModule,
+    ParameterModule,
+    SealedModule,
+    SourceModule,
     flat_name,
     module_display,
     site_table,
 )
+from quivers.dsl.modules.elaborate import ModuleSystem, RegionRef
+from quivers.dsl.modules.resolve import Resolution as NameResolution
+from quivers.dsl.parser.scopes import Declared, Occurrence, Region
 from quivers.packages.versions import Version
 from quivers.packages.workspace import BuiltModule
 from quivers.qiec.content_hash import (
+    CoreJson,
     DeclarationKind,
     ModuleContent,
     ModuleHashes,
@@ -57,6 +82,8 @@ DATA_ROLES: frozenset[str] = frozenset({"data", "observation", "index_map"})
 
 _HASHED_KINDS: dict[str, tuple[DeclarationKind, ...]] = {
     "computation": ("computation",),
+    "distribution": ("distribution",),
+    "bijector": ("bijector",),
     "program": ("entry", "program"),
     "family": ("family",),
     "effect": ("effect",),
@@ -79,6 +106,7 @@ _HASHED_KINDS: dict[str, tuple[DeclarationKind, ...]] = {
     "composition": ("composition",),
     "judgment": ("judgment",),
     "relation": ("relation", "relation-composition", "relation-transform"),
+    "semiring": ("semiring",),
     "string_graph": ("string-graph",),
     "theory": ("theory",),
     "view": ("view",),
@@ -221,22 +249,553 @@ def _plates(axes: tuple[PlateAxis, ...]) -> list[dict[str, str]]:
     return [{"name": axis.name, "size": render_static(axis.size)} for axis in axes]
 
 
+class InterfaceError(ValueError):
+    """An interface that cannot be computed.
+
+    Its message names the declaration and what is missing.
+    """
+
+
+def _constructor_identity(
+    qiec: QiecModule, hashes: ModuleHashes, flat: str
+) -> str | None:
+    """The rename-stable identity of a constructor, by its flat name.
+
+    Parameters
+    ----------
+    qiec : QiecModule
+        A checked core.
+    hashes : ModuleHashes
+        Its declarations' hashes.
+    flat : str
+        The constructor's flat name.
+
+    Returns
+    -------
+    str | None
+        The hash of its family (or index sort) with its ordinal, or ``None``
+        when the core declares no such constructor.
+    """
+    for constructor in qiec.constructors:
+        if constructor.name != flat:
+            continue
+        for family in qiec.families:
+            if family.id == constructor.family:
+                family_hash = hashes.declaration("family", family.name).hash
+                ordinal = family.constructors.index(constructor.id)
+                return tagged_digest("interface-constructor", [family_hash, ordinal])
+    for sort in qiec.index_sorts:
+        if flat in sort.constructors:
+            ordinal = sort.constructors.index(flat)
+            sort_hash = hashes.declaration("index-sort", sort.name).hash
+            return tagged_digest("interface-index-constructor", [sort_hash, ordinal])
+    return None
+
+
+def _core_identity(
+    qiec: QiecModule, hashes: ModuleHashes, flat: str, kinds: tuple[str, ...]
+) -> str | None:
+    """The identity a checked core gives a declaration, if it keeps one.
+
+    Parameters
+    ----------
+    qiec : QiecModule
+        A checked core.
+    hashes : ModuleHashes
+        Its declarations' hashes.
+    flat : str
+        The declaration's flat name in that core.
+    kinds : tuple[str, ...]
+        Its declaration kinds, as name resolution reports them.
+
+    Returns
+    -------
+    str | None
+        Its content hash (a constructor's family hash and ordinal), or
+        ``None`` when the core does not keep it.
+    """
+    primary = kinds[0] if kinds else ""
+    if primary == "constructor":
+        return _constructor_identity(qiec, hashes, flat)
+    found = _declaration(hashes, _HASHED_KINDS.get(primary, ()), flat)
+    return None if found is None else found[1]
+
+
+def _source_root(identity: ModuleIdentity) -> SourceModule | None:
+    """The source module a module identity is declared in, if any."""
+    while isinstance(identity, NestedModule):
+        identity = identity.parent
+    return identity if isinstance(identity, SourceModule) else None
+
+
+class _File:
+    """What one loaded file says about its names, indexed by token span."""
+
+    def __init__(
+        self, graph: ModuleGraph, system: ModuleSystem, identity: ModuleIdentity
+    ) -> None:
+        loaded = graph.loaded.get(identity)
+        if loaded is None:
+            raise InterfaceError(
+                f"module {module_display(identity)} is not in the graph of "
+                f"{module_display(graph.root)}"
+            )
+        self.identity = identity
+        self.tree = loaded.tree
+        self.names = loaded.names
+        resolutions: list[NameResolution] = list(graph.checked[identity].resolutions)
+        for region in loaded.names.regions:
+            resolutions.extend(
+                system.checked(RegionRef(file=identity, vid=region.vid)).resolutions
+            )
+        self.resolutions: dict[tuple[int, int], NameResolution] = {}
+        for resolution in resolutions:
+            self.resolutions.setdefault((resolution.start, resolution.end), resolution)
+        self.occurrences: dict[tuple[int, int], Occurrence] = {
+            (occurrence.start, occurrence.end): occurrence
+            for occurrence in (*loaded.names.occurrences, *loaded.names.nested)
+        }
+        parents = {edge.tgt for edges in self.tree.children.values() for edge in edges}
+        roots = [vid for vid in self.tree.vertices if vid not in parents]
+        if len(roots) != 1:
+            raise InterfaceError(
+                f"module {module_display(identity)} has no single syntax tree root"
+            )
+        self.root = roots[0]
+
+    def span(self, vid: str) -> tuple[int, int]:
+        constants = self.tree.consts(vid)
+        return int(constants.get("start-byte", "-1")), int(
+            constants.get("end-byte", "-1")
+        )
+
+    def region(self, vid: str) -> Region:
+        for region in self.names.regions:
+            if region.vid == vid:
+                return region
+        raise InterfaceError(f"no region {vid} in {module_display(self.identity)}")
+
+
+_WRAPPERS = frozenset({"exported_decl"})
+"""Statement wrappers that say who may see a declaration, not what it is."""
+
+
+class SyntaxIdentities:
+    """Identities of declarations by their resolved syntax.
+
+    See the module docstring: the syntax tree of a declaration's declaring
+    statements, with its own name, positions, layout, and comments dropped,
+    local binders as ordinals, and references as the identities of what
+    they refer to. A reference to a declaration the checked core keeps is
+    its content hash; any other reference is the referent's resolved
+    syntax identity, computed the same way, so a cycle of references is
+    closed by the depth of the declaration it returns to.
+
+    Parameters
+    ----------
+    built : BuiltModule
+        The exposing module, whose core is read first.
+    load : Callable[[str], ModuleGraph]
+        The module graph of a module path in the same build.
+    build : Callable[[str], BuiltModule]
+        The checked module of a module path in the same build.
+    """
+
+    def __init__(
+        self,
+        built: BuiltModule,
+        load: Callable[[str], ModuleGraph],
+        build: Callable[[str], BuiltModule],
+    ) -> None:
+        self.built = built
+        self._load = load
+        self._build = build
+        self._graph: ModuleGraph | None = None
+        self._system: ModuleSystem | None = None
+        self._files: dict[str, _File] = {}
+        self._cores: dict[str, tuple[QiecModule, ModuleHashes] | None] = {}
+        self._done: dict[tuple[str, str], str] = {}
+        self._active: list[tuple[str, str]] = []
+        self._reached: list[int] = []
+
+    # -- sources --------------------------------------------------------------
+
+    def _graph_of(self) -> tuple[ModuleGraph, ModuleSystem]:
+        if self._graph is None or self._system is None:
+            self._graph = self._load(self.built.path)
+            self._system = ModuleSystem(self._graph, {})
+        return self._graph, self._system
+
+    def _file(self, identity: ModuleIdentity) -> _File:
+        key = module_display(identity)
+        found = self._files.get(key)
+        if found is None:
+            graph, system = self._graph_of()
+            found = _File(graph, system, identity)
+            self._files[key] = found
+        return found
+
+    def _core_of(self, built: BuiltModule) -> tuple[QiecModule, ModuleHashes] | None:
+        if built.path not in self._cores:
+            self._cores[built.path] = (
+                None if built.qiec is None else (built.qiec, module_hashes(built.qiec))
+            )
+        return self._cores[built.path]
+
+    def _core(
+        self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]
+    ) -> str | None:
+        """The content hash of a declaration its module's core keeps."""
+        candidates = [self.built]
+        source = _source_root(module)
+        if source is not None and module_display(source) != self.built.path:
+            candidates.append(self._build(module_display(source)))
+        for built in candidates:
+            core = self._core_of(built)
+            if core is None:
+                continue
+            flat = name if module == built.flat.root else flat_name(module, name)
+            identity = _core_identity(core[0], core[1], flat, kinds)
+            if identity is not None:
+                return identity
+        return None
+
+    # -- identities -----------------------------------------------------------
+
+    def identity(self, module: ModuleIdentity, name: str) -> str:
+        """The resolved-syntax identity of a declaration.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The declaring module (a source module or a nested module).
+        name : str
+            The declaration's name there.
+
+        Returns
+        -------
+        str
+            The digest of its resolved syntax.
+
+        Raises
+        ------
+        InterfaceError
+            If the declaration's statements cannot be found.
+        """
+        key = (module_display(module), name)
+        cached = self._done.get(key)
+        if cached is not None:
+            return cached
+        depth = len(self._active)
+        self._active.append(key)
+        self._reached.append(depth)
+        try:
+            form = self._declaration_form(module, name)
+        finally:
+            self._active.pop()
+            reached = self._reached.pop()
+        digest = tagged_digest("interface-declaration-syntax", form)
+        if reached >= depth:
+            # It refers to no declaration still being encoded, so its
+            # identity does not depend on where the walk entered.
+            self._done[key] = digest
+        elif self._reached:
+            self._reached[-1] = min(self._reached[-1], reached)
+        return digest
+
+    def member(self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]) -> str:
+        """The identity of a declaration the exposing core does not keep.
+
+        A declaration of a source or nested module is known by its resolved
+        syntax. A member of any other module (an application, a sealing) is
+        known by what that module is made of and the member's name there,
+        so equal applications give equal identities and a change to the
+        functor or to an argument changes them.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The declaring module.
+        name : str
+            The declaration's name there.
+        kinds : tuple[str, ...]
+            Its declaration kinds, as name resolution reports them.
+
+        Returns
+        -------
+        str
+            The digest.
+
+        Raises
+        ------
+        InterfaceError
+            If a declaration's statements, or a module's content, cannot be
+            found.
+        """
+        if isinstance(module, SourceModule | NestedModule):
+            return self.identity(module, name)
+        return tagged_digest(
+            "interface-member-syntax", self._reference(module, name, kinds)
+        )
+
+    def members(self, module: ModuleIdentity, name: str) -> tuple[InterfaceEntry, ...]:
+        """The exports of a module a module declares, as its importers see them.
+
+        Parameters
+        ----------
+        module : ModuleIdentity
+            The declaring module.
+        name : str
+            The nested module's name there.
+
+        Returns
+        -------
+        tuple[InterfaceEntry, ...]
+            The entries of a structure or a sealed module, each with the
+            module it is instantiated in as its origin; none for a functor,
+            whose members cannot be named until it is applied.
+        """
+        _graph, system = self._graph_of()
+        value = system.value(NestedModule(parent=module, name=name))
+        if value.form not in ("structure", "sealed"):
+            return ()
+        return value.interface.entries
+
+    def _reference(
+        self, module: ModuleIdentity, name: str, kinds: tuple[str, ...]
+    ) -> CoreJson:
+        key = (module_display(module), name)
+        if key in self._active:
+            index = self._active.index(key)
+            self._reached[-1] = min(self._reached[-1], index)
+            return ["recursive", len(self._active) - 1 - index]
+        core = self._core(module, name, kinds)
+        if core is not None:
+            return ["core", core]
+        if isinstance(module, SourceModule | NestedModule):
+            return ["declaration", self.identity(module, name)]
+        return ["member", self._module_form(module), name]
+
+    def _module_form(self, identity: ModuleIdentity) -> CoreJson:
+        """A module as what it contains, never as how it is spelled."""
+        if isinstance(identity, SourceModule):
+            graph, _system = self._graph_of()
+            checked = graph.checked.get(identity)
+            if checked is None:
+                raise InterfaceError(
+                    f"module {module_display(identity)} is not in the graph of "
+                    f"{module_display(graph.root)}"
+                )
+            return [
+                "module",
+                [
+                    [
+                        entry.name,
+                        list(entry.kinds),
+                        self._reference(entry.origin, entry.origin_name, entry.kinds),
+                    ]
+                    for entry in checked.interface.entries
+                ],
+            ]
+        if isinstance(identity, NestedModule):
+            return ["nested", self._reference(identity.parent, identity.name, ())]
+        if isinstance(identity, ParameterModule):
+            return ["parameter", self._module_form(identity.functor), identity.name]
+        if isinstance(identity, HoleModule):
+            # A hole is a package's named slot: linking fills it by its path.
+            return ["hole", list(identity.path)]
+        if isinstance(identity, AppliedModule):
+            return [
+                "applied",
+                self._module_form(identity.functor),
+                [
+                    [argument.parameter, self._module_form(argument.module)]
+                    for argument in identity.arguments
+                ],
+                bool(identity.instance),
+            ]
+        if isinstance(identity, SealedModule):
+            module, _, name = identity.signature.rpartition(".")
+            graph, _system = self._graph_of()
+            for candidate in graph.loaded:
+                if module_display(candidate) == module:
+                    return [
+                        "sealed",
+                        self._module_form(identity.module),
+                        self._reference(candidate, name, ("signature",)),
+                    ]
+            raise InterfaceError(
+                f"the signature {identity.signature} sealing "
+                f"{module_display(identity.module)} is not in the graph"
+            )
+        raise InterfaceError(
+            f"no content form for module identity {type(identity).__name__}"
+        )
+
+    # -- syntax ---------------------------------------------------------------
+
+    def _statements(
+        self, module: ModuleIdentity, name: str
+    ) -> tuple[_File, tuple[str, ...], frozenset[tuple[int, int]]]:
+        """A declaration's file, declaring statements, and own name tokens."""
+        if isinstance(module, SourceModule):
+            file = self._file(module)
+            declarations: tuple[Declared, ...] = file.names.declarations
+            containers = tuple(
+                vid
+                for vid in file.tree.positional(file.root)
+                if "comment" not in file.tree.kind(vid)
+            )
+        elif isinstance(module, NestedModule):
+            file, region = self._region(module)
+            declarations = tuple(
+                item
+                for item in file.names.nested_declarations
+                if item.region == region.vid
+            )
+            containers = region.statements
+        else:
+            raise InterfaceError(
+                f"{module_display(module)}.{name} is declared by no source statement"
+            )
+        found = [item for item in declarations if item.name == name]
+        statements: list[str] = []
+        for item in found:
+            for vid in containers:
+                start, end = file.span(vid)
+                if start <= item.start < end and vid not in statements:
+                    statements.append(vid)
+        if not statements:
+            raise InterfaceError(
+                f"no statement of {module_display(module)} declares {name}"
+            )
+        own = frozenset((item.start, item.end) for item in found)
+        return file, tuple(statements), own
+
+    def _region(self, module: NestedModule) -> tuple[_File, Region]:
+        parent = module.parent
+        if isinstance(parent, SourceModule):
+            file, parent_vid = self._file(parent), ""
+        elif isinstance(parent, NestedModule):
+            file, enclosing = self._region(parent)
+            parent_vid = enclosing.vid
+        else:
+            raise InterfaceError(
+                f"{module_display(module)} is declared in no source module"
+            )
+        for region in file.names.regions:
+            if region.parent == parent_vid and region.name == module.name:
+                return file, region
+        raise InterfaceError(f"no region declares {module_display(module)}")
+
+    def _declaration_form(self, module: ModuleIdentity, name: str) -> CoreJson:
+        file, statements, own = self._statements(module, name)
+        binders: dict[str, int] = {}
+        forms: list[CoreJson] = []
+        for vid in statements:
+            while file.tree.kind(vid) in _WRAPPERS:
+                inner = file.tree.field(vid, "declaration")
+                if inner is None:
+                    break
+                vid = inner
+            forms.append(self._node(file, vid, own, binders))
+        return forms
+
+    def _node(
+        self,
+        file: _File,
+        vid: str,
+        own: frozenset[tuple[int, int]],
+        binders: dict[str, int],
+    ) -> CoreJson:
+        tree = file.tree
+        edges = [
+            edge
+            for edge in tree.children.get(vid, [])
+            if edge.kind != "docs" and "comment" not in tree.kind(edge.tgt)
+        ]
+        if not tree.children.get(vid):
+            return self._leaf(file, vid, own, binders)
+        edges.sort(key=lambda edge: (file.span(edge.tgt)[0], edge.kind))
+        return [
+            tree.kind(vid),
+            [[edge.kind, self._node(file, edge.tgt, own, binders)] for edge in edges],
+        ]
+
+    def _leaf(
+        self,
+        file: _File,
+        vid: str,
+        own: frozenset[tuple[int, int]],
+        binders: dict[str, int],
+    ) -> CoreJson:
+        span = file.span(vid)
+        if span in own:
+            return ["self"]
+        start, end = span
+        if start >= 0 and end >= 0:
+            text = file.tree.source[start:end].decode("utf-8")
+        else:
+            text = file.tree.consts(vid).get("literal-value", "")
+        resolution = file.resolutions.get(span)
+        segments = text.split(".")
+        if resolution is not None and resolution.symbol is not None:
+            members = (
+                segments[len(segments) - resolution.members :]
+                if resolution.members
+                else []
+            )
+            symbol = resolution.symbol
+            return [
+                "ref",
+                self._reference(symbol.module, symbol.name, symbol.kinds),
+                list(resolution.path),
+                list(members),
+            ]
+        if resolution is not None and resolution.module is not None:
+            members = (
+                segments[len(segments) - resolution.members :]
+                if resolution.members
+                else []
+            )
+            return ["module-ref", self._module_form(resolution.module), list(members)]
+        occurrence = file.occurrences.get(span)
+        if occurrence is not None and occurrence.role == "binder":
+            ordinal = binders.setdefault(text, len(binders))
+            return ["bind", ordinal]
+        if occurrence is not None and occurrence.local and segments[0] in binders:
+            members_of_local: list[CoreJson] = list(segments[1:])
+            return ["local", binders[segments[0]], members_of_local]
+        return [file.tree.kind(vid), text]
+
+
 class _ModuleSymbols:
     """The symbols one built module exposes."""
 
-    def __init__(self, built: BuiltModule, qiec: QiecModule) -> None:
+    def __init__(
+        self, built: BuiltModule, qiec: QiecModule, syntax: SyntaxIdentities
+    ) -> None:
         self.built = built
         self.qiec = qiec
-        self.hashes = module_hashes(qiec)
         self.content = ModuleContent(qiec)
+        self.hashes = self.content.hashes
         self.root = built.flat.root
+        self.syntax = syntax
 
     def symbols(self) -> Iterable[InterfaceSymbol]:
         for entry in self.built.interface.entries:
-            yield from self._entry(entry)
+            yield from self._entry(entry, self.built.path)
 
-    def _entry(self, entry: InterfaceEntry) -> Iterable[InterfaceSymbol]:
-        path = f"{self.built.path}.{entry.name}"
+    def _entry(self, entry: InterfaceEntry, module: str) -> Iterable[InterfaceSymbol]:
+        path = f"{module}.{entry.name}"
+        yield from self._declared(entry, path)
+        if "module" in entry.kinds:
+            # A module's exports are symbols under its path, each identified
+            # by its declaration in the module it is instantiated in.
+            for member in self.syntax.members(entry.origin, entry.origin_name):
+                yield from self._entry(member, path)
+
+    def _declared(self, entry: InterfaceEntry, path: str) -> Iterable[InterfaceSymbol]:
         origin = f"{module_display(entry.origin)}.{entry.origin_name}"
         flat = _entry_flat_name(entry, self.root)
         kind = "/".join(entry.kinds) or "name"
@@ -246,9 +805,9 @@ class _ModuleSymbols:
             return
         found = _declaration(self.hashes, _HASHED_KINDS.get(primary, ()), flat)
         if found is None:
-            # A declaration with no core form (a signature, a nested
-            # module, a notation, a record) is known by its declaring line.
-            digest = tagged_digest("interface-declaration", [entry.signature])
+            # A declaration with no core form is known by its resolved
+            # syntax, in which no spelling enters.
+            digest = self.syntax.member(entry.origin, entry.origin_name, entry.kinds)
             yield InterfaceSymbol(
                 path=path,
                 kind=kind,
@@ -482,12 +1041,17 @@ class _ModuleSymbols:
         return ""
 
 
-def _declared_only(built: BuiltModule) -> Iterable[InterfaceSymbol]:
-    """The symbols of a module with no core: each known by its declaring line."""
-    for entry in built.interface.entries:
-        digest = tagged_digest("interface-declaration", [entry.signature])
+def _declared_only(
+    built: BuiltModule, syntax: SyntaxIdentities
+) -> Iterable[InterfaceSymbol]:
+    """The symbols of a module with no core: each known by its resolved syntax."""
+    pending = [(entry, built.path) for entry in built.interface.entries]
+    while pending:
+        entry, module = pending.pop()
+        path = f"{module}.{entry.name}"
+        digest = syntax.member(entry.origin, entry.origin_name, entry.kinds)
         yield InterfaceSymbol(
-            path=f"{built.path}.{entry.name}",
+            path=path,
             kind="/".join(entry.kinds) or "name",
             module=built.path,
             origin=f"{module_display(entry.origin)}.{entry.origin_name}",
@@ -496,10 +1060,18 @@ def _declared_only(built: BuiltModule) -> Iterable[InterfaceSymbol]:
             body=digest,
             display=entry.signature,
         )
+        if "module" in entry.kinds:
+            members = syntax.members(entry.origin, entry.origin_name)
+            pending.extend((member, path) for member in members)
 
 
 def package_interface(
-    package: str, version: Version, modules: Iterable[BuiltModule]
+    package: str,
+    version: Version,
+    modules: Iterable[BuiltModule],
+    *,
+    load: Callable[[str], ModuleGraph],
+    build: Callable[[str], BuiltModule],
 ) -> PackageInterface:
     """The semantic interface of a package's exposed modules.
 
@@ -511,18 +1083,32 @@ def package_interface(
         Its version.
     modules : Iterable[BuiltModule]
         Its exposed modules, checked.
+    load : Callable[[str], ModuleGraph]
+        The module graph of a module path, in the same build: where the
+        resolved syntax of a declaration with no core form is read.
+    build : Callable[[str], BuiltModule]
+        The checked module of a module path, in the same build: where the
+        content hash of a declaration such syntax refers to is read when
+        the exposing module's own core does not hold it.
 
     Returns
     -------
     PackageInterface
         Every symbol of every module, by path.
+
+    Raises
+    ------
+    InterfaceError
+        If a declaration's declaring statement cannot be found in its
+        module's source.
     """
     symbols: list[InterfaceSymbol] = []
     for built in modules:
+        syntax = SyntaxIdentities(built, load, build)
         if built.qiec is None:
-            symbols.extend(_declared_only(built))
+            symbols.extend(_declared_only(built, syntax))
             continue
-        symbols.extend(_ModuleSymbols(built, built.qiec).symbols())
+        symbols.extend(_ModuleSymbols(built, built.qiec, syntax).symbols())
     return PackageInterface(
         package=package,
         version=version,
@@ -532,8 +1118,10 @@ def package_interface(
 
 __all__ = [
     "DATA_ROLES",
+    "InterfaceError",
     "InterfaceSymbol",
     "PackageInterface",
     "SIGNATURE_KINDS",
+    "SyntaxIdentities",
     "package_interface",
 ]

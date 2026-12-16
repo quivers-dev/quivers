@@ -95,7 +95,7 @@ def test_softplus_round_trip() -> None:
 
 def test_affine_round_trip_and_jacobian() -> None:
     x = torch.randn(5, generator=torch.Generator().manual_seed(0))
-    a = AffineBijector(scale=2.5, shift=1.0)
+    a = AffineBijector(scale=2.5, loc=1.0)
     _round_trip(a, x)
     expected_log_det = math.log(2.5)
     torch.testing.assert_close(
@@ -106,9 +106,9 @@ def test_affine_round_trip_and_jacobian() -> None:
 
 def test_affine_rejects_nonpositive_scale() -> None:
     with pytest.raises(ValueError, match="scale must be strictly positive"):
-        AffineBijector(scale=0.0, shift=0.0)
+        AffineBijector(scale=0.0, loc=0.0)
     with pytest.raises(ValueError, match="scale must be strictly positive"):
-        AffineBijector(scale=-1.0, shift=0.0)
+        AffineBijector(scale=-1.0, loc=0.0)
 
 
 def test_compose_chain_rule() -> None:
@@ -124,7 +124,7 @@ def test_compose_chain_rule() -> None:
             ),
         )
     )
-    inner = AffineBijector(scale=2.0, shift=1.0)
+    inner = AffineBijector(scale=2.0, loc=1.0)
     outer = SigmoidBijector()
     c = ComposeBijector(outer, inner)
     _round_trip(c, x)
@@ -156,7 +156,7 @@ def test_compose_chain_rule() -> None:
 def test_composed_sigmoid_float32_preserves_the_rounded_forward_value() -> None:
     """The inverse matches scalar logit of the represented float32 probability."""
     x = torch.tensor([3.5870], dtype=torch.float32)
-    composed = ComposeBijector(SigmoidBijector(), AffineBijector(scale=2.0, shift=1.0))
+    composed = ComposeBijector(SigmoidBijector(), AffineBijector(scale=2.0, loc=1.0))
     y = composed.forward(x)
     torch.testing.assert_close(y, torch.sigmoid(2.0 * x + 1.0), rtol=0, atol=0)
     probability = float(y[0])
@@ -200,7 +200,7 @@ def test_stick_breaking_round_trip() -> None:
 
 def test_compose_inverse_jacobian_chain_rule() -> None:
     x = torch.randn(5, dtype=torch.float64, generator=torch.Generator().manual_seed(0))
-    c = ComposeBijector(SigmoidBijector(), AffineBijector(scale=1.5, shift=0.0))
+    c = ComposeBijector(SigmoidBijector(), AffineBijector(scale=1.5, loc=0.0))
     y = c.forward(x)
     fwd = c.forward_log_det_jacobian(x)
     inv = c.inverse_log_det_jacobian(y)

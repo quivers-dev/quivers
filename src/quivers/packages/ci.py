@@ -1,0 +1,2180 @@
+"""Check a package repository and publish its verified releases from CI.
+
+A repository holds either one package at its root or a workspace
+(``qvr-workspace.toml``) whose members are directories under one directory,
+``packages/`` by default. ``qvr ci`` runs the checks and the release of such
+a repository from its configuration, ``.github/qvr-ci.toml``::
+
+    [release]
+    repository = "quivers-dev/grammars"   # GitHub slug, or a git URL
+    branch = "main"
+    publisher = "did:plc:..."             # the account that publishes
+    index = "did:plc:..."                 # the index asked to grant names
+    version = "0.1.0"                     # the workspace release version
+    workspace = "grammars"                # the workspace name
+    exact_members = false
+    display_name = "Grammars"
+    description = "..."
+
+    [bootstrap.grammar]                   # a dependency checked from source
+    repository = "quivers-dev/grammars"
+    commit = "<40 hex digits>"
+    path = "packages/grammar"             # where its qvr.toml is; default "."
+
+    [layout]
+    directory = "packages"                # where workspace members live
+    private = "examples"                  # unpublished literate modules
+
+    [source]
+    packages = ["examples/proof_ports"]   # further packages checked from source
+    environment = { HF_HUB_OFFLINE = "1" }
+
+    [checks]
+    workflow = "check.yml"
+    systems = ["ubuntu-latest", "macos-15"]
+
+The modes, one function each:
+
+- `layout`: check every member (or the package) and list the source checks
+  in dependency order.
+- `source`: stage a copy of the repository in which every sibling and every
+  pinned dependency is a path dependency, then lock, fetch, build offline,
+  and test one source check (or all of them).
+- `require_main_ci`: require that every source check passed on the
+  release commit's push to the release branch.
+- `plan`, `publish`, `verify`: plan a release from a stable GitHub release
+  event, write the planned version records (reusing those already written at
+  the same source), request names, publish the workspace release, and replay
+  the published records in a fresh consumer.
+
+Every refusal raises `CiError`, whose message says what to change.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime, time
+from pathlib import Path
+
+import didactic.api as dx
+import tomlkit
+
+from quivers.packages import atindex
+from quivers.packages._grant_requests import request_grant
+from quivers.packages._workspace_release import publish_workspace
+from quivers.packages.bump import BumpError
+from quivers.packages.atnames import (
+    ENTRY_COLLECTION,
+    WORKSPACE_RELEASE_COLLECTION,
+    package_uri,
+)
+from quivers.packages.atrepo import JsonObject, JsonValue, RecordRepository
+from quivers.packages.git import GitCache, GitError, run_git
+from quivers.packages.index import IndexEntry
+from quivers.packages.manifest import DEFAULT_INDEX_URL
+from quivers.packages.release import (
+    ReleaseError,
+    publish_record,
+    release_content_differences,
+)
+from quivers.packages.versions import Version, VersionError, parse_requirement
+from quivers.packages.workspace_versions import diff_workspace_members
+
+CONFIG_PATH = Path(".github") / "qvr-ci.toml"
+"""Where a repository keeps its CI configuration, relative to its root."""
+
+WORKSPACE_MANIFEST = "qvr-workspace.toml"
+"""The file that makes a repository root a workspace."""
+
+_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+_SHA = re.compile(r"[a-f0-9]{40}")
+_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_DID = re.compile(r"did:(?:plc:[a-z2-7]{24}|web:[A-Za-z0-9.-]+)")
+_LINK = re.compile(r"\]\((?!https?://|mailto:|#)([^)#\s]+)(?:#[^)]*)?\)")
+_CODE_BLOCK = re.compile(r"(?ms)^```.*?^```\s*$")
+_CODE_SPAN = re.compile(r"`[^`\n]*`")
+_STAGING_IGNORED = (
+    ".git",
+    ".qvr",
+    "qvr.lock",
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "build",
+    "dist",
+    "*.egg-info",
+)
+_CREDENTIALS = ("QVR_ATPROTO_IDENTIFIER", "QVR_ATPROTO_APP_PASSWORD", "GH_TOKEN")
+
+type TomlValue = (
+    str
+    | int
+    | float
+    | bool
+    | datetime
+    | date
+    | time
+    | list[TomlValue]
+    | dict[str, TomlValue]
+)
+"""A value of a TOML document, as `tomllib` reads it."""
+
+type TomlTable = dict[str, TomlValue]
+"""A TOML table."""
+
+type GitHubApi = Callable[[str], JsonObject]
+"""Read one GitHub REST path (``repos/<slug>/...``) as JSON."""
+
+
+class CiError(ValueError):
+    """A repository, configuration, or release event that a CI mode refuses.
+
+    Its message names the file, member, record, or job at fault.
+    """
+
+
+class BootstrapPin(dx.Model):
+    """A dependency checked from a reviewed commit instead of a release.
+
+    Attributes
+    ----------
+    name : str
+        The package's name; the manifest at ``path`` must name it.
+    repository : str
+        A GitHub slug (``owner/repo``) or a git URL.
+    commit : str
+        The reviewed commit, forty hexadecimal digits.
+    path : str
+        The package directory in the repository, ``.`` for its root.
+    """
+
+    name: str
+    repository: str
+    commit: str
+    path: str = "."
+
+    def url(self) -> str:
+        """The repository's git URL.
+
+        Returns
+        -------
+        str
+            ``https://github.com/<slug>.git`` for a slug, else the URL.
+        """
+        return _repository_url(self.repository)
+
+
+class ReleaseSettings(dx.Model):
+    """The ``[release]`` table: where and as whom releases are published.
+
+    Attributes
+    ----------
+    repository : str
+        The source repository, a GitHub slug or a git URL.
+    branch : str
+        The branch every release commit must be on.
+    publisher : str
+        The publishing account's DID.
+    index : str
+        The index account asked to grant member names, by DID; the Quivers
+        registry when empty.
+    handle : str
+        The publisher's handle, for display.
+    version : str
+        The workspace release version; a single package's comes from its
+        manifest.
+    workspace : str
+        The workspace's name; empty for a single package.
+    exact_members : bool
+        Whether every member release must be at the release commit.
+    display_name : str
+        The workspace's display name.
+    description : str
+        The workspace's description.
+    """
+
+    repository: str
+    branch: str
+    publisher: str
+    index: str = ""
+    handle: str = ""
+    version: str = ""
+    workspace: str = ""
+    exact_members: bool = False
+    display_name: str = ""
+    description: str = ""
+
+
+class LayoutSettings(dx.Model):
+    """The ``[layout]`` table.
+
+    Attributes
+    ----------
+    directory : str
+        The directory, relative to the root, directly under which every
+        workspace member lives.
+    private : str
+        The directory, under ``<source>/<package name>``, of literate modules
+        that are not published.
+    """
+
+    directory: str = "packages"
+    private: str = "examples"
+
+
+class SourceSettings(dx.Model):
+    """The ``[source]`` table.
+
+    Attributes
+    ----------
+    packages : tuple[str, ...]
+        Further package directories, relative to the root, that are checked
+        from source against the members but never published.
+    environment : dict[str, str]
+        Variables set for every command a source check runs.
+    """
+
+    packages: tuple[str, ...] = ()
+    environment: dict[str, str] = {}
+
+
+class CheckSettings(dx.Model):
+    """The ``[checks]`` table: the jobs a release requires on its commit.
+
+    Attributes
+    ----------
+    workflow : str
+        The workflow file whose push run must have passed.
+    systems : tuple[str, ...]
+        The runners every source check runs on.
+    layout_job, layout_step : str
+        The workspace layout job and its step; empty for a single package.
+    source_job : str
+        The source check job's name, with ``{member}`` and ``{system}``
+        fields.
+    source_step : str
+        The step of each source check job that must have passed.
+    """
+
+    workflow: str = "check.yml"
+    systems: tuple[str, ...] = ("ubuntu-latest", "macos-15")
+    layout_job: str = ""
+    layout_step: str = ""
+    source_job: str = ""
+    source_step: str = ""
+
+
+class CiConfig(dx.Model):
+    """A repository's ``qvr-ci.toml``.
+
+    Attributes
+    ----------
+    release : ReleaseSettings
+        Where and as whom releases are published.
+    bootstrap : tuple[BootstrapPin, ...]
+        Dependencies checked from reviewed commits, by name.
+    layout : LayoutSettings
+        Where members and private modules live.
+    source : SourceSettings
+        Further source-checked packages and the checks' environment.
+    checks : CheckSettings
+        The jobs a release requires.
+    workspace : bool
+        Whether the repository root is a workspace.
+    """
+
+    release: ReleaseSettings
+    bootstrap: tuple[BootstrapPin, ...] = ()
+    layout: LayoutSettings = LayoutSettings()
+    source: SourceSettings = SourceSettings()
+    checks: CheckSettings = CheckSettings()
+    workspace: bool = False
+
+
+class MemberDependency(dx.Model):
+    """One dependency of a member, as its manifest declares it.
+
+    Attributes
+    ----------
+    name : str
+        The depended-on package.
+    version : str
+        The minimum version.
+    package : str
+        The publisher-qualified reference ``@<actor>/<name>``, or empty for
+        a dependency reached through an index.
+    index : str
+        The manifest index it is reached through, or empty.
+    """
+
+    name: str
+    version: str
+    package: str = ""
+    index: str = ""
+
+
+class Member(dx.Model):
+    """A package the repository publishes.
+
+    Attributes
+    ----------
+    name : str
+        The package.
+    version : str
+        Its manifest version.
+    path : str
+        Its directory relative to the root, ``.`` for a single package.
+    modules : tuple[str, ...]
+        Its public modules, sorted.
+    dependencies : tuple[MemberDependency, ...]
+        Its dependencies, by name.
+    """
+
+    name: str
+    version: str
+    path: str
+    modules: tuple[str, ...]
+    dependencies: tuple[MemberDependency, ...] = ()
+
+    def subdir(self) -> str:
+        """The ``subdir`` its version records carry.
+
+        Returns
+        -------
+        str
+            Its path, or empty for a package at the root.
+        """
+        return "" if self.path == "." else self.path
+
+
+class ReleaseIdentity(dx.Model):
+    """The release a stable GitHub release event names.
+
+    Attributes
+    ----------
+    tag : str
+        The release tag, ``v<version>``.
+    git : str
+        The repository's git URL.
+    commit : str
+        The tagged commit.
+    version : str
+        The release version: the workspace's, or the single package's.
+    settings : ReleaseSettings
+        The ``[release]`` table at that commit.
+    """
+
+    tag: str
+    git: str
+    commit: str
+    version: str
+    settings: ReleaseSettings
+
+
+class Plan(dx.Model):
+    """What a release will write, approved before any write.
+
+    Attributes
+    ----------
+    identity : ReleaseIdentity
+        The release.
+    members : tuple[Member, ...]
+        Every member, in publication order.
+    records : dict[str, str]
+        For each member whose record could be computed when planning (its
+        siblings were already published), the JSON of that version record.
+    versions : dict[str, dict[str, str]]
+        Each member's published versions and their record CIDs when
+        planning; a release refuses to write once they change.
+    """
+
+    identity: ReleaseIdentity
+    members: tuple[Member, ...]
+    records: dict[str, str] = {}
+    versions: dict[str, dict[str, str]] = {}
+
+
+def _repository_url(repository: str) -> str:
+    if _SLUG.fullmatch(repository):
+        return f"https://github.com/{repository}.git"
+    if repository.startswith(("https://", "file://")):
+        return repository
+    raise CiError(
+        f"{repository!r} is neither a GitHub slug (owner/repo) nor an https:// "
+        "or file:// git URL"
+    )
+
+
+def _read_toml(path: Path) -> TomlTable:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise CiError(f"{path} does not exist") from error
+    except tomllib.TOMLDecodeError as error:
+        raise CiError(f"{path} is not valid TOML: {error}") from error
+
+
+def _table(value: TomlValue | None, where: str) -> TomlTable:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise CiError(f"{where} must be a table")
+    return value
+
+
+def _text(table: TomlTable, key: str, where: str, *, default: str | None = None) -> str:
+    value = table.get(key)
+    if value is None and default is not None:
+        return default
+    if not isinstance(value, str):
+        raise CiError(f"{where}.{key} must be a string")
+    return value
+
+
+def _texts(table: TomlTable, key: str, where: str) -> tuple[str, ...] | None:
+    value = table.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise CiError(f"{where}.{key} must be a list of strings")
+    return tuple(str(item) for item in value)
+
+
+def read_config(root: Path) -> CiConfig:
+    """Read and validate a repository's ``.github/qvr-ci.toml``.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+
+    Returns
+    -------
+    CiConfig
+        The configuration, with the job names of its layout filled in.
+
+    Raises
+    ------
+    CiError
+        If the file is missing or a field is malformed.
+    """
+    path = root / CONFIG_PATH
+    where = str(path)
+    document = _read_toml(path)
+    unknown = set(document) - {"release", "bootstrap", "layout", "source", "checks"}
+    if unknown:
+        raise CiError(f"{where} has unknown tables: {', '.join(sorted(unknown))}")
+    workspace = (root / WORKSPACE_MANIFEST).is_file()
+    row = _table(document.get("release"), f"{where} [release]")
+    exact = row.get("exact_members", False)
+    if not isinstance(exact, bool):
+        raise CiError(f"{where} [release].exact_members must be true or false")
+    release = ReleaseSettings(
+        repository=_text(row, "repository", "[release]"),
+        branch=_text(row, "branch", "[release]"),
+        publisher=_text(row, "publisher", "[release]"),
+        index=_text(row, "index", "[release]", default=""),
+        handle=_text(row, "handle", "[release]", default=""),
+        version=_text(row, "version", "[release]", default=""),
+        workspace=_text(row, "workspace", "[release]", default=""),
+        exact_members=exact,
+        display_name=_text(row, "display_name", "[release]", default=""),
+        description=_text(row, "description", "[release]", default=""),
+    )
+    _repository_url(release.repository)
+    if not release.branch:
+        raise CiError(f"{where} [release].branch must name the release branch")
+    for field, value in (("publisher", release.publisher), ("index", release.index)):
+        if value and not _DID.fullmatch(value):
+            raise CiError(
+                f"{where} [release].{field} must be a public DID, not {value!r}"
+            )
+    if workspace:
+        if not _NAME.fullmatch(release.workspace):
+            raise CiError(
+                f"{where} [release].workspace must name the workspace "
+                "([a-z_][a-z0-9_]*), since the repository root has a "
+                f"{WORKSPACE_MANIFEST}"
+            )
+        if not _VERSION.fullmatch(release.version):
+            raise CiError(
+                f"{where} [release].version must be the workspace release version "
+                f"MAJOR.MINOR.PATCH, not {release.version!r}"
+            )
+    elif release.workspace or release.version:
+        raise CiError(
+            f"{where} [release] names a workspace or version, but the repository "
+            f"root has no {WORKSPACE_MANIFEST}; a single package's version is its "
+            "manifest's"
+        )
+    pins: list[BootstrapPin] = []
+    for name, value in _table(document.get("bootstrap"), "[bootstrap]").items():
+        table = _table(value, f"{where} [bootstrap.{name}]")
+        unknown = set(table) - {"repository", "commit", "path"}
+        if unknown:
+            raise CiError(
+                f"{where} [bootstrap.{name}] has unknown keys: {', '.join(sorted(unknown))}"
+            )
+        pin = BootstrapPin(
+            name=name,
+            repository=_text(table, "repository", f"[bootstrap.{name}]"),
+            commit=_text(table, "commit", f"[bootstrap.{name}]"),
+            path=_relative(
+                _text(table, "path", f"[bootstrap.{name}]", default="."),
+                f"[bootstrap.{name}].path",
+            ),
+        )
+        if not _NAME.fullmatch(name):
+            raise CiError(f"{where}: invalid bootstrap package name {name!r}")
+        if not _SHA.fullmatch(pin.commit):
+            raise CiError(f"{where} [bootstrap.{name}].commit must be a full commit id")
+        pin.url()
+        pins.append(pin)
+    layout_row = _table(document.get("layout"), f"{where} [layout]")
+    layout = LayoutSettings(
+        directory=_relative(
+            _text(layout_row, "directory", "[layout]", default="packages"),
+            "[layout].directory",
+        ),
+        private=_relative(
+            _text(layout_row, "private", "[layout]", default="examples"),
+            "[layout].private",
+        ),
+    )
+    source_row = _table(document.get("source"), f"{where} [source]")
+    extra = tuple(
+        _relative(item, "[source].packages")
+        for item in _texts(source_row, "packages", "[source]") or ()
+    )
+    environment = _table(source_row.get("environment"), f"{where} [source].environment")
+    variables: dict[str, str] = {}
+    for key, value in environment.items():
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key):
+            raise CiError(
+                f"{where} [source].environment maps upper-case names to strings"
+            )
+        variables[key] = value
+    checks_row = _table(document.get("checks"), f"{where} [checks]")
+    systems = _texts(checks_row, "systems", "[checks]")
+    defaults = (
+        (
+            "Check the workspace layout",
+            "Check the members and list them",
+            "Check {member} ({system})",
+            "Check the member against its path-linked siblings",
+        )
+        if workspace
+        else (
+            "",
+            "",
+            "Check literate sources ({system})",
+            "Check the package from source",
+        )
+    )
+    checks = CheckSettings(
+        workflow=_text(checks_row, "workflow", "[checks]", default="check.yml"),
+        systems=systems if systems is not None else ("ubuntu-latest", "macos-15"),
+        layout_job=_text(checks_row, "layout_job", "[checks]", default=defaults[0]),
+        layout_step=_text(checks_row, "layout_step", "[checks]", default=defaults[1]),
+        source_job=_text(checks_row, "source_job", "[checks]", default=defaults[2]),
+        source_step=_text(checks_row, "source_step", "[checks]", default=defaults[3]),
+    )
+    if not checks.systems:
+        raise CiError(f"{where} [checks].systems must name at least one runner")
+    if workspace and "{member}" not in checks.source_job:
+        raise CiError(
+            f"{where} [checks].source_job must contain {{member}}, since each "
+            "member has its own source check"
+        )
+    if len(checks.systems) > 1 and "{system}" not in checks.source_job:
+        raise CiError(
+            f"{where} [checks].source_job must contain {{system}} when the checks "
+            "run on several systems"
+        )
+    return CiConfig(
+        release=release,
+        bootstrap=tuple(sorted(pins, key=lambda pin: pin.name)),
+        layout=layout,
+        source=SourceSettings(packages=extra, environment=variables),
+        checks=checks,
+        workspace=workspace,
+    )
+
+
+def _relative(path: str, where: str) -> str:
+    parts = Path(path).parts
+    if Path(path).is_absolute() or ".." in parts or not path:
+        raise CiError(f"{where} must be a path inside the repository, not {path!r}")
+    return Path(path).as_posix()
+
+
+def _check_literate(
+    root: Path, directory: Path, name: str, package: TomlTable, private: str
+) -> None:
+    """Check a package's public modules, source spelling, and relative links."""
+    modules = _texts(package, "modules", f"{name} [package]") or ()
+    source = directory / _text(package, "source", f"{name} [package]", default=".")
+    if not modules or not source.resolve().is_relative_to(directory.resolve()):
+        raise CiError(
+            f"{name} must expose at least one public module from inside its directory"
+        )
+
+    def outside_cache(file: Path) -> bool:
+        return ".qvr" not in file.relative_to(source).parts
+
+    literate = {file for file in source.rglob("*.qvr.md") if outside_cache(file)}
+    hidden = source / name / private
+    expected = {source / (module.replace(".", "/") + ".qvr.md") for module in modules}
+    public = {file for file in literate if not file.is_relative_to(hidden)}
+    if expected != public:
+        missing = sorted(str(f.relative_to(root)) for f in expected - public)
+        extra = sorted(str(f.relative_to(root)) for f in public - expected)
+        detail = "; ".join(
+            part
+            for part in (
+                f"declared but missing: {', '.join(missing)}" if missing else "",
+                f"present but undeclared: {', '.join(extra)}" if extra else "",
+            )
+            if part
+        )
+        raise CiError(f"{name}'s public modules and literate files disagree ({detail})")
+    plain = [file for file in source.rglob("*.qvr") if outside_cache(file)]
+    if plain:
+        raise CiError(
+            f"{name} must keep its modules in .qvr.md; generated .qvr copies do not "
+            f"belong in git: {', '.join(sorted(str(f.relative_to(root)) for f in plain))}"
+        )
+    pages = [directory / "README.md", directory / "CHANGELOG.md", *sorted(literate)]
+    for page in pages:
+        if not page.is_file():
+            continue
+        prose = _CODE_SPAN.sub(
+            "", _CODE_BLOCK.sub("", page.read_text(encoding="utf-8"))
+        )
+        for link in _LINK.findall(prose):
+            resolved = (page.parent / link).resolve()
+            if (
+                not resolved.is_relative_to(directory.resolve())
+                or not resolved.is_file()
+            ):
+                raise CiError(
+                    f"{page.relative_to(root)} has a link that does not resolve "
+                    f"inside {name}: {link}"
+                )
+
+
+def _manifest(directory: Path) -> TomlTable:
+    return _read_toml(directory / "qvr.toml")
+
+
+def _package_table(manifest: TomlTable, where: str) -> TomlTable:
+    return _table(manifest.get("package"), f"{where} [package]")
+
+
+def _member(
+    root: Path, directory: Path, manifest: TomlTable, config: CiConfig
+) -> Member:
+    """Check one published package's manifest and literate files."""
+    where = str(directory / "qvr.toml")
+    package = _package_table(manifest, where)
+    name = _text(package, "name", where)
+    version = _text(package, "version", where)
+    if not _NAME.fullmatch(name):
+        raise CiError(f"{where} names an invalid package {name!r}")
+    if not _VERSION.fullmatch(version):
+        raise CiError(
+            f"{name} needs a stable version MAJOR.MINOR.PATCH, not {version!r}"
+        )
+    _check_literate(root, directory, name, package, config.layout.private)
+    dependencies: list[MemberDependency] = []
+    for dependency, declaration in _table(
+        manifest.get("dependencies"), f"{where} [dependencies]"
+    ).items():
+        dependencies.append(_dependency(name, dependency, declaration))
+    relative = directory.resolve().relative_to(root.resolve()).as_posix()
+    return Member(
+        name=name,
+        version=version,
+        path=relative or ".",
+        modules=tuple(sorted(_texts(package, "modules", where) or ())),
+        dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
+    )
+
+
+def _dependency(owner: str, name: str, declaration: TomlValue) -> MemberDependency:
+    if isinstance(declaration, str):
+        return MemberDependency(name=name, version=declaration)
+    table = _table(declaration, f"{owner}/{name}")
+    if "path" in table or "git" in table:
+        raise CiError(
+            f"{owner}/{name} is a {'path' if 'path' in table else 'git'} dependency; "
+            "a published release depends only on published packages"
+        )
+    unknown = set(table) - {"version", "package", "index"}
+    if unknown or "version" not in table:
+        raise CiError(
+            f"{owner}/{name} must declare a version minimum and at most a package "
+            "reference or an index"
+        )
+    package = _text(table, "package", f"{owner}/{name}", default="")
+    if package and package.rsplit("/", 1)[-1] != name:
+        raise CiError(f"{owner}/{name} names another package: {package}")
+    return MemberDependency(
+        name=name,
+        version=_text(table, "version", f"{owner}/{name}"),
+        package=package,
+        index=_text(table, "index", f"{owner}/{name}", default=""),
+    )
+
+
+def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
+    """Check every published package of a repository.
+
+    A workspace's members must be directories directly under
+    ``config.layout.directory`` whose name is the package name; a single
+    package is the root. Each must have a stable version, public modules
+    equal to its literate files outside its private directory, no plain
+    ``.qvr`` sources, and relative links that resolve inside it.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+
+    Returns
+    -------
+    tuple[Member, ...]
+        The members, in the order ``qvr-workspace.toml`` lists them.
+
+    Raises
+    ------
+    CiError
+        At the first violation, naming the member and the rule.
+    """
+    root = root.resolve()
+    if not config.workspace:
+        return (_member(root, root, _manifest(root), config),)
+    workspace = _read_toml(root / WORKSPACE_MANIFEST)
+    paths = _texts(
+        _table(workspace.get("workspace"), f"{WORKSPACE_MANIFEST} [workspace]"),
+        "members",
+        f"{WORKSPACE_MANIFEST} [workspace]",
+    )
+    if not paths:
+        raise CiError(f"{WORKSPACE_MANIFEST} must list at least one member")
+    parent = root / config.layout.directory
+    members: dict[str, Member] = {}
+    for relative in paths:
+        directory = (root / relative).resolve()
+        if directory.parent != parent.resolve():
+            raise CiError(
+                f"member {relative} must be a directory directly under "
+                f"{config.layout.directory}/"
+            )
+        member = _member(root, directory, _manifest(directory), config)
+        if member.name != directory.name:
+            raise CiError(
+                f"member {relative} names its package {member.name}; a member's "
+                "directory is its package name"
+            )
+        if member.name in members:
+            raise CiError(f"{WORKSPACE_MANIFEST} lists {member.name} twice")
+        members[member.name] = member
+    return tuple(members.values())
+
+
+def ordered_members(members: Sequence[Member], publisher: str) -> tuple[Member, ...]:
+    """Order members so each follows the siblings it depends on.
+
+    Every sibling dependency must be publisher-qualified to the workspace
+    publisher (``@<publisher DID>/<name>``) with a minimum the sibling's
+    version satisfies; a dependency on a package outside the repository may
+    use any published form.
+
+    Parameters
+    ----------
+    members : Sequence[Member]
+        The checked members.
+    publisher : str
+        The workspace publisher's DID.
+
+    Returns
+    -------
+    tuple[Member, ...]
+        The members in dependency layers, each layer sorted by name.
+
+    Raises
+    ------
+    CiError
+        If a sibling is declared by short name or by another publisher, a
+        sibling minimum is unsatisfied, or the dependencies have a cycle.
+    """
+    by_name = {member.name: member for member in members}
+    for member in members:
+        for dependency in member.dependencies:
+            sibling = by_name.get(dependency.name)
+            if sibling is None:
+                continue
+            if dependency.package != f"@{publisher}/{dependency.name}":
+                raise CiError(
+                    f"{member.name}/{dependency.name} is a sibling and must be "
+                    f"declared as {{ version = ..., package = "
+                    f'"@{publisher}/{dependency.name}" }}, so its published record '
+                    "names the workspace publisher"
+                )
+            minimum = _version(dependency.version, f"{member.name}/{dependency.name}")
+            actual = Version.parse(sibling.version)
+            if not minimum.compatible(actual) or actual.key() < minimum.key():
+                raise CiError(
+                    f"{member.name}/{dependency.name} requires {minimum.render()}, "
+                    f"which the sibling's version {actual.render()} does not satisfy"
+                )
+    pending = dict(by_name)
+    ordered: list[Member] = []
+    while pending:
+        ready = sorted(
+            name
+            for name, member in pending.items()
+            if not ({d.name for d in member.dependencies} & pending.keys())
+        )
+        if not ready:
+            raise CiError(
+                "the members' dependencies contain a cycle among "
+                + ", ".join(sorted(pending))
+            )
+        ordered.extend(pending.pop(name) for name in ready)
+    return tuple(ordered)
+
+
+def _version(text: str, where: str) -> Version:
+    try:
+        return parse_requirement(text)
+    except VersionError as error:
+        raise CiError(f"{where}: {error}") from error
+
+
+def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
+    """The names of the source checks, in dependency order.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Every member, then every further package of ``[source].packages``.
+
+    Raises
+    ------
+    CiError
+        If a member or further package is malformed.
+    """
+    members = ordered_members(member_manifests(root, config), config.release.publisher)
+    names = [member.name for member in members]
+    for relative in config.source.packages:
+        package = _package_table(_manifest(root / relative), relative)
+        name = _text(package, "name", relative)
+        if name in names:
+            raise CiError(f"[source].packages repeats the package {name}")
+        names.append(name)
+    return tuple(names)
+
+
+def layout(
+    root: Path,
+    config: CiConfig,
+    *,
+    previous: Callable[[], tuple[Version, Mapping[str, Version]] | None] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Run ``qvr ci layout``: check the repository and list its source checks.
+
+    The list is written as JSON to stdout and, under GitHub Actions, as the
+    ``members`` output (``GITHUB_OUTPUT``) that the source matrix reads.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+    previous : Callable[[], tuple[Version, Mapping[str, Version]] | None] | None
+        Reads the newest published workspace release before the configured
+        version, with its member versions, or ``None`` when there is none;
+        the configured version is checked against the member changes since.
+        By default the publisher's public records are read.
+    environ : Mapping[str, str] | None
+        The environment; ``os.environ`` when ``None``.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The source checks in dependency order.
+
+    Raises
+    ------
+    CiError
+        If a member, the order, or the workspace version is refused.
+    """
+    environ = os.environ if environ is None else environ
+    checks = source_checks(root, config)
+    if config.workspace:
+        members = member_manifests(root, config)
+        earlier = (previous or _published_previous(config))()
+        if earlier is not None:
+            earlier_version, earlier_members = earlier
+            diff = diff_workspace_members(
+                config.release.workspace,
+                earlier_version,
+                earlier_members,
+                {member.name: Version.parse(member.version) for member in members},
+            )
+            try:
+                diff.check(Version.parse(config.release.version))
+            except BumpError as error:
+                raise CiError(str(error)) from error
+    output = environ.get("GITHUB_OUTPUT")
+    if output:
+        with Path(output).open("a", encoding="utf-8") as stream:
+            stream.write(f"members={json.dumps(list(checks))}\n")
+    return checks
+
+
+def previous_workspace_release(
+    repository: RecordRepository, name: str, version: Version
+) -> tuple[Version, dict[str, Version]] | None:
+    """The newest published release of a workspace before a version.
+
+    Parameters
+    ----------
+    repository : RecordRepository
+        The workspace publisher's repository.
+    name : str
+        The workspace.
+    version : Version
+        The version being released.
+
+    Returns
+    -------
+    tuple[Version, dict[str, Version]] | None
+        The earlier release's version and its members' versions by name, or
+        ``None`` when the workspace has no earlier release.
+
+    Raises
+    ------
+    CiError
+        If a release record of the workspace is malformed.
+    """
+    best: tuple[Version, JsonValue] | None = None
+    for record in repository.list_records(WORKSPACE_RELEASE_COLLECTION):
+        value = record.value
+        if not isinstance(value, dict) or value.get("name") != name:
+            continue
+        where = f"at://{repository.did}/{WORKSPACE_RELEASE_COLLECTION}/{record.rkey}"
+        text = value.get("version")
+        if not isinstance(text, str):
+            raise CiError(f"{where} has no version")
+        released = Version.parse(text)
+        if released.key() < version.key() and (
+            best is None or released.key() > best[0].key()
+        ):
+            best = (released, value.get("members"))
+    if best is None:
+        return None
+    released, pins = best
+    if not isinstance(pins, (list, tuple)):
+        raise CiError(f"{name} {released.render()} has no member list")
+    members: dict[str, Version] = {}
+    for pin in pins:
+        release = pin.get("release") if isinstance(pin, dict) else None
+        uri = release.get("uri") if isinstance(release, dict) else None
+        if not isinstance(uri, str):
+            raise CiError(f"{name} {released.render()} has a malformed member pin")
+        member, _, member_version = uri.rsplit("/", 1)[-1].partition(":")
+        members[member] = Version.parse(member_version)
+    return released, members
+
+
+def _published_previous(
+    config: CiConfig,
+) -> Callable[[], tuple[Version, dict[str, Version]] | None]:
+    def read() -> tuple[Version, dict[str, Version]] | None:
+        repository = atindex.connect_repository(f"at://{config.release.publisher}")
+        return previous_workspace_release(
+            repository, config.release.workspace, Version.parse(config.release.version)
+        )
+
+    return read
+
+
+def _qvr(*arguments: str) -> list[str]:
+    return [sys.executable, "-m", "quivers.cli", *arguments]
+
+
+def run_command(
+    arguments: Sequence[str], cwd: Path, env: Mapping[str, str] | None = None
+) -> None:
+    """Run one command of a check, its output going to the console.
+
+    Parameters
+    ----------
+    arguments : Sequence[str]
+        The command and its arguments; no shell interpolates them.
+    cwd : Path
+        Where to run.
+    env : Mapping[str, str] | None
+        The environment; the current one when ``None``.
+
+    Raises
+    ------
+    CiError
+        If the command exits with a failure.
+    """
+    completed = subprocess.run(
+        list(arguments), cwd=cwd, env=None if env is None else dict(env), check=False
+    )
+    if completed.returncode != 0:
+        raise CiError(
+            f"{' '.join(arguments)} failed in {cwd} with exit status "
+            f"{completed.returncode}"
+        )
+
+
+def _git(cwd: Path, *arguments: str) -> str:
+    try:
+        return run_git(list(arguments), cwd=cwd).decode("utf-8").strip()
+    except GitError as error:
+        raise CiError(str(error)) from error
+
+
+def _fetch_pin(url: str, commit: str, directory: Path) -> None:
+    directory.mkdir(parents=True)
+    _git(directory, "init", "--quiet")
+    _git(directory, "fetch", "--quiet", "--no-tags", "--depth=1", url, commit)
+    _git(directory, "checkout", "--quiet", "--detach", commit)
+
+
+def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
+    """Copy the repository so every dependency is a reviewed path dependency.
+
+    The copy leaves out ``.git``, ``.qvr``, ``qvr.lock``, virtual
+    environments, and caches. Each bootstrap pin is fetched once per
+    repository and commit, and its package is the directory ``path`` of that
+    checkout, whose manifest must name the pin. Every dependency of every
+    member, further package, and pinned package is then rewritten to a path
+    dependency on a sibling or a pin, whose version must satisfy the
+    declared minimum.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+    stage : Path
+        An empty directory to stage in.
+
+    Returns
+    -------
+    dict[str, Path]
+        Every staged package's directory, by name.
+
+    Raises
+    ------
+    CiError
+        If a pin names another package, a pin is unused, a dependency has no
+        sibling or pin, or a minimum is unsatisfied.
+    """
+    members = member_manifests(root, config)
+    name = members[0].name if not config.workspace else "source"
+    copy = stage / name
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns(*_STAGING_IGNORED))
+    packages: dict[str, Path] = {
+        member.name: (copy / member.path).resolve() for member in members
+    }
+    checked = list(packages)
+    for relative in config.source.packages:
+        directory = (copy / relative).resolve()
+        package = _text(
+            _package_table(_manifest(directory), relative), "name", relative
+        )
+        packages[package] = directory
+        checked.append(package)
+    checkouts: dict[tuple[str, str], Path] = {}
+    pinned: set[str] = set()
+    for pin in config.bootstrap:
+        if pin.name in packages:
+            raise CiError(
+                f"[bootstrap.{pin.name}] pins a package this repository holds; "
+                "siblings are linked from the repository itself"
+            )
+        key = (pin.url(), pin.commit)
+        if key not in checkouts:
+            checkouts[key] = stage / "pins" / str(len(checkouts))
+            _fetch_pin(*key, checkouts[key])
+        checkout = checkouts[key].resolve()
+        directory = (checkout / pin.path).resolve()
+        if (
+            not directory.is_relative_to(checkout)
+            or not (directory / "qvr.toml").is_file()
+        ):
+            raise CiError(
+                f"[bootstrap.{pin.name}].path {pin.path!r} has no qvr.toml at "
+                f"{pin.repository} {pin.commit[:12]}"
+            )
+        found = _text(
+            _package_table(_manifest(directory), str(directory)), "name", pin.name
+        )
+        if found != pin.name:
+            raise CiError(
+                f"the bootstrap pin for {pin.name} names another package: "
+                f"{pin.path!r} at {pin.repository} {pin.commit[:12]} is {found}"
+            )
+        packages[pin.name] = directory
+        pinned.add(pin.name)
+    reached: set[str] = set()
+    frontier = list(checked)
+    while frontier:
+        current = frontier.pop()
+        if current in reached:
+            continue
+        reached.add(current)
+        directory = packages[current]
+        path = directory / "qvr.toml"
+        text = path.read_text(encoding="utf-8")
+        document = tomlkit.parse(text)
+        declared = _table(
+            tomllib.loads(text).get("dependencies"), f"{path} [dependencies]"
+        )
+        for dependency, declaration in declared.items():
+            target = packages.get(dependency)
+            if target is None:
+                raise CiError(
+                    f"{current} depends on {dependency}, which is neither a "
+                    "package of this repository nor a [bootstrap] pin"
+                )
+            minimum_text = (
+                declaration
+                if isinstance(declaration, str)
+                else _table(declaration, f"{current}/{dependency}").get("version")
+            )
+            if isinstance(minimum_text, str):
+                minimum = _version(minimum_text, f"{current}/{dependency}")
+                actual = Version.parse(
+                    _text(
+                        _package_table(_manifest(target), dependency),
+                        "version",
+                        dependency,
+                    )
+                )
+                if not minimum.compatible(actual) or actual.key() < minimum.key():
+                    raise CiError(
+                        f"{current}/{dependency} requires {minimum.render()}, which "
+                        f"the {'pinned' if dependency in pinned else 'sibling'} "
+                        f"version {actual.render()} does not satisfy"
+                    )
+            dependencies = document["dependencies"]
+            assert isinstance(dependencies, dict)
+            linked = tomlkit.inline_table()
+            linked["path"] = Path(os.path.relpath(target, directory)).as_posix()
+            dependencies[dependency] = linked
+            frontier.append(dependency)
+        path.write_text(tomlkit.dumps(document), encoding="utf-8")
+    unused = sorted(pinned - reached)
+    if unused:
+        raise CiError(f"remove the unused bootstrap pins: {', '.join(unused)}")
+    return packages
+
+
+def check_package(directory: Path, config: CiConfig) -> None:
+    """Lock, fetch, build offline, and test one staged package.
+
+    Runs ``qvr lock``, ``qvr fetch``, ``qvr build --offline``,
+    ``qvr test --no-cache .``, and ``python -m pytest -q checks`` when the
+    package has a ``checks`` directory; the build and the tests run with git
+    transports disabled, so they read only what the lock fetched.
+
+    Parameters
+    ----------
+    directory : Path
+        The staged package.
+    config : CiConfig
+        The configuration, whose ``[source].environment`` is set.
+
+    Raises
+    ------
+    CiError
+        If a command fails.
+    """
+    environment = {
+        **os.environ,
+        **config.source.environment,
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    }
+    offline = {**environment, "GIT_ALLOW_PROTOCOL": ""}
+    run_command(_qvr("lock"), directory, environment)
+    run_command(_qvr("fetch"), directory, environment)
+    run_command(_qvr("build", "--offline"), directory, offline)
+    run_command(_qvr("test", "--no-cache", "."), directory, offline)
+    if (directory / "checks").is_dir():
+        run_command(
+            [sys.executable, "-m", "pytest", "-q", "checks"], directory, offline
+        )
+
+
+def source(
+    root: Path,
+    config: CiConfig,
+    member: str | None = None,
+    *,
+    stage: Path | None = None,
+) -> tuple[str, ...]:
+    """Run ``qvr ci source``: check members against their path-linked siblings.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        Its configuration.
+    member : str | None
+        The one source check to run; every one, in dependency order, when
+        ``None``.
+    stage : Path | None
+        An empty directory to stage in; a temporary one when ``None``.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The checks that ran.
+
+    Raises
+    ------
+    CiError
+        If the member name is invalid or unknown, staging is refused, or a
+        check fails.
+    """
+    checks = source_checks(root, config)
+    if member is not None and (not _NAME.fullmatch(member) or member not in checks):
+        raise CiError(
+            f"{member!r} is not a source check of this repository; choose one of "
+            + ", ".join(checks)
+        )
+    selected = checks if member is None else (member,)
+    if stage is None:
+        with tempfile.TemporaryDirectory(prefix="qvr-ci-") as directory:
+            return _source(root, config, selected, Path(directory))
+    return _source(root, config, selected, stage)
+
+
+def _source(
+    root: Path, config: CiConfig, selected: tuple[str, ...], stage: Path
+) -> tuple[str, ...]:
+    packages = stage_sources(root, config, stage)
+    for name in selected:
+        print(f"checking {name} from source", flush=True)
+        check_package(packages[name], config)
+    return selected
+
+
+def _event_release(environ: Mapping[str, str]) -> JsonObject:
+    path = environ.get("GITHUB_EVENT_PATH")
+    if not path:
+        raise CiError("publication requires a GitHub release event (GITHUB_EVENT_PATH)")
+    event = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(event, dict):
+        raise CiError(f"{path} is not a GitHub event")
+    return event
+
+
+def release_identity(
+    root: Path, config: CiConfig, environ: Mapping[str, str]
+) -> ReleaseIdentity:
+    """The release a stable GitHub release event names, checked against the checkout.
+
+    The release must come from the configured repository, be published,
+    neither a draft nor a prerelease, and be tagged exactly ``v<version>``
+    (the workspace's version, or the single package's). The checkout, the
+    tag, and the event must name one commit, which must be on the release
+    branch.
+
+    Parameters
+    ----------
+    root : Path
+        The checkout.
+    config : CiConfig
+        Its configuration.
+    environ : Mapping[str, str]
+        The GitHub Actions environment.
+
+    Returns
+    -------
+    ReleaseIdentity
+        The release.
+
+    Raises
+    ------
+    CiError
+        If any of those conditions fails; a member tag such as
+        ``grammar/v0.3.1`` and a tag of another version are named.
+    """
+    settings = config.release
+    if not _SLUG.fullmatch(settings.repository):
+        raise CiError(
+            "publication runs from GitHub release events; [release].repository "
+            "must be a GitHub slug"
+        )
+    if not _DID.fullmatch(settings.publisher):
+        raise CiError("[release].publisher must be the publisher's public DID")
+    version = (
+        settings.version
+        if config.workspace
+        else member_manifests(root, config)[0].version
+    )
+    tag = f"v{version}"
+    if (
+        environ.get("GITHUB_REPOSITORY") != settings.repository
+        or environ.get("GITHUB_EVENT_NAME") != "release"
+    ):
+        raise CiError(
+            f"publication requires a release event from {settings.repository}"
+        )
+    event = _event_release(environ)
+    release = event.get("release")
+    if not isinstance(release, dict):
+        raise CiError("the GitHub event carries no release")
+    named = release.get("tag_name")
+    if isinstance(named, str) and "/" in named:
+        raise CiError(
+            f"the release tag {named} is a member tag; a release of this "
+            f"repository is tagged {tag}"
+        )
+    if named != tag:
+        raise CiError(
+            f"the release tag {named} differs from the configured version: "
+            f"this release must be tagged {tag}"
+        )
+    if (
+        event.get("action") != "published"
+        or release.get("draft") is not False
+        or release.get("prerelease") is not False
+        or environ.get("GITHUB_REF") != f"refs/tags/{tag}"
+    ):
+        raise CiError(f"publication requires the published stable release {tag}")
+    event_sha = environ.get("GITHUB_SHA", "")
+    if not _SHA.fullmatch(event_sha):
+        raise CiError("the release event must name a full commit id (GITHUB_SHA)")
+    commit = _git(root, "rev-parse", f"{event_sha}^{{commit}}")
+    if (
+        _git(root, "rev-parse", "HEAD") != commit
+        or _git(root, "rev-parse", f"refs/tags/{tag}^{{commit}}") != commit
+    ):
+        raise CiError(
+            "the checkout, the tag, and the release event must name one commit"
+        )
+    try:
+        run_git(
+            [
+                "merge-base",
+                "--is-ancestor",
+                commit,
+                f"refs/remotes/origin/{settings.branch}",
+            ],
+            cwd=root,
+        )
+    except GitError as error:
+        raise CiError(
+            f"{tag} at {commit[:12]} is not on {settings.branch}; release from a "
+            "commit of the release branch"
+        ) from error
+    return ReleaseIdentity(
+        tag=tag,
+        git=_repository_url(settings.repository),
+        commit=commit,
+        version=version,
+        settings=settings,
+    )
+
+
+def required_jobs(config: CiConfig, checks: Sequence[str]) -> dict[str, str]:
+    """The jobs a release requires on its commit, each with the step that must pass.
+
+    Parameters
+    ----------
+    config : CiConfig
+        The configuration, whose ``[checks]`` names the jobs.
+    checks : Sequence[str]
+        The source checks, from the manifests at the release commit.
+
+    Returns
+    -------
+    dict[str, str]
+        Job name to required step name: the layout job of a workspace, and
+        one source job per check and system.
+    """
+    settings = config.checks
+    jobs = {
+        settings.source_job.format(member=check, system=system): settings.source_step
+        for check in checks
+        for system in settings.systems
+    }
+    if settings.layout_job:
+        jobs[settings.layout_job] = settings.layout_step
+    return jobs
+
+
+def github_api(path: str) -> JsonObject:
+    """Read a GitHub REST path with the ``gh`` command and the job's token.
+
+    Parameters
+    ----------
+    path : str
+        The path, ``repos/<slug>/...``.
+
+    Returns
+    -------
+    JsonObject
+        The response.
+
+    Raises
+    ------
+    CiError
+        If ``gh`` fails or returns something other than an object.
+    """
+    try:
+        output = subprocess.check_output(["gh", "api", path], text=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise CiError(f"gh api {path} failed: {error}") from error
+    value = json.loads(output)
+    if not isinstance(value, dict):
+        raise CiError(f"gh api {path} returned no object")
+    return value
+
+
+def _list(value: JsonValue, key: str, where: str) -> list[JsonObject]:
+    if not isinstance(value, dict) or not isinstance(value.get(key), (list, tuple)):
+        raise CiError(f"{where} has no {key} list")
+    items = value[key]
+    assert isinstance(items, (list, tuple))
+    return [item for item in items if isinstance(item, dict)]
+
+
+def require_main_ci(
+    identity: ReleaseIdentity,
+    config: CiConfig,
+    checks: Sequence[str],
+    api: GitHubApi = github_api,
+) -> None:
+    """Require every source check to have passed on the release commit's push.
+
+    The repository must be public, and one completed, successful push run of
+    the configured workflow at the release commit on the release branch must
+    contain every job of `required_jobs`, each successful with its required
+    step successful.
+
+    Parameters
+    ----------
+    identity : ReleaseIdentity
+        The release.
+    config : CiConfig
+        The configuration.
+    checks : Sequence[str]
+        The source checks at the release commit.
+    api : GitHubApi
+        Reads GitHub; ``gh api`` by default.
+
+    Raises
+    ------
+    CiError
+        If the repository is private, or no run has every required job,
+        naming the jobs missing from the closest run.
+    """
+    slug = identity.settings.repository
+    if api(f"repos/{slug}").get("private") is not False:
+        raise CiError("make the repository public before publishing atproto records")
+    required = required_jobs(config, checks)
+    branch, commit = identity.settings.branch, identity.commit
+    query = f"head_sha={commit}&branch={branch}&event=push&status=success&per_page=100"
+    actions = f"repos/{slug}/actions"
+    runs = _list(
+        api(f"{actions}/workflows/{config.checks.workflow}/runs?{query}"),
+        "workflow_runs",
+        f"{config.checks.workflow} runs",
+    )
+    closest: set[str] = set(required)
+    for run in runs:
+        if (
+            run.get("head_sha") != commit
+            or run.get("head_branch") != branch
+            or run.get("event") != "push"
+            or run.get("status") != "completed"
+            or run.get("conclusion") != "success"
+        ):
+            continue
+        passed: set[str] = set()
+        page = 1
+        while True:
+            jobs = _list(
+                api(f"{actions}/runs/{run.get('id')}/jobs?per_page=100&page={page}"),
+                "jobs",
+                f"run {run.get('id')}",
+            )
+            for job in jobs:
+                name = job.get("name")
+                if (
+                    isinstance(name, str)
+                    and name in required
+                    and job.get("head_sha") == commit
+                    and job.get("conclusion") == "success"
+                    and any(
+                        step.get("name") == required[name]
+                        and step.get("conclusion") == "success"
+                        for step in _list(job, "steps", name)
+                    )
+                ):
+                    passed.add(name)
+            if len(jobs) < 100:
+                break
+            page += 1
+        missing = set(required) - passed
+        if not missing:
+            return
+        if len(missing) < len(closest):
+            closest = missing
+    raise CiError(
+        f"every source check must pass on {branch} at {commit[:12]} before a "
+        f"release; missing: {', '.join(sorted(closest))}"
+    )
+
+
+def check_existing(
+    root: Path,
+    identity: ReleaseIdentity,
+    member: Member,
+    publisher: atindex.Publisher,
+) -> atindex.PublishedVersion | None:
+    """The member's version record, when the publisher already wrote it.
+
+    A record is reused only when it is available and is the member's content.
+    With ``exact_members`` it must come from the release's repository, the
+    member's directory, and the release commit. Otherwise a record from the
+    member's directory at a commit whose member tree equals the release
+    commit's is reused when it pins the member's modules and dependencies,
+    and a record from any other source is reused when its content equals
+    what the member directory at the release commit would publish
+    (`release_content_differences`, built from the checkout).
+
+    Parameters
+    ----------
+    root : Path
+        The checkout, holding both commits.
+    identity : ReleaseIdentity
+        The release.
+    member : Member
+        The member.
+    publisher : atindex.Publisher
+        The publisher's public records.
+
+    Returns
+    -------
+    atindex.PublishedVersion | None
+        The reusable record, or ``None`` when the version is unpublished.
+
+    Raises
+    ------
+    CiError
+        If the version exists but is yanked or pins other content, naming
+        each difference.
+    """
+    version = Version.parse(member.version)
+    if version not in publisher.versions(member.name):
+        return None
+    record = publisher.version(member.name, version)
+    entry = record.entry
+    if version not in publisher.available(member.name):
+        raise CiError(f"{record.uri} is yanked; release a new version of {member.name}")
+    same_source = (
+        entry.url.removesuffix(".git") == identity.git.removesuffix(".git")
+        and entry.subdir == member.subdir()
+    )
+    if identity.settings.exact_members and (
+        not same_source or entry.commit != identity.commit
+    ):
+        raise CiError(
+            f"{record.uri} must be at the release commit {identity.commit} of "
+            f"{identity.git}"
+        )
+    if same_source and (
+        entry.commit == identity.commit
+        or _tree(root, entry.commit, member) == _tree(root, identity.commit, member)
+    ):
+        _check_pins(record, member)
+        return record
+    try:
+        differences = release_content_differences(
+            entry,
+            str(root),
+            identity.commit,
+            member.subdir(),
+            GitCache(root / ".qvr" / "publish"),
+        )
+    except ReleaseError as error:
+        raise CiError(f"{member.path} at {identity.commit[:12]}: {error}") from error
+    if differences:
+        raise CiError(
+            f"{record.uri} differs from {member.path} at {identity.commit[:12]}: "
+            + "; ".join(differences)
+            + f"; release a new version of {member.name}"
+        )
+    return record
+
+
+def _check_pins(record: atindex.PublishedVersion, member: Member) -> None:
+    """Refuse a same-source record whose modules or dependencies differ.
+
+    Parameters
+    ----------
+    record : atindex.PublishedVersion
+        The record, from the member's directory at a commit whose member
+        tree equals the release commit's.
+    member : Member
+        The member.
+
+    Raises
+    ------
+    CiError
+        If the record pins other modules or dependencies than the member's
+        manifest.
+    """
+    entry = record.entry
+    if tuple(sorted(module.path for module in entry.modules)) != member.modules:
+        raise CiError(
+            f"{record.uri} pins other modules; release a new version of {member.name}"
+        )
+    expected = {
+        dependency.name: (
+            Version.parse(dependency.version).render(),
+            _did_of(dependency),
+        )
+        for dependency in member.dependencies
+    }
+    actual = {
+        item.name: (
+            item.minimum.render(),
+            item.package.split("/")[2] if expected.get(item.name, ("", ""))[1] else "",
+        )
+        for item in entry.dependencies
+    }
+    if expected != actual:
+        raise CiError(
+            f"{record.uri} pins other dependencies than {member.name}'s manifest"
+        )
+
+
+def _did_of(dependency: MemberDependency) -> str:
+    actor = dependency.package[1:].rsplit("/", 1)[0] if dependency.package else ""
+    return actor if actor.startswith("did:") else ""
+
+
+def _tree(root: Path, commit: str, member: Member) -> str:
+    spelled = f"{commit}:{member.subdir()}" if member.subdir() else f"{commit}^{{tree}}"
+    return _git(root, "rev-parse", "--verify", "--end-of-options", spelled)
+
+
+def _plan_bytes(plan: Plan) -> bytes:
+    return json.dumps(json.loads(plan.model_dump_json()), sort_keys=True).encode()
+
+
+def _published_versions(
+    publisher: atindex.Publisher, members: Sequence[Member]
+) -> dict[str, dict[str, str]]:
+    return {
+        member.name: {
+            version.render(): publisher.version(member.name, version).cid
+            for version in publisher.versions(member.name)
+            if version != Version.parse(member.version)
+        }
+        for member in members
+    }
+
+
+def _check_external(member: Member, siblings: set[str]) -> None:
+    for dependency in member.dependencies:
+        if dependency.name in siblings or not dependency.package:
+            continue
+        actor = dependency.package[1:].rsplit("/", 1)[0]
+        minimum = Version.parse(dependency.version)
+        if not any(
+            minimum.compatible(version) and version.key() >= minimum.key()
+            for version in atindex.Publisher.open(actor).available(dependency.name)
+        ):
+            raise CiError(
+                f"no available release satisfies {member.name}'s dependency "
+                f"{dependency.package}@{dependency.version}"
+            )
+
+
+def _package_reference(
+    identity: ReleaseIdentity, member: Member
+) -> atindex.PublishedPackage:
+    return atindex.PublishedPackage(
+        name=member.name,
+        uri=package_uri(identity.settings.publisher, member.name),
+        cid="",
+        source=identity.git,
+    )
+
+
+def plan(
+    root: Path,
+    config: CiConfig,
+    output: Path,
+    *,
+    environ: Mapping[str, str] | None = None,
+    api: GitHubApi = github_api,
+) -> Plan:
+    """Run ``qvr ci plan``: check the release and write what it will publish.
+
+    Each member already published at this source is reused. A member whose
+    siblings are all published has its version record computed now (a dry
+    run of ``qvr publish`` against the public records); the others are
+    computed by `publish` immediately before they are written, once their
+    siblings exist. The plan's SHA-256 is written as the ``sha256`` output
+    for the approval step.
+
+    Parameters
+    ----------
+    root : Path
+        The checkout of the release commit.
+    config : CiConfig
+        Its configuration.
+    output : Path
+        Where to write the plan.
+    environ : Mapping[str, str] | None
+        The GitHub Actions environment; ``os.environ`` when ``None``.
+    api : GitHubApi
+        Reads GitHub.
+
+    Returns
+    -------
+    Plan
+        The plan written.
+
+    Raises
+    ------
+    CiError
+        If the release event, the CI runs, a reused record, or an external
+        dependency is refused.
+    """
+    environ = os.environ if environ is None else environ
+    identity = release_identity(root, config, environ)
+    require_main_ci(identity, config, source_checks(root, config), api)
+    members = ordered_members(
+        member_manifests(root, config), identity.settings.publisher
+    )
+    actor = f"at://{identity.settings.publisher}"
+    repository = atindex.connect_repository(actor)
+    publisher = atindex.Publisher(repository)
+    names = {member.name for member in members}
+    published: set[str] = set()
+    records: dict[str, str] = {}
+    cache = GitCache(root / ".qvr" / "publish")
+    for member in members:
+        if check_existing(root, identity, member, publisher) is not None:
+            published.add(member.name)
+            continue
+        _check_external(member, names)
+        if {d.name for d in member.dependencies} & names <= published:
+            entry, _ = publish_record(
+                actor,
+                identity.git,
+                identity.commit,
+                cache,
+                repository=repository,
+                subdir=member.subdir(),
+                dry_run=True,
+            )
+            records[member.name] = json.dumps(
+                atindex.entry_record(
+                    entry, package=_package_reference(identity, member)
+                ),
+                sort_keys=True,
+            )
+    planned = Plan(
+        identity=identity,
+        members=members,
+        records=records,
+        versions=_published_versions(publisher, members),
+    )
+    data = _plan_bytes(planned)
+    output.write_bytes(data)
+    github_output = environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with Path(github_output).open("a", encoding="utf-8") as stream:
+            stream.write(f"sha256={hashlib.sha256(data).hexdigest()}\n")
+    return planned
+
+
+def read_plan(
+    path: Path, digest: str, identity: ReleaseIdentity, members: Sequence[Member]
+) -> Plan:
+    """Read an approved plan, refusing one that drifted from the checkout.
+
+    Parameters
+    ----------
+    path : Path
+        The plan file.
+    digest : str
+        The SHA-256 the planning job reported.
+    identity : ReleaseIdentity
+        The release, as this job computes it.
+    members : Sequence[Member]
+        The members, as this job computes them.
+
+    Returns
+    -------
+    Plan
+        The plan.
+
+    Raises
+    ------
+    CiError
+        If its digest differs, or it names another release or other members.
+    """
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise CiError("the approved plan does not match the planning job's digest")
+    approved = Plan.model_validate(json.loads(data))
+    if approved.identity != identity:
+        raise CiError("the approved plan belongs to another release")
+    if approved.members != tuple(members):
+        raise CiError("the approved plan lists other members than this checkout")
+    return approved
+
+
+def _planned_entry(
+    approved: Plan, identity: ReleaseIdentity, member: Member, where: Path
+) -> IndexEntry:
+    entry = atindex.parse_record(
+        json.loads(approved.records[member.name]),
+        where=str(where),
+        package=package_uri(identity.settings.publisher, member.name),
+    )
+    if (
+        entry.name != member.name
+        or entry.version != Version.parse(member.version)
+        or entry.url.removesuffix(".git") != identity.git.removesuffix(".git")
+        or entry.commit != identity.commit
+        or entry.subdir != member.subdir()
+        or tuple(sorted(module.path for module in entry.modules)) != member.modules
+    ):
+        raise CiError(
+            f"the approved record of {member.name} disagrees with the checkout"
+        )
+    return entry
+
+
+def request_grants(config: CiConfig, members: Sequence[Member]) -> tuple[str, ...]:
+    """Ask the configured index to grant each member's name that it has not granted.
+
+    Parameters
+    ----------
+    config : CiConfig
+        The configuration; ``[release].index`` names the index (the default
+        index when empty) and ``[release].publisher`` the members' publisher.
+    members : Sequence[Member]
+        The members, in the order to request them.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names requested; a name the index already grants to the
+        member's package is skipped.
+
+    Raises
+    ------
+    CiError
+        If the index grants a member's name to another package.
+    """
+    index = (
+        f"at://{config.release.index}" if config.release.index else DEFAULT_INDEX_URL
+    )
+    directory = atindex.connect_repository(index)
+    requested: list[str] = []
+    for member in members:
+        stored = directory.get_record(ENTRY_COLLECTION, member.name)
+        if stored is None:
+            request_grant(index, member.name)
+            requested.append(member.name)
+            continue
+        grant = atindex.parse_grant(stored.value, where=index)
+        if grant.package != package_uri(config.release.publisher, member.name):
+            raise CiError(f"{index} already grants {member.name} to {grant.package}")
+    return tuple(requested)
+
+
+def _workspace_release(
+    identity: ReleaseIdentity,
+    repository: RecordRepository,
+    cache: GitCache,
+    *,
+    dry_run: bool = False,
+    check: bool = False,
+) -> JsonObject:
+    settings = identity.settings
+    return publish_workspace(
+        repository,
+        settings.workspace,
+        Version.parse(settings.version),
+        identity.git,
+        identity.commit,
+        cache,
+        documentation=(
+            f"{identity.git.removesuffix('.git')}/blob/{identity.commit}/README.md"
+        ),
+        display_name=settings.display_name or None,
+        description=settings.description or None,
+        dry_run=dry_run,
+        check=check,
+        exact_members=settings.exact_members,
+    )
+
+
+def publish(
+    root: Path,
+    config: CiConfig,
+    plan_path: Path,
+    *,
+    environ: Mapping[str, str] | None = None,
+    api: GitHubApi = github_api,
+) -> tuple[str, ...]:
+    """Run ``qvr ci publish``: write the approved release.
+
+    Members are written in dependency order. A member already written at
+    this source (by an interrupted run) is reused; a planned member is
+    written from its approved record; any other is computed by a dry run of
+    ``qvr publish`` against the public records immediately before it is
+    written, so its siblings exist. Each written record is read back. Then
+    a fresh consumer installs every member, the workspace release is checked
+    and published, and every member without a grant requests one.
+
+    Parameters
+    ----------
+    root : Path
+        The checkout of the release commit.
+    config : CiConfig
+        Its configuration.
+    plan_path : Path
+        The approved plan.
+    environ : Mapping[str, str] | None
+        The GitHub Actions environment, holding the credentials and
+        ``QVR_PUBLICATION_PLAN_SHA256``; ``os.environ`` when ``None``.
+    api : GitHubApi
+        Reads GitHub.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The members whose records this run wrote.
+
+    Raises
+    ------
+    CiError
+        If the release, the plan, a credential, a record, the consumer, or
+        the workspace release is refused.
+    """
+    environ = os.environ if environ is None else environ
+    identity = release_identity(root, config, environ)
+    require_main_ci(identity, config, source_checks(root, config), api)
+    if not all(environ.get(key) for key in _CREDENTIALS[:2]):
+        raise CiError(
+            "configure the publisher's credentials (QVR_ATPROTO_IDENTIFIER, "
+            "QVR_ATPROTO_APP_PASSWORD) in the publishing environment"
+        )
+    members = ordered_members(
+        member_manifests(root, config), identity.settings.publisher
+    )
+    approved = read_plan(
+        plan_path, environ.get("QVR_PUBLICATION_PLAN_SHA256", ""), identity, members
+    )
+    actor = f"at://{identity.settings.publisher}"
+    public = atindex.connect_repository(actor)
+    owned = atindex.connect_owned_repository(actor)
+    if _published_versions(atindex.Publisher(public), members) != approved.versions:
+        raise CiError("the members' published versions changed since planning")
+    cache = GitCache(root / ".qvr" / "publish")
+    written: list[str] = []
+    records: dict[str, atindex.PublishedVersion] = {}
+    for member in members:
+        existing = check_existing(root, identity, member, atindex.Publisher(public))
+        if existing is not None:
+            print(f"reusing {existing.uri}", flush=True)
+            records[member.name] = existing
+            continue
+        if member.name in approved.records:
+            entry = _planned_entry(approved, identity, member, plan_path)
+        else:
+            entry, _ = publish_record(
+                actor,
+                identity.git,
+                identity.commit,
+                cache,
+                repository=public,
+                subdir=member.subdir(),
+                dry_run=True,
+            )
+        atindex.Publisher(owned).publish(entry)
+        readable = check_existing(root, identity, member, atindex.Publisher(public))
+        if readable is None:
+            raise CiError(f"the published record of {member.name} is not readable")
+        print(f"published {readable.uri}", flush=True)
+        records[member.name] = readable
+        written.append(member.name)
+    install_as_consumer(identity, members, records, environ)
+    if config.workspace:
+        _workspace_release(identity, public, cache, dry_run=True)
+        result = _workspace_release(identity, owned, cache)
+        print(f"{result['status']} {result['uri']}", flush=True)
+    for name in request_grants(config, members):
+        print(f"requested a grant of {name}", flush=True)
+    return tuple(written)
+
+
+def install_as_consumer(
+    identity: ReleaseIdentity,
+    members: Sequence[Member],
+    records: Mapping[str, atindex.PublishedVersion],
+    environ: Mapping[str, str],
+) -> None:
+    """Install every member from the public records into a fresh project.
+
+    The project depends on each member by publisher and version and
+    imports one public module of each. It is locked, fetched, and built
+    offline without credentials; the lock must select exactly the given
+    records.
+
+    Parameters
+    ----------
+    identity : ReleaseIdentity
+        The release.
+    members : Sequence[Member]
+        The members.
+    records : Mapping[str, atindex.PublishedVersion]
+        Each member's published record.
+    environ : Mapping[str, str]
+        The environment, from which the credentials are removed.
+
+    Raises
+    ------
+    CiError
+        If a command fails or the lock selects another release.
+    """
+    read_only = {
+        key: value for key, value in environ.items() if key not in _CREDENTIALS
+    }
+    with tempfile.TemporaryDirectory(prefix="qvr-ci-consumer-") as directory:
+        consumer = Path(directory)
+        manifest = tomlkit.document()
+        manifest["package"] = {
+            "name": "release_check",
+            "version": "0.1.0",
+            "modules": ["release_check"],
+        }
+        manifest["dependencies"] = {
+            member.name: {
+                "version": member.version,
+                "package": f"@{identity.settings.publisher}/{member.name}",
+            }
+            for member in members
+        }
+        (consumer / "qvr.toml").write_text(tomlkit.dumps(manifest), encoding="utf-8")
+        (consumer / "release_check.qvr").write_text(
+            "".join(f"import {member.modules[0]}\n" for member in members),
+            encoding="utf-8",
+        )
+        run_command(_qvr("lock"), consumer, read_only)
+        expected = dict(records)
+        packages = _read_toml(consumer / "qvr.lock").get("package")
+        if not isinstance(packages, list):
+            raise CiError("the fresh consumer's qvr.lock pins no packages")
+        for package in packages:
+            if not isinstance(package, dict):
+                raise CiError("the fresh consumer's qvr.lock has a malformed package")
+            record = expected.pop(str(package.get("name")), None)
+            if record is not None and (
+                package.get("commit"),
+                package.get("record"),
+                package.get("version"),
+            ) != (record.entry.commit, record.cid, record.entry.version.render()):
+                raise CiError(
+                    f"the fresh consumer locked another release of {record.entry.name}"
+                )
+        if expected:
+            raise CiError(
+                "the fresh consumer did not lock " + ", ".join(sorted(expected))
+            )
+        run_command(_qvr("fetch"), consumer, read_only)
+        run_command(
+            _qvr("build", "--offline"),
+            consumer,
+            {**read_only, "GIT_ALLOW_PROTOCOL": ""},
+        )
+
+
+def verify(
+    root: Path, config: CiConfig, *, environ: Mapping[str, str] | None = None
+) -> None:
+    """Run ``qvr ci verify``: replay the published release from the public records.
+
+    Parameters
+    ----------
+    root : Path
+        The checkout of the release commit.
+    config : CiConfig
+        Its configuration.
+    environ : Mapping[str, str] | None
+        The GitHub Actions environment; ``os.environ`` when ``None``.
+
+    Raises
+    ------
+    CiError
+        If a member record is missing or refused, the consumer fails, or the
+        workspace release is not public.
+    """
+    environ = os.environ if environ is None else environ
+    identity = release_identity(root, config, environ)
+    members = ordered_members(
+        member_manifests(root, config), identity.settings.publisher
+    )
+    public = atindex.connect_repository(f"at://{identity.settings.publisher}")
+    records: dict[str, atindex.PublishedVersion] = {}
+    for member in members:
+        record = check_existing(root, identity, member, atindex.Publisher(public))
+        if record is None:
+            raise CiError(f"{member.name} {member.version} is not published")
+        records[member.name] = record
+    install_as_consumer(identity, members, records, environ)
+    if config.workspace:
+        _workspace_release(
+            identity, public, GitCache(root / ".qvr" / "publish"), check=True
+        )
+
+
+__all__ = ["CiError"]

@@ -195,6 +195,7 @@ class Part:
         self.runs = self._strings(table, "runs")
         self.unread = self._strings(table, "unread")
         self.images = self._strings(table, "images")
+        self.timing = bool(table.get("timing", False))
 
     @staticmethod
     def _strings(table: Table, key: str) -> tuple[str, ...]:
@@ -795,16 +796,23 @@ def plan(suite: Suite, selected: set[str] | None) -> dict[str, str]:
     Returns
     -------
     dict[str, str]
-        ``tests``, the matrix of the jobs that need no container; ``probes``,
-        the matrix of those that do; and ``jobs``, the name of every job.
+        ``tests``, the matrix of the jobs that need no container and measure
+        no time; ``probes``, the matrix of those that need a container;
+        ``timings``, the matrix of those that measure time; and ``jobs``, the
+        name of every job.
     """
     gates = [gate for gate in suite.gates if selected is None or gate.name in selected]
-    tests = matrix(suite, [*suite.buckets, *(g for g in gates if not g.images)])
+    tests = matrix(
+        suite,
+        [*suite.buckets, *(g for g in gates if not g.images and not g.timing)],
+    )
     probes = matrix(suite, [gate for gate in gates if gate.images])
+    timings = matrix(suite, [gate for gate in gates if gate.timing])
     return {
         "tests": json.dumps(tests),
         "probes": json.dumps(probes),
-        "jobs": json.dumps([entry["name"] for entry in (*tests, *probes)]),
+        "timings": json.dumps(timings),
+        "jobs": json.dumps([entry["name"] for entry in (*tests, *probes, *timings)]),
     }
 
 
@@ -829,6 +837,13 @@ def run(suite: Suite, name: str, arguments: Sequence[str]) -> int:
     files = suite.files_of(part, index)
     if not files:
         sys.exit(f"{name}: no test files assigned")
+    # A part of no workers runs its tests in the pytest process itself, one
+    # after another, as a part that measures time needs.
+    workers = (
+        ("-n", part.workers, "--dist", "loadscope", "--max-worker-restart", "0")
+        if part.workers != "0"
+        else ()
+    )
     command = [
         sys.executable,
         "-m",
@@ -838,7 +853,7 @@ def run(suite: Suite, name: str, arguments: Sequence[str]) -> int:
         # others from the report of what was collected.
         *("-m", ""),
         *("-p", "tools.verification_plugin", "--verification-job", name),
-        *("-n", part.workers, "--dist", "loadscope", "--max-worker-restart", "0"),
+        *workers,
         *("-q", "-rsxX", "--durations", "15"),
         *arguments,
     ]
@@ -883,6 +898,11 @@ def check(suite: Suite) -> list[str]:
             for image in gate.images
             if f"tests/transpile/docker/{image}/Dockerfile" not in suite.files
         ]
+        if gate.timing and (gate.workers != "0" or gate.images):
+            problems.append(
+                f"gate {gate.name!r} measures time, so it runs in the pytest "
+                "process (`workers = 0`) and loads no image"
+            )
     for bucket in suite.buckets:
         problems += [
             f"bucket {bucket.name!r} lists {pattern}, which fits no test file"

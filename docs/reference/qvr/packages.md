@@ -43,6 +43,10 @@ minimum in `qvr.toml`. Use `qvr add worlds@1.2.0` to choose the minimum,
 `qvr add worlds --path ../worlds` for a local package. Add `--git URL` and
 optionally `--rev REF` to depend on a git repository.
 
+`qvr add --workspace @alice.example/parser_tools` depends on every member
+of a published workspace (see [depending on a workspace](#depending-on-a-workspace));
+`--as LABEL` names the entry, and `qvr remove --workspace LABEL` removes it.
+
 `qvr add` and `qvr remove worlds` refresh `qvr.lock`, keeping compatible
 selections from the existing lock. The commands check the edited package
 before writing either file. `qvr remove` also removes the dependency from
@@ -147,6 +151,45 @@ From a member directory, use `--workspace` to process the whole workspace.
 Use `--package packages/discourse` at the root to select one member. Members
 share a git source cache and keep separate lockfiles. A dependency from one
 member to another uses its relative path in `[dependencies]`.
+
+### Depending on a workspace
+
+A `[workspaces]` table depends on every member of a
+[published workspace release](#publish-a-workspace-release). Each entry gives
+the release the package was built against and the workspace by its publisher
+and name:
+
+```toml
+[workspaces]
+parser_tools = { version = "0.1.0", workspace = "@alice.example/parser_tools" }
+```
+
+The release is a node of [minimal version selection](#resolution-and-the-lockfile)
+like a package version: every requirement on one workspace names a release on
+one compatibility line, and the largest such release is selected. The
+selected release requires each member at the version it pins, as a minimum,
+so a member that another requirement needs at a later version on its line is
+selected at that later version. The members count as dependencies of every
+package that uses the workspace, which is what the package boundary checks at
+each import. A conflict explains itself through the workspace:
+
+```text
+Because app depends on parser_observers 2.x from 2.0.0
+  and workspace parser_tools 0.1.0 pins parser_observers 1.x from 1.1.0,
+  app is incompatible with workspace parser_tools 0.1.0 (no version of parser_observers is on both 1.x and 2.x).
+So, because app uses workspace parser_tools 0.1.x from 0.1.0, version solving failed.
+```
+
+A `[workspaces]` table in `qvr-workspace.toml` applies to every member it
+lists. When a member's own manifest names the same label, both must name one
+workspace on one compatibility line, and the larger minimum stands.
+
+A version published with a `[workspaces]` table records each workspace by its
+AT-URI in its version record's `workspaces` field, and lists every member of
+the release at its minimum among its `dependencies`, so a reader that ignores
+the field resolves the same build. A version record whose dependencies omit
+a member is refused when it is resolved. A version in a git index cannot
+depend on a workspace.
 
 ### Optional features
 
@@ -350,9 +393,21 @@ Nothing about the machine (cache locations, absolute paths, times) enters the fi
 library is recorded by its version alone.
 
 Data dependencies are pinned too, the root's under `[[data]]` and a dependency's under
-`[[package.data]]`. Format 3 records feature selections and lockfiles with
-explicit package selections. Otherwise, format 2 records data or atproto
-packages and format 1 covers the remaining lockfiles.
+`[[package.data]]`. A lockfile is written in the oldest format that holds
+its content, and every format stays readable. Format 4 records the
+[successions](#moving-a-package) a build crosses and the
+[workspace releases](#depending-on-a-workspace) it selects. Format 3 records
+feature selections and lockfiles with explicit package selections. Otherwise,
+format 2 records data or atproto packages and format 1 covers the remaining
+lockfiles.
+
+```toml
+[[workspace]]
+uri = "at://did:plc:alice/dev.quivers.workspace.workspace/parser_tools"
+version = "0.1.0"
+record = "bafyrei..."
+members = ["parser_observers", "state_measures"]
+```
 
 ```toml
 [[data]]
@@ -542,9 +597,282 @@ So, because app depends on helper from path /work/helper, version solving failed
 ```
 
 A grant's status is `active`; `deprecated`, which resolution follows and `qvr lock` reports; or
-`transferred`, which marks a name the index has repointed at the package's new publisher. A
-package that moves to another DID is a new package, and builds locked against the old one keep
-resolving it.
+`transferred`, which marks a name granted before an established succession joined the package
+to another publication.
+
+### Moving a package
+
+A package moves to another account by a *succession*: the new publisher's
+`dev.quivers.package.succession` record claims that its publication of the
+name succeeds the old one, carrying the old publication's releases, and the
+old publisher endorses it (`dev.quivers.provenance.endorsement`), or a
+trusted index attests for an account that is lost. Publications that
+established successions join are one package, a
+[lineage](../../semantics/provenance.md#lineages), whose versions are the
+carried releases and every release of its newest publication, the *head*.
+The trusted indexes are the atproto indexes in the root manifest's
+`[indexes]`, and the Quivers registry when a dependency uses it.
+
+A requirement on any publication of a lineage reaches its versions, whether
+it names the publication directly, through a grant, or in a version record
+published before the move, so two requirements through the old and the new
+publication select one version. A version both publications publish is
+*paired* when the succession records the new publisher's republished release
+beside the carried one; the two must have the same content (module pins,
+data pins, Quivers constraint, and dependencies by name, minimum, and
+lineage). A fresh lock takes the head's release of a paired version, and a
+lock that already pins the other release keeps it. Two refusals follow from
+the lineage:
+
+```text
+worlds 0.2.0 was published by at://did:plc:alice/dev.quivers.package.package/worlds
+after it endorsed the succession to at://did:plc:bob/dev.quivers.package.package/worlds;
+it is not a version of the package
+package-succession-collision: at://did:plc:alice/dev.quivers.package.version/worlds:0.1.0
+and at://did:plc:bob/dev.quivers.package.version/worlds:0.1.0 both publish 0.1.0 of the
+lineage of at://did:plc:bob/dev.quivers.package.package/worlds, and no succession pairs them
+```
+
+A claim without its endorsement joins nothing: two requirements through the
+two publications are then refused as two packages of one name, "and no
+established succession joins them". `qvr lock` records each succession the
+build crosses (when its requirements or the release it selects span two
+publications of a lineage), with the evidence that established it, and
+prints it under the package:
+
+```text
+locked worlds 0.1.0 (at://did:plc:bob/dev.quivers.package.package/worlds at 3f0c1d9e2a7b), 3 modules
+  succeeds at://did:plc:alice/dev.quivers.package.package/worlds (endorsed by did:plc:alice)
+```
+
+```toml
+[[succession]]
+claim = "at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a"
+record = "bafyrei..."
+predecessor = "at://did:plc:alice/dev.quivers.package.package/worlds"
+successor = "at://did:plc:bob/dev.quivers.package.package/worlds"
+
+[[succession.evidence]]
+kind = "endorsement"
+uri = "at://did:plc:alice/dev.quivers.provenance.endorsement/3mbx2dq4a5c2b"
+record = "bafyrei..."
+```
+
+A strict replay (`qvr fetch`, `qvr build --offline`) reads lineages from these
+entries alone, and refuses a claim whose CID differs from its pin; `qvr fetch`
+caches the claim records with the version records. A lockfile written before
+a move keeps building, and `qvr update NAME` may cross the succession to the
+head's newer versions; it then prints the `succeeds` lines of each succession
+it newly crosses, as `qvr lock` does. When a succession that `qvr.lock` records is no longer
+established (its endorsement was revoked, or a trusted index disputes it),
+`qvr lock --check` warns `succession-revoked-since-lock` and the new lock no
+longer crosses it. `qvr info @<publisher>/<name>` prints the lineage's head and
+each succession of the lineage as `moved from` or `moved to`, with its
+evidence. `qvr search` lists a lineage once, under its head, with its newest
+available version and the publications it moved from:
+
+```text
+worlds 0.1.1  @did:plc:bob/worlds (active), moved from @did:plc:alice/worlds
+```
+
+A grant to any publication of the lineage reaches that row, and a
+publication no established succession joins is never counted in another
+lineage's row.
+
+`qvr publish` compares a version with the newest earlier version of the
+lineage of the publisher's publication, so a successor's first version is
+checked against the predecessor's, and refuses a version number the lineage
+already has. Republish a carried version as the successor's side of a pair
+with `qvr publish --republish @<old publisher>/<name>@<version>`, which
+refuses a release whose content differs. A version record names a dependency
+reached through a lineage by its head publication.
+
+### Splitting and merging packages { #splits-and-merges }
+
+A package split into several, several merged into one, or any reorganization
+that moves exported symbols between packages is a *derivation*: the
+publisher of the new releases claims, in a `dev.quivers.package.derivation`
+record, how their exports relate to the exports of the source releases, and
+each other account whose releases it names as sources endorses it.
+Histories never join, so a derivation changes no resolution; once
+established, it lets the sources' dependents
+[migrate across it](../../guides/migration.md#migrating-across-a-derivation).
+
+Each pair of a source and a target symbol carries a label that the checks
+compute from the two symbols, so an author cannot choose it:
+
+| Label | The two symbols have | For instance |
+| --- | --- | --- |
+| `same` | equal kind, identity, body, and local name | a family moved unchanged to another module or package |
+| `renamed` | equal kind, identity, and body, and another local name | a computation moved and renamed |
+| `adapted` | equal kind, and another identity or body | an edited declaration, with the change level (`patch`, `minor`, `major`) that [`qvr bump`](#versions-from-interface-diffs) assigns to it |
+
+A source export no target keeps is *dropped* with a reason, and may name
+the target symbols that supersede it (a record replaced by a family, for
+instance, since a change of kind is never a pair). A target symbol that comes
+from code that was never published may name a file at a commit as its
+source. A symbol may go to several targets and a target may come from several
+sources, so one record describes a split, a merge, or a mixture.
+
+Identity is checked, not asserted: every content-identical pair of a source
+and a target symbol must appear in the claim as `same` or `renamed`. A claim
+declares a source `complete` when every export of that source is related or
+dropped, counting every established claim about it, so a large split can be
+published as several claims. The checks and their codes are defined in
+[package provenance](../../semantics/provenance.md#consistency).
+`qvr provenance derive` drafts a claim with every content-identical pair
+already in it, and `qvr provenance publish` checks the completed draft
+against the rebuilt interfaces of every release before writing it (see
+[provenance commands](#provenance-commands)). [Moving, splitting, and merging
+packages](../../guides/moving-and-splitting-packages.md) walks through each
+case.
+
+### Workspace provenance { #workspace-provenance }
+
+A `dev.quivers.workspace.derivation` claim relates a workspace release to
+the releases it came from:
+
+| Kind | Sources | Every member of the target is |
+| --- | --- | --- |
+| `factored` | workspace releases | derived from a source member by a witnessed derivation (at least one), carried over through a lineage, or declared new |
+| `gathered` | package releases | a release of a source's lineage, no earlier than the source; no witness is needed, since the packages' histories continue |
+| `merged` | two or more workspace releases | derived, carried over, or declared new |
+
+The claim names as witnesses the established successions and derivations it
+rests on, and records the member map they induce. It is consistent only when
+every source workspace shares a member edge with the target, so a workspace
+relation exists only where its members' relations connect the two
+memberships ([the workspace relation as an image](../../semantics/provenance.md#the-workspace-relation-as-an-image)).
+Packages gathered into a workspace keep their publications, versions, and
+lineages.
+
+### Provenance commands
+
+`qvr provenance` writes and reads the claims of
+[provenance](../../semantics/provenance.md): successions, derivations,
+workspace derivations, and the endorsements, revocations, and attestations
+that establish or withdraw them. A release is written
+`@<handle-or-did>/<name>@<version>` or as its version record's AT-URI, and a
+workspace release the same way with the workspace's name. Writes use the
+session of `qvr login` or the `QVR_ATPROTO_*` variables. Each write creates
+one record under a fresh TID key, and no command edits or deletes a record:
+a correction is a new claim plus a revocation of the old one. Every command
+takes `--json`; every command that writes takes `--dry-run`, which runs every
+check and writes nothing; `--trust at://INDEX` (repeatable) names the indexes
+whose attestations count, the Quivers index by default; and `--cache DIR`
+names the git cache releases are built through.
+
+| Command | What it does |
+| --- | --- |
+| `move NAME --from @PREDECESSOR [--republish VERSION]... [--note TEXT]` | Run as the successor. Claims that the predecessor's publication of `NAME` (or `@PREDECESSOR/OTHER`) continues as the signed-in account's, carrying every release; each `--republish` version is compared pin by pin with the successor's release of that version. Prints the command the predecessor runs. |
+| `derive [--from REL]... [--from-file GIT@COMMIT:PATH]... --to REL... [--draft FILE]` | Builds every release at its recorded commit, infers every `same` and `renamed` pair, records the export digests, and prints each source's coverage with its unaccounted symbols. Each `--from-file` names a file at a commit and is recorded under `fileSources` with its git blob id; with a single file source, every target export no pair uses is drafted under `fromFiles` as derived from it. A claim needs at least one `--from` or `--from-file`. `--draft` writes the claim as a JSON record, with an `unaccounted` section listing by path each source symbol no pair uses and each target symbol no pair uses. |
+| `publish FILE` | Completes the draft's symbols from the built releases, checks it at source level (D1 to D8, against the established claims about the same sources), and publishes it. |
+| `workspace --kind factored\|gathered\|merged --from REL... --to WSREL [--witness URI]... [--new REL]... [--note TEXT]` | Computes the member relation from the witnesses and the lineages, checks W1 to W5, and publishes the claim with its `members`. The sources are workspace releases, or package releases for `gathered`. |
+| `endorse URI [--note TEXT] [--source]` | Run as a party (an account whose releases the claim uses as sources). Prints the claim's state, checks it at record level, or at source level with `--source`, and endorses it, pinning its CID. |
+| `revoke URI --reason TEXT` | Withdraws a claim, endorsement, or attestation of the signed-in account. |
+| `attest URI --verdict attests\|disputes [--for DID]... [--reason R] [--check-content] [--index at://INDEX]` | Run as an index account. Records an attestation standing for each `--for` party, or a dispute. `--check-content` checks the claim at source level first and records `content` among its checks, and `continuity` when every lineage edge across repositories that it checked continues its history. |
+| `verify URI\|REL [--source]` | Prints a claim's state with its evidence and each failed check, or the state of every claim naming a release. `--source` builds the releases, reads the blob of each file source at its commit, compares within-version pairs, and reports continuity; without it, a claim with file sources prints a warning that they were not checked. |
+| `show REL\|@PUBLISHER/NAME [--components] [--format text\|json\|prov-json]` | Prints a package's lineage (publications, carried and paired versions, orphans, and the successions joining them) and its derivations in both directions with coverage. `--components` adds the component table, composite relations included; `prov-json` prints a [PROV-JSON](https://www.w3.org/submissions/prov-json/) document. |
+
+A move, run by the successor and endorsed by the predecessor:
+
+```text
+$ qvr provenance move worlds --from @alice.example --republish 0.1.0
+checked worlds 0.1.0: 3 module pins, 0 data pins, dependencies, Quivers (any) equal
+claimed at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a
+  carried: worlds 0.1.0 (republished by bob.example)
+the predecessor endorses it with:
+  qvr provenance endorse at://did:plc:bob/dev.quivers.package.succession/3mbx2c7xkqk2a
+$ qvr provenance show @bob.example/worlds
+worlds (lineage of 2 publications)
+  at://did:plc:alice/dev.quivers.package.package/worlds
+    0.1.0  carried, republished by bob.example
+  at://did:plc:bob/dev.quivers.package.package/worlds  (head)
+    0.1.0  same content as the predecessor's 0.1.0
+  succession established: claim 3mbx2c7xkqk2a, endorsed by alice.example
+derived into: (none)
+derived from: (none)
+```
+
+A derivation is drafted, completed by hand, and published:
+
+```text
+$ qvr provenance derive --from @alice.example/models@0.1.0 --to @bob.example/core@0.1.0 --draft split.json
+models 0.1.0: 3 exports, 1 related (1 same or renamed), 2 unaccounted
+  unaccounted: models.core.gone, models.core.tweak
+wrote split.json; pair or drop each symbol it lists under unaccounted (by release and path), then run qvr provenance publish split.json
+$ qvr provenance publish split.json
+claimed at://did:plc:bob/dev.quivers.package.derivation/3mby4kq2ftc2c
+alice.example endorses it with:
+  qvr provenance endorse at://did:plc:bob/dev.quivers.package.derivation/3mby4kq2ftc2c
+```
+
+In the draft, a symbol in a pair, a drop, a drop's `supersededBy`, or a
+`fromFiles` entry may be written as its release's index in `sources` or
+`targets` and its path alone. `publish` reads the kind, identity, and body
+from the built release, so the record keeps its full shape. A path that
+several exports of one release share (a type and a constructor, for
+instance) also takes its `kind`, and a symbol written in full is kept as
+written for the checks to compare. The edited draft above reads:
+
+```json
+{
+  "pairs": [
+    {"source": {"release": 0, "path": "models.core.keep", "kind": "computation", "identity": "...", "body": "..."},
+     "target": {"release": 0, "path": "core.main.keep", "kind": "computation", "identity": "...", "body": "..."},
+     "relation": "same"},
+    {"source": {"release": 0, "path": "models.core.tweak"},
+     "target": {"release": 0, "path": "core.main.tweak"},
+     "relation": "adapted", "change": "patch"}
+  ],
+  "dropped": [
+    {"symbol": {"release": 0, "path": "models.core.gone"}, "reason": "Each package fixes its scale."}
+  ],
+  "complete": [0],
+  "unaccounted": {"sources": [], "targets": []}
+}
+```
+
+The `unaccounted` section records what is left to decide. `publish` refuses
+the draft while the section lists a path, and removes the section from the
+record. A target symbol with no source leaves the list once the author
+judges it new; nothing in the record states that.
+
+`verify` exits with 0 for an established claim, 1 for an inconsistent one,
+and 3 for a claim that is claimed, disputed, or revoked, so a CI job can tell
+"not yet endorsed" from "wrong". A refusal exits with 1 and prints
+`qvr provenance: <code>: <message>`, then each failed check on its own line:
+
+| Code | Refused because |
+| --- | --- |
+| `succession-name-mismatch` | the two publications are not of one collection and name |
+| `succession-same-account` | one account publishes both |
+| `succession-not-identical` | a `--republish` release differs from the carried one; each differing pin is listed |
+| `succession-exists` | an established, unrevoked succession already leaves the predecessor or enters the successor |
+| `succession-collision` | the successor publishes a carried version without `--republish` |
+| `provenance-unknown-symbol` | a recorded symbol is not an export of its release, as recorded (D3) |
+| `provenance-label-false`, `provenance-change-false`, `provenance-kind-change` | a recorded label or change level is not the computed one, or a pair relates two kinds (D4) |
+| `provenance-hidden-identity` | a content-identical source and target pair is unrelated (D5) |
+| `provenance-drop-conflict` | a symbol is both dropped and related, in the claim or across established claims (D6) |
+| `provenance-incomplete` | a source declared complete has unaccounted exports (D7) |
+| `provenance-stale-ref` | a pinned record or file is not the one the claim pins (D1) |
+| `provenance-not-author` | a target is not the author's (D2), or `revoke` names another account's record |
+| `provenance-exports-mismatch` | a recorded export count or digest is not the release's (D8) |
+| `provenance-endorse-inconsistent` | `endorse` was asked to endorse a claim that fails its checks |
+| `provenance-not-a-party` | `endorse` was run by an account whose releases the claim does not use |
+| `provenance-reference` | a release, record, or account named on the command line cannot be read |
+| `provenance-draft-unaccounted` | the draft's `unaccounted` section still lists a path |
+| `provenance-draft-unknown-path` | a draft symbol's release does not export its path, or of its kind |
+| `provenance-draft-ambiguous-path` | several exports of one release share a draft symbol's path; add its `kind` |
+| `provenance-no-sources` | `derive` was given neither `--from` nor `--from-file` |
+| `provenance-file-unresolved` | a `--from-file` repository, commit, or path does not resolve |
+| `provenance-file-unreachable` | `publish` or `verify --source` cannot fetch a file source's repository or commit |
+
+A workspace claim refused by W1 to W5 reports `workspace-witness-unestablished`,
+`workspace-witness-irrelevant`, `workspace-not-an-image`, `workspace-kind`, or
+`workspace-members-mismatch`. Continuity is reported as `history continues`,
+`history does not continue`, or `continuity unverifiable` beside the claim's
+state, and never changes it.
 
 ### Publish and grant a name
 
@@ -617,6 +945,17 @@ corresponding field. The catalog record lives in the publisher's
 repository beside the package record. Editing it leaves the package
 identity, version records, and lockfile pins intact.
 
+The package record names the repository the package was first published
+from, and each version record names its own. When the package's sources
+move to another repository, record the current one in the metadata record:
+
+```bash
+qvr metadata worlds --source https://example.org/lab/worlds.git
+```
+
+The package record itself stays unedited, since every version record pins
+it by CID. An empty `--source` clears the field.
+
 ### Publish a workspace release
 
 Publish the member packages before publishing their workspace. Use the member
@@ -637,9 +976,28 @@ qvr publish-workspace parser_tools 0.1.0 \
 
 The dry run reads the public member records and verifies their source
 directories against the workspace revision. When an earlier commit contains
-the same member directory, its published version can be reused.
+the same member directory, its published version can be reused. A member
+version published from another repository or directory is reused when its
+content is what the member directory at the workspace revision would
+publish: the same module pins, data pins, Quivers constraint, and
+dependencies by name, minimum, and lineage; otherwise the refusal names each
+difference. [`qvr ci`](#check-and-release-a-repository-from-ci) reuses such a record by the same rule.
 `--exact-members` requires the member records to use the workspace commit
 itself. An explicit publisher allows a dry run without signing in.
+
+A workspace version states its member changes from the newest earlier
+release of the workspace. A member removed, or moved to another
+compatibility line or to an earlier version, is a major change; a member
+added, or moved by a minor version, is a minor change; a member moved by a
+patch is a patch. The required version is the earlier release's version
+raised by the largest change, by the leftmost-nonzero rule of
+[versions](#versions-and-compatibility), and a version that understates it is
+refused, naming each member change:
+
+```text
+workspace parser_tools 0.1.1 understates the change from 0.1.0: it is a major change, so the version must be at least 0.2.0:
+  major: state_measures removed (was 0.3.0)
+```
 
 Omit `--dry-run` to publish with the session from `qvr login`, or set
 `QVR_ATPROTO_IDENTIFIER` and `QVR_ATPROTO_APP_PASSWORD` in CI. An identical
@@ -650,6 +1008,73 @@ edit the catalog entry and `--docs` to link separate release documentation.
 Use `--check --json` with the same source and an explicit publisher to read
 back the workspace release and verify its exact member records. The result
 prints the workspace URI, release URI and CID, source commit, and member pins.
+
+### Check and release a repository from CI
+
+`qvr ci MODE` runs the checks and the release of a package repository from its
+configuration, `.github/qvr-ci.toml`, so a repository keeps only its workflow
+and that file. A repository holds one package at its root, or a workspace
+(`qvr-workspace.toml`) whose members are directories directly under
+`packages/`, each named after its package. Every mode finds the configuration
+at or above the working directory, or takes `--root DIR`.
+
+```toml
+[release]
+repository = "quivers-dev/grammars"     # a GitHub slug, or a git URL
+branch = "main"                         # every release commit is on it
+publisher = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"
+index = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"  # asked to grant member names
+version = "0.1.0"                       # the workspace release
+workspace = "grammars"
+exact_members = false
+display_name = "Grammars"
+description = "QVR packages for grammar formalisms."
+
+[bootstrap.worlds]                      # a dependency checked from a reviewed commit
+repository = "example/worlds"
+commit = "<40 hexadecimal digits>"
+path = "packages/worlds"                # where its qvr.toml is; "." by default
+
+[source]
+packages = ["examples/proof_ports"]     # further packages checked, never published
+environment = { HF_HUB_OFFLINE = "1" }  # set for every command a check runs
+
+[checks]
+workflow = "check.yml"
+systems = ["ubuntu-latest", "macos-15"]
+```
+
+A single package takes its release version from its manifest and has no
+`version` or `workspace` key. `[layout]` may move the members' directory
+(`directory`, `packages` by default) and the unpublished literate modules
+(`private`, the `examples` directory under `<source>/<package>` by default).
+`[checks]` may rename the jobs a release requires (`layout_job`, `layout_step`,
+`source_job` with `{member}` and `{system}` fields, `source_step`).
+
+| Mode | What it checks or does |
+| --- | --- |
+| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, and relative links in its README, changelog, and literate files that resolve inside it. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
+| `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
+| `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, and writes the plan with its SHA-256 as the `sha256` output. |
+| `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release after a dry run, and requests a grant for each member the index has not granted. |
+| `verify` | Every member record exists at this source; a fresh consumer without credentials locks exactly those records, fetches, and builds offline; the workspace release is public. |
+
+```mermaid
+flowchart LR
+    layout["layout"] --> source["source (one job per member and system)"]
+    source --> tag["release tag vX.Y.Z"]
+    tag --> plan["plan: require-main-ci, reuse, compute records"]
+    plan --> approve["approval of the plan's digest"]
+    approve --> publish["publish: members, consumer, workspace, grants"]
+    publish --> verify["verify: fresh consumer"]
+```
+
+A rerun of a failed `publish` resumes: records already written at the release
+source are reused. The commands raise
+[`CiError`][quivers.packages.ci.CiError] with the member, record, or job at
+fault; [`quivers.packages.ci`][quivers.packages.ci] holds each mode as a
+function.
 
 ### Request a short name
 
@@ -718,6 +1143,57 @@ requires a separate grant to create or update the publisher’s
 `dev.quivers.actor.profile` record. The profile is public and stored in the
 publisher’s AT Protocol repository.
 
+### Provenance in the package index { #provenance-in-the-package-index }
+
+The package index reads every publisher's succession, derivation, and
+workspace derivation claims, with the endorsements, revocations, and the
+Quivers registry's attestations that bear on them, and applies the
+[trust rule](../../semantics/provenance.md#trust) with the registry as its
+trusted index. It checks each claim against the records alone, so a claim
+whose releases an index rebuilt (an attestation that checks `content`) is
+marked "verified by quivers.dev".
+
+A lineage is one row of the catalog, under its head publication, with
+"moved from" and the earlier publishers in small type. The head's page says
+where it moved from, at which version, and who agreed, for instance
+"Moved from alice.example at 0.1.0 · endorsed by both accounts". Its version
+list holds every version of the lineage, and a version an earlier publisher
+published reads "0.1.0 · alice.example, republished by bob.example" or
+"0.0.9 · published by alice.example". Selecting such a version shows that
+release's own source commit, documentation, and modules. The page of an
+earlier publication carries the banner "This package moved to bob.example
+at 0.1.0. Its versions here remain available to locked builds.", with a link
+to the head, and lists under "Published here after the move" any release it
+published after the succession, which builds never select. A succession that
+is claimed but not endorsed joins nothing; both pages say who claims it and
+who has not endorsed it. When the publisher's metadata names the repository
+new versions come from, the header shows it as "Developed in".
+
+The **Provenance** tab of a package version (`?view=provenance`) draws the
+release with three directions of edges: **Derived from** (source releases of
+a derivation), **Derived into** (target releases), and **Same package** (the
+other publications of its lineage). An established claim is drawn solid, a
+claimed one dashed, and disputed or revoked claims appear only when
+**Show withdrawn** is checked. Selecting an edge opens its claim: the author,
+the state, each endorsement and attestation with its record and date, the
+coverage of each source (for instance "63 of 63 exports accounted for
+(complete)"), the component table grouped by target module with a label for
+each pair (`same`, `renamed`, `adapted · minor`), dropped symbols with their
+reasons and what supersedes them, and for a succession the carried versions.
+"Open as module graph" switches to the module graph, where **Show sources**
+adds the source modules of each module and marks an "identical module" whose
+`core` pins are equal. The catalog's dependency graph offers the same three
+directions beside **Requires** and **Required by**, and draws a dependency
+on an earlier publication of a lineage to the lineage's head.
+
+A workspace release named by a
+[workspace claim](../../semantics/provenance.md#the-workspace-relation-as-an-image) has a
+**Provenance** section above its pinned members ("Factored out of",
+"Gathered from ... · their histories continue", "Merged from", and on a
+source release "Factored into" or "Merged into"), with the member map that
+explains the claim, and a **Workspace graph** of the related workspace
+releases and the members of the selected one.
+
 ### Version documentation and yanks
 
 Run `qvr info worlds` to see the publisher, grant status, available and
@@ -737,16 +1213,63 @@ skip yanked releases. Builds keep using the records and commits pinned in
 their lockfiles. The separate yank record lets an exact `qvr docs` lookup keep
 finding the release documentation.
 
-The record schemas ship as lexicons in `quivers/packages/lexicons/`.
+The record schemas are [atproto lexicons](https://atproto.com/specs/lexicon)
+defined in the repository's `lexicons/` directory, one file per NSID at the
+path its segments name (`dev.quivers.package.version` is
+`lexicons/dev/quivers/package/version.json`). The wheel does not ship them.
+The repository tool `tools/lexicons/publish.py` writes each file as a
+`com.atproto.lexicon.schema` record, keyed by its NSID, into the publishing
+account's repository and prints the `_lexicon` TXT record each authority needs
+for resolution by NSID; `tools/lexicons/check.py` compares the published
+records and TXT records with the files.
 [`Publisher`][quivers.packages.atindex.Publisher] and
-[`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read them from Python.
+[`AtprotoIndex`][quivers.packages.atindex.AtprotoIndex] read and write the
+package and index records from Python.
+
+The provenance records are claims, and evidence about claims. Each record
+lives in the repository of the account that states it:
+
+| Record | Repository | States |
+| --- | --- | --- |
+| `dev.quivers.package.succession` | the new publisher | that its package or workspace record and an earlier one of the same name under another account are one package, listing the earlier releases it carries and any version it republished |
+| `dev.quivers.package.derivation` | the author of the target releases | how the targets' exports came from the sources' exports (or from files at a commit), symbol by symbol, with what was dropped and why |
+| `dev.quivers.workspace.derivation` | the author of the target workspace release | that a workspace release was factored, gathered, or merged from others, with the package-level claims it rests on |
+| `dev.quivers.provenance.endorsement` | a party whose records a claim uses as sources | agreement with the claim, pinned by CID |
+| `dev.quivers.index.attestation` | an index | that it attests to a claim (standing for parties that cannot endorse it) or disputes it |
+| `dev.quivers.provenance.revocation` | the author of the revoked record | the withdrawal of a claim, endorsement, or attestation |
+
+Claims are never edited: an endorsement or attestation pins its claim's CID,
+so an edited claim loses its evidence. A correction is a new claim plus a
+revocation of the old one. [Package provenance](../../semantics/provenance.md)
+defines when a claim is consistent and when it is established.
+[`ProvenanceView`][quivers.packages.atlineage.ProvenanceView] reads the
+records, [`successions`][quivers.packages.atlineage.successions] returns the
+established successions around a publication, and
+[`derivation_establishment`][quivers.packages.atprovenance.derivation_establishment]
+and
+[`workspace_establishment`][quivers.packages.atprovenance.workspace_establishment]
+evaluate the other claims under the indexes a manifest trusts
+([`trust_set`][quivers.packages.atlineage.trust_set]).
 
 ## Versions from interface diffs
 
-`qvr bump --against REF` checks the package and the previous version (`REF` is a directory or a
-git revision of the repository holding the package, such as the tag `v1.2.0`), compares their
+`qvr bump --against REF` checks the package and the previous version, compares their
 interfaces symbol by symbol, and prints every change with the version it requires
-[@lam2020putting]:
+[@lam2020putting]. `REF` is read as the first of:
+
+| `REF` | The previous version |
+| --- | --- |
+| a directory | the package in that directory |
+| `@<handle-or-did>/<name>@<version>` | the published release, read through its version record's `git`, `commit`, and `subdir`, wherever it was published from |
+| `<version>`, such as `0.3.0` | the package's own release of that version, published by the signed-in account (the one `qvr publish` writes to), read the same way |
+| a git revision, such as `v1.2.0` or `grammar/v0.3.0` | the package at that revision of the repository holding it: at its current place when the manifest there names it, and otherwise in the one directory whose manifest names it |
+
+The last rule lets a package that moved inside its repository (from the repository root into
+`packages/grammar`, say) compare against tags made before the move. A reference that names no
+such version is refused with a code: `bump-reference-malformed` (not
+`@<handle-or-did>/<name>@<version>`), `bump-version-unpublished` (the publisher has no release of
+that version), `bump-package-absent` (no manifest of the revision declares the package), or
+`bump-package-ambiguous` (several do, none at the package's place).
 
 ```text
 $ qvr bump --against v1.0.0
@@ -754,8 +1277,8 @@ major  lib.model.model.prior: the site:sample was renamed to lib.model.model.cen
 lib: a major change from 1.0.0; the next version is 2.0.0
 ```
 
-The interface of a package version lists every exported declaration, constructor, sample site of an
-exported program, and data parameter. Each change is classified:
+The interface of a package version lists every exported declaration, the exports of every exported
+module, and every constructor, sample site of an exported program, and data parameter. Each change is classified:
 
 | Change | Level |
 | --- | --- |
@@ -771,6 +1294,24 @@ Types are compared modulo renaming: references to other declarations are their c
 renaming a family changes the family's path but not the type of any computation over it. A rename
 is recognized by identity: the new interface keeps the symbol's content hash (for a site, its
 [identity](linking-and-sites.md#site-addresses-identities-and-run-records)) under a new path.
+
+A declaration the checked core does not keep (a record, a signature, a nested module, a notation,
+a pattern synonym, a deduction signature, a `meta` definition) is identified by its resolved
+syntax: the syntax tree of its declaring statements with positions, layout, comments, and its own
+name dropped, each local binder replaced by the ordinal of its first binding, and each reference
+replaced by the identity of the declaration it resolves to. Neither its name, nor its module, nor
+the import aliases it is written through enter, so a record moved to another module or package
+keeps its identity, while a changed field type, or a change to a family it names, changes it.
+
+An exported module's exports are symbols under its path, at any depth. A module defined by
+applying a functor, as in `export module Classic = Scale(Fast)`, lists the declarations the
+application produces: `Classic.rates` is identified by the content hash of the specialized
+`rates`, in which the argument `Fast`'s declarations enter by their hashes. Applying one functor to
+equal arguments in two packages thus gives equal identities, changing an argument's declaration
+changes them, and a hand-written `rates` with the same content is `same` or `renamed` to the
+applied one in a [derivation](#splits-and-merges). A member the core does not keep, such as a record, is
+identified by its name and the content of the application: the functor's resolved syntax and its
+arguments' contents. A functor lists no members, since they cannot be named until it is applied.
 
 The leftmost nonzero component is the one a breaking change moves: on `1.x` a major change bumps
 the major version, a minor change the minor one, and a patch the patch; on `0.3.x` a breaking
@@ -807,7 +1348,11 @@ code blocks. It preserves Markdown, including fence indentation and line endings
 Review any mentions in prose or example fences and run `qvr test` again.
 
 Every name that resolves to a renamed symbol is respelled, in imports, selection lists, qualified
-references, and patterns; a run record's site table and site values are rewritten to the new
+references, and patterns. A symbol that moved to another module of the dependency moves its
+imports with it: an import whose uses all moved to one module names that module, and an import
+whose uses now live in several modules is split into one import per module (the module with the
+most uses keeps the alias; the others take `<alias>_<module>`, unique in the module), as the
+migration guide shows; a run record's site table and site values are rewritten to the new
 program's sites, matched by identity. A place that names a symbol the new version removed has no
 lens and is listed with its location, and its file is left unchanged:
 

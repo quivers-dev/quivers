@@ -183,6 +183,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.87.0",
         "v0.88.0",
         "v0.89.0",
+        "v0.90.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -625,7 +626,7 @@ def _args(source: Path, output: Path) -> argparse.Namespace:
     return argparse.Namespace(
         check=False,
         from_ref="v0.18.0",
-        to_ref="HEAD",
+        to_ref=["HEAD"],
         paths=[str(source)],
         output=str(output),
         dry_run=False,
@@ -1050,7 +1051,11 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.86.0", "v0.87.0") in IDENTITY_PAIRS
     assert ("v0.87.0", "v0.88.0") in IDENTITY_PAIRS
     assert ("v0.88.0", "v0.89.0") in IDENTITY_PAIRS
-    assert ("v0.89.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.89.0", "v0.90.0") not in IDENTITY_PAIRS
+    assert ("v0.90.0", "HEAD") in IDENTITY_PAIRS
+    assert _manifest.snapshot_for("v0.90.0") == "v0.90.0"
+    assert commit_id("v0.90.0") == commit_id("HEAD")
+    assert compose_migration("v0.90.0", "HEAD")(source) == source
     assert _manifest.snapshot_for("v0.89.0") == "v0.86.0"
     assert commit_id("v0.89.0") == commit_id("v0.88.0")
     assert compose_migration("v0.88.0", "v0.89.0")(source) == source
@@ -1061,7 +1066,8 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert commit_id("v0.87.0") == commit_id("v0.86.0")
     assert compose_migration("v0.86.0", "v0.87.0")(source) == source
     assert _manifest.snapshot_for("v0.86.0") == "v0.86.0"
-    assert commit_id("v0.86.0") == commit_id("HEAD")
+    # the working grammar extends the v0.86.0 schema through the open hop
+    assert commit_id("v0.86.0") != commit_id("HEAD")
     assert compose_migration("v0.78.0", "HEAD")(source) == source
     assert compose_migration("v0.79.0", "HEAD")(source) == source
     assert _manifest.snapshot_for("v0.80.0") == "v0.78.0"

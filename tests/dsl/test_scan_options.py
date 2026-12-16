@@ -82,11 +82,11 @@ def test_stacked_scans_compiled_runtime_match_the_oracle() -> None:
     y = torch.randn(1, T, 2, generator=generator)
     torch.manual_seed(1)
     recorded = trace(program.morphism, x, observations={"y": y})
-    a = [recorded.sites[f"a@{t}"].value.reshape(2).double() for t in range(T)]
-    b = [recorded.sites[f"b@{t}"].value.reshape(2).double() for t in range(T)]
+    a = list(recorded.sites["a"].value[0].double().unbind())
+    b = list(recorded.sites["b"].value[0].double().unbind())
     expected = _stacked_oracle(a, b, x[0].double(), y[0].double())
     assert float(recorded.log_joint) == pytest.approx(float(expected), rel=COMPILED_REL)
-    assert torch.equal(recorded.output, recorded.sites[f"b@{T - 1}"].value)  # type: ignore[arg-type]
+    assert torch.equal(recorded.output, recorded.sites["b"].value[:, -1])  # type: ignore[arg-type]
 
 
 def test_stacked_scans_reference_machine_matches_the_oracle() -> None:
@@ -96,8 +96,10 @@ def test_stacked_scans_reference_machine_matches_the_oracle() -> None:
     y = torch.randn(T, 2, generator=generator, dtype=torch.float64)
     a = [torch.randn(2, generator=generator, dtype=torch.float64) for _ in range(T)]
     b = [torch.randn(2, generator=generator, dtype=torch.float64) for _ in range(T)]
-    sites: dict[str, object] = {f"a@{t}": tuple(a[t].tolist()) for t in range(T)}
-    sites.update({f"b@{t}": tuple(b[t].tolist()) for t in range(T)})
+    sites = {
+        "a": tuple(tuple(v.tolist()) for v in a),
+        "b": tuple(tuple(v.tolist()) for v in b),
+    }
     run = program.run(
         "model",
         data={
@@ -115,7 +117,7 @@ def test_stacked_scans_reference_machine_matches_the_oracle() -> None:
 
 def test_the_upper_scan_reads_the_lower_trajectory_not_its_final_state() -> None:
     # An upper scan fed the lower scan's final state at every position
-    # would condition b@t on a@{T-1}; the oracle with that substitution
+    # would condition every b on the last a; the oracle with that substitution
     # must disagree with the compiled joint.
     program = loads(STACKED)
     generator = torch.Generator().manual_seed(3)
@@ -123,8 +125,8 @@ def test_the_upper_scan_reads_the_lower_trajectory_not_its_final_state() -> None
     y = torch.randn(1, T, 2, generator=generator)
     torch.manual_seed(4)
     recorded = trace(program.morphism, x, observations={"y": y})
-    a = [recorded.sites[f"a@{t}"].value.reshape(2).double() for t in range(T)]
-    b = [recorded.sites[f"b@{t}"].value.reshape(2).double() for t in range(T)]
+    a = list(recorded.sites["a"].value[0].double().unbind())
+    b = list(recorded.sites["b"].value[0].double().unbind())
     right = _stacked_oracle(a, b, x[0].double(), y[0].double())
     wrong = _stacked_oracle(
         a, b, x[0].double(), y[0].double(), upper_reads_final_state=True
@@ -178,7 +180,7 @@ def test_reversed_scan_compiled_runtime_matches_the_oracle() -> None:
     o = torch.randn(1, T, 1, generator=generator)
     torch.manual_seed(6)
     recorded = trace(program.morphism, x, observations={"o": o})
-    visited = [recorded.sites[f"h@{k}"].value.reshape(()).double() for k in range(T)]
+    visited = list(recorded.sites["h"].value.reshape(T).double().unbind())
     xs, os_ = x.reshape(T).double(), o.reshape(T).double()
     expected = _reversed_oracle(visited, xs, os_)
     assert float(recorded.log_joint) == pytest.approx(float(expected), rel=COMPILED_REL)
@@ -198,27 +200,24 @@ def test_reversed_trajectory_is_laid_out_in_input_order() -> None:
     assert isinstance(output, torch.Tensor)
     assert tuple(output.shape) == (1, T, 1)
     for k in range(T):
-        site = recorded.sites[f"h@{k}"].value.reshape(1, 1)
+        site = recorded.sites["h"].value[:, k]
         assert torch.equal(output[:, T - 1 - k], site)
 
 
 def test_reversed_scan_reads_each_observation_at_its_input_position() -> None:
-    # `o` given as one sequence and `o@k` given per visit agree when
-    # `o@k` holds the value at input position T - 1 - k.
     program = loads(REVERSED)
     generator = torch.Generator().manual_seed(9)
     x = torch.randn(1, T, 1, generator=generator)
     o = torch.randn(1, T, 1, generator=generator)
-    states = {f"h@{k}": torch.randn(1, 1, generator=generator) for k in range(T)}
-    whole = program.morphism.log_joint(x, {**states, "o": o})
-    split = program.morphism.log_joint(
-        x, {**states, **{f"o@{k}": o[:, T - 1 - k] for k in range(T)}}
+    h = torch.randn(1, T, 1, generator=generator)
+    actual = program.morphism.log_joint(x, {"h": h, "o": o})
+    visited = list(h.reshape(T).double().unbind())
+    expected = _reversed_oracle(visited, x.reshape(T).double(), o.reshape(T).double())
+    misread = _reversed_oracle(
+        visited, x.reshape(T).double(), o.flip(1).reshape(T).double()
     )
-    misread = program.morphism.log_joint(
-        x, {**states, **{f"o@{k}": o[:, k] for k in range(T)}}
-    )
-    assert float(whole) == pytest.approx(float(split), rel=COMPILED_REL)
-    assert float(whole) != pytest.approx(float(misread), rel=1e-3)
+    assert float(actual) == pytest.approx(float(expected), rel=COMPILED_REL)
+    assert float(actual) != pytest.approx(float(misread), rel=1e-3)
 
 
 def test_reversed_scan_reference_machine_matches_the_oracle() -> None:
@@ -235,7 +234,7 @@ def test_reversed_scan_reference_machine_matches_the_oracle() -> None:
             "in": tuple((float(v),) for v in x),
             "o": tuple((float(v),) for v in o),
         },
-        sites={f"h@{k}": (float(visited[k]),) for k in range(T)},
+        sites={"h": tuple((float(value),) for value in visited)},
         seed=0,
     )
     assert run.log_joint == pytest.approx(
@@ -288,7 +287,7 @@ def _bidirectional_oracle(
     forward: list[torch.Tensor] = []
     previous = torch.zeros((), dtype=torch.float64)
     for t in range(T):
-        f = values[f"f@{t}"]
+        f = values["f"][t]
         total = total + D.Normal(0.8 * previous + x[t], 0.5).log_prob(f)
         forward.append(f)
         previous = f
@@ -296,7 +295,7 @@ def _bidirectional_oracle(
     previous = torch.zeros((), dtype=torch.float64)
     for k in range(T):
         p = T - 1 - k
-        g = values[f"g@{k}"]
+        g = values["g"][k]
         total = total + D.Normal(0.6 * previous - x[p], 0.7).log_prob(g)
         backward[p] = g
         previous = g
@@ -304,7 +303,7 @@ def _bidirectional_oracle(
         backward = backward[::-1]
     previous = torch.zeros((), dtype=torch.float64)
     for t in range(T):
-        s = values[f"s@{t}"]
+        s = values["s"][t]
         total = total + D.Normal(
             forward[t] - backward[t] + 0.3 * previous, 0.6
         ).log_prob(s)
@@ -320,11 +319,7 @@ def test_bidirectional_compiled_runtime_matches_the_oracle() -> None:
     y = torch.randn(1, T, 1, generator=generator)
     torch.manual_seed(12)
     recorded = trace(program.morphism, x, observations={"y": y})
-    values = {
-        f"{label}@{t}": recorded.sites[f"{label}@{t}"].value.reshape(()).double()
-        for label in "fgs"
-        for t in range(T)
-    }
+    values = {label: recorded.sites[label].value.reshape(T).double() for label in "fgs"}
     xs, ys = x.reshape(T).double(), y.reshape(T).double()
     expected = _bidirectional_oracle(values, xs, ys)
     assert float(recorded.log_joint) == pytest.approx(float(expected), rel=COMPILED_REL)
@@ -338,9 +333,13 @@ def test_bidirectional_reference_machine_matches_the_oracle() -> None:
     x = torch.randn(T, generator=generator, dtype=torch.float64)
     y = torch.randn(T, generator=generator, dtype=torch.float64)
     values = {
-        f"{label}@{t}": torch.randn((), generator=generator, dtype=torch.float64)
+        label: torch.stack(
+            [
+                torch.randn((), generator=generator, dtype=torch.float64)
+                for _ in range(T)
+            ]
+        )
         for label in "fgs"
-        for t in range(T)
     }
     run = program.run(
         "model",
@@ -348,13 +347,15 @@ def test_bidirectional_reference_machine_matches_the_oracle() -> None:
             "in": tuple((float(v),) for v in x),
             "y": tuple((float(v),) for v in y),
         },
-        sites={name: (float(value),) for name, value in values.items()},
+        sites={
+            name: tuple((float(v),) for v in value) for name, value in values.items()
+        },
         seed=0,
     )
     assert run.log_joint == pytest.approx(
         float(_bidirectional_oracle(values, x, y)), rel=REFERENCE_REL
     )
-    expected = torch.stack([values[f"s@{t}"] for t in range(T)]).unsqueeze(-1)
+    expected = values["s"].unsqueeze(-1)
     torch.testing.assert_close(run.value, expected, rtol=0, atol=0)
 
 
@@ -366,9 +367,10 @@ def test_the_two_paths_agree_on_a_batch_of_runs() -> None:
     x = torch.randn(2, T, 1, generator=generator)
     y = torch.randn(2, T, 1, generator=generator)
     values = {
-        f"{label}@{t}": torch.randn(2, 1, generator=generator)
+        label: torch.stack(
+            [torch.randn(2, 1, generator=generator) for _ in range(T)], dim=1
+        )
         for label in "fgs"
-        for t in range(T)
     }
     compiled = program.morphism.log_joint(x, {**values, "y": y})
     assert tuple(compiled.shape) == (2,)
@@ -379,7 +381,10 @@ def test_the_two_paths_agree_on_a_batch_of_runs() -> None:
                 "in": tuple((float(v),) for v in x[row, :, 0]),
                 "y": tuple((float(v),) for v in y[row, :, 0]),
             },
-            sites={name: (float(value[row, 0]),) for name, value in values.items()},
+            sites={
+                name: tuple((float(v),) for v in value[row, :, 0])
+                for name, value in values.items()
+            },
             seed=0,
         )
         assert run.log_joint == pytest.approx(float(compiled[row]), rel=COMPILED_REL)
@@ -435,8 +440,8 @@ def test_pairing_a_sequence_with_one_value_is_refused() -> None:
 def test_a_morphism_between_two_scans_runs_at_every_position() -> None:
     program = loads(_program("tok_embed >> scan(c1, outputs=all) >> scan(c2)"))
     run = trace(program.morphism, torch.randint(0, 5, (1, T)))
-    assert {f"s@{t}" for t in range(T)} <= set(run.sites)
-    assert {f"s$s_chain_1@{t}" for t in range(T)} <= set(run.sites)
+    assert run.sites["s"].occurrence_shape == (T,)
+    assert run.sites["s$s_chain_1"].occurrence_shape == (T,)
 
 
 @pytest.mark.parametrize(

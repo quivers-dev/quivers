@@ -55,17 +55,19 @@ python -m pytest tests/path/to/test_file.py # run specific file
 
 ### Test tiers
 
-Two independent markers govern runtime. Tests marked `probe` drive a real
+Three independent markers govern runtime. Tests marked `probe` drive a real
 probabilistic programming language inside a Docker container to compare its
 log density against the reference. Recovery and benchmark tests are marked
-`slow` and are deselected by the default `pyproject.toml` configuration.
+`slow`, and performance parity tests are marked `perf`; the default
+`pyproject.toml` configuration deselects both.
 
 Use these commands for the common tiers:
 
 ```bash
-python -m pytest tests/ -m "not slow and not probe"  # fast, no Docker
-python -m pytest tests/ -m "not slow and probe"      # container probes
+python -m pytest tests/ -m "not slow and not probe and not perf"  # fast, no Docker
+python -m pytest tests/ -m "not slow and not perf and probe"      # container probes
 python -m pytest tests/ -m slow                       # recovery + benchmarks
+python -m pytest tests/ -m perf -p no:xdist          # performance parity
 python -m pytest tests/ --runslow                     # the complete suite
 ```
 
@@ -93,11 +95,56 @@ to a worker costs, so whole files are distributed rather than single tests.
 Set `OMP_NUM_THREADS=1` with either: the tensors of the suite are small, and several workers with
 several threads each slow one another down.
 
+### Performance parity
+
+Tests marked `perf` time a QVR program against the same computation written
+directly in PyTorch or SciPy, as a competent user writes it (vectorized calls,
+`torch.distributions` with `validate_args=False`, a hand-written loop only
+where the recursion has no closed form), and fail when QVR is slower beyond
+measurement noise. They live in `tests/benchmarks/parity/`, one
+`test_<feature family>.py` file per family, cover every compiled surface
+(`log_joint` and its gradient, sampling, potentials and leapfrog trajectories,
+SVI steps, marginalized chains, folds and scans, kernel builtins, constrained
+families) at realistic sizes and at small sizes where per-call overhead
+dominates, are deselected by default, and run in the `Timing` jobs of CI, one
+test after another in the pytest process, at one thread. Run them with
+
+```bash
+python -m pytest -m perf tests/benchmarks/parity -p no:xdist
+QUIVERS_PARITY_REPORT=parity-report python -m pytest -m perf tests/benchmarks/parity/test_matmul.py
+```
+
+The second form also writes `parity.json` and `parity.md` into
+`parity-report/`. A case is one test that compiles its program once through
+[`quivers.dsl.loads`][quivers.dsl.loads] in a module-scoped fixture, builds its inputs from a fixed seed,
+and calls `parity.check(...)` (the `parity` fixture is a `ParityRecorder` from
+`tests/benchmarks/parity/harness.py`) with the QVR computation, the reference,
+the inputs, pinned value and gradient tolerances, the inputs to differentiate,
+and, for a random computation, the seed both sides draw from in the agreement
+check. The check compares the values and gradients, then times the
+computation alone (under `torch.no_grad`) and with its gradient: five warm-up
+calls of each, then pairs of repeats taken back to back in alternating order,
+every repeat running enough calls to last 50 ms, with the garbage collector
+paused.
+
+The verdict of each mode is a statistic over the pairs: the exponential of
+the 20% trimmed mean of `log(qvr_time / reference_time)`, with a 99.9%
+percentile bootstrap interval from a fixed seed. A mode fails when the lower
+bound of the interval exceeds 1.05 and passes when the upper bound is at most
+1.05; otherwise it takes half as many pairs again (from 31 up to 481, or ten
+minutes), and a mode still undecided is reported as inconclusive and does not
+fail. The factor 1.05 holds for every case and mode: there is no table of
+exceptions. `test_statistic.py` proves the rule on simulated timings of a
+loaded machine (two equally fast computations are never failed, one ten
+percent slower is failed every time) and, in the timing jobs, on real
+computations. The gate runs on every change, and `CI status` requires it.
+
 ### What CI verifies
 
 [`.config/verification.toml`](https://github.com/quivers-dev/quivers/blob/main/.config/verification.toml)
 declares it, and `tools/verification.py` derives every CI job from it. Ordinary tests run on every
-change. The slow tests, the probes, and the documentation blocks form gates, and a gate runs on a
+change. The slow tests, the probes, the performance parity cases, and the documentation blocks form
+gates, and a gate runs on a
 change that can affect it: one that touches a module its tests can import, a file it declares, or a
 file that nothing accounts for. A push to `main` runs every gate, and a release publishes only a
 commit on which that run passed. After a run, the `Suite coverage` job checks that every collected

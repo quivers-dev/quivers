@@ -24,6 +24,7 @@ from quivers.qiec import (
     BOOL,
     dumps,
     INT,
+    LOG_WEIGHT,
     REAL,
     STRING,
     LiteralValue,
@@ -33,17 +34,20 @@ from quivers.qiec import (
     TupleValue,
     run_named,
 )
-from quivers.qiec.types import product_type
+from quivers.qiec.types import COMPLEX, TypeExpr, product_type
 from quivers.qiec.numbers import host_value
 
 
-def _source_value(type_) -> str:
+def _source_value(type_: TypeExpr) -> str:
+    """Provide an operand with the exact type of a registered overload."""
     return {
         INT: "2",
         REAL: "1.5",
         BOOL: "true",
         STRING: '"x"',
-    }.get(type_, "weight(0.0)")
+        COMPLEX: "complex(1.5, 0.25)",
+        LOG_WEIGHT: "weight(0.0)",
+    }[type_]
 
 
 def _lower(body: str, signature: str = "() : Int !{}"):
@@ -148,6 +152,14 @@ def test_an_integer_beside_a_real_is_converted() -> None:
     ) == pytest.approx(3 * 2.5 + 1 + 3.0)
 
 
+def test_sqrt_promotes_an_integer_argument_to_real() -> None:
+    """An integer parameter takes the real square root."""
+    module = lower_qvr_to_qiec(
+        parse("define probe(n : Int) : Real !{} =\n    return sqrt(n)\n")
+    )
+    assert host_value(run_named(module, "probe", (4,)).value) == 2.0
+
+
 def test_builtins_resolve_by_argument_types() -> None:
     module = lower_qvr_to_qiec(
         parse(
@@ -208,7 +220,7 @@ def test_builtin_registry_is_the_complete_capability_inventory() -> None:
         ("    return 1 + true\n", "() : Int !{}", "both sides must agree"),
         ("    return 1.0 % 2.0\n", "() : Real !{}", "`%` is not defined at Real"),
         ("    return not 1\n", "() : Bool !{}", "`not` takes Bool"),
-        ("    return sqrt(4)\n", "() : Real !{}", "not defined at (Int)"),
+        ("    return sqrt(true)\n", "() : Real !{}", "not defined at (Bool)"),
         ("    return hypot(1.0, 2.0)\n", "() : Real !{}", "unknown builtin"),
         ("    return [1, 2]\n", "() : Int !{}", "list literal"),
         (

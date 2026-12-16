@@ -16,7 +16,9 @@ without importing the planner's elaboration machinery.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Hashable, Mapping
+from math import prod
 from functools import cached_property
 from typing import Literal, cast
 
@@ -41,7 +43,13 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetFactorBinder,
 )
 from quivers.dsl.pure_builtins import PRIMITIVE_BUILTINS, PRIMITIVE_OPERATORS
-from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
+from quivers.qiec.canonical import (
+    TENSOR_CONSTRUCTOR,
+    sampled_element,
+    tensor_shape,
+    tensor_type,
+)
+from quivers.qiec.elimination import annotated_type, nodes
 from quivers.qiec.discharge import (
     DischargeObstacle,
     DischargedModule,
@@ -54,7 +62,16 @@ from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.effects import EffectRequest
+from quivers.qiec.loops import LoopRefused, compiled_type, loop_free_names
+from quivers.qiec.serialization import dumps as serialized
+from quivers.qiec.substitution import (
+    instantiate_telescope,
+    substitute_computation,
+    substitute_local,
+)
+from quivers.qiec.tabulation import reads
 from quivers.qiec.terms import (
+    Apply,
     Bind,
     Call,
     CallAddress,
@@ -69,13 +86,18 @@ from quivers.qiec.terms import (
     Handle,
     HandlerReturnAddress,
     If,
+    IndexFold,
+    IndexScan,
     InstanceAddress,
+    KernelOptionValue,
+    Lambda,
     LetBinding,
     LetValue,
     LiteralValue,
     Local,
     LogDensity,
     LogMass,
+    Loop,
     ConditionalValue,
     NewInstance,
     Perform,
@@ -85,7 +107,8 @@ from quivers.qiec.terms import (
     Resume,
     Return,
     Rowwise,
-    CholeskyFactor,
+    StaticArgument,
+    TensorKernel,
     TensorValue,
     TupleValue,
     Value,
@@ -94,11 +117,13 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.types import (
+    COMPLEX,
     INT,
     REAL,
     UNIT,
     FunctionType,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
@@ -109,7 +134,13 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.transpile._api import UnsupportedConstruct
-from quivers.transpile._builtin_spellings import RUNTIME_TARGET, spell_builtin
+from quivers.transpile._builtin_spellings import (
+    NEUTRAL_TARGET,
+    RUNTIME_TARGET,
+    builtin_spelling,
+    spell_builtin,
+    spell_kernel,
+)
 from quivers.transpile._stan_measures import normal_interval_query
 from quivers.transpile.ir import IRQiecValueExpr
 from quivers.transpile.qiec_ir import IRQiecValue, _convert
@@ -121,6 +152,15 @@ _VALUE_RECORDS: tuple[type, ...] = (
     *(item for item in Value.__value__.__args__ if isinstance(item, type)),
     LetBinding,
 )
+
+#: Fields of a term that hold types, effect rows, provenance, or static
+#: scopes, which read no value local; a rewrite of locals skips them.
+_STATIC_FIELDS: frozenset[str] = frozenset(
+    {"result_type", "type", "motive", "origin", "effects", "telescope", "scope"}
+)
+
+#: Term records that hold no value at all, which a rewrite does not enter.
+_STATIC_RECORDS: tuple[type, ...] = (Local,)
 
 type _ValueTerm = (
     Value
@@ -139,8 +179,10 @@ type _ValueTerm = (
 def replace_locals(value: Value, replacements: Mapping[Local, Value]) -> Value:
     """Replace the reads of some locals in a lowered value.
 
-    The replaced locals are fresh binders the lowering introduced, so
-    no binder inside ``value`` can capture a replacement's free locals.
+    Every part of the value is rewritten, record fields and the bodies of
+    function values included. The replaced locals are fresh binders the
+    lowering introduced, so no binder inside ``value`` can capture a
+    replacement's free locals.
 
     Parameters
     ----------
@@ -175,12 +217,14 @@ def replace_locals(value: Value, replacements: Mapping[Local, Value]) -> Value:
             if any(new is not old for new, old in zip(items, term, strict=True)):
                 return items
             return term
-        if isinstance(term, _VALUE_RECORDS):
+        if isinstance(term, QiecModel) and not isinstance(term, _STATIC_RECORDS):
             record = cast("Value | LetBinding", term)
             changes: dict[str, _ValueTerm] = {}
             for name in type(record).__field_specs__:
+                if name in _STATIC_FIELDS:
+                    continue
                 current = getattr(record, name)
-                if isinstance(current, (tuple, *_VALUE_RECORDS)):
+                if isinstance(current, tuple | QiecModel):
                     rewritten = rewrite(current)
                     if rewritten is not current:
                         changes[name] = rewritten
@@ -199,6 +243,26 @@ LOG_MASS_CALL = "$log_mass"
 DISTRIBUTION_CALL = "$distribution"
 CONDITIONAL_CALL = "$conditional"
 APPLY_CALL = "$apply"
+#: The internal let function the compiled runtime runs a pure loop with:
+#: ``$index_fold(extent, initial, state -> index -> next, collect)``,
+#: where ``collect`` is 1 to stack the states after every step and 0 to
+#: keep the last.
+INDEX_FOLD_CALL = "$index_fold"
+#: The internal let function the compiled runtime runs a compiled loop
+#: with: ``$loop(term, extent, a0, a1, ...)``, where ``term`` is the
+#: serialized loop, compiled once to torch code by
+#: `quivers.qiec.loops`, and ``a0, a1, ...`` are the locals it reads.
+LOOP_CALL = "$loop"
+#: The internal let function the compiled runtime computes a compiled
+#: value with: ``$value(term, a0, a1, ...)``, where ``term`` is the
+#: serialized value, compiled once to torch code by
+#: `quivers.qiec.loops.compile_value`, and ``a0, a1, ...`` are the locals
+#: it reads.
+VALUE_CALL = "$value"
+#: The internal let function the compiled runtime builds a compiled
+#: function value with: ``$function(term, a0, a1, ...)``, where ``term`` is
+#: the serialized lambda and ``a0, a1, ...`` are the locals it captures.
+FUNCTION_CALL = "$function"
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -215,21 +279,31 @@ _BOOL_CONVERSIONS: dict[str, tuple[LetExprLiteral, LetExprLiteral]] = {
     ),
 }
 
+#: The conversions up the numeric tower whose builtin reads every part:
+#: a real as a complex number is ``complex`` of it and a zero imaginary
+#: part, which each target spells at the builtin's full arity.
+_TOWER_CONVERSIONS: dict[str, tuple[str, tuple[LetExprLiteral, ...]]] = {
+    "real_to_complex": ("complex", (LetExprLiteral(value=0.0),)),
+}
+
 #: Targets whose arithmetic keeps two integers integral: Stan's `/`
-#: truncates `int / int`. On them a conversion to real is not
-#: transparent, so `int_to_real(x)` reads back as `1.0 * x`, which is
-#: the same number and a real.
-_INTEGRAL_ARITHMETIC_TARGETS: frozenset[str] = frozenset({"stan", RUNTIME_TARGET})
+#: truncates `int / int`, and a torch integer tensor stays one under `+`
+#: and `*`, which a Pyro distribution refuses as a parameter. On them a
+#: conversion to real is not transparent, so `int_to_real(x)` reads back
+#: as `1.0 * x`, which is the same number and a real.
+_INTEGRAL_ARITHMETIC_TARGETS: frozenset[str] = frozenset(
+    {"stan", "pyro", RUNTIME_TARGET}
+)
 
 #: Targets whose arithmetic does not promote an integer operand to a
 #: real one: TensorFlow refuses a product of a float and an int tensor.
 #: On them a conversion to real reads back as an explicit `real(x)`.
 _STRICT_DTYPE_TARGETS: frozenset[str] = frozenset({"edward2"})
 
-#: Integer division and remainder, which truncate toward zero. A target
-#: whose `/` and `%` on two integers do so reads them as the operators;
-#: every other target reads them as these calls, which each renderer
-#: spells with its own truncating division and remainder.
+#: Integer division and remainder truncate toward zero. Stan and the
+#: compiled runtime know the operand types when evaluating their operators.
+#: Other renderers receive explicit calls to preserve the selected semantics.
+_TRUNCATING_OPERATORS: frozenset[str] = frozenset({"stan", RUNTIME_TARGET})
 _TRUNCATING_CALLS: dict[str, str] = {"div_int": "quot", "mod_int": "rem"}
 
 #: Unary primitives the expression language writes as operators.
@@ -247,6 +321,68 @@ _VALUE_TYPES: tuple[type, ...] = tuple(
 )
 
 
+def unrolled_loop(value: IndexFold | IndexScan) -> Value:
+    """A pure loop at a literal extent as one binding per step.
+
+    A plan states a program as straight-line target statements, which
+    have no loop form, so a loop a program reads becomes a statement per
+    intermediate state. Each step reads the state before it by name, so
+    the statements grow linearly in the extent.
+
+    Parameters
+    ----------
+    value : IndexFold | IndexScan
+        The loop; its extent is an index literal.
+
+    Returns
+    -------
+    Value
+        A ``LetValue`` binding the initial state (unless it is a local or
+        a literal) and the state after every step but a fold's last, whose
+        body is that last step for a fold and the stacked states for a
+        scan.
+
+    Raises
+    ------
+    TypeError
+        If the extent is not a literal natural number.
+    """
+    if not (
+        isinstance(value.extent, IndexLiteral) and isinstance(value.extent.value, int)
+    ):
+        raise TypeError("only a loop at a literal extent unrolls")
+    state, index = value.binders
+    bindings: list[LetBinding] = []
+    current: Value = value.initial
+    if not isinstance(current, Var | LiteralValue):
+        start = Local(name=f"{state.name}_0", type=state.type)
+        bindings.append(LetBinding(binder=start, value=current))
+        current = Var(local=start)
+    scan = isinstance(value, IndexScan)
+    states: list[Value] = []
+    for position in range(value.extent.value):
+        step = replace_locals(
+            value.body,
+            {state: current, index: LiteralValue(value=position, type=INT)},
+        )
+        if not scan and position == value.extent.value - 1:
+            # The last state of a fold is the value itself.
+            current = step
+            break
+        following = Local(name=f"{state.name}_{position + 1}", type=state.type)
+        bindings.append(LetBinding(binder=following, value=step))
+        current = Var(local=following)
+        states.append(current)
+    body = (
+        TensorValue(items=tuple(states), result_type=value.result_type)
+        if scan
+        else current
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=value.result_type)
+
+
 class _LetFloater:
     """Hoist the bindings of every :class:`LetValue` in a value to the front.
 
@@ -260,15 +396,22 @@ class _LetFloater:
     the comprehension of its value over the same axis and each read
     becomes that tensor at the index.
 
+    A plan's statements have no loop form, so a plan floater unrolls each
+    loop at a literal extent into a binding per step; the compiled runtime
+    runs a loop as one call and keeps it.
+
     Parameters
     ----------
     occupied : set[str]
         Every name the program already uses, which no hoisted binding
         may take.
+    unroll_loops : bool
+        Whether a loop at a literal extent becomes a binding per step.
     """
 
-    def __init__(self, occupied: set[str]) -> None:
+    def __init__(self, occupied: set[str], *, unroll_loops: bool = True) -> None:
         self.occupied = occupied
+        self.unroll_loops = unroll_loops
 
     def fresh(self, name: str) -> str:
         """A name no statement of the program uses yet.
@@ -388,6 +531,25 @@ class _LetFloater:
                 scope[binding.binder] = Var(local=local)
             inner, body = self.value(value.body, scope)
             return (*hoisted, *inner), body
+        if (
+            self.unroll_loops
+            and isinstance(value, IndexFold | IndexScan)
+            and isinstance(value.extent, IndexLiteral)
+        ):
+            return self.value(unrolled_loop(value), renamed)
+        if isinstance(value, IndexFold | IndexScan):
+            # A kept loop's step reads its own binders, so its bindings
+            # stay inside it; only the initial state's are hoisted.
+            inner, initial = self.value(value.initial, renamed)
+            return inner, value.with_(
+                initial=initial, body=replace_locals(value.body, renamed)
+            )
+        if isinstance(value, Lambda) and isinstance(value.body, Return):
+            # A kernel's function operand reads its own binder, so its
+            # bindings stay inside it, as a kept loop's step's do.
+            return (), value.with_(
+                body=value.body.with_(value=replace_locals(value.body.value, renamed))
+            )
         if isinstance(value, Projection):
             inner, source = self.value(value.value, renamed)
             return inner, _component(source, value.position, value.result_type)
@@ -460,14 +622,21 @@ class _LetFloater:
         -------
         tuple[tuple[LetBinding, ...], Value]
             One binding per hoisted binding, holding the comprehension of
-            its value over the axis, and the comprehension whose body
-            reads each at the index.
+            its value over the axis where the value reads the index and
+            the value itself where it does not, and the comprehension
+            whose body reads each stacked one at the index.
         """
         index = Var(local=value.binder)
         stacked: dict[Local, Value] = {}
         lifted: list[LetBinding] = []
         for binding in hoisted:
             _, bound = self.value(binding.value, stacked)
+            if value.binder.name not in free_local_names(bound):
+                # A binding that reads neither the index nor a binding
+                # stacked over it is the same at every index, so it is
+                # hoisted as it stands.
+                lifted.append(LetBinding(binder=binding.binder, value=bound))
+                continue
             element = binding.binder.type
             split = tensor_shape(element)
             tensor = (
@@ -745,6 +914,155 @@ def _log_prob_call(
     )
 
 
+def _kernel_option(
+    value: KernelOptionValue, cards: dict[str, int], target: str, program: str
+) -> LetExprNode:
+    """A tensor kernel's static option as a literal argument.
+
+    Parameters
+    ----------
+    value : KernelOptionValue
+        The option's value.
+    cards : dict[str, int]
+        The extents of the program's named index variables.
+    target : str
+        The transpile target, for a refusal.
+    program : str
+        The program's name, for a refusal.
+
+    Returns
+    -------
+    LetExprNode
+        A Boolean, string, or numeric literal; an index term evaluated to
+        its extent.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If an index option is not determined by the program's extents.
+    """
+    if isinstance(value, bool):
+        return LetExprBool(value=value)
+    if isinstance(value, str):
+        return LetExprString(value=value)
+    if isinstance(value, int):
+        return LetExprLiteral(value=value, integral=True)
+    if isinstance(value, float):
+        return LetExprLiteral(value=value)
+
+    def extent(size: IndexTerm) -> int:
+        if isinstance(size, IndexLiteral) and isinstance(size.value, int):
+            return size.value
+        if isinstance(size, IndexVariable) and size.name in cards:
+            return cards[size.name]
+        if isinstance(size, IndexSum):
+            return size.constant + sum(extent(term) for term in size.terms)
+        if isinstance(size, IndexProduct):
+            return prod(extent(factor) for factor in size.factors)
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"qiec:kernel-option:{render_static(size)}:{program}"]
+        )
+
+    return LetExprLiteral(value=extent(value), integral=True)
+
+
+#: The targets whose renderers spell a fold or scan as the host library's
+#: own loop primitive (``jax.lax.scan``, ``pytensor.scan``, ``tf.scan``, a
+#: Python loop over PyTorch tensors), so a plan keeps the loop whole rather
+#: than unrolling it.
+NATIVE_LOOP_TARGETS: frozenset[str] = frozenset({"edward2", "numpyro", "pymc", "pyro"})
+
+
+def _host_binders(value: IndexFold | IndexScan) -> IndexFold | IndexScan:
+    """A loop whose binders are renamed to identifiers of a host language.
+
+    Parameters
+    ----------
+    value : IndexFold | IndexScan
+        The loop.
+
+    Returns
+    -------
+    IndexFold | IndexScan
+        The same loop with each binder's name made a host identifier
+        (every character outside letters, digits and ``_`` replaced by
+        ``_``), its reads in the step renamed with it.
+    """
+    renamed = tuple(
+        binder.with_(name=re.sub(r"\W", "_", binder.name)) for binder in value.binders
+    )
+    if renamed == value.binders:
+        return value
+    body = replace_locals(
+        value.body,
+        {
+            binder: Var(local=new)
+            for binder, new in zip(value.binders, renamed, strict=True)
+        },
+    )
+    return value.with_(binders=renamed, body=body)
+
+
+def _index_fold_call(
+    value: IndexFold | IndexScan,
+    cards: dict[str, int],
+    target: str,
+    program: str,
+    families: Mapping[str, DistributionFamily],
+) -> LetExprCall:
+    """A loop as the ``$index_fold`` call a renderer spells as a loop.
+
+    Parameters
+    ----------
+    value : IndexFold | IndexScan
+        The loop, at a literal extent.
+    cards : dict[str, int]
+        The cardinality of each named axis.
+    target : str
+        The target the expression is for.
+    program : str
+        The program, for diagnostics.
+    families : Mapping[str, DistributionFamily]
+        The distribution families in scope.
+
+    Returns
+    -------
+    LetExprCall
+        ``$index_fold(extent, initial, state -> index -> next, collect)``.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the extent is not a literal.
+    """
+    if not (
+        isinstance(value.extent, IndexLiteral) and isinstance(value.extent.value, int)
+    ):
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"qiec:expression:{type(value).__name__}:{program}"]
+        )
+    state, index = value.binders
+    return LetExprCall(
+        func=INDEX_FOLD_CALL,
+        args=(
+            LetExprLiteral(value=value.extent.value, integral=True),
+            _expression(value.initial, cards, target, program, families=families),
+            LetExprLambda(
+                param=state.name,
+                body=LetExprLambda(
+                    param=index.name,
+                    body=_expression(
+                        value.body, cards, target, program, families=families
+                    ),
+                ),
+            ),
+            LetExprLiteral(
+                value=1 if isinstance(value, IndexScan) else 0, integral=True
+            ),
+        ),
+    )
+
+
 def _expression(
     value: Value,
     cards: dict[str, int],
@@ -810,6 +1128,16 @@ def _expression(
             # These checked weight operations retain canonical runtime
             # semantics; they are not unchecked target math-library calls.
             return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
+        if target == "pymc" and value.name in {"eq_string", "ne_string"}:
+            # PyTensor comparisons accept only tensor carriers. The checked
+            # string primitive compares the host strings directly.
+            return LetExprCall(
+                func=value.name,
+                args=tuple(
+                    _expression(argument, cards, target, program, families=families)
+                    for argument in value.arguments
+                ),
+            )
         if value.name == "int_to_real" and target in _INTEGRAL_ARITHMETIC_TARGETS:
             return LetExprBinOp(
                 op="*",
@@ -832,7 +1160,7 @@ def _expression(
                 value.arguments[0], cards, target, program, families=families
             )
         truncating = _TRUNCATING_CALLS.get(value.name)
-        if truncating is not None and target not in _INTEGRAL_ARITHMETIC_TARGETS:
+        if truncating is not None and target not in _TRUNCATING_OPERATORS:
             return LetExprCall(
                 func=truncating,
                 args=tuple(
@@ -869,6 +1197,18 @@ def _expression(
                     ),
                     one,
                     zero,
+                ),
+            )
+        if value.name in _TOWER_CONVERSIONS:
+            builtin, rest = _TOWER_CONVERSIONS[value.name]
+            return spell_builtin(
+                target,
+                builtin,
+                (
+                    _expression(
+                        value.arguments[0], cards, target, program, families=families
+                    ),
+                    *rest,
                 ),
             )
         builtin = PRIMITIVE_BUILTINS.get(value.name)
@@ -935,11 +1275,45 @@ def _expression(
             func=value.operator,
             args=(_expression(value.value, cards, target, program, families=families),),
         )
-    if isinstance(value, CholeskyFactor):
-        return LetExprCall(
-            func="cholesky",
-            args=(_expression(value.value, cards, target, program, families=families),),
+    if isinstance(value, TensorKernel):
+        # The kernel's declaration settles the target before any operand
+        # or option is spelled, so a refusal names the kernel.
+        builtin_spelling(target, value.kernel, len(value.arguments))
+        options = tuple(
+            (option.name, _kernel_option(option.value, cards, target, program))
+            for option in value.options
         )
+        operands = tuple(
+            _kernel_function(argument, cards, target, program, families)
+            if isinstance(argument, Lambda)
+            else _expression(argument, cards, target, program, families=families)
+            for argument in value.arguments
+        )
+        if target not in (RUNTIME_TARGET, NEUTRAL_TARGET):
+            return spell_kernel(
+                target,
+                value.kernel,
+                operands,
+                dict(options),
+                tuple(_tensor_rank(argument) for argument in value.arguments),
+                tuple(_holds_complex(argument) for argument in value.arguments),
+            )
+        return LetExprCall(
+            func=value.kernel,
+            args=(*operands, *(node for _, node in options)),
+            arg_names=(
+                ("",) * len(operands) + tuple(name for name, _ in options)
+                if options
+                else ()
+            ),
+        )
+    if (
+        isinstance(value, Comprehension)
+        and target == RUNTIME_TARGET
+        and compiled_type(value.result_type)
+        and _reads_compiled_types(value)
+    ):
+        return _compiled_call(VALUE_CALL, value)
     if isinstance(value, Comprehension):
         axis = _axis_name_of(value.extent, cards)
         binder = LetFactorBinder(var=value.binder.name, index=TypeName(name=axis))
@@ -968,7 +1342,9 @@ def _expression(
             if isinstance(size, IndexVariable) and size.name in cards:
                 return cards[size.name]
             if isinstance(size, IndexSum):
-                return sum(extent(term) for term in size.terms)
+                return size.constant + sum(extent(term) for term in size.terms)
+            if isinstance(size, IndexProduct):
+                return prod(extent(factor) for factor in size.factors)
             raise UnsupportedConstruct(
                 f"qvr-{target}", [f"qiec:measure-shape:{render_static(size)}:{program}"]
             )
@@ -1009,6 +1385,35 @@ def _expression(
                 ),
             )
         return result
+    if isinstance(value, IndexFold | IndexScan):
+        if target in NATIVE_LOOP_TARGETS:
+            return _index_fold_call(
+                _host_binders(value), cards, target, program, families
+            )
+        if target != RUNTIME_TARGET:
+            return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
+        if not (
+            isinstance(value.extent, IndexLiteral)
+            and isinstance(value.extent.value, int)
+        ):
+            raise UnsupportedConstruct(
+                f"qvr-{target}",
+                [f"qiec:expression:{type(value).__name__}:{program}"],
+            )
+        try:
+            free = loop_free_names(value)
+        except LoopRefused:
+            free = None
+        if free is not None:
+            return LetExprCall(
+                func=LOOP_CALL,
+                args=(
+                    LetExprString(value=serialized(value)),
+                    LetExprLiteral(value=value.extent.value, integral=True),
+                    *(LetExprVar(name=name) for name in free),
+                ),
+            )
+        return _index_fold_call(value, cards, target, program, families)
     if isinstance(value, ConditionalValue):
         if target == RUNTIME_TARGET:
             return LetExprCall(
@@ -1283,7 +1688,7 @@ def free_local_names(value: Value) -> set[str]:
 
 
 def _bound_names(term: Computation | Value) -> set[str]:
-    """The names a term binds: its sequencing, let, and comprehension binders.
+    """The names a term binds: its sequencing, let, loop, function and comprehension binders.
 
     Parameters
     ----------
@@ -1301,6 +1706,10 @@ def _bound_names(term: Computation | Value) -> set[str]:
         item = pending.pop()
         if isinstance(item, Bind | LetBinding | Comprehension):
             found.add(item.binder.name)
+        elif isinstance(item, IndexFold | IndexScan | Loop):
+            found.update(binder.name for binder in item.binders)
+        elif isinstance(item, Lambda):
+            found.add(item.parameter.name)
         if isinstance(item, tuple):
             pending.extend(item)
         elif isinstance(item, QiecModel):
@@ -1388,14 +1797,19 @@ def inline_call(
     result_type: TypeExpr,
     computations: Callees,
     active: tuple[str, ...] = (),
+    static_arguments: tuple[StaticArgument, ...] = (),
 ) -> Value:
     """A pure computation's call as one value, its calls inlined in turn.
 
     The body is read at the arguments: a parameter whose argument is a
-    variable or a literal is read in place, unless a binder of the body
-    has a name the argument reads, and any other argument is bound
-    first. A pure computation the body calls is inlined the same way,
-    and an ``if`` between pure branches is ``select`` of its branches.
+    variable, a literal, or a function value is read in place, unless a
+    binder of the body has a name the argument reads, and any other
+    argument is bound first. A pure computation the body calls is
+    inlined the same way, its static arguments substituted into its
+    body; an application of a function value the body knows is the
+    function's body at the argument; a loop whose step is pure is the
+    fold or scan of that step's value; and an ``if`` between pure
+    branches is ``select`` of its branches.
 
     Parameters
     ----------
@@ -1410,6 +1824,9 @@ def inline_call(
     active : tuple[str, ...]
         The computations whose bodies enclose this call, outermost
         first, which the call may not reenter.
+    static_arguments : tuple[StaticArgument, ...]
+        The call's static arguments, one per binder of the callee's
+        telescope.
 
     Returns
     -------
@@ -1421,18 +1838,14 @@ def inline_call(
     Raises
     ------
     CallNotLowered
-        If the callee takes static arguments, is reentered, makes a
-        request (``effects`` set), installs a handler that is not
-        discharged, branches with ``case``, or chooses with ``if`` between
-        values ``select`` cannot.
+        If the static arguments do not instantiate the callee's
+        telescope, the callee is reentered, makes a request (``effects``
+        set), installs a handler that is not discharged, branches with
+        ``case``, applies a function value it does not know, or chooses
+        with ``if`` between values ``select`` cannot.
     """
     if callee.name in active:
         raise CallNotLowered(recursion_reason((*active, callee.name)))
-    if callee.telescope:
-        raise CallNotLowered(
-            f"passes static arguments to `{callee.name}`, which the compiled "
-            f"runtime does not instantiate in a call"
-        )
     if len(arguments) != len(callee.parameters):
         raise CallNotLowered(
             f"passes {len(arguments)} argument(s) to `{callee.name}`, which "
@@ -1443,18 +1856,43 @@ def inline_call(
             f"calls `{callee.name}`, which makes requests", effects=True
         )
     callee = computations.for_inlining(callee)
-    captured = _bound_names(callee.body)
+    parameters = callee.parameters
+    body_term = callee.body
+    if callee.telescope or static_arguments:
+        try:
+            substitution = instantiate_telescope(callee.telescope, static_arguments)
+        except (TypeError, ValueError) as error:
+            raise CallNotLowered(
+                f"passes static arguments to `{callee.name}` that do not "
+                f"instantiate its telescope: {error}"
+            ) from error
+        parameters = tuple(
+            substitute_local(parameter, substitution) for parameter in parameters
+        )
+        body_term = substitute_computation(body_term, substitution)
+    captured = _bound_names(body_term) | {parameter.name for parameter in parameters}
     replaced: dict[Local, Value] = {}
     bindings: list[LetBinding] = []
-    for parameter, argument in zip(callee.parameters, arguments, strict=True):
+    for parameter, argument in zip(parameters, arguments, strict=True):
         if isinstance(argument, Var | LiteralValue) and not (
-            free_local_names(argument) & captured
+            free_local_names(argument) & (captured - {parameter.name})
         ):
+            replaced[parameter] = argument
+        elif _is_closure(argument):
+            # A function value, or a closure's constructor, is read where
+            # the body applies or analyzes it; the names it reads must not
+            # be rebound around it.
+            bound = {argument.parameter.name} if isinstance(argument, Lambda) else set()
+            if free_local_names(argument) & captured - bound:
+                raise CallNotLowered(
+                    f"passes `{callee.name}` a function that reads a name "
+                    f"`{callee.name}` rebinds"
+                )
             replaced[parameter] = argument
         else:
             bindings.append(LetBinding(binder=parameter, value=argument))
     body = computation_value(
-        callee.body, replaced, result_type, callee, computations, (*active, callee.name)
+        body_term, replaced, result_type, callee, computations, (*active, callee.name)
     )
     if not bindings:
         return body
@@ -1502,6 +1940,7 @@ def computation_value(
         effects.
     """
     bindings: list[LetBinding] = []
+    scope = dict(replaced)
     node = term
     while isinstance(node, Bind):
         first = node.first
@@ -1517,19 +1956,469 @@ def computation_value(
                 then=Bind(binder=node.binder, first=first.then, then=node.then),
             )
             continue
-        bindings.append(
-            LetBinding(
-                binder=node.binder,
-                value=_step_value(
-                    first, replaced, node.binder.type, owner, computations, active
-                ),
+        value = _step_value(first, scope, node.binder.type, owner, computations, active)
+        known = _known_function(value)
+        if known is None:
+            bindings.append(LetBinding(binder=node.binder, value=value))
+        else:
+            # A step whose value is a function value is known where the
+            # rest of the body applies it or passes it on: the binder
+            # stands for the function, after the bindings it reads.
+            prefix, function = known
+            prefix, function = _hoisted(
+                prefix, function, node.binder.name, bindings, node.then
             )
-        )
+            if free_local_names(function) & _bound_names(node.then):
+                raise CallNotLowered(
+                    f"binds a function value in `{owner.name}` that reads a "
+                    f"name the rest of the body rebinds"
+                )
+            bindings.extend(prefix)
+            scope[node.binder] = function
         node = node.then
-    result = _step_value(node, replaced, result_type, owner, computations, active)
+    result = _step_value(node, scope, result_type, owner, computations, active)
     if not bindings:
         return result
     return LetValue(bindings=tuple(bindings), body=result, result_type=result_type)
+
+
+def _hoisted(
+    prefix: tuple[LetBinding, ...],
+    function: Value,
+    owner: str,
+    bindings: list[LetBinding],
+    rest: Computation | Value,
+) -> tuple[tuple[LetBinding, ...], Value]:
+    """A known function's bindings renamed apart before they are hoisted.
+
+    Two closures made by one computation bind its parameters under the
+    same locals; hoisted side by side, the second's bindings would shadow
+    the first's, and the first would read the second's captures. Each
+    hoisted binder is renamed to a name no binding so far, no binding of
+    the rest of the body, and no name the function reads takes.
+
+    Parameters
+    ----------
+    prefix : tuple[LetBinding, ...]
+        The bindings the function reads, outermost first.
+    function : Value
+        The function.
+    owner : str
+        The name of the binder the function is bound to, which the fresh
+        names carry.
+    bindings : list[LetBinding]
+        The bindings hoisted so far.
+    rest : Computation | Value
+        The rest of the body.
+
+    Returns
+    -------
+    tuple[tuple[LetBinding, ...], Value]
+        The renamed bindings and the function reading them.
+    """
+    taken = {binding.binder.name for binding in bindings} | _bound_names(rest)
+    taken |= free_local_names(function)
+    for binding in prefix:
+        taken |= free_local_names(binding.value)
+    renames: dict[Local, Value] = {}
+    renamed: list[LetBinding] = []
+    for binding in prefix:
+        base = f"{binding.binder.name}__{owner}"
+        name = base
+        serial = 0
+        while name in taken:
+            serial += 1
+            name = f"{base}_{serial}"
+        taken.add(name)
+        fresh = Local(name=name, type=binding.binder.type)
+        renamed.append(
+            LetBinding(binder=fresh, value=replace_locals(binding.value, renames))
+        )
+        renames[binding.binder] = Var(local=fresh)
+    return tuple(renamed), replace_locals(function, renames)
+
+
+def _tensor_rank(value: Value) -> int | None:
+    """The number of axes of a value's stated tensor type.
+
+    Parameters
+    ----------
+    value : Value
+        A kernel operand.
+
+    Returns
+    -------
+    int | None
+        The rank: a tensor's number of dimensions, and none for a number
+        or another applied type that is not a tensor; ``None`` when the
+        value states no type, or a tensor whose shape is not literal.
+    """
+    stated = annotated_type(value)
+    if not isinstance(stated, TypeApplication):
+        return None
+    if stated.constructor != TENSOR_CONSTRUCTOR:
+        return 0
+    shape = tensor_shape(stated)
+    return None if shape is None else len(shape[1])
+
+
+def _holds_complex(value: Value) -> bool:
+    """Whether a value's stated type holds complex numbers.
+
+    Parameters
+    ----------
+    value : Value
+        A kernel operand.
+
+    Returns
+    -------
+    bool
+        True for a complex number or a tensor of them.
+    """
+    stated = annotated_type(value)
+    if stated == COMPLEX:
+        return True
+    if isinstance(stated, TypeApplication) and stated.constructor == TENSOR_CONSTRUCTOR:
+        # The tensor constructor's first argument is the element type.
+        return stated.arguments[0] == COMPLEX
+    return False
+
+
+def _is_static(value: Value) -> bool:
+    """Whether a value is known where it is read, so it may be read in place.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        True for a variable, a literal, a function value, and a
+        constructor whose fields are such values (as a closure is, its
+        fields the locals it captures).
+    """
+    if isinstance(value, Var | LiteralValue | Lambda):
+        return True
+    if isinstance(value, ConstructorValue):
+        return all(_is_static(field) for field in value.fields)
+    return False
+
+
+def _is_closure(value: Value) -> bool:
+    """Whether a value is a function known up to choices made at run time.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        True for a function value, a constructor whose fields are known
+        in place (a closure after closure conversion), and bindings or a
+        conditional around such values: every function the value may be
+        is known, and which one is chosen by the conditionals.
+    """
+    if isinstance(value, Lambda):
+        return True
+    if isinstance(value, ConstructorValue):
+        return _is_static(value)
+    if isinstance(value, LetValue):
+        return _is_closure(value.body)
+    if isinstance(value, ConditionalValue):
+        return _is_closure(value.then) and _is_closure(value.otherwise)
+    return False
+
+
+def _known_function(value: Value) -> tuple[tuple[LetBinding, ...], Value] | None:
+    """A step's value as the bindings it makes around a known function.
+
+    Parameters
+    ----------
+    value : Value
+        The value of a step.
+
+    Returns
+    -------
+    tuple[tuple[LetBinding, ...], Value] | None
+        The bindings, outermost first, and the closure they surround (see
+        `_is_closure`), or a tuple carrying closures whose other items
+        are bound among the bindings (see `_carries_function`); ``None``
+        when the value is neither.
+    """
+    prefix: list[LetBinding] = []
+    while isinstance(value, LetValue):
+        prefix.extend(value.bindings)
+        value = value.body
+    if _is_closure(value):
+        return tuple(prefix), value
+    if isinstance(value, TupleValue) and any(
+        _carries_function(item) for item in value.items
+    ):
+        # A tuple that carries a function, as a record of functions does
+        # after elimination: its other items are bound first, so the
+        # tuple is known item by item where it is projected.
+        items: list[Value] = []
+        for position, item in enumerate(value.items):
+            if _carries_function(item) or _is_static(item):
+                items.append(item)
+                continue
+            stated = annotated_type(item)
+            if stated is None:
+                return None
+            binder = Local(name=f"item{position}", type=stated)
+            prefix.append(LetBinding(binder=binder, value=item))
+            items.append(Var(local=binder))
+        return tuple(prefix), TupleValue(
+            items=tuple(items), result_type=value.result_type
+        )
+    return None
+
+
+def _carries_function(value: Value) -> bool:
+    """Whether a value is a function, or a tuple holding one, known in place.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        True for a closure (see `_is_closure`) and for a tuple whose items
+        are closures, such tuples, or values known in place, at least one
+        of them carrying a function.
+    """
+    if _is_closure(value):
+        return True
+    if isinstance(value, TupleValue):
+        return any(_carries_function(item) for item in value.items) and all(
+            _carries_function(item) or _is_static(item) for item in value.items
+        )
+    return False
+
+
+def _case_value(
+    term: Case,
+    replaced: Mapping[Local, Value],
+    result_type: TypeExpr,
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """A ``case`` on a constructor known where it is analyzed, reduced.
+
+    Parameters
+    ----------
+    term : Case
+        The case analysis.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for; the
+        scrutinee must read as a constructor through it.
+    result_type : TypeExpr
+        The type of the case's result.
+    owner : NamedComputation
+        The computation whose body holds the case.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the case, the owner last.
+
+    Returns
+    -------
+    Value
+        The selected branch's value, its fields read as the constructor's.
+
+    Raises
+    ------
+    CallNotLowered
+        If the scrutinee is not a constructor known where it is analyzed
+        (a value chosen at run time), or no branch matches it, or the
+        selected branch cannot be read as a value.
+    """
+    return _analyzed(
+        replace_locals(term.scrutinee, replaced),
+        term,
+        replaced,
+        result_type,
+        owner,
+        computations,
+        active,
+    )
+
+
+def _analyzed(
+    scrutinee: Value,
+    term: Case,
+    replaced: Mapping[Local, Value],
+    result_type: TypeExpr,
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """A ``case`` on a closure, distributed over the closure's choices.
+
+    A conditional between closures is analyzed in each branch, under the
+    same condition, and bindings around a closure stay around its
+    analysis; the conditional of the result is lazy, as the one it
+    replaces, so only the chosen branch runs.
+
+    Parameters
+    ----------
+    scrutinee : Value
+        The value analyzed, its locals read through ``replaced``.
+    term : Case
+        The case analysis.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for.
+    result_type : TypeExpr
+        The type of the case's result.
+    owner : NamedComputation
+        The computation whose body holds the case.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the case, the owner last.
+
+    Returns
+    -------
+    Value
+        The analysis's value.
+
+    Raises
+    ------
+    CallNotLowered
+        As `_case_value` does.
+    """
+    if isinstance(scrutinee, LetValue):
+        return LetValue(
+            bindings=scrutinee.bindings,
+            body=_analyzed(
+                scrutinee.body, term, replaced, result_type, owner, computations, active
+            ),
+            result_type=result_type,
+        )
+    if isinstance(scrutinee, ConditionalValue):
+        return ConditionalValue(
+            condition=scrutinee.condition,
+            then=_analyzed(
+                scrutinee.then, term, replaced, result_type, owner, computations, active
+            ),
+            otherwise=_analyzed(
+                scrutinee.otherwise,
+                term,
+                replaced,
+                result_type,
+                owner,
+                computations,
+                active,
+            ),
+            result_type=result_type,
+        )
+    if isinstance(scrutinee, Projection):
+        projected = _projected(scrutinee)
+        if projected is not None:
+            return _analyzed(
+                projected, term, replaced, result_type, owner, computations, active
+            )
+    if not isinstance(scrutinee, ConstructorValue):
+        raise CallNotLowered(
+            f"branches on a family value with `case` in `{owner.name}`"
+            f"{origin_line(term)}; the compiled runtime lowers only an `if` "
+            f"whose branches are pure, as `select`, and a `case` on a "
+            f"constructor known where it is analyzed"
+        )
+    matching = [
+        branch
+        for branch in term.branches
+        if branch.constructor == scrutinee.constructor
+    ]
+    if not matching:
+        raise CallNotLowered(
+            f"branches with `case` in `{owner.name}`{origin_line(term)} on a "
+            f"constructor no branch matches"
+        )
+    branch = matching[0]
+    if branch.static_arguments != scrutinee.static_arguments:
+        raise CallNotLowered(
+            f"branches with `case` in `{owner.name}`{origin_line(term)} on a "
+            f"constructor whose static arguments the branch rebinds"
+        )
+    scope = dict(replaced)
+    captured = _bound_names(branch.body)
+    bindings: list[LetBinding] = []
+    for local, field in zip(branch.fields, scrutinee.fields, strict=True):
+        if _is_static(field) and not (free_local_names(field) & captured):
+            scope[local] = field
+        else:
+            bindings.append(LetBinding(binder=local, value=field))
+    body = computation_value(
+        branch.body, scope, result_type, owner, computations, active
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
+
+
+def _projected(value: Projection) -> Value | None:
+    """A projection of a tuple known in place, reduced to its item.
+
+    Parameters
+    ----------
+    value : Projection
+        The projection.
+
+    Returns
+    -------
+    Value | None
+        The item, through any bindings and conditionals around the tuple,
+        or ``None`` when the projected value is not such a tuple.
+    """
+    inner = value.value
+    if isinstance(inner, Projection):
+        reduced = _projected(inner)
+        if reduced is None:
+            return None
+        inner = reduced
+    if isinstance(inner, TupleValue):
+        return inner.items[value.position]
+    if isinstance(inner, LetValue):
+        body = _projected(
+            Projection(
+                value=inner.body, position=value.position, result_type=value.result_type
+            )
+        )
+        if body is None:
+            return None
+        return LetValue(
+            bindings=inner.bindings, body=body, result_type=value.result_type
+        )
+    if isinstance(inner, ConditionalValue):
+        then = _projected(
+            Projection(
+                value=inner.then, position=value.position, result_type=value.result_type
+            )
+        )
+        otherwise = _projected(
+            Projection(
+                value=inner.otherwise,
+                position=value.position,
+                result_type=value.result_type,
+            )
+        )
+        if then is None or otherwise is None:
+            return None
+        return ConditionalValue(
+            condition=inner.condition,
+            then=then,
+            otherwise=otherwise,
+            result_type=value.result_type,
+        )
+    return None
 
 
 def _step_value(
@@ -1572,7 +2461,13 @@ def _step_value(
             term.body, replaced, result_type, owner, computations, active
         )
     if isinstance(term, Return):
-        return replace_locals(term.value, replaced)
+        return _kernel_bodies(
+            replace_locals(term.value, replaced),
+            replaced,
+            owner,
+            computations,
+            active,
+        )
     if isinstance(term, Call):
         callee = computations.get(term.name)
         if callee is None:
@@ -1586,6 +2481,25 @@ def _step_value(
             result_type,
             computations,
             active,
+            term.static_arguments,
+        )
+    if isinstance(term, Apply):
+        return _applied_value(term, replaced, result_type, owner, computations, active)
+    if isinstance(term, Loop):
+        # A loop whose step is pure is the fold, or the scan, of the
+        # step's value: the extent stays an index term, so the value's
+        # size does not depend on it.
+        state = term.binders[0]
+        body = computation_value(
+            term.body, replaced, state.type, owner, computations, active
+        )
+        node = IndexScan if term.collect else IndexFold
+        return node(
+            binders=term.binders,
+            extent=term.extent,
+            initial=replace_locals(term.initial, replaced),
+            body=body,
+            result_type=term.result_type,
         )
     if isinstance(term, If):
         condition = replace_locals(term.condition, replaced)
@@ -1609,17 +2523,331 @@ def _step_value(
             effects=True,
         )
     if isinstance(term, Case):
-        raise CallNotLowered(
-            f"branches on a family value with `case` in `{owner.name}`"
-            f"{origin_line(term)}; the compiled runtime lowers only an `if` "
-            f"whose branches are pure, as `select`"
-        )
+        return _case_value(term, replaced, result_type, owner, computations, active)
     if isinstance(term, Handle | NewInstance | Resume):
         raise CallNotLowered(handled_reason(owner, computations))
     raise CallNotLowered(
         f"runs a {type(term).__name__} in `{owner.name}`, which the compiled "
         f"runtime has no step for"
     )
+
+
+def _kernel_bodies(
+    value: Value,
+    replaced: Mapping[Local, Value],
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """A value whose kernels' function operands are read as values.
+
+    A kernel's function operand is a lambda written in place, whose body
+    is a computation: the body is read as one value under the lambda's
+    binder, as a loop's step is, the locals it captures read through
+    ``replaced``.
+
+    Parameters
+    ----------
+    value : Value
+        The value, its own locals already read through ``replaced``.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for.
+    owner : NamedComputation
+        The computation whose body holds the value.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the value, the owner last.
+
+    Returns
+    -------
+    Value
+        The value, each kernel function operand's body a ``Return`` of
+        the body's value.
+
+    Raises
+    ------
+    CallNotLowered
+        If a function operand's body cannot be read as a value.
+    """
+    if not any(isinstance(node, TensorKernel) for node in nodes(value)):
+        return value
+
+    def rewrite(term: _ValueTerm) -> _ValueTerm:
+        """Read the bodies of the function operands in one term.
+
+        Parameters
+        ----------
+        term : _ValueTerm
+            The term.
+
+        Returns
+        -------
+        _ValueTerm
+            The rewritten term.
+        """
+        if isinstance(term, tuple):
+            return tuple(rewrite(item) for item in term)
+        if isinstance(term, TensorKernel):
+            arguments = []
+            for argument in term.arguments:
+                # Only a function slot holds a lambda, by the kernel's
+                # typing rule.
+                if isinstance(argument, Lambda):
+                    function_type = cast(FunctionType, argument.result_type)
+                    scope = {
+                        local: item
+                        for local, item in replaced.items()
+                        if local != argument.parameter
+                    }
+                    body = computation_value(
+                        argument.body,
+                        scope,
+                        function_type.result,
+                        owner,
+                        computations,
+                        active,
+                    )
+                    arguments.append(argument.with_(body=Return(value=body)))
+                else:
+                    arguments.append(cast(Value, rewrite(argument)))
+            return term.with_(arguments=tuple(arguments))
+        if isinstance(term, _VALUE_RECORDS):
+            record = cast("Value | LetBinding", term)
+            changes: dict[str, _ValueTerm] = {}
+            for name in type(record).__field_specs__:
+                current = getattr(record, name)
+                if isinstance(current, (tuple, *_VALUE_RECORDS)):
+                    changes[name] = rewrite(current)
+            return record.with_(**changes) if changes else record
+        return term
+
+    return cast(Value, rewrite(value))
+
+
+def _kernel_function(
+    function: Lambda,
+    cards: dict[str, int],
+    target: str,
+    program: str,
+    families: Mapping[str, DistributionFamily],
+) -> LetExprNode:
+    """A kernel's function operand as the compiled runtime builds it.
+
+    The runtime builds a lambda as a function that names the tensors it
+    captures, which the kernel reads as its explicit parameters.
+
+    Parameters
+    ----------
+    function : Lambda
+        The operand, its body a ``Return`` of a value (see
+        `_kernel_bodies`).
+    cards : dict[str, int]
+        The cardinality of each finite object.
+    target : str
+        The target, which must be the compiled runtime.
+    program : str
+        The program's name, for diagnostics.
+    families : Mapping[str, DistributionFamily]
+        The distribution families.
+
+    Returns
+    -------
+    LetExprNode
+        The lambda.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target is not the compiled runtime, or the body was not
+        read as a value.
+    """
+    if target != RUNTIME_TARGET or not isinstance(function.body, Return):
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"qiec:expression:Lambda:{program}"]
+        )
+    if (
+        compiled_type(function.parameter.type)
+        and compiled_type(_value_type(function.body.value))
+        and _reads_compiled_types(function)
+    ):
+        return _compiled_call(FUNCTION_CALL, function)
+    return LetExprLambda(
+        param=function.parameter.name,
+        body=_expression(
+            function.body.value, cards, target, program, families=families
+        ),
+    )
+
+
+def compiles_tables(value: Value) -> bool:
+    """Whether the compiled runtime compiles every comprehension of a value.
+
+    A comprehension is compiled when it maps to tensors of numbers and
+    reads only numbers, tensors of numbers and products of them from
+    outside (`quivers.qiec.loops.compiled_type`); one over records, laws
+    or text is built an entry at a time.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether it has a comprehension and each is compiled.
+    """
+    tables = [item for item in nodes(value) if isinstance(item, Comprehension)]
+    return bool(tables) and all(
+        compiled_type(table.result_type) and _reads_compiled_types(table)
+        for table in tables
+    )
+
+
+def _reads_compiled_types(term: Value) -> bool:
+    """Whether every local a term reads from outside holds a compiled type.
+
+    Parameters
+    ----------
+    term : Value
+        The term.
+
+    Returns
+    -------
+    bool
+        Whether each is a number, a tensor of numbers, or a product of them
+        (`quivers.qiec.loops.compiled_type`).
+    """
+    return all(compiled_type(local.type) for local in reads(term))
+
+
+def _compiled_call(call: str, term: Value) -> LetExprCall:
+    """A value or function the compiled runtime computes as compiled torch code.
+
+    The compiled runtime compiles the term once, when it compiles the
+    program, after resolving its extents to the sizes of the objects they
+    name (`quivers.qiec.loops.compile_value`).
+
+    Parameters
+    ----------
+    call : str
+        `VALUE_CALL` for a value, `FUNCTION_CALL` for a function value.
+    term : Value
+        The value, or the ``Lambda`` whose body returns one.
+
+    Returns
+    -------
+    LetExprCall
+        The call of the serialized term on the locals it reads, by name.
+    """
+    return LetExprCall(
+        func=call,
+        args=(
+            LetExprString(value=serialized(term)),
+            *(
+                LetExprVar(name=name)
+                for name in sorted(local.name for local in reads(term))
+            ),
+        ),
+    )
+
+
+def _value_type(value: Value) -> TypeExpr:
+    """The type of a value term.
+
+    Parameters
+    ----------
+    value : Value
+        The term.
+
+    Returns
+    -------
+    TypeExpr
+        Its type.
+    """
+    if isinstance(value, Var):
+        return value.local.type
+    if isinstance(value, LiteralValue):
+        return value.type
+    return value.result_type
+
+
+def _applied_value(
+    term: Apply,
+    replaced: Mapping[Local, Value],
+    result_type: TypeExpr,
+    owner: NamedComputation,
+    computations: Callees,
+    active: tuple[str, ...],
+) -> Value:
+    """An application of a known pure function value as one value.
+
+    Parameters
+    ----------
+    term : Apply
+        The application.
+    replaced : Mapping[Local, Value]
+        The value each of the owner's locals read so far stands for; the
+        function must read as a [`Lambda`][quivers.qiec.Lambda] through it.
+    result_type : TypeExpr
+        The type of the application's result.
+    owner : NamedComputation
+        The computation whose body holds the application.
+    computations : Callees
+        The module's computations.
+    active : tuple[str, ...]
+        The computations whose bodies enclose the application.
+
+    Returns
+    -------
+    Value
+        The function's body at the argument.
+
+    Raises
+    ------
+    CallNotLowered
+        If the application performs a request, its function is not a
+        function value known where it is applied, or the function is
+        reentered, or its body cannot be read as a value.
+    """
+    if term.effects.entries:
+        raise CallNotLowered(
+            f"applies a function that makes requests in `{owner.name}`"
+            f"{origin_line(term)}",
+            effects=True,
+        )
+    function = replace_locals(term.function, replaced)
+    if not isinstance(function, Lambda):
+        raise CallNotLowered(
+            f"applies a function value in `{owner.name}`{origin_line(term)} "
+            f"that is not known where it is applied, so the compiled runtime "
+            f"cannot read the application as steps"
+        )
+    if function.name in active:
+        raise CallNotLowered(recursion_reason((*active, function.name)))
+    argument = replace_locals(term.argument, replaced)
+    captured = _bound_names(function.body)
+    parameter = function.parameter
+    inner: dict[Local, Value] = {}
+    bindings: list[LetBinding] = []
+    if isinstance(argument, Var | LiteralValue | Lambda) and not (
+        free_local_names(argument) & captured
+    ):
+        inner[parameter] = argument
+    else:
+        bindings.append(LetBinding(binder=parameter, value=argument))
+    body = computation_value(
+        function.body,
+        inner,
+        result_type,
+        owner,
+        computations,
+        (*active, function.name),
+    )
+    if not bindings:
+        return body
+    return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
 
 
 def recursion_reason(chain: tuple[str, ...]) -> str:

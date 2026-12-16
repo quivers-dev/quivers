@@ -34,8 +34,8 @@ checks of the posterior failed, as reported below.
 #   s_t  ~ Normal(A s_{t-1} + a, diag exp(B s_{t-1} + b))
 #   o_t  ~ Normal(C s_t + c, diag exp(D s_t + d))
 #
-# The weights are point estimates; the states s@0, s@1, ... are the
-# latent sites, one per position.
+# The weights are point estimates; the states are one latent site s,
+# stacked over the positions.
 
 object Tick : Real 1
 object State : Real 2
@@ -71,7 +71,7 @@ $$
 
 Here the second argument of $\mathcal{N}$ is the covariance. The networks output log standard deviations, so doubling them before exponentiation gives the diagonal variances.
 
-The learned weight of `transition` is the stacked matrix $[A; B]$ with bias $[a; b]$, and likewise $[C; D]$ and $[c; d]$ for `emission`. When $B$ and $D$ are zero the noise is constant and the model is the linear-Gaussian state-space model of the [Kalman filter](linear-gaussian-ssm.md) [@kalman1960filtering], whose state posterior is Gaussian with means the smoother computes. With $B$ or $D$ nonzero the model is heteroscedastic, and its posterior has no closed form. The program has no driver. The scan's entries, `Tick`, only set the length of the sequence. Each input row is one run, with the states drawn at the sites `s@0`, `s@1`, and so on and the observations `o` scored at every position.
+The learned weight of `transition` is the stacked matrix $[A; B]$ with bias $[a; b]$, and likewise $[C; D]$ and $[c; d]$ for `emission`. When $B$ and $D$ are zero the noise is constant and the model is the linear-Gaussian state-space model of the [Kalman filter](linear-gaussian-ssm.md) [@kalman1960filtering], whose state posterior is Gaussian with means the smoother computes. With $B$ or $D$ nonzero the model is heteroscedastic, and its posterior has no closed form. The program has no driver. The scan's entries, `Tick`, only set the length of the sequence. Each input row is one run, with the states drawn at the stacked site `s`, of shape `(runs, T, 2)`, and the observations `o` scored at every position. [`Program.run`][quivers.program.Program.run] takes the state trajectory for one run under `s`, with shape `(T, 2)`.
 
 ## Walkthrough
 
@@ -158,7 +158,7 @@ observations = torch.randn(runs, length, OBS, generator=generator)
 recorded = trace(model, ticks, observations={"o": observations})
 w = weights(model)
 for r in range(runs):
-    states = torch.stack([recorded.sites[f"s@{t}"].value[r] for t in range(length)]).double().detach()
+    states = recorded.sites["s"].value[r].double().detach()
     expected = oracle(w, length, states, observations[r].double())
     got = float(recorded.log_joint[r].detach())
     wrong = {
@@ -172,7 +172,7 @@ for r in range(runs):
             "o": host(observations[r].double()),
             **{k: host(v) for k, v in w.items()},
         },
-        sites={f"s@{t}": host(states[t]) for t in range(length)},
+        sites={"s": host(states)},
         seed=0,
     )
     print(f"run {r}: compiled {got:.6f}, reference {run.log_joint:.9f}, oracle {expected:.9f}; "
@@ -257,7 +257,7 @@ optimizer = torch.optim.LBFGS([path], max_iter=200, line_search_fn="strong_wolfe
 
 def closure():
     optimizer.zero_grad()
-    loss = -model.log_joint(x, {**data, **{f"s@{t}": path[t][None] for t in range(length)}}).sum()
+    loss = -model.log_joint(x, {**data, "s": path[None]}).sum()
     loss.backward()
     return loss
 

@@ -63,7 +63,10 @@ def response_distribution(recorded: Trace, response: str) -> Distribution:
     TypeError
         If the response does not expose a native distribution.
     """
-    sampleable = recorded.sites[response].sampleable
+    site = recorded.sites.get(response)
+    if site is None:
+        site = recorded.occurrences[response]
+    sampleable = site.sampleable
     if sampleable is None:
         raise TypeError("the response has no native conditional distribution")
     if isinstance(sampleable, FiniteSampleable):

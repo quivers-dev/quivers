@@ -227,3 +227,185 @@ def _qvr_bool_not(value):
     if isinstance(value, bool):
         return not value
     return pymc.pytensorf.pt.invert(value)
+
+
+def _qvr_index_fold(extent, state, step, collect):
+    # A pure step at every index as one `pytensor.scan`: `step(state)(index)`
+    # is the next state; the states after every step stacked, or the last.
+    # The carried state takes the dtype one step gives it, and the model's
+    # random variables enter as non-sequences, so the step reads their
+    # values rather than drawing them again inside the loop.
+    pt = pymc.pytensorf.pt
+    initial = pt.as_tensor(state)
+    initial = pt.cast(initial, pt.as_tensor(step(initial)(0)).dtype)
+    states = pymc.pytensorf.pytensor.scan(
+        fn=lambda index, current, *captured: step(current)(index),
+        sequences=[pt.arange(extent)],
+        outputs_info=[initial],
+        non_sequences=list(pymc.modelcontext(None).basic_RVs),
+        return_updates=False,
+    )
+    return states if collect else states[-1]
+
+
+# The dense linear-algebra builtins PyTensor computes by composition. Each
+# reads its operands as tensors, so data arrays and model variables both
+# serve, and each keeps the leading batch axes. A self-adjoint operand is
+# read from its lower triangle, as the builtin reads it.
+
+
+def _qvr_linalg_transposed(a):
+    return pymc.pytensorf.pt.swapaxes(a, -1, -2)
+
+
+def _qvr_linalg_lower_symmetric(a):
+    pt = pymc.pytensorf.pt
+    a = pt.as_tensor(a)
+    lower = pt.tril(a)
+    return lower + _qvr_linalg_transposed(pt.tril(a, -1))
+
+
+def _qvr_linalg_vector_rhs(a, b):
+    # A right-hand side is a tensor of vectors when it has one axis or the
+    # axes of the matrices without their last, as far as shapes are known.
+    if b.ndim == 1:
+        return True
+    if b.ndim != a.ndim - 1:
+        return False
+    return all(
+        left is None or right is None or left == right
+        for left, right in zip(b.type.shape, a.type.shape[:-1])
+    )
+
+
+def _qvr_linalg_adjoint(a):
+    pt = pymc.pytensorf.pt
+    return pt.conj(_qvr_linalg_transposed(pt.as_tensor(a)))
+
+
+def _qvr_linalg_outer(u, v):
+    pt = pymc.pytensorf.pt
+    return pt.as_tensor(u)[..., :, None] * pt.as_tensor(v)[..., None, :]
+
+
+def _qvr_linalg_logdet_pd(a):
+    pt = pymc.pytensorf.pt
+    factor = pt.linalg.cholesky(pt.as_tensor(a))
+    return 2.0 * pt.sum(pt.log(pt.diagonal(factor, axis1=-2, axis2=-1)), axis=-1)
+
+
+def _qvr_linalg_cholesky_solve(factor, b, lower=True):
+    pt = pymc.pytensorf.pt
+    factor, b = pt.as_tensor(factor), pt.as_tensor(b)
+    vector = _qvr_linalg_vector_rhs(factor, b)
+    return pt.linalg.cho_solve((factor, lower), b, b_ndim=1 if vector else 2)
+
+
+def _qvr_linalg_svd(a, full=False):
+    # The factors u, s and v with a = u diag(s) v^*, where PyTensor returns
+    # v^*.
+    pt = pymc.pytensorf.pt
+    u, s, vh = pt.linalg.svd(pt.as_tensor(a), full_matrices=full, compute_uv=True)
+    return u, s, pt.conj(_qvr_linalg_transposed(vh))
+
+
+def _qvr_linalg_kept(s, rtol):
+    # The singular values above rtol times the largest.
+    pt = pymc.pytensorf.pt
+    return pt.gt(s, pt.as_tensor(rtol)[..., None] * pt.max(s, axis=-1, keepdims=True))
+
+
+def _qvr_linalg_pinv(a, rtol, hermitian=False):
+    pt = pymc.pytensorf.pt
+    a = _qvr_linalg_lower_symmetric(a) if hermitian else pt.as_tensor(a)
+    u, s, vh = pt.linalg.svd(a, full_matrices=False, compute_uv=True)
+    inverse = pt.switch(_qvr_linalg_kept(s, rtol), 1.0 / s, 0.0)
+    return (
+        pt.conj(_qvr_linalg_transposed(vh))
+        * inverse[..., None, :]
+        @ pt.conj(_qvr_linalg_transposed(u))
+    )
+
+
+def _qvr_linalg_lstsq(a, b, rtol):
+    pt = pymc.pytensorf.pt
+    a, b = pt.as_tensor(a), pt.as_tensor(b)
+    pseudo_inverse = _qvr_linalg_pinv(a, rtol)
+    if _qvr_linalg_vector_rhs(a, b):
+        return pt.sum(pseudo_inverse * b[..., None, :], axis=-1)
+    return pseudo_inverse @ b
+
+
+def _qvr_linalg_matrix_rank(a, rtol):
+    pt = pymc.pytensorf.pt
+    s = pt.linalg.svd(pt.as_tensor(a), full_matrices=False, compute_uv=False)
+    return pt.sum(_qvr_linalg_kept(s, rtol), axis=-1)
+
+
+def _qvr_linalg_spectral(a, function):
+    # A function of a symmetric positive-definite matrix applies it to the
+    # eigenvalues in the eigenbasis.
+    pt = pymc.pytensorf.pt
+    values, basis = pt.linalg.eigh(pt.as_tensor(a))
+    return basis * function(values)[..., None, :] @ _qvr_linalg_transposed(basis)
+
+
+def _qvr_linalg_logm_spd(a):
+    return _qvr_linalg_spectral(a, pymc.pytensorf.pt.log)
+
+
+def _qvr_linalg_sqrtm_spd(a):
+    return _qvr_linalg_spectral(a, pymc.pytensorf.pt.sqrt)
+
+
+def _qvr_linalg_powm_spd(a, p):
+    pt = pymc.pytensorf.pt
+    return _qvr_linalg_spectral(a, lambda values: values ** pt.as_tensor(p)[..., None])
+
+
+def _qvr_linalg_vector_norm(v, ord="2"):
+    # The norm of the order the string names: the largest or smallest
+    # magnitude for an infinite order, the count of nonzero entries for
+    # order zero, and (sum |v|^p)^(1/p) otherwise.
+    pt = pymc.pytensorf.pt
+    magnitude = pt.abs(pt.as_tensor(v))
+    order = float(ord)
+    if order == float("inf"):
+        return pt.max(magnitude, axis=-1)
+    if order == float("-inf"):
+        return pt.min(magnitude, axis=-1)
+    if order == 0.0:
+        return pt.sum(pt.neq(magnitude, 0.0), axis=-1).astype("float64")
+    return pt.sum(magnitude**order, axis=-1) ** (1.0 / order)
+
+
+def _qvr_linalg_matrix_norm(a, ord="fro"):
+    # The Frobenius and nuclear norms, the largest and smallest column sum
+    # of magnitudes (1, -1), singular value (2, -2), and row sum of
+    # magnitudes (inf, -inf).
+    pt = pymc.pytensorf.pt
+    a = pt.as_tensor(a)
+    if ord == "fro":
+        return pt.sqrt(pt.sum(pt.abs(a) ** 2, axis=(-2, -1)))
+    if ord in ("nuc", "2", "-2"):
+        s = pt.linalg.svd(a, full_matrices=False, compute_uv=False)
+        if ord == "nuc":
+            return pt.sum(s, axis=-1)
+        return pt.max(s, axis=-1) if ord == "2" else pt.min(s, axis=-1)
+    axis = -2 if ord in ("1", "-1") else -1
+    sums = pt.sum(pt.abs(a), axis=axis)
+    return pt.max(sums, axis=-1) if ord in ("1", "inf") else pt.min(sums, axis=-1)
+
+
+def _qvr_linalg_cond(a, ord="2"):
+    # The ratio of extreme singular values for the orders 2 and -2, and
+    # otherwise the norm of the matrix times the norm of its inverse.
+    pt = pymc.pytensorf.pt
+    a = pt.as_tensor(a)
+    if ord in ("2", "-2"):
+        s = pt.linalg.svd(a, full_matrices=False, compute_uv=False)
+        ratio = pt.max(s, axis=-1) / pt.min(s, axis=-1)
+        return ratio if ord == "2" else 1.0 / ratio
+    return _qvr_linalg_matrix_norm(a, ord) * _qvr_linalg_matrix_norm(
+        pt.linalg.inv(a), ord
+    )

@@ -25,6 +25,7 @@ from quivers.transpile._support import unsupported_for
 from quivers.transpile.ir import IRProgram, IRReturn
 from quivers.transpile.plan import Lower, _TargetPreparation
 from quivers.transpile.renderers._base import _ProgramReturnLayout
+from quivers.transpile.renderers._ranks import refuse_unbatched_kernel_calls
 from quivers.transpile.renderers import (
     BUGSRenderer,
     ChurchRenderer,
@@ -179,6 +180,7 @@ def _render_target(
 ) -> tuple[bytes, _ProgramReturnLayout | None]:
     """Observe the result coordinates from the renderer that emits the artifact."""
     renderer_cls, grammar, _ = _RENDERERS[target]
+    refuse_unbatched_kernel_calls(ir, target)
     renderer = renderer_cls()
     artifact = bytes(parser_registry().emit_pretty(grammar, renderer.render(ir)))
     return artifact, renderer._program_return_layout

@@ -1,0 +1,224 @@
+==================
+imports with aliases, selections, and exclusions
+==================
+
+import syntax.lambda
+import syntax.lambda as L
+import syntax.lambda (Term, normalize)
+import syntax.lambda hiding (shift)
+import worlds.boolean as W (
+    World,
+    holds,
+)
+
+---
+
+(source_file
+  (import_decl
+    (identifier))
+  (import_decl
+    (identifier)
+    (identifier))
+  (import_decl
+    (identifier)
+    (import_list
+      (identifier)
+      (identifier)))
+  (import_decl
+    (identifier)
+    (import_list
+      (identifier)))
+  (import_decl
+    (identifier)
+    (identifier)
+    (import_list
+      (identifier)
+      (identifier))))
+
+==================
+open and re-export
+==================
+
+import syntax.lambda as L
+open L
+open L hiding (shift)
+export import syntax.types as T (Type)
+
+---
+
+(source_file
+  (import_decl
+    (identifier)
+    (identifier))
+  (open_decl
+    (identifier))
+  (open_decl
+    (identifier)
+    (import_list
+      (identifier)))
+  (exported_decl
+    (import_decl
+      (identifier)
+      (identifier)
+      (import_list
+        (identifier)))))
+
+==================
+exported declarations
+==================
+
+#! The shared response domain.
+export object Resp : FinSet 4
+
+export define double(x : Real) : Real !{} =
+    return x + x
+
+export program fit : Resp -> Resp
+    let r <- sample prior
+    return r
+
+---
+
+(source_file
+  (exported_decl
+    (doc_comment_group
+      (doc_comment))
+    (object_decl
+      (identifier)
+      (discrete_constructor
+        (integer))))
+  (exported_decl
+    (computation_decl
+      (identifier)
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (qiec_type_name
+        (identifier))
+      (qiec_effect_row
+        (qiec_effect_row_literal))
+      (qiec_return_computation
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier))))))
+  (exported_decl
+    (program_decl
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier))
+      (sample_step
+        (identifier)
+        (identifier)
+        (identifier))
+      (return_step
+        (identifier)))))
+
+==================
+qualified names in types, constructors, calls, and requests
+==================
+
+define total(rows : G.read_goal.Outcomes) : Real !{} =
+    case rows motive => Real
+        G.read_goal.outcome_end =>
+            return 0.0
+        G.read_goal.outcome_entry(key, weight, tail) =>
+            let rest <- total(tail)
+            let same <- G.eq(key, key)
+            let w <- perform L.state.get()
+            return weight + rest
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_case_computation
+      (let_var
+        (identifier))
+      (qiec_case_motive
+        (qiec_type_name
+          (identifier)))
+      (qiec_case_branch
+        (qiec_name_pattern
+          (identifier))
+        (qiec_return_computation
+          (let_literal
+            (float))))
+      (qiec_case_branch
+        (qiec_constructor_pattern
+          (identifier)
+          (qiec_name_pattern
+            (identifier))
+          (qiec_name_pattern
+            (identifier))
+          (qiec_name_pattern
+            (identifier)))
+        (qiec_bind_computation
+          (qiec_local_binding
+            (identifier))
+          (qiec_call_computation
+            (identifier)
+            (let_var
+              (identifier)))
+          (qiec_bind_computation
+            (qiec_local_binding
+              (identifier))
+            (qiec_call_computation
+              (identifier)
+              (let_var
+                (identifier))
+              (let_var
+                (identifier)))
+            (qiec_bind_computation
+              (qiec_local_binding
+                (identifier))
+              (qiec_perform_computation
+                (qiec_effect_request
+                  (identifier)))
+              (qiec_return_computation
+                (let_binop
+                  (let_var
+                    (identifier))
+                  (let_var
+                    (identifier)))))))))))
+
+==================
+postfix forms on a qualified morphism
+==================
+
+define g = L.f.change_base(softmax(C))
+define h = (f >> g).dagger
+
+---
+
+(source_file
+  (define_decl
+    (identifier)
+    (morphism_call
+      (identifier)
+      (morphism_call
+        (identifier)
+        (identifier))))
+  (define_decl
+    (identifier)
+    (postfix_expr
+      (expr_paren
+        (compose_expr
+          (expr_ident
+            (identifier))
+          (expr_ident
+            (identifier))))
+      (method_call))))

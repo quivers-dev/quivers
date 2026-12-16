@@ -1,0 +1,63 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.workspace.derivation",
+  "description": "A claim, in the repository that publishes the target workspace release, relating it to the workspace releases it was factored out of or merged from, or to the package releases it gathered. It must be the image of the member relation under membership.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["kind", "sources", "target", "createdAt"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "knownValues": ["factored", "gathered", "merged"],
+            "description": "factored: members derived from members of a source workspace; gathered: existing packages whose histories continue as members; merged: members of several source workspaces."
+          },
+          "sources": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 128,
+            "items": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+            "description": "Workspace release records (factored, merged) or package version records (gathered)."
+          },
+          "target": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "A dev.quivers.workspace.release record in this repository."
+          },
+          "witnesses": {
+            "type": "array",
+            "maxLength": 256,
+            "items": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+            "description": "The dev.quivers.package.derivation and dev.quivers.package.succession claims the member relation rests on."
+          },
+          "members": {
+            "type": "array",
+            "maxLength": 4096,
+            "items": { "type": "ref", "ref": "#memberEdge" },
+            "description": "The induced member relation, recorded for readers that do not recompute it. If present it must equal the computed relation."
+          },
+          "new": {
+            "type": "array",
+            "maxLength": 128,
+            "items": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+            "description": "Target members with no source."
+          },
+          "note": { "type": "string", "maxLength": 2048, "maxGraphemes": 512 },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "memberEdge": {
+      "type": "object",
+      "required": ["source", "target", "via"],
+      "properties": {
+        "source": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+        "target": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+        "via": { "type": "string", "knownValues": ["lineage", "derivation"] }
+      }
+    }
+  }
+}

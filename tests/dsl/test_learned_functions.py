@@ -491,7 +491,8 @@ def test_a_scanned_function_cell_has_no_latent_sites() -> None:
         program.morphism, torch.randn(1, 4, 2), observations={"o": torch.randn(1, 4, 1)}
     )
     scored = sorted(name for name, site in recorded.sites.items() if site.is_observed)
-    assert scored == [f"o@{t}" for t in range(4)]
+    assert scored == ["o"]
+    assert recorded.sites["o"].occurrence_shape == (4,)
     latent = [
         name
         for name, site in recorded.sites.items()
@@ -521,9 +522,10 @@ export lm
     program = loads(source)
     torch.manual_seed(5)
     recorded = trace(program.morphism, torch.randint(0, 5, (1, 6)))
-    # The embedding draws one site per position; the cell draws none.
-    drawn = [name for name in recorded.sites if name.startswith("h$x_in@")]
-    assert len(drawn) == 6
+    # The embedding draws once per position; the cell draws nothing.
+    drawn = [name for name, site in recorded.sites.items() if not site.is_deterministic]
+    assert drawn == ["h$x_in"]
+    assert recorded.sites["h$x_in"].occurrence_shape == (6,)
     names = {name for name, _ in program.morphism.named_parameters()}  # type: ignore[union-attr]
     assert any("cell" in name or "source.net" in name for name in names)
 

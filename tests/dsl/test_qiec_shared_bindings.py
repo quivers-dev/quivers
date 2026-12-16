@@ -1,11 +1,11 @@
-"""Collection forms share intermediate values through ``LetValue`` bindings.
+"""Collection forms share intermediate values instead of copying them.
 
-A ``fold`` body that reads its accumulator several times, a ``map`` over a
-computed source, and a lambda-bound name applied to a computed argument
-each bind the shared value once. The lowered term thus grows linearly in
-the collection's length, and the reference machine, the torch runtime, and
-every host runtime evaluate it to the same number a hand-written loop
-computes.
+A ``fold`` lowers to one ``IndexFold`` whose body reads its accumulator
+through a local however often it reads it, so the lowered term does not
+depend on the collection's length. A ``map`` over a computed source and a
+lambda-bound name applied to a computed argument bind the shared value once
+through ``LetValue``. The reference machine, the torch runtime, and every
+host runtime evaluate each to the same number a hand-written loop computes.
 """
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ from quivers.dsl.ast_nodes import QiecComputationDecl, QiecReturnComputation
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference.trace import trace
-from quivers.qiec import LetValue, QiecModule, from_data, to_data
+from quivers.qiec import IndexFold, QiecModule, Var, from_data, to_data
+from quivers.qiec.module import _children
 from quivers.qiec.execution import run_named
 from quivers.qiec.program_runtime import run_program
 
@@ -69,17 +70,15 @@ def _points(length: int) -> tuple[float, ...]:
 
 
 @pytest.mark.parametrize("reads", [1, 2, 3])
-def test_a_fold_lowers_to_a_term_linear_in_its_length(reads: int) -> None:
+def test_a_fold_lowers_to_a_term_independent_of_its_length(reads: int) -> None:
     sizes = {
         length: _body_size(_module(_fold_source(length, reads)), "folded")
-        for length in (8, 16, 32, 64)
+        for length in (8, 16, 32, 64, 4096)
     }
-    # Every step adds the same number of records: doubling the length at
-    # most doubles the term. A substituted accumulator would multiply it
-    # by the number of reads at every step instead.
-    for length in (8, 16, 32):
-        assert sizes[2 * length] <= 2 * sizes[length] + 8
-    assert sizes[64] < 120 * 64
+    # The body is lowered once and the extent is one index literal, so
+    # every length gives a term of one size; an unrolled fold would add the
+    # body's records at every step.
+    assert len(set(sizes.values())) == 1, sizes
 
 
 @pytest.mark.parametrize("reads", [1, 2, 3])
@@ -94,12 +93,21 @@ def test_a_fold_agrees_with_a_python_fold_on_the_reference_machine(
     assert from_data(to_data(module)) == module
 
 
-def test_a_fold_binds_each_intermediate_accumulator() -> None:
+def test_a_fold_is_one_index_fold_reading_its_accumulator_by_name() -> None:
     module = _module(_fold_source(4, 2))
     computation = next(item for item in module.computations if item.name == "folded")
     value = computation.body.value  # type: ignore[union-attr]
-    assert isinstance(value, LetValue)
-    assert len(value.bindings) == 3
+    assert isinstance(value, IndexFold)
+    state, _index = value.binders
+    # The body reads the accumulator twice, through its binder each time.
+    reads = 0
+    pending: list[object] = [value.body]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, Var) and item.local == state:
+            reads += 1
+        pending.extend(_children(item))
+    assert reads == 2
 
 
 def test_nested_lambda_applications_share_their_argument() -> None:

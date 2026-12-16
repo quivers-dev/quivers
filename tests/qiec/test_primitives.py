@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-import pytest
 import didactic.api as dx
+import pytest
+import torch
 
+from quivers._positions import map_positions
 from quivers.qiec import (
     BOOL,
     INT,
@@ -31,6 +33,7 @@ from quivers.qiec import (
 from quivers.qiec.discharge import _value_may_fail
 from quivers.qiec.evaluator import EvaluationError
 from quivers.qiec.identifiers import SourceOrigin
+from quivers.qiec.primitives import _refuse_new_nan
 from quivers.qiec.substitution import StaticSubstitution, substitute_value
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT
@@ -93,7 +96,8 @@ def test_every_primitive_has_an_implementation_and_a_stable_identity() -> None:
     assert len(identities) == len(PRIMITIVES)
     assert primitive("add_int").id == PrimitiveId.derive("builtin", "add_int")
     with pytest.raises(KeyError):
-        primitive("add_complex")
+        # The complex numbers have no order, so the registry has no comparison of them.
+        primitive("lt_complex")
 
 
 @pytest.mark.parametrize(
@@ -200,7 +204,7 @@ def test_primitive_applications_are_checked_against_the_registry() -> None:
         infer_value(
             PrimitiveApplication(
                 primitive=signature.id,
-                name="add_complex",
+                name="lt_complex",
                 arguments=(),
                 result_type=INT,
                 origin=ORIGIN,
@@ -290,3 +294,17 @@ def test_empty_reductions_without_an_identity_remain_errors(operator) -> None:
     )
     with pytest.raises(EvaluationError, match="empty tensor"):
         Evaluator().evaluate(Return(value=value))
+
+
+def test_a_new_nan_refuses_only_its_positions_and_an_inherited_one_passes() -> None:
+    def root(point: torch.Tensor) -> torch.Tensor:
+        return _refuse_new_nan("sqrt", torch.sqrt(point), point).sum()
+
+    passed = map_positions(root, torch.tensor([[4.0, float("nan")], [1.0, 9.0]]))
+    assert passed.accepted.tolist() == [True, True]
+    assert passed.values[1].item() == 4.0
+    assert torch.isnan(passed.values[0])
+    with pytest.raises(ValueError, match="sqrt is applied outside its domain"):
+        map_positions(root, torch.tensor([[4.0, 1.0], [-1.0, 9.0]]))
+    with pytest.raises(ValueError, match="sqrt is applied outside its domain"):
+        root(torch.tensor([-1.0]))

@@ -508,6 +508,32 @@ var _qvr_qiec_bind = function(comp, continuation, captures0) {
 var _qvr_qiec_is_binding = function(value) {
   return !!value && value.qiec === "binding" && (_.has(value, "value") || _.has(value, "cell"));
 };
+// A loop's extent: a literal, or an index term the static arguments close.
+var _qvr_qiec_extent = function(extent, staticEnvironment) {
+  if (typeof extent === "number") { return extent; }
+  var term = _qvr_qiec_specialize(extent, staticEnvironment);
+  if (!term || term.kind !== "index-literal") { error("QIEC loop extent is not closed by the static arguments"); }
+  return term.value;
+};
+// A pure step at every index; the states after every step when collected.
+var _qvr_qiec_fold = function(extent, state, step, collect) {
+  var run = function(position, current, states) {
+    if (position === extent) { return collect ? Object.freeze(states) : current; }
+    var following = step(current, position);
+    return run(position + 1, following, collect ? states.concat([following]) : states);
+  };
+  return run(0, state, []);
+};
+// A computation at every index, its effects in index order.
+var _qvr_qiec_loop = function(extent, state, step, collect, captures) {
+  var run = function(position, current, states) {
+    if (position === extent) { return _qvr_qiec_pure(collect ? Object.freeze(states) : current); }
+    return _qvr_qiec_bind(step(current, position), function(following) {
+      return run(position + 1, following, collect ? states.concat([following]) : states);
+    }, captures);
+  };
+  return run(0, state, []);
+};
 var _qvr_qiec_value = function(value) {
   if (!_qvr_qiec_is_binding(value)) { return value; }
   return _.has(value, "cell") ? globalStore[value.cell] : value.value;

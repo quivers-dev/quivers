@@ -11,11 +11,15 @@ Annotations constrain values; `observe` determines which inputs are responses.
 The [parameter reference](../reference/qvr/index.md#parameter-telescopes) explains
 the convention across language constructs.
 
-`MCMCMethod`, `VariationalMethod`, and `PathfinderMethod` return `ModelFit`.
-`SMCMethod` instead returns the existing `SMCResult` with its particles,
-normalizing-constant estimate, and tempering diagnostics. All four consume the
-same checked `BoundModel`, and their result contracts remain specific to the
-inference method. [Pathfinder](inference/pathfinder.md) retains independent
+[`MCMCMethod`][quivers.modeling.MCMCMethod], [`VariationalMethod`][quivers.modeling.VariationalMethod],
+[`PathfinderMethod`][quivers.modeling.PathfinderMethod], [`ModeMethod`][quivers.modeling.ModeMethod],
+[`LaplaceMethod`][quivers.modeling.LaplaceMethod], and [`SMCMethod`][quivers.modeling.SMCMethod]
+return [`ModelFit`][quivers.modeling.ModelFit], and all consume the same checked `BoundModel`. The
+posterior a fit holds is specific to the method: an `SMCMethod` fit holds an
+[`SMCDraws`][quivers.inference.SMCDraws], the final particles with the run's `SMCResult`
+(normalizing-constant estimate and tempering diagnostics) in `posterior.result`; a `ModeMethod`
+fit holds the posterior mode as one draw; a `LaplaceMethod` fit holds independent draws of the
+Gaussian approximation with its log evidence. [Pathfinder](inference/pathfinder.md) retains independent
 approximate draws. `MCMCMethod(cores=2)` runs the chains in two worker
 processes that recompile the model from its source and binding, with the
 result of the serial run ([parallel chains](inference/mcmc.md#parallel-chains)).
@@ -56,14 +60,16 @@ program model(y:Real):One->Out
     return mu
 export model
 """
-result = Model(source).fit(
+fit = Model(source).fit(
     {"y": torch.tensor(0.7)},
     method=SMCMethod(sampler=SMC(
         MetropolisKernel(RandomWalkProposal(0.5)),
         num_particles=16, num_mcmc_steps=1, num_pilot_steps=0, seed=7,
     )),
 )
+result = fit.posterior.result
 assert result.num_particles == 16
+assert fit.draws()["mu"].shape == (1, 16)
 assert result.temperatures[0] == 0 and result.temperatures[-1] == 1
 ```
 

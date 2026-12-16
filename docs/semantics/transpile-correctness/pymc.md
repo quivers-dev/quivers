@@ -61,6 +61,19 @@ with event size ten is one joint event whose covariance couples its coordinates.
 `pymc.Deterministic("<name>_value", ...)` for each returned value. The emitted `build_model` returns the
 model.
 
+## Pushforwards and declared families
+
+The scalar laws that the target can express use `pymc.CustomDist`.
+For a pushforward, the `dist` callback draws the base distribution and
+applies the forward map. The `logp` callback scores the inverse image and
+adds the inverse log-Jacobian, with an image check at each inverse step of
+a composed bijector. [PyMC CustomDist](https://www.pymc.io/projects/docs/en/stable/api/distributions/custom.html)
+
+For a declared family, the `dist` and `logp` callbacks use the checked
+`sample` and `log_density` members, respectively. The generated model
+keeps the declared site as a PyMC variable, so forward draws use the same
+law whose density appears in the joint.
+
 ## Evidence
 
 - **Level 1.** Every emitted module has a `def build_model(...)` with a `with pymc.Model(coords=...) as model:`

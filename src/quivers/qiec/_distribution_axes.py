@@ -10,10 +10,32 @@ from quivers.qiec.terms import (
     DistributionValue,
     LiteralValue,
     PlateAxis,
+    PlateShape,
     TensorValue,
     Value,
     Var,
 )
+
+
+NATIVE_EVENT_PREFIX = "__native_event_"
+"""The name prefix of the event axes a family's own value contributes."""
+
+
+def native_event_rank(plate: PlateShape) -> int:
+    """Count the event axes of a plate that the family's own value contributes.
+
+    Parameters
+    ----------
+    plate : PlateShape
+        A site's plate, as `distribution_axes` builds it.
+
+    Returns
+    -------
+    int
+        The number of trailing event axes that are the family's own
+        rather than independent axes the program states.
+    """
+    return sum(axis.name.startswith(NATIVE_EVENT_PREFIX) for axis in plate.event)
 
 
 def distribution_axes(
@@ -69,6 +91,25 @@ def distribution_axes(
                             "Independent requires a static integer reinterpreted_batch_ndims"
                         )
                     batch, event = independent_axes(batch, event, count.value)
+                if any(
+                    parameter.constraint == "bijection"
+                    for parameter in record.parameters
+                ):
+                    # A pushforward keeps its base's batch, and its event
+                    # is the image of the bijection, which the checked
+                    # value type records after the plate and batch axes.
+                    batch = (*value.plate.batch, *batch)
+                    sampled = sampled_element(value.result_type)
+                    shape = tensor_shape(sampled) if sampled is not None else None
+                    dimensions = shape[1] if shape is not None else ()
+                    image = dimensions[len(batch) + len(value.plate.event) :]
+                    return batch, (
+                        *value.plate.event,
+                        *(
+                            PlateAxis(name=f"{NATIVE_EVENT_PREFIX}{i}", size=dim)
+                            for i, dim in enumerate(image)
+                        ),
+                    )
                 return (*value.plate.batch, *batch), (*value.plate.event, *event)
         sampled = sampled_element(value.result_type)
         shape = tensor_shape(sampled) if sampled is not None else None
@@ -77,7 +118,7 @@ def distribution_axes(
         return value.plate.batch, (
             *value.plate.event,
             *(
-                PlateAxis(name=f"__native_event_{i}", size=dim)
+                PlateAxis(name=f"{NATIVE_EVENT_PREFIX}{i}", size=dim)
                 for i, dim in enumerate(natural)
             ),
         )

@@ -23,9 +23,11 @@ from urllib.parse import quote, urlsplit
 
 import didactic.api as dx
 
+from quivers.dsl.modules import ModuleGraph
 from quivers.packages.atindex import (
     AtprotoIndex,
     Grant,
+    PublishedVersion,
     Publisher,
     record_key,
     connect_owned_repository,
@@ -34,16 +36,19 @@ from quivers.packages.atnames import (
     SCHEME,
     GrantStatus,
     COLLECTION,
+    is_did,
     package_uri,
     parse_package_reference,
 )
 from quivers.packages.atrepo import RecordRepository, is_atproto_index
+from quivers.packages.atworkspace import WorkspacePublisher, workspace_uri
 from quivers.packages.bump import InterfaceDiff, diff_interfaces
 from quivers.packages.data import DataError, pin_data
 from quivers.packages.git import GitCache, GitError, run_git, same_repository
 from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
+    IndexWorkspace,
     PackageIndex,
     documentation_url,
     entry_path,
@@ -51,6 +56,16 @@ from quivers.packages.index import (
 )
 from quivers.packages.interface import PackageInterface, package_interface
 from quivers.packages.lenses import DependencyLens
+from quivers.packages.atlineage import ProvenanceView, successions, trust_set
+from quivers.packages.lineage import (
+    LineageError,
+    LineageReleases,
+    content_differences,
+    did_of,
+    lineage_of,
+    lineage_releases,
+    lineages,
+)
 from quivers.packages.manifest import (
     MANIFEST_NAME,
     Dependency,
@@ -61,10 +76,11 @@ from quivers.packages.manifest import (
     read_manifest,
     package_directory,
     package_subdir,
+    with_member_workspaces,
 )
-from quivers.packages.resolve import Resolution
+from quivers.packages.resolve import Resolution, expansion_gaps
 from quivers.packages.sources import Package
-from quivers.packages.versions import Version
+from quivers.packages.versions import Version, VersionError
 from quivers.packages.workspace import BuiltModule, Workspace
 
 LENS_DIRECTORY = "lenses"
@@ -150,8 +166,22 @@ def _interface(workspace: Workspace, resolution: Resolution) -> VersionInterface
     root = resolution.root
     built = workspace.build_package(root, resolution)
     exposed = tuple(module for module in built if module.path in root.manifest.modules)
+    checked = {module.path: module for module in built}
+
+    def load(path: str) -> ModuleGraph:
+        return workspace.load(path, resolution)
+
+    def build(path: str) -> BuiltModule:
+        found = checked.get(path)
+        if found is None:
+            found = workspace.build_module(path, resolution)
+            checked[path] = found
+        return found
+
     return VersionInterface(
-        interface=package_interface(root.name, root.version, exposed),
+        interface=package_interface(
+            root.name, root.version, exposed, load=load, build=build
+        ),
         modules=exposed,
     )
 
@@ -181,19 +211,129 @@ def repository_of(directory: Path) -> tuple[Path, str]:
     return top, relative
 
 
-def previous_version(directory: Path, against: str, cache: GitCache) -> Path:
+class ComparisonError(ReleaseError):
+    """A version to compare against that cannot be found.
+
+    Parameters
+    ----------
+    code : str
+        What failed: ``bump-reference-malformed``, ``bump-version-unpublished``,
+        ``bump-package-absent``, or ``bump-package-ambiguous``.
+    message : str
+        What was looked for and where.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+def _published_directory(
+    publisher: Publisher, name: str, version: Version, cache: GitCache
+) -> Path:
+    """The source of a published version, read through its version record.
+
+    Parameters
+    ----------
+    publisher : Publisher
+        The publisher's repository.
+    name : str
+        The package.
+    version : Version
+        The version.
+    cache : GitCache
+        Where the version's commit is extracted.
+
+    Returns
+    -------
+    Path
+        The package directory at the record's ``git``, ``commit``, and
+        ``subdir``.
+
+    Raises
+    ------
+    ComparisonError
+        If the publisher publishes no such version
+        (``bump-version-unpublished``).
+    """
+    published = publisher.versions(name)
+    if version not in published:
+        listed = ", ".join(item.render() for item in published) or "none"
+        raise ComparisonError(
+            "bump-version-unpublished",
+            f"{SCHEME}{publisher.did} publishes no {name} {version.render()} "
+            f"(its published versions of {name}: {listed})",
+        )
+    entry = publisher.entry(name, version)
+    return package_directory(cache.checkout(entry.url, entry.commit), entry.subdir)
+
+
+def _manifests_named(tree: Path, name: str) -> tuple[Path, ...]:
+    """Every package directory of a checked-out tree whose manifest names a package.
+
+    Parameters
+    ----------
+    tree : Path
+        A checked-out commit.
+    name : str
+        The package's name.
+
+    Returns
+    -------
+    tuple[Path, ...]
+        The directories, sorted, whose ``qvr.toml`` declares ``name``.
+        Manifests that do not parse declare no package and are not counted.
+    """
+    found: list[Path] = []
+    for manifest in sorted(tree.rglob(MANIFEST_NAME)):
+        relative = manifest.relative_to(tree).parts
+        if any(part.startswith(".") for part in relative[:-1]):
+            continue
+        try:
+            declared = read_manifest(manifest.parent).name
+        except ManifestError:
+            continue
+        if declared == name:
+            found.append(manifest.parent)
+    return tuple(found)
+
+
+def previous_version(
+    directory: Path,
+    against: str,
+    cache: GitCache,
+    *,
+    publisher: Callable[[str | None], Publisher] | None = None,
+) -> Path:
     """The directory of the package version to compare against.
+
+    ``against`` is read as, in order:
+
+    1. a directory holding the previous version;
+    2. a published release, ``@<handle-or-did>/<name>@<version>``, read
+       through its version record's ``git``, ``commit``, and ``subdir``;
+    3. a version number, ``<version>``: the package's own release of that
+       version from the signed-in publisher (the account ``qvr publish``
+       writes to), read the same way;
+    4. a git revision (a tag such as ``v1.2.0`` or ``grammar/v0.3.0``, a
+       branch, a commit) of the repository holding the package. The
+       package is the one at its current place in the repository when the
+       manifest there names it, and otherwise the one directory of the
+       revision whose manifest names it, so a revision at which the package
+       lived elsewhere in the repository (at its root, say) compares too.
 
     Parameters
     ----------
     directory : Path
         The package's current directory.
     against : str
-        A directory holding the previous version, or a git revision (a tag
-        such as ``v1.2.0``, a branch, a commit) of the repository holding
-        the package.
+        The previous version, in one of the forms above.
     cache : GitCache
         Where a revision is extracted.
+    publisher : Callable[[str | None], Publisher] | None
+        Reaches a publisher by handle or DID, or the signed-in publisher for
+        ``None``; reads the network through
+        `quivers.packages.atindex` when omitted.
 
     Returns
     -------
@@ -202,26 +342,104 @@ def previous_version(directory: Path, against: str, cache: GitCache) -> Path:
 
     Raises
     ------
+    ComparisonError
+        If a release reference is malformed (``bump-reference-malformed``),
+        the version is not published (``bump-version-unpublished``), or the
+        revision has no package of the name (``bump-package-absent``) or
+        several (``bump-package-ambiguous``).
     GitError
-        If ``against`` is no directory and names no revision of the
-        package's repository.
-    ReleaseError
-        If the revision has no manifest at the package's place.
+        If ``against`` is no directory, release, or version and names no
+        revision of the package's repository.
+    PackageIndexError
+        If the publisher cannot be reached.
     """
     candidate = Path(against)
     if candidate.is_dir():
         return candidate.resolve()
+    reach = publisher if publisher is not None else _reach_publisher
+    name = read_manifest(directory).name
+    if against.startswith("@"):
+        reference, at, text = against.rpartition("@")
+        try:
+            if not at or not reference:
+                raise ValueError("no @<version> after the package")
+            actor, named = parse_package_reference(reference)
+            version = Version.parse(text)
+        except (ValueError, VersionError) as error:
+            raise ComparisonError(
+                "bump-reference-malformed",
+                f"{against} is not a release @<handle-or-did>/<name>@<version>: "
+                f"{error}",
+            ) from error
+        return _published_directory(reach(actor), named, version, cache)
+    try:
+        version = Version.parse(against)
+    except VersionError:
+        return _revision_directory(directory, against, name, cache)
+    return _published_directory(reach(None), name, version, cache)
+
+
+def _reach_publisher(actor: str | None) -> Publisher:
+    """A publisher by handle or DID, or the signed-in publisher for ``None``."""
+    if actor is None:
+        return Publisher(connect_owned_repository(None))
+    return Publisher.open(actor)
+
+
+def _revision_directory(
+    directory: Path, against: str, name: str, cache: GitCache
+) -> Path:
+    """The package's directory at a git revision of its repository.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's current directory.
+    against : str
+        A revision of the repository holding it.
+    name : str
+        The package's name.
+    cache : GitCache
+        Where the revision is extracted.
+
+    Returns
+    -------
+    Path
+        The directory at its current place when the manifest there names
+        the package, else the one directory whose manifest does.
+
+    Raises
+    ------
+    ComparisonError
+        If no directory, or several, of the revision hold the package.
+    GitError
+        If the revision does not exist.
+    """
     top, relative = repository_of(directory)
     url = top.resolve().as_uri()
     commit = cache.resolve(url, against)
     tree = cache.checkout(url, commit)
-    package = tree / relative
-    if not (package / MANIFEST_NAME).is_file():
-        raise ReleaseError(
-            f"{against} ({commit[:12]}) of {top} has no {MANIFEST_NAME} at "
-            f"{relative}: the package did not exist there"
+    found = _manifests_named(tree, name)
+    same_place = tree / relative
+    if same_place in found:
+        return same_place
+    where = f"{against} ({commit[:12]}) of {top}"
+    if not found:
+        raise ComparisonError(
+            "bump-package-absent",
+            f"{where} has no {MANIFEST_NAME} declaring package {name}: the package "
+            "did not exist there; compare against a published version "
+            f"(@<publisher>/{name}@<version>) or a directory instead",
         )
-    return package
+    if len(found) == 1:
+        return found[0]
+    places = ", ".join(sorted(path.relative_to(tree).as_posix() for path in found))
+    raise ComparisonError(
+        "bump-package-ambiguous",
+        f"{where} has several packages named {name} ({places}); compare "
+        f"against a published version (@<publisher>/{name}@<version>) or a "
+        "directory instead",
+    )
 
 
 def bump(
@@ -331,6 +549,9 @@ def _publishable_entry(
     documentation: str = "",
     subdir: str = "",
     verify_remote: bool = False,
+    workspaces: bool = False,
+    lineage: str = "",
+    republish: PublishedVersion | None = None,
 ) -> IndexEntry:
     """Check a package version against where it is published and build its entry.
 
@@ -355,6 +576,18 @@ def _publishable_entry(
     listed : str
         How a refusal names an already-published version, such as ``the
         index already lists``.
+    workspaces : bool
+        Whether the entry may depend on workspaces (an atproto record): it
+        then records each in ``workspaces`` and lists every member of the
+        workspace release at its minimum in ``dependencies``.
+    lineage : str
+        For an atproto record, the publisher's DID: the version is then
+        compared with, and must not collide with, the versions of the
+        lineage of the publisher's publication of its name.
+    republish : PublishedVersion | None
+        A release of another publication this version republishes: the
+        version may then take its number, and must be content-identical to
+        it.
 
     Returns
     -------
@@ -365,7 +598,10 @@ def _publishable_entry(
     ------
     ReleaseError
         If a dependency cannot be published, the version is already
-        published, or its data cannot be read.
+        published or is a version of the lineage it is not republishing,
+        its data cannot be read, it depends on a workspace where workspaces
+        cannot be depended on, or it differs from the release it
+        republishes.
     BumpError
         If the version understates its change from the newest earlier one.
     """
@@ -382,7 +618,15 @@ def _publishable_entry(
                 f"no advertised ref of {url} contains {commit}. Push the source first."
             )
     directory = package_directory(cache.checkout(url, commit), subdir)
-    manifest = read_manifest(directory).select_features()
+    manifest = with_member_workspaces(
+        read_manifest(directory), directory
+    ).select_features()
+    if manifest.workspaces and not workspaces:
+        raise ReleaseError(
+            f"{manifest.name} uses workspace "
+            f"{manifest.workspaces[0].reference()}; a version in a git index "
+            "depends only on packages of its index"
+        )
     docs = (
         documentation_url(documentation)
         if documentation
@@ -393,22 +637,264 @@ def _publishable_entry(
     current = Workspace(directory, cache=cache)
     resolution = current.resolve()
     built = _interface(current, resolution)
-    published = versions(manifest.name)
-    if manifest.version in published:
+    if manifest.version in versions(manifest.name):
         raise ReleaseError(
             f"{listed} {manifest.name} {manifest.version.render()}; a published "
             "version never changes"
+        )
+    history = _lineage_history(lineage, manifest) if lineage else None
+    published = (
+        tuple(item.version for item in history.versions)
+        if history is not None
+        else versions(manifest.name)
+    )
+    if republish is not None:
+        if (republish.entry.name, republish.entry.version) != (
+            manifest.name,
+            manifest.version,
+        ):
+            raise ReleaseError(
+                f"{republish.uri} is {republish.entry.name} "
+                f"{republish.entry.version.render()}, not {manifest.name} "
+                f"{manifest.version.render()}; a republished release keeps its "
+                "name and version"
+            )
+    elif history is not None and manifest.version in published:
+        found = history.version(manifest.version)
+        assert found is not None
+        raise ReleaseError(
+            f"{manifest.name} {manifest.version.render()} is already a version of "
+            f"the package ({found.release.uri}); republish it with --republish "
+            f"@{did_of(found.release.uri)}/{manifest.name}@"
+            f"{manifest.version.render()} when the content is identical"
         )
     before = [
         version for version in published if version.key() < manifest.version.key()
     ]
     if before:
-        previous = earlier(manifest.name, before[-1])
+        previous = (
+            earlier(manifest.name, before[-1])
+            if history is None
+            else _lineage_entry(history, before[-1])
+        )
         old_directory = package_directory(
             cache.checkout(previous.url, previous.commit), previous.subdir
         )
         old = package_version_interface(old_directory, cache).interface
         diff_interfaces(old, built.interface).check(manifest.version)
+    entry = _built_entry(
+        manifest, resolution, built, url, commit, subdir, documentation=docs, pin=pin
+    )
+    if republish is not None:
+        crossed = lineages(resolution.successions)
+        differences = content_differences(
+            entry, republish.entry, lambda uri: lineage_of(uri, crossed).head
+        )
+        if differences:
+            raise ReleaseError(
+                f"{manifest.name} {manifest.version.render()} at {commit[:12]} is not "
+                f"the content of {republish.uri}: " + "; ".join(differences)
+            )
+    return entry
+
+
+def _lineage_entry(history: LineageReleases, version: Version) -> IndexEntry:
+    found = history.version(version)
+    assert found is not None
+    return found.release.entry
+
+
+def _lineage_history(did: str, manifest: Manifest) -> LineageReleases | None:
+    """The versions of the lineage a publisher's publication of a name is in.
+
+    Parameters
+    ----------
+    did : str
+        The publisher's DID.
+    manifest : Manifest
+        The manifest being published, whose ``[indexes]`` give the trust set.
+
+    Returns
+    -------
+    LineageReleases | None
+        The lineage's versions, or ``None`` when no established succession
+        joins the publication to another.
+
+    Raises
+    ------
+    ReleaseError
+        If the successions or the lineage's releases do not hold.
+    """
+    view = ProvenanceView()
+    trust = trust_set(manifest, view)
+    heads: dict[str, str] = {}
+
+    def head(uri: str) -> str:
+        if uri not in heads:
+            heads[uri] = lineage_of(uri, lineages(successions(uri, view, trust))).head
+        return heads[uri]
+
+    publication = package_uri(did, manifest.name)
+    try:
+        found = lineage_of(publication, lineages(successions(publication, view, trust)))
+        if len(found.publications) < 2:
+            return None
+        return lineage_releases(
+            found,
+            {item: view.releases(item) for item in found.publications},
+            head,
+        )
+    except LineageError as error:
+        raise ReleaseError(str(error)) from error
+
+
+def content_entry(
+    url: str,
+    commit: str,
+    subdir: str,
+    cache: GitCache,
+    *,
+    pin: Callable[[Package], str],
+) -> IndexEntry:
+    """The entry a package directory at one commit would publish.
+
+    The entry is built as `publish_record` builds one, without checking
+    where it would be published, so its content (module, data, and
+    dependency pins) can be compared with a release published elsewhere.
+
+    Parameters
+    ----------
+    url : str
+        The repository.
+    commit : str
+        The commit.
+    subdir : str
+        The package's directory in the repository.
+    cache : GitCache
+        The project cache.
+    pin : Callable[[Package], str]
+        The package AT-URI a requirement records for a resolved dependency.
+
+    Returns
+    -------
+    IndexEntry
+        The entry, without documentation.
+
+    Raises
+    ------
+    ReleaseError
+        If its data cannot be read or a workspace member it uses is not in
+        its build.
+    """
+    subdir = package_subdir(subdir)
+    directory = package_directory(cache.checkout(url, commit), subdir)
+    manifest = with_member_workspaces(
+        read_manifest(directory), directory
+    ).select_features()
+    current = Workspace(directory, cache=cache)
+    resolution = current.resolve()
+    built = _interface(current, resolution)
+    return _built_entry(manifest, resolution, built, url, commit, subdir, pin=pin)
+
+
+def release_content_differences(
+    entry: IndexEntry, url: str, commit: str, subdir: str, cache: GitCache
+) -> tuple[str, ...]:
+    """How a published release differs in content from a package directory.
+
+    The directory's entry is built with `content_entry` and compared with
+    `content_differences`: module pins, data pins, the Quivers constraint,
+    and the dependencies by name, minimum, and lineage. A dependency's
+    lineage is read from the successions established for the directory's
+    trusted indexes, so a release naming a predecessor's publication equals
+    one naming its successor's.
+
+    Parameters
+    ----------
+    entry : IndexEntry
+        The published release.
+    url : str
+        The directory's repository.
+    commit : str
+        The commit.
+    subdir : str
+        The package's directory in the repository.
+    cache : GitCache
+        The project cache.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One line per difference; empty when the release is the content the
+        directory would publish.
+
+    Raises
+    ------
+    ReleaseError
+        If the directory cannot be built.
+    """
+    built = content_entry(url, commit, subdir, cache, pin=record_pin)
+    directory = package_directory(cache.checkout(url, commit), package_subdir(subdir))
+    view = ProvenanceView()
+    trust = trust_set(read_manifest(directory), view)
+
+    def lineage_key(uri: str) -> str:
+        if not uri.startswith(SCHEME):
+            return uri
+        return lineage_of(uri, lineages(successions(uri, view, trust))).head
+
+    return content_differences(built, entry, lineage_key)
+
+
+def _built_entry(
+    manifest: Manifest,
+    resolution: Resolution,
+    built: VersionInterface,
+    url: str,
+    commit: str,
+    subdir: str,
+    *,
+    pin: Callable[[Package], str],
+    documentation: str = "",
+) -> IndexEntry:
+    """Build an entry from a resolved and checked package.
+
+    A dependency reached through a lineage the build crosses is recorded by
+    the lineage's head publication.
+
+    Parameters
+    ----------
+    manifest : Manifest
+        The package's manifest, its features selected.
+    resolution : Resolution
+        Its build.
+    built : VersionInterface
+        Its modules and interface.
+    url, commit, subdir : str
+        Where it is published from.
+    pin : Callable[[Package], str]
+        The package AT-URI a requirement records for a resolved dependency.
+    documentation : str
+        Its documentation URL.
+
+    Returns
+    -------
+    IndexEntry
+        The entry.
+
+    Raises
+    ------
+    ReleaseError
+        If its data cannot be read or a workspace member it uses is not in
+        its build.
+    """
+    directory = Path(resolution.root.directory)
+    crossed = lineages(resolution.successions)
+
+    def head_pin(package: Package) -> str:
+        found = pin(package)
+        return lineage_of(found, crossed).head if found else found
+
     try:
         data = [pin_data(spec, directory) for spec in manifest.data]
     except DataError as error:
@@ -423,20 +909,108 @@ def _publishable_entry(
         assert isinstance(source, IndexSource | PackageSource) and resolved is not None
         requirements.append(
             IndexRequirement(
-                name=dependency.name, minimum=source.minimum, package=pin(resolved)
+                name=dependency.name, minimum=source.minimum, package=head_pin(resolved)
             )
         )
+    used, requirements = _expand_workspaces(
+        manifest, resolution, requirements, head_pin
+    )
     return IndexEntry(
         name=manifest.name,
         version=manifest.version,
         quivers=manifest.quivers,
         url=url,
         commit=commit,
-        documentation=docs,
+        documentation=documentation,
         subdir=subdir,
-        dependencies=tuple(requirements),
+        dependencies=tuple(sorted(requirements, key=lambda item: item.name)),
+        workspaces=used,
         modules=tuple(module.pin() for module in built.modules),
         data=tuple(sorted(data, key=lambda item: item.name)),
+    )
+
+
+def _expand_workspaces(
+    manifest: Manifest,
+    resolution: Resolution,
+    requirements: list[IndexRequirement],
+    pin: Callable[[Package], str],
+) -> tuple[tuple[IndexWorkspace, ...], list[IndexRequirement]]:
+    """Record a version's workspaces and list every member they pin.
+
+    Each workspace is recorded by its AT-URI and the minimum the manifest
+    names; every member the workspace release at that minimum pins joins
+    the dependencies with its pinned version as minimum, or raises the
+    minimum of an explicit dependency on it, so a reader that ignores the
+    ``workspaces`` field resolves the same build.
+
+    Parameters
+    ----------
+    manifest : Manifest
+        The published version's manifest.
+    resolution : Resolution
+        Its resolved build.
+    requirements : list[IndexRequirement]
+        The dependencies its ``[dependencies]`` table names.
+    pin : Callable[[Package], str]
+        The package AT-URI a requirement records for a resolved package.
+
+    Returns
+    -------
+    tuple[tuple[IndexWorkspace, ...], list[IndexRequirement]]
+        The workspaces, by URI, and the dependencies with the expansion.
+
+    Raises
+    ------
+    ReleaseError
+        If an explicit dependency on a member names another compatibility
+        line than the workspace pins, or a member is not in the build.
+    """
+    handles = {handle.handle: handle.did for handle in resolution.handles}
+    listed = {requirement.name: requirement for requirement in requirements}
+    used: list[IndexWorkspace] = []
+    for workspace in manifest.workspaces:
+        did = (
+            workspace.publisher
+            if is_did(workspace.publisher)
+            else handles[workspace.publisher]
+        )
+        uri = workspace_uri(did, workspace.name)
+        used.append(
+            IndexWorkspace(
+                workspace=uri, name=workspace.name, minimum=workspace.minimum
+            )
+        )
+        release = WorkspacePublisher(Publisher.open(did).repository).release(
+            workspace.name, workspace.minimum
+        )
+        for member in release.members:
+            resolved = resolution.package(member.name)
+            if resolved is None:
+                raise ReleaseError(
+                    f"{manifest.name} uses workspace {workspace.name} "
+                    f"{workspace.minimum.render()}, whose member {member.name} is not "
+                    "in its build"
+                )
+            explicit = listed.get(member.name)
+            if explicit is None:
+                listed[member.name] = IndexRequirement(
+                    name=member.name, minimum=member.version, package=pin(resolved)
+                )
+                continue
+            if not explicit.minimum.compatible(member.version):
+                raise ReleaseError(
+                    f"{manifest.name} depends on {member.name} "
+                    f"{explicit.minimum.render_line()}, but workspace {workspace.name} "
+                    f"{workspace.minimum.render()} pins {member.version.render()}"
+                )
+            if member.version.key() > explicit.minimum.key():
+                listed[member.name] = explicit.with_(minimum=member.version)
+        gaps = expansion_gaps(tuple(listed.values()), release)
+        assert not gaps, gaps
+    return (
+        tuple(sorted(used, key=lambda item: item.workspace)),
+        list(listed.values()),
     )
 
 
@@ -546,7 +1120,7 @@ def _record_dependency(manifest: Manifest, dependency: Dependency) -> None:
     )
 
 
-def _record_pin(package: Package) -> str:
+def record_pin(package: Package) -> str:
     """The AT-URI a version record names a resolved dependency by.
 
     Parameters
@@ -682,6 +1256,7 @@ def publish_record(
     documentation: str = "",
     subdir: str = "",
     dry_run: bool = False,
+    republish: PublishedVersion | None = None,
 ) -> tuple[IndexEntry, str]:
     """Publish a package version as a record in its publisher's repository.
 
@@ -716,6 +1291,10 @@ def publish_record(
         The package's directory within the repository, empty for its root.
     dry_run : bool
         Validate the release and the remote ref without writing its entry.
+    republish : PublishedVersion | None
+        A release of another publication this version republishes, as the
+        successor's side of a within-version pair: the version takes its
+        number and must be content-identical to it.
 
     Returns
     -------
@@ -743,13 +1322,16 @@ def publish_record(
         revision,
         cache,
         check=_record_dependency,
-        pin=_record_pin,
+        pin=record_pin,
         versions=publisher.versions,
         earlier=publisher.entry,
         listed=f"{SCHEME}{publisher.did} already publishes",
         documentation=documentation,
         subdir=subdir,
         verify_remote=dry_run,
+        workspaces=True,
+        lineage=publisher.did,
+        republish=republish,
     )
     if dry_run:
         return (
@@ -851,10 +1433,12 @@ def read_emitted_lens(
 
 
 __all__ = [
+    "ComparisonError",
     "LENS_DIRECTORY",
     "ReleaseError",
     "VersionInterface",
     "bump",
+    "content_entry",
     "grant",
     "lens_file",
     "package_version_interface",
@@ -862,6 +1446,8 @@ __all__ = [
     "publish",
     "publish_record",
     "read_emitted_lens",
+    "record_pin",
+    "release_content_differences",
     "repository_of",
     "set_manifest_version",
 ]

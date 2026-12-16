@@ -27,6 +27,7 @@ from quivers.dsl import loads
 from quivers.dsl.parser import parse
 from quivers.transpile import UnsupportedConstruct, transpile
 from quivers.transpile.lower import exported_return_names
+from quivers.transpile.plan import target_name
 from tests.transpile import _docker, _gallery_data, _mutations
 from tests.transpile import test_gallery_numeric_equivalence as _gallery_tier
 from tests.transpile.probes._protocol import Point
@@ -434,7 +435,12 @@ def run_export_probe(
     image, ext, script_name = _require_image(backend)
     scratch = _SCRATCH_ROOT / scratch_name
     scratch.mkdir(parents=True, exist_ok=True)
-    (scratch / "export_names.json").write_text(json.dumps(list(export_names)))
+    names = (
+        [target_name(name, target=backend) for name in export_names]
+        if backend == "stan"
+        else list(export_names)
+    )
+    (scratch / "export_names.json").write_text(json.dumps(names))
     script_path = pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name
     raw = _docker.run_probe(
         image=image,

@@ -15,7 +15,11 @@ records for every bound name, which the plan reads off the checked types.
 from __future__ import annotations
 
 from quivers.dsl.ast_nodes.objects import DiscreteConstructor, ObjectExpr, TypeName
+from quivers.dsl.let_expr_traversal import let_expr_children
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._builtin_spellings import kernel_native, require_kernel_ranks
+from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile.ir import ConstraintSpec, IRDataInput, event_dim_of
 
 from collections.abc import Mapping
@@ -41,15 +45,16 @@ from quivers.transpile.ir import (
     IRNode,
     IRObserve,
     IRProgram,
+    IRQiecValueExpr,
     IRSample,
     IRScore,
     LetExprAffineMap,
     Plate,
 )
 
-#: The let builtins that collapse their argument's last axis.
+#: Let calls that collapse their argument's last axis.
 LAST_AXIS_REDUCTIONS: frozenset[str] = frozenset(
-    {"sum", "mean", "prod", "max", "min", "logsumexp"}
+    {"sum", "mean", "prod", "max", "min", "logsumexp", "_qvr_logsumexp_last"}
 )
 
 
@@ -481,13 +486,234 @@ def factor_axis_name(obj: ObjectExpr, *, target: str) -> str:
     )
 
 
+def _bound_expressions(body: tuple[IRNode, ...]) -> list[LetExprNode]:
+    """The expressions a body's deterministics and scores compute.
+
+    Parameters
+    ----------
+    body : tuple[IRNode, ...]
+        The nodes, marginalize scopes included.
+
+    Returns
+    -------
+    list[LetExprNode]
+        Each deterministic's and each score's expression.
+    """
+    found: list[LetExprNode] = []
+    for node in body:
+        if isinstance(node, IRDeterministic | IRScore):
+            found.append(node.expr)
+        elif isinstance(node, IRMarginalize):
+            found.extend(_bound_expressions(node.scope))
+    return found
+
+
+def _iter_nodes(body: tuple[IRNode, ...]) -> list[IRNode]:
+    """Flatten a body, descending into every marginalize scope.
+
+    Parameters
+    ----------
+    body : tuple[IRNode, ...]
+        The nodes.
+
+    Returns
+    -------
+    list[IRNode]
+        Each node, a scope's nodes after the scope.
+    """
+    out: list[IRNode] = []
+    for node in body:
+        out.append(node)
+        if isinstance(node, IRMarginalize):
+            out.extend(_iter_nodes(node.scope))
+    return out
+
+
+def record_kernel_field(expression: LetExprNode) -> tuple[LetExprCall, int] | None:
+    """Read an expression as one field of a record kernel's application.
+
+    Parameters
+    ----------
+    expression : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    tuple[LetExprCall, int] | None
+        The kernel call and the field's position in label order, when the
+        expression subscripts a record kernel's call by a literal position;
+        ``None`` otherwise.
+    """
+    if not isinstance(expression, LetExprIndex) or len(expression.indices) != 1:
+        return None
+    call, (position,) = expression.array, expression.indices
+    if (
+        isinstance(call, LetExprCall)
+        and call.func in TENSOR_KERNELS
+        and TENSOR_KERNELS[call.func].outputs
+        and isinstance(position, LetExprLiteral)
+        and isinstance(position.value, int)
+    ):
+        return call, position.value
+    return None
+
+
+def kernel_value(expression: LetExprNode) -> LetExprCall | None:
+    """The kernel call an expression computes whole, if it is one.
+
+    Parameters
+    ----------
+    expression : LetExprNode
+        A binding's right-hand side.
+
+    Returns
+    -------
+    LetExprCall | None
+        The call, when the expression is a kernel call or one field of a
+        record kernel's call; ``None`` otherwise.
+    """
+    if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
+        return expression
+    field = record_kernel_field(expression)
+    return None if field is None else field[0]
+
+
+def kernel_call_inside_an_expression(ir: IRProgram) -> str | None:
+    """Find a tensor-kernel call that is not a binding's whole value.
+
+    A target that renders an elementwise expression one entry at a time,
+    or by broadcasting its calls, would apply a kernel to each entry of
+    its operands, where the kernel reads them whole; the plan binds each
+    kernel application to a name of its own on such a target, except one
+    that reads a name its enclosing expression binds, which this finds.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan.
+
+    Returns
+    -------
+    str | None
+        The kernel of the first such call, or ``None``.
+    """
+    pending: list[LetExprNode] = []
+    for node in _iter_nodes(ir.body):
+        if isinstance(node, IRDeterministic | IRScore):
+            whole = (
+                kernel_value(node.expr) if isinstance(node, IRDeterministic) else None
+            )
+            pending.extend(whole.args if whole is not None else (node.expr,))
+    while pending:
+        expression = pending.pop()
+        if isinstance(expression, IRQiecValueExpr):
+            continue
+        if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
+            return expression.func
+        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+    return None
+
+
+def tensor_kernels_called(ir: IRProgram) -> frozenset[str]:
+    """The tensor kernels a plan's expressions call.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan.
+
+    Returns
+    -------
+    frozenset[str]
+        The kernel of each call, at any depth.
+    """
+    found: set[str] = set()
+    pending = _bound_expressions(ir.body)
+    while pending:
+        expression = pending.pop()
+        if isinstance(expression, IRQiecValueExpr):
+            continue
+        if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
+            found.add(expression.func)
+        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+    return frozenset(found)
+
+
+def refuse_unbatched_kernel_calls(ir: IRProgram, target: str) -> None:
+    """Refuse kernel calls a target's unbatched functions cannot take.
+
+    A target function that takes no leading batch axes states the rank of
+    each operand (`KernelNative.ranks`). Each value a plan binds is read
+    whole by a kernel call, so an operand's rank is the axes its value
+    carries, batch and event together; an operand that is itself a kernel
+    call has a rank its arguments do not state, so it is refused there,
+    and binding it to a name first states it.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan.
+    target : str
+        The transpile target.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If a kernel call passes an operand whose rank differs from the one
+        the target's function takes, or whose rank is not known.
+    """
+    ranks = name_rank_map(ir)
+    pending = _bound_expressions(ir.body)
+    while pending:
+        expression = pending.pop()
+        if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
+            spelling = kernel_native(target, expression.func)
+            if spelling.ranks:
+                nested = next(
+                    (
+                        argument.func
+                        for argument in expression.args
+                        if isinstance(argument, LetExprCall)
+                        and argument.func in TENSOR_KERNELS
+                    ),
+                    None,
+                )
+                if nested is not None:
+                    raise UnsupportedConstruct(
+                        f"qvr-{target}",
+                        [
+                            f"let-expr:builtin:{expression.func}: "
+                            f"{'.'.join(spelling.path)} takes operands of stated "
+                            f"ranks, and the call passes the result of "
+                            f"{nested!r}, whose rank it does not state; bind that "
+                            f"result to a name and pass the name"
+                        ],
+                    )
+                require_kernel_ranks(
+                    target,
+                    expression.func,
+                    spelling,
+                    tuple(
+                        let_expr_rank(argument, ranks) for argument in expression.args
+                    ),
+                )
+        if isinstance(expression, IRQiecValueExpr):
+            continue
+        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
+
+
 __all__ = [
     "LAST_AXIS_REDUCTIONS",
     "classify_bindings",
     "factor_axis_name",
+    "kernel_call_inside_an_expression",
+    "kernel_value",
     "let_event_rank",
     "let_expr_rank",
     "name_rank_map",
+    "record_kernel_field",
     "reduces_last_of_several_axes",
+    "refuse_unbatched_kernel_calls",
     "several_axis_reductions",
+    "tensor_kernels_called",
 ]

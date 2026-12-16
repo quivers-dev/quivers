@@ -50,6 +50,7 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     DistributionValue,
+    BijectorValue,
     EvidenceValue,
     Handle,
     If,
@@ -83,10 +84,13 @@ from quivers.qiec.terms import (
     TableMap,
     Reduction,
     Rowwise,
-    CholeskyFactor,
+    KernelOption,
+    TensorKernel,
     Comprehension,
     Traverse,
+    Loop,
     IndexFold,
+    IndexScan,
     LetBinding,
     LetValue,
     Value,
@@ -101,8 +105,10 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     add_indices,
+    multiply_indices,
     IndexTerm,
     IndexVariable,
     RecordType,
@@ -294,6 +300,10 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
         return add_indices(
             *(substitute_index(argument, substitution) for argument in term.terms),
             IndexLiteral(value=term.constant, sort=NAT),
+        )
+    if isinstance(term, IndexProduct):
+        return multiply_indices(
+            *(substitute_index(factor, substitution) for factor in term.factors)
         )
     if isinstance(term, IndexConstructor):
         return IndexConstructor(
@@ -843,6 +853,16 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             origin=value.origin,
             plate=substitute_plate(value.plate, substitution),
         )
+    if isinstance(value, BijectorValue):
+        return BijectorValue(
+            bijector=value.bijector,
+            arguments=tuple(
+                (name, substitute_value(argument, substitution))
+                for name, argument in value.arguments
+            ),
+            inverted=value.inverted,
+            result_type=substitute_type(value.result_type, substitution),
+        )
     if isinstance(value, Gather):
         return Gather(
             value=substitute_value(value.value, substitution),
@@ -862,7 +882,8 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
         return KernelMatrix(
             inputs=substitute_value(value.inputs, substitution),
             kernel=value.kernel,
-            length_scale=value.length_scale,
+            length_scale=substitute_value(value.length_scale, substitution),
+            amplitude=substitute_value(value.amplitude, substitution),
             jitter=value.jitter,
             result_type=substitute_type(value.result_type, substitution),
         )
@@ -912,13 +933,25 @@ def substitute_value(value: Value, substitution: StaticSubstitution) -> Value:
             value=substitute_value(value.value, substitution),
             result_type=substitute_type(value.result_type, substitution),
         )
-    if isinstance(value, CholeskyFactor):
-        return CholeskyFactor(
-            value=substitute_value(value.value, substitution),
+    if isinstance(value, TensorKernel):
+        return TensorKernel(
+            kernel=value.kernel,
+            arguments=tuple(
+                substitute_value(argument, substitution) for argument in value.arguments
+            ),
+            options=tuple(
+                option
+                if isinstance(option.value, bool | int | float | str)
+                else KernelOption(
+                    name=option.name,
+                    value=substitute_index(option.value, substitution),
+                )
+                for option in value.options
+            ),
             result_type=substitute_type(value.result_type, substitution),
         )
-    if isinstance(value, IndexFold):
-        return IndexFold(
+    if isinstance(value, IndexFold | IndexScan):
+        return type(value)(
             binders=tuple(
                 Local(name=binder.name, type=substitute_type(binder.type, substitution))
                 for binder in value.binders
@@ -1178,6 +1211,7 @@ def substitute_computation(
             | VariantSplit
             | LetRec
             | Traverse
+            | Loop
             | Mask,
         )
         and not substitution.types
@@ -1345,6 +1379,22 @@ def substitute_computation(
             extent=substitute_index(computation.extent, substitution),
             body=substitute_computation(computation.body, substitution),
             result_type=substitute_type(computation.result_type, substitution),
+        )
+    if isinstance(computation, Loop):
+        return Loop(
+            binders=tuple(
+                substitute_local(binder, substitution) for binder in computation.binders
+            ),
+            extent=None
+            if computation.extent is None
+            else substitute_index(computation.extent, substitution),
+            initial=substitute_value(computation.initial, substitution),
+            body=substitute_computation(computation.body, substitution),
+            collect=computation.collect,
+            result_type=substitute_type(computation.result_type, substitution),
+            count=None
+            if computation.count is None
+            else substitute_value(computation.count, substitution),
         )
     raise TypeError(f"unknown computation term {computation!r}")
 

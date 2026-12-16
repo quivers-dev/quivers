@@ -362,9 +362,13 @@ def test_bernoulli_observe_scores_numeric_data() -> None:
 def test_gp_realisation_is_sampled() -> None:
     """The GP latent is routed through `sample`, making it a genuine
     trace site rather than a bare `(multivariate-gaussian ...)`
-    binding."""
+    binding; its covariance is the runtime kernel of the draw's
+    length scale, amplitude and inputs."""
     model = _nospace(_model(_church_file(_FAMILIES / "gp.qvr")))
-    assert "(definef(sample(multivariate-gaussian__gp_mean_f__gp_cov_f)))" in model
+    assert (
+        "(definef(sample(multivariate-gaussian(make-list80)(qvr-rbf-kernelx111e-06))))"
+        in model
+    )
 
 
 # ---------------------------------------------------------------------------

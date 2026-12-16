@@ -22,6 +22,11 @@ draws = prior_draws(program, torch.zeros(1, 1), num_samples=8, seed=12)
 assert draws.samples["b"].shape == (1, 8)
 ```
 
+The draws are one forward run mapped over `num_samples` positions, so each site takes all of
+its draws from the seeded stream at once, in site order. The same seed and the same
+`num_samples` reproduce the draws exactly; a run of more draws is not an extension of a run of
+fewer.
+
 The singleton leading axis of `PriorDraws` preserves the common output layout;
 it is not a Markov chain. Prior views reuse predictive, likelihood, and summary
 methods and do not report MCMC convergence statistics for independent samples.

@@ -80,10 +80,13 @@ from quivers.dsl.ast_nodes.module_language import (
     ModuleExpr,
     ModulePath,
     ModuleSeal,
+    ModuleSpec,
+    ProgramSpec,
     QiecComputationSpec,
     QiecFamilySpec,
     SignatureDecl,
     SignatureExpr,
+    SignatureInclude,
 )
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 from quivers.dsl.ast_nodes.deduction_modules import (
@@ -189,6 +192,7 @@ from quivers.dsl.ast_nodes.let_expressions import (
     LetExprLambda,
     LetExprList,
     LetExprLiteral,
+    LetExprImaginary,
     LetExprMethodCall,
     LetExprNode,
     LetExprString,
@@ -257,11 +261,13 @@ from quivers.dsl.ast_nodes.program_steps import (
 from quivers.dsl.ast_nodes.qiec import (
     QiecBindComputation,
     QiecBinder,
+    QiecBijectorDecl,
     QiecCaseBranch,
     QiecCaseComputation,
     QiecIfComputation,
     QiecComputation,
     QiecComputationDecl,
+    QiecDistributionDecl,
     QiecInterpretationDecl,
     QiecRelationComposeDecl,
     QiecRelationTransformDecl,
@@ -1143,6 +1149,8 @@ def _emit_let_expr(e: LetExprNode) -> str:
         if e.integral and e.value == int(e.value):
             return str(int(e.value))
         return _emit_number(e.value)
+    if isinstance(e, LetExprImaginary):
+        return f"{_emit_number(e.value)}i"
     if isinstance(e, LetExprBool):
         return "true" if e.value else "false"
     if isinstance(e, LetExprUnit):
@@ -1236,6 +1244,7 @@ def _emit_injection_payload(e: LetExprNode) -> str:
         e,
         LetExprVar
         | LetExprLiteral
+        | LetExprImaginary
         | LetExprTuple
         | LetExprString
         | LetExprBool
@@ -1818,6 +1827,8 @@ def _emit_statement(stmt: Statement, indent: int) -> str:
         return _with_docs(stmt.docs, indent, text)
     if isinstance(stmt, QiecComputationDecl):
         return _emit_qiec_computation_decl(stmt, indent)
+    if isinstance(stmt, QiecDistributionDecl | QiecBijectorDecl):
+        return _emit_qiec_law_decl(stmt, indent)
     if isinstance(stmt, QiecRecordDecl):
         text = (
             f"record {stmt.name}{_emit_qiec_telescope(stmt.binders)} "
@@ -2743,6 +2754,41 @@ def _emit_qiec_computation_decl(decl: QiecComputationDecl, indent: int) -> str:
     return "\n".join(lines)
 
 
+def _emit_qiec_law_decl(
+    decl: QiecDistributionDecl | QiecBijectorDecl, indent: int
+) -> str:
+    """Emit a declared distribution or bijector and its computations.
+
+    Parameters
+    ----------
+    decl : QiecDistributionDecl or QiecBijectorDecl
+        The declaration and its members.
+    indent : int
+        The indentation level of the declaration.
+
+    Returns
+    -------
+    str
+        The declaration in canonical QVR syntax.
+    """
+    if isinstance(decl, QiecDistributionDecl):
+        keyword, result = "distribution", decl.result_type
+    else:
+        keyword = "bijector"
+        result = QiecFunctionType(parameter=decl.domain_type, result=decl.codomain_type)
+    parameters = ", ".join(
+        f"{p.name} : {_emit_qiec_type(p.type_expr)}" for p in decl.parameters
+    )
+    head = (
+        f"{keyword} {decl.name}{_emit_qiec_telescope(decl.binders)}"
+        f"({parameters}){_emit_options(decl.options)} : {_emit_qiec_type(result)}"
+    )
+    return "\n".join(
+        [_with_docs(decl.docs, indent, head)]
+        + [_emit_qiec_computation_decl(member, indent + 1) for member in decl.members]
+    )
+
+
 def _emit_signature_expr(signature: SignatureExpr) -> str:
     return signature.base + "".join(
         f" with family {item.name} = {_emit_qiec_type(item.type_expr)}"
@@ -2848,6 +2894,19 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
             f"define {stmt.name}{_emit_qiec_telescope(stmt.binders)}({parameters}) : "
             f"{_emit_qiec_type(stmt.result_type)} {_emit_qiec_row(stmt.effects)}",
         )
+    if isinstance(stmt, ProgramSpec):
+        head = _emit_program_header(stmt)
+        return _with_docs(
+            stmt.docs, indent, f"{head} returns {_emit_qiec_type(stmt.result_type)}"
+        )
+    if isinstance(stmt, ModuleSpec):
+        return _with_docs(
+            stmt.docs,
+            indent,
+            f"module {stmt.name} : {_emit_signature_expr(stmt.signature)}",
+        )
+    if isinstance(stmt, SignatureInclude):
+        return f"{_pad(indent)}include {_emit_signature_expr(stmt.signature)}"
     if isinstance(stmt, DeductionSpec):
         return _with_docs(
             stmt.docs,
@@ -3888,8 +3947,19 @@ def _emit_loss(decl: LossDecl, indent: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _emit_program(decl: ProgramDecl, indent: int) -> str:
-    lines = _doc_lines(decl.docs, indent)
+def _emit_program_header(decl: ProgramDecl | ProgramSpec) -> str:
+    """Emit the header shared by program declarations and specifications.
+
+    Parameters
+    ----------
+    decl : ProgramDecl or ProgramSpec
+        The program declaration or signature item.
+
+    Returns
+    -------
+    str
+        The header before its body or return-type annotation.
+    """
     static_parameters = sorted(
         (
             *decl.binders,
@@ -3924,11 +3994,16 @@ def _emit_program(decl: ProgramDecl, indent: int) -> str:
         ]
         if scalars:
             params = "(" + ", ".join(scalars) + ")"
-    lines.append(
-        f"{_pad(indent)}program {decl.name}{prefix}{params} : "
+    return (
+        f"program {decl.name}{prefix}{params} : "
         f"{_emit_object_expr(decl.domain)} -> {_emit_object_expr(decl.codomain)}"
         f"{_emit_options(decl.options)}"
     )
+
+
+def _emit_program(decl: ProgramDecl, indent: int) -> str:
+    lines = _doc_lines(decl.docs, indent)
+    lines.append(f"{_pad(indent)}{_emit_program_header(decl)}")
     for step in decl.draws:
         lines.extend(_emit_program_step(step, indent + 1))
     if not decl.return_vars:

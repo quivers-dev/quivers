@@ -510,6 +510,96 @@ class Covariance(ContinuousSpace):
 
 
 # ---------------------------------------------------------------------------
+# HermitianCovariance (Hermitian positive-definite)
+# ---------------------------------------------------------------------------
+
+
+class HermitianCovariance(ContinuousSpace):
+    r"""The cone of :math:`D \times D` Hermitian positive-definite matrices.
+
+    Used as the codomain of complex Wishart-shaped families. The carrier
+    is a flat complex ``(D*D,)`` tensor (row-major); positivity is
+    enforced by the sampling family.
+
+    Parameters
+    ----------
+    name : str
+        Carrier label.
+    dim : int
+        The matrix size ``D``.
+    kind : Literal["hermitian_covariance"]
+        Tagged-union discriminator.
+    """
+
+    name: str
+    dim: int
+    kind: Literal["hermitian_covariance"] = "hermitian_covariance"
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The flat carrier shape.
+
+        Returns
+        -------
+        tuple[int, ...]
+            ``(dim * dim,)``.
+        """
+        return (self.dim * self.dim,)
+
+    @property
+    def matrix_shape(self) -> tuple[int, int]:
+        """The rows and columns of one element.
+
+        Returns
+        -------
+        tuple[int, int]
+            ``(dim, dim)``; the carrier holds the matrix flat, row-major.
+        """
+        return (self.dim, self.dim)
+
+    @property
+    def ndim(self) -> int:
+        """The carrier rank.
+
+        Returns
+        -------
+        int
+            One: the matrix is held flat.
+        """
+        return 1
+
+    def contains(self, x: torch.Tensor) -> torch.Tensor:
+        """Whether each point is a Hermitian positive-definite matrix.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Flat points, ``(..., dim * dim)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Boolean membership over the leading axes.
+        """
+        d = self.dim
+        m = x.reshape(*x.shape[:-1], d, d)
+        hermitian = (m - m.mH).abs().amax(dim=(-1, -2)) < 1e-5
+        eigvals = torch.linalg.eigvalsh(0.5 * (m + m.mH))
+        positive = (eigvals > -1e-7).all(dim=-1)
+        return hermitian & positive
+
+    def __str__(self) -> str:
+        """The space's display form.
+
+        Returns
+        -------
+        str
+            ``HermitianCovariance(name, dim)``.
+        """
+        return f"HermitianCovariance({self.name!r}, {self.dim})"
+
+
+# ---------------------------------------------------------------------------
 # Correlation (symmetric positive-definite with unit diagonal)
 # ---------------------------------------------------------------------------
 
@@ -776,6 +866,7 @@ __all__ = [
     "Covariance",
     "Diagonal",
     "Euclidean",
+    "HermitianCovariance",
     "LowerTriangular",
     "Orthogonal",
     "PositiveReals",

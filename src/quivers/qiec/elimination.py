@@ -88,6 +88,7 @@ from quivers.qiec.substitution import (
     substitute_type,
 )
 from quivers.qiec.terms import (
+    TensorKernel,
     Apply,
     Bind,
     Call,
@@ -95,6 +96,10 @@ from quivers.qiec.terms import (
     CaseBranch,
     CaseMotive,
     Comprehension,
+    IndexFold,
+    IndexScan,
+    Loop,
+    Traverse,
     Computation,
     ConstructorValue,
     FieldProjection,
@@ -374,8 +379,41 @@ def nodes(root: object) -> Iterator[object]:
         )
 
 
+def kernel_bodies(root: object) -> tuple[Lambda, ...]:
+    """The lambdas a graph writes in the function slots of tensor kernels.
+
+    A kernel's function operand is the body the kernel runs, under the
+    binder of its argument, as a fold's step is: it is never a value that
+    flows. Elimination keeps it in place, translating only its body, and
+    the first-order core admits it there and nowhere else.
+
+    Parameters
+    ----------
+    root : object
+        The graph.
+
+    Returns
+    -------
+    tuple[Lambda, ...]
+        The lambdas, each the operand of a kernel at a function slot.
+    """
+    found: list[Lambda] = []
+    for node in nodes(root):
+        if not isinstance(node, TensorKernel):
+            continue
+        # Only a function slot holds a lambda: a kernel's other operands
+        # are tensors and first-order structures, by its typing rule.
+        found.extend(
+            argument for argument in node.arguments if isinstance(argument, Lambda)
+        )
+    return tuple(found)
+
+
 def _higher(root: object) -> bool:
     """Whether a graph holds a row, a record, a variant, or a function.
+
+    The lambda in a kernel's function slot, and its function type, are
+    the kernel's body and do not count; what its body holds does.
 
     Parameters
     ----------
@@ -387,7 +425,15 @@ def _higher(root: object) -> bool:
     bool
         True when it holds a term or type no backend reads.
     """
-    return any(isinstance(node, (*_ROW_TERMS, *_ROW_TYPES)) for node in nodes(root))
+    exempt = {
+        identity
+        for body in kernel_bodies(root)
+        for identity in (id(body), id(body.result_type))
+    }
+    return any(
+        isinstance(node, (*_ROW_TERMS, *_ROW_TYPES)) and id(node) not in exempt
+        for node in nodes(root)
+    )
 
 
 def _static_variables(root: object) -> bool:
@@ -465,8 +511,10 @@ def free_locals(term: object) -> tuple[Local, ...]:
             bound.update(node.fields)
         elif isinstance(node, LetBinding):
             bound.add(node.binder)
-        elif isinstance(node, Comprehension):
+        elif isinstance(node, Comprehension | Traverse):
             bound.add(node.binder)
+        elif isinstance(node, IndexFold | IndexScan | Loop):
+            bound.update(node.binders)
         elif isinstance(node, Lambda):
             bound.add(node.parameter)
         elif isinstance(node, RecursiveBinding):
@@ -564,7 +612,7 @@ def _templates(computations: tuple[NamedComputation, ...]) -> frozenset[Computat
     return frozenset(found)
 
 
-def _annotated_type(value: Value) -> TypeExpr | None:
+def annotated_type(value: Value) -> TypeExpr | None:
     """The type a value term states for itself.
 
     Parameters
@@ -694,7 +742,7 @@ class _Specializer:
                 caller,
             )
         substitution = instantiate_telescope(callee.telescope, call.static_arguments)
-        actual = tuple(_annotated_type(argument) for argument in call.arguments)
+        actual = tuple(annotated_type(argument) for argument in call.arguments)
         rows = RowSubstitution()
         if all(type_ is not None for type_ in actual):
             rows = match_function_rows(
@@ -956,6 +1004,8 @@ class _ClosureConverter:
             if isinstance(node, LetRec)
             for binding in node.bindings
         }
+        # A kernel's function slot keeps its lambda; only its body converts.
+        grouped |= {id(body) for body in kernel_bodies(owner.body)}
 
         def rule(original: object, node: object) -> object:
             """Lift a function value or a group of recursive functions.
@@ -1113,7 +1163,7 @@ class _ClosureConverter:
         Computation
             The case, binding the argument first when it is not atomic.
         """
-        function_type = cast(FunctionType, _annotated_type(apply.function))
+        function_type = cast(FunctionType, annotated_type(apply.function))
         family = self.family(function_type)
         argument = apply.argument
         prefix: list[tuple[Local, Value]] = []
@@ -1309,7 +1359,7 @@ class _RowDesugarer:
             If a completion's source has a defaulted field at another type.
         """
         if isinstance(node, RecordRestriction):
-            source = cast(RecordType, _annotated_type(node.record))
+            source = cast(RecordType, annotated_type(node.record))
             target = cast(RecordType, node.result_type)
             containment_evidence(target.row, source.row)
             return self._rebuilt_record(
@@ -1318,8 +1368,8 @@ class _RowDesugarer:
                 target,
             )
         if isinstance(node, RecordDefaults):
-            source = cast(RecordType, _annotated_type(node.record))
-            defaults = cast(RecordType, _annotated_type(node.defaults))
+            source = cast(RecordType, annotated_type(node.record))
+            defaults = cast(RecordType, annotated_type(node.defaults))
             result = cast(RecordType, node.result_type)
             # the source row is closed once its template is specialized, so
             # whether each defaulted field is present is known here
@@ -1345,8 +1395,8 @@ class _RowDesugarer:
                 result,
             )
         if isinstance(node, RecordConcat):
-            left = cast(RecordType, _annotated_type(node.left))
-            right = cast(RecordType, _annotated_type(node.right))
+            left = cast(RecordType, annotated_type(node.left))
+            right = cast(RecordType, annotated_type(node.right))
             result = cast(RecordType, node.result_type)
             evidence = combination_evidence(left.row, right.row, result.row)
             sides = dict.fromkeys(evidence.left, 0) | dict.fromkeys(evidence.right, 1)
@@ -1428,7 +1478,7 @@ class _RowDesugarer:
             One branch per alternative, binding the part's variant and
             running that part's branch.
         """
-        row = cast(VariantType, _annotated_type(split.scrutinee)).row
+        row = cast(VariantType, annotated_type(split.scrutinee)).row
         left = cast(VariantType, split.left.binder.type)
         right = cast(VariantType, split.right.binder.type)
         combination_evidence(left.row, right.row, row)
@@ -1489,7 +1539,7 @@ class _RowDesugarer:
         replacements: dict[int, Var] = {}
         prefix: list[tuple[Local, Computation]] = []
         for embed in embeds:
-            source = cast(VariantType, _annotated_type(embed.variant))
+            source = cast(VariantType, annotated_type(embed.variant))
             target = cast(VariantType, embed.result_type)
             containment_evidence(source.row, target.row)
             local = self.fresh("widened", target)
@@ -1734,18 +1784,16 @@ class _Eraser:
         if isinstance(type_, FunctionType):
             closures = self.closures.get(type_)
             if closures is None:
-                raise EliminationError(
-                    f"function type {render_static(type_)} has no closure family",
-                    "<module>",
+                # Only the function type of a kernel's body has no closure
+                # family; any other is refused by the check for leftovers.
+                return type_.with_(
+                    parameter=self.type(type_.parameter),
+                    result=self.type(type_.result),
                 )
             return TypeApplication(constructor=closures.family.type_constructor)
         if isinstance(type_, TypeApplication):
-            arguments = tuple(
-                self.type(cast(TypeExpr, argument))
-                if isinstance(argument, _TYPES)
-                else argument
-                for argument in type_.arguments
-            )
+            # An abstract extent in a shape may itself contain a row type.
+            arguments = self.term(type_.arguments)
             if arguments == type_.arguments:
                 return type_
             return type_.with_(arguments=arguments)
@@ -1786,6 +1834,16 @@ class _Eraser:
         """
         if isinstance(node, _TYPES):
             return self.type(cast(TypeExpr, node))
+        if isinstance(node, Lambda) and isinstance(original, Lambda):
+            # A kernel's body: its type is a function type over erased
+            # types, not a closure family.
+            source = cast(FunctionType, original.result_type)
+            return node.with_(
+                result_type=source.with_(
+                    parameter=self.type(source.parameter),
+                    result=self.type(source.result),
+                )
+            )
         if isinstance(node, RecordValue):
             values = tuple(field.value for field in node.fields)
             if not values:
@@ -1795,7 +1853,7 @@ class _Eraser:
             return TupleValue(items=values, result_type=node.result_type)
         if isinstance(node, FieldProjection):
             source = cast(
-                RecordType, _annotated_type(cast(FieldProjection, original).record)
+                RecordType, annotated_type(cast(FieldProjection, original).record)
             )
             if len(source.row.fields) == 1:
                 return node.record
@@ -1817,7 +1875,7 @@ class _Eraser:
             )
         if isinstance(node, VariantCase):
             source = cast(
-                VariantType, _annotated_type(cast(VariantCase, original).scrutinee)
+                VariantType, annotated_type(cast(VariantCase, original).scrutinee)
             )
             family = self.variant_family(source.row.labels)
             by_label = {branch.label: branch for branch in node.branches}
@@ -1984,7 +2042,7 @@ class _FunctionSpecializer:
                 for position, (parameter, argument) in enumerate(
                     zip(callee.parameters, node.arguments, strict=True)
                 )
-                if self._known(argument) and parameter.type == _annotated_type(argument)
+                if self._known(argument) and parameter.type == annotated_type(argument)
             )
             if known:
                 return self._redirect(node, known)

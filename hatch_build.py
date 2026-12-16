@@ -1,4 +1,4 @@
-"""Hatch hook that compiles and bundles QVR native parsers."""
+"""Hatch hook that bundles QVR parsers and the native special functions."""
 
 from __future__ import annotations
 
@@ -62,6 +62,11 @@ class CustomBuildHook(BuildHookInterface):
                 package_dir=package_dir,
                 force_include=force_include,
             )
+        special_dir = root / "src" / "quivers" / "special"
+        special = runpy.run_path(str(special_dir / "_native_build.py"))
+        native = output_root / f"_incomplete_torch{special['_extension']()}"
+        special["_compile"](native)
+        force_include[str(native)] = f"quivers/special/{native.name}"
         build_data["pure_python"] = False
         build_data["infer_tag"] = True
 

@@ -1,4 +1,4 @@
-"""Exercise an installed Quivers wheel without parser compiler fallbacks."""
+"""Exercise the native assets of an installed Quivers wheel."""
 
 from __future__ import annotations
 
@@ -20,11 +20,12 @@ from quivers.dsl import Compiler
 from quivers.qiec import invoke_entry
 from quivers.qiec.numbers import host_value
 from quivers.modeling import Model
+from quivers.special import betainc, gammainc
 from quivers.transpile import available_targets, transpile
 
 
 _EXPECTED_DEPENDENCIES = {
-    "didactic": "0.18.2",
+    "didactic": "0.18.3",
     "panproto": "0.79.0",
     "panproto-grammars-all": "0.79.0",
 }
@@ -47,12 +48,50 @@ def _check_dependency_versions() -> None:
             )
 
 
+def _check_ordered_windows() -> None:
+    """Use the installed typed window builtin above the native dispatch threshold."""
+    source = """object Runs : FinSet 1
+object Values : Real 64
+
+define encode(starts : Real[Fin 64], queries : Real[Fin 64], weights : Real[Fin 64]) : Real[Fin 64] !{} =
+    let basis = lag -> [1.0 + lag]
+    return flatten(ordered_window_sum(starts, starts, weights, queries, 1.0, 0.0, 0.125, false, [0.0], basis))
+
+program run(starts : Real[Fin 64], queries : Real[Fin 64], weights : Real[Fin 64]) : Runs -> Values
+    let result <- encode(starts, queries, weights)
+    return result
+export run
+"""
+    starts = torch.arange(64, dtype=torch.float64) / 8
+    queries = starts + 0.125
+    weights = torch.ones_like(starts, requires_grad=True)
+    model = loads(source).morphism
+    value = model.rsample(
+        torch.zeros((1, 1), dtype=starts.dtype),
+        observations={"starts": starts, "queries": queries, "weights": weights},
+    )
+    lag = queries[:, None] - starts[None, :]
+    weights_by_query = torch.where((lag >= 0.0) & (lag <= 0.125), 1.0 + lag, 0.0)
+    expected = weights_by_query @ weights
+    torch.testing.assert_close(value, expected, rtol=0.0, atol=0.0)
+    (gradient,) = torch.autograd.grad(value.sum(), (weights,))
+    torch.testing.assert_close(
+        gradient, weights_by_query.sum(dim=0), rtol=0.0, atol=0.0
+    )
+
+
 def main() -> None:
     project = Path(sys.argv[1]).resolve()
     package = Path(quivers.__file__).resolve()
     if package.is_relative_to(project / "src"):
         raise SystemExit(f"smoke test imported the source checkout: {package}")
     _check_dependency_versions()
+    shape = torch.tensor(1.0, dtype=torch.float64)
+    point = torch.tensor([0.1, 0.5, 0.9], dtype=torch.float64)
+    torch.testing.assert_close(betainc(shape, shape, point), point, rtol=2e-15, atol=0)
+    torch.testing.assert_close(
+        gammainc(shape, point), -torch.expm1(-point), rtol=2e-15, atol=0
+    )
 
     def no_current_compiler() -> str:
         raise AssertionError("current parser attempted a source build")
@@ -68,6 +107,7 @@ def main() -> None:
         raise SystemExit("installed-wheel parser returned the wrong module")
     if not list(QvrLexer().get_tokens("index Nat = Z | S(Nat)\n")):
         raise SystemExit("installed-wheel highlighter returned no tokens")
+    _check_ordered_windows()
 
     question_source = project / "docs/reference/qvr/source/reindexed_question.qvr"
     question = loads(question_source.read_text(encoding="utf-8"))

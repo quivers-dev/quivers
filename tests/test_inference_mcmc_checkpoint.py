@@ -565,6 +565,14 @@ def test_differing_observations_have_differing_fingerprints(case: str) -> None:
     assert _rendered(first) != _rendered(second)
 
 
+def test_a_broadcast_singleton_keeps_the_exact_observation_fingerprint() -> None:
+    storage = torch.tensor([1.0, -0.0], dtype=torch.float32)
+    expanded = storage[1].expand(1)
+    assert expanded.stride() == (0,)
+    assert _rendered(expanded) == _rendered(storage[1:])
+    assert _rendered(expanded) != _rendered(torch.zeros_like(expanded))
+
+
 def test_an_observation_of_an_unknown_kind_is_refused_not_dropped() -> None:
     with pytest.raises(TypeError, match="'datum' holds a value of type set"):
         _rendered(["the", {"cat"}])  # pyright: ignore[reportArgumentType]

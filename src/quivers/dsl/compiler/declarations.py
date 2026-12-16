@@ -118,7 +118,7 @@ from quivers.dsl.latent_weights import (
     network_kind,
     refuse_malformed_weight_options,
 )
-from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
+from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
 from quivers.dsl.draw_args import kernel_argument_refusal
 from quivers.stochastic import StochasticMorphism
 from quivers.stochastic.categories import (
@@ -1080,7 +1080,7 @@ class _DeclarationsMixin:
         )
         get_option_float(decl.options, "prior_scale", line=decl.line, col=decl.col)
         try:
-            refuse_malformed_weight_options(decl, name, role, LATENT_WEIGHT_HEADS)
+            refuse_malformed_weight_options(decl, name, role, LEARNED_KERNEL_FAMILIES)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
 

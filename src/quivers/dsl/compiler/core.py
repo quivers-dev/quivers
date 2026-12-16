@@ -71,7 +71,7 @@ from quivers.dsl.structure_terms import (
     structure_layer,
     structured_module,
 )
-from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
+from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
 from quivers.dsl.compiler._prelude import (
     CompileError,
     _CompiledContraction,
@@ -134,6 +134,8 @@ from quivers.qiec.effect_law_schema import (
 from quivers.qiec.effect_plan import EffectPlan, checked_effect_plan
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
+from quivers.continuous.declared_bijections import declared_bijector_catalog_entry
+from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.terms import PlateAxis
@@ -229,6 +231,7 @@ class Compiler(
         members: Iterable[str] = (),
     ) -> None:
         self._family_catalog = families
+        self._source_family_catalog = families
         self._members = tuple(members)
         self._distribution_families = families if families is not None else FAMILIES
         _check_named_law_calls(module, self._distribution_families, file_path)
@@ -281,7 +284,7 @@ class Compiler(
         self._agenda_plans = lexical.plans
         self._chart_item_readers = {}
         try:
-            module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+            module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
         self._shares = module
@@ -331,6 +334,7 @@ class Compiler(
         # because it cannot be lowered to compiled runtime steps.
         self._call_refusals: dict[str, CompileError] = {}
         self._lowered_site_plates: dict[str, dict[str, PlateShape]] = {}
+        self._lowered_value_extents: dict[str, dict[str, tuple[int, ...]]] = {}
         # Every ``program`` declaration of the module by name, parametric
         # or not: the scope model a program's sites are addressed through.
         self._program_decls: dict[str, ProgramDecl] = {}
@@ -345,6 +349,9 @@ class Compiler(
         # The checked extents of the values the program being compiled
         # binds, innermost last, by name.
         self._value_extents_stack: list[dict[str, tuple[int, ...]]] = []
+        # The checked plate of each site of the program being compiled,
+        # innermost last, by name.
+        self._site_plate_stack: list[dict[str, PlateShape]] = []
         # Operadic contraction declarations. Each entry is callable
         # from the DSL at define-binding sites; the value records the
         # compiled `EinsumWiring` plus the declared domain /
@@ -468,6 +475,7 @@ class Compiler(
         if self._qiec_source is not None and self._qiec_module is None:
             checked = self._lower_qiec_with_companions(self._qiec_source)
             self._qiec_module = checked.module
+            self._admit_declared_families(checked.module)
             self._closed_interpretations = checked.closed_interpretations
             self._packed_interpretations = checked.packed_interpretations
             self._qiec_generated_declarations = checked.generated_declarations
@@ -995,6 +1003,39 @@ class Compiler(
         """
         return self._lower_qiec_with_companions(module).module
 
+    def _admit_declared_families(self, module: QiecModule) -> None:
+        """Add the families and bijectors a checked module declares to the catalog.
+
+        Each declared family is built at runtime by a
+        [`DeclaredLawFactory`][quivers.continuous.declared_laws.DeclaredLawFactory]
+        over the checked module, and each declared bijector by
+        [`declared_bijector_catalog_entry`][quivers.continuous.declared_bijections.declared_bijector_catalog_entry]. The source catalog, which lowering reads,
+        keeps only the families given at construction, since the module
+        declares the rest itself.
+
+        Parameters
+        ----------
+        module : QiecModule
+            The checked module.
+        """
+        if not module.declared_families and not module.declared_bijectors:
+            return
+        catalog = (
+            self._source_family_catalog
+            if self._source_family_catalog is not None
+            else FamilyCatalog()
+        )
+        for family in module.declared_families:
+            catalog = catalog.with_family(
+                family.contract, DeclaredLawFactory(module, family)
+            )
+        for bijector in module.declared_bijectors:
+            catalog = catalog.with_bijector(
+                declared_bijector_catalog_entry(module, bijector)
+            )
+        self._family_catalog = catalog
+        self._distribution_families = catalog
+
     def _lower_qiec_with_companions(self, module: Module) -> CheckedQvrQiec:
         """Keep source interpretation contracts alongside the checked module."""
         try:
@@ -1002,7 +1043,7 @@ class Compiler(
                 module,
                 module_name=self._qiec_module_name,
                 file_path=self._qiec_file_path,
-                families=self._family_catalog,
+                families=self._source_family_catalog,
                 members=self._members,
             )
         except QiecDiagnosticError as error:
@@ -1013,7 +1054,7 @@ class Compiler(
                 module_name=self._qiec_module_name,
                 file_path=self._qiec_file_path,
                 elaborate_programs=False,
-                families=self._family_catalog,
+                families=self._source_family_catalog,
                 members=self._members,
             )
             return checked.with_(module=checked.module.with_(gap=error.message))
@@ -1288,11 +1329,11 @@ class Compiler(
             data,
             entry_name=entry,
             checked_source=reused,
-            families=self._family_catalog,
+            families=self._source_family_catalog,
         )
         written = with_data_object_extents(source, extents)
         resolved = _specialize_program_parameters(
-            written, data, entry_name=entry, families=self._family_catalog
+            written, data, entry_name=entry, families=self._source_family_catalog
         )
         if resolved is source:
             return
@@ -1310,6 +1351,7 @@ class Compiler(
             )
             if specialized is not None:
                 self._qiec_module = specialized
+                self._admit_declared_families(specialized)
                 self._qiec_open_source = source
                 self._qiec_source = resolved
                 self._module = non_qiec_projection(self._read_structures(resolved))
@@ -1369,11 +1411,14 @@ class Compiler(
         if self._qiec_source is not source:
             return False
         expected = (
-            self._family_catalog.definitions if self._family_catalog is not None else ()
+            self._source_family_catalog.definitions
+            if self._source_family_catalog is not None
+            else ()
         )
         if checked.distribution_families != expected:
             return False
         self._qiec_module = checked
+        self._admit_declared_families(checked)
         self._closed_interpretations = closed_interpretations
         self._packed_interpretations = packed_interpretations
         self._qiec_generated_declarations = ()

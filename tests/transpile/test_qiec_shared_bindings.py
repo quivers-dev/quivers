@@ -1,11 +1,11 @@
-"""Shared value bindings survive every transpile path at their size.
+"""Shared values and loops survive every transpile path at their size.
 
-A ``fold`` whose body reads its accumulator twice, and a lambda-bound
-name applied to a computed argument, lower to ``LetValue`` bindings. The
-four host runtimes bind each one once in the target language, Stan
-declares each as a typed local, and a program's plan states each as a
-statement of its own. The emitted code thus grows linearly in the
-collection's length, and evaluates to the reference machine's value.
+A ``fold`` lowers to one loop term and a lambda-bound name applied to a
+computed argument lowers to a ``LetValue`` binding. The four host runtimes
+run the loop as a loop of the target language and bind the shared value
+once, Stan declares each binding as a typed local, and a program's plan,
+whose statements have no loop form, states each intermediate state as a
+statement of its own. Each evaluates to the reference machine's value.
 """
 
 from __future__ import annotations
@@ -81,16 +81,36 @@ def test_the_structural_ir_carries_the_bindings() -> None:
     )
 
 
-def test_python_runtime_binds_each_accumulator_once() -> None:
-    source = transpile(parse(SHARED), target="pyro").decode()
-    # One assignment expression per intermediate accumulator and one for
-    # the shared argument: the source grows linearly in the length.
-    body = next(
+def _python_body(length: int) -> ast.FunctionDef:
+    source = transpile(
+        parse(SHARED.replace(f"Fin {LENGTH}", f"Fin {length}")), target="pyro"
+    ).decode()
+    return next(
         node
         for node in ast.parse(source).body
         if isinstance(node, ast.FunctionDef) and node.name == "qiec_body_shared"
     )
-    assert sum(isinstance(node, ast.NamedExpr) for node in ast.walk(body)) == LENGTH
+
+
+def test_python_runtime_runs_the_fold_as_one_loop() -> None:
+    source = transpile(parse(SHARED), target="pyro").decode()
+    body = _python_body(LENGTH)
+    # One assignment expression for the shared argument, and one loop
+    # call whose step is written once: the source does not grow with the
+    # length.
+    assert sum(isinstance(node, ast.NamedExpr) for node in ast.walk(body)) == 1
+    calls = [
+        node
+        for node in ast.walk(body)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_qvr_qiec_fold"
+    ]
+    assert len(calls) == 1
+    longer = ast.unparse(_python_body(4 * LENGTH))
+    assert len(longer) - len(ast.unparse(body)) == len(str(4 * LENGTH)) - len(
+        str(LENGTH)
+    )
     namespace: dict[str, object] = {}
     exec(source, namespace)
     assert namespace["qiec_shared"](_POINT) == pytest.approx(  # type: ignore[operator]
@@ -98,7 +118,7 @@ def test_python_runtime_binds_each_accumulator_once() -> None:
     )
 
 
-def test_webppl_runtime_binds_each_accumulator_once(tmp_path: pathlib.Path) -> None:
+def test_webppl_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
     script = tmp_path / "shared.wppl"
     script.write_bytes(
         transpile(parse(SHARED), target="webppl")
@@ -111,7 +131,7 @@ def test_webppl_runtime_binds_each_accumulator_once(tmp_path: pathlib.Path) -> N
     assert json.loads(completed.stdout) == pytest.approx(_expected(_POINT), rel=1e-12)
 
 
-def test_julia_runtime_binds_each_accumulator_once(tmp_path: pathlib.Path) -> None:
+def test_julia_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
     script = tmp_path / "shared.jl"
     script.write_text(
         "macro model(expression)\n    esc(expression)\nend\n"
@@ -129,7 +149,7 @@ def test_julia_runtime_binds_each_accumulator_once(tmp_path: pathlib.Path) -> No
     )
 
 
-def test_scheme_runtime_binds_each_accumulator_once(tmp_path: pathlib.Path) -> None:
+def test_scheme_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
     script = tmp_path / "shared.scm"
     point = " ".join(str(x) for x in _POINT)
     script.write_bytes(
@@ -203,7 +223,8 @@ def test_a_plan_states_each_shared_binding_once() -> None:
     deterministic = [
         node.name for node in plan.body if isinstance(node, IRDeterministic)
     ]
-    # Two intermediate messages, the initial message, and the rows' two
+    # A plan has no loop form, so each fold is stated a step at a time:
+    # two intermediate messages, the initial message, and the rows' two
     # intermediate accumulators and initial values, each hoisted over the
     # rows' axis, precede the two named lets.
     assert len(deterministic) == 8

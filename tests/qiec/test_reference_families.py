@@ -14,23 +14,44 @@ import math
 import random
 from collections.abc import Sequence
 
+import numpy as np
 import pytest
+import scipy.special as sp
+import scipy.stats as st
 import torch
 import torch.distributions as td
 
-from quivers.continuous.families import _gauss_legendre_16
+from quivers.continuous._gaussian_process import GaussianProcess
 from quivers.qiec.distributions import (
     ReferenceBackend,
     HostLaw,
     seed_reference_rng,
 )
 from quivers.qiec.families import FAMILIES
-from quivers.qiec.reference_families import RELAXATION_TEMPERATURE, TRANSFORMS
+from quivers.qiec.bijectors import bijector_entry
+from quivers.qiec.host_bijectors import HostBijector
+
+from quivers.qiec.reference_families import RELAXATION_TEMPERATURE
 from quivers.transpile.family_meta import FAMILY_META
+
+
+def _bijector(name: str) -> HostBijector:
+    """A registered bijector with no parameters, as the reference machine holds it."""
+    return HostBijector(name=name, entry=bijector_entry(name))
 
 
 def _tensor(value: object) -> torch.Tensor:
     return torch.as_tensor(value, dtype=torch.float64)
+
+
+def _sequence(value: object) -> Sequence[float]:
+    assert isinstance(value, Sequence)
+    return [_number(item) for item in value]
+
+
+def _number(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
 
 
 def _torch_class(family: str, **arguments: object) -> td.Distribution:
@@ -71,6 +92,61 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
         return (
             math.log(math.pi * series / boundary**2) + tilt - 0.5 * drift**2 * elapsed
         )
+    if family == "ComplexNormal":
+        # The real normal of (Re z, Im z), whose covariance is half the
+        # real representation of the circular covariance.
+        gamma = np.array(arguments["covariance_matrix"], dtype=complex)
+        mean = np.array(arguments["loc"], dtype=complex)
+        value = np.array(point, dtype=complex)
+        embedded = 0.5 * np.block([[gamma.real, -gamma.imag], [gamma.imag, gamma.real]])
+        return float(
+            st.multivariate_normal.logpdf(
+                np.concatenate([value.real, value.imag]),
+                np.concatenate([mean.real, mean.imag]),
+                embedded,  # pyright: ignore[reportArgumentType]  # SciPy stubs type cov as int
+            )
+        )
+    if family == "ComplexWishart":
+        # Goodman: (df - p) log det W - tr(S^-1 W) - df log det S - log
+        # of the complex multivariate gamma.
+        df = _number(arguments["df"])
+        scale = np.array(arguments["covariance_matrix"], dtype=complex)
+        value = np.array(point, dtype=complex)
+        size = scale.shape[0]
+        return float(
+            (df - size) * np.linalg.slogdet(value)[1]
+            - np.trace(np.linalg.solve(scale, value)).real
+            - df * np.linalg.slogdet(scale)[1]
+            - size * (size - 1) / 2 * math.log(math.pi)
+            - sum(sp.gammaln(df - k) for k in range(size))
+        )
+    if family == "GaussianMarkov":
+        # The pseudo-determinant from the nonzero eigenvalues.
+        precision = _dense_triples(arguments, len(_sequence(arguments["loc"])))
+        eigenvalues = np.linalg.eigvalsh(precision)
+        nonzero = eigenvalues[eigenvalues > 1e-9 * eigenvalues.max()]
+        residual = np.array(point, dtype=float) - np.array(
+            arguments["loc"], dtype=float
+        )
+        return float(
+            -0.5 * nonzero.size * math.log(2 * math.pi)
+            + 0.5 * np.log(nonzero).sum()
+            - 0.5 * residual @ precision @ residual
+        )
+    if family in ("ArmaSeries", "CovarianceSeries", "SarSeries"):
+        return _series_oracle(family, arguments, point)
+    if family == "GroupLaplace":
+        # exp(-|x - mu| / b) over its integral, the sphere's area times
+        # int_0^inf r^(d-1) exp(-r / b) dr = Gamma(d) b^d.
+        center = [float(value) for value in _sequence(arguments["loc"])]
+        scale = float(_number(arguments["scale"]))
+        width = len(center)
+        log_area = (
+            math.log(2.0) + width / 2 * math.log(math.pi) - math.lgamma(width / 2)
+        )
+        log_mass = log_area + math.lgamma(width) + width * math.log(scale)
+        radius = math.dist([float(value) for value in _sequence(point)], center)
+        return -radius / scale - log_mass
     if family == "Kumaraswamy":
         distribution: td.Distribution = td.Kumaraswamy(
             _tensor(arguments["concentration1"]), _tensor(arguments["concentration0"])
@@ -170,16 +246,11 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
         )
         return float(probabilities[int(point)].log())  # type: ignore[call-overload]
     if family == "Horseshoe":
+        # The marginal exp(u) E1(u) / (tau sqrt(2 pi^3)), u = x^2 / (2 tau^2).
         tau = float(arguments["scale"])  # type: ignore[arg-type]
-        nodes, weights = _gauss_legendre_16(torch.device("cpu"), torch.float64)
-        half_pi_t = 0.5 * math.pi * nodes
-        lam = torch.tan(half_pi_t)
-        jacobian = 0.5 * math.pi / torch.cos(half_pi_t) ** 2
-        sigma = tau * lam
-        log_norm = td.Normal(0.0, sigma).log_prob(_tensor(point))
-        log_hc = math.log(2.0 / math.pi) - torch.log1p(lam * lam)
-        return float(
-            torch.logsumexp(log_norm + log_hc + jacobian.log() + weights.log(), 0)
+        u = 0.5 * (float(point) / tau) ** 2  # type: ignore[arg-type]
+        return (
+            u + math.log(sp.exp1(u)) - math.log(tau) - 0.5 * math.log(2.0 * math.pi**3)
         )
     if family == "InverseWishart":
         df, scale_tril = _tensor(arguments["df"]), _tensor(arguments["scale_tril"])
@@ -204,10 +275,13 @@ def _oracle_log_prob(family: str, arguments: dict[str, object], point: object) -
             td.MultivariateNormal(flat(loc), covariance).log_prob(flat(_tensor(point)))
         )
     if family == "GP":
-        distribution = td.MultivariateNormal(
-            _tensor(arguments["mean"]), _tensor(arguments["kernel"])
+        return float(
+            GaussianProcess(
+                _tensor(arguments["length_scale"]),
+                _tensor(arguments["amplitude"]),
+                _tensor(arguments["inputs"]),
+            ).log_prob(_tensor(point))
         )
-        return float(distribution.log_prob(_tensor(point)))
     if family == "Mixture":
         component = arguments["component"]
         assert isinstance(component, HostLaw)
@@ -294,7 +368,125 @@ def _component(loc: Sequence[float], scale: Sequence[float]) -> HostLaw:
     )
 
 
+def _dense_triples(arguments: dict[str, object], size: int) -> np.ndarray:
+    matrix = np.zeros((size, size))
+    for row, col, value in zip(
+        _sequence(arguments["rows"]),
+        _sequence(arguments["cols"]),
+        _sequence(arguments["values"]),
+        strict=True,
+    ):
+        matrix[int(row), int(col)] += float(value)  # type: ignore[arg-type]
+    return matrix
+
+
+def _psi_autocovariance(arguments: dict[str, object], lags: int) -> np.ndarray:
+    """ARMA autocovariances from 2000 MA(infinity) weights."""
+    ar = [float(v) for v in _sequence(arguments.get("ar", ()))]  # type: ignore[arg-type]
+    ma = [float(v) for v in _sequence(arguments.get("ma", ()))]  # type: ignore[arg-type]
+    psi = np.zeros(2000)
+    for j in range(2000):
+        value = 1.0 if j == 0 else (ma[j - 1] if j <= len(ma) else 0.0)
+        value += sum(ar[i - 1] * psi[j - i] for i in range(1, min(j, len(ar)) + 1))
+        psi[j] = value
+    variance = float(_number(arguments["scale"])) ** 2
+    return np.array([variance * psi[: 2000 - k] @ psi[k:] for k in range(lags)])
+
+
+def _series_oracle(family: str, arguments: dict[str, object], point: object) -> float:
+    loc = np.array(arguments["loc"], dtype=float)
+    size = loc.size
+    if family == "ArmaSeries":
+        gamma = _psi_autocovariance(arguments, size)
+        lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
+        white = float(_number(arguments.get("white", 0.0)))
+        covariance = gamma[lag] + white**2 * np.eye(size)
+    elif family == "CovarianceSeries":
+        covariance = np.array(arguments["covariance"], dtype=float)
+    else:
+        operator = np.eye(size) - float(_number(arguments["rho"])) * _dense_triples(
+            arguments, size
+        )
+        covariance = float(_number(arguments["scale"])) ** 2 * np.linalg.inv(
+            operator.T @ operator
+        )
+    observed = np.array(arguments.get("observed", [True] * size), dtype=bool)
+    first = np.array(arguments.get("first", [False] * size), dtype=bool)
+    if family == "SarSeries":
+        first = np.zeros(size, dtype=bool)
+    first[0] = True
+    segment = np.cumsum(first) - 1
+    value = np.array(point, dtype=float)
+    total = 0.0
+    for current in range(segment[-1] + 1):
+        index = np.flatnonzero((segment == current) & observed)
+        if index.size == 0:
+            continue
+        block = covariance[np.ix_(index, index)]
+        if "df" in arguments:
+            total += float(
+                st.multivariate_t.logpdf(
+                    value[index], loc[index], block, df=float(_number(arguments["df"]))
+                )
+            )
+        else:
+            total += float(
+                st.multivariate_normal.logpdf(value[index], loc[index], block)
+            )
+    return total
+
+
 CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
+    "GaussianMarkov": (
+        {
+            "loc": (0.1, 0.0, -0.2, 0.3),
+            "rows": (0, 0, 1, 1, 1, 2, 2, 2, 3, 3),
+            "cols": (0, 1, 0, 1, 2, 1, 2, 3, 2, 3),
+            "values": (1.5, -1.5, -1.5, 3.0, -1.5, -1.5, 3.0, -1.5, -1.5, 1.5),
+            "null_space": ((1.0,), (1.0,), (1.0,), (1.0,)),
+        },
+        ((0.4, -0.1, 0.2, 0.0), (1.0, 2.0, -1.0, 0.5)),
+    ),
+    "ArmaSeries": (
+        {
+            "loc": (0.1, -0.2, 0.3, 0.0, 0.5),
+            "scale": 0.8,
+            "ar": (0.5, -0.2),
+            "ma": (0.3,),
+            "white": 0.4,
+            "observed": (True, True, False, True, True),
+            "first": (False, False, False, True, False),
+            "df": 5.0,
+        },
+        ((0.2, 0.1, math.nan, -0.4, 0.6), (1.0, -1.0, 0.0, 2.0, 0.3)),
+    ),
+    "CovarianceSeries": (
+        {
+            "loc": (0.0, 0.5, -0.5, 1.0),
+            "covariance": (
+                (1.0, 0.3, 0.3, 0.3),
+                (0.3, 1.0, 0.3, 0.3),
+                (0.3, 0.3, 1.0, 0.3),
+                (0.3, 0.3, 0.3, 1.0),
+            ),
+            "observed": (True, False, True, True),
+            "first": (False, False, True, False),
+        },
+        ((0.3, 9.0, 0.1, 1.2), (-1.0, 0.0, 2.0, 0.4)),
+    ),
+    "SarSeries": (
+        {
+            "loc": (0.0, 0.2, -0.1, 0.3),
+            "rho": 0.4,
+            "scale": 0.9,
+            "rows": (0, 1, 2, 3, 1, 2, 3, 0),
+            "cols": (1, 2, 3, 0, 0, 1, 2, 3),
+            "values": (0.5,) * 8,
+            "observed": (True, False, True, True),
+            "df": 6.0,
+        },
+        ((0.2, 5.0, 0.0, -0.3), (1.0, -1.0, 0.4, 0.2)),
+    ),
     "ExtendedBeta": ({"mu": 0.3, "phi": 4.0, "kappa": 0.2}, (0.0, 0.3, 0.7, 1.0)),
     "BernsteinHazard": (
         {"breaks": (0.0, 1.0), "controls": ((1.0,),), "rate": 1.4},
@@ -317,6 +509,21 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
         ((1, 4, 2), (0, 0, 7)),
     ),
     "COMPoisson": ({"rate": 2.0, "dispersion": 1.3}, (0.0, 1.0, 4.0)),
+    "ComplexNormal": (
+        {
+            "loc": (1j, 0.5 - 0.25j),
+            "covariance_matrix": ((2.0, 0.5 - 0.5j), (0.5 + 0.5j, 1.0)),
+        },
+        ((1j, 0.5 - 0.25j), (0.3 + 0.2j, -1.0 + 1.5j)),
+    ),
+    "ComplexWishart": (
+        {"df": 3.5, "covariance_matrix": ((2.0, 0.5 - 0.5j), (0.5 + 0.5j, 1.0))},
+        (((1.0, 0.0), (0.0, 1.0)), ((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5))),
+    ),
+    "GroupLaplace": (
+        {"loc": (0.2, -0.4, 1.0), "scale": 0.7},
+        ((0.2, -0.4, 1.0), (1.5, 0.3, -2.0)),
+    ),
     "DiscreteWeibull": ({"probs": 0.4, "concentration": 1.3}, (0.0, 1.0, 4.0)),
     "ZeroInflatedAsymmetricLaplace": (
         {"zero_prob": 0.3, "loc": 0.1, "scale": 0.7, "quantile": 0.4},
@@ -387,7 +594,7 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
         (((0.3, 0.8, 0.1), (-1.0, 2.0, 0.4)),),
     ),
     "GP": (
-        {"mean": (0.0, 0.5), "kernel": ((1.0, 0.6), (0.6, 1.0))},
+        {"length_scale": 0.7, "amplitude": 1.3, "inputs": ((0.0, 1.0), (0.5, -0.2))},
         ((0.3, 0.8), (-1.0, 2.0)),
     ),
     "Horseshoe": ({"scale": 1.5}, (0.0, 0.7, -2.0)),
@@ -427,7 +634,7 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
     "Transformed": (
         {
             "base": HostLaw(family="Normal", arguments={"loc": 0.2, "scale": 0.7}),
-            "transforms": "exp, sigmoid",
+            "transforms": (_bijector("Exp"), _bijector("Sigmoid")),
         },
         (0.6, 0.9),
     ),
@@ -660,20 +867,17 @@ def test_a_constructed_lkj_distribution_reads_its_dimension_from_the_type() -> N
     assert distribution.log_prob(factor) > -math.inf
 
 
-def test_transform_chains_are_the_documented_names() -> None:
-    assert set(TRANSFORMS) == {
-        "exp",
-        "log",
-        "sigmoid",
-        "logit",
-        "softplus",
-        "tanh",
-        "neg",
-    }
+def test_an_unregistered_bijector_has_no_entry_to_build_a_host_bijector() -> None:
+    """A host bijector carries its entry, which an unregistered name lacks."""
+    with pytest.raises(KeyError, match="not a registered bijector"):
+        _bijector("Cube")
+
+
+def test_transformed_refuses_transforms_that_are_not_bijections() -> None:
     backend = ReferenceBackend()
     arguments = {
         "base": HostLaw(family="Normal", arguments={"loc": 0.0, "scale": 1.0}),
-        "transforms": "cube",
+        "transforms": "exp",
     }
-    with pytest.raises(Exception, match="unknown transform"):
+    with pytest.raises(Exception, match="bijection or a chain"):
         backend.family_log_prob("Transformed", arguments, 0.5)

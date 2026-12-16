@@ -94,6 +94,18 @@ def test_aliased_import_reaches_public_names_by_qualified_path() -> None:
     assert _value(program, "go", 1.5) == pytest.approx(6.0, abs=0.0)
 
 
+def test_an_alias_keeps_its_computation_when_a_local_shadows_the_module_root() -> None:
+    program = loads(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let arith = x + 1.0\n"
+        "    let y <- A.quad(arith)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(program, "go", 1.5) == 10.0
+
+
 def test_unaliased_import_reaches_names_by_full_path() -> None:
     program = loads(
         "import arith.basic\n\n"
@@ -373,7 +385,10 @@ def test_unknown_selected_name_and_unknown_module_are_refused_with_near_misses()
     )
     module = _refusal("import arith.basci\n", {"arith.basic": ARITH})
     assert module.code == "module-unknown"
-    assert module.diagnostic.suggestions == ("arith.basic",)
+    # The transposition ranks first (similarity 0.91); std.basis meets the
+    # 0.6 cutoff exactly, its last component one transposition and one
+    # letter from "basci".
+    assert module.diagnostic.suggestions == ("arith.basic", "std.basis")
     assert (module.diagnostic.location.line, module.diagnostic.location.column) == (
         1,
         7,

@@ -81,6 +81,16 @@ Flags:
   ([migrating dependents of a package](../guides/migration.md#migrating-dependents-of-a-package)).
   Every place that names a removed symbol is listed with its location and its file is left
   unchanged; the exit status is then 1.
+- `--derivation URI` (repeatable): migrate the modules of the package containing the working
+  directory (or `--package DIR`), its `qvr.toml`, and the run records given as paths, across
+  established derivations of its dependencies, composed in the order given
+  ([migrating across a derivation](../guides/migration.md#migrating-across-a-derivation)). With
+  `--derivation`, `--to PACKAGE` (repeatable) chooses a target package for a used symbol that was
+  duplicated into several targets. `--dry-run` prints the manifest edit and the files that would
+  change. A place with no lens (a dropped, unaccounted, or major-adapted symbol) is listed with the
+  derivation's reason and its file is left unchanged; the exit status is then 1. Refusals exit 2:
+  `migration-not-established`, `migration-ambiguous`, `migration-source-unlocked`,
+  `migration-inconsistent`, `migration-target-unknown`, `migration-target-version`.
 
 Directory arguments are walked recursively, and individual `.qvr`
 files may also be given. Markdown files, including literate `.qvr.md`
@@ -111,15 +121,21 @@ the package containing the working directory, or the one `--package DIR` names.
   or `--mention HANDLE --bot AT_URL` for
   [maintainer notifications](../reference/qvr/packages.md#notify-index-maintainers).
 - `qvr lock`: resolve `qvr.toml` by minimal version selection, check every module of every
-  package, and write `qvr.lock` with each module's content hashes and the atproto grants and
-  handles resolution read. A resolution failure prints its derivation.
+  package, and write `qvr.lock` with each module's content hashes, the atproto grants and
+  handles resolution read, the [successions](../reference/qvr/packages.md#moving-a-package) a
+  build crosses with their evidence, and the
+  [workspace releases](../reference/qvr/packages.md#depending-on-a-workspace) it selects. A
+  resolution failure prints its derivation. `--check` also warns
+  (`succession-revoked-since-lock`) when a recorded succession is no longer established.
 - `qvr build`: resolve against `qvr.lock` (offline once its commits are cached, except that each
   atproto package's version record is read to check its CID), refuse a stale
   lockfile (`package-lock-stale`) or a module whose hashes differ from their pins
   (`package-pin-mismatch`), and check every module of the package.
 - `qvr bump --against REF`: compare the package's interface with the version at `REF` (a
-  directory or a git revision of its repository) and print every change with the version it
-  requires. `--to VERSION` checks a version, `--write` writes the required one into `qvr.toml`,
+  directory, a published release `@<handle-or-did>/<name>@<version>`, a version the signed-in
+  account published, or a git revision of its repository; see
+  [versions from interface diffs](../reference/qvr/packages.md#versions-from-interface-diffs))
+  and print every change with the version it requires. `--to VERSION` checks a version, `--write` writes the required one into `qvr.toml`,
   and `--json` prints the changes as data. A version that understates the change exits 1; a major
   change writes its dependency lens into `lenses/`.
 - `qvr publish INDEX --git URL [--rev REV]`: check and pin the package at a commit of its
@@ -127,12 +143,43 @@ the package containing the working directory, or the one `--package DIR` names.
   version that is already listed or that understates its change from the newest listed one.
   When `INDEX` is `at://<did-or-handle>`, the version becomes a record of its package in that
   atproto repository instead, signed in through `QVR_ATPROTO_IDENTIFIER` and
-  `QVR_ATPROTO_APP_PASSWORD` or a saved `lairs login` session. `--cache DIR` names the git cache.
+  `QVR_ATPROTO_APP_PASSWORD` or a saved `lairs login` session; the version is compared with the
+  newest earlier version of its publication's lineage, and `--republish @<publisher>/<name>@<version>`
+  publishes the successor's side of a within-version pair. `--cache DIR` names the git cache.
 - `qvr grant INDEX @PUBLISHER/NAME [--status STATUS]`: write the atproto index `INDEX`'s grant of
   a published package's name, replacing any grant of that name, signed in as for `qvr publish`.
   `STATUS` is `active` (the default), `deprecated`, or `transferred`; an unknown status exits 2.
 
 Each exits with 0 on success and 1 on a refusal, printing `qvr: <message>`.
+
+## `qvr ci MODE`
+
+Check a package repository and publish its releases from its `.github/qvr-ci.toml`
+([reference](../reference/qvr/packages.md#check-and-release-a-repository-from-ci)). `MODE` is one
+of `layout`, `source`, `require-main-ci`, `plan`, `publish`, `verify`.
+
+- `--root DIR`: the repository root (default: the nearest directory at or above the working
+  directory holding `.github/qvr-ci.toml`).
+- `--member NAME`: with `source`, run one source check; a name that is not a member or a further
+  package of `[source].packages` is refused.
+- `--plan FILE`: with `plan` and `publish` (required by both, refused by the others), the
+  publication plan to write or read.
+
+`layout` prints the source checks as a JSON list. The command exits with 0 on success, 1 on a
+refusal (printing `qvr ci: <message>`), and 2 on a misused option. The package commands a source
+check runs are those of the running installation, invoked as `python -m quivers.cli`.
+
+## `qvr provenance ACTION`
+
+Claim, endorse, revoke, attest, verify, and show the provenance of packages
+([reference](../reference/qvr/packages.md#provenance-commands)). `ACTION` is one of `move`,
+`derive`, `publish`, `workspace`, `endorse`, `revoke`, `attest`, `verify`, `show`. Every action
+takes `--json` and `--cache DIR`; the actions that write take `--dry-run`; the actions that read
+establishment take `--trust at://INDEX` (repeatable).
+
+The command exits with 0 on success, 1 on a refusal (printing `qvr provenance: <code>: <message>`
+and each failed check) or an inconsistent claim, and 2 on a malformed invocation. `verify` exits
+with 3 for a claim that is claimed, disputed, or revoked.
 
 ## `qvr repl [FILE] [--plain] [--target TARGET]`
 

@@ -1,4 +1,5 @@
-# Julia probe image: Turing.jl + Gen.jl.
+# Julia probe image: Turing.jl + Gen.jl, with FFTW.jl for the spectral
+# helpers a generated program loads when it calls a Fourier transform.
 # Tag: panproto-test-julia
 #
 # The image carries both packages because Turing and Gen share the
@@ -12,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip g++ \
     && rm -rf /var/lib/apt/lists/*
 
-RUN julia -e 'using Pkg; Pkg.add(["Turing", "Gen", "Distributions", "JSON3"]); \
-              using Turing, Gen, Distributions, JSON3'
+RUN julia -e 'using Pkg; Pkg.add(["Turing", "Gen", "Distributions", "JSON3", "FFTW"]); \
+              using Turing, Gen, Distributions, JSON3, FFTW'
 
 # Bake the packages into a sysimage. Precompiling alone still leaves
 # every container loading the modules into a fresh session, and that is
@@ -22,7 +23,7 @@ RUN julia -e 'using Pkg; Pkg.add(["Turing", "Gen", "Distributions", "JSON3"]); \
 # seven. From the sysimage the same load takes well under one.
 RUN julia -e 'using Pkg; Pkg.add("PackageCompiler")'
 RUN julia -e 'using PackageCompiler; \
-              create_sysimage([:Turing, :Gen, :Distributions, :JSON3]; \
+              create_sysimage([:Turing, :Gen, :Distributions, :JSON3, :FFTW]; \
                               sysimage_path="/opt/qvr-sysimage.so", \
                               cpu_target="generic")'
 

@@ -24,6 +24,25 @@ from quivers.inference.pathfinder import LBFGSSettings
 from quivers.inference.pathfinder import Pathfinder
 from quivers.inference.pathfinder import PathfinderDraws
 from quivers.modeling.methods import PathfinderMethod
+from quivers.modeling.methods import LaplaceMethod
+from quivers.modeling.methods import ModeMethod
+from quivers.modeling.methods import SMCMethod
+from quivers.inference.modes import LaplaceApproximation
+from quivers.inference.modes import LaplaceDraws
+from quivers.inference.modes import ModeDraws
+from quivers.inference.modes import ModeSettings
+from quivers.inference.modes import PosteriorMode
+from quivers.inference.smc import SMC
+from quivers.inference.smc import SMCDraws
+from quivers.inference.smc import SMCResult
+from quivers.inference.proximal_map import ProximalMAP
+from quivers.inference.proximal_map import ProximalMAPDraws
+from quivers.modeling.methods import ProximalMAPMethod
+from quivers.inference.simulation import ABCDraws
+from quivers.inference.simulation import ABCRejection
+from quivers.inference.simulation import ABCSMC
+from quivers.inference.simulation import SyntheticLikelihood
+from quivers.modeling.methods import SimulationMethod
 from quivers.qiec.evaluator import RuntimeClosure
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.evaluator import RuntimeRecord
@@ -203,6 +222,26 @@ def _builtin_types(formula: bool = False) -> dict[str, type]:
     # Pathfinder draws, driver, and method.
 
     constructors += (LBFGSSettings, Pathfinder, PathfinderDraws, PathfinderMethod)
+    constructors += (
+        ModeSettings,
+        PosteriorMode,
+        LaplaceApproximation,
+        ModeDraws,
+        LaplaceDraws,
+        ModeMethod,
+        LaplaceMethod,
+        SMCResult,
+        SMCDraws,
+        SMCMethod,
+        ProximalMAP,
+        ProximalMAPDraws,
+        ProximalMAPMethod,
+        ABCDraws,
+        ABCRejection,
+        ABCSMC,
+        SyntheticLikelihood,
+        SimulationMethod,
+    )
     if formula:
         from quivers.formulas.family import (
             Family,
@@ -472,6 +511,29 @@ class _Codec:
                 "kind": "mcmc",
                 "config": self.encode({name: getattr(value, name) for name in fields}),
             }
+        if type(value) is SMC:
+            if value.generator is not None:
+                raise TypeError(
+                    "an SMC driver with a live generator requires an explicit "
+                    "ArtifactFactory"
+                )
+            return {
+                "kind": "smc",
+                "config": self.encode(
+                    {
+                        name: getattr(value, name)
+                        for name in (
+                            "kernel",
+                            "num_particles",
+                            "num_mcmc_steps",
+                            "target_ess",
+                            "resampling",
+                            "num_pilot_steps",
+                            "seed",
+                        )
+                    }
+                ),
+            }
         raise TypeError(
             f"no artifact contract for {type(value).__name__}; supply an explicit ArtifactFactory"
         )
@@ -630,4 +692,6 @@ class _Codec:
             return (NUTSKernel if node["name"] == "NUTSKernel" else HMCKernel)(**config)
         if kind == "mcmc":
             return MCMC(**self.decode(node["config"]))
+        if kind == "smc":
+            return SMC(**self.decode(node["config"]))
         raise ValueError(f"unknown artifact value kind {kind!r}")

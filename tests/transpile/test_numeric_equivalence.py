@@ -267,3 +267,40 @@ def test_log_density_equivalence(
         atol=atol,
         context=f"{backend}@{fixture_name}",
     )
+
+
+def test_stan_probe_evaluates_the_target_without_model_parameters(
+    scratch: pathlib.Path,
+) -> None:
+    """Evaluate nonconstant data-only scores when an auxiliary name is taken.
+
+    Parameters
+    ----------
+    scratch : pathlib.Path
+        The probe's scratch directory.
+    """
+    image, ext, script_name = _BACKENDS_WITH_IMAGES["stan"]
+    source = b"""data {
+  real qvr_probe_coordinate;
+}
+parameters {
+}
+model {
+  target += -0.5 * square(qvr_probe_coordinate);
+}
+"""
+    points = [
+        {"params": {}, "data": {"qvr_probe_coordinate": x}} for x in (-2.0, 0.0, 3.0)
+    ]
+    raw = _docker.run_probe(
+        image=image,
+        script=pathlib.Path(__file__).parent / "probes" / "_scripts" / script_name,
+        source=source,
+        source_ext=ext,
+        points=points,
+        scratch=scratch / "stan",
+        timeout=600.0,
+        shapes={"qvr_probe_coordinate": []},
+        dtypes={"qvr_probe_coordinate": "float"},
+    )
+    assert raw["log_densities"] == [-2.0, 0.0, -4.5]

@@ -22,9 +22,10 @@ import torch.distributions as D
 
 from quivers.qiec.distributions import ReferenceBackend
 from quivers.qiec.families import FAMILIES
+from quivers.continuous._complex import ComplexNormal, ComplexWishart
 from quivers.continuous._multivariate_student_t import MultivariateStudentT
 
-type Host = float | int | bool | tuple[object, ...]
+type Host = float | int | bool | complex | tuple[object, ...]
 """A host value: a number, a boolean, or nested tuples of numbers."""
 
 type Oracle = Callable[..., D.Distribution]
@@ -35,6 +36,8 @@ _COVARIANCE = ((1.0, 0.5), (0.5, 1.25))
 _PRECISION = ((1.25, -0.5), (-0.5, 1.0))
 _PROBS = (0.2, 0.3, 0.5)
 _LOGITS = tuple(math.log(p) for p in _PROBS)
+_CL = ((1.0, 0.0), (0.5 + 0.5j, 1.0))
+_CCOVARIANCE = ((1.0, 0.5 - 0.5j), (0.5 + 0.5j, 1.5))
 _P = 0.3
 _LOGIT = math.log(_P / (1.0 - _P))
 
@@ -78,6 +81,24 @@ _CASES: dict[str, tuple[dict[str, Host], dict[str, dict[str, Host]], Host, Oracl
         },
         ((2.0, 0.3), (0.3, 1.0)),
         D.Wishart,
+    ),
+    "ComplexNormal": (
+        {"loc": (1j, 1.0)},
+        {
+            "scale_tril": {"scale_tril": _CL},
+            "covariance_matrix": {"covariance_matrix": _CCOVARIANCE},
+        },
+        (0.3 + 0.2j, 0.4 - 1.0j),
+        ComplexNormal,
+    ),
+    "ComplexWishart": (
+        {"df": 4.0},
+        {
+            "scale_tril": {"scale_tril": _CL},
+            "covariance_matrix": {"covariance_matrix": _CCOVARIANCE},
+        },
+        ((2.0, 0.3 + 0.1j), (0.3 - 0.1j, 1.0)),
+        ComplexWishart,
     ),
     "Bernoulli": (
         {},
@@ -172,7 +193,7 @@ _PAIRS = [
 
 
 def _tensor(value: Host) -> torch.Tensor:
-    """A host value as a float64 tensor.
+    """A host value as a float64 or complex128 tensor.
 
     Parameters
     ----------
@@ -182,9 +203,10 @@ def _tensor(value: Host) -> torch.Tensor:
     Returns
     -------
     torch.Tensor
-        The tensor.
+        The tensor, ``complex128`` when the value holds a complex number.
     """
-    return torch.tensor(value, dtype=torch.float64)
+    tensor = torch.tensor(value)
+    return tensor.to(torch.complex128 if tensor.is_complex() else torch.float64)
 
 
 def test_every_alternative_parameterization_is_covered() -> None:

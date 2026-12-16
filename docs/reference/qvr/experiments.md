@@ -40,6 +40,8 @@ An experiment is an indented block of clauses after `experiment NAME`. `program`
 | `infer M(k = v, ...)` | the inference method `M` and its options |
 | `seed N` | the seed every draw of the run starts from |
 | `sweep x in [V1, ..., Vn]` | `x` ranges over the listed values; the experiment is one run per point |
+| `evidence E(k = v, ...) [compare = S, units = U, prior = [...]]` | report each fit's log evidence by the estimator `E`, and compare the arms of the sweep `S` as models ([Evidence and model comparison](#evidence-and-model-comparison)) |
+| `null T(k = v, ...) over g in G <- E(...)` | the resampling distribution of the statistic `T` over the elements `g` of the finite group `G`, with p-values ([Resampling nulls](#resampling-nulls)) |
 | `reference "PATH"` | the stored reference results `qvr experiment check` compares against |
 | `tolerance k = v, ...` | the pinned tolerances of that comparison |
 | `link P = M` | the hole `P` of the program's package is filled with the module `M` for this experiment |
@@ -363,11 +365,79 @@ record it read, with the module that declares it.
 | `nuts` | a program's posterior, by the No-U-Turn sampler | `warmup` (500), `draws` (1000), `chains` (4) |
 | `svi` | a program's posterior, by a mean-field normal guide | `steps` (1000), `learning_rate` (0.01), `draws` (1000) |
 | `pathfinder` | a program's posterior, by multi-path Pathfinder | `paths` (4), `draws` (1000) |
+| `map` | a program's posterior mode, by L-BFGS | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0), `jacobian` (false) |
+| `laplace` | a program's posterior, by a Gaussian at the mode with the exact Hessian | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0), `draws` (1000) |
+| `smc` | a program's posterior, by likelihood-tempered sequential Monte Carlo | `particles` (1024), `steps` (5), `target_ess` (0.5), `pilot` (50) |
+| `proximal_map` | a program's posterior mode with exact zeros, by accelerated proximal gradient | `iterations` (5000), `tolerance` (1e-10), `lipschitz` (the curvature along a first step), `restart` (true) |
+| `abc` | a program's approximate posterior, by rejection ABC on report summaries | `summary`, `distance` (`"scaled"`), `simulations` (100000), `draws` (1000), `batch` (10000) |
+| `abc_smc` | a program's approximate posterior, by adaptive sequential Monte Carlo ABC | `summary`, `distance` (`"scaled"`), `particles` (1000), `alpha` (0.5), `min_acceptance` (0.015), `epsilon` (0.0), `rounds` (100) |
+| `synthetic_likelihood` | a program's posterior under the Gaussian synthetic likelihood of report summaries | `summary`, `simulations` (200), `chains` (4), `warmup` (1000), `draws` (1000) |
 
-An option the method does not have, a value of the wrong type, and a value below the option's
-minimum are refused at the option. An omitted option takes its default, and writing the default out
+An option the method does not have, a value of the wrong type, and a value outside the option's
+bounds are refused at the option. An omitted option takes its default, and writing the default out
 does not change the experiment's hash.
 [`register_method`][quivers.experiments.methods.register_method] adds a method.
+
+`map`, `laplace`, and `smc` work in the unconstrained coordinates $z$ of the program's continuous
+latents, $\theta = T(z)$, as `nuts` does. `map` maximizes the log joint
+$f(z) = \log p(T(z), y)$ of the parameters as declared, so its mode does not depend on the
+bijectors $T$; with `jacobian = true` it maximizes the density of $z$,
+$\tilde f(z) = f(z) + \log\lvert\det J_T(z)\rvert$, instead. The search runs in float64 and is
+accepted only when no entry of the gradient exceeds `tolerance`; a search that stops first is
+refused rather than reported. Its record holds the mode as one draw, with the unconstrained
+position, the objective there, the largest gradient entry, and the iteration count.
+
+`laplace` is the [Laplace approximation](https://en.wikipedia.org/wiki/Laplace%27s_method)
+([Tierney and Kadane, 1986](https://doi.org/10.1080/01621459.1986.10478240)) at the maximum
+$\hat z$ of $\tilde f$:
+
+$$
+p(z \mid y) \approx \mathcal{N}\bigl(z;\ \hat z,\ \Lambda^{-1}\bigr), \qquad
+\Lambda = -\nabla^2 \tilde f(\hat z), \qquad
+\log p(y) \approx \tilde f(\hat z) + \tfrac{D}{2}\log 2\pi - \tfrac12 \log\det\Lambda .
+$$
+
+The Hessian is exact, and a $\Lambda$ that is not positive definite is refused with no jitter
+added. The record holds `draws` independent draws of the Gaussian mapped through $T$, the
+covariance $\Lambda^{-1}$, and the log evidence. `smc` runs
+[`SMC`][quivers.inference.SMC] with NUTS rejuvenation; its draws are the final, equally weighted
+particles, and its record holds the temperature ladder, the effective sample size and acceptance
+at each step, and the estimated log evidence.
+
+`proximal_map` runs [`ProximalMAP`][quivers.inference.proximal_map.ProximalMAP]. It handles
+programs whose log joint has kinks, such as a lasso under a `Laplace` prior or a mixed-norm
+estimate under a `GroupLaplace` prior, by applying the
+[proximal operator](https://en.wikipedia.org/wiki/Proximal_operator) each non-smooth family
+declares, so the zeros of its mode are exact. A program with a non-smooth term that declares no
+operator is refused with a code. Its record holds the mode, the objective, the stopping reason,
+the gradient-mapping norm, and the number of exact zeros of each site; the
+[Proximal MAP page](../../api/inference/proximal.md) gives the algorithm.
+
+`abc`, `abc_smc`, and `synthetic_likelihood` never evaluate the likelihood. They simulate the
+program and compare simulated data with the data through *summaries*: `summary` names the
+program's `report` bindings that compute them, separated by commas, as in
+`summary = "ybar, spread"`, and an empty or missing `summary` is refused. `distance` is one of
+`"euclidean"`, `"l1"`, `"scaled"`, and `"mahalanobis"`. The ABC records hold the tolerance,
+acceptance rate, and effective sample size of each round; `synthetic_likelihood` returns chains,
+as `nuts` does. The [simulation-based inference page](../../api/inference/simulation.md) gives
+the algorithms.
+
+```qvr
+object Row : FinSet 10
+object Out : Real 1
+program normal(y : Real[Fin Row]) : Row -> Out
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- Normal(loc=mu, scale=1.0)
+    report ybar = mean(y)
+    return y
+export normal
+
+experiment simulated
+    program normal
+    data y <- "y.json"
+    infer abc_smc(summary = "ybar", particles = 500)
+    seed 1
+```
 
 `sample` and `exact` run the entry as [`qvr run`](execution-and-tooling.md) does: a computation
 needs a value for every parameter; a program's parameters are its data and a sample site given a
@@ -431,6 +501,128 @@ experiment prior_sensitivity
 A sweep is a finite index type whose elements are its values. An experiment with sweeps is the
 family of runs indexed by the product of its sweeps, in clause order, and each point has its own
 hash and its own stored record. Changing one value of a sweep runs that point alone again.
+
+## Evidence and model comparison
+
+An `evidence` clause reports the log marginal likelihood $\log p(y)$ of each fit, estimated by
+the named estimator, in the record's `evidence` output. It requires a method that fits a
+program's posterior and a program whose log joint is a normalized density: a program that scores
+an explicit potential or overrides its log joint is refused, since the mass of such a density is
+unknown.
+
+| Estimator | Estimate | Options (default) |
+| --- | --- | --- |
+| `laplace` | the [Laplace approximation](#inference-methods) at the mode, reused from a `laplace` fit | `iterations` (1000), `tolerance` (1e-6), `init_radius` (2.0) |
+| `smc` | the product of the mean incremental weights of likelihood-tempered SMC ([Del Moral et al., 2006](https://doi.org/10.1111/j.1467-9868.2006.00553.x)), reused from an `smc` fit with one run | `particles` (1024), `steps` (5), `target_ess` (0.5), `pilot` (50), `runs` (1) |
+| `bridge` | [bridge sampling](https://doi.org/10.1016/j.jmp.2017.09.005) from the chains of a `nuts` fit | `method` (`"normal"`), `repetitions` (1), `maxiter` (1000) |
+
+`smc` with several `runs` averages their evidence estimates, each unbiased for $p(y)$, and reports
+the log of the mean with the delta-method standard error. `bridge` reports the median over
+`repetitions` and their standard deviation, or for one `normal` repetition the coefficient of
+variation of the estimate. The estimator's options enter each point's hash.
+[`register_evidence`][quivers.experiments.evidence.register_evidence] adds an estimator.
+
+```qvr
+object Obs : FinSet 4
+
+export program regression(scale : Real) : Obs -> Obs
+    let a <- sample Normal(loc=0.0, scale=scale)
+    observe y : Obs <- Normal(loc=a, scale=0.5)
+    return a
+
+experiment prior_scales
+    program regression
+    data y <- "data/y.json"
+    infer laplace(draws = 100)
+    seed 3
+    sweep scale in [0.25, 1.0, 4.0]
+    evidence laplace [compare = scale, prior = [1, 2, 1]]
+```
+
+The bracketed block compares models. `compare = S` treats the arms of the sweep `S` as models
+$m_1, \dots, m_K$ of the same data, and the points that agree on every other sweep form one
+comparison; `qvr experiment run` reports each comparison, and
+[`compare_evidence`][quivers.experiments.comparison.compare_evidence] computes them from the runs.
+Each holds the log evidence of every point, the log Bayes factor of each model against the first,
+and the posterior probabilities $p(m_k \mid y) \propto \pi_k\, p(y \mid m_k)$ for the prior
+probabilities `prior` (uniform by default, normalized when given).
+
+`units = U` names a second sweep whose arms are the units of a group study, subjects or
+sessions, each with its own data. With $L_{nk} = \log p(y_n \mid m_k)$, the fixed-effects group
+evidence of model $k$ is $\sum_n L_{nk}$, and the comparison adds random-effects Bayesian model
+selection: each unit's model is drawn from frequencies $r \sim \mathrm{Dirichlet}(\alpha_0)$, with
+`prior` the counts $\alpha_0$ (ones by default), and the variational posterior
+$q(r) = \mathrm{Dirichlet}(\alpha)$ of
+[Stephan et al. (2009)](https://doi.org/10.1016/j.neuroimage.2009.03.025) is the fixed point of
+
+$$
+g_{nk} \propto \exp\bigl(L_{nk} + \psi(\alpha_k) - \psi(\textstyle\sum_j \alpha_j)\bigr),
+\qquad \alpha = \alpha_0 + \textstyle\sum_n g_{n\cdot}.
+$$
+
+The record reports $\alpha$, the expected frequencies $\alpha / \sum_j \alpha_j$, each unit's
+posterior assignment $g_{n\cdot}$, the exceedance probabilities
+$\varphi_k = q(r_k > r_j\ \forall j \ne k)$, and the protected exceedance probabilities
+$(1 - \mathrm{BOR})\,\varphi_k + \mathrm{BOR}/K$ of
+[Rigoux et al. (2014)](https://doi.org/10.1016/j.neuroimage.2013.08.065), where the Bayesian
+omnibus risk $\mathrm{BOR} = 1/(1 + e^{F_1 - F_0})$ compares the free energy $F_1$ of the
+random-effects model with the log evidence
+$F_0 = \sum_n \log \tfrac1K \sum_k e^{L_{nk}}$ of equal frequencies. The exceedance
+probabilities are one-dimensional integrals of gamma densities and distribution functions,
+computed by quadrature rather than by sampling, so a comparison is a deterministic function of
+the points' records, and its hash is the digest of their hashes, the estimator, and the prior.
+
+## Resampling nulls
+
+A `null` clause computes the resampling distribution of a statistic over a finite group acting on
+the data, and the p-values of a permutation, sign-flip, or randomization test:
+
+```qvr
+import std.resampling
+open std.resampling
+
+export define keep(x : Real[Fin 12, Fin 64]) : Real !{} =
+    return x[0, 0]
+
+export define abs_t[n : Nat, d : Nat](x : Real[Fin n, Fin d], s : Real[Fin n]) : Real[Fin d] !{} =
+    let z <- flip_rows[n, d](x, s)
+    let m = mean(z, axis=0)
+    let v = sum(square(z - outer(0.0 * s + 1.0, m)), axis=0) / (real(length(s)) - 1.0)
+    return abs(m / sqrt(v / real(length(s))))
+
+experiment channels
+    program keep
+    data x <- "data/x.json"
+    infer sample
+    seed 1
+    let flips <- sign_flips[12]()
+    null t(draws = 10000) over g in flips <- abs_t[12, 64](x, g)
+```
+
+The group is a value of type `Group[E, m]` from
+[`std.resampling`](../stdlib/resampling.qvr.md), usually bound by a `let`: its size, its
+identity, an enumeration of its elements, and a map from $m$ uniform variates to a uniformly
+distributed element. The statistic is an expression (`= EXPR`) or a call (`<- E(...)`) of the
+experiment's values and of the element `g`; its value is a real or integer scalar or tensor. A
+group of at most `draws` elements is enumerated exactly; a larger one is sampled `draws` times.
+The [resampling and cluster inference](resampling-and-cluster-inference.md) page gives the
+p-values, the max-statistic family-wise correction, and cluster-based tests.
+
+| Option | Meaning (default) |
+| --- | --- |
+| `draws` | the Monte Carlo draws, and the largest group enumerated exactly (1000) |
+| `seed` | the seed of the uniform variates (the experiment's `seed`) |
+| `tail` | `"greater"` when large values are extreme, `"less"` when small ones are (`"greater"`) |
+| `keep` | `"max"` keeps the null of the statistic's largest entry, `"all"` every entry (`"max"`) |
+| `chunk` | the elements one vectorized pass evaluates (256) |
+
+The record's `nulls` output holds, for each clause, the `observed` statistic, each entry's
+p-value `p`, each entry's family-wise p-value `p_fwe`, the null of the largest entry `null_max`
+(and of every entry, `null`, with `keep = "all"`), whether the group was enumerated (`exact`), the
+number of elements evaluated, and the group's size. The statistic runs once per pass on a batch of
+`chunk` elements, vectorized over the batch, so no element is evaluated by a Python loop
+([`run_null`][quivers.experiments.resampling.run_null]). The clause's computations and its options other than `chunk`, which
+does not change the result, enter each point's hash.
 
 ## Linking holes and installing handlers
 

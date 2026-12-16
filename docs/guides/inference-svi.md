@@ -517,6 +517,18 @@ is drawn again instead, up to 100 times and without a parameter update, because 
 of the untrained guide may fall outside the support of the model. The
 [MCMC driver](inference-mcmc.md) redraws a non-finite initial position in the same way.
 
+The first `step` at a layout of the input and data records what it computes, the
+guide's draws, the objective and its gradient with respect to the trainable tensors, as
+a graph of tensor operations, and later steps at that layout replay the graph with no
+Python in between; the optimizer update runs as it does at every step. The replay draws
+the same numbers from the generator as the step it recorded would, so a seeded run gives
+the same losses and parameters either way. A step is recorded only when the objective and
+the guide declare the Python state they branch on through `graph_state`
+([`Objective.graph_state`](../api/inference/elbo.md#quivers.inference.objectives.Objective.graph_state),
+[`Guide.graph_state`](../api/inference/guide.md#quivers.inference.guides.Guide.graph_state)),
+no effect handler is on the stack, no plate is subsampled, and the data carry no
+gradient; every other step runs as written.
+
 ## Minibatches: subsampled plates
 
 A program whose records live in a plate scores every record on every
@@ -739,3 +751,13 @@ it to return weighted strata whose weighted average estimates
 expectations under the guide, as `AutoMixtureGuide` does. A guide whose density
 exists only along the path that produced a draw returns that density with the draw,
 as `AutoDAIS` does.
+
+A custom guide or objective may also define `graph_state`, returning a hashable value
+of every Python attribute its sampling and scoring branch on (a mode, a count, a choice
+of sites), by which `SVI.step` keys the steps it records. Its parameters need no
+declaration, since a replayed step reads them afresh. The base classes return `None`, and
+an objective that is a plain callable has no `graph_state`; either way every step runs as
+written, which is always correct. A declared value must change whenever such an
+attribute does, since a step replayed under a stale declaration computes the branch it
+recorded. A subclass of a library guide or objective that replaces one of its methods
+declares no state until it defines its own `graph_state`.

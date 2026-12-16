@@ -99,7 +99,7 @@ with independent Normal priors on the six weight matrices, and returns $(h_t, g_
 - The weights `Uf`, `Wf`, `Vf` (forward) and `Ub`, `Wb`, `Vb` (backward) are drawn by the exported program and read inside the cells, so they are sample sites with Normal priors.
 - `forward_step` computes `h_new = tanh(Wf h_prev + Uf[x_t])` with `factor` comprehensions over the hidden axis and observes `next_token` under `Categorical(logits=Vf h_new)`.
 - `backward_step` is the same cell with its own weights, observing `prev_token`.
-- `scan(forward_step, outputs=all)` returns the state at every position. `scan(backward_step, outputs=all, reverse=true)` visits the positions from last to first and returns its states in input order. The backward cell's sites are numbered in visit order, so `g_new@0` is the last position.
+- `scan(forward_step, outputs=all)` returns the state at every position. `scan(backward_step, outputs=all, reverse=true)` visits the positions from last to first and returns its states in input order. The backward cell's sites stack their occurrences in visit order, so entry `[:, 0]` of `g_new` is its value at the last position.
 - `fan(forward_states, backward_states)` lays the two trajectories end to end at each position, giving the `Context : Real 6` that the program returns.
 - Each input row is one window. `next_token` and `prev_token` hold, for every position of the window, the token after and before it.
 

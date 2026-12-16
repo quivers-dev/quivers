@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.package",
+  "description": "A quivers package, in its publisher's repository. The record key is the package's name; the publisher's DID and the name are the package's identity.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["name", "source", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "The package's name, [a-z_][a-z0-9_]*, the first segment of its module paths."
+          },
+          "registry": {
+            "type": "string",
+            "format": "uri",
+            "description": "The discovery link https://quivers.dev/packages/. It identifies a package publication and conveys no grant."
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The repository the package was first published from. Each version record names its own repository; the package's metadata record may name the current one."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

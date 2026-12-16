@@ -34,6 +34,7 @@ from quivers.qiec.evaluator import (
     Evaluator,
     FuelExhaustedError,
     HoleClosure,
+    KernelFailure,
     Indeterminate,
     RuntimeAttachments,
     RuntimeClosure,
@@ -149,16 +150,18 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     add_indices,
+    multiply_indices,
     IndexLiteral,
     IndexTerm,
     ShapeIndex,
     StaticArgument,
     TypeApplication,
-    TypeConstructorRef,
     TypeExpr,
     TypeVariable,
+    SCALAR_TYPES,
     RecordType,
     VariantType,
     product_type,
@@ -2136,6 +2139,14 @@ def run_named(
             selected.name,
             selected.origin,
         )
+    except KernelFailure as error:
+        emit("run.failed", {"error": type(error).__name__, "code": error.code})
+        _fail(
+            error.code,
+            f"computation {selected.name!r} failed: {error}",
+            selected.name,
+            selected.origin,
+        )
     except EvaluationError as error:
         emit("run.failed", {"error": type(error).__name__})
         _fail(
@@ -2309,6 +2320,13 @@ def resume_run(result: ExecutionResult, fills: Mapping[str, Value]) -> Execution
         _fail(
             "qiec-run-fuel",
             f"computation {selected.name!r} did not finish within {error.steps} steps",
+            selected.name,
+            selected.origin,
+        )
+    except KernelFailure as error:
+        _fail(
+            error.code,
+            f"computation {selected.name!r} failed: {error}",
             selected.name,
             selected.origin,
         )
@@ -2519,9 +2537,10 @@ def _parse_static(
             )
         if static_parts or index_parts:
             raise ValueError(f"unknown type constructor {head!r}")
-        if head not in {"Unit", "Bool", "Int", "Real", "String"}:
+        scalar = SCALAR_TYPES.get(head)
+        if scalar is None:
             raise ValueError(f"unknown closed runtime type {head!r}")
-        return TypeApplication(constructor=TypeConstructorRef.builtin(head))
+        return scalar
     if isinstance(binder, EffectBinder):
         if index_parts:
             raise ValueError(f"an effect application {text!r} takes no indices")
@@ -2550,10 +2569,10 @@ def _parse_static(
         )
         return ShapeIndex(dimensions=dimensions)  # type: ignore[arg-type]
     if index_parts:
-        if head == "nat_add" and isinstance(binder.sort, NatSort):
+        if head in _SIZE_OPERATIONS and isinstance(binder.sort, NatSort):
             if len(index_parts) != 2:
-                raise ValueError("nat_add expects two Nat indices")
-            return add_indices(
+                raise ValueError(f"{head} expects two Nat indices")
+            return _SIZE_OPERATIONS[head](
                 *(_parse_static(module, binder, part) for part in index_parts)
             )
         if not isinstance(binder.sort, UserIndexSort):
@@ -2576,6 +2595,13 @@ def _parse_static(
             )
         return IndexLiteral(value=head, sort=binder.sort)
     raise ValueError(f"cannot parse closed index term {text!r} for {binder.sort!r}")
+
+
+_SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
+    "nat_add": add_indices,
+    "nat_mul": multiply_indices,
+}
+"""The size operations a closed Nat index term is written with."""
 
 
 def _product_components(text: str) -> tuple[str, ...]:
@@ -3084,8 +3110,8 @@ def _number_validator(
     RuntimeValidator
         A predicate accepting a tensor of the dimensions' rank whose
         extents match the literal dimensions and whose dtype holds the
-        kind: floating for reals, ``int64`` for integers, ``bool`` for
-        truth values.
+        kind: floating for reals, complex for complex numbers, ``int64``
+        for integers, ``bool`` for truth values.
     """
 
     def validate(value: object) -> bool:
@@ -3105,6 +3131,8 @@ def _number_validator(
             return False
         if kind == "real":
             dtype_fits = value.is_floating_point()
+        elif kind == "complex":
+            dtype_fits = value.is_complex()
         elif kind == "integer":
             dtype_fits = value.dtype == torch.int64
         else:
@@ -3271,7 +3299,7 @@ def _render_static(argument: StaticArgument) -> str:
         argument, TypeVariable | TypeApplication | FunctionType | EqualityType
     ):
         return _render_type(argument)
-    if isinstance(argument, IndexSum):
+    if isinstance(argument, IndexSum | IndexProduct):
         return render_static(argument)
     if isinstance(argument, IndexConstructor):
         if not argument.arguments:
@@ -3303,7 +3331,8 @@ def _json_value(value: object) -> object:
     -------
     object
         JSON scalars unchanged; an exact rational as its ``p/q`` text, so it
-        is never rounded; bytes as a hex object; tuples and lists as
+        is never rounded; a complex number as the object ``{"re", "im"}``
+        of its parts, the form a complex argument is read from; bytes as a hex object; tuples and lists as
         lists; mappings and runtime records as objects with string keys;
         runtime variants as objects with one key, the label, holding the
         payload; runtime constructors as objects naming their constructor, static
@@ -3314,6 +3343,8 @@ def _json_value(value: object) -> object:
         return value
     if isinstance(value, Fraction):
         return str(value)
+    if isinstance(value, complex):
+        return {"re": value.real, "im": value.imag}
     if isinstance(value, torch.Tensor):
         return _json_value(host_value(value))
     if isinstance(value, bytes):

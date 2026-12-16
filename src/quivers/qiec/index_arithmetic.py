@@ -1,7 +1,9 @@
-"""Exact addition and cancellation for natural-number tensor extents.
+"""Exact solution of natural-number tensor extents.
 
-The static language represents nonnegative affine expressions. These helpers
-never introduce subtraction whose result has no representable Nat proof.
+Sizes are polynomials in Nat variables. Affine equations are solved by exact
+cancellation; a product is solved once all but one of its factors are known.
+These helpers never introduce subtraction whose result has no representable
+Nat proof.
 """
 
 from __future__ import annotations
@@ -9,14 +11,18 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
+from typing import cast
 
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import (
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
     add_indices,
+    index_variables,
+    map_index_variables,
     render_static,
 )
 
@@ -33,14 +39,44 @@ def _coefficients(term: IndexTerm) -> tuple[Counter[IndexVariable], int]:
     -------
     tuple[Counter[IndexVariable], int]
         Nominal variable multiplicities and the constant part.
+
+    Raises
+    ------
+    ValueError
+        If the static index expression is not affine.
     """
     canonical = add_indices(term)
     if isinstance(canonical, IndexLiteral):
         return Counter(), int(canonical.value)
     if isinstance(canonical, IndexVariable):
         return Counter({canonical: 1}), 0
+    if not _linear(canonical):
+        raise ValueError(f"{render_static(term)} is not affine")
     assert isinstance(canonical, IndexSum)
-    return Counter(canonical.terms), canonical.constant
+    return (
+        Counter(cast(tuple[IndexVariable, ...], canonical.terms)),
+        canonical.constant,
+    )
+
+
+def _linear(term: IndexTerm) -> bool:
+    """Whether a canonical Nat term is affine, a sum of variables and a constant.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A canonical Nat term.
+
+    Returns
+    -------
+    bool
+        False when it has a product of variables.
+    """
+    if isinstance(term, IndexProduct):
+        return False
+    if isinstance(term, IndexSum):
+        return all(isinstance(summand, IndexVariable) for summand in term.terms)
+    return True
 
 
 def solve_index_equation(
@@ -68,6 +104,10 @@ def solve_index_equation(
     """
     if unknown.sort != NAT or unknown.identity is not None:
         raise TypeError("only a nonrigid Nat variable may be solved")
+    if not (_linear(add_indices(left)) and _linear(add_indices(right))):
+        # equal products of sizes do not determine one factor by
+        # cancellation; the equation is left to unification
+        return None
     coefficients, constant = _coefficients(left)
     other, right_constant = _coefficients(right)
     coefficients.subtract(other)
@@ -121,6 +161,80 @@ def infer_index_extents(
             raise TypeError(f"extent {name!r} must be an integer")
         if value < 0:
             raise ValueError(f"extent {name!r} must be nonnegative")
+    for term, extent in equations:
+        if isinstance(extent, bool) or not isinstance(extent, int):
+            raise TypeError("observed shape extents must be integers")
+        for variable in index_variables(add_indices(term)):
+            if variable.identity is not None:
+                raise TypeError("a rigid index cannot be inferred by its display name")
+    # A product of sizes is solved once all but one of its factors are
+    # known: the known factors are substituted, the equations that are then
+    # affine are solved exactly, and the round repeats while it fixes more
+    # extents. An equation still nonlinear leaves its variables absent.
+    while True:
+        affine = [
+            (reduced, extent)
+            for term, extent in equations
+            if _linear(reduced := _substituted(term, known))
+        ]
+        solved = _infer_affine(affine, known)
+        if solved == known:
+            return solved
+        known = solved
+
+
+def _substituted(term: IndexTerm, known: Mapping[str, int]) -> IndexTerm:
+    """A Nat term with its known extents put in.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A Nat term.
+    known : Mapping[str, int]
+        Extents fixed so far.
+
+    Returns
+    -------
+    IndexTerm
+        The canonical term with each known variable replaced by its value.
+    """
+    return map_index_variables(
+        add_indices(term),
+        lambda variable: (
+            IndexLiteral(value=known[variable.name], sort=NAT)
+            if variable.name in known
+            else variable
+        ),
+    )
+
+
+def _infer_affine(
+    equations: Sequence[tuple[IndexTerm, int]], given: Mapping[str, int]
+) -> dict[str, int]:
+    """Infer extents forced by exact affine shape equations.
+
+    Parameters
+    ----------
+    equations : Sequence[tuple[IndexTerm, int]]
+        Affine Nat dimensions and the observed integer axis lengths.
+    given : Mapping[str, int]
+        Extents fixed so far, each a nonnegative integer.
+
+    Returns
+    -------
+    dict[str, int]
+        The given and the uniquely determined extents.
+
+    Raises
+    ------
+    TypeError
+        If evidence is not an integer or a rigid variable is used as a
+        named extent.
+    ValueError
+        If evidence is negative, equations disagree, or a forced solution is
+        negative or nonintegral.
+    """
+    known = dict(given)
     forms = []
     names: set[str] = set()
     for term, extent in equations:

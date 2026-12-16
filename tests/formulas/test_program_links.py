@@ -132,7 +132,13 @@ export covariance_mean
     likelihood = torch.distributions.Normal(
         covariance[1, 0], covariance[1, 1].sqrt()
     ).log_prob(response)
-    prior = torch.distributions.Normal(0.0, 5.0).log_prob(coordinates).sum()
+    prior = (
+        torch.distributions.Normal(
+            coordinates.new_zeros(()), coordinates.new_tensor(5.0)
+        )
+        .log_prob(coordinates)
+        .sum()
+    )
     latent = "dpar_covariance_intercept"
     assert set(latent_names(fitted)) == {latent}
     actual = log_joint(run(fitted, {latent: coordinates}))
@@ -162,9 +168,13 @@ def test_a_replaced_site_adds_no_density_term() -> None:
     lapse = 0.5 * torch.sigmoid(intercept)
     p = lapse + (1.0 - 2.0 * lapse) * torch.sigmoid(theta)
     accept = torch.as_tensor(frame()["accept"].to_numpy(), dtype=torch.float64)
+    intercept_prior = torch.distributions.Normal(
+        intercept.new_zeros(()), intercept.new_tensor(5.0)
+    )
+    theta_prior = torch.distributions.Normal(theta.new_zeros(()), theta.new_ones(()))
     expected = (
-        torch.distributions.Normal(0.0, 5.0).log_prob(intercept)
-        + torch.distributions.Normal(0.0, 1.0).log_prob(theta)
+        intercept_prior.log_prob(intercept)
+        + theta_prior.log_prob(theta)
         + torch.distributions.Bernoulli(probs=p).log_prob(accept).sum()
     )
     assert joint == pytest.approx(float(expected), rel=1e-10)

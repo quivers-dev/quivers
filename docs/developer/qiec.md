@@ -491,7 +491,11 @@ Subsequent evaluations reuse those instructions with different values.
 The instructions use the same Python step functions as `Compute` handlers, score
 the site values as observation handlers do, and add the log densities in
 `TraceHandler` order with the same operations. Thus the log joint and its gradient
-match the reference machine bit for bit.
+match the reference machine bit for bit. A draw's arguments reach its family as separate
+parameters: a morphism that declares
+[`PartsDensity`][quivers.continuous.parameter_parts.PartsDensity], as inline families and
+plated observations do, is scored at them on both machines, rather than at one packed input
+that the family slices apart again.
 
 The following leave a program to the machine:
 
@@ -504,6 +508,71 @@ The following leave a program to the machine:
 
 A prepared joint checks the incoming layout against the one it compiled. A mismatch
 raises before scoring starts.
+
+#### Recorded graphs
+
+A prepared joint still runs its steps through Python, so each score pays for every step's own
+dispatch: the plate's layout rules, the family's parameter checks, and the packing of a draw's
+parts. The private module `quivers._traced` removes that cost without changing what is computed.
+Its `GraphCache` records
+the torch calls a function makes on its first call for a key, under a
+[`TorchFunctionMode`](https://docs.pytorch.org/docs/stable/torch.overrides.html), and emits them as
+generated Python: one straight-line function whose lines are the recorded calls. Later calls with
+the same key run that function. The prepared joint keys its graphs on the names it scores, the
+layout of each value (shape, dtype, device, and whether it carries a gradient), the grad mode, the
+default dtype, and the identity of the modules and parameters the plan reads. Thus a change to any
+of them records a new graph, and a graph never sees a layout it was not recorded at.
+
+Recording keeps the meaning of the eager run as follows:
+
+- **Reads become guards.** Every time Python reads a tensor's data (a `bool`, an `item`, a
+  validator's `all()`), the recorded answer becomes a check of the replay. A key keeps one graph
+  per path its runs take through these reads. When a check fails, the run takes another path:
+  the generator states and the grad mode are restored, and the graph of that path is replayed, or
+  recorded when the key has none. A key keeps at most four paths; a fifth replaces the one run
+  least recently, so a recorded run is never run eagerly. A branch on data thus takes the path
+  the values choose.
+- **Errors are the run's own.** When a replayed call raises, every read the run made before
+  that call is compared with the recorded one. If all agree, the run reaches the call with the
+  same values, and its error is raised as it is, in the grad mode the call began in. If one
+  differs, the run takes another path, as above.
+- **Updates of outside memory come last.** The checks run before the first update of memory the
+  graph did not make, such as an argument or a module's buffer, so a run on another path stops
+  before making it. A function that reads tensor data after such an update is not recorded.
+- **Draws stay effects.** A call that consumes random numbers is always replayed, against the
+  generator it used when recorded, and is never folded or reused.
+- **Constants are held by reference.** A tensor the function reads but does not receive, such as a
+  module's buffer, is read at replay time. Calls whose operands are all constants are folded once,
+  and an in-place update of a folded constant is replayed rather than kept stale.
+- **Unchanged arguments keep their lines.** A line that depends only on arguments that carry no
+  gradient and that the function never writes, and on folded constants, is recomputed only when
+  such an argument is a different tensor or its version counter has moved. A covariance's Cholesky
+  factor, for instance, is computed once while the covariance stays the same tensor. A buffer such
+  lines allocate and fill in place, such as a family's packed parameters, is reused with them when
+  no other line updates it or reads it before its last update.
+- **Exact identities read their operand.** Subtracting a positive zero, and multiplying or
+  dividing by one, return the other operand exactly, negative zero and NaN included, so the
+  replay reads the operand instead, unless a later update writes either. Adding zero is kept:
+  `-0.0 + 0.0` is `+0.0`. A view, reshape, expansion, or permutation to the operand's own shape,
+  strides, and offset is an identity too, and graphs of the operations beneath transforms drop
+  these identities in the same way.
+- **Repeated calls are made once.** A call without effects that the run makes again on the same
+  values reads the first result. An update of memory the run did not make, or a change of autograd
+  state, ends the sharing for every call; an update of memory the run made ends it for the calls
+  that read that memory. Returned results are never shared, so the replay returns distinct
+  tensors wherever the run did.
+- **Settled checks are not repeated.** A constraint check whose answer the recorded calls already
+  imply, such as the lower-triangular check of a Cholesky factor that the factorization produced,
+  is recorded as settled rather than replayed.
+- **Opaque calls stay whole.** A custom `torch.autograd.Function`, and any call wrapped in
+  `opaque_call`, is recorded as one call, so its backward is the one it defines.
+
+The replay performs the same operations as the eager run in the same order, so the log joint and its
+gradient agree with the eager run, and thus with the reference machine, bit for bit. A function
+that converts tensors to NumPy, holds tensors inside a tuple subclass, or runs under a
+`torch.func` transform cannot be recorded faithfully and is run eagerly instead. Under
+`physical=True` the recorder works at the level of ATen operators so that a graph can replay under
+`torch.func.vmap`; a graph that carries gradients is not recorded this way.
 
 Many positions are scored by replaying the plan once on values that carry a position axis. The axis
 is part of a value's type rather than of its shape: the replay runs under `torch.func.vmap`, so every
@@ -571,7 +640,10 @@ A run of a checked program may reach different sites from one run to the next: a
 depth a draw decides reaches each site of its body once per level. A trace names a label reached
 once by itself and the occurrences of a label reached more than once `"<label>@<n>"`, in the order
 the run reaches them, as a replay addresses them; a score the program adds itself is the
-deterministic site `"score:<path>"`. The latent registry of such a program is read from a run
+deterministic site `"score:<path>"`. A site performed inside a loop is not numbered. An effectful
+`fold` or `scan` runs its step as a QIEC `Loop`, and a site the step performs is one stacked site,
+whose value has one leading occurrence axis per enclosing loop after the run axis, in the order the
+iterations run; a `let` or `score` the step binds is recorded the same way. The latent registry of such a program is read from a run
 (`LatentRegistry.from_trace`), and a run given values for a set of sites must reach exactly those:
 reaching another raises `MissingSiteValue`, and leaving one unreached is refused by the
 conditioning handler, so a sampler never scores a different set of sites without saying so.
@@ -837,14 +909,34 @@ factor before elaboration:
 
 The expanded module declares every replica and copy, so the entry's inputs name each one.
 
-The heads of a kernel follow the compiled runtime's parameterization of the same kernel, family
-by family:
+The heads of a kernel come from the family registry. Each family's
+[`FamilySpec`](../api/continuous/family_spec.md#quivers.continuous.family_spec.FamilySpec) lists them
+([`learned_heads`](../api/continuous/family_spec.md#quivers.continuous.family_spec.FamilySpec.learned_heads)): the parameter each fills, the transform from
+its raw rows, and where the kernel reads it. The family's semantic record fixes each parameter's
+rank, constraint and shape, and so the rows a head reads
+([`kernel_layout`](../api/dsl/kernel_heads.md#quivers.dsl.kernel_heads.kernel_layout)). The compiled runtime's conditional class reads the
+same rows in the same order, so the two machines read one parameterization:
 
-- a location is read as it is;
-- a scale is exponentiated and clamped at the scale floor;
-- a rate or a concentration passes through a softplus lifted off zero or shifted by a tenth;
-- a probability passes through a sigmoid;
+- a location is read as it is, and a `Normal` or `LogitNormal` scale is exponentiated and clamped
+  at the scale floor;
+- a positive parameter passes through a softplus lifted off zero or shifted by a tenth, a
+  probability through a sigmoid, and a partial autocorrelation through a `tanh`;
+- a scalar parameter of a scalar family takes one row per coordinate of the codomain;
+- an axis of a parameter tied to the sample takes the sample's extent, and an axis nothing fixes
+  takes the head's declared extent or the morphism option it names, such as `rank` for
+  `LowRankMVN`;
+- a `lower_cholesky` parameter is read from the packed lower triangle of its square, row by row,
+  its diagonal under the head's transform, and a `positive_definite` parameter is that factor
+  times its transpose;
 - the logits of `Categorical` or `Bernoulli` are one row over the codomain's elements.
+
+A head may also be a learned scalar of its own (a `GP`'s length scale and amplitude, program
+inputs `<m>_param_<parameter>` with the role `weight`) or the conditioning value itself (a `GP`'s
+locations). A family whose required parameters are integer or boolean structure, such as the
+coordinates of `GaussianMarkov` or `SarSeries`, has no learned kernel: a bare `~ GaussianMarkov`
+kernel is refused with a diagnostic naming the structure, which the draw supplies as arguments.
+A kernel over a product of finite objects reads one table row per tuple of elements, in
+row-major order.
 
 A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Real[Fin 3]`,
 uses the argument's axes as the plate and draws one coordinate per entry when sampled. A program
@@ -863,9 +955,9 @@ position's entry and applies the cell to the result and the previous state. The 
 per position of an open extent the program binds, so a scanned domain factor `Token` reads as
 `Int[Fin token_extent]`.
 
-The `let` elaborates to a helper computation `<program>__<h>_scan(t, xs, h, ...)`. It returns `h`
-once `t` reaches the length of the sequence, and otherwise calls the step at `xs[t]` and recurs at
-`t + 1`, carrying the step's inputs along. The initial state is zero, under `init=learned` a
+The `let` elaborates to a helper computation `<program>__<h>_scan(xs, h, ...)`. Its QIEC `Loop`
+calls the step at each position with the carried state. For `outputs=all`, it collects the states
+and returns them in input order. The initial state is zero, under `init=learned` a
 `weight` input `<cell>_scan_init`, and otherwise the name the apply step binds the scan's `init=`
 label to.
 
@@ -879,9 +971,9 @@ scanning program's parameter of the same name. An `observation` input is the exc
 the scanning program takes `A[Fin <input>_extent, Fin ...]` and the helper passes the step the
 entry `obs[t]`.
 
-The step's sites are reached once per position. `run_program` replays the `n`th occurrence of a
-site from the value keyed `"<site>@<n>"`, and refuses a value keyed by the bare label of a site
-reached more than once. The labels that the expansion creates derive from the scan's binding:
+The step's sites are reached once per position. `run_program` replays the `n`th occurrence from
+entry `n` of the value keyed by the site's label. The labels the expansion creates derive from
+the scan's binding:
 
 | Site | Label |
 |---|---|
@@ -896,11 +988,16 @@ is refused, since its occurrences would not number the positions.
 The compiled runtime compiles the same expansion for every scan, whatever its cell. The scanning
 program's `let h = scan(<step>, xs)` becomes a [`Scan`][quivers.continuous.Scan] step over the
 compiled step program, whose call of the cell becomes a [`Call`][quivers.continuous.Call] step. The
-program's encoding runs a scan as a recursive helper computation and a call as the callee's steps
-in a nested frame of the caller. A cell's input labels thus read the bindings the apply step names, and its sites
-are requests of the same run. A site inside a scan carries the address `"<site>@<n>"`, which a
-Python step computes from the run's occurrence count. Handlers, traces, and conditioning see the
-keys that the reference machine replays, and the two paths score one trajectory identically.
+program's encoding runs a scan as an inline QIEC `Loop` whose `count`, the sequence length, is read
+at run time, and a call as the callee's steps in a nested frame of the caller. A cell's input labels
+thus read the bindings the apply step names, and its sites are requests of the same run. A site
+inside a scan is one stacked site under its bare label, whose value has the shape
+`(batch, T, *event)`: the occurrence axis follows the run axis and is laid out in the order the
+loop visits the positions, so entry `[:, 0]` of a reversed scan's site is its draw at the last
+position. A value keyed `"<site>@<n>"` for such a site is refused. The compiled joint compiles the
+loop body once and runs it once per iteration, so one kernel serves every sequence length, and the
+reference machine's cost is linear in the trip count. Handlers, traces, and conditioning see the
+stacked site, and the encoding and the checked elaboration score one trajectory identically.
 
 No transpile target has a lowering that keeps the measure of a scan, since the sequence axis is not
 an object the module declares. The boundary refuses the scan with `scan:no-lowering:<cell>`.

@@ -252,11 +252,34 @@ def normal_log_prob(value: float, loc: float, scale: float) -> float:
     float
         The log density.
     """
+    # z * z overflows to inf, whose density limit -inf is the value.
+    standardized = (value - loc) / scale
     return (
-        -0.5 * ((value - loc) / scale) ** 2
+        -0.5 * standardized * standardized
         - math.log(scale)
         - 0.5 * math.log(2 * math.pi)
     )
+
+
+def log1p_square(value: float) -> float:
+    """``log(1 + value**2)`` for every finite value, without overflow.
+
+    Parameters
+    ----------
+    value : float
+        A finite real number.
+
+    Returns
+    -------
+    float
+        ``log1p(value**2)``; beyond ``2**500`` in magnitude, where
+        ``value**-2`` is below Float64 rounding of the result,
+        ``2 log|value|``.
+    """
+    magnitude = abs(value)
+    if magnitude < 2.0**500:
+        return math.log1p(magnitude * magnitude)
+    return 2.0 * math.log(magnitude)
 
 
 type Sampler = Callable[[Mapping[str, object], random.Random], object]

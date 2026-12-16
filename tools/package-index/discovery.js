@@ -7,7 +7,9 @@ export function latestRelease(item) {
     return item.versions?.find(version => !version.yanked);
 }
 
-export function packageConnections(items) {
+// lineageOf maps a publication to the head of its lineage: a dependency on a
+// predecessor counts toward the package it moved to.
+export function packageConnections(items, lineageOf = uri => uri) {
     const nodes = new Map();
     for (const item of items) {
         const release = latestRelease(item);
@@ -15,7 +17,8 @@ export function packageConnections(items) {
     }
     for (const node of nodes.values()) {
         const seen = new Set();
-        for (const { package: uri, minimum } of node.release.dependencies) {
+        for (const { package: declared, minimum } of node.release.dependencies) {
+            const uri = nodes.has(declared) ? declared : lineageOf(declared);
             const target = nodes.get(uri);
             if (!target || uri === node.uri || seen.has(uri)) continue;
             seen.add(uri);

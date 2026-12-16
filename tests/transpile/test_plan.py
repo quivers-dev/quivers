@@ -13,6 +13,8 @@ from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec.program_runtime import run_program
 from quivers.transpile.ir import (
     CSIntegerInterval,
+    CSPositiveDefinite,
+    CSRealMatrix,
     DimStatic,
     IRArgBroadcast,
     IRArgList,
@@ -108,6 +110,49 @@ export prog
 def _kinds(body: tuple[object, ...]) -> list[str]:
     """The node kinds of a plan body, in order."""
     return [type(node).__name__ for node in body]
+
+
+def test_a_matrix_family_declares_its_covariance_inputs() -> None:
+    """The constructor's selected parameterization sets the input constraints."""
+    fixture = Path(__file__).parent / "fixtures" / "families" / "matrixnormal.qvr"
+    ir = Lower().forward(parse(fixture.read_text()))
+    covariance = {
+        item.name: tuple(
+            axis.size for axis in item.plate.event_dims if isinstance(axis, DimStatic)
+        )
+        for item in ir.inputs
+        if isinstance(item, IRDataInput)
+        and isinstance(item.constraint, CSPositiveDefinite)
+    }
+    assert covariance == {
+        "m_row_covariance": (3, 3),
+        "m_col_covariance": (4, 4),
+    }
+
+
+def test_structured_inputs_keep_other_constructor_arguments() -> None:
+    """A selected structured parameter never displaces a scalar parameter."""
+    ir = Lower().forward(
+        parse(
+            """object Axis : FinSet 2
+object Outcome : Real 2
+program model(loc : Real[Fin Axis], factor : Real[Fin Axis, Fin Axis], tail : Real) : Axis -> Outcome
+    let y <- sample MultivariateStudentT(loc=loc, scale_tril=factor, df=tail) [over=Axis]
+    return y
+export model
+"""
+        )
+    )
+    (sample,) = [item for item in ir.body if isinstance(item, IRSample)]
+    arguments = dict(zip(sample.arg_names, sample.args, strict=True))
+    assert set(arguments) == {"loc", "scale_tril", "df"}
+    assert arguments["df"] == IRArgRef(name="tail", indices=())
+    (factor,) = [
+        item
+        for item in ir.inputs
+        if isinstance(item, IRDataInput) and item.name == "factor"
+    ]
+    assert isinstance(factor.constraint, CSRealMatrix)
 
 
 def test_the_plan_reads_every_statement_off_the_computation() -> None:

@@ -297,7 +297,7 @@ export main
             parameter.zero_()
     states = torch.tensor([[-0.5, 0.2, 1.0], [0.5, -0.2, -1.0]], requires_grad=True)
     y = torch.tensor([[[1.0], [2.0], [-0.5]], [[-1.0], [-2.0], [0.5]]])
-    given = {f"state@{t}": states[:, t : t + 1] for t in range(3)}
+    given = {"state": states.unsqueeze(-1)}
     joint = program.log_joint(
         torch.zeros(2, 3, 1), {**given, "o": y, "importance": torch.tensor(weight)}
     )

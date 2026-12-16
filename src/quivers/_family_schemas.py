@@ -52,13 +52,16 @@ _FAMILY_PARAMETERS: dict[str, tuple[str, ...]] = {
     "Uniform": ("low", "high"),
     "MultivariateNormal": ("loc", "scale_tril"),
     "MultivariateStudentT": ("df", "loc", "scale_tril"),
+    "GroupLaplace": ("loc", "scale"),
     "LowRankMVN": ("loc", "cov_factor", "cov_diag"),
     "RelaxedBernoulli": ("temperature", "probs"),
     "RelaxedOneHotCategorical": ("temperature", "probs"),
     "Wishart": ("df", "scale_tril"),
     "InverseWishart": ("df", "scale_tril"),
+    "ComplexNormal": ("loc", "covariance_matrix"),
+    "ComplexWishart": ("df", "covariance_matrix"),
     "MatrixNormal": ("loc", "row_covariance", "col_covariance"),
-    "GP": ("length_scale", "amplitude"),
+    "GP": ("length_scale", "amplitude", "inputs"),
     "Horseshoe": ("scale",),
     "Bernoulli": ("probs",),
     "Categorical": ("probs",),
@@ -99,10 +102,66 @@ _FAMILY_PARAMETERS: dict[str, tuple[str, ...]] = {
     "Logistic": ("loc", "scale"),
     "GeneralizedPareto": ("loc", "scale", "concentration"),
     "HalfStudentT": ("df", "scale"),
+    "GaussianMarkov": (
+        "loc",
+        "rows",
+        "cols",
+        "values",
+        "null_space",
+        "constraint_matrix",
+        "constraint_value",
+    ),
+    "ArmaSeries": ("loc", "scale", "ar", "ma", "white", "observed", "first", "df"),
+    "CovarianceSeries": ("loc", "covariance", "observed", "first", "df"),
+    "SarSeries": ("loc", "rho", "scale", "rows", "cols", "values", "observed", "df"),
 }
 
 
+def _with_optional(
+    required: tuple[str, ...], optional: tuple[str, ...]
+) -> tuple[tuple[str, ...], ...]:
+    """Every schema of the required parameters and a subset of the optional ones.
+
+    Parameters
+    ----------
+    required : tuple[str, ...]
+        Parameters every call supplies.
+    optional : tuple[str, ...]
+        Parameters a call may leave out, in canonical order.
+
+    Returns
+    -------
+    tuple[tuple[str, ...], ...]
+        One schema per subset of ``optional``, each in canonical order,
+        the smallest first.
+    """
+    subsets = sorted(
+        range(2 ** len(optional)), key=lambda mask: (bin(mask).count("1"), mask)
+    )
+    return tuple(
+        (
+            *required,
+            *(name for bit, name in enumerate(optional) if mask >> bit & 1),
+        )
+        for mask in subsets
+    )
+
+
 _ALTERNATIVE_SCHEMAS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "GaussianMarkov": (
+        ("loc", "rows", "cols", "values"),
+        ("loc", "rows", "cols", "values", "null_space"),
+        ("loc", "rows", "cols", "values", "constraint_matrix", "constraint_value"),
+    ),
+    "ArmaSeries": _with_optional(
+        ("loc", "scale"), ("ar", "ma", "white", "observed", "first", "df")
+    ),
+    "CovarianceSeries": _with_optional(
+        ("loc", "covariance"), ("observed", "first", "df")
+    ),
+    "SarSeries": _with_optional(
+        ("loc", "rho", "scale", "rows", "cols", "values"), ("observed", "df")
+    ),
     "AdditiveLogRatioNormal": (
         ("loc", "scale_tril"),
         ("loc", "scale_tril", "reference"),
@@ -130,6 +189,13 @@ _ALTERNATIVE_SCHEMAS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("df", "loc", "covariance_matrix"),
         ("df", "loc", "precision_matrix"),
     ),
+    "ComplexNormal": (
+        ("loc", "covariance_matrix"),
+        ("loc", "scale_tril"),
+        ("loc", "covariance_matrix", "pseudo_covariance"),
+        ("loc", "scale_tril", "pseudo_covariance"),
+    ),
+    "ComplexWishart": (("df", "covariance_matrix"), ("df", "scale_tril")),
     "MatrixNormal": (
         ("loc", "row_covariance", "col_covariance"),
         ("loc", "row_scale_tril", "col_covariance"),
@@ -265,12 +331,8 @@ def _semantic_parameterizations(
     Returns
     -------
     tuple[tuple[str, ...], ...]
-        Complete constructor alternatives using semantic names. GP's surface
-        kernel hyperparameters are elaborated to a mean vector and kernel
-        matrix before this boundary.
+        Complete constructor alternatives using semantic names.
     """
-    if family == "GP":
-        return (canonical,)
     aliases = PARAMETER_ALIASES.get(family, {})
     return tuple(
         tuple(aliases.get(name, name) for name in schema)

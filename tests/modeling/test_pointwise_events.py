@@ -16,7 +16,7 @@ def test_pointwise_event_density_and_gradient_match_independent_normal_formula(w
     scale = torch.linspace(0.5, 1.5, width, dtype=torch.float64).requires_grad_()
     family = FixedDistribution(
         Euclidean(name="response", dim=width),
-        lambda batch, device: torch.distributions.Independent(
+        lambda batch, device, dtype: torch.distributions.Independent(
             torch.distributions.Normal(location, scale), 1
         ),
     )
@@ -44,7 +44,7 @@ def test_pointwise_arrays_reduce_each_rows_independent_elements(array_shape):
     location = torch.tensor(0.3, dtype=torch.float64, requires_grad=True)
     family = FixedDistribution(
         Euclidean(name="response", dim=1),
-        lambda batch, device: torch.distributions.Normal(location, 0.7),
+        lambda batch, device, dtype: torch.distributions.Normal(location, 0.7),
     )
     response = (
         torch.arange(4 * math.prod(array_shape), dtype=torch.float64).reshape(
@@ -76,7 +76,7 @@ def test_empty_observation_plates_retain_empty_row_axis(array_shape):
     location = torch.tensor([0.3, -0.5], dtype=torch.float64, requires_grad=True)
     family = FixedDistribution(
         Euclidean(name="response", dim=2),
-        lambda batch, device: torch.distributions.Normal(location, 0.7),
+        lambda batch, device, dtype: torch.distributions.Normal(location, 0.7),
     )
     observation = VectorisedObserve(
         family, torch.empty(0, *array_shape, 2), array_shape=array_shape

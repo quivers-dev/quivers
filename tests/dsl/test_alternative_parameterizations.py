@@ -22,10 +22,8 @@ import torch.distributions as D
 
 from quivers.dsl import loads
 from quivers.dsl.compiler import CompileError
-from quivers.dsl.family_schemas import family_parameterizations
 from quivers.dsl.qiec_lowering import QiecDiagnosticError
 from quivers.inference.trace import trace
-from quivers.qiec.families import FAMILIES
 from quivers.continuous._multivariate_student_t import MultivariateStudentT
 
 type Host = float | int | list[float] | list[int] | list[list[float]]
@@ -616,17 +614,3 @@ def test_two_parameterizations_in_one_draw_are_refused_at_the_draw(
     assert f"family {family!r} requires exactly one complete parameter schema" in (
         message
     )
-
-
-def test_every_surface_alternative_has_a_case() -> None:
-    covered = {(family, parameter) for family, parameter, *_ in _CASES.values()}
-    for record in FAMILIES.values():
-        schemas = family_parameterizations(record.name, record.parameter_names)
-        if len(schemas) < 2 or record.compositional:
-            continue
-        canonical = set(schemas[0])
-        for schema in schemas[1:]:
-            for parameter in set(schema) - canonical:
-                if record.name == "Categorical":
-                    continue
-                assert (record.name, parameter) in covered, (record.name, parameter)

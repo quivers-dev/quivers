@@ -41,7 +41,7 @@ from fractions import Fraction
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import didactic.api as dx
 import torch
@@ -4557,10 +4557,33 @@ class _LogSumPair(torch.autograd.Function):
         inputs : tuple of torch.Tensor
             The operands.
         output : torch.Tensor
-            The sum, unused.
+            The sum used by the forward derivative.
         """
-        del output
         ctx.save_for_backward(*inputs)
+        ctx.save_for_forward(*inputs, output)
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx,
+        da: torch.Tensor,
+        db: torch.Tensor,
+    ) -> torch.Tensor:
+        """Push a direction through the binary log-sum.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding the operands and the sum.
+        da, db : torch.Tensor
+            The directions in the two operands.
+
+        Returns
+        -------
+        torch.Tensor
+            The direction weighted by the two normalized probabilities.
+        """
+        a, b, total = ctx.saved_tensors  # type: ignore[attr-defined]
+        return da * torch.exp(a - total) + db * torch.exp(b - total)
 
     @staticmethod
     def backward(  # type: ignore[override]
@@ -4583,6 +4606,114 @@ class _LogSumPair(torch.autograd.Function):
         a, b = ctx.saved_tensors  # type: ignore[attr-defined]
         total = torch.logaddexp(a, b)
         return grad * torch.exp(a - total), grad * torch.exp(b - total)
+
+
+class _LogSumReduce(torch.autograd.Function):
+    """``log Σ e^t`` over axes, with derivative zero where every term is absent.
+
+    The forward pass is ``torch.logsumexp``, whose value over terms that are
+    all ``-∞`` is ``-∞`` but whose own derivative there is
+    ``e^(-∞ - (-∞))``, a ``NaN``. The derivative here is ``e^(t - s)`` with
+    the sum ``s`` replaced by zero where it is ``-∞``: there every term is
+    ``-∞``, so every weight is ``e^(-∞) = 0``. The replacement reads the
+    reduced sum only, so the pass over the terms is the one
+    ``torch.logsumexp`` itself makes, and the derivative is built from
+    differentiable operations, so it differentiates again.
+    """
+
+    generate_vmap_rule = True
+
+    @staticmethod
+    def forward(t: torch.Tensor, axes: tuple[int, ...]) -> torch.Tensor:
+        """The log-sum of log weights over axes.
+
+        Parameters
+        ----------
+        t : torch.Tensor
+            Log weights, with every named axis nonempty.
+        axes : tuple of int
+            The distinct nonnegative axes reduced.
+
+        Returns
+        -------
+        torch.Tensor
+            ``log Σ e^t`` over ``axes``, which are removed.
+        """
+        return torch.logsumexp(t, dim=axes)
+
+    @staticmethod
+    def setup_context(
+        ctx: torch.autograd.function.FunctionCtx,
+        inputs: tuple[torch.Tensor, tuple[int, ...]],
+        output: torch.Tensor,
+    ) -> None:
+        """Keep the terms, the sum, and the axes for the derivative.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context.
+        inputs : tuple
+            The terms and the axes.
+        output : torch.Tensor
+            The sum.
+        """
+        t, axes = inputs
+        ctx.save_for_backward(t, output)
+        ctx.save_for_forward(t, output)
+        ctx.axes = axes  # type: ignore[attr-defined]
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx,
+        dt: torch.Tensor,
+        _daxes: None,
+    ) -> torch.Tensor:
+        """Reduce the direction of the terms by their normalized probabilities.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding terms, sum and axes.
+        dt : torch.Tensor
+            The direction in the terms.
+        _daxes : None
+            The axes have no derivative.
+
+        Returns
+        -------
+        torch.Tensor
+            The weighted direction of the sum, zero on impossible groups.
+        """
+        t, total = ctx.saved_tensors  # type: ignore[attr-defined]
+        axes: tuple[int, ...] = ctx.axes  # type: ignore[attr-defined]
+        kept = [1 if axis in axes else size for axis, size in enumerate(t.shape)]
+        safe = torch.where(torch.isneginf(total), 0.0, total).reshape(kept)
+        return (dt * torch.exp(t - safe)).sum(dim=axes)
+
+    @staticmethod
+    def backward(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx, grad: torch.Tensor
+    ) -> tuple[torch.Tensor, None]:
+        """The derivative ``e^(t - s)`` times the incoming one.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding the terms, the sum, and the axes.
+        grad : torch.Tensor
+            The incoming derivative, of the sum's shape.
+
+        Returns
+        -------
+        tuple
+            The derivative in the terms, and none for the axes.
+        """
+        t, total = ctx.saved_tensors  # type: ignore[attr-defined]
+        axes: tuple[int, ...] = ctx.axes  # type: ignore[attr-defined]
+        kept = [1 if axis in axes else size for axis, size in enumerate(t.shape)]
+        safe = torch.where(torch.isneginf(total), 0.0, total).reshape(kept)
+        return grad.reshape(kept) * torch.exp(t - safe), None
 
 
 class LogProbAlgebra(Semifield, ZeroSumFree, Star, RealEmbedding, Semiring):
@@ -4791,19 +4922,10 @@ class LogProbAlgebra(Semifield, ZeroSumFree, Star, RealEmbedding, Semiring):
         axes = reduction_axes(t, dim)
         if is_empty(t, axes):
             return self.empty_join(t, axes)
-        # ``torch.logsumexp`` has the right value for an all-``-inf``
-        # reduction but differentiates that value as ``NaN``. Impossible
-        # dynamic-programming cells are represented by exactly such rows, so
-        # the impossible rows are replaced by zeros before the reduction and
-        # their result is a constant. Replacing them before the reduction
-        # is essential: masking the result afterwards leaves the ``NaN`` of
-        # the reduction in the autograd graph.
-        impossible = torch.isneginf(t).all(dim=axes, keepdim=True)
-        safe = torch.where(impossible, torch.zeros_like(t), t)
-        total = torch.logsumexp(safe, dim=axes)
-        return torch.where(
-            impossible.squeeze(axes), torch.full_like(total, -float("inf")), total
-        )
+        # Impossible dynamic-programming cells are rows of ``-inf`` terms;
+        # `_LogSumReduce` gives them the value ``-inf`` and derivative zero
+        # in the one pass ``torch.logsumexp`` makes over the terms.
+        return cast(torch.Tensor, _LogSumReduce.apply(t, axes))
 
     def join_pair(self, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
         """The binary sum ``log(e^a + e^b)``, equal to `join` over the pair.
@@ -4826,8 +4948,11 @@ class LogProbAlgebra(Semifield, ZeroSumFree, Star, RealEmbedding, Semiring):
         a, b = torch.broadcast_tensors(a, b)
         impossible = torch.isneginf(a) & torch.isneginf(b)
         zero = torch.zeros_like(a)
-        total = _LogSumPair.apply(
-            torch.where(impossible, zero, a), torch.where(impossible, zero, b)
+        total = cast(
+            torch.Tensor,
+            _LogSumPair.apply(
+                torch.where(impossible, zero, a), torch.where(impossible, zero, b)
+            ),
         )
         return torch.where(impossible, torch.full_like(total, -float("inf")), total)
 

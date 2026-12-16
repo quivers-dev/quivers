@@ -27,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 
 from quivers.continuous.deterministic import weight_site_names
+from quivers.dsl.kernel_heads import KernelLayoutError, kernel_layout
 from quivers.dsl.ast_nodes import (
     CallStep,
     DefineDecl,
@@ -658,9 +659,36 @@ def _output_rows(
     morphism: MorphismDecl,
     real: Mapping[str, int],
     finite: Mapping[str, int],
-    heads: Mapping[str, int],
+    heads: Collection[str],
 ) -> int:
-    """The output layer's height for a function or a family kernel."""
+    """The output layer's height for a function or a family kernel.
+
+    Parameters
+    ----------
+    name : str
+        The morphism's name.
+    morphism : MorphismDecl
+        The declaration.
+    real : Mapping[str, int]
+        The real width of each ``Real N`` object.
+    finite : Mapping[str, int]
+        The extent of each ``FinSet N`` object.
+    heads : Collection[str]
+        The families whose parameters a kernel's network may supply.
+
+    Returns
+    -------
+    int
+        The codomain's width for a function; for a kernel, the rows of
+        its family's parameter map
+        ([`kernel_layout`][quivers.dsl.kernel_heads.kernel_layout]).
+
+    Raises
+    ------
+    LatentWeightsError
+        If the morphism is neither a function nor a kernel of a family in
+        ``heads``, or its codomain fixes no extent the heads need.
+    """
     codomain = morphism.codomain
     role = _option(morphism, "role")
     if isinstance(role, OptionName) and role.value == "function":
@@ -684,29 +712,32 @@ def _output_rows(
             morphism.line,
             morphism.col,
         )
-    if family in ("Categorical", "Bernoulli"):
-        classes = finite.get(codomain.name) if isinstance(codomain, TypeName) else None
-        if classes is None:
-            raise LatentWeightsError(
-                f"kernel {name!r} declares latent weights over {family}, but its "
-                "codomain is not a finite object of fixed size",
-                morphism.line,
-                morphism.col,
-            )
-        return 1 if family == "Bernoulli" else classes
-    width = _real_width(codomain, real)
-    if width is None:
+    classes = finite.get(codomain.name) if isinstance(codomain, TypeName) else None
+    options = {
+        entry.key: int(entry.value.value)
+        for entry in morphism.options
+        if isinstance(entry.value, OptionNumber)
+        and float(entry.value.value).is_integer()
+    }
+    try:
+        layout = kernel_layout(
+            family,
+            coordinates=_real_width(codomain, real),
+            classes=classes,
+            event=None,
+            options=options,
+        )
+    except KernelLayoutError as error:
         raise LatentWeightsError(
-            f"kernel {name!r} declares latent weights, but its codomain is not a "
-            "`Real N` object of fixed width",
+            f"kernel {name!r} declares latent weights, but {error}",
             morphism.line,
             morphism.col,
-        )
-    return width * heads[family]
+        ) from error
+    return layout.map_rows
 
 
 def latent_weight_layout(
-    module: Module, heads: Mapping[str, int]
+    module: Module, heads: Collection[str]
 ) -> dict[str, tuple[tuple[str, str, int, int], ...]]:
     """The weight sites of every latent-weight morphism of a module.
 
@@ -714,9 +745,8 @@ def latent_weight_layout(
     ----------
     module : Module
         The module.
-    heads : Mapping[str, int]
-        The number of parameter heads of each family a kernel's network
-        may supply.
+    heads : Collection[str]
+        The families whose parameters a kernel's network may supply.
 
     Returns
     -------
@@ -742,16 +772,15 @@ def latent_weight_layout(
     return layout
 
 
-def expand_latent_weights(module: Module, heads: Mapping[str, int]) -> Module:
+def expand_latent_weights(module: Module, heads: Collection[str]) -> Module:
     """Draw every latent network weight as a site of the programs using it.
 
     Parameters
     ----------
     module : Module
         The parsed module.
-    heads : Mapping[str, int]
-        The number of parameter heads of each family a kernel's network
-        may supply.
+    heads : Collection[str]
+        The families whose parameters a kernel's network may supply.
 
     Returns
     -------

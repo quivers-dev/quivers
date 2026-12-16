@@ -81,6 +81,9 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    // ``module M : S`` then a newline: a module specification, unless an
+    // indented body follows.
+    [$.module_spec, $._module_ascription],
     [$._qiec_type_expr, $.qiec_effectful_function_type],
     [$._program_static_arguments, $.option_entry],
     [$._program_static_arguments, $.object_atom],
@@ -185,6 +188,8 @@ module.exports = grammar({
       $.scoped_operation_decl,
       $.handler_decl,
       $.computation_decl,
+      $.distribution_decl,
+      $.bijector_decl,
       $.record_decl,
       $.pattern_synonym_decl,
       $.interpretation_decl,
@@ -217,6 +222,8 @@ module.exports = grammar({
       $.family_spec,
       $.computation_spec,
       $.deduction_spec,
+      $.program_spec,
+      $.module_spec,
       $.module_decl,
       $.implicit_decl,
       $.theory_decl,
@@ -637,6 +644,48 @@ module.exports = grammar({
         repeat1(choice(field('locals', $.computation_decl), $._newline)),
         $._dedent,
       )),
+    ),
+
+    /* ``distribution AR[n : Nat](phi : Real, sigma : Real) [sigma=positive] : Real[Fin n]``
+     * declares a distribution family. The options give the support and
+     * each parameter's constraint; the indented ``define`` members give
+     * its density, sampler, and optional tails, quantile, and moments, and
+     * see the family's parameters. The word ``distribution`` is a keyword
+     * only where a declaration can start. */
+    distribution_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'distribution',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      $._qiec_value_parameters,
+      optional(field('options', $.option_block)),
+      ':',
+      field('result', $._qiec_type_expr),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('members', $.computation_decl), $._newline)),
+      $._dedent,
+    ),
+
+    /* ``bijector Shift(loc : Real) [domain=real] : Real -> Real`` declares
+     * a bijector; its type is the function type from its domain to its
+     * codomain, and its ``define`` members give ``forward``, ``inverse``,
+     * and ``log_abs_det_jacobian``. The word ``bijector`` is a keyword
+     * only where a declaration can start, so draw arguments named
+     * ``bijector`` stay names. */
+    bijector_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'bijector',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      $._qiec_value_parameters,
+      optional(field('options', $.option_block)),
+      ':',
+      field('type', $.qiec_function_type),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('members', $.computation_decl), $._newline)),
+      $._dedent,
     ),
 
     /* ``record WorldModel {facts : Facts, prior : Real}`` names a record
@@ -1796,8 +1845,9 @@ module.exports = grammar({
      * run is a checked, hashable term rather than a shell command. It is
      * not part of the module's code. Each clause word (``program``,
      * ``data``, ``fix``, ``infer``, ``seed``, ``sweep``, ``reference``,
-     * ``tolerance``) is a keyword only at the start of a clause, so
-     * ``data`` and ``seed`` stay ordinary names everywhere else. */
+     * ``tolerance``, ``evidence``, ``null``) is a keyword only at the start
+     * of a clause, so ``data``, ``seed``, and ``evidence`` stay ordinary
+     * names everywhere else. */
     experiment_decl: $ => seq(
       optional(field('docs', $.doc_comment_group)),
       'experiment',
@@ -1819,6 +1869,8 @@ module.exports = grammar({
       $.experiment_reference,
       $.experiment_tolerance,
       $.experiment_handle,
+      $.experiment_evidence,
+      $.experiment_null,
       $.link_decl,
     ),
 
@@ -1905,6 +1957,35 @@ module.exports = grammar({
       'with',
       field('handler', $.qiec_handler_application),
       $._newline,
+    ),
+
+    /* ``evidence laplace(iterations = 500) [compare = model, units = subject]``
+     * estimates each fit's log evidence with a registered estimator; the
+     * optional block names the sweep whose arms are the compared models and
+     * the sweep whose arms are the units of a random-effects comparison. */
+    experiment_evidence: $ => seq(
+      'evidence',
+      field('estimator', $.identifier),
+      optional($._experiment_options),
+      optional(field('comparison', $.option_block)),
+      $._newline,
+    ),
+
+    /* ``null t(draws = 1000, seed = 3) over g in sign_flips[8]() <- tstat(y, g)``
+     * is the resampling null distribution of a statistic: its value at
+     * every element ``g`` of a group, enumerated exactly or sampled. */
+    experiment_null: $ => seq(
+      'null',
+      field('name', $.identifier),
+      optional($._experiment_options),
+      'over',
+      field('element', $.identifier),
+      'in',
+      field('group', $._qiec_value),
+      choice(
+        seq('=', field('value', $._qiec_value), $._newline),
+        seq('<-', field('first', $._qiec_inline_computation)),
+      ),
     ),
 
     /* A content hash pinned to a file: ``@blake3:`` and the hex digest. */
@@ -2370,7 +2451,9 @@ module.exports = grammar({
           $._newline,
           $._indent,
           repeat1(choice(
-            field('items', choice($._statement, $.alphabet_spec, $.relation_spec)),
+            field('items', choice(
+              $._statement, $.alphabet_spec, $.relation_spec, $.signature_include,
+            )),
             field('laws', $.syntax_equations),
             $._newline,
           )),
@@ -2442,6 +2525,40 @@ module.exports = grammar({
       $._newline,
     ),
 
+    /* A program specified by its header and the type of its value. */
+    program_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'program',
+      field('name', $.identifier),
+      optional($._program_binders),
+      optional(choice($._qiec_value_parameters, $._program_params)),
+      ':',
+      field('domain', $._object_expr),
+      '->',
+      field('codomain', $._object_expr),
+      optional(field('options', $.option_block)),
+      'returns',
+      field('result', $._qiec_type_expr),
+      $._newline,
+    ),
+
+    /* A nested module specified by the signature it matches. */
+    module_spec: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'module',
+      field('name', $.identifier),
+      ':',
+      field('signature', $.signature_expr),
+      $._newline,
+    ),
+
+    /* ``include S``: every item of ``S`` is an item of the signature. */
+    signature_include: $ => seq(
+      'include',
+      field('signature', $.signature_expr),
+      $._newline,
+    ),
+
     /* ``S with family T = U``: a signature, refined by type equations. */
     signature_expr: $ => choice(
       seq(
@@ -2466,14 +2583,15 @@ module.exports = grammar({
     /* ``module M`` with an indented body declares a structure; parameters
      * make it a functor; ``= E`` binds a module expression. ``: S``
      * ascribes a signature transparently and ``:> S`` seals. */
-    module_decl: $ => seq(
+    /* Over a ``module_spec``, which an indented body cannot follow. */
+    module_decl: $ => prec.dynamic(1, seq(
       optional(field('docs', $.doc_comment_group)),
       'module',
       field('name', $.identifier),
       optional($._module_parameters),
       optional($._module_ascription),
       choice($._module_definition, $._module_body),
-    ),
+    )),
 
     _module_parameters: $ => bracketedList($, '(', field('parameters', $.module_parameter), ')'),
 
@@ -4248,6 +4366,7 @@ module.exports = grammar({
       $.let_symbol,
       $.let_var,
       $.let_literal,
+      $.let_imaginary,
       $.quotation,
     ),
 
@@ -4394,6 +4513,9 @@ module.exports = grammar({
     let_paren: $ => seq('(', $._let_arith, ')'),
     let_var: $ => $.identifier,
     let_literal: $ => $._numeric_literal,
+    /* ``2.5i`` is the imaginary number $2.5 i$, of type ``Complex``; the
+     * magnitude takes every spelling a float or an integer takes. */
+    let_imaginary: _ => token(/([0-9]+\.[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][+-]?[0-9]+)?|[0-9]+([eE][+-]?[0-9]+)?)i/),
 
     let_call: $ => prec(1, seq(
       field('func', $.identifier),

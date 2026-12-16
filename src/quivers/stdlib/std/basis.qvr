@@ -1,0 +1,33 @@
+# Knot vectors and design rows for the basis kernels.
+#
+# The basis builtins (`bspline_basis`, `mspline_basis`, `ispline_basis`,
+# `cyclic_bspline_basis`, `natural_spline_basis`, `fourier_basis`,
+# `bernstein_basis`) give one row of design columns per point. A spline
+# basis on `k` knots of degree `p` has `k - p - 1` columns, and the knots
+# follow the formula interface's `bs()`: the boundary knots repeated
+# `p + 1` times around the interior knots give a clamped basis that sums
+# to one on the boundary interval. The functions here build such knot
+# vectors and evaluate expansions in a basis.
+
+#! `m` evenly spaced knots from `lower` to `upper`, both included.
+#! example "five knots on the unit interval":
+#!     expect uniform_knots(m=5, lower=0.0, upper=1.0) == [0.0, 0.25, 0.5, 0.75, 1.0] within 1e-15
+export define uniform_knots[m : Nat](lower : Real, upper : Real) : Real[Fin m] !{} =
+    let ones = for i : Fin m. 1.0
+    let steps = cumsum(ones) - 1.0
+    return lower + (upper - lower) * steps / (sum(ones) - 1.0)
+
+#! The value at `x` of the expansion with `coefficients` in the Fourier
+#! basis of `n` columns and period one, the sines and cosines of the first
+#! `n / 2` harmonics.
+#! example "one cosine":
+#!     expect fourier_series(n=2, x=0.25, coefficients=[0.0, 1.0]) == 0.0 within 1e-15
+export define fourier_series[n : Nat](x : Real, coefficients : Real[Fin n]) : Real !{} =
+    return sum(fourier_basis(x, period=1.0, size=n) * coefficients)
+
+#! The value at `x` in `[0, 1]` of the Bernstein polynomial of degree
+#! `n - 1` with `coefficients`.
+#! example "the Bernstein form of x":
+#!     expect bernstein_polynomial(n=3, x=0.3, coefficients=[0.0, 0.5, 1.0]) == 0.3 within 1e-15
+export define bernstein_polynomial[n : Nat](x : Real, coefficients : Real[Fin n]) : Real !{} =
+    return sum(bernstein_basis(x, size=n) * coefficients)

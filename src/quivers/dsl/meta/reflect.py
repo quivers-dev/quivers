@@ -126,6 +126,7 @@ from quivers.qiec.types import (
     FunctionType,
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexVariable,
     RecordType,
@@ -744,7 +745,12 @@ def _syn_static_of_kernel(
     """
     if isinstance(
         argument,
-        IndexVariable | IndexLiteral | IndexConstructor | IndexSum | ShapeIndex,
+        IndexVariable
+        | IndexLiteral
+        | IndexConstructor
+        | IndexSum
+        | IndexProduct
+        | ShapeIndex,
     ):
         return universe.make("StaticIndex", (_syn_index_of_kernel(universe, argument),))
     return universe.make(
@@ -818,6 +824,19 @@ def _syn_index_of_kernel(
                 ),
             ),
         )
+    if isinstance(index, IndexProduct):
+        result = _syn_index_of_kernel(universe, index.factors[0])
+        for factor in index.factors[1:]:
+            result = universe.make(
+                "IndexApply",
+                (
+                    "nat_mul",
+                    universe.seq(
+                        (result, _syn_index_of_kernel(universe, factor)), index_type
+                    ),
+                ),
+            )
+        return result
     if isinstance(index, IndexSum):
         parts = [_syn_index_of_kernel(universe, term) for term in index.terms]
         if index.constant or not parts:

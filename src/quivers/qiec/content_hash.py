@@ -117,7 +117,9 @@ from quivers.qiec.terms import (
     CaseBranch,
     Comprehension,
     Traverse,
+    Loop,
     IndexFold,
+    IndexScan,
     DistributionValue,
     HoleValue,
     Lambda,
@@ -174,6 +176,7 @@ type DeclarationKind = Literal[
     "computation",
     "entry",
     "distribution",
+    "bijector",
     "instance",
     "index-sort",
     "object",
@@ -576,6 +579,8 @@ _BINDING_FORMS: dict[type[dx.Model], _BindingForm] = {
     LetRec: _BindingForm(binders="bindings", scope=("body",), recursive=True),
     Traverse: _BindingForm(binders="binder", scope=("body",)),
     IndexFold: _BindingForm(binders="binders", scope=("body",)),
+    IndexScan: _BindingForm(binders="binders", scope=("body",)),
+    Loop: _BindingForm(binders="binders", scope=("body",)),
 }
 """The value-binding structure of the core: which field of each record binds
 locals and over which fields, as the kernel checker scopes them."""
@@ -859,6 +864,14 @@ def _declarations(module: QiecModule) -> tuple[_Declaration, ...]:
     declarations.extend(
         _Declaration(kind="distribution", name=family.name, parts=(family,))
         for family in module.distribution_families
+    )
+    declarations.extend(
+        _Declaration(kind="distribution", name=family.name, parts=(family,))
+        for family in module.declared_families
+    )
+    declarations.extend(
+        _Declaration(kind="bijector", name=bijector.name, parts=(bijector,))
+        for bijector in module.declared_bijectors
     )
     declarations.extend(
         _Declaration(kind="instance", name=instance.name, parts=(instance,))

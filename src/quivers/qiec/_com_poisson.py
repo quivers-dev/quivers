@@ -134,7 +134,9 @@ def density(a: Mapping[str, object], value: object) -> float:
             tail = uw * math.exp(ur) / -math.expm1(ur)
             if ll:
                 tail += lw * math.exp(lratio) / -math.expm1(lratio)
-            if tail <= 1e-13 * total:
+            # A certified tail below half an ulp of the total leaves
+            # the log normalizer correctly rounded in Float64.
+            if tail <= 2.0**-54 * total:
                 return _relative(int(point), lr, nu, mode) - math.log(total)
     raise DistributionError("COMPoisson reference normalizer could not certify tails")
 

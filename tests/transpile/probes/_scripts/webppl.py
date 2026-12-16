@@ -59,6 +59,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import resource
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -76,9 +77,7 @@ from _reshape import (
 # Python; `from __future__ import annotations` defers evaluation so the
 # recursive `NestedNumber` reference resolves lazily.
 if TYPE_CHECKING:
-    Number = int | float
-    NestedNumber = Number | list["NestedNumber"]
-    PointSection = dict[str, NestedNumber]
+    from _reshape import NestedNumber, Point
 
 
 _WEBPPL_BIN = shutil.which("webppl")
@@ -88,7 +87,44 @@ _WEBPPL_BIN = shutil.which("webppl")
 # default 984KB stack during compilation. The interpreter itself is
 # plain Node, so invoking it through `node --stack-size` lifts the
 # limit without changing any semantics.
-_NODE_STACK_SIZE = "40000"
+_NODE_STACK_KIB = 40_000
+_STACK_HEADROOM_KIB = 8 * 1024
+_CALLS_PATH = "/io/driver-points.json"
+
+# The CPS transform nests the continuation for each statement. Formatting those
+# levels dominates compilation for large probes. Preload the same generator the
+# WebPPL CLI will use and preserve its options, including source-map generation.
+_COMPACT_CODEGEN = """\
+const fs = require("node:fs");
+const { createRequire } = require("node:module");
+const webpplRequire = createRequire(fs.realpathSync(process.argv[1]));
+const generator = webpplRequire("escodegen");
+const generate = generator.generate;
+
+generator.generate = function (ast, options = {}) {
+  return generate.call(this, ast, {
+    ...options,
+    format: { ...options.format, compact: true },
+  });
+};
+"""
+
+
+def _node_stack_size() -> int:
+    """Give V8 a compiler stack that fits its process stack.
+
+    Returns
+    -------
+    int
+        The V8 stack size in KiB.
+    """
+    required = (_NODE_STACK_KIB + _STACK_HEADROOM_KIB) * 1024
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    available = required if hard == resource.RLIM_INFINITY else min(required, hard)
+    if soft != resource.RLIM_INFINITY and soft < available:
+        resource.setrlimit(resource.RLIMIT_STACK, (available, hard))
+    margin = min(_STACK_HEADROOM_KIB, available // 8192)
+    return min(_NODE_STACK_KIB, available // 1024 - margin)
 
 
 def _find_matching(source: str, open_idx: int) -> int:
@@ -154,6 +190,7 @@ def _split_top_level_comma(text: str) -> tuple[str, str]:
 
 
 _SAMPLE_DECL_RE = re.compile(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*sample\s*\(")
+_TENSOR_SAMPLE_RE = re.compile(r"\bT\s*\.\s*toScalars\s*\(\s*(sample\s*\()")
 _REPEAT_DECL_RE = re.compile(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*repeat\s*\(")
 _MAPINDEXED_DECL_RE = re.compile(
     r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*mapIndexed\s*\("
@@ -520,6 +557,43 @@ def _rewrite_sample(source: str, grafted: frozenset[str]) -> str:
     return "".join(out)
 
 
+def _unwrap_tensor_samples(source: str) -> str:
+    """Expose native tensor draws to the existing clamped sample rewrites.
+
+    Parameters
+    ----------
+    source : str
+        The generated WebPPL program. Each tensor draw is converted to
+        an array before the surrounding model reads it.
+
+    Returns
+    -------
+    str
+        The program with the conversion removed at those draws. The
+        clamped value is already an array.
+
+    Raises
+    ------
+    ValueError
+        If the conversion has anything besides one draw as its argument.
+    """
+    out: list[str] = []
+    cursor = 0
+    for match in _TENSOR_SAMPLE_RE.finditer(source):
+        if match.start() < cursor:
+            continue
+        outer = source.index("(", match.start(), match.start(1))
+        end = _find_matching(source, outer)
+        sample_end = _find_matching(source, match.end() - 1)
+        if source[sample_end + 1 : end].strip():
+            raise ValueError("webppl probe expected one native tensor draw")
+        out.append(source[cursor : match.start()])
+        out.append(source[match.start(1) : sample_end + 1])
+        cursor = end + 1
+    out.append(source[cursor:])
+    return "".join(out)
+
+
 def _rewrite_observe(source: str, grafted: frozenset[str]) -> str:
     """Replace each ``observe(<dist>, <val>);`` with a score
     accumulation::
@@ -655,16 +729,6 @@ def _assert_fully_lifted(rewritten: str) -> None:
     raise ValueError(msg)
 
 
-def _json_literal(value: NestedNumber | PointSection | None) -> str:
-    """Render a Python-native JSON value as a JavaScript literal.
-
-    Uses :func:`json.dumps` so booleans / numbers / arrays / objects /
-    strings round-trip through the same parser the WebPPL interpreter
-    uses for `JSON.parse`.
-    """
-    return json.dumps(value)
-
-
 def _model_parameter_names(source: str) -> tuple[str, ...]:
     """Return the formal parameter names of the rendered ``model``
     function in declaration order.
@@ -683,48 +747,49 @@ def _model_parameter_names(source: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in raw.split(","))
 
 
-def _build_driver(
-    rendered: str,
-    params: PointSection,
-    data: PointSection,
-) -> str:
-    """Build the WebPPL driver source for one (params, data) point.
+def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
+    """Build one driver that scores each clamped point in sequence.
 
-    Composes:
+    The rendered program and score helpers occur once, so WebPPL
+    compiles them once. Each evaluation binds its own data and latents
+    and starts from an empty accumulator.
 
-    * the rewritten model source (with every `sample` / `observe` /
-      `factor` lifted to score accumulation),
-    * the grafted-distribution scoring helper,
-    * clamped-params object literal,
-    * data bindings as top-level `var <name> = <literal>;` decls,
-    * a final `model(<args...>);` call so the rewritten sample /
-      observe statements run,
-    * a `console.log` of the resulting `globalStore.lp`.
+    Parameters
+    ----------
+    rendered : str
+        The rendered model source.
+    parameter_names : tuple of str
+        The model's formal parameters in declaration order.
+
+    Returns
+    -------
+    str
+        WebPPL source that prints one score and export payload per point.
     """
     grafted = _grafted_dist_names(rendered)
-    # The bridge is replaced first, so its own `sample` and `factor`
-    # are never mistaken for the model's.
-    rewritten = _rewrite_qiec_bridge(rendered)
+    # The bridge is rewritten first so its primitives cannot be lifted
+    # as sample or factor sites of the model.
+    rewritten = _unwrap_tensor_samples(_rewrite_qiec_bridge(rendered))
     rewritten = _rewrite_plated_samples(rewritten, grafted)
     rewritten = _rewrite_sample(rewritten, grafted)
     rewritten = _rewrite_observe(rewritten, grafted)
     rewritten = _rewrite_factor(rewritten)
     _assert_fully_lifted(rewritten)
-    param_names = _model_parameter_names(rendered)
-    data_decls = "\n".join(
-        f"var {name} = {_json_literal(data.get(name))};" for name in param_names
+    call_args = ", ".join(
+        f"__qvr_probe_point[1][{index}]" for index in range(len(parameter_names))
     )
-    call_args = ", ".join(param_names)
-    clamped_literal = _json_literal(params)
     return (
+        "var __qvr_probe_eval = function (__qvr_probe_point) {\n"
         "globalStore.lp = 0;\n"
+        "var clampedParams = __qvr_probe_point[0];\n"
         f"{_PROBE_SCORE_HELPER}\n"
-        f"var clampedParams = {clamped_literal};\n"
-        f"{data_decls}\n"
         f"{rewritten}\n"
         f"var __qvr_exported = model({call_args});\n"
         "console.log(JSON.stringify({log_density: globalStore.lp, "
         "exported: __qvr_exported}));\n"
+        "};\n"
+        f'var __qvr_probe_points = JSON.parse(fs.readFileSync("{_CALLS_PATH}", "utf8"));\n'
+        "map(__qvr_probe_eval, __qvr_probe_points);\n"
     )
 
 
@@ -742,57 +807,59 @@ def main() -> None:
     export_names = load_export_names(io)
     log_densities: list[float] = []
     exports: list[list[NestedNumber]] = []
-    for i, pt in enumerate(points):
-        reshaped = reshape_point(pt, shapes, dtypes)
-        driver = _build_driver(
-            source,
-            reshaped.get("params", {}),
-            reshaped.get("data", {}),
+    names = _model_parameter_names(source)
+    reshaped: list[Point] = [reshape_point(point, shapes, dtypes) for point in points]
+    calls = [
+        (point.get("params", {}), [point.get("data", {}).get(name) for name in names])
+        for point in reshaped
+    ]
+    # Keep tensors out of the CPS-transformed syntax tree.
+    pathlib.Path(_CALLS_PATH).write_text(json.dumps(calls, allow_nan=False))
+    driver = _build_driver(source, names)
+    wppl_path = io / "driver.wppl"
+    wppl_path.write_text(driver)
+    codegen_path = io / "probe-codegen.cjs"
+    codegen_path.write_text(_COMPACT_CODEGEN)
+    completed = subprocess.run(
+        [
+            "node",
+            f"--stack-size={_node_stack_size()}",
+            "--require",
+            str(codegen_path),
+            _WEBPPL_BIN,
+            str(wppl_path),
+            "--require",
+            "fs",
+        ],
+        capture_output=True,
+        timeout=120,
+    )
+    stdout_text = completed.stdout.decode("utf-8", "replace")
+    stderr_text = completed.stderr.decode("utf-8", "replace")
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"webppl exited {completed.returncode}: "
+            f"stdout={stdout_text}\nstderr={stderr_text}\ndriver:\n{driver}"
         )
-        wppl_path = io / f"driver.{i}.wppl"
-        wppl_path.write_text(driver)
-
-        completed = subprocess.run(
-            [
-                "node",
-                f"--stack-size={_NODE_STACK_SIZE}",
-                _WEBPPL_BIN,
-                str(wppl_path),
-            ],
-            capture_output=True,
-            timeout=120,
+    payloads: list[dict[str, NestedNumber]] = []
+    # WebPPL also prints the value of the final expression. Only the
+    # objects written by the driver have the probe's score field.
+    for line in stdout_text.splitlines():
+        text = line.strip()
+        if not text.startswith("{"):
+            continue
+        try:
+            candidate = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(candidate, dict) and "log_density" in candidate:
+            payloads.append(candidate)
+    if len(payloads) != len(points):
+        raise RuntimeError(
+            f"webppl produced {len(payloads)} score lines for {len(points)} points\n"
+            f"stdout={stdout_text!r}\nstderr={stderr_text!r}\ndriver:\n{driver}"
         )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f"webppl exited {completed.returncode}: "
-                f"stdout={completed.stdout.decode('utf-8', 'replace')}\n"
-                f"stderr={completed.stderr.decode('utf-8', 'replace')}\n"
-                f"driver:\n{driver}"
-            )
-        stdout_text = completed.stdout.decode("utf-8")
-        # WebPPL writes a trailing `undefined` line after the program
-        # finishes (the value of the last expression at the REPL); the
-        # probe's contract is a JSON object on its own line carrying
-        # the `log_density` field, so search the stdout for that
-        # specific shape rather than blindly taking the last line.
-        payload: dict[str, NestedNumber] | None = None
-        for line in stdout_text.splitlines():
-            text = line.strip()
-            if not text or not text.startswith("{"):
-                continue
-            try:
-                candidate = json.loads(text)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(candidate, dict) and "log_density" in candidate:
-                payload = candidate
-        if payload is None:
-            raise RuntimeError(
-                "webppl produced no parseable log-density line\n"
-                f"stdout={stdout_text!r}\n"
-                f"stderr={completed.stderr.decode('utf-8', 'replace')!r}\n"
-                f"driver:\n{driver}"
-            )
+    for payload in payloads:
         log_densities.append(float(payload["log_density"]))
         if export_names:
             returned = payload.get("exported")

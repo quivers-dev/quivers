@@ -14,6 +14,8 @@ import pytest
 import torch
 
 from quivers.continuous.plate import marginalize_grouped
+from quivers.dsl import loads
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
 
 # ---------------------------------------------------------------------------
@@ -159,7 +161,6 @@ class TestNestedMarginalize:
         """A three-level nested marginalize compiles: outer → middle
         → inner, with the innermost body's observe captured and
         threaded up through every level."""
-        from quivers.dsl import loads
 
         src = """
         composition log_prob [level=algebra]
@@ -193,7 +194,6 @@ class TestNestedMarginalize:
         compile-only test would let a non-functional runtime slip
         through."""
         import torch
-        from quivers.dsl import loads
 
         src = """
         composition log_prob [level=algebra]
@@ -235,7 +235,6 @@ class TestNestedMarginalize:
         """An inner block grouped over a product refining the outer
         group projects its per-position marginals onto the outer
         group's positions."""
-        from quivers.dsl import loads
 
         src = """
         composition log_prob [level=algebra]
@@ -269,7 +268,6 @@ class TestProductIndexMapSurface:
     and threads the product-index-map data into the runtime."""
 
     def test_product_index_map_compiles(self) -> None:
-        from quivers.dsl import loads
 
         src = """
         composition log_prob [level=algebra]
@@ -290,8 +288,6 @@ class TestProductIndexMapSurface:
         assert m.morphism is not None
 
     def test_arity_mismatch_errors(self) -> None:
-        from quivers.dsl import loads
-        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -329,7 +325,6 @@ class TestReductionSurface:
     threaded into the runtime primitive."""
 
     def test_reduction_clause_compiles(self) -> None:
-        from quivers.dsl import loads
 
         src = """
         composition log_prob [level=algebra]
@@ -349,8 +344,6 @@ class TestReductionSurface:
         assert m.morphism is not None
 
     def test_unknown_reduction_errors(self) -> None:
-        from quivers.dsl import loads
-        from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 
         src = """
         composition log_prob [level=algebra]
@@ -387,11 +380,7 @@ class TestSurfaceCompileErrors:
     its own test so a regression hides nothing."""
 
     def test_categorical_with_literal_first_arg_errors(self) -> None:
-        """A grouped block's prior must reference a NAMED probs
-        tensor, not a literal — otherwise the runtime has nothing
-        to broadcast against."""
-        from quivers.dsl import loads
-        from quivers.dsl.compiler import CompileError
+        """A grouped categorical prior requires an explicit simplex tensor."""
 
         src = """
         composition log_prob [level=algebra]
@@ -407,15 +396,20 @@ class TestSurfaceCompileErrors:
             return answer
         export demo
         """
-        with pytest.raises(CompileError, match="named probs") as raised:
+        with pytest.raises(
+            QiecDiagnosticError, match="write the probs as a tensor"
+        ) as raised:
             loads(textwrap.dedent(src))
-        assert (raised.value.line, raised.value.col) == (9, 4)
+        assert (raised.value.code, raised.value.line, raised.value.column) == (
+            "qiec-program",
+            9,
+            4,
+        )
 
     def test_body_without_observe_errors(self) -> None:
         """The body must end with an observe step (or a nested
         marginalize). A body containing only let-steps or sample-
         steps has no captured per-(N, K) ll to feed the reduction."""
-        from quivers.dsl import loads
         from quivers.dsl.compiler import CompileError
 
         src = """
@@ -439,7 +433,6 @@ class TestSurfaceCompileErrors:
 def test_three_axis_product_index_map_dsl_compiles() -> None:
     """`over A * B * C via product(idx_a, idx_b, idx_c)` parses
     and compiles."""
-    from quivers.dsl import loads
 
     src = """
     composition log_prob [level=algebra]

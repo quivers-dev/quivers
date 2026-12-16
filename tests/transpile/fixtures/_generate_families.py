@@ -92,12 +92,63 @@ _INLINE_OBSERVE: dict[str, str] = {
 # Existing curated sources are literal snapshots: regeneration must not
 # rewrite a valid measured fixture just to change its presentation.
 _SPECIAL_SOURCES: dict[str, str] = {
+    "ComplexNormal": """object Dim : FinSet 2
+object Obs : Real 2
+program complexnormal_fixture : Obs -> Obs
+    let mu = [complex(0.0, 1.0), complex(1.0, -0.5)]
+    let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
+    return z
+export complexnormal_fixture
+""",
+    "ComplexWishart": """object Row : FinSet 2
+object Col : FinSet 2
+object Obs : Real 4
+program complexwishart_fixture : Obs -> Obs
+    let w <- sample ComplexWishart(df=3.0, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=[Row, Col]]
+    return w
+export complexwishart_fixture
+""",
     "MultivariateStudentT": """object Row : FinSet 3
 object Dim : FinSet 2
 program model : Row -> Row
     observe v : Row <- MultivariateStudentT(df=5.0, loc=[0.0, 1.0], scale_tril=[[1.0, 0.0], [0.5, 1.0]]) [over=Dim]
     return v
 export model
+""",
+    "GroupLaplace": """object Row : FinSet 3
+object Dim : FinSet 2
+program model : Row -> Row
+    observe v : Row <- GroupLaplace(loc=[0.0, 1.0], scale=0.5) [over=Dim]
+    return v
+export model
+""",
+    "GaussianMarkov": """object Row : FinSet 2
+object Site : FinSet 3
+program gaussianmarkov_fixture : Row -> Row
+    observe v : Row <- GaussianMarkov(loc=[0.0, 0.5, -0.5], rows=[0, 0, 1, 1, 1, 2, 2], cols=[0, 1, 0, 1, 2, 1, 2], values=[2.0, -0.5, -0.5, 2.0, -0.5, -0.5, 2.0]) [over=Site]
+    return v
+export gaussianmarkov_fixture
+""",
+    "ArmaSeries": """object Row : FinSet 2
+object Time : FinSet 4
+program armaseries_fixture : Row -> Row
+    observe v : Row <- ArmaSeries(loc=[0.0, 0.2, 0.4, 0.6], scale=0.8, ar=[0.5], ma=[0.3]) [over=Time]
+    return v
+export armaseries_fixture
+""",
+    "CovarianceSeries": """object Row : FinSet 2
+object Time : FinSet 3
+program covarianceseries_fixture : Row -> Row
+    observe v : Row <- CovarianceSeries(loc=[0.0, 0.5, 1.0], covariance=[[1.0, 0.3, 0.3], [0.3, 1.0, 0.3], [0.3, 0.3, 1.0]]) [over=Time]
+    return v
+export covarianceseries_fixture
+""",
+    "SarSeries": """object Row : FinSet 2
+object Site : FinSet 3
+program sarseries_fixture : Row -> Row
+    observe v : Row <- SarSeries(loc=[0.0, 0.1, 0.2], rho=0.4, scale=0.9, rows=[0, 1, 1, 2], cols=[1, 0, 2, 1], values=[1.0, 0.5, 0.5, 1.0]) [over=Site]
+    return v
+export sarseries_fixture
 """,
     "AdditiveLogRatioNormal": """object Row : FinSet 3
 object Component : FinSet 3
@@ -369,12 +420,10 @@ _VECTOR_SOURCES: dict[str, str] = {
     ),
     "GP": (
         "# Hand-written GP fixture (function-space family).\n"
-        "# The native constructor supplies its default RBF covariance.\n"
+        "# A draw at eight one-feature input locations.\n"
         "object Idx : FinSet 8\n"
-        "object Obs : Real 1\n"
-        "morphism gp_kernel : Idx -> Obs [role=kernel] ~ GP\n"
-        "program gp_fixture : Idx -> Obs\n"
-        "    let f <- sample gp_kernel\n"
+        "program gp_fixture(x : Real[Fin Idx]) : Idx -> Idx\n"
+        "    let f <- sample GP(length_scale=1.0, amplitude=1.0, inputs=x) [over=Idx]\n"
         "    return f\n"
         "export gp_fixture\n"
     ),
@@ -399,12 +448,15 @@ _VECTOR_SOURCES: dict[str, str] = {
     ),
     "MatrixNormal": (
         "# Hand-written MatrixNormal fixture (matrix family; Kronecker covariance).\n"
-        "# ``over=[Row, Col]`` binds the two event axes to the Kronecker factors.\n"
+        "# ``over=[Row, Col]`` binds the two event axes to the Kronecker factors;\n"
+        "# the mean and the two covariance factors are the program's inputs.\n"
         "object Row : FinSet 3\n"
         "object Col : FinSet 4\n"
-        "morphism mn_kernel : Row * Col -> Row * Col [role=kernel, over=[Row, Col]] ~ MatrixNormal\n"
-        "program matrixnormal_fixture : Row * Col -> Row * Col\n"
-        "    let m <- sample mn_kernel\n"
+        "program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], "
+        "m_row_covariance : Real[Fin Row, Fin Row], "
+        "m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Row * Col\n"
+        "    let m <- sample MatrixNormal(loc=m_loc, row_covariance=m_row_covariance, "
+        "col_covariance=m_col_covariance) [over=[Row, Col]]\n"
         "    return m\n"
         "export matrixnormal_fixture\n"
     ),
@@ -412,9 +464,10 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# Hand-written MultivariateNormal fixture (vector family).\n"
         "object Dim : FinSet 4\n"
         "object Obs : Real 4\n"
-        "morphism mvn_kernel : Obs -> Obs [role=kernel] ~ MultivariateNormal\n"
-        "program multivariatenormal_fixture : Obs -> Obs\n"
-        "    let x <- sample mvn_kernel\n"
+        "program multivariatenormal_fixture(loc : Real[Fin Dim], "
+        "covariance : Real[Fin Dim, Fin Dim]) : Obs -> Obs\n"
+        "    let x <- sample MultivariateNormal(loc=loc, covariance_matrix=covariance) "
+        "[over=Dim]\n"
         "    return x\n"
         "export multivariatenormal_fixture\n"
     ),

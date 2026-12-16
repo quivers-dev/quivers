@@ -1773,9 +1773,130 @@ def _render_observe_kind(backend: str, tail: str, explained: bool) -> str:
             "and a target statement observes one. Split it into one "
             "`observe` per variable."
         )
+    if tail.startswith("computed-family:"):
+        family = tail.removeprefix("computed-family:")
+        return (
+            f"{_cannot(backend, 'score a value the model computes')} under "
+            f"`{family}`: its target implementation provides a draw but exposes "
+            "no log density for the model to add directly. Observe a data input "
+            "under this family, or use a target with a density for computed inputs."
+        )
+    if tail.startswith("computed:"):
+        family, _, name = tail.removeprefix("computed:").partition(":")
+        return (
+            f"{_cannot(backend, 'observe a value the model computes')}: "
+            f"`{name}` is bound from the model's own nodes and then observed "
+            f"under `{family}`, and {backend} conditions only on the data it "
+            f"is given, so the binding and the observation would both define "
+            f"the node. An observation under a pushforward observes the "
+            f"preimage of its value. Observe a data input directly, or choose "
+            f"a target that adds a log density to the joint."
+        )
     if explained:
         return _cannot(backend, "emit this `observe` step")
     return f"{_cannot(backend, 'emit this `observe` step')}: {tail}"
+
+
+def _render_declared_law_kind(backend: str, tail: str) -> str:
+    """`declared-law:<reason>:<family>` -- a draw from a family the module
+    declares that no statement of the target states.
+
+    A declared family's draw is a score of its ``log_density`` member,
+    inlined as one expression, so each reason names the part of the
+    family's declared contract that has no such expression.
+
+    Raises
+    ------
+    UnregisteredRefusalKind
+        If the reason is not registered.
+    """
+    reason, _, rest = tail.partition(":")
+    name = rest.partition(":")[0]
+    if reason == "static-binders":
+        return (
+            f"{_cannot(backend, 'score a draw from the declared family')} "
+            f"`{name}`: the family binds static extents, and its "
+            f"`log_density` is inlined at the draw only when every argument "
+            f"is a value."
+        )
+    if reason == "log-density":
+        return (
+            f"{_cannot(backend, 'score a draw from the declared family')} "
+            f"`{name}`: its `log_density` member is not a chain of pure "
+            f"bindings, so it does not inline to one expression of the "
+            f"draw's arguments and value."
+        )
+    if reason == "latent":
+        support, _, event = rest.partition(":")[2].partition(":")
+        return (
+            f"{_cannot(backend, 'draw a latent value from the declared family')} "
+            f"`{name}`: a latent draw is a draw from a base law on the "
+            f"declared support, scored by the declared density over it, and "
+            f"a family of support `{support}` and event rank {event} has no "
+            f"base law. A latent draw needs a scalar family on the real "
+            f"line, the positive reals, or the unit interval."
+        )
+    if reason == "index-map":
+        return (
+            f"{_cannot(backend, 'observe through an index map under')} "
+            f"`{name}`: a declared or pushed-forward law is scored at the "
+            f"value as a whole, and an index map reads its rows one group "
+            f"at a time."
+        )
+    if reason == "batched-event":
+        return (
+            f"{_cannot(backend, 'score several values of a declared family')} "
+            "with axes at once: its `log_density` reads one whole value, and "
+            "a pointwise expression scores one position at a time."
+        )
+    raise UnregisteredRefusalKind(f"declared-law:{tail}")
+
+
+def _render_pushforward_kind(backend: str, tail: str) -> str:
+    """`pushforward:<reason>:<subject>` -- a pushforward through
+    bijections that no statement of the target states.
+
+    Raises
+    ------
+    UnregisteredRefusalKind
+        If the reason is not registered.
+    """
+    reason, _, rest = tail.partition(":")
+    subject = rest.partition(":")[0]
+    if reason == "event-bijector":
+        return (
+            f"{_cannot(backend, 'push a law through the bijector')} "
+            f"`{subject}`: it maps whole vectors, moving their coordinates "
+            f"together, and a pushforward is stated pointwise as the image "
+            f"of a base draw and the preimage of an observation."
+        )
+    if reason == "bijector-member":
+        role = rest.partition(":")[2]
+        return (
+            f"{_cannot(backend, 'push a law through the declared bijector')} "
+            f"`{subject}`: its `{role}` member is not a chain of pure "
+            f"bindings, so it does not inline to one expression."
+        )
+    if reason == "plate":
+        return (
+            f"{_cannot(backend, 'push a plated law forward')} at a plated "
+            f"site: the base law `{subject}` and the pushforward both carry "
+            f"a plate, so the base draw has no single set of positions."
+        )
+    if reason == "base":
+        return (
+            f"{_cannot(backend, 'observe under the pushforward')} "
+            f"`{subject}`: its base law is not a construction of a family, "
+            f"so the preimage of the value has no law to be observed under."
+        )
+    if reason == "extent":
+        return (
+            f"{_cannot(backend, 'count the positions of')} a pushforward "
+            f"observation: the extent `{subject}` is not fixed by the "
+            f"program, and a Jacobian that reads no axis is the same at "
+            f"every position."
+        )
+    raise UnregisteredRefusalKind(f"pushforward:{tail}")
 
 
 def _render_family_ref_kind(backend: str, tail: str, explained: bool) -> str:
@@ -2195,6 +2316,13 @@ def _render_head(
         return _render_hole_kind(backend, tail)
     if head == "apply":
         return _render_apply_kind(backend, tail)
+    if head == "complex-pairs":
+        # The raise site's reason follows the headline after a colon.
+        return (
+            f"{_language(backend)} has no complex numbers, so each complex value "
+            f"is written as the pair of its real and imaginary parts, and "
+            f"`{tail}` has no such form"
+        )
     if head == "first-order":
         return (
             f"the computation `{tail}` could not be reduced to first-order QIEC, "
@@ -2249,12 +2377,27 @@ def _render_head(
         return _render_object_expr_kind(backend, tail, explained)
     if head == "object-bounds":
         return _render_object_bounds_kind(backend, tail, explained)
+    if head == "kernel":
+        kernel, _, shape_failure = tail.partition(":")
+        reason, _, site = shape_failure.partition(":")
+        if reason == "input-shape" and site:
+            return (
+                f"the `{kernel}` kernel at `{site}` needs a vector of input "
+                "locations or a matrix of location features with each extent "
+                "known when the program is checked. Declare the extents of "
+                "the input axes before applying the kernel."
+            )
+        raise UnregisteredRefusalKind(structured)
     if head == "class-index":
         return _render_class_index_kind(backend, tail, explained)
     if head == "sample":
         return _render_sample_kind(backend, tail, explained)
     if head == "observe":
         return _render_observe_kind(backend, tail, explained)
+    if head == "declared-law":
+        return _render_declared_law_kind(backend, tail)
+    if head == "pushforward":
+        return _render_pushforward_kind(backend, tail)
     if head in {"family_ref", "family-ref"}:
         return _render_family_ref_kind(backend, tail, explained)
     if head == "morphism":

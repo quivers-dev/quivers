@@ -1,8 +1,7 @@
 # Hand-written MultivariateNormal fixture (vector family).
 object Dim : FinSet 4
 object Obs : Real 4
-morphism mvn_kernel : Obs -> Obs [role=kernel] ~ MultivariateNormal
-program multivariatenormal_fixture : Obs -> Obs
-    let x <- sample mvn_kernel
+program multivariatenormal_fixture(loc : Real[Fin Dim], covariance : Real[Fin Dim, Fin Dim]) : Obs -> Obs
+    let x <- sample MultivariateNormal(loc=loc, covariance_matrix=covariance) [over=Dim]
     return x
 export multivariatenormal_fixture

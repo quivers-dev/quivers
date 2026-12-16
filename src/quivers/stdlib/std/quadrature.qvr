@@ -1,0 +1,48 @@
+# Gauss quadrature: integrals over an interval and expectations under a
+# normal distribution.
+#
+# A rule of order `n` evaluates its integrand once, at the vector of its
+# `n` nodes, so the integrand is a function of a vector that the builtins
+# it is written in apply entrywise. The rule integrates exactly every
+# polynomial of degree below `2 n` against its weight, and its nodes and
+# weights are computed once per order by the Golub-Welsch method.
+
+#! The integral of `f` over `[a, b]` by the Gauss-Legendre rule of order
+#! `n`.
+#! example "the integral of x^3 over [0, 2]":
+#!     expect integrate(n=2, f=power(n=2, k=3.0), a=0.0, b=2.0) == 4.0 within 1e-14
+export define integrate[n : Nat](f : Real[Fin n] -> Real[Fin n] !{}, a : Real, b : Real) : Real !{} =
+    let rule = gauss_legendre(size=n)
+    let half = 0.5 * (b - a)
+    let values = f(half * rule.nodes + 0.5 * (a + b))
+    return half * sum(rule.weights * values)
+
+#! The expectation of `f(X)` for `X ~ Normal(mean, scale)` by the
+#! probabilists' Gauss-Hermite rule of order `n`.
+#! example "the second moment of a normal":
+#!     expect normal_expectation(n=2, f=power(n=2, k=2.0), mean=1.0, scale=2.0) == 5.0 within 1e-14
+export define normal_expectation[n : Nat](f : Real[Fin n] -> Real[Fin n] !{}, mean : Real, scale : Real) : Real !{} =
+    let rule = gauss_hermite(size=n, kind="probabilists")
+    let values = f(mean + scale * rule.nodes)
+    return sum(rule.weights * values) / 2.5066282746310002
+
+#! The expectation of `sigmoid(X)` for `X ~ Normal(mean, scale)`, the
+#! logistic-normal average, by the probabilists' Gauss-Hermite rule of
+#! order `n`.
+#! example "a centred logistic-normal average is one half":
+#!     expect logistic_normal_mean(n=9, mean=0.0, scale=1.5) == 0.5 within 1e-15
+export define logistic_normal_mean[n : Nat](mean : Real, scale : Real) : Real !{} =
+    let rule = gauss_hermite(size=n, kind="probabilists")
+    return sum(rule.weights * sigmoid(mean + scale * rule.nodes)) / 2.5066282746310002
+
+#! The function `x -> x^k`, entrywise on a vector of `n` points.
+#! example "a cube":
+#!     expect apply(n=2, f=power(n=2, k=3.0), x=[2.0, 3.0]) == [8.0, 27.0] within 1e-14
+export define power[n : Nat](k : Real) : Real[Fin n] -> Real[Fin n] !{} =
+    return x -> pow(x, k)
+
+#! The function `f` at the points `x`.
+#! example "a square":
+#!     expect apply(n=1, f=power(n=1, k=2.0), x=[3.0]) == [9.0] within 1e-14
+export define apply[n : Nat](f : Real[Fin n] -> Real[Fin n] !{}, x : Real[Fin n]) : Real[Fin n] !{} =
+    return f(x)

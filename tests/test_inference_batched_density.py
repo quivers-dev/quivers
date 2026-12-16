@@ -55,6 +55,9 @@ from quivers.inference.mcmc import PotentialFn
 from quivers.inference.registry import LatentRegistry
 from quivers.inference.smc import TemperedPotential
 from quivers.inference.trace import trace
+from quivers.program import Program
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.types import IndexLiteral
 from tests.benchmarks import datasets
 
 _X = torch.zeros(1, 1)
@@ -362,6 +365,45 @@ _FIXTURES = {
 }
 
 
+def _host_data(program: Program) -> dict[str, torch.Tensor]:
+    """Distinct real values for each datum the exported program reads.
+
+    Parameters
+    ----------
+    program : Program
+        The loaded fixture.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        For each real ``data`` parameter of a static shape, evenly spaced
+        values of that shape, so that locations a law reads never
+        coincide. A covariance is formed from those values as a Gram
+        matrix with a positive diagonal adjustment.
+    """
+    host: dict[str, torch.Tensor] = {}
+    for entry in program.qiec.entries:
+        for parameter in entry.parameters:
+            if parameter.role != "data":
+                continue
+            shape = tensor_shape(parameter.type)
+            dims = () if shape is None else shape[1]
+            if not all(
+                isinstance(dim, IndexLiteral) and isinstance(dim.value, int)
+                for dim in dims
+            ):
+                continue
+            extents = tuple(
+                int(dim.value) for dim in dims if isinstance(dim, IndexLiteral)
+            )
+            count = math.prod(extents)
+            value = torch.linspace(0.0, 1.0, max(count, 1)).reshape(extents)
+            if parameter.name == "covariance" and len(extents) == 2:
+                value = value @ value.T + torch.eye(extents[0], dtype=value.dtype)
+            host[parameter.name] = value
+    return host
+
+
 @pytest.mark.parametrize(
     ("group", "stem"),
     [(group, stem) for group, stems in _FIXTURES.items() for stem in stems],
@@ -371,21 +413,33 @@ def test_each_fixture_program(group: str, stem: str) -> None:
 
     Every observed or discrete site is held at a draw from the program.
     """
-    model = load(_FIXTURE_ROOT / group / f"{stem}.qvr").morphism
+    program = load(_FIXTURE_ROOT / group / f"{stem}.qvr")
+    model = program.morphism
     assert isinstance(model, MonadicProgram)
     width = int(getattr(model.domain, "dim", 1))
     x = torch.zeros(1, width)
+    sited = {
+        name
+        for step in model.steps
+        for name in (*getattr(step, "names", ()), getattr(step, "name", ""))
+    }
+    host = {
+        name: value for name, value in _host_data(program).items() if name not in sited
+    }
     torch.manual_seed(0)
-    run = trace(model, x)
+    run = trace(model, x, observations=host)
     scored = {
         name for step in model.steps if isinstance(step, Observe) for name in step.names
     }
     data = {
-        label: site.value
-        for label, site in run.sites.items()
-        if site.morphism is not None
-        and not site.is_deterministic
-        and (label in scored or not site.value.is_floating_point())
+        **host,
+        **{
+            label: site.value
+            for label, site in run.sites.items()
+            if site.morphism is not None
+            and not site.is_deterministic
+            and (label in scored or not site.value.is_floating_point())
+        },
     }
     registry = LatentRegistry.from_trace(model, trace(model, x, observations=data))
     potential = PotentialFn(model, registry, x, data)

@@ -1,0 +1,438 @@
+==================
+syntax with all body sections
+==================
+
+syntax Lam (E, T)
+    sorts
+        term : object
+        pos : index
+        emb : data [dim=64]
+    constructors
+        app : term, term -> term
+        unit : -> term
+        lam : (x : term).term -> term
+        anno : (a : emb), (x : term : a).term -> term
+    vertex_kinds
+        node : object
+        feat : data [dim=8]
+    edge_kinds
+        child : node -> node
+        sib : node -- node
+
+---
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (identifier)
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind))
+      (sort_decl
+        (identifier)
+        (sort_kind))
+      (sort_decl
+        (identifier)
+        (sort_kind)
+        (option_block
+          (option_entry
+            (identifier)
+            (signed_number
+              (integer))))))
+    (syntax_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier)))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier)))
+    (syntax_vertex_kinds
+      (vertex_kind_decl
+        (identifier)
+        (sort_kind))
+      (vertex_kind_decl
+        (identifier)
+        (sort_kind)
+        (option_block
+          (option_entry
+            (identifier)
+            (signed_number
+              (integer))))))
+    (syntax_edge_kinds
+      (edge_kind_decl
+        (identifier)
+        (identifier)
+        (edge_arrow)
+        (identifier))
+      (edge_kind_decl
+        (identifier)
+        (identifier)
+        (edge_arrow)
+        (identifier)))))
+
+==================
+syntax without parameters
+==================
+
+syntax Sig
+    sorts
+        E : object
+
+---
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind)))))
+
+==================
+syntax with per-argument binding arities
+==================
+
+syntax Lambda
+    sorts
+        Term : object
+        Type : object
+    constructors
+        Lam : (x : Term).Term -> Term
+        Let : Term, (x : Term).Term -> Term
+        Split : Term, (x : Term, y : Term).Term -> Term
+        Forall : (a : Type).Type -> Type
+
+---
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind))
+      (sort_decl
+        (identifier)
+        (sort_kind)))
+    (syntax_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier)))))
+
+==================
+syntax equations and oriented rules
+==================
+
+syntax Lambda
+    sorts
+        Term : object
+    constructors
+        Lam : (x : Term).Term -> Term
+        App : Term, Term -> Term
+        Pair : Term, Term -> Term
+        Fst : Term -> Term
+        Split : Term, (x : Term, y : Term).Term -> Term
+    equations [strategy=innermost]
+        beta : App(Lam(x. M[x]), N) ~> M[N]
+        fst : Fst(Pair(A, B)) ~> A
+        split : Split(Pair(A, B), x y. K[x, y]) ~> K[A, B]
+        eta : Lam(x. App(F, x)) = F
+        assume terminating
+
+---
+
+(source_file
+  (syntax_decl
+    (identifier)
+    (syntax_sorts
+      (sort_decl
+        (identifier)
+        (sort_kind)))
+    (syntax_constructors
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (identifier))
+      (constructor_decl
+        (identifier)
+        (constructor_argument
+          (identifier))
+        (constructor_argument
+          (argument_variable
+            (identifier)
+            (identifier))
+          (argument_variable
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier)))
+    (syntax_equations
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier)))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (object_term_abstraction
+              (identifier)
+              (object_term_instantiation
+                (identifier)
+                (identifier))))
+          (identifier))
+        (object_term_instantiation
+          (identifier)
+          (identifier)))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier)))
+        (identifier))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_application
+            (identifier)
+            (identifier)
+            (identifier))
+          (object_term_abstraction
+            (identifier)
+            (identifier)
+            (object_term_instantiation
+              (identifier)
+              (identifier)
+              (identifier))))
+        (object_term_instantiation
+          (identifier)
+          (identifier)
+          (identifier)))
+      (equation_decl
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_abstraction
+            (identifier)
+            (object_term_application
+              (identifier)
+              (identifier)
+              (identifier))))
+        (identifier))
+      (termination_assumption))))
+
+==================
+judgment with modes and rules
+==================
+
+judgment Ty(ctx : Context[Type] in, t : Term in, ty : Type out)
+    rule var : lookup(ctx, i, A) |- Ty(ctx, Var(i), A)
+    rule lam : Ty((ctx, x : A), M, B) |- Ty(ctx, Lam(x. M), Arr(A, B))
+    rule app : Ty(ctx, F, Arr(A, B)), Ty(ctx, N, A) |- Ty(ctx, App(F, N), B)
+    rule id[a] : |- Ty(ctx, Const("id"), Arr(a, a)) #[weight=0.5]
+
+---
+
+(source_file
+  (judgment_decl
+    (identifier)
+    (judgment_argument
+      (identifier)
+      (judgment_sort
+        (identifier)
+        (identifier)))
+    (judgment_argument
+      (identifier)
+      (judgment_sort
+        (identifier)))
+    (judgment_argument
+      (identifier)
+      (judgment_sort
+        (identifier)))
+    (judgment_rule
+      (identifier)
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier))
+        (identifier)))
+    (judgment_rule
+      (identifier)
+      (object_term_application
+        (identifier)
+        (context_extension
+          (identifier)
+          (context_entry
+            (identifier)
+            (identifier)))
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (object_term_abstraction
+            (identifier)
+            (identifier)))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))))
+    (judgment_rule
+      (identifier)
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier))
+        (identifier)))
+    (judgment_rule
+      (identifier)
+      (identifier)
+      (object_term_application
+        (identifier)
+        (identifier)
+        (object_term_application
+          (identifier)
+          (string))
+        (object_term_application
+          (identifier)
+          (identifier)
+          (identifier)))
+      (lexicon_pragma
+        (pragma_entry
+          (identifier)
+          (signed_number
+            (float)))))))
+
+==================
+declaration keywords exported as names
+==================
+
+export judgment
+export syntax
+
+---
+
+(source_file
+  (export_decl
+    value: (expr_ident
+      (identifier)))
+  (export_decl
+    value: (expr_ident
+      (identifier))))

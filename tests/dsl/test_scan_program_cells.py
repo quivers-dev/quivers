@@ -32,6 +32,7 @@ from quivers.inference import (
 )
 from quivers.inference.trace import trace
 from quivers.qiec import ExecutionFailure, QiecModule
+from quivers.qiec.evaluator import InvalidHandlerError
 from quivers.qiec.program_runtime import program_entry, run_program
 from quivers.qiec.types import render_static
 
@@ -207,10 +208,7 @@ def test_a_cells_sites_and_observations_are_scored_at_every_position() -> None:
     drivers = torch.randn(2, 5, 2)
     states = torch.randn(2, 5, 3)
     observations = torch.randn(2, 5, 2)
-    given = {
-        **{f"s@{t}": states[:, t] for t in range(5)},
-        "o": observations,
-    }
+    given = {"s": states, "o": observations}
     joint = program.log_joint(drivers, given)
     closed = _state_space_closed_form(program, drivers, states, observations)
     assert torch.allclose(joint, closed, rtol=1e-6, atol=1e-5)
@@ -218,61 +216,42 @@ def test_a_cells_sites_and_observations_are_scored_at_every_position() -> None:
     assert not torch.allclose(moved, joint)
 
 
-def test_a_cells_sites_are_traced_per_position() -> None:
+def test_a_cells_sites_are_stacked_by_position() -> None:
     torch.manual_seed(1)
     program = _program(STATE_SPACE)
     drivers = torch.randn(3, 4, 2)
     observations = torch.randn(3, 4, 2)
     run = trace(program, drivers, {"o": observations})
-    assert sorted(run.sites) == sorted(
-        [f"s@{t}" for t in range(4)] + [f"o@{t}" for t in range(4)]
-    )
-    for t in range(4):
-        assert run.sites[f"o@{t}"].is_observed
-        assert torch.equal(run.sites[f"o@{t}"].value, observations[:, t])
-        assert not run.sites[f"s@{t}"].is_observed
-    states = torch.stack([run.sites[f"s@{t}"].value for t in range(4)], dim=1)
+    assert sorted(run.sites) == ["o", "s"]
+    assert run.sites["o"].is_observed
+    assert torch.equal(run.sites["o"].value, observations)
+    assert not run.sites["s"].is_observed
+    states = run.sites["s"].value
     closed = _state_space_closed_form(program, drivers, states, observations)
     total = sum(site.log_prob for site in run.sites.values())
     assert isinstance(total, torch.Tensor)
     assert torch.allclose(total, closed, rtol=1e-6, atol=1e-5)
     # The returned state is the last position's site.
-    assert torch.equal(run.output, run.sites["s@3"].value)  # type: ignore[arg-type]
+    assert torch.equal(run.output, states[:, -1])  # type: ignore[arg-type]
 
 
-def test_per_position_and_whole_sequence_observations_agree() -> None:
-    torch.manual_seed(2)
+def test_a_cell_site_rejects_wrong_sequence_addresses_and_shapes() -> None:
     program = _program(STATE_SPACE)
     drivers = torch.randn(2, 3, 2)
     states = torch.randn(2, 3, 3)
     observations = torch.randn(2, 3, 2)
-    latents = {f"s@{t}": states[:, t] for t in range(3)}
-    whole = program.log_joint(drivers, {**latents, "o": observations})
-    split = program.log_joint(
-        drivers, {**latents, **{f"o@{t}": observations[:, t] for t in range(3)}}
-    )
-    assert torch.equal(whole, split)
-
-
-def test_a_cell_site_given_twice_or_past_the_sequence_is_refused() -> None:
-    program = _program(STATE_SPACE)
-    drivers = torch.randn(2, 3, 2)
-    states = {f"s@{t}": torch.randn(2, 3) for t in range(3)}
-    observations = torch.randn(2, 3, 2)
-    with pytest.raises(ValueError, match="given both"):
+    with pytest.raises(ValueError, match="stacked site"):
         program.log_joint(
-            drivers, {**states, "o": observations, "o@1": observations[:, 1]}
+            drivers, {"s": states, "o": observations, "o@1": observations[:, 1]}
         )
-    with pytest.raises(ValueError, match="never reached 'o@3'"):
-        program.log_joint(drivers, {**states, "o": torch.randn(2, 4, 2)})
+    with pytest.raises(InvalidHandlerError, match="gives 4 occurrences"):
+        program.log_joint(drivers, {"s": states, "o": torch.randn(2, 4, 2)})
     with pytest.raises(ValueError, match="laid out"):
-        program.log_joint(drivers, {**states, "o": torch.randn(2)})
+        program.log_joint(drivers, {"s": states, "o": torch.randn(2)})
     with pytest.raises(ValueError, match="cannot be supplied"):
-        program.log_joint(drivers, {**states, "o": observations, "h": states["s@2"]})
-    with pytest.raises(KeyError, match="s@2"):
-        program.log_joint(
-            drivers, {"s@0": states["s@0"], "s@1": states["s@1"], "o": observations}
-        )
+        program.log_joint(drivers, {"s": states, "o": observations, "h": states[:, 2]})
+    with pytest.raises(InvalidHandlerError, match="occurrence 2"):
+        program.log_joint(drivers, {"s": states[:, :2], "o": observations})
 
 
 def test_the_checked_elaboration_observes_a_sequence() -> None:
@@ -293,7 +272,7 @@ def test_the_reference_machine_and_the_compiled_runtime_agree() -> None:
     observations = torch.randn(2, 4, 2)
     compiled = program.log_joint(
         drivers,
-        {**{f"s@{t}": states[:, t] for t in range(4)}, "o": observations},
+        {"s": states, "o": observations},
     )
     transition = _linear(program, _TRANSITION)
     emission = _linear(program, _EMISSION)
@@ -309,7 +288,7 @@ def test_the_reference_machine_and_the_compiled_runtime_agree() -> None:
                 "emission_param_bias": _host(emission[1]),
                 "o": _host(observations[row]),
             },
-            sites={f"s@{t}": _host(states[row, t]) for t in range(4)},
+            sites={"s": _host(states[row])},
         )
         assert run.log_joint == pytest.approx(float(compiled[row]), rel=1e-5)
 
@@ -318,7 +297,7 @@ def test_gradients_reach_the_cells_kernels() -> None:
     program = _program(STATE_SPACE)
     drivers = torch.randn(2, 3, 2)
     given = {
-        **{f"s@{t}": torch.randn(2, 3) for t in range(3)},
+        "s": torch.randn(2, 3, 3),
         "o": torch.randn(2, 3, 2),
     }
     program.log_joint(drivers, given).sum().backward()
@@ -396,15 +375,13 @@ def test_a_cell_reads_the_scanning_programs_bindings() -> None:
     assert program.rsample(tokens).shape == (4, 4)
     run = trace(program, tokens)
     assert {"a", "b", "next_token"} <= set(run.sites)
-    assert [f"h$x_in@{t}" for t in range(6)] == [
-        name for name in run.sites if name.startswith("h$x_in@")
-    ]
+    assert run.sites["h$x_in"].occurrence_shape == (6,)
     a = run.sites["a"].value
     b = run.sites["b"].value
     state = torch.zeros(4, 4)
     for t in range(6):
-        state = torch.tanh(run.sites[f"h$x_in@{t}"].value * a + state * b)
-        assert torch.allclose(run.sites[f"h_new@{t}"].value, state)
+        state = torch.tanh(run.sites["h$x_in"].value[:, t] * a + state * b)
+        assert torch.allclose(run.sites["h_new"].value[:, t], state)
 
 
 def test_gradients_reach_the_bindings_a_cell_reads() -> None:
@@ -520,14 +497,13 @@ def test_a_cell_reads_outer_samples_host_data_and_shadows_names() -> None:
         "sigma": sigma,
         "gain": gain,
         "tail": tail,
-        **{f"s@{t}": states[:, t] for t in range(3)},
+        "s": states,
     }
     joint = program.log_joint(inputs, given)
     closed = _neighbours_closed_form(inputs, rho, sigma, gain, states, tail)
     assert torch.allclose(joint, closed, rtol=1e-6, atol=1e-5)
     run = trace(program, inputs, given)
-    for t in range(3):
-        assert run.sites[f"bonus@{t}"].log_prob.sum() != 0
+    assert run.sites["bonus"].log_prob.sum() != 0
     module = _module(NEIGHBOURS)
     for row in range(1):
         reference = run_program(
@@ -538,7 +514,7 @@ def test_a_cell_reads_outer_samples_host_data_and_shadows_names() -> None:
                 "rho": rho[row].item(),
                 "sigma": sigma[row].item(),
                 "tail": tail[row].item(),
-                **{f"s@{t}": _host(states[row, t]) for t in range(3)},
+                "s": _host(states[row]),
             },
         )
         assert reference.log_joint == pytest.approx(float(joint[row]), rel=1e-5)
@@ -741,9 +717,10 @@ def test_a_morphism_cell_scan_scores_its_trajectory_on_both_paths() -> None:
     states = torch.randn(4, 3)
     (kernel,) = _scan_kernels(program)
     closed = float(_trajectory_density(kernel, inputs, states))
-    given = {f"h@{t}": states[t : t + 1] for t in range(4)}
+    given = {"h": states.unsqueeze(0)}
     run = trace(program, inputs.unsqueeze(0), given)
-    assert sorted(run.sites) == [f"h@{t}" for t in range(4)]
+    assert sorted(run.sites) == ["h"]
+    assert run.sites["h"].occurrence_shape == (4,)
     compiled = program.log_joint(inputs.unsqueeze(0), given).detach()
     assert float(compiled.sum()) == pytest.approx(closed, rel=1e-6)
     reference = run_program(
@@ -754,10 +731,12 @@ def test_a_morphism_cell_scan_scores_its_trajectory_on_both_paths() -> None:
             "cell_param_weight": _host(kernel[0]),
             "cell_param_bias": _host(kernel[1]),
         },
-        sites={f"h@{t}": _host(states[t]) for t in range(4)},
+        sites={"h": _host(states)},
     )
     assert reference.log_joint == pytest.approx(closed, rel=1e-5)
-    moved = {**given, "h@1": given["h@1"] + 1.0}
+    changed = given["h"].clone()
+    changed[:, 1] += 1.0
+    moved = {"h": changed}
     assert float(program.log_joint(inputs.unsqueeze(0), moved).sum()) != pytest.approx(
         closed
     )
@@ -783,24 +762,17 @@ def test_scans_in_parallel_branches_are_addressed_apart_and_agree() -> None:
     module = _module(FAN_OF_SCANS)
     inputs = torch.randn(3, 2)
     run = trace(program, inputs.unsqueeze(0))
-    labels = sorted({name.rpartition("@")[0] for name in run.sites if "@" in name})
+    labels = sorted(name for name, site in run.sites.items() if site.occurrence_shape)
     assert len(labels) == 2 and all(label.startswith("h$") for label in labels)
     first, second = _scan_kernels(program)
-    trajectories = {
-        label: torch.stack(
-            [run.sites[f"{label}@{t}"].value[0].detach() for t in range(3)]
-        )
-        for label in labels
-    }
+    trajectories = {label: run.sites[label].value[0].detach() for label in labels}
     left_label, right_label = labels
     closed = float(
         _trajectory_density(first, inputs, trajectories[left_label])
         + _trajectory_density(second, inputs, trajectories[right_label])
     )
     given = {
-        f"{label}@{t}": trajectories[label][t : t + 1]
-        for label in labels
-        for t in range(3)
+        label: trajectory.unsqueeze(0) for label, trajectory in trajectories.items()
     }
     compiled = float(program.log_joint(inputs.unsqueeze(0), given).detach().sum())
     assert compiled == pytest.approx(closed, rel=1e-6)
@@ -818,11 +790,7 @@ def test_scans_in_parallel_branches_are_addressed_apart_and_agree() -> None:
             "right_param_weight": _host(second[0]),
             "right_param_bias": _host(second[1]),
         },
-        sites={
-            f"{label}@{t}": _host(trajectories[label][t])
-            for label in labels
-            for t in range(3)
-        },
+        sites={label: _host(trajectory) for label, trajectory in trajectories.items()},
     )
     assert reference.log_joint == pytest.approx(closed, rel=1e-5)
 
@@ -852,14 +820,15 @@ def test_a_scans_sites_take_the_binding_the_source_wrote() -> None:
     states = torch.randn(3, 3)
     user_h = torch.full((3,), 0.5)
     run = trace(program, inputs.unsqueeze(0))
-    assert sorted(run.sites) == ["h", "state@0", "state@1", "state@2"]
+    assert sorted(run.sites) == ["h", "state"]
+    assert run.sites["state"].occurrence_shape == (3,)
     (kernel,) = _scan_kernels(program)
     closed = float(
         _trajectory_density(kernel, inputs, states)
         + td.Normal(states[2], 1.0).log_prob(user_h).sum()
     )
     given = {
-        **{f"state@{t}": states[t : t + 1] for t in range(3)},
+        "state": states.unsqueeze(0),
         "h": user_h.unsqueeze(0),
     }
     compiled = float(program.log_joint(inputs.unsqueeze(0), given).detach().sum())
@@ -874,13 +843,23 @@ def test_a_scans_sites_take_the_binding_the_source_wrote() -> None:
         "prog",
         data=data,
         sites={
-            **{f"state@{t}": _host(states[t]) for t in range(3)},
+            "state": _host(states),
             "h": _host(user_h),
         },
     )
     assert reference.log_joint == pytest.approx(closed, rel=1e-5)
+    with pytest.raises(ExecutionFailure, match="gives 4 occurrences"):
+        run_program(
+            module,
+            "prog",
+            data=data,
+            sites={
+                "state": _host(torch.cat([states, states[-1:]])),
+                "h": _host(user_h),
+            },
+        )
     # One value under a scan's label is never replayed at every position.
-    with pytest.raises(ExecutionFailure, match="reached more than once"):
+    with pytest.raises(ExecutionFailure, match="does not inhabit"):
         run_program(
             module,
             "prog",

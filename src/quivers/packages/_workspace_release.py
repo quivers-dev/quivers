@@ -1,4 +1,9 @@
-"""Publish a workspace snapshot alongside its member packages."""
+"""Publish a workspace snapshot alongside its member packages.
+
+A release's version must state its member changes from the newest earlier
+release of the workspace (`quivers.packages.workspace_versions`): a version
+that understates them is refused, naming each member change.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,7 @@ from urllib.parse import urlsplit
 
 from quivers.packages.atindex import Publisher, _now, record_key
 from quivers.packages.atnames import COLLECTION, DISCOVERY_ANCHOR, is_did
+from quivers.packages.atworkspace import WorkspacePublisher
 from quivers.packages.atrepo import (
     JsonObject,
     JsonValue,
@@ -16,12 +22,17 @@ from quivers.packages.atrepo import (
     StoredRecord,
 )
 from quivers.packages.git import GitCache, run_git, same_repository
-from quivers.packages.index import PackageIndexError, documentation_url
+from quivers.packages.index import IndexEntry, PackageIndexError, documentation_url
 from quivers.packages.manifest import package_directory, package_subdir, read_manifest
 from quivers.packages.metadata import _line
 from quivers.packages.projects import workspace_members
-from quivers.packages.release import _hosted_readme
+from quivers.packages.release import (
+    ReleaseError,
+    _hosted_readme,
+    release_content_differences,
+)
 from quivers.packages.versions import Version
+from quivers.packages.workspace_versions import WorkspaceDiff, diff_workspace_members
 
 _WORKSPACE = "dev.quivers.workspace.workspace"
 _METADATA = "dev.quivers.workspace.metadata"
@@ -94,6 +105,7 @@ def _member_pins(
     url: str,
     commit: str,
     subdir: str,
+    cache: GitCache,
     *,
     exact_members: bool,
 ) -> list[JsonValue]:
@@ -135,18 +147,22 @@ def _member_pins(
                 f"{published.uri} does not pin the member's package record"
             )
         entry = published.entry
-        if not same_repository(url, _source_url(entry.url)) or entry.subdir != expected:
+        here = same_repository(url, _source_url(entry.url)) and entry.subdir == expected
+        if exact_members and not (here and entry.commit == commit):
             raise PackageIndexError(
-                f"{published.uri} was published from a different repository or directory"
+                f"{published.uri} was not published from {expected or '.'} at "
+                f"{commit}; --exact-members takes each member's release from the "
+                "workspace's commit; publish an updated member version first"
             )
-        if entry.commit != commit and (
-            exact_members
-            or _tree(mirror, commit, expected) != _tree(mirror, entry.commit, expected)
+        if not (
+            here
+            and (
+                entry.commit == commit
+                or _tree(mirror, commit, expected)
+                == _tree(mirror, entry.commit, expected)
+            )
         ):
-            raise PackageIndexError(
-                f"{published.uri} differs from {expected or '.'} at {commit}; "
-                "publish an updated member version first"
-            )
+            _check_member_content(published.uri, entry, url, commit, expected, cache)
         pins.append(
             {
                 "package": {"uri": package.uri, "cid": package.cid},
@@ -155,6 +171,103 @@ def _member_pins(
             }
         )
     return pins
+
+
+def _check_member_content(
+    uri: str, entry: IndexEntry, url: str, commit: str, path: str, cache: GitCache
+) -> None:
+    """Refuse a member release whose content differs from the member directory.
+
+    A release published from another repository, another directory, or a
+    different tree is the member's release when its content is what the
+    member directory at the workspace's commit would publish
+    (`release_content_differences`).
+
+    Parameters
+    ----------
+    uri : str
+        The member release's AT-URI.
+    entry : IndexEntry
+        Its entry.
+    url : str
+        The workspace's repository.
+    commit : str
+        The workspace's commit.
+    path : str
+        The member's directory in the repository.
+    cache : GitCache
+        The project cache.
+
+    Raises
+    ------
+    PackageIndexError
+        If the contents differ, naming each difference.
+    """
+    try:
+        differences = release_content_differences(entry, url, commit, path, cache)
+    except ReleaseError as error:
+        raise PackageIndexError(f"{path or '.'} at {commit}: {error}") from error
+    if differences:
+        raise PackageIndexError(
+            f"{uri} differs from {path or '.'} at {commit}: "
+            + "; ".join(differences)
+            + "; publish an updated member version first"
+        )
+
+
+def _member_versions(pins: list[JsonValue]) -> dict[str, Version]:
+    versions: dict[str, Version] = {}
+    for pin in pins:
+        assert isinstance(pin, dict)
+        release = pin["release"]
+        assert isinstance(release, dict) and isinstance(release["uri"], str)
+        name, _, text = release["uri"].rpartition("/")[2].partition(":")
+        versions[name] = Version.parse(text)
+    return versions
+
+
+def workspace_change(
+    repository: RecordRepository,
+    name: str,
+    version: Version,
+    members: dict[str, Version],
+) -> WorkspaceDiff | None:
+    """The member changes from a workspace's newest earlier release.
+
+    Parameters
+    ----------
+    repository : RecordRepository
+        The workspace publisher's repository.
+    name : str
+        The workspace's name.
+    version : Version
+        The version of the new release.
+    members : dict[str, Version]
+        The new release's member pins, by member name.
+
+    Returns
+    -------
+    WorkspaceDiff | None
+        The classified changes, or ``None`` when no earlier release exists.
+
+    Raises
+    ------
+    PackageIndexError
+        If the earlier release's record is malformed.
+    """
+    publisher = WorkspacePublisher(repository)
+    earlier = [
+        found for found in publisher.versions(name) if found.key() < version.key()
+    ]
+    if not earlier:
+        return None
+    previous = publisher.release(name, earlier[-1])
+    return diff_workspace_members(
+        name,
+        previous.version,
+        {member.name: member.version for member in previous.members},
+        members,
+    )
 
 
 def _write_metadata(
@@ -237,8 +350,18 @@ def publish_workspace(
         raise PackageIndexError(f"no advertised ref of {url} contains {commit}")
     root = package_directory(cache.checkout(url, commit), subdir)
     members = _member_pins(
-        repository, mirror, root, url, commit, subdir, exact_members=exact_members
+        repository,
+        mirror,
+        root,
+        url,
+        commit,
+        subdir,
+        cache,
+        exact_members=exact_members,
     )
+    change = workspace_change(repository, name, version, _member_versions(members))
+    if change is not None:
+        change.check(version)
     docs = (
         documentation_url(documentation)
         if documentation
@@ -300,4 +423,6 @@ def publish_workspace(
         "version": version.render(),
         "members": members,
         "cid": release.cid if release else None,
+        "change": change.level if change is not None else "initial",
+        "required": change.required().render() if change is not None else None,
     }

@@ -776,7 +776,7 @@ class ClosedBernoulli(_CountCDF, D.Bernoulli):
         validate_args: bool | None = None,
     ) -> None:
         super().__init__(probs=probs, logits=logits, validate_args=validate_args)
-        self._closed_probs = self.probs if probs is not None else None
+        self._closed_probs = cast(Tensor, self.probs) if probs is not None else None
 
     def log_prob(self, value: torch.Tensor) -> torch.Tensor:
         """The log mass at an outcome.
@@ -797,8 +797,9 @@ class ClosedBernoulli(_CountCDF, D.Bernoulli):
         if self._closed_probs is not None:
             return _qvr_bernoulli_log_score(self._closed_probs, value)
         valid = _constraints.boolean.check(value)
-        point = torch.where(valid, value, 0)
-        result = super().log_prob(point.to(self.logits.dtype))
+        logits = cast(Tensor, self.logits)
+        signed_logits = torch.where(value == 1, -logits, logits)
+        result = -torch.nn.functional.softplus(signed_logits)
         return torch.where(valid, result, -torch.inf)
 
 

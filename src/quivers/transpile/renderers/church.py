@@ -425,8 +425,6 @@ class ChurchRenderer(RendererBase):
             # Inputs land in the model signature; no body form.
             return ()
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                return self._render_gp_forms(ctx, node)
             return (
                 self.sample(
                     ctx,
@@ -625,189 +623,6 @@ class ChurchRenderer(RendererBase):
                 expr = take_row(expr, LetExprVar(name=loop_var), ranks, "church")
             remaining -= 1
         return expr
-
-    def _render_gp_forms(
-        self,
-        ctx: RenderContext,
-        node: IRSample,
-    ) -> tuple[SchemaFragment, ...]:
-        """Emit three Scheme forms for a Gaussian-process sample:
-
-        ``(define __gp_mean_<name> (repeat <N> (lambda () 0)))``
-        ``(define __gp_cov_<name> <inline-rbf-matrix>)``
-        ``(define <name> (multivariate-gaussian __gp_mean_<name>
-                                                  __gp_cov_<name>))``
-
-        The inline-rbf-matrix is a nested `map` over the grid index
-        producing the N-by-N covariance matrix:
-        ``K[i,j] = exp(-0.5 * (x[i]-x[j])^2 / length_scale^2)``
-        plus diagonal jitter via `(if (= i j) <jitter> 0)`.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                _TARGET,
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                _TARGET,
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # (define __gp_mean_<name> (repeat N (lambda () 0)))
-        zero_lambda = _list(
-            ctx,
-            (
-                _sym(ctx, "lambda"),
-                _list(ctx, ()),
-                _num(ctx, 0),
-            ),
-        )
-        mean_form = _list(
-            ctx,
-            (
-                _sym(ctx, "define"),
-                _sym(ctx, mean_name),
-                _list(
-                    ctx,
-                    (_sym(ctx, "repeat"), _num(ctx, n), zero_lambda),
-                ),
-            ),
-        )
-
-        # (define __gp_cov_<name>
-        #   (map (lambda (i)
-        #          (map (lambda (j)
-        #                 (+ (exp (- (* 0.5 (* (- (list-ref x i) (list-ref x j))
-        #                                       (- (list-ref x i) (list-ref x j))))
-        #                            (* ls ls)))
-        #                    (if (= i j) jitter 0)))
-        #               (iota N)))
-        #        (iota N)))
-        def diff_form() -> str:
-            return _list(
-                ctx,
-                (
-                    _sym(ctx, "-"),
-                    _list(ctx, (_sym(ctx, "list-ref"), _sym(ctx, x), _sym(ctx, "i"))),
-                    _list(ctx, (_sym(ctx, "list-ref"), _sym(ctx, x), _sym(ctx, "j"))),
-                ),
-            )
-
-        diff_sq = _list(
-            ctx,
-            (_sym(ctx, "*"), diff_form(), diff_form()),
-        )
-        # arg to exp: (- (/ (* 0.5 diff_sq) (* ls ls)))
-        ls_sq = _list(
-            ctx,
-            (_sym(ctx, "*"), _num(ctx, ls), _num(ctx, ls)),
-        )
-        scaled = _list(
-            ctx,
-            (
-                _sym(ctx, "/"),
-                _list(
-                    ctx,
-                    (_sym(ctx, "*"), _num(ctx, 0.5), diff_sq),
-                ),
-                ls_sq,
-            ),
-        )
-        neg_scaled = _list(
-            ctx,
-            (_sym(ctx, "-"), scaled),
-        )
-        exp_call = _list(
-            ctx,
-            (_sym(ctx, "exp"), neg_scaled),
-        )
-        jitter_if = _list(
-            ctx,
-            (
-                _sym(ctx, "if"),
-                _list(
-                    ctx,
-                    (_sym(ctx, "="), _sym(ctx, "i"), _sym(ctx, "j")),
-                ),
-                _num(ctx, jitter),
-                _num(ctx, 0),
-            ),
-        )
-        entry = _list(
-            ctx,
-            (_sym(ctx, "+"), exp_call, jitter_if),
-        )
-        inner_lambda = _list(
-            ctx,
-            (
-                _sym(ctx, "lambda"),
-                _list(ctx, (_sym(ctx, "j"),)),
-                entry,
-            ),
-        )
-        iota_n_inner = _list(
-            ctx,
-            (_sym(ctx, "iota"), _num(ctx, n)),
-        )
-        inner_map = _list(
-            ctx,
-            (_sym(ctx, "map"), inner_lambda, iota_n_inner),
-        )
-        outer_lambda = _list(
-            ctx,
-            (
-                _sym(ctx, "lambda"),
-                _list(ctx, (_sym(ctx, "i"),)),
-                inner_map,
-            ),
-        )
-        iota_n_outer = _list(
-            ctx,
-            (_sym(ctx, "iota"), _num(ctx, n)),
-        )
-        outer_map = _list(
-            ctx,
-            (_sym(ctx, "map"), outer_lambda, iota_n_outer),
-        )
-        cov_form = _list(
-            ctx,
-            (
-                _sym(ctx, "define"),
-                _sym(ctx, cov_name),
-                outer_map,
-            ),
-        )
-        # (define <name>
-        #   (map (lambda (m_<axis>) ...)
-        #        (sample (multivariate-gaussian __gp_mean_<name>
-        #                                        __gp_cov_<name>))))
-        # The GP realisation is a genuine random site, so the draw is
-        # routed through `sample`; any plate batch dims wrap it in a
-        # per-row map.
-        draw_form = _list(
-            ctx,
-            (
-                _sym(ctx, "sample"),
-                _list(
-                    ctx,
-                    (
-                        _sym(ctx, "multivariate-gaussian"),
-                        _sym(ctx, mean_name),
-                        _sym(ctx, cov_name),
-                    ),
-                ),
-            ),
-        )
-        body = self._wrap_in_maps(ctx, draw_form, node.plate.batch_dims, axis_suffix="")
-        sample_form = _list(ctx, (_sym(ctx, "define"), _sym(ctx, node.name), body))
-        return (mean_form, cov_form, sample_form)
 
     def _render_marginalize_forms(
         self, ctx: RenderContext, node: IRMarginalize
@@ -1547,7 +1362,40 @@ class ChurchRenderer(RendererBase):
             return self._render_matrix(ctx, arg)
         if isinstance(arg, IRArgFamilyRef):
             return self._render_family_ref(ctx, arg)
+        if isinstance(arg, IRArgKernel):
+            return self._render_kernel(ctx, arg)
         raise UnsupportedConstruct(_TARGET, [f"arg:{type(arg).__name__}"])
+
+    def _render_kernel(self, ctx: RenderContext, arg: IRArgKernel) -> SchemaFragment:
+        """Render a kernel covariance as a call of the runtime builder.
+
+        The covariance is ``(qvr-rbf-kernel inputs length-scale amplitude
+        jitter)``, defined in
+        [`runtime_church.scm`][quivers.transpile.runtime_church] over a
+        list of one-feature locations or a list of feature rows.
+
+        Parameters
+        ----------
+        ctx : RenderContext
+            The render state.
+        arg : IRArgKernel
+            The covariance argument.
+
+        Returns
+        -------
+        SchemaFragment
+            The call's form.
+        """
+        return _list(
+            ctx,
+            (
+                _sym(ctx, "qvr-rbf-kernel"),
+                self._render_arg(ctx, arg.inputs),
+                self._render_arg(ctx, arg.length_scale),
+                self._render_arg(ctx, arg.amplitude),
+                _num(ctx, arg.jitter),
+            ),
+        )
 
     def _render_ref(self, ctx: RenderContext, arg: IRArgRef) -> SchemaFragment:
         """`x` for a bare reference; `(list-ref x idx)` for one index;

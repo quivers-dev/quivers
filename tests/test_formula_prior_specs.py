@@ -489,7 +489,8 @@ def test_vector_response_hierarchy_reuses_component_layout_and_prediction(
         mean = result.posterior_epred(
             new_data=pd.DataFrame({"x": [0.0, 1.0]}), num_samples=2
         )
-        torch.testing.assert_close(mean.sum(-1), torch.ones(1, 2, 2))
+        totals = mean.sum(-1)
+        torch.testing.assert_close(totals, mean.new_ones((1, 2, 2)))
 
 
 @pytest.mark.parametrize("parameterization", ["centered", "noncentered"])

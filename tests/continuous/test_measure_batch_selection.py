@@ -51,7 +51,7 @@ def test_composed_bijector_parameters_follow_the_same_batch_selection():
     shift = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64, requires_grad=True)
     transform = ComposeBijector(
         AffineBijector(
-            scale=torch.tensor([2.0, 3.0, 4.0], dtype=torch.float64), shift=shift
+            scale=torch.tensor([2.0, 3.0, 4.0], dtype=torch.float64), loc=shift
         ),
         SigmoidBijector(),
     )
@@ -90,7 +90,7 @@ def test_affine_event_parameters_are_retained_within_each_selected_vector():
     loc = torch.zeros((3, 2), dtype=torch.float64)
     original = Pushforward(
         TorchIndependent(Normal(loc, 1.0), 1),
-        AffineBijector(scale=torch.tensor([2.0, 3.0]), shift=torch.tensor([1.0, -1.0])),
+        AffineBijector(scale=torch.tensor([2.0, 3.0]), loc=torch.tensor([1.0, -1.0])),
     )
     active = torch.tensor([True, False, True])
     selected = select_batch(original, active)
@@ -131,7 +131,7 @@ def test_stick_breaking_pushforward_retains_event_shape_and_joint_jacobian():
 def test_composed_scalar_and_coupled_jacobians_reduce_each_event_once():
     base = TorchIndependent(Normal(torch.zeros((2, 2), dtype=torch.float64), 1.0), 1)
     transform = ComposeBijector(
-        AffineBijector(scale=2.0, shift=0.5), StickBreakingBijector()
+        AffineBijector(scale=2.0, loc=0.5), StickBreakingBijector()
     )
     actual = Pushforward(base, transform)
     oracle = torch.distributions.TransformedDistribution(

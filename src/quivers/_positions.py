@@ -45,12 +45,14 @@ position.
 
 from __future__ import annotations
 
+import copy
 import functools
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from types import CodeType, FrameType
-from typing import ParamSpec, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, ParamSpec, Protocol, TypeVar, cast
 
 import didactic.api as dx
 import torch
@@ -58,23 +60,34 @@ from torch._C._functorch import (
     _add_batch_dim,
     _unwrap_batched,
     current_level,
+    maybe_current_level,  # pyright: ignore[reportAttributeAccessIssue]
+    get_unwrapped,
     is_batchedtensor,
+    is_functorch_wrapped_tensor,
     maybe_get_level,
 )
 from torch._functorch.pyfunctorch import temporarily_pop_interpreter_stack
-from torch.autograd.function import FunctionCtx
+from torch.autograd.function import Function, FunctionCtx
 from torch.distributions import constraints as _constraints
 from torch.distributions.continuous_bernoulli import ContinuousBernoulli
+from torch.distributions.dirichlet import _Dirichlet
 from torch.distributions.distribution import Distribution
 from torch.distributions.gamma import Gamma
 from torch.distributions.geometric import Geometric
 from torch.distributions.multivariate_normal import MultivariateNormal
 from torch.distributions.normal import Normal
+from torch.distributions.utils import _standard_normal
 from torch.distributions.wishart import Wishart
 from torch.overrides import TorchFunctionMode
 from torch.utils import _pytree as pytree
 
+from quivers._lazy import lazy_module
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+
+if TYPE_CHECKING:
+    from quivers.qiec import tensor_kernels
+else:
+    tensor_kernels = lazy_module("quivers.qiec.tensor_kernels")
 
 P = ParamSpec("P")
 Result = TypeVar("Result")
@@ -167,12 +180,31 @@ class _Frame:
     ----------
     count : int
         The number of positions.
+    parent : _Frame | None
+        The evaluation it runs inside, if any.
     """
 
-    __slots__ = ("count", "level", "checks", "explicit", "refused", "shared")
+    __slots__ = (
+        "count",
+        "parent",
+        "level",
+        "checks",
+        "explicit",
+        "refused",
+        "shared",
+        "unfilled",
+    )
 
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int, parent: _Frame | None = None) -> None:
         self.count = count
+        # The evaluation this one runs inside, at each of whose positions
+        # this one evaluates at all of its own.
+        self.parent = parent
+        # The tensors an in-place draw was asked to fill and did not: the
+        # draw is returned as a new value, one entry per position, and the
+        # tensor itself is never to be read. By identity, with the tensor
+        # held so its identity is not reused.
+        self.unfilled: dict[int, torch.Tensor] = {}
         # The mapping level of the evaluation, set once it has started.
         self.level = 0
         self.checks: list[_Check] = []
@@ -216,7 +248,17 @@ class _Frame:
             lead with the position axis.
         """
         if not self.explicit:
-            self.add(_Check(valid=valid.all(), defect=defect))
+            if valid.ndim and (
+                type(valid) is torch.Tensor
+                and valid.dtype == torch.bool
+                and valid.layout == torch.strided
+                and valid.numel() == 1
+            ):
+                # Reshape the logical singleton at each mapped position.
+                valid = valid.reshape(())
+            elif valid.ndim:
+                valid = valid.all()
+            self.add(_Check(valid=valid, defect=defect))
             return
         if valid.dim() == 0 or int(valid.shape[0]) != self.count:
             raise PositionLayoutError(
@@ -271,6 +313,65 @@ def _positional(value: torch.Tensor, frame: _Frame) -> bool:
     return _mapped(value, frame)
 
 
+def _owner(value: torch.Tensor) -> _Frame | None:
+    """The innermost evaluation whose positions a value depends on.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The value.
+
+    Returns
+    -------
+    _Frame | None
+        The evaluation at whose mapping level the value varies, the
+        innermost such when evaluations are nested; ``None`` for a value
+        no evaluation's positions vary.
+    """
+    frame = _FRAME.get()
+    while frame is not None:
+        if _positional(value, frame):
+            return frame
+        frame = frame.parent
+    return None
+
+
+def depends_on_enclosing(value: torch.Tensor) -> bool:
+    """Whether a value varies with the positions of an enclosing evaluation.
+
+    Inside an evaluation at many positions that itself runs inside
+    another, a value may vary with the enclosing evaluation's positions as
+    well as, or instead of, the inner one's. A computation that selects
+    entries by such a value cannot be written over the inner positions
+    alone.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The value.
+
+    Returns
+    -------
+    bool
+        ``True`` when the value varies with the positions of an evaluation
+        that encloses the innermost one.
+    """
+    frame = _FRAME.get()
+    if frame is None:
+        return False
+    enclosing: set[int] = set()
+    parent = frame.parent
+    while parent is not None:
+        enclosing.add(parent.level)
+        parent = parent.parent
+    layer = value
+    while is_batchedtensor(layer):
+        if maybe_get_level(layer) in enclosing:
+            return True
+        layer = get_unwrapped(layer)
+    return False
+
+
 def _unread() -> PositionLayoutError:
     """The error of a refusal, inside `lift`, no position can be read from.
 
@@ -304,11 +405,17 @@ def reject_unless(valid: torch.Tensor, error: Callable[[], Exception]) -> None:
         on the positions of an evaluation at many, where the positions
         that fail are marked instead.
     """
-    frame = _FRAME.get()
-    if frame is not None and _positional(valid, frame):
-        frame.record(valid, None)
+    owner = _owner(valid)
+    if owner is not None:
+        owner.record(valid, None)
         return
-    if not bool(valid.all()):
+    single = valid.ndim == 0 or (
+        type(valid) is torch.Tensor
+        and valid.numel() == 1
+        and valid.layout == torch.strided
+    )
+    if not bool(valid if single else valid.all()):
+        frame = _FRAME.get()
         if frame is not None:
             if frame.explicit:
                 raise _unread()
@@ -330,9 +437,10 @@ def rejects_position(error: BaseException) -> bool:
     budget at extreme count shapes.
     The code object of the innermost traceback frame identifies the
     validator, independently of the error message.
-    A `torch.linalg.LinAlgError` is a factorization of a matrix that
-    the position makes numerically non-positive-definite. Every other
-    error is a defect of the program or its data.
+    A linear algebra factorization can fail on the matrix a position
+    produces. This includes a `torch.linalg.LinAlgError` that a checked
+    tensor kernel reports as `SingularSystem`. Other errors indicate
+    defects in the program or its data.
 
     Parameters
     ----------
@@ -349,6 +457,10 @@ def rejects_position(error: BaseException) -> bool:
     if isinstance(error, PositionLayoutError | UnreadRefusalError):
         return False
     if isinstance(error, torch.linalg.LinAlgError):
+        return True
+    if isinstance(error.__cause__, torch.linalg.LinAlgError) and isinstance(
+        error, tensor_kernels.SingularSystem
+    ):
         return True
     if not isinstance(error, ValueError | RuntimeError):
         return False
@@ -387,11 +499,16 @@ def demand(valid: torch.Tensor, error: Callable[[], Exception]) -> None:
         raised at the end of the evaluation, unless an earlier check
         refused every position that fails.
     """
-    frame = _FRAME.get()
-    if frame is not None and _positional(valid, frame):
-        frame.record(valid, error())
+    owner = _owner(valid)
+    if owner is not None:
+        owner.record(valid, error())
         return
-    if not bool(valid.all()):
+    single = valid.ndim == 0 or (
+        type(valid) is torch.Tensor
+        and valid.numel() == 1
+        and valid.layout == torch.strided
+    )
+    if not bool(valid if single else valid.all()):
         raise error()
 
 
@@ -409,8 +526,7 @@ def depends_on_position(value: torch.Tensor) -> bool:
         ``False`` outside `map_positions`, and for a value every position
         shares.
     """
-    frame = _FRAME.get()
-    return frame is not None and _positional(value, frame)
+    return _owner(value) is not None
 
 
 def evaluating() -> bool:
@@ -712,7 +828,7 @@ def draw(
         If the draw does not lead with the position axis.
     """
     frame = _FRAME.get()
-    if frame is None or current_level() != frame.level:
+    if frame is None or maybe_current_level() != frame.level:
         return function(tensors, None)
     level = frame.level
     leading: list[torch.Tensor] = []
@@ -929,6 +1045,12 @@ def _run_mapped(
         position.
     """
     inner = _Frame(int(index.numel()))
+    needs_position = all(dim is None for dim in in_dims)
+    if needs_position:
+        # The subset still has a mapped axis when the branch reads only
+        # shared values. Use its positions to give vmap that axis.
+        tensors = [index, *tensors]
+        in_dims = [0, *in_dims]
 
     def at(*local: torch.Tensor) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
         """The function and the checks it makes, at one position.
@@ -944,7 +1066,8 @@ def _run_mapped(
             The results, and each check's outcome.
         """
         inner.level = current_level()
-        return function(*local), [check.valid for check in inner.checks]
+        arguments = local[1:] if needs_position else local
+        return function(*arguments), [check.valid for check in inner.checks]
 
     token = _FRAME.set(inner)
     try:
@@ -1300,6 +1423,28 @@ _DECOMPOSITIONS: frozenset[Callable[..., Tree]] = frozenset(
 """The decompositions whose backend may raise for every matrix when one is
 not finite. Such a matrix has a decomposition of NaN."""
 
+_FILLS: frozenset[Callable[..., torch.Tensor]] = frozenset(
+    {
+        torch.Tensor.normal_,
+        torch.Tensor.uniform_,
+        torch.Tensor.exponential_,
+        torch.Tensor.cauchy_,
+        torch.Tensor.log_normal_,
+        torch.Tensor.geometric_,
+        torch.Tensor.bernoulli_,
+        torch.Tensor.random_,
+    }
+)
+"""The draws that fill a tensor in place.
+
+Torch's distributions draw by filling a fresh tensor every position
+shares (``torch.empty(shape).normal_()``), which the mapping cannot do,
+since one tensor holds one value. Over many positions the fill draws a
+tensor with the position axis leading beneath the mapping and returns
+it, and the tensor asked to be filled is never to be read again
+(`_Refusals`).
+"""
+
 _ENTRYWISE: frozenset[Callable[..., torch.Tensor]] = frozenset(
     {torch.special.log_ndtr, torch.isclose}
 )
@@ -1363,6 +1508,28 @@ class _Refusals(TorchFunctionMode):
         del types
         frame = self._frame
         named = kwargs or {}
+        if frame.unfilled:
+            for operand in _tensors((args, named)):
+                if frame.unfilled.get(id(operand)) is operand:
+                    raise PositionLayoutError(
+                        "a tensor an in-place draw was asked to fill is read again; "
+                        "over many positions the draw is the value the fill "
+                        "returns, one entry per position, and the tensor itself "
+                        "holds no draw"
+                    )
+        if (
+            func in _FILLS
+            and not frame.explicit
+            and maybe_current_level() == frame.level
+        ):
+            target = cast("torch.Tensor", args[0])
+            value, axis = _unwrap_batched(target, frame.level)
+            if axis is None:
+                with temporarily_pop_interpreter_stack():
+                    filled = value.new_empty((frame.count, *value.shape))
+                    func(filled, *args[1:], **named)
+                frame.unfilled[id(target)] = target
+                return _add_batch_dim(filled, 0, frame.level)
         if func in _MERGING or func is torch.Tensor.__bool__:
             operand = cast("torch.Tensor", args[0])
             found = _verdict_of(sys._getframe(1))
@@ -1487,24 +1654,59 @@ def map_positions(
         accepted fail.
     """
     _check_contract()
+    values, accepted = _evaluate(function, positions)
+    return PositionValues(values=values, accepted=accepted)
+
+
+def map_position_values(
+    function: Callable[[Positions], Values], positions: Positions
+) -> tuple[Values, torch.Tensor]:
+    """Evaluate a function of one position at many, whatever its structure.
+
+    `map_positions` for a function whose value is a tensor or nested
+    tuples, lists, and dictionaries of tensors. Inside another evaluation
+    at many positions, the evaluation nests: each of its checks is a check
+    of the enclosing evaluation's positions as well.
+
+    Parameters
+    ----------
+    function : Callable[[Positions], Values]
+        The function of one position. It runs once.
+    positions : Positions
+        The positions: a tensor, or nested tuples and dictionaries of
+        them, the position axis leading each.
+
+    Returns
+    -------
+    tuple[Values, torch.Tensor]
+        The function's value at every position, the position axis leading
+        each tensor, and whether each position passed every check the
+        function makes of it.
+
+    Raises
+    ------
+    Exception
+        As `map_positions` raises it.
+    """
+    _check_contract()
     return _evaluate(function, positions)
 
 
 def _evaluate(
-    function: Callable[[Positions], torch.Tensor], positions: Positions
-) -> PositionValues:
+    function: Callable[[Positions], Values], positions: Positions
+) -> tuple[Values, torch.Tensor]:
     """Evaluate a function of one position at many, as `map_positions` does.
 
     Parameters
     ----------
-    function : Callable[[Positions], torch.Tensor]
-        The function of one position, returning a scalar.
+    function : Callable[[Positions], Values]
+        The function of one position.
     positions : Positions
         The positions, the position axis leading each tensor.
 
     Returns
     -------
-    PositionValues
+    tuple[Values, torch.Tensor]
         The value at each position, and whether each is accepted.
 
     Raises
@@ -1514,9 +1716,10 @@ def _evaluate(
     """
     leading = pytree.tree_leaves(positions)[0]
     count = int(leading.shape[0])
-    frame = _Frame(count)
+    parent = _FRAME.get()
+    frame = _Frame(count, parent)
 
-    def at(position: Positions) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
+    def at(position: Positions) -> tuple[Values, tuple[torch.Tensor, ...]]:
         """The function and the checks it makes, at one position.
 
         Parameters
@@ -1526,7 +1729,7 @@ def _evaluate(
 
         Returns
         -------
-        tuple[torch.Tensor, tuple[torch.Tensor, ...]]
+        tuple[Values, tuple[torch.Tensor, ...]]
             The value, and each check's outcome.
         """
         frame.level = current_level()
@@ -1544,10 +1747,539 @@ def _evaluate(
         _FRAME.reset(token)
     accepted = torch.ones(count, dtype=torch.bool, device=leading.device)
     for check, valid in zip(frame.checks, outcomes, strict=True):
+        if check.defect is not None:
+            failing = (accepted & ~valid).any()
+            if parent is not None:
+                # Inside another evaluation, the outcome may vary with its
+                # positions: the check is one of each of them.
+                demand(~failing, functools.partial(_identity, check.defect))
+            elif bool(failing):
+                raise check.defect
+        accepted = accepted & valid
+    return values, accepted
+
+
+def _identity(error: Exception) -> Exception:
+    """An error, as the function a check calls for it.
+
+    Parameters
+    ----------
+    error : Exception
+        The error.
+
+    Returns
+    -------
+    Exception
+        The same error.
+    """
+    return error
+
+
+class RefusedRunError(ValueError):
+    """A run at one of many positions failed a check of its values.
+
+    Run alone, the run raises its validator's error; run among many at
+    once, the check marks the positions it refuses, and the first such
+    position is reported.
+
+    Parameters
+    ----------
+    position : int
+        The first position refused.
+    count : int
+        The number of positions.
+    """
+
+    def __init__(self, position: int, count: int) -> None:
+        self.position = position
+        super().__init__(
+            f"the run at position {position} of {count} fails a check of its "
+            "values (a parameter or value outside its family's support, or a "
+            "matrix that is not positive-definite)"
+        )
+
+
+_LEADING_AXIS_DRAWS: tuple[type[Function], ...] = (_Dirichlet,)
+"""The custom-gradient draws of torch's distributions, which act entry by
+entry over leading axes.
+
+The mapping cannot run a ``torch.autograd.Function`` that declares no
+mapping rule. Each of these draws along its last axis alone, in its
+forward and in its backward, so over many positions it is called once
+beneath the mapping with the position axis leading (`draw`), and its
+gradient is its own.
+"""
+
+
+def _apply_beneath(function: type[Function], *args: torch.Tensor) -> torch.Tensor:
+    """Apply a leading-axis draw, beneath the mapping when over many positions.
+
+    Parameters
+    ----------
+    function : type[Function]
+        The draw.
+    *args : torch.Tensor
+        Its tensors.
+
+    Returns
+    -------
+    torch.Tensor
+        The draw at the position.
+    """
+    apply = cast(
+        "Callable[..., torch.Tensor]",
+        Function.__dict__["apply"].__get__(None, function),
+    )
+    return draw(lambda tensors, _count: apply(*tensors), args)
+
+
+@contextmanager
+def _beneath() -> Iterator[None]:
+    """Compute beneath the mapping, as a run made alone computes.
+
+    The mapping's level is left and its frame set aside, so a check or a
+    draw made there reads plain tensors and answers for them alone.
+
+    Yields
+    ------
+    None
+        While beneath.
+    """
+    token = _FRAME.set(None)
+    try:
+        with temporarily_pop_interpreter_stack():
+            yield
+    finally:
+        _FRAME.reset(token)
+
+
+def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bool:
+    """Check an extended-real parameter at its implicit mapped positions.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The floating-point entries to check.
+    error : Callable[[], Exception]
+        The error a bad entry raises in an unbatched check.
+
+    Returns
+    -------
+    bool
+        Whether this check handled the value. An explicit position axis
+        requires an entrywise check so each position retains its verdict.
+    """
+    frame = _owner(value)
+    if frame is None or frame.explicit:
+        return False
+    if frame.parent is None and maybe_current_level() == frame.level:
+        entries, _ = _unwrap_batched(value, frame.level)
+        if (
+            type(entries) is torch.Tensor
+            and entries.device.type == "cpu"
+            and entries.dtype in (torch.float32, torch.float64)
+            and entries.is_contiguous()
+            and entries.numel() >= 1024
+        ):
+            with _beneath():
+                if maybe_current_level() is None:
+                    minimum = entries.detach().amin()
+                    if bool(minimum == minimum):
+                        return True
+    # A failed bulk check still reads each position, including after replay.
+    minimum = value.detach().amin()
+    reject_unless(minimum == minimum, error)
+    return True
+
+
+type _Sampler = Callable[..., torch.Tensor]
+"""A distribution's ``sample`` or ``rsample``."""
+
+
+def _distribution_beneath(
+    distribution: Distribution, frame: _Frame, *, share: bool = False
+) -> tuple[Distribution, bool]:
+    """Expose the mapped batch on a distribution and its component laws.
+
+    Parameters
+    ----------
+    distribution : Distribution
+        The distribution at one mapped position.
+    frame : _Frame
+        The active position axis.
+    share : bool
+        Give a wholly shared component the position axis of its parent.
+
+    Returns
+    -------
+    tuple[Distribution, bool]
+        The distribution beneath the mapping and whether a parameter or
+        component varies at the positions. A wholly shared outer law still
+        draws its position axis through the sample shape.
+    """
+    parameters: dict[str, object] = {}
+    nested: dict[str, tuple[tuple[Distribution, bool], ...]] = {}
+    varies = False
+    values = vars(distribution)
+    for name, value in values.items():
+        if isinstance(value, torch.Tensor):
+            physical, axis = _unwrap_batched(value, frame.level)
+            if axis is not None:
+                parameters[name] = physical.movedim(axis, 0)
+                varies = True
+        elif isinstance(value, Distribution):
+            nested[name] = (_distribution_beneath(value, frame),)
+        elif (
+            isinstance(value, tuple | list)
+            and value
+            and all(isinstance(member, Distribution) for member in value)
+        ):
+            nested[name] = tuple(
+                _distribution_beneath(member, frame) for member in value
+            )
+    varies |= any(changed for members in nested.values() for _, changed in members)
+    if not varies and not share:
+        return distribution, False
+    batch = tuple(distribution.batch_shape)
+    for name, value in values.items():
+        if (
+            name not in parameters
+            and isinstance(value, torch.Tensor)
+            and tuple(value.shape[: len(batch)]) == batch
+        ):
+            parameters[name] = value.expand(frame.count, *value.shape)
+    for name, members in nested.items():
+        components = [
+            member if changed else _distribution_beneath(member, frame, share=True)[0]
+            for member, changed in members
+        ]
+        original = values[name]
+        if isinstance(original, tuple):
+            parameters[name] = tuple(components)
+        elif isinstance(original, list):
+            parameters[name] = components
+        else:
+            parameters[name] = components[0]
+    beneath = copy.copy(distribution)
+    beneath.__dict__.update(parameters)
+    beneath._batch_shape = torch.Size((frame.count, *batch))
+    return beneath, varies
+
+
+_NORMAL_RSAMPLE = Normal.rsample
+"""The stock sampler, guarded against replacement before reusing its draw buffer."""
+
+
+def rsample_distribution(
+    distribution: Distribution,
+    sample_shape: torch.Size | tuple[int, ...] | list[int] = torch.Size(),
+) -> torch.Tensor:
+    """Draw with one factory call for a stock CPU Normal's private noise.
+
+    The factory traverses the same generator stream as the stock allocation
+    and fill. The returned value still uses Normal's multiplication and
+    addition, so the noise tensor's own version cannot escape the draw.
+
+    Parameters
+    ----------
+    distribution : Distribution
+        The pathwise distribution to sample.
+    sample_shape : torch.Size or tuple of int or list of int
+        The leading independent sample dimensions.
+
+    Returns
+    -------
+    torch.Tensor
+        The pathwise draws at the distribution's sample layout.
+    """
+    sampler = distribution.rsample
+    if (
+        type(distribution) is Normal
+        and getattr(sampler, "__func__", None) is _NORMAL_RSAMPLE
+        and type(distribution.loc) is type(distribution.scale) is torch.Tensor
+        and distribution.loc.device.type == "cpu"
+        and distribution.loc.dtype in (torch.float32, torch.float64)
+        and not torch._C._get_tracing_state()
+        and not torch.compiler.is_compiling()
+        and maybe_current_level() is None
+        and not is_functorch_wrapped_tensor(distribution.loc)
+        and not is_functorch_wrapped_tensor(distribution.scale)
+    ):
+        noise = torch.randn(
+            distribution._extended_shape(sample_shape),
+            dtype=distribution.loc.dtype,
+            device=distribution.loc.device,
+        )
+        return distribution.loc + noise * distribution.scale
+    return sampler(sample_shape)
+
+
+def _draw_normal_in_place(normal: Normal, sample_shape: torch.Size) -> torch.Tensor:
+    """Draw a stock Normal using its new noise tensor for both arithmetic steps.
+
+    Parameters
+    ----------
+    normal : Normal
+        The Normal beneath the mapping, with matching dense parameter dtypes.
+    sample_shape : torch.Size
+        The distribution's leading sample dimensions.
+
+    Returns
+    -------
+    torch.Tensor
+        The stock draw with its original stream, operand order, and dtype.
+    """
+    scale = normal.scale
+    strides = scale.stride()
+    unit = False
+    if (
+        scale.dtype in (torch.float32, torch.float64)
+        and not torch._C._get_tracing_state()
+        and not torch.compiler.is_compiling()
+        and scale.numel() >= 4096
+        and 0 in strides
+    ):
+        # Check only the entries the broadcast reads. A recorded branch guards
+        # their value on replay, before committing draws from the generator.
+        compact = scale[tuple(0 if stride == 0 else slice(None) for stride in strides)]
+        unit = compact.numel() <= 256 and bool((compact == 1).all())
+    noise = _standard_normal(
+        normal._extended_shape(sample_shape),
+        dtype=normal.loc.dtype,
+        device=normal.loc.device,
+    )
+    if not unit:
+        noise.mul_(scale)
+    return torch.add(normal.loc, noise, out=noise)
+
+
+def _sampled_beneath(sampler: _Sampler) -> _Sampler:
+    """A distribution's sampler that draws beneath the mapping when mapped.
+
+    A distribution draws its batch entries independently: that is the
+    meaning of its batch shape. A distribution built inside a mapped run
+    from parameters that carry the position axis is thus, beneath the
+    mapping, one distribution whose batch leads with the positions, and
+    its draw there is every position's independent draw. The sampler
+    draws so: it moves every parameter of the instance that carries the
+    position axis to lead, draws once beneath the mapping, and maps the
+    draw again. A sampler whose draws take a number of steps or a subset
+    of entries that depend on the values (rejection, masked updates)
+    thus runs on plain tensors, as it does in a run made alone.
+
+    Parameters
+    ----------
+    sampler : _Sampler
+        The class's own sampler.
+
+    Returns
+    -------
+    _Sampler
+        The sampler, routed beneath the mapping.
+    """
+
+    @functools.wraps(sampler)
+    def sample(
+        self: Distribution,
+        sample_shape: torch.Size = torch.Size(),
+        **options: torch.Generator | None,
+    ) -> torch.Tensor:
+        """Draw, beneath the mapping when a parameter carries the positions.
+
+        Parameters
+        ----------
+        self : Distribution
+            The distribution.
+        sample_shape : torch.Size
+            The leading sample shape.
+        **options : torch.Generator | None
+            The sampler's own keyword options, such as a generator.
+
+        Returns
+        -------
+        torch.Tensor
+            The draw at the position.
+        """
+        frame = _FRAME.get()
+        if frame is None or frame.explicit or maybe_current_level() != frame.level:
+            return sampler(self, sample_shape, **options)
+        beneath, varies = _distribution_beneath(self, frame)
+        if not varies:
+            # Every position shares the distribution, and draws its own
+            # value of it: the positions lead the sample shape.
+            with _beneath():
+                drawn = sampler(
+                    self, torch.Size((frame.count, *sample_shape)), **options
+                )
+            return _add_batch_dim(drawn, 0, frame.level)
+        lead = len(torch.Size(sample_shape))
+        with _beneath():
+            if (
+                sampler is _NORMAL_RSAMPLE
+                and type(beneath) is Normal
+                and not options
+                and not torch.is_grad_enabled()
+                and maybe_current_level() is None
+                and type(beneath.loc) is type(beneath.scale) is torch.Tensor
+                and beneath.loc.device.type == "cpu"
+                and beneath.loc.device == beneath.scale.device
+                and beneath.loc.dtype == beneath.scale.dtype
+                and beneath.loc.layout == beneath.scale.layout == torch.strided
+                and beneath.loc.is_floating_point()
+            ):
+                drawn = _draw_normal_in_place(beneath, torch.Size(sample_shape))
+            else:
+                drawn = sampler(beneath, torch.Size(sample_shape), **options)
+        return _add_batch_dim(drawn.movedim(lead, 0), 0, frame.level)
+
+    setattr(sample, _BENEATH, sampler)
+    return sample
+
+
+_BENEATH = "__quivers_sampler_beneath__"
+"""The attribute a routed sampler keeps its class's own sampler under."""
+
+
+def _distribution_classes() -> list[type[Distribution]]:
+    """Every distribution class defined so far.
+
+    Returns
+    -------
+    list[type[Distribution]]
+        `Distribution` and its subclasses, each once.
+    """
+    seen: dict[type[Distribution], None] = {}
+    pending: list[type[Distribution]] = [Distribution]
+    while pending:
+        item = pending.pop()
+        if item not in seen:
+            seen[item] = None
+            pending.extend(item.__subclasses__())
+    return list(seen)
+
+
+@contextmanager
+def _draws_beneath() -> Iterator[None]:
+    """Route draws beneath the mapping while runs are mapped.
+
+    The leading-axis draws are routed through `draw`, and every
+    distribution's own ``sample`` and ``rsample`` through
+    `_sampled_beneath`.
+
+    Yields
+    ------
+    None
+        While the draws are routed.
+    """
+    saved = [(item, item.__dict__.get("apply")) for item in _LEADING_AXIS_DRAWS]
+    for item, _ in saved:
+        item.apply = classmethod(_apply_beneath)  # type: ignore[method-assign,assignment]
+    samplers: list[tuple[type[Distribution], str, _Sampler]] = []
+    for item in _distribution_classes():
+        for method in ("sample", "rsample"):
+            own = item.__dict__.get(method)
+            if callable(own) and not hasattr(own, _BENEATH):
+                own = cast(_Sampler, own)
+                samplers.append((item, method, own))
+                setattr(item, method, _sampled_beneath(own))
+    try:
+        yield
+    finally:
+        for item, previous in saved:
+            if previous is None:
+                del item.apply
+            else:
+                item.apply = previous  # type: ignore[method-assign]
+        for item, method, own in samplers:
+            setattr(item, method, own)
+
+
+def map_runs(function: Callable[[Positions], Values], positions: Positions) -> Values:
+    """Run a function of one position at many, each an independent run.
+
+    `map_positions` for a function whose value is any nested structure of
+    tensors, read as independent runs rather than as densities: a check
+    that refuses a position is an error of that run, so the call raises
+    when any position is refused, as running the positions one by one
+    raises at the first that fails. Every draw is independent across the
+    positions (`draw`).
+
+    Parameters
+    ----------
+    function : Callable[[Positions], Values]
+        The function of one position; its value is a tensor or nested
+        tuples, lists, and dictionaries of tensors.
+    positions : Positions
+        The positions: a tensor, or nested tuples and dictionaries of
+        them, the position axis leading each.
+
+    Returns
+    -------
+    Values
+        The function's value at every position, the position axis leading
+        each tensor.
+
+    Raises
+    ------
+    RefusedRunError
+        If a check refuses a position.
+    Exception
+        Any error the function raises that is not a check of a position,
+        and the defect of the first failing check.
+    """
+    _check_contract()
+    leading = pytree.tree_leaves(positions)[0]
+    count = int(leading.shape[0])
+    frame = _Frame(count)
+
+    def at(position: Positions) -> tuple[Values, tuple[torch.Tensor, ...]]:
+        """The function and the checks it makes, at one position.
+
+        Parameters
+        ----------
+        position : Positions
+            The position.
+
+        Returns
+        -------
+        tuple[Values, tuple[torch.Tensor, ...]]
+            The value, and each check's outcome.
+        """
+        frame.level = current_level()
+        value = function(position)
+        return value, tuple(check.valid for check in frame.checks)
+
+    token = _FRAME.set(frame)
+    try:
+        with _Refusals(frame), _draws_beneath():
+            values, outcomes = torch.func.vmap(at, randomness="different")(positions)
+    except (ValueError, RuntimeError) as error:
+        _account(frame, error)
+        raise
+    finally:
+        _FRAME.reset(token)
+    accepted = None
+    for check, valid in zip(frame.checks, outcomes, strict=True):
+        if accepted is None:
+            if (
+                type(valid) is torch.Tensor
+                and valid.dtype == torch.bool
+                and valid.layout == torch.strided
+                and valid.device == leading.device
+                and valid.shape == (count,)
+            ):
+                if check.defect is not None and not bool(valid.all()):
+                    raise check.defect
+                accepted = valid
+                continue
+            accepted = torch.ones(count, dtype=torch.bool, device=leading.device)
         if check.defect is not None and bool((accepted & ~valid).any()):
             raise check.defect
         accepted = accepted & valid
-    return PositionValues(values=values, accepted=accepted)
+    if accepted is not None and not bool(accepted.all()):
+        refused = int(torch.nonzero(~accepted)[0, 0])
+        raise RefusedRunError(refused, count)
+    return values
 
 
 _CONTRACT: tuple[tuple[str, Callable[[torch.Tensor], torch.Tensor]], ...] = (
@@ -1608,16 +2340,16 @@ def _check_contract() -> None:
     expected = rows > 0
     for subject, function in _CONTRACT:
         try:
-            found = _evaluate(function, rows)
+            values, accepted = _evaluate(function, rows)
         except Exception as error:
             raise UnreadRefusalError(f"{subject} stops: {error}") from error
-        if not torch.equal(found.accepted, expected):
+        if not torch.equal(accepted, expected):
             raise UnreadRefusalError(
-                f"{subject} refuses positions {(~found.accepted).nonzero().flatten().tolist()} "
+                f"{subject} refuses positions {(~accepted).nonzero().flatten().tolist()} "
                 f"where it refuses {(~expected).nonzero().flatten().tolist()} one at a time"
             )
         alone = torch.stack([function(row) for row in rows[expected]])
-        if not torch.allclose(found.values[expected], alone, rtol=1e-12, atol=0.0):
+        if not torch.allclose(values[expected], alone, rtol=1e-12, atol=0.0):
             raise UnreadRefusalError(
                 f"{subject} gives an accepted position another value"
             )

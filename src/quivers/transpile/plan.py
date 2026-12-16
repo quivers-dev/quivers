@@ -30,7 +30,7 @@ hole in it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from math import isfinite
 from typing import cast
 
@@ -48,8 +48,10 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.let_expressions import (
+    LetExprBinOp,
     LetExprCall,
     LetExprFactor,
+    LetExprLiteral,
     LetExprNode,
     LetExprString,
     LetExprVar,
@@ -69,6 +71,7 @@ from quivers.qiec.programs import ProgramEntry, ProgramParameter
 from quivers.qiec.terms import (
     AffineMap,
     Bind,
+    BijectorValue,
     Call,
     CallAddress,
     Comprehension,
@@ -80,6 +83,7 @@ from quivers.qiec.terms import (
     InstanceAddress,
     KernelMatrix,
     LetBinding,
+    LetValue,
     LiteralValue,
     Local,
     LogDensity,
@@ -93,6 +97,7 @@ from quivers.qiec.terms import (
     SegmentSum,
     SiteValue,
     TableMap,
+    TensorKernel,
     TensorValue,
     TupleValue,
     Value,
@@ -102,7 +107,7 @@ from quivers.qiec.terms import (
 )
 from quivers.dsl.program_elaboration import (
     GAP_CODE,
-    LATENT_WEIGHT_HEADS,
+    LEARNED_KERNEL_FAMILIES,
     MARGINAL_HANDLERS,
     marginal_helper_name,
 )
@@ -114,25 +119,61 @@ from quivers.dsl.structure_terms import (
     module_structure_layer,
     structured_module,
 )
-from quivers.qiec.elimination import EliminationError, first_order_module
+from quivers.qiec.closed_kernels import closed_kernel_literals
+from quivers.qiec.complex_laws import ComplexLawError, real_constructions
+from quivers.qiec.complex_pairs import ComplexPairError, real_pairs
+from quivers.qiec.elimination import (
+    EliminationError,
+    annotated_type,
+    first_order_module,
+    free_locals,
+    rewrite,
+)
 from quivers.dsl.qiec_lowering import (
     QiecDiagnosticError,
     has_qiec_surface,
     lower_qvr_to_qiec,
 )
-from quivers.qiec.canonical import sampled_element, tensor_shape
-from quivers.qiec.families import FAMILIES
+from quivers.qiec.axes import product_components
+from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
+from quivers.qiec.families import FAMILIES, GAUSSIAN_PROCESS_JITTER, DistributionFamily
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelNative
 from quivers.qiec.types import (
+    INT,
+    NAT,
+    REAL,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    RecordType,
     StaticArgument,
     TypeExpr,
 )
 import didactic.api as dx
 
+from quivers.transpile._native_laws import native_pushforward_law
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._declared_draws import (
+    BASE_LAWS,
+    declared_family,
+    declared_log_density,
+    native_declared_law,
+)
+from quivers.transpile._pushforwards import (
+    LinkMaps,
+    apply,
+    chain_forward,
+    chain_inverse,
+    link_maps,
+    positions,
+    pushforward_parts,
+    reads_axes,
+)
+from quivers.qiec.declared_families import DeclaredFamily
+from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
 from quivers.transpile.qiec_ir import (
+    capabilities_for_target,
     host_runtime_capability_diagnostics,
     outcome_target_scope,
 )
@@ -149,6 +190,7 @@ from quivers.transpile.ir import (
     CSIntegerInterval,
     CSNonnegativeInteger,
     CSPositive,
+    CSPositiveDefinite,
     CSReal,
     ConstraintSpec,
     Dim,
@@ -156,6 +198,7 @@ from quivers.transpile.ir import (
     DimStatic,
     IRArg,
     IRArgBroadcast,
+    IRArgFamilyRef,
     IRArgKernel,
     IRArgList,
     IRArgMatrix,
@@ -165,6 +208,7 @@ from quivers.transpile.ir import (
     IRDataInput,
     IRDeterministic,
     IRMarginalize,
+    IRNativeLaw,
     IRNode,
     IRObserve,
     IRQiecValueExpr,
@@ -176,21 +220,19 @@ from quivers.transpile.ir import (
     LetExprAffineMap,
     Plate,
     StructuredDataArg,
+    StructuredKernelArg,
     StructuredZeroVectorArg,
     from_constraint,
 )
 from quivers.transpile.lower import (
     _DATA_CONSTRAINT_FACTORY,
     _LowerCtx,
-    _ParamHead,
     _apply_declared_bounds,
     _arg_names_for,
     _codomain_alphabet,
     _wrap_for_constraint,
     axis_shape,
     _floor_expr,
-    _head_binding_name,
-    _head_raw_binding_name,
     _resolve_arg_constraints,
     _resolve_support,
     _retarget_alphabet_arg,
@@ -205,7 +247,9 @@ from quivers.transpile.qiec_ir import (
     _convert,
     project_for_target,
 )
+from quivers.transpile._law_resolution import resolve_laws
 from quivers.transpile._pure_calls import (
+    NATIVE_LOOP_TARGETS,
     _VALUE_TYPES,
     _TRANSPARENT,
     _LetFloater,
@@ -217,13 +261,10 @@ from quivers.transpile._pure_calls import (
 from quivers.qiec.names import (
     MODULE_SEPARATOR,
     TARGET_DRAW_SEPARATOR,
+    TARGET_ESCAPE,
     split_module,
     target_identifier,
 )
-
-#: The registry's name for a structured family's constructor argument
-#: where the two differ.
-_REGISTRY_NAMES: dict[str, dict[str, str]] = {"GP": {"covariance_matrix": "kernel"}}
 
 
 class _TargetPreparation:
@@ -320,6 +361,10 @@ class _Planner:
         self.source = source
         self.target = preparation.target
         self.computations = {item.name: item for item in module.computations}
+        self.families: dict[str, DistributionFamily] = {
+            **FAMILIES,
+            **{item.name: item for item in module.distribution_families},
+        }
         self.callees = Callees(preparation.discharged, module)
         self.entries = {entry.name: entry for entry in module.entries}
         shapes = object_shapes(source)
@@ -392,13 +437,23 @@ class _Planner:
         walk = _ProgramWalk(self, entry, computation, program, ctx)
         body = walk.body()
         inputs = walk.inputs(body)
-        spelled = tuple(_spelled(item) for item in body)
+        spelled = tuple(_spelled(item, self.target) for item in body)
         return IRProgram(
             name=program.name,
-            inputs=tuple(_spelled(item) for item in inputs),
+            inputs=tuple(_spelled(item, self.target) for item in inputs),
             body=spelled,
             module=self.preparation.projection,
-            cards={**_literal_extents(spelled), **self.cards},
+            cards={
+                **_literal_extents(spelled),
+                **{
+                    (
+                        target_name(name, target=self.target)
+                        if self.target == "stan" and _stan_needs_escaping(name)
+                        else name
+                    ): extent
+                    for name, extent in self.cards.items()
+                },
+            },
         )
 
 
@@ -470,7 +525,8 @@ class _ProgramWalk:
         self.floater = _LetFloater(
             _local_names(computation.body)
             | {parameter.name for parameter in computation.parameters}
-            | set(self.site_steps)
+            | set(self.site_steps),
+            unroll_loops=planner.target not in NATIVE_LOOP_TARGETS,
         )
 
     # ------------------------------------------------------------------
@@ -565,7 +621,8 @@ class _ProgramWalk:
         if isinstance(node, Return):
             names = _returned_names(node.value)
             if names is not None:
-                emitted.append(IRReturn(names=names))
+                emitted.extend(self._returned_components(names))
+                emitted.append(IRReturn(names=self._component_names(names)))
                 yield from emitted
                 return
         raise UnsupportedConstruct(
@@ -594,7 +651,45 @@ class _ProgramWalk:
         site, distribution = _site_and_distribution(
             request, self.planner.target, resolve=self._resolved
         )
-        name = site.label
+        yield from self._sample_law(distribution, site.label, binder)
+
+    def _sample_law(
+        self, distribution: DistributionValue, name: str, binder: Local
+    ) -> Iterator[IRNode]:
+        """The nodes of a draw from a law.
+
+        Parameters
+        ----------
+        distribution : DistributionValue
+            The law.
+        name : str
+            The site.
+        binder : Local
+            The local the draw binds.
+
+        Yields
+        ------
+        IRNode
+            The head bindings of a parameter map, then the draw.
+        """
+        declared = declared_family(self.planner.module, distribution.name)
+        if declared is not None:
+            if self.planner.target in {"pymc", "stan"}:
+                yield from self._native_declared_site(
+                    declared, distribution, name, binder
+                )
+            else:
+                yield from self._declared_sample(declared, distribution, name, binder)
+            return
+        parts = pushforward_parts(distribution, self.planner.families)
+        if parts is not None:
+            if self.planner.target in {"pymc", "stan"}:
+                yield from self._native_pushforward_site(
+                    *parts, distribution, name, binder
+                )
+            else:
+                yield from self._pushforward_sample(*parts, distribution, name, binder)
+            return
         family, args, arg_names, plate, constraint = self._distribution(
             distribution, name
         )
@@ -613,6 +708,535 @@ class _ProgramWalk:
         if binder.name != name:
             self.bound_plates[binder.name] = plate
             self.axes[binder.name] = self.axes[name]
+        yield node
+
+    def _total(self, value: Value, point: TypeExpr, event_rank: int) -> LetExprNode:
+        """A pointwise log density summed over the positions of its point.
+
+        Parameters
+        ----------
+        value : Value
+            The log density, pointwise over the point's axes beyond its
+            trailing ``event_rank`` ones.
+        point : TypeExpr
+            The type of the point scored.
+        event_rank : int
+            The number of trailing axes one value of the law has.
+
+        Returns
+        -------
+        LetExprNode
+            The total: the density itself at one value, its sum over the
+            positions where it carries the point's axes, and its product
+            with their number where it reads no axes and so is the same at
+            each.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the point holds several values of a law with axes, which a
+            pointwise expression cannot score one value at a time.
+        """
+        split = tensor_shape(point)
+        batch = (len(split[1]) if split is not None else 0) - event_rank
+        expression = self._expr(value)
+        if batch == 0:
+            return expression
+        if event_rank:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}", ["declared-law:batched-event"]
+            )
+        if reads_axes(value):
+            return LetExprCall(func="sum", args=(expression,))
+        return LetExprBinOp(
+            op="*",
+            left=expression,
+            right=LetExprLiteral(
+                value=positions(point, self.planner.cards, self.planner.target),
+                integral=True,
+            ),
+        )
+
+    def _native_declared_site(
+        self,
+        declared: DeclaredFamily,
+        distribution: DistributionValue,
+        name: str,
+        binder: Local | None,
+    ) -> Iterator[IRNode]:
+        """Keep a declared law intact for a target with native callbacks.
+
+        Parameters
+        ----------
+        declared : DeclaredFamily
+            The declaration that defines the law.
+        distribution : DistributionValue
+            The law's actual arguments and plate.
+        name : str
+            The sampled or observed name.
+        binder : Local | None
+            The local a latent binds, or no binder for an observation.
+
+        Yields
+        ------
+        IRNode
+            The argument bindings and the complete law at the site.
+        """
+        law = native_declared_law(
+            self.planner.preparation.projection, declared, self.planner.target
+        )
+        yield from self._native_site(
+            law,
+            distribution,
+            name,
+            binder,
+            dict(distribution.arguments),
+            declared.contract.parameter_names,
+        )
+
+    def _native_pushforward_site(
+        self,
+        base: DistributionValue,
+        links: tuple[BijectorValue, ...],
+        distribution: DistributionValue,
+        name: str,
+        binder: Local | None,
+    ) -> Iterator[IRNode]:
+        """Keep the forward map and exact change of variables of a law.
+
+        Parameters
+        ----------
+        base : DistributionValue
+            The base law.
+        links : tuple[BijectorValue, ...]
+            Its chain of bijections, in forward order.
+        distribution : DistributionValue
+            The construction of the outer law.
+        name : str
+            The sampled or observed site.
+        binder : Local | None
+            The local a latent binds, or no binder for an observation.
+
+        Yields
+        ------
+        IRNode
+            The argument bindings and target-native site.
+        """
+        planned = native_pushforward_law(
+            self.planner.module,
+            self.planner.families,
+            base,
+            links,
+            distribution,
+            self.floater.fresh(f"{name}_law"),
+            self.floater,
+            self.planner.callees,
+            self.planner.target,
+        )
+        names = tuple(f"parameter_{index}" for index in range(len(planned.arguments)))
+        yield from self._native_site(
+            planned.law,
+            distribution,
+            name,
+            binder,
+            dict(zip(names, planned.arguments, strict=True)),
+            names,
+        )
+
+    def _native_site(
+        self,
+        law: IRNativeLaw,
+        distribution: DistributionValue,
+        name: str,
+        binder: Local | None,
+        parameters: Mapping[str, Value],
+        names: tuple[str, ...],
+    ) -> Iterator[IRNode]:
+        """Bind arguments and retain a checked law at its target site.
+
+        Parameters
+        ----------
+        law : IRNativeLaw
+            Checked density, sampler and intrinsic parameter ranks.
+        distribution : DistributionValue
+            The outer QIEC construction, which fixes the plate.
+        name : str
+            The sampled or observed name.
+        binder : Local | None
+            The local a latent binds, or no binder for an observation.
+        parameters : Mapping[str, Value]
+            The values the helper receives.
+        names : tuple[str, ...]
+            The argument order.
+
+        Yields
+        ------
+        IRNode
+            The argument bindings followed by the target-native site.
+        """
+        explicit = tuple(_axis_dim(axis) for axis in distribution.plate.event)
+        event_rank = law.event_rank
+        promoted = len(explicit) - event_rank
+        event = explicit[promoted:] if promoted >= 0 else explicit
+        if len(event) != event_rank:
+            element = sampled_element(distribution.result_type)
+            if element is not None:
+                event = _typed_dims(element, ())[-event_rank:]
+        plate = self._broadcast_axes(
+            Plate(
+                event_dims=event,
+                batch_dims=(
+                    *(_axis_dim(axis) for axis in distribution.plate.batch),
+                    *explicit[: max(promoted, 0)],
+                ),
+            ),
+            distribution,
+        )
+        args = tuple(
+            self._arg(parameters[head], name, head, plate, "") for head in names
+        )
+        yield from self._flush_heads()
+        if binder is None:
+            yield IRObserve(
+                name=name,
+                family=distribution.name,
+                args=args,
+                arg_names=names,
+                constraint=law.support,
+                plate=plate,
+                via=None,
+                native_law=law,
+            )
+            return
+        self.bound_plates[name] = plate
+        self.ctx.bound_kinds[name] = "sample"
+        self.axes[name] = _dim_names(plate)
+        if binder.name != name:
+            self.bound_plates[binder.name] = plate
+            self.axes[binder.name] = self.axes[name]
+        yield IRSample(
+            name=name,
+            family=distribution.name,
+            args=args,
+            arg_names=names,
+            constraint=law.support,
+            plate=plate,
+            native_law=law,
+        )
+
+    def _declared_sample(
+        self,
+        declared: DeclaredFamily,
+        distribution: DistributionValue,
+        name: str,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """A latent draw from a declared family: a base draw and a score.
+
+        The draw is from the base law of the declared support, and the
+        score adds the declared log density less the base law's, so the
+        joint density at the draw is the declared one.
+
+        Parameters
+        ----------
+        declared : DeclaredFamily
+            The declaration.
+        distribution : DistributionValue
+            The construction drawn from.
+        name : str
+            The site.
+        binder : Local
+            The local the draw binds.
+
+        Yields
+        ------
+        IRNode
+            The head bindings, the base draw, and the score.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the declared support has no base law, or the family's
+            values have axes.
+        """
+        base = BASE_LAWS.get(declared.contract.support)
+        if base is None or declared.contract.event_rank:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [
+                    f"declared-law:latent:{declared.name}:"
+                    f"{declared.contract.support}:{declared.contract.event_rank}"
+                ],
+            )
+        drawn = distribution.with_(
+            family=FAMILIES[base.family].id,
+            name=base.family,
+            arguments=tuple(
+                (parameter, LiteralValue(value=number, type=REAL))
+                for parameter, number in base.arguments
+            ),
+        )
+        yield from self._sample_law(drawn, name, binder)
+        point = Var(local=binder)
+        density = declared_log_density(
+            self.planner.module,
+            declared,
+            distribution,
+            point,
+            self.floater,
+            self.planner.callees,
+            self.planner.target,
+        )
+        yield IRScore(
+            name=self.floater.fresh(f"{name}_declared"),
+            expr=self._total(
+                apply("sub_real", density, base.log_density(point)), binder.type, 0
+            ),
+        )
+
+    def _chain(self, links: tuple[BijectorValue, ...]) -> tuple[LinkMaps, ...]:
+        """The maps of a bijection chain.
+
+        Parameters
+        ----------
+        links : tuple[BijectorValue, ...]
+            The bijections in the order they apply.
+
+        Returns
+        -------
+        tuple[LinkMaps, ...]
+            Their maps.
+        """
+        return tuple(
+            link_maps(
+                self.planner.module,
+                link,
+                self.floater,
+                self.planner.callees,
+                self.planner.target,
+            )
+            for link in links
+        )
+
+    def _pushforward_sample(
+        self,
+        base: DistributionValue,
+        links: tuple[BijectorValue, ...],
+        distribution: DistributionValue,
+        name: str,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """A latent draw from a pushforward: a base draw and its image.
+
+        Parameters
+        ----------
+        base : DistributionValue
+            The base law.
+        links : tuple[BijectorValue, ...]
+            The bijections in the order they apply.
+        distribution : DistributionValue
+            The pushforward, whose positions the base draw takes.
+        name : str
+            The site, which the image binds.
+        binder : Local
+            The local the draw binds.
+
+        Yields
+        ------
+        IRNode
+            The base draw under a site of its own, then the image.
+        """
+        chain = self._chain(links)
+        drawn = Local(name=self.floater.fresh(f"{name}_base"), type=binder.type)
+        self.local_types[drawn.name] = drawn.type
+        yield from self._sample_law(_positioned(base, distribution), drawn.name, drawn)
+        yield from self._deterministic(
+            Local(name=name, type=binder.type), chain_forward(chain, Var(local=drawn))
+        )
+
+    def _observe_law(
+        self, sampleable: Value, value: Var, binder: Local, via: str | None
+    ) -> Iterator[IRNode] | None:
+        """The nodes of an observation of a value under a law.
+
+        Parameters
+        ----------
+        sampleable : Value
+            The law, resolved.
+        value : Var
+            The value observed.
+        binder : Local
+            The local the unit answer binds.
+        via : str | None
+            The index map the observation reads its rows through.
+
+        Returns
+        -------
+        Iterator[IRNode] | None
+            The nodes; ``None`` when the law is not a family construction,
+            so the observation is scored as a weight.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If a declared or pushed-forward law is observed through an
+            index map.
+        """
+        if not isinstance(sampleable, DistributionValue):
+            return None
+        declared = declared_family(self.planner.module, sampleable.name)
+        parts = pushforward_parts(sampleable, self.planner.families)
+        if (declared is not None or parts is not None) and via is not None:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"declared-law:index-map:{sampleable.name}"],
+            )
+        if declared is not None:
+            if self.planner.target in {"pymc", "stan"}:
+                return self._native_declared_site(
+                    declared, sampleable, value.local.name, None
+                )
+            return self._declared_observation(declared, sampleable, value, binder)
+        if parts is not None:
+            if self.planner.target in {"pymc", "stan"}:
+                return self._native_pushforward_site(
+                    *parts, sampleable, value.local.name, None
+                )
+            return self._pushforward_observation(*parts, sampleable, value, binder)
+        return self._family_observation(sampleable, value, via)
+
+    def _declared_observation(
+        self,
+        declared: DeclaredFamily,
+        distribution: DistributionValue,
+        value: Var,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """An observation under a declared family: a score of its density.
+
+        Parameters
+        ----------
+        declared : DeclaredFamily
+            The declaration.
+        distribution : DistributionValue
+            The construction.
+        value : Var
+            The value observed.
+        binder : Local
+            The local the unit answer binds.
+
+        Yields
+        ------
+        IRNode
+            The head bindings, then the score.
+        """
+        density = declared_log_density(
+            self.planner.module,
+            declared,
+            distribution,
+            value,
+            self.floater,
+            self.planner.callees,
+            self.planner.target,
+        )
+        expression = self._total(
+            density, value.local.type, declared.contract.event_rank
+        )
+        yield from self._flush_heads()
+        yield IRScore(name=binder.name, expr=expression)
+
+    def _pushforward_observation(
+        self,
+        base: DistributionValue,
+        links: tuple[BijectorValue, ...],
+        distribution: DistributionValue,
+        value: Var,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """An observation under a pushforward, pulled back to its base law.
+
+        The value's preimage is bound and observed under the base law, and
+        the log absolute Jacobian determinant of the inverse at the value
+        is scored, so the total is the pushforward's density at the value.
+
+        Parameters
+        ----------
+        base : DistributionValue
+            The base law.
+        links : tuple[BijectorValue, ...]
+            The bijections in the order they apply.
+        distribution : DistributionValue
+            The pushforward, whose positions the base observation takes.
+        value : Var
+            The value observed.
+        binder : Local
+            The local the unit answer binds.
+
+        Yields
+        ------
+        IRNode
+            The preimage, its observation, and the Jacobian score.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the base law is not a family construction.
+        """
+        preimage, log_det = chain_inverse(self._chain(links), value)
+        pulled = Local(
+            name=self.floater.fresh(f"{value.local.name}_base"), type=value.local.type
+        )
+        self.local_types[pulled.name] = pulled.type
+        yield from self._deterministic(pulled, preimage)
+        nodes = self._observe_law(
+            _positioned(base, distribution), Var(local=pulled), binder, None
+        )
+        if nodes is None:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"pushforward:base:{distribution.name}"],
+            )
+        yield from nodes
+        yield IRScore(
+            name=self.floater.fresh(f"{value.local.name}_jacobian"),
+            expr=self._total(log_det, value.local.type, 0),
+        )
+
+    def _family_observation(
+        self, sampleable: DistributionValue, value: Var, via: str | None
+    ) -> Iterator[IRNode]:
+        """An observation under a registered family.
+
+        Parameters
+        ----------
+        sampleable : DistributionValue
+            The construction.
+        value : Var
+            The value observed.
+        via : str | None
+            The index map the observation reads its rows through.
+
+        Yields
+        ------
+        IRNode
+            The head bindings, then the observation.
+        """
+        observation = value.local.name
+        family, args, arg_names, plate, constraint = self._distribution(
+            sampleable, observation, via=via
+        )
+        yield from self._flush_heads()
+        node = IRObserve(
+            name=observation,
+            family=family,
+            args=args,
+            arg_names=arg_names,
+            constraint=constraint,
+            plate=plate,
+            via=via,
+        )
+        self.observed[observation] = node
+        self.bound_plates[observation] = plate
         yield node
 
     def _score(
@@ -676,25 +1300,11 @@ class _ProgramWalk:
                 [f"qiec:weighted-observe:{self.program.name}"],
             )
         if isinstance(density, LogDensity) and isinstance(density.value, Var):
-            observation = density.value.local.name
-            sampleable = self._resolved(density.sampleable)
-            if isinstance(sampleable, DistributionValue):
-                family, args, arg_names, plate, constraint = self._distribution(
-                    sampleable, observation, via=via
-                )
-                yield from self._flush_heads()
-                node = IRObserve(
-                    name=observation,
-                    family=family,
-                    args=args,
-                    arg_names=arg_names,
-                    constraint=constraint,
-                    plate=plate,
-                    via=via,
-                )
-                self.observed[observation] = node
-                self.bound_plates[observation] = plate
-                yield node
+            observed = self._observe_law(
+                self._resolved(density.sampleable), density.value, binder, via
+            )
+            if observed is not None:
+                yield from observed
                 return
         if isinstance(weight, Var) and weight.local.name in pending_marginal:
             yield pending_marginal.pop(weight.local.name)
@@ -725,6 +1335,31 @@ class _ProgramWalk:
             # components are read back where the pair is projected.
             self.tuples[binder.name] = value.items
             return
+        hoisted, value = _bound_kernel_operands(
+            value, self.planner.target, binder.name, self._taken_names()
+        )
+        for local, kernel in hoisted:
+            self.local_types[local.name] = local.type
+            yield from self._deterministic(local, kernel)
+        if hoisted:
+            value = self._resolved(value)
+        if isinstance(value, TensorKernel) and _computed_by_field(
+            value, self.planner.target
+        ):
+            # A target whose calls have one result computes each field of a
+            # record kernel by its own function, so each field is a binding
+            # and the record a tuple of them, read back where projected.
+            items: list[Value] = []
+            for position, (label, type_) in enumerate(_record_fields(value)):
+                local = Local(name=f"{binder.name}_{label}", type=type_)
+                self.local_types[local.name] = local.type
+                yield from self._deterministic(
+                    local,
+                    Projection(value=value, position=position, result_type=type_),
+                )
+                items.append(Var(local=local))
+            self.tuples[binder.name] = tuple(items)
+            return
         axes = self._factor_axes(binder.name, binder.type) or self._inferred_axes(
             binder.type, value
         )
@@ -738,6 +1373,78 @@ class _ProgramWalk:
             constraint=scalar_carrier_constraint(binder.type),
             plate=plate,
         )
+
+    def _returned_components(self, names: tuple[str, ...]) -> Iterator[IRNode]:
+        """The bindings of the components of returned tuples.
+
+        A returned name bound to a tuple has no binding of its own, so each
+        component is bound as ``<name>_<k>``, a tuple component in turn by
+        its own components.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            The returned names.
+
+        Yields
+        ------
+        IRNode
+            The component bindings.
+        """
+        for name in names:
+            items = self.tuples.get(name)
+            if items is None:
+                continue
+            bound: list[Var] = []
+            for position, item in enumerate(items):
+                type_ = annotated_type(item)
+                assert type_ is not None
+                local = Local(name=f"{name}_{position}", type=type_)
+                self.local_types[local.name] = type_
+                if isinstance(item, Var) and item.local.name in self.tuples:
+                    self.tuples[local.name] = self.tuples[item.local.name]
+                    yield from self._returned_components((local.name,))
+                else:
+                    yield from self._deterministic(local, item)
+                bound.append(Var(local=local))
+            self.tuples[name] = tuple(bound)
+
+    def _component_names(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        """The returned names with each tuple's components in its place.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            The returned names, after `_returned_components` bound each
+            tuple's components to names.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The names a target exports.
+        """
+        flat: list[str] = []
+        for name in names:
+            items = self.tuples.get(name)
+            if items is None:
+                flat.append(name)
+                continue
+            flat.extend(
+                self._component_names(
+                    tuple(item.local.name for item in items if isinstance(item, Var))
+                )
+            )
+        return tuple(flat)
+
+    def _taken_names(self) -> set[str]:
+        """The names the plan binds so far.
+
+        Returns
+        -------
+        set[str]
+            Every local the plan has typed and every binding it has placed.
+        """
+        return set(self.local_types) | set(self.bound_plates) | set(self.tuples)
 
     def _resolved(self, value: Value) -> Value:
         """A value with every tuple the plan holds read back.
@@ -1496,7 +2203,8 @@ class _ProgramWalk:
         )
         named = {name: value for name, value in distribution.arguments}
         self.via = via
-        if meta.structured_lowering is not None and _structured(distribution, meta):
+        lowering = meta.structured_lowering
+        if lowering is not None and lowering.always_apply:
             args, arg_names = self._structured_args(distribution, site, plate)
         else:
             args, arg_names = self._arguments(distribution, site, plate, meta, morphism)
@@ -1638,7 +2346,7 @@ class _ProgramWalk:
         for name, value in distribution.arguments:
             pre.append(self._arg(value, site, name, plate, morphism))
             names.append(name)
-            self._tensor_parameter_input(distribution.name, name, value)
+            self._tensor_parameter_input(meta, name, value, plate)
         if distribution.name in _FACTOR_FAMILIES and "scale_tril" in names:
             self._factor_scale(distribution.name, pre, names)
         if distribution.name == "MatrixNormal":
@@ -1756,7 +2464,7 @@ class _ProgramWalk:
         return args, arg_names
 
     def _tensor_parameter_input(
-        self, family: str, parameter: str, value: Value
+        self, meta: FamilyMeta, parameter: str, value: Value, plate: Plate
     ) -> None:
         """Declare a host tensor filling a family's whole tensor parameter.
 
@@ -1767,14 +2475,16 @@ class _ProgramWalk:
 
         Parameters
         ----------
-        family : str
-            The family.
+        meta : FamilyMeta
+            The family's transpile metadata.
         parameter : str
             The family parameter the value fills.
         value : Value
             The value.
+        plate : Plate
+            The sample's axes, including any explicit event axes.
         """
-        record = FAMILIES.get(family)
+        record = FAMILIES.get(meta.qvr_name)
         if not isinstance(value, Var) or record is None:
             return
         datum = self.data_parameters.get(value.local.name)
@@ -1788,9 +2498,29 @@ class _ProgramWalk:
         dims = _typed_dims(datum.type, datum.axes)
         if len(dims) != record.parameter(parameter).rank:
             return
-        self.structured_inputs.setdefault(
-            datum.name, (CSReal(), Plate(event_dims=dims, batch_dims=()))
+        lowering = meta.structured_lowering
+        declared = next(
+            (
+                spec
+                for spec in (() if lowering is None else lowering.args)
+                if isinstance(spec, StructuredDataArg) and spec.arg_name == parameter
+            ),
+            None,
         )
+        if declared is None:
+            self.structured_inputs.setdefault(
+                datum.name, (CSReal(), Plate(event_dims=dims, batch_dims=()))
+            )
+            return
+        if meta.event_rank and len(plate.event_dims) >= meta.event_rank:
+            axes = plate.event_dims[-meta.event_rank :]
+            dims = tuple(axes[position] for position in declared.axis_indices)
+        existing = self.structured_inputs.get(datum.name)
+        if existing is None or not isinstance(existing[0], CSPositiveDefinite):
+            self.structured_inputs[datum.name] = (
+                _DATA_CONSTRAINT_FACTORY[declared.constraint_kind](),
+                Plate(event_dims=dims, batch_dims=()),
+            )
 
     def _inverse_wishart_scale(self, pre: list[IRArg], names: list[str]) -> None:
         """Hand an inverse Wishart's scale to the target as it reads it.
@@ -1964,6 +2694,8 @@ class _ProgramWalk:
             return IRArgRef(name=value.local.name, indices=())
         if isinstance(value, LiteralValue) and isinstance(value.value, int | float):
             return IRArgNumber(value=value.value)
+        if not isinstance(value, AffineMap) and _reads_affine_map(value):
+            return self._computed_head(value, site, head, plate, morphism)
         if isinstance(value, Comprehension):
             spread = _spread_literal(value)
             if spread is not None:
@@ -2013,24 +2745,16 @@ class _ProgramWalk:
             if isinstance(base, IRArgRef):
                 return IRArgRef(name=base.name, indices=(*base.indices, index))
         if isinstance(value, KernelMatrix):
-            inputs = value.inputs
-            if isinstance(inputs, Var):
-                shape = tensor_shape(inputs.local.type)
-                size = (
-                    shape[1][0].value
-                    if shape is not None
-                    and shape[1]
-                    and isinstance(shape[1][0], IndexLiteral)
-                    and isinstance(shape[1][0].value, int)
-                    else 0
-                )
-                return IRArgKernel(
-                    kernel=value.kernel,
-                    length_scale=value.length_scale,
-                    x_name=inputs.local.name,
-                    grid_size=size,
-                    jitter=value.jitter,
-                )
+            return self._kernel(
+                value.kernel,
+                value.length_scale,
+                value.amplitude,
+                value.inputs,
+                value.jitter,
+                site,
+                plate,
+                morphism,
+            )
         if isinstance(value, AffineMap):
             return self._affine_head(value, site, head, plate, morphism)
         if isinstance(value, TableMap):
@@ -2038,6 +2762,16 @@ class _ProgramWalk:
                 f"qvr-{self.planner.target}",
                 [f"param-source:table:{morphism}"],
             )
+        if isinstance(value, TensorKernel):
+            # A kernel reads its operands whole and its result is read
+            # whole, so an argument that applies one is bound to a name of
+            # its own, which the family reads.
+            local = Local(
+                name=self.floater.fresh(f"{site}_{head}"), type=value.result_type
+            )
+            self.local_types[local.name] = local.type
+            self.head_nodes.extend(self._deterministic(local, value))
+            return IRArgRef(name=local.name, indices=())
         if isinstance(value, DistributionValue):
             raise UnsupportedConstruct(
                 "qvr-lower",
@@ -2051,6 +2785,99 @@ class _ProgramWalk:
             f"qvr-{self.planner.target}",
             [f"qiec:argument:{type(value).__name__}:{site}:{head}"],
         )
+
+    def _computed_head(
+        self, value: Value, site: str, head: str, plate: Plate, morphism: str
+    ) -> IRArg:
+        """Bind a parameter computed from a parameter map's rows and refer to it.
+
+        A learned kernel's parameter is its map's rows under a transform,
+        or a matrix assembled from them, such as a Cholesky factor whose
+        diagonal passes through a softplus. Each row block the value
+        reads is bound as a head, and the value over those bindings is
+        bound as one deterministic the family reads.
+
+        Parameters
+        ----------
+        value : Value
+            The parameter, reading at least one row block of a map.
+        site : str
+            The site whose argument the parameter fills.
+        head : str
+            The family parameter it fills.
+        plate : Plate
+            The site's plate.
+        morphism : str
+            The morphism carrying the map.
+
+        Returns
+        -------
+        IRArg
+            A reference to the parameter's binding.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If a row block's map is not a program input, or the value
+            has no expression form on the target.
+        """
+
+        def floated(term: Value) -> Value:
+            """The term with each row block it reads bound as a head.
+
+            Parameters
+            ----------
+            term : Value
+                A subterm of the parameter.
+
+            Returns
+            -------
+            Value
+                The subterm reading each block through its binding.
+            """
+            if isinstance(term, AffineMap):
+                block = self.floater.fresh(f"{site}_{head}_block")
+                reference = self._affine_head(
+                    term, site, block.removeprefix(f"{site}_"), plate, morphism
+                )
+                assert isinstance(reference, IRArgRef)
+                if term.result_type != REAL:
+                    self.local_types[reference.name] = term.result_type
+                    return Var(local=Local(name=reference.name, type=term.result_type))
+                # A one-row block binds a one-element vector on the wire;
+                # the scalar is its element.
+                vector = tensor_type(REAL, (IndexLiteral(value=1, sort=NAT),))
+                self.local_types[reference.name] = vector
+                return Gather(
+                    value=Var(local=Local(name=reference.name, type=vector)),
+                    index=LiteralValue(value=0, type=INT),
+                    result_type=REAL,
+                )
+            if isinstance(term, PrimitiveApplication):
+                return term.with_(
+                    arguments=tuple(floated(item) for item in term.arguments)
+                )
+            if isinstance(term, TensorValue):
+                return term.with_(items=tuple(floated(item) for item in term.items))
+            if isinstance(term, Gather):
+                return term.with_(value=floated(term.value), index=floated(term.index))
+            if isinstance(term, LetValue):
+                return term.with_(
+                    bindings=tuple(
+                        binding.with_(value=floated(cast(Value, binding.value)))
+                        for binding in term.bindings
+                    ),
+                    body=floated(term.body),
+                )
+            if isinstance(term, Comprehension):
+                return term.with_(body=floated(term.body))
+            return term
+
+        body = floated(value)
+        local = Local(name=self.floater.fresh(f"{site}_{head}"), type=value.result_type)
+        self.local_types[local.name] = local.type
+        self.head_nodes.extend(self._deterministic(local, body))
+        return IRArgRef(name=local.name, indices=())
 
     def _affine_head(
         self, value: AffineMap, site: str, head: str, plate: Plate, morphism: str
@@ -2119,11 +2946,7 @@ class _ProgramWalk:
                 batch_dims=(_dim(bias_shape[1][0], f"{morphism}_param_row"),),
             )
         transform = value.transform
-        param_head = _ParamHead(
-            arg_name=head,
-            transform="exp_floor" if transform == "exp_floor" else "identity",
-        )
-        name = _head_binding_name(site, param_head)
+        name = f"{site}_{head}"
         if transform == "identity":
             self.head_nodes.append(
                 IRDeterministic(
@@ -2146,7 +2969,7 @@ class _ProgramWalk:
                 f"qvr-{self.planner.target}",
                 [f"param-source:linear:transform:{transform}:{morphism}"],
             )
-        raw = _head_raw_binding_name(site, param_head)
+        raw = f"{name}_raw"
         axis = plate.batch_dims[-1] if plate.batch_dims else None
         axis_name = axis.name if isinstance(axis, DimStatic) else morphism
         self.head_nodes.append(
@@ -2188,12 +3011,7 @@ class _ProgramWalk:
     def _structured_args(
         self, distribution: DistributionValue, site: str, plate: Plate
     ) -> tuple[tuple[IRArg, ...], tuple[str, ...]]:
-        """The wire arguments of a structured family.
-
-        A Gaussian process reads its mean as one literal and its
-        covariance as a kernel argument; a multivariate or matrix
-        normal reads its location and its scale factors as references
-        to the inputs the construction names.
+        """Build the wire arguments a family's structured recipe declares.
 
         Parameters
         ----------
@@ -2212,31 +3030,202 @@ class _ProgramWalk:
         meta = FAMILY_META[distribution.name]
         assert meta.structured_lowering is not None
         named = dict(distribution.arguments)
-        registry = _REGISTRY_NAMES.get(distribution.name, {})
         args: list[IRArg] = []
         names: list[str] = []
         for spec in meta.structured_lowering.args:
             arg_name = str(spec.arg_name)
-            value = named.get(registry.get(arg_name, arg_name))
+            if isinstance(spec, StructuredZeroVectorArg):
+                args.append(self._zero_vector(distribution, plate))
+                names.append(arg_name)
+                continue
+            if isinstance(spec, StructuredKernelArg):
+                kernel = self._structured_kernel(spec, distribution, site, plate)
+                args.append(kernel)
+                names.append(arg_name)
+                continue
+            value = named.get(arg_name)
             if value is None:
                 raise UnsupportedConstruct(
                     f"qvr-{self.planner.target}",
                     [f"family:{distribution.name}:structured_arg:{arg_name}"],
                 )
-            if isinstance(spec, StructuredZeroVectorArg):
-                args.append(IRArgNumber(value=0.0))
-                names.append(arg_name)
-                continue
             arg = self._arg(value, site, arg_name, plate, "")
-            if isinstance(spec, StructuredDataArg) and isinstance(arg, IRArgRef):
-                dims = tuple(plate.event_dims[i] for i in spec.axis_indices)
-                self.structured_inputs[arg.name] = (
-                    _DATA_CONSTRAINT_FACTORY[spec.constraint_kind](),
-                    Plate(event_dims=dims, batch_dims=()),
-                )
+            if isinstance(spec, StructuredDataArg):
+                self._tensor_parameter_input(meta, arg_name, value, plate)
             args.append(arg)
             names.append(arg_name)
         return tuple(args), tuple(names)
+
+    def _zero_vector(
+        self, distribution: DistributionValue, plate: Plate
+    ) -> IRArgBroadcast:
+        """The all-zero vector over a draw's event axes.
+
+        Parameters
+        ----------
+        distribution : DistributionValue
+            The construction.
+        plate : Plate
+            The site's plate.
+
+        Returns
+        -------
+        IRArgBroadcast
+            Zero broadcast to the event shape.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If an event axis has no static extent.
+        """
+        sizes = tuple(
+            dim.size for dim in plate.event_dims if isinstance(dim, DimStatic)
+        )
+        if not sizes or len(sizes) != len(plate.event_dims):
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"family:{distribution.name}:structured_arg:event-extent"],
+            )
+        return IRArgBroadcast(value=IRArgNumber(value=0.0), target_shape=sizes)
+
+    def _structured_kernel(
+        self,
+        spec: StructuredKernelArg,
+        distribution: DistributionValue,
+        site: str,
+        plate: Plate,
+    ) -> IRArgKernel:
+        """The covariance a structured kernel argument builds.
+
+        The kernel reads the construction's length scale, amplitude and
+        input locations under the names the spec declares, and its
+        locations run along the draw's one event axis.
+
+        Parameters
+        ----------
+        spec : StructuredKernelArg
+            The family's kernel argument.
+        distribution : DistributionValue
+            The construction.
+        site : str
+            The site the call is at.
+        plate : Plate
+            The site's plate.
+
+        Returns
+        -------
+        IRArgKernel
+            The kernel argument, with the jitter every machine adds.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the construction omits an argument the kernel reads, or
+            the draw's event axis is not the axis of its locations.
+        """
+        named = dict(distribution.arguments)
+        values: list[Value] = []
+        for role in (spec.length_scale, spec.amplitude, spec.inputs):
+            value = named.get(role)
+            if value is None:
+                raise UnsupportedConstruct(
+                    f"qvr-{self.planner.target}",
+                    [f"family:{distribution.name}:structured_arg:{role}"],
+                )
+            values.append(value)
+        length_scale, amplitude, inputs = values
+        kernel = self._kernel(
+            spec.kernel,
+            length_scale,
+            amplitude,
+            inputs,
+            GAUSSIAN_PROCESS_JITTER,
+            site,
+            plate,
+            "",
+        )
+        event = plate.event_dims
+        if len(event) != 1 or not (
+            isinstance(event[0], DimStatic) and event[0].size == kernel.grid_size
+        ):
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"family:{distribution.name}:structured_arg:{spec.inputs}"],
+            )
+        return kernel
+
+    def _kernel(
+        self,
+        kernel: str,
+        length_scale: Value,
+        amplitude: Value,
+        inputs: Value,
+        jitter: float,
+        site: str,
+        plate: Plate,
+        morphism: str,
+    ) -> IRArgKernel:
+        """The wire form of a kernel covariance.
+
+        Parameters
+        ----------
+        kernel : str
+            The kernel's name.
+        length_scale : Value
+            The positive length scale.
+        amplitude : Value
+            The positive amplitude.
+        inputs : Value
+            The input locations: a vector of one-feature locations, or
+            a matrix with one row of features per location.
+        jitter : float
+            The diagonal added to the covariance.
+        site : str
+            The site the call is at.
+        plate : Plate
+            The site's plate.
+        morphism : str
+            The morphism the site draws through, if any.
+
+        Returns
+        -------
+        IRArgKernel
+            The kernel, its hyperparameters and inputs in wire form.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the inputs' type states no static number of locations or
+            of features.
+        """
+        inputs = _unit_axis_source(inputs)
+        type_ = annotated_type(inputs)
+        shape = tensor_shape(type_) if type_ is not None else None
+        extents = (
+            tuple(
+                size.value
+                if isinstance(size, IndexLiteral) and isinstance(size.value, int)
+                else None
+                for size in shape[1]
+            )
+            if shape is not None
+            else ()
+        )
+        if len(extents) not in (1, 2) or None in extents:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"kernel:{kernel}:input-shape:{site}"],
+            )
+        grid_size = cast(int, extents[0])
+        features = cast(int, extents[1]) if len(extents) == 2 else 1
+        return IRArgKernel(
+            length_scale=self._arg(length_scale, site, "length_scale", plate, morphism),
+            amplitude=self._arg(amplitude, site, "amplitude", plate, morphism),
+            inputs=self._arg(inputs, site, "inputs", plate, morphism),
+            grid_size=grid_size,
+            features=features,
+            jitter=jitter,
+        )
 
     def _class_index(
         self,
@@ -2503,6 +3492,36 @@ def _collect_factor_axes(
                 out[step.name] = tuple(cast(TypeName, index).name for index in indices)
         elif isinstance(step, MarginalizeStep):
             _collect_factor_axes(step.scope, out)
+
+
+def _positioned(
+    base: DistributionValue, pushforward: DistributionValue
+) -> DistributionValue:
+    """A pushforward's base law at the pushforward's positions.
+
+    Parameters
+    ----------
+    base : DistributionValue
+        The base law.
+    pushforward : DistributionValue
+        The pushforward.
+
+    Returns
+    -------
+    DistributionValue
+        The base law plated as the pushforward is, when the pushforward
+        carries the plate; the base law itself when it does.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If both carry a plate.
+    """
+    if pushforward.plate.empty:
+        return base
+    if not base.plate.empty:
+        raise UnsupportedConstruct("qvr-lower", [f"pushforward:plate:{base.name}"])
+    return base.with_(plate=pushforward.plate, result_type=pushforward.result_type)
 
 
 def _site_and_distribution(
@@ -2932,51 +3951,77 @@ def _literal_inverse(matrix: IRArgMatrix) -> IRArgMatrix | None:
     )
 
 
-#: The families an unplated construction of which is planned over its
-#: sample's own event axes, as an ``[over=...]`` clause would name them.
-_SAMPLE_EVENT_FAMILIES: frozenset[str] = frozenset(
-    {"MultivariateNormal", "LowRankMVN", "Wishart"}
-)
+def _unit_axis_source(value: Value) -> Value:
+    """The vector a value lifts by a trailing axis of extent one.
 
-
-def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
-    """Whether a construction is a structured family's.
-
-    A Gaussian process reads its covariance as a kernel argument; a
-    multivariate or matrix normal drawn through a morphism reads its
-    location and scale from inputs the elaboration names after the
-    family's structured arguments. A multivariate normal whose source
-    writes its own arguments under another parameterization, such as a
-    ``scale_tril`` factor, is an ordinary family call.
+    A family parameter that declares ``unit_trailing_axis`` reads a
+    value one rank short as having a trailing axis of extent one; the
+    elaboration writes that reading as the comprehension whose entry at
+    ``i`` is the one-element tensor holding the value's entry at ``i``.
+    A target reads the vector itself.
 
     Parameters
     ----------
-    distribution : DistributionValue
-        The construction.
-    meta : FamilyMeta
-        The family's transpile metadata.
+    value : Value
+        The argument.
+
+    Returns
+    -------
+    Value
+        The lifted vector for such a comprehension, else the value.
+    """
+    if not isinstance(value, Comprehension):
+        return value
+    body = value.body
+    if not (isinstance(body, TensorValue) and len(body.items) == 1):
+        return value
+    entry = body.items[0]
+    if (
+        isinstance(entry, Gather)
+        and isinstance(entry.index, Var)
+        and entry.index.local.name == value.binder.name
+        and value.binder not in free_locals(entry.value)
+    ):
+        return entry.value
+    return value
+
+
+#: The families an unplated construction of which is planned over its
+#: sample's own event axes, as an ``[over=...]`` clause would name them.
+_SAMPLE_EVENT_FAMILIES: frozenset[str] = frozenset(
+    {"MultivariateNormal", "LowRankMVN", "Wishart", "GP"}
+)
+
+
+def _reads_affine_map(value: Value) -> bool:
+    """Whether a value reads a row block of a parameter map.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
 
     Returns
     -------
     bool
-        ``True`` when an argument is a kernel matrix, or the family
-        reads its factors structurally and the construction supplies
-        every structured argument by name.
+        ``True`` when an `AffineMap` occurs in it, under primitives,
+        tensors, gathers, lets and comprehensions.
     """
-    if any(isinstance(value, KernelMatrix) for _, value in distribution.arguments):
+    if isinstance(value, AffineMap):
         return True
-    if distribution.name not in ("GP", "MultivariateNormal", "MatrixNormal"):
-        return False
-    lowering = meta.structured_lowering
-    if lowering is None:
-        return False
-    registry = _REGISTRY_NAMES.get(distribution.name, {})
-    supplied = {name for name, _ in distribution.arguments}
-    return all(
-        registry.get(str(spec.arg_name), str(spec.arg_name)) in supplied
-        for spec in lowering.args
-        if isinstance(spec, StructuredDataArg)
-    )
+    if isinstance(value, PrimitiveApplication):
+        return any(_reads_affine_map(item) for item in value.arguments)
+    if isinstance(value, TensorValue):
+        return any(_reads_affine_map(item) for item in value.items)
+    if isinstance(value, Gather):
+        return _reads_affine_map(value.value) or _reads_affine_map(value.index)
+    if isinstance(value, LetValue):
+        return _reads_affine_map(value.body) or any(
+            _reads_affine_map(binding.value) for binding in value.bindings
+        )
+    if isinstance(value, Comprehension):
+        return _reads_affine_map(value.body)
+    return False
 
 
 def _is_marginal_helper(computation: NamedComputation) -> bool:
@@ -3210,7 +4255,7 @@ def checked_module(
             partial = lower_qvr_to_qiec(module, elaborate_programs=False)
             _check_theory_layer(module, partial)
             _refuse_holes(partial, target)
-            qiec_module = _first_order(partial, target)
+            qiec_module = _target_core(_first_order(partial, target), target)
             validate_module(qiec_module)
             return qiec_module.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
@@ -3220,7 +4265,9 @@ def checked_module(
         ) from error
     _check_theory_layer(module, qiec_module)
     _refuse_holes(qiec_module, target)
-    qiec_module = _first_order(qiec_module, target)
+    # a target draws from a family construction, so each pure law a
+    # program draws from is stated as its construction
+    qiec_module = _target_core(resolve_laws(_first_order(qiec_module, target)), target)
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
@@ -3336,6 +4383,75 @@ def _first_order(module: QiecModule, target: str) -> QiecModule:
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"first-order:{error.computation}"]
         ) from error
+
+
+def _target_core(module: QiecModule, target: str) -> QiecModule:
+    """The first-order module in the numbers and kernels a target computes.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked first-order module.
+    target : str
+        The target.
+
+    Returns
+    -------
+    QiecModule
+        The module with each complex family drawn through the real family
+        its coordinates follow, its complex values pairs of reals where
+        the target has no complex numbers, and each kernel the target
+        does not compute that reads no operand folded to its literal
+        value.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If a complex family's real construction or a complex form's
+        lowering to pairs of reals cannot be stated, naming it.
+    """
+    try:
+        constructed = real_constructions(module)
+    except ComplexLawError as error:
+        kinds = [f"{error.kind}: {error.reason}"]
+        raise UnsupportedConstruct(f"qvr-{target}", kinds) from error
+    return closed_kernel_literals(
+        _real_pairs(constructed, target),
+        lambda kernel: isinstance(
+            TENSOR_KERNELS[kernel].spelling(target), KernelNative
+        ),
+    )
+
+
+def _real_pairs(module: QiecModule, target: str) -> QiecModule:
+    """The module a target reads, its complex values pairs of reals where
+    the target has no complex numbers.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked first-order module.
+    target : str
+        The target.
+
+    Returns
+    -------
+    QiecModule
+        The module itself for a target that declares complex numbers,
+        else its rewrite with every complex value a pair of reals.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If a complex form has no lowering to pairs of reals, naming it.
+    """
+    if capabilities_for_target(target).supports("complex"):
+        return module
+    try:
+        return real_pairs(module)
+    except ComplexPairError as error:
+        kinds = [f"{error.kind}: {error.reason}"]
+        raise UnsupportedConstruct(f"qvr-{target}", kinds) from error
 
 
 def _select_outcome_scope(
@@ -3530,60 +4646,93 @@ spell it ``theta____z``.
 """
 
 
-def target_name(name: str) -> str:
-    """A source name as every target spells it.
+def target_name(name: str, *, target: str | None = None) -> str:
+    """Spell a source name for a rendering target.
 
     Parameters
     ----------
     name : str
         The name, as the reference machine labels it.
+    target : str or None, optional
+        The rendering target. None uses the common spelling.
 
     Returns
     -------
     str
-        The injective spelling `quivers.qiec.names.target_identifier`
-        gives it: each ``$`` a program draw introduced is
-        ``TARGET_NAME_SEPARATOR``, and each qualifier of a generated or
-        imported declaration is spelled with underscores, so
-        `quivers.qiec.names.source_name` reads the name back.
+        An injective identifier that `quivers.qiec.names.source_name`
+        reads back. The common spelling encodes qualifiers and draw
+        separators. Stan also escapes a letter in its reserved ``target``
+        identifier.
     """
+    if target == "stan" and name == "target":
+        # The common encoding never escapes ASCII letters.
+        return f"t{TARGET_ESCAPE}U61Z{TARGET_ESCAPE}rget"
     return target_identifier(name)
 
 
-def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
-    """A plan node with every name spelled as the targets spell it.
+def _stan_needs_escaping(name: str) -> bool:
+    """Whether a name is reserved or contains an authored escape delimiter."""
+    return name == "target" or TARGET_ESCAPE in name
+
+
+def _needs_spelling(name: str, stan_binding: bool) -> bool:
+    """Whether a plan field needs target spelling."""
+    return (
+        "$" in name
+        or MODULE_SEPARATOR in name
+        or (stan_binding and _stan_needs_escaping(name))
+    )
+
+
+def _spelled[NodeT: dx.Model](node: NodeT, target: str) -> NodeT:
+    """Spell names recursively while preserving string literals.
 
     Parameters
     ----------
     node : NodeT
-        The node.
+        The node to spell.
+    target : str
+        The rendering target.
 
     Returns
     -------
     NodeT
-        The node with ``$`` and the module qualifier ``:`` rewritten in
-        every string field and every nested node, a string literal's text
-        excepted.
+        The node with qualified, draw-renamed, and reserved names rewritten.
     """
     if isinstance(node, LetExprString):
         return node
     changes: dict[str, str | dx.Model | tuple[str | dx.Model, ...]] = {}
     for field in type(node).__field_specs__:
         current = getattr(node, field)
+        stan_binding = (
+            target == "stan"
+            and field
+            in {
+                "name",
+                "names",
+                "latent",
+                "via",
+                "param",
+                "var",
+                "size_name",
+                "length_scale",
+                "amplitude",
+                "inputs",
+            }
+            and not isinstance(node, IRArgFamilyRef)
+        )
         if isinstance(current, str):
-            if "$" in current or MODULE_SEPARATOR in current:
-                changes[field] = target_name(current)
+            if _needs_spelling(current, stan_binding):
+                changes[field] = target_name(current, target=target)
         elif isinstance(current, dx.Model):
-            spelled = _spelled(current)
+            spelled = _spelled(current, target)
             if spelled is not current:
                 changes[field] = spelled
         elif isinstance(current, tuple) and current:
             items = tuple(
-                target_name(item)
-                if isinstance(item, str) and ("$" in item or MODULE_SEPARATOR in item)
-                else item
-                if isinstance(item, str)
-                else _spelled(item)
+                target_name(item, target=target)
+                if isinstance(item, str) and _needs_spelling(item, stan_binding)
+                else _spelled(item, target)
                 if isinstance(item, dx.Model)
                 else item
                 for item in current
@@ -3694,8 +4843,149 @@ def _core_source(module: QiecModule, source: Module) -> Module:
         source's structure statements, so the module was not lowered from
         this source.
     """
-    expanded = expand_latent_weights(source, LATENT_WEIGHT_HEADS)
+    expanded = expand_latent_weights(source, LEARNED_KERNEL_FAMILIES)
     return structured_module(expanded, module_structure_layer(module))
+
+
+def _computed_by_field(kernel: TensorKernel, target: str) -> bool:
+    """Whether a target computes each field of a record kernel on its own.
+
+    Parameters
+    ----------
+    kernel : TensorKernel
+        A kernel application.
+    target : str
+        The transpile target.
+
+    Returns
+    -------
+    bool
+        True when the kernel returns a record and the target's spelling
+        names a function for each of its fields; a target that refuses the
+        kernel is left to refuse it where the call is spelled.
+    """
+    spec = TENSOR_KERNELS[kernel.kernel]
+    spelling = spec.spelling(target)
+    return bool(spec.outputs and isinstance(spelling, KernelNative) and spelling.fields)
+
+
+def _record_fields(kernel: TensorKernel) -> tuple[tuple[str, TypeExpr], ...]:
+    """The fields of a record kernel's result, in label order.
+
+    A checked module types the result as a record; a first-order module
+    types it as the product of the fields' types in label order.
+
+    Parameters
+    ----------
+    kernel : TensorKernel
+        An application of a kernel that returns a record.
+
+    Returns
+    -------
+    tuple[tuple[str, TypeExpr], ...]
+        Each field's label and type.
+
+    Raises
+    ------
+    TypeError
+        If the result type is neither a closed record nor a product with
+        one component per field.
+    """
+    labels = tuple(sorted(TENSOR_KERNELS[kernel.kernel].outputs))
+    type_ = kernel.result_type
+    if isinstance(type_, RecordType) and type_.row.tail is None:
+        types = tuple(field.type for field in type_.row.fields)
+    else:
+        types = product_components(type_) or ()
+    if len(types) != len(labels):
+        raise TypeError(
+            f"{kernel.kernel} returns the record {{{', '.join(labels)}}}, not {type_!r}"
+        )
+    return tuple(zip(labels, types, strict=True))
+
+
+def _bound_kernel_operands(
+    value: Value, target: str, stem: str, taken: set[str]
+) -> tuple[tuple[tuple[Local, TensorKernel | Projection], ...], Value]:
+    """Bind the kernel applications a value nests to names of their own.
+
+    A target whose calls take operands whole and return one result (Stan,
+    Turing) computes a kernel only as the whole value of a binding, so
+    every kernel application inside another value is bound first, inner
+    applications before outer ones, in A-normal form. On a target that
+    computes kernels inside expressions, only the operands of a function
+    that states its operands' ranks are bound, so each such operand is a
+    name whose type states its rank. An application under a binder the
+    value introduces stays in place. A field read from a record is bound
+    as well where such a function takes it, since the record's binding
+    states the rank of the whole record and not of its field.
+
+    Parameters
+    ----------
+    value : Value
+        A binding's value.
+    target : str
+        The transpile target.
+    stem : str
+        The binding's name, which the new names extend.
+    taken : set[str]
+        The names in use, extended in place with the new ones.
+
+    Returns
+    -------
+    tuple[tuple[tuple[Local, TensorKernel | Projection], ...], Value]
+        Each new binding in the order it is computed, and the value reading
+        the new names.
+    """
+    whole = (
+        value.value
+        if isinstance(value, Projection) and isinstance(value.value, TensorKernel)
+        else value
+    )
+    scope = set(free_locals(value))
+    positional = target not in KEYWORD_CALL_TARGETS
+    hoisted: list[tuple[Local, TensorKernel | Projection]] = []
+
+    def bound(kernel: TensorKernel | Projection, original: object) -> Value:
+        # The original term's locals decide, since the rebuilt one may
+        # already read names bound here.
+        if not set(free_locals(cast(Value, original))) <= scope:
+            return kernel
+        part = kernel.kernel if isinstance(kernel, TensorKernel) else "field"
+        name = f"{stem}_{part}"
+        suffix = 1
+        while name in taken:
+            suffix += 1
+            name = f"{stem}_{part}_{suffix}"
+        taken.add(name)
+        local = Local(name=name, type=kernel.result_type)
+        hoisted.append((local, kernel))
+        return Var(local=local)
+
+    def rule(original: object, rebuilt: object) -> object:
+        if not isinstance(rebuilt, TensorKernel):
+            return rebuilt
+        if positional:
+            return rebuilt if original is whole else bound(rebuilt, original)
+        spelling = TENSOR_KERNELS[rebuilt.kernel].spelling(target)
+        if not (
+            isinstance(spelling, KernelNative)
+            and spelling.ranks
+            and isinstance(original, TensorKernel)
+        ):
+            return rebuilt
+        arguments = tuple(
+            bound(argument, before)
+            if isinstance(argument, TensorKernel | Projection)
+            else argument
+            for argument, before in zip(
+                rebuilt.arguments, original.arguments, strict=True
+            )
+        )
+        return rebuilt.with_(arguments=arguments)
+
+    rewritten = rewrite(value, rule)
+    return tuple(hoisted), cast(Value, rewritten)
 
 
 __all__ = [

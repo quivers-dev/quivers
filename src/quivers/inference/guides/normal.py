@@ -8,15 +8,102 @@ observed plate's leading batch axis.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
+from typing import cast
 import torch
 import torch.distributions as D
 import torch.nn as nn
+from torch._C._functorch import is_functorch_wrapped_tensor
 
-from quivers.inference.guides.base import _site_attribute
+from quivers._aten_graph import inherits_behaviour
+from quivers._positions import rsample_distribution
 from quivers.continuous.programs import MonadicProgram
-from quivers.inference.guides.base import Guide
+from quivers.inference.guides.base import Guide, GuideDraw, _site_attribute
 from quivers.inference.registry import LatentRegistry, LatentSite
+
+
+_NORMAL_VALUE_VALIDATOR = D.Normal._validate_sample
+
+
+def _packed_log_probs(
+    coordinates: Mapping[str, torch.Tensor], distributions: Mapping[str, D.Normal]
+) -> dict[str, torch.Tensor]:
+    """Score one CPU run's same-precision Normal coordinates together.
+
+    Compatible stock Normal values share a support check. Incompatible
+    validations and failures go through the original site validators.
+    Splitting the density preserves the axes for the site reductions.
+
+    Parameters
+    ----------
+    coordinates : Mapping[str, torch.Tensor]
+        Unconstrained values with one leading run axis, by site.
+    distributions : Mapping[str, torch.distributions.Normal]
+        Normals already checked by their constructors, by site.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        The pointwise log densities at their site's original shapes, or an
+        empty mapping when the existing per-site path handles the inputs.
+    """
+    if len(coordinates) < 2:
+        return {}
+    values = tuple(coordinates.values())
+    normals = tuple(distributions[name] for name in coordinates)
+    device, dtype = values[0].device, values[0].dtype
+    if device.type != "cpu":
+        return {}
+    for value, normal in zip(values, normals, strict=True):
+        if (
+            type(normal) is not D.Normal
+            or normal.batch_shape.numel() != value.numel()
+            or any(
+                t.device != device or t.dtype != dtype
+                for t in (value, normal.loc, normal.scale)
+            )
+        ):
+            return {}
+    checked = tuple(
+        (value, normal)
+        for value, normal in zip(values, normals, strict=True)
+        if normal._validate_args
+    )
+    combined_check = len(checked) == len(values) and all(
+        type(value) is torch.Tensor
+        and value.layout == torch.strided
+        and not is_functorch_wrapped_tensor(value)
+        and value.ndim >= 2
+        and value.shape[0] == 1
+        and normal.batch_shape in (value.shape, value.shape[1:])
+        and not normal.event_shape
+        and normal.support is D.constraints.real
+        and getattr(normal._validate_sample, "__func__", None)
+        is _NORMAL_VALUE_VALIDATOR
+        for value, normal in checked
+    )
+    if not combined_check:
+        for value, normal in checked:
+            normal._validate_sample(value)
+    points = torch.cat([value.flatten(1) for value in values], dim=1)
+    locations = torch.cat([normal.loc.reshape(1, -1) for normal in normals], dim=1)
+    scales = torch.cat([normal.scale.reshape(1, -1) for normal in normals], dim=1)
+    packed = D.Normal(locations, scales, validate_args=False)
+    if combined_check:
+        try:
+            packed._validate_sample(points)
+        except ValueError:
+            combined_check = False
+        if not combined_check:
+            # Raise the original site's error without the packed error as context.
+            for value, normal in checked:
+                normal._validate_sample(value)
+    scores = packed.log_prob(points)
+    split = scores.split(tuple(value.numel() for value in values), dim=1)
+    return {
+        name: score.reshape(value.shape)
+        for name, value, score in zip(coordinates, values, split, strict=True)
+    }
 
 
 class AutoNormalGuide(Guide):
@@ -126,11 +213,14 @@ class AutoNormalGuide(Guide):
         for site in self._registry.sites.values():
             self.register_parameter(
                 _site_attribute("loc_", site.name),
-                nn.Parameter(torch.zeros(site.unconstrained_shape)),
+                cast(nn.Parameter, nn.Parameter(torch.zeros(site.unconstrained_shape))),
             )
             self.register_parameter(
                 _site_attribute("log_scale_", site.name),
-                nn.Parameter(torch.full(site.unconstrained_shape, init_log_scale)),
+                cast(
+                    nn.Parameter,
+                    nn.Parameter(torch.full(site.unconstrained_shape, init_log_scale)),
+                ),
             )
         if initial_values:
             from quivers.inference._initialization import unconstrained_initial_values
@@ -140,6 +230,23 @@ class AutoNormalGuide(Guide):
                     self._registry, initial_values
                 ).items():
                     self._loc(name).copy_(value)
+
+    def graph_state(self) -> Hashable | None:
+        """The guide's class, registry and training flag.
+
+        Sampling and scoring branch only on the registry's sites and the
+        module's mode; the parameters are read at every replay.
+
+        Returns
+        -------
+        Hashable | None
+            The values the guide's methods branch on; ``None`` when a
+            subclass replaces one of them, whose state this class cannot
+            vouch for.
+        """
+        if not inherits_behaviour(type(self), AutoNormalGuide):
+            return None
+        return (type(self), id(self._registry), self.training)
 
     # ------------------------------------------------------------------
     # Variational parameter access
@@ -194,8 +301,34 @@ class AutoNormalGuide(Guide):
     # Sampling
     # ------------------------------------------------------------------
 
+    def _sampling_normal(self, site: LatentSite, batch: int) -> D.Normal:
+        """The checked Normal over a site's unconstrained draw.
+
+        Parameters
+        ----------
+        site : LatentSite
+            Checked support and site geometry.
+        batch : int
+            Number of execution runs.
+
+        Returns
+        -------
+        torch.distributions.Normal
+            The sampling distribution with its execution run axis, if any.
+        """
+        loc = self._loc(site.name)
+        scale = self._scale(site.name)
+        if not site.is_plate:
+            loc = loc.unsqueeze(0).expand(batch, *site.unconstrained_shape)
+            scale = scale.unsqueeze(0).expand(batch, *site.unconstrained_shape)
+        return D.Normal(loc, scale)
+
     def _sample_site(
-        self, site: LatentSite, batch: int
+        self,
+        site: LatentSite,
+        batch: int,
+        *,
+        distribution: D.Normal | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Draw one site's unconstrained and constrained values.
 
@@ -205,21 +338,19 @@ class AutoNormalGuide(Guide):
             Checked support and declared site geometry.
         batch : int
             Number of execution runs.
+        distribution : torch.distributions.Normal | None
+            The checked sampling distribution when the same call scores
+            the draw.
 
         Returns
         -------
         tuple[torch.Tensor, torch.Tensor]
             Unconstrained Normal sample and its constrained image.
         """
-        loc = self._loc(site.name)
-        scale = self._scale(site.name)
-        if site.is_plate:
-            z = D.Normal(loc, scale).rsample()
-        else:
-            # Broadcast against the particle / batch axis.
-            loc_b = loc.unsqueeze(0).expand(batch, *site.unconstrained_shape)
-            scale_b = scale.unsqueeze(0).expand(batch, *site.unconstrained_shape)
-            z = D.Normal(loc_b, scale_b).rsample()
+        normal = (
+            self._sampling_normal(site, batch) if distribution is None else distribution
+        )
+        z = rsample_distribution(normal)
         v, _ = site.constrain(z)
         return z, v
 
@@ -242,6 +373,50 @@ class AutoNormalGuide(Guide):
             _, v = self._sample_site(site, batch)
             result[site.name] = v
         return result
+
+    def rsample_strata(self, x: torch.Tensor) -> tuple[GuideDraw, ...]:
+        """Score a single draw with the Normals that produced it.
+
+        The score follows the support inverse and validates its resulting
+        unconstrained value, as an independent scoring call does. Each
+        Normal's parameters were checked when sampling, so the score can
+        read the same parameters without checking them again.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Execution input carrying the leading run axis.
+
+        Returns
+        -------
+        tuple[GuideDraw, ...]
+            One draw and its constrained-space density.
+        """
+        runs = int(x.shape[0])
+        if (
+            runs == 0
+            or not inherits_behaviour(type(self), AutoNormalGuide)
+            or any(
+                name in vars(self) for name in ("rsample", "log_prob", "_sample_site")
+            )
+        ):
+            return super().rsample_strata(x)
+        sites: dict[str, torch.Tensor] = {}
+        distributions: dict[str, D.Normal] = {}
+        for site in self._registry.sites.values():
+            distribution = self._sampling_normal(site, runs)
+            _, sites[site.name] = self._sample_site(
+                site, runs, distribution=distribution
+            )
+            distributions[site.name] = distribution
+        log_density = self._score_sites(x, sites, distributions)
+        return (
+            GuideDraw(
+                sites=sites,
+                log_density=log_density,
+                log_weight=torch.zeros((), device=x.device, dtype=log_density.dtype),
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Log-density
@@ -284,12 +459,56 @@ class AutoNormalGuide(Guide):
         ValueError
             If a value is neither one per run nor one the runs share.
         """
+        return self._score_sites(x, sites)
+
+    def _score_sites(
+        self,
+        x: torch.Tensor,
+        sites: dict[str, torch.Tensor],
+        distributions: Mapping[str, D.Normal] | None = None,
+    ) -> torch.Tensor:
+        """Score the guide's sites after mapping them to unconstrained space.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Execution input carrying the leading run axis.
+        sites : dict[str, torch.Tensor]
+            The constrained site values.
+        distributions : Mapping[str, torch.distributions.Normal] | None
+            Normals checked during the draw, when it and the score share
+            a call.
+
+        Returns
+        -------
+        torch.Tensor
+            The constrained-space density for each run.
+
+        Raises
+        ------
+        KeyError
+            If a site is missing.
+        ValueError
+            If a site does not match the run layout or support.
+        """
         runs = int(x.shape[0])
         coordinates = self._registry.unconstrain_runs(sites, runs)
+        packed = (
+            _packed_log_probs(coordinates.unconstrained, distributions)
+            if distributions is not None and runs == 1
+            else {}
+        )
         total = torch.zeros(runs, device=x.device)
         for site in self._registry.sites.values():
-            z = coordinates.unconstrained[site.name]
-            log_q_z = D.Normal(self._loc(site.name), self._scale(site.name)).log_prob(z)
+            log_q_z = packed.get(site.name)
+            if log_q_z is None:
+                z = coordinates.unconstrained[site.name]
+                normal = (
+                    D.Normal(self._loc(site.name), self._scale(site.name))
+                    if distributions is None
+                    else distributions[site.name]
+                )
+                log_q_z = normal.log_prob(z)
             terms = log_q_z.sum(-1) + coordinates.log_abs_det[site.name]
             if site.is_plate:
                 terms = self._plate_run_totals(site, terms)

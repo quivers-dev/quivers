@@ -1,0 +1,7 @@
+object Dim : FinSet 2
+object Obs : Real 2
+program complexnormal_fixture : Obs -> Obs
+    let mu = [complex(0.0, 1.0), complex(1.0, -0.5)]
+    let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
+    return z
+export complexnormal_fixture

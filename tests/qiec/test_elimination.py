@@ -15,7 +15,8 @@ import torch
 
 from quivers._values import HeldValue
 from quivers.continuous import MonadicProgram
-from quivers.dsl import Compiler, loads, parse
+from quivers.dsl import Compiler, check_module_language, loads, parse
+from quivers.dsl.modules import interpret_source
 from quivers.qiec import run_named
 from quivers.qiec.elimination import (
     EliminationError,
@@ -26,6 +27,8 @@ from quivers.qiec.elimination import (
 )
 from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.terms import Case, ConstructorValue
+from quivers.qiec.types import AbstractAxisExtent, VariantType
+from tests.dsl.test_alphabets_in_generic_code import _COMPOSE
 from tests.dsl.test_function_values import (
     COLLECTIONS,
     DYNAMIC,
@@ -137,6 +140,21 @@ def test_a_first_order_module_is_its_own_translation() -> None:
     module = _module("define main() : Real !{} =\n    return 1.0\n")
     assert is_first_order(module)
     assert first_order_module(module) is module
+
+
+def test_first_order_translation_erases_a_variant_inside_an_abstract_shape() -> None:
+    """A functor's comprehension and its tensor type use the same axis."""
+    module = check_module_language(interpret_source(_COMPOSE))
+    assert module is not None
+    assert any(
+        isinstance(node, AbstractAxisExtent) and isinstance(node.axis, VariantType)
+        for node in nodes(module)
+    )
+
+    translated = first_order_module(module)
+    assert is_first_order(translated)
+    assert any(isinstance(node, AbstractAxisExtent) for node in nodes(translated))
+    assert not any(isinstance(node, VariantType) for node in nodes(translated))
 
 
 def test_a_program_applies_closures_passed_through_a_generic_family() -> None:

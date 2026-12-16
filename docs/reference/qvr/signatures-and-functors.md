@@ -20,7 +20,11 @@ and its soundness argument.
 | `deduction G : A -> B` | a deduction by its header |
 | `alphabet A` | an enumerated object whose symbols and size the matching module chooses |
 | `relation R [algebra=markov]` with tapes and optional weights | a relation's algebra, ordered input and output alphabets, and weights record |
-| `family F : Type` with constructors, `effect`, `instance`, `effect_law`, `object`, `record`, `index` | the declaration itself, which a matching module states identically |
+| `program p(x : T) : A -> B [effects = [Sample]] returns U` | a program by its header, the effects it may perform, and the type of its value |
+| `morphism f : A -> B [role = parameter]` | a morphism by its type and the options stated |
+| `module M : S` | a nested module that matches the signature `S` |
+| `include S` | every item, law, and constraint of the signature `S` |
+| any other declaration | the declaration itself, which a matching module states identically |
 
 <!-- compile: standalone -->
 ```qvr
@@ -31,16 +35,78 @@ signature WorldModel
 ```
 
 A signature's items are not exported one by one: a module matches the signature when it exports
-all of them. A family without constructors, a computation without a body, or a deduction without
-rules outside a signature is refused (`signature-item`): it specifies an item and declares nothing.
-In a module, `family T : Type = U` names the type `U`, and every use of `T` reads `U`.
+all of them. A family without constructors, a computation without a body, a deduction without
+rules, or a program without a body outside a signature is refused (`signature-item`): it specifies
+an item and declares nothing. In a module, `family T : Type = U` names the type `U`, and every use
+of `T` reads `U`.
+
+### Programs, morphisms, and nested modules
+
+A `program` item states a program's static binders, value parameters, domain, and codomain, as its
+header would. The module's program matches when its header is the same up to renaming of binders.
+An `effects = [...]` option bounds the effects the program may perform, `effects = Pure` admits
+none, and an omitted option admits any; the module's program is refused when it performs an effect
+outside the bound, counting the effects of the programs and computations it calls. `returns U`
+states the type of the program's value. Generic code runs the parameter's program like any other:
+
+<!-- compile: standalone -->
+```qvr
+object Row : FinSet 4
+
+signature Drawing
+    program draw(scale : Real) : Row -> Row [effects = [Sample]] returns Real
+
+module Model : Drawing
+    export program draw(scale : Real) : Row -> Row
+        let z <- sample Normal(loc=0.0, scale=scale)
+        return z
+
+module Use(D : Drawing)
+    export program top : Row -> Row
+        let a <- D.draw(2.0)
+        observe y : Row <- Normal(loc=a, scale=1.0)
+        return y
+
+module Applied = Use(Model)
+```
+
+A `morphism` item without an initializer states a morphism's type and options; the module's
+morphism matches when its domain and codomain are the same and every option the item states has the
+stated value. A `module M : S` item is matched by an exported nested module that matches `S`, and
+generic code reaches its items as `P.M.name`. A nested module sealed by ascription keeps its
+abstract families abstract.
+
+### Inclusion
+
+`include S` makes the items, laws, and constraints of `S` items of the including signature, so a
+signature can be built from smaller ones:
+
+<!-- compile: standalone -->
+```qvr
+signature Carrier
+    family T : Type
+    define zero() : T !{}
+
+signature Monoid
+    include Carrier
+    define plus(a : T, b : T) : T !{}
+```
+
+An item reached twice through the same declaration is one item, and two included abstract families
+of one name and kind are one family, so `include Carrier` and `include Unit` share `T` when each
+declares it abstractly. A signature's own `family T : Type = Int`, or a family with constructors,
+refines an included abstract `T`. Any other name declared twice is refused (`signature-item`), and a
+signature that includes itself, directly or through others, is refused (`module-recursion`).
 
 ### Alphabet and relation interfaces
 
-An `alphabet A` item matches an exported enumerated object such as `object A : {a, ab, bb}`.
+An `alphabet A` item matches an exported enumerated object such as `object A : {a, ab, bb}`, or
+an index sort whose constructors take no arguments, such as `index A = Early | Late`.
 Its symbol type and nominal tensor axis are available when checking generic code. For instance,
 `Real[A]` gives one entry per symbol and has a different type from `Real[B]` for another alphabet
-`B`. The matching module determines the symbols, their order, and the size of the axis.
+`B`. The matching module determines the symbols, their order, and the size of the axis. Generic
+code may build variants, records, and families over its alphabets and use them as axes;
+[abstract alphabets](finite-axes.md#abstract-alphabets) gives the rules.
 
 A relation item states its algebra and the ordered input and output tapes. An optional
 `weights : {...}` line gives the exact live weights record. Omitting it specifies an empty record.

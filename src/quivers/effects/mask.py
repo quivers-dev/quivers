@@ -41,15 +41,8 @@ class MaskHandler(EffectHandler):
         tuple[Installation, ...]
             The transformer.
         """
-        mask = self.mask
-        if (
-            not run.vectorized
-            and run.runs > 1
-            and mask.dim() >= 1
-            and int(mask.shape[0]) == run.runs
-        ):
-            # A mask laid out one entry per run gates each run by its own.
-            mask = mask[run.run_index : run.run_index + 1]
+        # A mask laid out one entry per run gates each run by its own.
+        mask = run.run_entry(self.mask)
 
         def masked(weight: object) -> object:
             """Mask one contribution.

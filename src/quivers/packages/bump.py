@@ -326,10 +326,42 @@ def diff_interfaces(old: PackageInterface, new: PackageInterface) -> InterfaceDi
     )
 
 
+def symbol_change_level(old: InterfaceSymbol, new: InterfaceSymbol) -> ChangeLevel:
+    """The level the interface diff rules give the change from one symbol to another.
+
+    The two symbols are compared as a one-symbol interface diff, whatever
+    their paths: a change of kind, type, effect row, support, or index type
+    is major; a changed body of a program fit to data is minor; any other
+    change of body or identity is a patch; equal symbols are ``none``. A
+    site or data parameter whose body alone changed is a patch here (in a
+    whole-interface diff it follows its program's own change).
+
+    Parameters
+    ----------
+    old : InterfaceSymbol
+        The earlier symbol.
+    new : InterfaceSymbol
+        The later symbol.
+
+    Returns
+    -------
+    ChangeLevel
+        ``major``, ``minor``, ``patch``, or ``none``.
+    """
+    if _facts(old, new):
+        return "major"
+    if old.body != new.body:
+        return "minor" if old.fitted or new.fitted else "patch"
+    if old.identity != new.identity:
+        return "patch"
+    return "none"
+
+
 __all__ = [
     "BumpError",
     "ChangeCategory",
     "InterfaceChange",
     "InterfaceDiff",
     "diff_interfaces",
+    "symbol_change_level",
 ]

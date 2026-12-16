@@ -57,7 +57,7 @@ from __future__ import annotations
 
 from quivers.transpile.renderers._ranks import factor_axis_name
 
-from quivers.transpile.renderers._ranks import let_event_rank
+from quivers.transpile.renderers._ranks import let_event_rank, record_kernel_field
 
 from typing import Protocol, runtime_checkable
 
@@ -66,6 +66,7 @@ from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprCall,
     LetExprFactor,
+    LetExprImaginary,
     LetExprIndex,
     LetExprLambda,
     LetExprList,
@@ -79,7 +80,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.let_expressions import LetFactorBinder, LetFactorCase
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
-from quivers.transpile._builtin_spellings import native_path
+from quivers.transpile._builtin_spellings import kernel_field_path, native_path
 from quivers.transpile.ir import (
     IRArg,
     LetAffineSource,
@@ -268,6 +269,7 @@ _AXIS_REDUCING_CALLS: dict[str, str] = {
     "prod": "prod",
     "max": "maximum",
     "min": "minimum",
+    "logsumexp": "logsumexp",
 }
 
 
@@ -328,7 +330,7 @@ def let_expr_has_axis_reduction(ctx: _JlShapeView, expr: LetExprNode) -> bool:
         if (
             expr.func in _AXIS_REDUCING_CALLS
             and len(expr.args) == 1
-            and infer_array_rank(ctx, expr.args[0]) >= 1
+            and (expr.func == "logsumexp" or infer_array_rank(ctx, expr.args[0]) >= 1)
         ):
             # Under `@.` a reduction of a vector, a list literal
             # included, would reduce each entry alone.
@@ -378,7 +380,7 @@ def infer_array_rank(ctx: _JlShapeView, expr: LetExprNode) -> int:
     tell a value that already spans its plate from a scalar the plate
     replicates.
     """
-    if isinstance(expr, (LetExprLiteral, LetExprString)):
+    if isinstance(expr, (LetExprLiteral, LetExprImaginary, LetExprString)):
         return 0
     if isinstance(expr, LetExprVar):
         return ctx.name_array_rank.get(expr.name, 0)
@@ -425,6 +427,13 @@ def _render(ctx: _JlState, expr: LetExprNode) -> tuple[str, str]:
     parents can populate ``chose-alt-child-kinds`` accurately."""
     if isinstance(expr, LetExprLiteral):
         return _emit_literal(ctx, expr.value, integral=expr.integral)
+    if isinstance(expr, LetExprImaginary):
+        # ``complex(0.0, v)``: the value of Julia's ``v * im``.
+        return _emit_call(
+            ctx,
+            "complex",
+            (LetExprLiteral(value=0.0), LetExprLiteral(value=expr.value)),
+        )
     if isinstance(expr, LetExprString):
         return _emit_string(ctx, expr.value)
     if isinstance(expr, LetExprVar):
@@ -436,6 +445,19 @@ def _render(ctx: _JlState, expr: LetExprNode) -> tuple[str, str]:
     if isinstance(expr, LetExprCall):
         return _emit_call(ctx, expr.func, expr.args)
     if isinstance(expr, LetExprIndex):
+        field = record_kernel_field(expr)
+        if field is not None:
+            # A field of a record kernel is computed by its own function.
+            call, position = field
+            callee_vid, callee_kind = _emit_identifier(
+                ctx, ".".join(kernel_field_path(ctx.target, call.func, position))
+            )
+            al_vid = _emit_argument_list(ctx, tuple(_render(ctx, a) for a in call.args))
+            vid = ctx.v(ctx.fresh("ce"), "call_expression")
+            ctx.constraint(vid, "chose-alt-child-kinds", f"{callee_kind} argument_list")
+            ctx.e(vid, callee_vid, "child_of")
+            ctx.e(vid, al_vid, "child_of")
+            return vid, "call_expression"
         return _emit_index(ctx, expr)
     if isinstance(expr, LetExprList):
         return _emit_vector(ctx, tuple(_render(ctx, item) for item in expr.items))
@@ -510,21 +532,30 @@ def _emit_literal(
 
 
 def _emit_string(ctx: _JlState, text: str) -> tuple[str, str]:
-    """Emit a `string_literal` whose single `content` child carries
-    the unescaped text body.
+    """Emit a double-quoted `string_literal` as one token.
 
-    The Julia tree-sitter grammar models a double-quoted string as
-    `string_literal -> '"' content '"'`; the fingerprint
-    ``'" "'`` selects the double-quoted alternative and the
-    `content` vertex's `literal-value` slot holds the text body.
+    The literal is written whole, quotes included, so the emitter lays
+    out no separator between the quotes and the text; a backslash, a
+    double quote and a dollar sign, which Julia would read as an escape,
+    the literal's end and an interpolation, are escaped.
+
+    Parameters
+    ----------
+    ctx : _JlState
+        The render's state.
+    text : str
+        The string's value.
+
+    Returns
+    -------
+    tuple[str, str]
+        The vertex and its kind, ``string_literal``.
     """
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+    token = f'"{escaped}"'
     vid = ctx.v(ctx.fresh("sl"), "string_literal")
-    ctx.constraint(vid, "chose-alt-fingerprint", '" "')
-    ctx.constraint(vid, "chose-alt-child-kinds", "content")
-    content = ctx.v(ctx.fresh("sc"), "content")
-    ctx.lit(content, text)
-    ctx.constraint(content, "chose-alt-fingerprint", text)
-    ctx.e(vid, content, "child_of")
+    ctx.lit(vid, token)
+    ctx.constraint(vid, "chose-alt-fingerprint", token)
     return vid, "string_literal"
 
 
@@ -717,11 +748,17 @@ def _emit_call(
         return _emit_tower_row_reduction(ctx, func, args[0])
     if _reduces_named_axis(ctx, func, args):
         return _emit_axis_reduction(ctx, func, args[0], infer_array_rank(ctx, args[0]))
-    if func in _AXIS_REDUCING_CALLS and len(args) == 1 and ctx.dotted:
+    if (
+        func in _AXIS_REDUCING_CALLS
+        and len(args) == 1
+        and (ctx.dotted or func == "logsumexp")
+    ):
         # A reduction of a vector reduces it whole; broadcasting the
         # call would apply it to each entry and reduce nothing.
         rendered_argument = _render(ctx, args[0])
-        callee_vid, _callee_kind = _emit_identifier(ctx, _AXIS_REDUCING_CALLS[func])
+        callee_vid, _callee_kind = _emit_identifier(
+            ctx, _reduction_name(ctx.target, func)
+        )
         al_vid = _emit_argument_list(ctx, (rendered_argument,))
         vid = ctx.v(ctx.fresh("ce"), "call_expression")
         ctx.constraint(vid, "chose-alt-child-kinds", "identifier argument_list")
@@ -865,10 +902,34 @@ def _reduces_named_axis(
         and len(args) == 1
         and not _is_tower(ctx, args[0])
         and (
-            let_event_rank(args[0], ctx.name_event_rank) > 0
-            or infer_array_rank(ctx, args[0]) >= 2
+            infer_array_rank(ctx, args[0]) >= 2
+            or (
+                func != "logsumexp" and let_event_rank(args[0], ctx.name_event_rank) > 0
+            )
         )
     )
+
+
+def _reduction_name(target: str, func: str) -> str:
+    """Resolve a reduction in the target's Julia namespace.
+
+    Parameters
+    ----------
+    target : str
+        The Julia renderer.
+    func : str
+        The QVR reduction primitive.
+
+    Returns
+    -------
+    str
+        The qualified StatsFuns function for log-sum-exp or the Julia
+        name of another built-in reduction.
+    """
+    if func == "logsumexp":
+        package = {"turing": "Turing", "gen": "Gen"}[target]
+        return f"{package}.Distributions.StatsFuns.logsumexp"
+    return _AXIS_REDUCING_CALLS[func]
 
 
 def _emit_tower_row_reduction(
@@ -910,7 +971,7 @@ def _emit_tower_row_reduction(
             ],
         )
     rendered = _render(ctx, arg)
-    callee_vid, _callee_kind = _emit_identifier(ctx, _AXIS_REDUCING_CALLS[func])
+    callee_vid, _callee_kind = _emit_identifier(ctx, _reduction_name(ctx.target, func))
     al_vid = _emit_argument_list(ctx, (rendered,))
     vid = ctx.v(ctx.fresh("ce"), "broadcast_call_expression")
     ctx.constraint(vid, "chose-alt-child-kinds", "identifier argument_list")
@@ -949,7 +1010,7 @@ def _emit_axis_reduction(
     tuple[str, str]
         The reduction's vertex and kind.
     """
-    julia_func = _AXIS_REDUCING_CALLS[func]
+    julia_func = _reduction_name(ctx.target, func)
     outer = ctx.dotted
     ctx.dotted = True
     rendered = _render(ctx, arg)
@@ -1492,7 +1553,9 @@ def nested_tower_names(ir: IRProgram) -> frozenset[str]:
     `matrix_expression` separates its columns with whitespace alone
     and a synthesised schema carries no interstitial text to place it;
     a one-binder factor whose entry is a list literal nests the same
-    way. A subscript into such a name thus reads one axis at a time.
+    way, as does a list of list literals. A subscript into such a name
+    thus reads one axis at a time, and a family that takes one whole
+    reads it through `qvr_dense`.
     """
     out: set[str] = set()
     _walk_for_towers(ir.body, out)
@@ -1500,11 +1563,12 @@ def nested_tower_names(ir: IRProgram) -> frozenset[str]:
 
 
 def _walk_for_towers(body: tuple[IRNode, ...], out: set[str]) -> None:
-    """Collect factor bindings an emit nests over an IR body.
+    """Collect the bindings an emit nests over an IR body.
 
-    A factor over several binders nests one level per binder, and a
-    factor whose entry is a list literal (a row per binder value, as
-    `concat` and `slice` of a table elaborate) nests the list inside.
+    A factor over several binders nests one level per binder, a factor
+    whose entry is a list literal (a row per binder value, as `concat`
+    and `slice` of a table elaborate) nests the list inside, and a list
+    of list literals nests one level per list.
     """
     for node in body:
         if isinstance(node, IRDeterministic) and isinstance(node.expr, LetExprFactor):
@@ -1512,6 +1576,14 @@ def _walk_for_towers(body: tuple[IRNode, ...], out: set[str]) -> None:
                 len(node.expr.binders) > 1 or isinstance(node.expr.body, LetExprList)
             ):
                 out.add(node.name)
+        elif (
+            isinstance(node, IRDeterministic)
+            and isinstance(node.expr, LetExprList)
+            and node.expr.items
+            and all(isinstance(item, LetExprList) for item in node.expr.items)
+        ):
+            # A list of lists is a vector of vectors too.
+            out.add(node.name)
         elif isinstance(node, IRMarginalize):
             _walk_for_towers(node.scope, out)
 

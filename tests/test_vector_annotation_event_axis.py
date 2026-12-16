@@ -5,7 +5,8 @@
 argument makes the annotation a plate whatever its length, and a draw that
 means one point over ``K`` with a list argument states ``[over=K]``. A draw
 whose event size nothing determines is refused at compile time with its
-location, never sized by a default.
+location, never sized by a default; a simplex family whose scalar
+parameters fix no width takes it from the annotation.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import torch
 import torch.distributions as D
 
 from quivers.dsl import loads
-from quivers.dsl.compiler._prelude import CompileError
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference import trace
 
 HEAD = """
@@ -109,10 +110,57 @@ def test_explicit_one_coordinate_codomain_fixes_the_singleton_simplex() -> None:
     assert checked.log_joint == 0.0
 
 
-def test_a_vector_family_the_runtime_cannot_size_is_refused_at_its_draw() -> None:
-    with pytest.raises(CompileError, match="one variate over 'K'") as raised:
-        _program("let w : K <- sample LogisticNormal(loc=0.0, scale=1.0)")
-    assert "line 7" in str(raised.value)
+def test_a_simplex_family_whose_event_nothing_sizes_is_refused_at_its_draw() -> None:
+    with pytest.raises(QiecDiagnosticError, match="LogisticNormal") as raised:
+        _program("let w <- sample LogisticNormal(loc=0.3, scale=0.8)")
+    assert ":7:" in str(raised.value)
+
+
+def test_a_singleton_simplex_family_scores_its_unique_point() -> None:
+    program = loads(
+        HEAD.replace("FinSet 5", "FinSet 1").format(
+            step="let w : K <- sample LogisticNormal(loc=0.3, scale=0.8)"
+        )
+    )
+    point = torch.ones(1, dtype=torch.float64)
+    compiled = program.morphism.log_joint(
+        torch.zeros(1, 1, dtype=torch.float64), {"w": point}
+    )
+    assert float(compiled.sum()) == 0.0
+    assert float(program.run("p", data={}, sites={"w": (1.0,)}).log_joint) == 0.0
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "let w : K <- sample LogisticNormal(loc=0.3, scale=0.8)",
+        "let w <- sample LogisticNormal(loc=0.3, scale=0.8) [over=K]",
+    ],
+)
+def test_a_simplex_family_with_scalar_parameters_is_sized_by_its_event_axis(
+    step: str,
+) -> None:
+    # LogisticNormal's scalar loc and scale spread over the K - 1
+    # stick-breaking coordinates of a point of the K-simplex.
+    program = _program(step)
+    assert _checked_shape(program) == (5,)
+    point = torch.tensor([0.1, 0.2, 0.3, 0.15, 0.25], dtype=torch.float64)
+    expected = D.LogisticNormal(
+        torch.full((4,), 0.3, dtype=torch.float64),
+        torch.full((4,), 0.8, dtype=torch.float64),
+    ).log_prob(point)
+    compiled = program.morphism.log_joint(
+        torch.zeros(1, 1, dtype=torch.float64), {"w": point}
+    )
+    torch.testing.assert_close(compiled.sum(), expected)
+    checked = program.run("p", data={}, sites={"w": tuple(point.tolist())})
+    torch.testing.assert_close(
+        torch.as_tensor(checked.log_joint, dtype=torch.float64), expected
+    )
+    drawn = trace(program.morphism, torch.zeros(2, 1, dtype=torch.float64))
+    value = drawn.sites["w"].value
+    assert tuple(value.shape) == (2, 5)
+    torch.testing.assert_close(value.sum(-1), torch.ones(2, dtype=torch.float64))
 
 
 @pytest.mark.parametrize(

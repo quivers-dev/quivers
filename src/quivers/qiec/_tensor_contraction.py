@@ -20,7 +20,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.types import REAL
+from quivers.qiec.types import COMPLEX, REAL
 
 
 def _indexed_local(value: Value) -> tuple[Local, tuple[Local, ...]] | None:
@@ -51,7 +51,7 @@ type _Operand = tuple[Local, tuple[int, ...]]
 @lru_cache(maxsize=256)
 def _operands(
     term: Reduction | Comprehension,
-) -> tuple[_Operand, _Operand] | None:
+) -> tuple[_Operand, _Operand, bool] | None:
     """Recognize the checked batch, row, shared, and optional column axes.
 
     Matching the full type extents prevents a contraction over a prefix,
@@ -64,8 +64,9 @@ def _operands(
 
     Returns
     -------
-    tuple[_Operand, _Operand] or None
-        The two source variables and their required shapes if the term matches.
+    tuple[_Operand, _Operand, bool] or None
+        The two source variables, their expected shapes, and whether
+        the contraction multiplies Complex values.
     """
     axes: list[Comprehension] = []
     aliases: dict[Local, tuple[Local, tuple[Local, ...]]] = {}
@@ -90,7 +91,7 @@ def _operands(
     product = shared.body
     if (
         not isinstance(product, PrimitiveApplication)
-        or product.name != "mul_real"
+        or product.name not in ("mul_real", "mul_complex")
         or len(product.arguments) != 2
     ):
         return None
@@ -111,33 +112,40 @@ def _operands(
         return None
     left_indices = (*left_prefix, *left_indices)
     right_indices = (*right_prefix, *right_indices)
+    complex_ = product.name == "mul_complex"
+    field = COMPLEX if complex_ else REAL
     left_type = tensor_shape(left_local.type)
     right_type = tensor_shape(right_local.type)
     if (
         left_type is None
-        or left_type[0] != REAL
+        or left_type[0] != field
         or not left_type[1]
         or right_type is None
-        or right_type[0] != REAL
+        or right_type[0] != field
         or not right_type[1]
     ):
         return None
     left_extents = left_type[1]
     right_extents = right_type[1]
-    batch = max(0, len(right_extents) - 2)
-    if batch and (
-        len(left_extents) != batch + 2 or left_extents[:batch] != right_extents[:batch]
+    right_batch = right_extents[:-2]
+    left_batch = left_extents[:-2] if right_batch else ()
+    batch = max((left_batch, right_batch), key=len)
+    if any(
+        group and group != batch[-len(group) :] for group in (left_batch, right_batch)
     ):
         return None
-    lead = len(left_extents) - 1
+    leading = (*batch, *left_extents[len(left_batch) : -1])
     binders = tuple(axis.binder for axis in axes)
+    left_start = len(batch) - len(left_batch)
+    right_start = len(batch) - len(right_batch)
     if (
         tuple(axis.extent for axis in axes)
-        != (*left_extents[:-1], *right_extents[batch + 1 :])
+        != (*leading, *right_extents[len(right_batch) + 1 :])
         or shared.extent != left_extents[-1]
-        or shared.extent != right_extents[batch]
-        or left_indices != (*binders[:lead], shared.binder)
-        or right_indices != (*binders[:batch], shared.binder, *binders[lead:])
+        or shared.extent != right_extents[len(right_batch)]
+        or left_indices != (*binders[left_start : len(leading)], shared.binder)
+        or right_indices
+        != (*binders[right_start : len(batch)], shared.binder, *binders[len(leading) :])
     ):
         return None
 
@@ -146,7 +154,39 @@ def _operands(
     # Empty comprehensions have their own scalar-evaluator gradient behavior.
     if left_shape is None or right_shape is None or 0 in (*left_shape, *right_shape):
         return None
-    return (left_local, left_shape), (right_local, right_shape)
+    return (left_local, left_shape), (right_local, right_shape), complex_
+
+
+def _dense_operand(
+    value: object, shape: tuple[int, ...], *, complex_: bool
+) -> torch.Tensor | None:
+    """Find a dense contraction operand of the checked shape and numeric field.
+
+    Parameters
+    ----------
+    value : object
+        The value bound to the operand variable.
+    shape : tuple[int, ...]
+        The extents of its checked type.
+    complex_ : bool
+        Whether the operand is Complex.
+
+    Returns
+    -------
+    torch.Tensor or None
+        The tensor when native matmul can read it, else None.
+    """
+    if not complex_:
+        return dense_floating_tensor(value, shape)
+    if (
+        isinstance(value, torch.Tensor)
+        and value.is_complex()
+        and not value.is_nested
+        and value.layout == torch.strided
+        and tuple(value.shape) == shape
+    ):
+        return value
+    return None
 
 
 def dense_contraction(
@@ -170,16 +210,16 @@ def dense_contraction(
     operands = _operands(term)
     if operands is None:
         return None
-    (left_local, left_shape), (right_local, right_shape) = operands
-    left = dense_floating_tensor(environment.get(left_local), left_shape)
-    right = dense_floating_tensor(environment.get(right_local), right_shape)
+    (left_local, left_shape), (right_local, right_shape), complex_ = operands
+    left = _dense_operand(environment.get(left_local), left_shape, complex_=complex_)
+    right = _dense_operand(environment.get(right_local), right_shape, complex_=complex_)
     if (
         left is None
         or right is None
         or left.device != right.device
         or left.dtype != right.dtype
         or (
-            left.dtype == torch.float32
+            left.dtype in (torch.float32, torch.complex64)
             and torch.get_float32_matmul_precision() != "highest"
         )
     ):

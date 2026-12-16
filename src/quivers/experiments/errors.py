@@ -22,6 +22,8 @@ type ExperimentErrorCode = Literal[
     "experiment-record",
     "experiment-upstream",
     "experiment-report",
+    "experiment-null",
+    "experiment-evidence",
     "qiec-hole",
     "evidence-missing",
     "evidence-stale",

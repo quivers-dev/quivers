@@ -70,6 +70,15 @@ SAMPLEABLE_CONSTRUCTOR = builtin_constructor("Sampleable", ELEMENT_BINDER)
 TENSOR_CONSTRUCTOR = builtin_constructor("Tensor", ELEMENT_BINDER, SHAPE_BINDER)
 """``Tensor[A](shape)``: an array of ``A`` with a static shape index."""
 
+BIJECTION_CONSTRUCTOR = builtin_constructor(
+    "Bijection",
+    ELEMENT_BINDER,
+    IndexBinder(name="domain", sort=ShapeSort()),
+    IndexBinder(name="codomain", sort=ShapeSort()),
+)
+"""``Bijection[A](domain, codomain)``: a bijection from values of ``A`` of
+the domain shape onto values of ``A`` of the codomain shape."""
+
 LOG_WEIGHT = TypeApplication(constructor=builtin_constructor("LogWeight"))
 """``LogWeight``: a log-density contribution."""
 
@@ -78,6 +87,7 @@ BUILTIN_TYPE_CONSTRUCTORS: dict[str, TypeConstructorRef] = {
     "Sampleable": SAMPLEABLE_CONSTRUCTOR,
     "Tensor": TENSOR_CONSTRUCTOR,
     "LogWeight": LOG_WEIGHT.constructor,
+    "Bijection": BIJECTION_CONSTRUCTOR,
 }
 """The canonical names a source type may refer to without declaring them."""
 
@@ -297,6 +307,7 @@ __all__ = [
     "COMPUTE_APPLY",
     "PARAM",
     "PARAM_GET",
+    "BIJECTION_CONSTRUCTOR",
     "BUILTIN_TYPE_CONSTRUCTORS",
     "ELEMENT",
     "ELEMENT_BINDER",

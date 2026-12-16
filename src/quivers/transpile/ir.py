@@ -29,12 +29,24 @@ from typing import Literal
 import didactic.api as dx
 import math
 import torch.distributions.constraints as _constraints
+
+from quivers.continuous._complex import (
+    complex_number,
+    complex_vector,
+    hermitian_positive_definite,
+)
 from torch.distributions.constraints import Constraint
 
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprNode,
 )
-from quivers.transpile.qiec_ir import IRQiecId, IRQiecModule, IRQiecStatic, IRQiecValue
+from quivers.transpile.qiec_ir import (
+    IRQiecId,
+    IRQiecModule,
+    IRQiecNamedComputation,
+    IRQiecStatic,
+    IRQiecValue,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +358,33 @@ class CSPositiveInteger(ConstraintSpec):
         return _constraints.positive_integer
 
 
+class CSComplex(ConstraintSpec):
+    """`ComplexNumber()`: a complex scalar, the carrier of complex values."""
+
+    kind: Literal["complex"] = "complex"
+
+    def to_constraint(self) -> Constraint:
+        return complex_number
+
+
+class CSComplexVector(ConstraintSpec):
+    """`ComplexVector()`: vectors of complex numbers."""
+
+    kind: Literal["complex_vector"] = "complex_vector"
+
+    def to_constraint(self) -> Constraint:
+        return complex_vector
+
+
+class CSHermitianPositiveDefinite(ConstraintSpec):
+    """`HermitianPositiveDefinite()`: Hermitian positive-definite matrices."""
+
+    kind: Literal["hermitian_positive_definite"] = "hermitian_positive_definite"
+
+    def to_constraint(self) -> Constraint:
+        return hermitian_positive_definite
+
+
 def from_constraint(c: Constraint) -> ConstraintSpec:
     """Convert a torch `Constraint` into a `ConstraintSpec` variant.
 
@@ -370,6 +409,12 @@ def from_constraint(c: Constraint) -> ConstraintSpec:
     """
     if isinstance(c, _constraints._Real):
         return CSReal()
+    if c is complex_number:
+        return CSComplex()
+    if c is complex_vector:
+        return CSComplexVector()
+    if c is hermitian_positive_definite:
+        return CSHermitianPositiveDefinite()
     if isinstance(c, _constraints._Interval):
         lo = float(c.lower_bound)
         hi = float(c.upper_bound)
@@ -864,54 +909,62 @@ class IRArgFamilyRef(IRArg):
 
 
 class IRArgKernel(IRArg):
-    """A Gaussian-process kernel-covariance argument.
+    """A squared-exponential Gaussian-process covariance argument.
 
-    Carries the kernel family name (``"rbf"`` is the only kernel
-    `Lower` emits today), the positive ``length_scale`` hyperparameter,
-    the data-input name that holds the input-locations vector
-    (``"x"`` by convention), and the static cardinality of the grid
-    axis. Renderers emit the backend-specific covariance matrix:
-    Stan uses ``gp_exp_quad_cov(x, 1.0, length_scale)`` plus a
-    diagonal jitter; NumPyro / Pyro / PyMC emit a
-    ``jnp.exp(-0.5 * d2 / length_scale**2)`` expression; Turing /
-    Gen build the matrix in Julia; WebPPL / Church emit nested
-    loops.
+    The covariance over ``grid_size`` input locations, each a row of
+    ``features`` coordinates, is
 
-    A small diagonal ``jitter`` is added for numerical positive-
-    definiteness before passing the matrix to the
-    MultivariateNormal sampler.
+    ``amplitude^2 * exp(-0.5 * sum_d (x[i, d] - x[j, d])^2 / length_scale^2)
+    + jitter * I``
+
+    The hyperparameters and the inputs are ordinary arguments, so a
+    literal, a data input and a drawn binding all render through the
+    renderer's argument renderer. ``inputs`` is a ``(grid_size,
+    features)`` matrix, or a ``grid_size`` vector when ``features`` is
+    one. Stan uses ``gp_exp_quad_cov(x, amplitude, length_scale)``;
+    the Python targets build the matrix from tensors; Turing and Gen
+    build it in Julia; the remaining targets build it entrywise.
+
+    Parameters
+    ----------
+    length_scale : IRArg
+        The positive length scale.
+    amplitude : IRArg
+        The positive amplitude, whose square scales the matrix.
+    inputs : IRArg
+        The input locations.
+    grid_size : int
+        The number of input locations, the extent of the draw's event
+        axis.
+    features : int
+        The number of coordinates per location.
+    jitter : float
+        The diagonal added for numerical positive definiteness.
     """
 
-    kernel: str
-    length_scale: float
-    x_name: str
+    length_scale: IRArg
+    amplitude: IRArg
+    inputs: IRArg
     grid_size: int
-    jitter: float = 1e-8
+    features: int
+    jitter: float
     kind: Literal["kernel"] = "kernel"
 
 
 # ---------------------------------------------------------------------------
 # Structured-args lowering metadata.
 #
-# A family whose `~ Family` clause carries no explicit arguments
-# (today: MultivariateNormal, MatrixNormal, GP) declares a
-# `StructuredSampleLowering` on its `FamilyMeta`. `Lower` walks the
-# declared `args` tuple in order, synthesising the appropriate IRArg
-# variant per spec and deriving every data-input plate from the
-# sample's event axes. The result: one uniform code path replaces
-# the per-family `_lower_sample_<family>` methods, and the
-# per-sample data-input shapes flow from declarative metadata
-# rather than family-name branches in `Lower._structured_input_specs`.
+# A family declares how its arguments map to typed inputs or
+# synthesized wire arguments in `FamilyMeta.structured_lowering`.
 # ---------------------------------------------------------------------------
 
 
 class StructuredArgSpec(dx.TaggedUnion, discriminator="kind"):
-    """One arg position in a family's structured no-args lowering."""
+    """One parameter in a family's structured argument lowering."""
 
 
 class StructuredDataArg(StructuredArgSpec):
-    """A data-input arg whose name is synthesised per sample site as
-    ``<sample_name>_<arg_name>``.
+    """The shape and constraint of a supplied tensor parameter.
 
     `axis_indices` indexes into the family's event-axis tuple to
     build the data-input plate: ``(0, 1)`` for an `event_axis_0 x
@@ -937,23 +990,39 @@ class StructuredDataArg(StructuredArgSpec):
 class StructuredZeroVectorArg(StructuredArgSpec):
     """A zero-valued :class:`IRArgNumber` stand-in for a vector mean
     that the family treats as the all-zero vector of the sample's
-    event size (today: GP's mean argument)."""
+    event size, such as a Gaussian process's mean."""
 
     arg_name: str
     kind: Literal["zero_vector"] = "zero_vector"
 
 
 class StructuredKernelArg(StructuredArgSpec):
-    """A GP kernel-covariance arg.
+    """A kernel-covariance arg built from the construction's arguments.
 
-    The renderer reads the kernel family name and the positive
-    `length_scale` from the morphism's `[kernel=..., length_scale=...]`
-    option block and emits the backend-specific covariance matrix
-    over the data-input vector named ``x_input_name``.
+    The planner reads the construction's arguments named
+    ``length_scale``, ``amplitude`` and ``inputs`` and builds one
+    :class:`IRArgKernel` of the ``kernel`` named here, sized by the
+    draw's own event axis.
+
+    Parameters
+    ----------
+    arg_name : str
+        The wire argument the covariance fills.
+    kernel : str
+        The kernel's name.
+    length_scale : str
+        The construction argument holding the length scale.
+    amplitude : str
+        The construction argument holding the amplitude.
+    inputs : str
+        The construction argument holding the input locations.
     """
 
     arg_name: str
-    x_input_name: str
+    kernel: str
+    length_scale: str
+    amplitude: str
+    inputs: str
     kind: Literal["kernel"] = "kernel"
 
 
@@ -962,33 +1031,27 @@ class EventAxisSource(dx.TaggedUnion, discriminator="kind"):
 
 
 class OverOrCodomainAxes(EventAxisSource):
-    """Read event axes from the morphism's `[over=...]` option,
-    falling back to the codomain product factors. The shape of MN
-    and MVN."""
+    """Read event axes from the draw's `[over=...]` option, or else
+    from the axes its sample's type states. The shape of MN, MVN and
+    GP, whose event axis is the axis of its input locations."""
 
     axis_count: int
     kind: Literal["over_or_codomain"] = "over_or_codomain"
 
 
-class DomainGridAxis(EventAxisSource):
-    """Read the single event axis from the morphism's domain
-    (a `FinSet N` object). The shape of GP."""
-
-    kind: Literal["domain_grid"] = "domain_grid"
-
-
 class StructuredSampleLowering(dx.Model):
-    """How `Lower` constructs IR for a no-args `~ Family` sample.
+    """How the planner lays out the structured arguments of a family.
 
     `args` is the ordered tuple of per-position specs (each one of
     :class:`StructuredDataArg`, :class:`StructuredZeroVectorArg`, or
     :class:`StructuredKernelArg`). `event_axis_source` declares how
     to recover the sample's event axes. `sample_constraint_kind`
     selects the IR constraint on the sample itself
-    (``"real_matrix"`` or ``"real_vector"``). `always_apply` means
-    this lowering fires unconditionally for the family even when the
-    user supplied positional args (today: GP, whose kernel and grid
-    axes have no user-facing arg surface).
+    (``"real_matrix"`` or ``"real_vector"``). With `always_apply`,
+    the specification builds the wire arguments for every construction.
+    For instance, a Gaussian process's covariance is built from its
+    length scale, amplitude, and inputs. Otherwise the specification
+    constrains the tensor inputs of the selected parameterization.
     """
 
     args: tuple[StructuredArgSpec, ...]
@@ -1020,6 +1083,43 @@ class IRDataInput(IRNode):
     kind: Literal["data_input"] = "data_input"
 
 
+class IRNativeLaw(dx.Model):
+    """A law whose density and sampler are checked module computations.
+
+    Parameters
+    ----------
+    density : IRQiecNamedComputation
+        Takes the law's parameters followed by a point and returns its
+        log density at one point.
+    sampler : IRQiecNamedComputation | None
+        Takes the same parameters and draws one point, when the law
+        defines a sampling computation.
+    adjustment : IRQiecNamedComputation | None
+        The inverse log-Jacobian for a pushforward, at the point scored.
+    support : ConstraintSpec
+        The support of one point.
+    guards : tuple[IRQiecNamedComputation, ...]
+        Conditions that keep inverse maps within their domains.
+    parameter_ranks : tuple[int, ...]
+        The intrinsic rank of each parameter, after any replication axes.
+    event_rank : int
+        The intrinsic rank of one point.
+    """
+
+    density: IRQiecNamedComputation
+    sampler: IRQiecNamedComputation | None = None
+    adjustment: IRQiecNamedComputation | None = None
+    support: ConstraintSpec
+    guards: tuple[IRQiecNamedComputation, ...] = ()
+    parameter_ranks: tuple[int, ...]
+    event_rank: int
+
+    @property
+    def helper_name(self) -> str:
+        """The collision-free prefix shared by the target's law functions."""
+        return f"qvr_law_{self.density.id.digest[:20]}"
+
+
 class IRSample(IRNode):
     """A latent draw."""
 
@@ -1029,6 +1129,7 @@ class IRSample(IRNode):
     arg_names: tuple[str, ...]
     constraint: ConstraintSpec
     plate: Plate
+    native_law: IRNativeLaw | None = None
     kind: Literal["sample"] = "sample"
 
 
@@ -1042,6 +1143,7 @@ class IRObserve(IRNode):
     constraint: ConstraintSpec
     plate: Plate
     via: str | None
+    native_law: IRNativeLaw | None = None
     kind: Literal["observe"] = "observe"
 
 
@@ -1146,6 +1248,29 @@ class IRProgram(dx.Model):
     cards: dict[str, int] = dx.Field(default_factory=dict)
 
 
+def native_laws(body: tuple[IRNode, ...]) -> tuple[IRNativeLaw, ...]:
+    """Find the distinct target-native laws a plan uses.
+
+    Parameters
+    ----------
+    body : tuple[IRNode, ...]
+        The plan, whose marginal scopes may contain native laws.
+
+    Returns
+    -------
+    tuple[IRNativeLaw, ...]
+        One law per helper name, in order of first use.
+    """
+    found: dict[str, IRNativeLaw] = {}
+    for node in body:
+        if isinstance(node, IRSample | IRObserve) and node.native_law is not None:
+            found.setdefault(node.native_law.helper_name, node.native_law)
+        elif isinstance(node, IRMarginalize):
+            for law in native_laws(node.scope):
+                found.setdefault(law.helper_name, law)
+    return tuple(found.values())
+
+
 __all__ = [
     "CSBoolean",
     "CSCorrCholesky",
@@ -1167,7 +1292,6 @@ __all__ = [
     "Dim",
     "DimDynamic",
     "DimStatic",
-    "DomainGridAxis",
     "EventAxisSource",
     "IRArg",
     "IRArgBroadcast",
@@ -1181,6 +1305,8 @@ __all__ = [
     "IRDataInput",
     "IRDeterministic",
     "IRMarginalize",
+    "IRNativeLaw",
+    "native_laws",
     "IRNode",
     "IRObserve",
     "IRProgram",

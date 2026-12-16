@@ -2,55 +2,50 @@
 
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 
 from quivers.packages.git import GitCache
-from quivers.packages.manifest import MANIFEST_NAME, ManifestError, read_manifest
+from quivers.packages.manifest import (
+    MANIFEST_NAME,
+    WORKSPACE_MANIFEST_NAME,
+    ManifestError,
+    find_workspace_root,
+    read_manifest,
+    read_workspace_manifest,
+)
 from quivers.packages.workspace import Workspace
 
-WORKSPACE_NAME = "qvr-workspace.toml"
-
-
-def find_workspace_root(start: Path) -> Path | None:
-    """Return the nearest directory holding a workspace manifest."""
-    current = start.resolve()
-    return next(
-        (
-            root
-            for root in (current, *current.parents)
-            if (root / WORKSPACE_NAME).is_file()
-        ),
-        None,
-    )
+WORKSPACE_NAME = WORKSPACE_MANIFEST_NAME
 
 
 def workspace_members(root: Path) -> tuple[Workspace, ...]:
-    """Read the workspace's package directories and provide their shared cache."""
+    """Read the workspace's package directories and provide their shared cache.
+
+    Parameters
+    ----------
+    root : Path
+        The directory holding ``qvr-workspace.toml``.
+
+    Returns
+    -------
+    tuple[Workspace, ...]
+        One workspace per member package, by package name, sharing the
+        workspace's git cache.
+
+    Raises
+    ------
+    ManifestError
+        If the workspace manifest is malformed, a member lies outside the
+        workspace or has no manifest, or two members are one package.
+    """
     path = root / WORKSPACE_NAME
-    try:
-        document = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        raise ManifestError(f"{path}: {error}") from error
-    table = document.get("workspace")
-    members = table.get("members") if isinstance(table, dict) else None
-    if (
-        set(document) != {"workspace"}
-        or not isinstance(table, dict)
-        or set(table) != {"members"}
-        or not isinstance(members, list)
-        or not members
-        or not all(isinstance(member, str) and member for member in members)
-    ):
-        raise ManifestError(
-            f"{path}: workspace.members must be a nonempty list of directories"
-        )
+    workspace = read_workspace_manifest(root)
     cache = GitCache.for_package(root)
     projects: dict[str, Workspace] = {}
-    for member in members:
+    for member in workspace.members:
         relative = Path(member)
         directory = (root / relative).resolve()
-        if relative.is_absolute() or not directory.is_relative_to(root):
+        if relative.is_absolute() or not directory.is_relative_to(root.resolve()):
             raise ManifestError(f"{path}: member {member!r} is outside the workspace")
         if not (directory / MANIFEST_NAME).is_file():
             raise ManifestError(f"{path}: member {member!r} has no {MANIFEST_NAME}")
@@ -61,4 +56,4 @@ def workspace_members(root: Path) -> tuple[Workspace, ...]:
     return tuple(projects[name] for name in sorted(projects))
 
 
-__all__: list[str] = []
+__all__ = ["WORKSPACE_NAME", "find_workspace_root", "workspace_members"]

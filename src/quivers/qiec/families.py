@@ -33,9 +33,15 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import validate_shape
+from quivers.qiec.chain_messages import (
+    ChainMessages,
+    FiniteMessages,
+    GaussianMessages,
+    GaussianSpread,
+)
 from quivers.qiec.identifiers import DistributionId
 from quivers.qiec.terms import LiteralData
-from quivers.qiec.types import BOOL, INT, REAL, TypeExpr
+from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, TypeExpr
 from quivers.qiec.family_shapes import (
     FamilyShapeSignature,
     legacy_family_shape_signature,
@@ -48,13 +54,24 @@ type ParameterConstraint = str
 ``"unit_interval"``, ``"simplex"``, ``"positive_definite"``, or
 ``"dependent"`` when the admissible values depend on other parameters. A
 compositional family's parameters use ``"sampleable"`` for a distribution
-it is built from and ``"transform"`` for a named bijector chain; an atom's
+it is built from and ``"bijection"`` for a bijection or a chain of them; an atom's
 ``"numeric"`` value is an integer or a real, and fixes which the atom
 samples."""
 
 type SupportKind = str
 """A symbolic description of where samples live, in the same vocabulary as
 the parameter constraints."""
+
+COMPLEX_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
+    {
+        "complex",
+        "complex_lower_cholesky",
+        "complex_symmetric",
+        "hermitian_positive_definite",
+    }
+)
+"""The constraints whose values are complex: a parameter under one takes a
+``Complex`` element, or a ``Real`` one read as complex."""
 
 
 @lru_cache(maxsize=512)
@@ -82,6 +99,38 @@ def _legacy_shapes(parameters, event_rank, event_sources, event_offsets):
     )
 
 
+def _named_axes(
+    parameters: Iterable[tuple[str, tuple[str, ...]]], event: tuple[str, ...] = ()
+) -> FamilyShapeSignature:
+    """A shape signature whose parameters share axes by name.
+
+    Parameters
+    ----------
+    parameters : Iterable[tuple[str, tuple[str, ...]]]
+        Each parameter with the names of its own axes; a name shared
+        between parameters is one axis, so their extents must agree.
+    event : tuple[str, ...]
+        The names of one sample's event axes.
+
+    Returns
+    -------
+    FamilyShapeSignature
+        The signature, with one Nat binder per distinct axis name.
+    """
+    shapes = tuple((name, axes) for name, axes in parameters)
+    ordered = tuple(
+        dict.fromkeys((*(axis for _, axes in shapes for axis in axes), *event))
+    )
+    return FamilyShapeSignature(
+        telescope=tuple(IndexBinder(name=axis, sort=NAT) for axis in ordered),
+        parameter_shapes=tuple(
+            (name, tuple(IndexVariable(name=axis, sort=NAT) for axis in axes))
+            for name, axes in shapes
+        ),
+        event_shape=tuple(IndexVariable(name=axis, sort=NAT) for axis in event),
+    )
+
+
 class FamilyParameter(dx.Model):
     """One parameter of a distribution family.
 
@@ -103,6 +152,11 @@ class FamilyParameter(dx.Model):
     scalar_broadcast
         Whether a scalar may broadcast over a plated tensor parameter. False
         for structural tables whose dimensions must be supplied explicitly.
+    unit_trailing_axis
+        Whether a value one rank short fills the parameter as if it had a
+        trailing axis of extent 1. A ``GP``'s ``inputs`` are one row of
+        features per location, and a vector of locations is the one-feature
+        case.
     """
 
     name: str
@@ -110,6 +164,7 @@ class FamilyParameter(dx.Model):
     rank: int
     event_dims: tuple[int | None, ...] = ()
     scalar_broadcast: bool = True
+    unit_trailing_axis: bool = False
 
     @dx.model_validator()
     def _validate_parameter(self) -> None:
@@ -120,12 +175,16 @@ class FamilyParameter(dx.Model):
         ValueError
             If rank is not a nonnegative integer.
         TypeError
-            If scalar_broadcast is not Boolean.
+            If scalar_broadcast or unit_trailing_axis is not Boolean.
         """
         if type(self.rank) is not int or self.rank < 0:
             raise ValueError("family parameter rank must be a nonnegative integer")
         if type(self.scalar_broadcast) is not bool:
             raise TypeError("scalar_broadcast must be Boolean")
+        if type(self.unit_trailing_axis) is not bool:
+            raise TypeError("unit_trailing_axis must be Boolean")
+        if self.unit_trailing_axis and self.rank < 1:
+            raise ValueError("only a tensor parameter has a trailing axis")
 
 
 class DistributionFamily(ValueModel):
@@ -203,6 +262,11 @@ class DistributionFamily(ValueModel):
     Integer laws use the global integer counting reference, including cells
     with zero mass. Compositions derive carriers from their components.
     """
+    chain_messages: ChainMessages | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    """The message algebra a marginalized chain drawing its states from the
+    family sums them out with, or ``None`` when the family declares none."""
 
     @dx.model_validator()
     def _validate_family(self) -> None:
@@ -379,6 +443,18 @@ class DistributionFamily(ValueModel):
         return None
 
 
+GAUSSIAN_PROCESS_JITTER: float = 1e-6
+"""The diagonal every machine adds to a ``GP`` covariance.
+
+A ``GP`` law over input locations ``x_1, ..., x_K`` is the multivariate
+normal with mean zero and covariance
+``amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2)) + jitter I``.
+The jitter keeps the matrix positive definite when two locations
+coincide; the reference machine, the compiled runtime and every
+transpile target add this one value.
+"""
+
+
 _FAMILIES: tuple[DistributionFamily, ...] = (
     DistributionFamily(
         name="Normal",
@@ -406,6 +482,10 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "Normal",
             "webppl": "Gaussian",
         },
+        chain_messages=GaussianMessages(
+            location="loc",
+            spreads=(GaussianSpread(parameter="scale", form="scale"),),
+        ),
     ),
     DistributionFamily(
         name="LogitNormal",
@@ -788,6 +868,240 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "Laplace",
             "webppl": "Laplace",
         },
+    ),
+    DistributionFamily(
+        name="GroupLaplace",
+        parameters=(
+            FamilyParameter(name="loc", constraint="real", rank=1, event_dims=(0,)),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=True,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="GaussianMarkov",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                scalar_broadcast=True,
+            ),
+            FamilyParameter(
+                name="rows",
+                constraint="nonnegative_integer",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="cols",
+                constraint="nonnegative_integer",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="values",
+                constraint="real",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="null_space",
+                constraint="real",
+                rank=2,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="constraint_matrix",
+                constraint="real",
+                rank=2,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="constraint_value",
+                constraint="real",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+        ),
+        shape_signature=_named_axes(
+            (
+                ("loc", ("dim",)),
+                ("rows", ("entries",)),
+                ("cols", ("entries",)),
+                ("values", ("entries",)),
+                ("null_space", ("dim", "null")),
+                ("constraint_matrix", ("k", "dim")),
+                ("constraint_value", ("k",)),
+            ),
+            event=("dim",),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="ArmaSeries",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=True,
+            ),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+            FamilyParameter(
+                name="ar",
+                constraint="real",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="ma",
+                constraint="real",
+                rank=1,
+                event_dims=(None,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="white", constraint="nonnegative", rank=0),
+            FamilyParameter(
+                name="observed",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="first",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="df", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="CovarianceSeries",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=True,
+            ),
+            FamilyParameter(
+                name="covariance",
+                constraint="positive_definite",
+                rank=2,
+                event_dims=(0, 0),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="observed",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="first",
+                constraint="boolean",
+                rank=1,
+                event_dims=(0,),
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="df", constraint="positive", rank=0),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
+    ),
+    DistributionFamily(
+        name="SarSeries",
+        parameters=(
+            FamilyParameter(
+                name="loc",
+                constraint="real",
+                rank=1,
+                scalar_broadcast=True,
+            ),
+            FamilyParameter(name="rho", constraint="real", rank=0),
+            FamilyParameter(name="scale", constraint="positive", rank=0),
+            FamilyParameter(
+                name="rows",
+                constraint="nonnegative_integer",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="cols",
+                constraint="nonnegative_integer",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="values",
+                constraint="real",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(
+                name="observed",
+                constraint="boolean",
+                rank=1,
+                scalar_broadcast=False,
+            ),
+            FamilyParameter(name="df", constraint="positive", rank=0),
+        ),
+        shape_signature=_named_axes(
+            (
+                ("loc", ("dim",)),
+                ("rho", ()),
+                ("scale", ()),
+                ("rows", ("entries",)),
+                ("cols", ("entries",)),
+                ("values", ("entries",)),
+                ("observed", ("dim",)),
+                ("df", ()),
+            ),
+            event=("dim",),
+        ),
+        support="real",
+        element=REAL,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=False,
+        compositional=False,
+        targets={},
     ),
     DistributionFamily(
         name="Gumbel",
@@ -1314,6 +1628,14 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "MvNormal",
             "webppl": "MultivariateGaussian",
         },
+        chain_messages=GaussianMessages(
+            location="loc",
+            spreads=(
+                GaussianSpread(parameter="covariance_matrix", form="covariance"),
+                GaussianSpread(parameter="precision_matrix", form="precision"),
+                GaussianSpread(parameter="scale_tril", form="scale_tril"),
+            ),
+        ),
     ),
     DistributionFamily(
         name="MultivariateStudentT",
@@ -1453,6 +1775,62 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         },
     ),
     DistributionFamily(
+        name="ComplexNormal",
+        parameters=(
+            FamilyParameter(name="loc", constraint="complex", rank=1, event_dims=(0,)),
+            FamilyParameter(
+                name="covariance_matrix",
+                constraint="hermitian_positive_definite",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+            FamilyParameter(
+                name="scale_tril",
+                constraint="complex_lower_cholesky",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+            FamilyParameter(
+                name="pseudo_covariance",
+                constraint="complex_symmetric",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+        ),
+        support="complex",
+        element=COMPLEX,
+        event_rank=1,
+        event_sources=("loc",),
+        discrete=False,
+        reparameterizable=True,
+        compositional=False,
+    ),
+    DistributionFamily(
+        name="ComplexWishart",
+        parameters=(
+            FamilyParameter(name="df", constraint="positive", rank=0),
+            FamilyParameter(
+                name="covariance_matrix",
+                constraint="hermitian_positive_definite",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+            FamilyParameter(
+                name="scale_tril",
+                constraint="complex_lower_cholesky",
+                rank=2,
+                event_dims=(0, 0),
+            ),
+        ),
+        support="hermitian_positive_definite",
+        element=COMPLEX,
+        event_rank=2,
+        event_sources=("covariance_matrix", "scale_tril"),
+        discrete=False,
+        reparameterizable=True,
+        compositional=False,
+    ),
+    DistributionFamily(
         name="InverseWishart",
         parameters=(
             FamilyParameter(name="df", constraint="positive", rank=0),
@@ -1528,10 +1906,33 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
     DistributionFamily(
         name="GP",
         parameters=(
-            FamilyParameter(name="mean", constraint="real", rank=1, event_dims=(0,)),
+            FamilyParameter(name="length_scale", constraint="positive", rank=0),
+            FamilyParameter(name="amplitude", constraint="positive", rank=0),
             FamilyParameter(
-                name="kernel", constraint="positive_definite", rank=2, event_dims=(0, 0)
+                name="inputs",
+                constraint="real",
+                rank=2,
+                scalar_broadcast=False,
+                unit_trailing_axis=True,
             ),
+        ),
+        shape_signature=FamilyShapeSignature(
+            telescope=(
+                IndexBinder(name="points", sort=NAT),
+                IndexBinder(name="features", sort=NAT),
+            ),
+            parameter_shapes=(
+                ("length_scale", ()),
+                ("amplitude", ()),
+                (
+                    "inputs",
+                    (
+                        IndexVariable(name="points", sort=NAT),
+                        IndexVariable(name="features", sort=NAT),
+                    ),
+                ),
+            ),
+            event_shape=(IndexVariable(name="points", sort=NAT),),
         ),
         support="real",
         element=REAL,
@@ -1620,6 +2021,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             "turing": "Categorical",
             "webppl": "Categorical",
         },
+        chain_messages=FiniteMessages(probabilities="probs", logits="logits"),
     ),
     DistributionFamily(
         name="Poisson",
@@ -1850,6 +2252,9 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="weights", constraint="simplex", rank=1),
             FamilyParameter(name="component", constraint="sampleable", rank=1),
         ),
+        shape_signature=_named_axes(
+            (("weights", ("components",)), ("component", ("components",)))
+        ),
         support="dependent",
         element=REAL,
         event_rank=0,
@@ -1873,6 +2278,13 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
             FamilyParameter(name="weights", constraint="simplex", rank=1),
             FamilyParameter(name="loc", constraint="real", rank=1),
             FamilyParameter(name="scale", constraint="positive", rank=1),
+        ),
+        shape_signature=_named_axes(
+            (
+                ("weights", ("components",)),
+                ("loc", ("components",)),
+                ("scale", ("components",)),
+            )
         ),
         support="real",
         element=REAL,
@@ -1919,7 +2331,7 @@ _FAMILIES: tuple[DistributionFamily, ...] = (
         name="Transformed",
         parameters=(
             FamilyParameter(name="base", constraint="sampleable", rank=0),
-            FamilyParameter(name="transforms", constraint="transform", rank=0),
+            FamilyParameter(name="transforms", constraint="bijection", rank=0),
         ),
         support="dependent",
         element=REAL,
@@ -2309,6 +2721,7 @@ def family(name: str) -> DistributionFamily:
 
 
 __all__ = [
+    "COMPLEX_CONSTRAINTS",
     "DistributionFamily",
     "FAMILIES",
     "FamilyParameter",

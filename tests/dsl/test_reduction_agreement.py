@@ -7,10 +7,10 @@ along it. The tables below apply each builtin to a vector over a plate, to
 a plate of event vectors, and to a matrix a factor builds over two plates,
 and compare the compiled runtime, the reference machine, and the rendered
 NumPyro and Pyro bodies at one point. The rendered bodies are evaluated
-statement by statement on the same arrays: NumPyro's ``jnp`` calls through
-NumPy, whose reductions take the same ``axis`` keyword, and Pyro's through
-PyTorch itself. A builtin a target has no rendering for must be refused
-there, not rendered with a different meaning.
+statement by statement on the same arrays. NumPy evaluates the ``jnp``
+calls and SciPy evaluates ``jsp.logsumexp`` with the same ``axis`` keyword.
+Pyro's statements call PyTorch. The tests check refusals separately for
+each target.
 
 The host-data contract is pinned here too: a datum whose shape or element
 type contradicts the checked type of the free name it fills is refused by
@@ -27,6 +27,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+from scipy.special import logsumexp
 
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
@@ -42,8 +43,12 @@ REDUCTIONS: tuple[str, ...] = ("sum", "mean", "prod", "max", "min", "logsumexp")
 #: The rowwise operations, each acting along its argument's last axis.
 ROWWISE: tuple[str, ...] = ("softmax", "log_softmax", "cumsum", "sort", "normalize")
 
-#: The builtins the Python targets render; every other one is refused.
-RENDERED: frozenset[str] = frozenset({"sum", "mean", "prod", "max", "min", "softmax"})
+#: The builtins whose rendered expressions are checked on each target.
+_SHARED_RENDERED = frozenset({"sum", "mean", "prod", "max", "min", "softmax"})
+RENDERED: dict[str, frozenset[str]] = {
+    "numpyro": _SHARED_RENDERED | {"logsumexp"},
+    "pyro": _SHARED_RENDERED,
+}
 
 _HEADER = """
 object Row : FinSet 3
@@ -224,6 +229,7 @@ _NUMPYRO_NAMESPACE: dict[str, object] = {
         stack=np.stack,
     ),
     "jnn": SimpleNamespace(softmax=_softmax),
+    "jsp": SimpleNamespace(logsumexp=logsumexp),
 }
 
 
@@ -342,7 +348,7 @@ def test_a_builtin_acts_along_the_last_axis_on_every_path(
     )
     _assert_values(reference.value, expected, "reference machine")
     for target in ("numpyro", "pyro"):
-        if builtin in RENDERED:
+        if builtin in RENDERED[target]:
             _assert_values(_evaluate_rendered(source, target, sites), expected, target)
         else:
             with pytest.raises(UnsupportedConstruct):

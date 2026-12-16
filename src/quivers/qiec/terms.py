@@ -371,6 +371,40 @@ class DistributionValue(QiecModel):
     tag: Literal["distribution"] = "distribution"
 
 
+class BijectorValue(QiecModel):
+    """Construction of a bijection from a registered bijector.
+
+    The bijector is named nominally, as its contract
+    ([`BijectorContract`][quivers.qiec.bijectors.BijectorContract]) names
+    it, and its parameters are supplied by name. A pushforward takes the
+    bijection, or a tuple of them applied in order, as its ``transforms``.
+
+    Parameters
+    ----------
+    bijector
+        The bijector's registered name.
+    arguments
+        The parameters supplied, each named, in the contract's order.
+    inverted
+        Whether the construction is the bijector's inverse: its domain is
+        the bijector's codomain and its forward map the bijector's
+        inverse.
+    result_type
+        ``Bijection[A](domain, codomain)``: the shapes of the values the
+        construction takes and returns.
+    tag
+        The serialization discriminator; always ``"bijector"``.
+    """
+
+    bijector: str
+    arguments: tuple[tuple[str, Value], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    inverted: bool = False
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["bijector"] = "bijector"
+
+
 class Gather(QiecModel):
     """Selection along the outermost axis of a tensor.
 
@@ -436,6 +470,10 @@ class SegmentSum(QiecModel):
 class KernelMatrix(QiecModel):
     """A positive-definite covariance over input locations.
 
+    The ``rbf`` matrix has entries
+    ``amplitude^2 exp(-(x_i - x_j)^2 / (2 length_scale^2))``, with
+    ``jitter`` added on the diagonal.
+
     Parameters
     ----------
     inputs
@@ -443,7 +481,10 @@ class KernelMatrix(QiecModel):
     kernel
         The kernel's name; ``"rbf"`` is the squared-exponential kernel.
     length_scale
-        The kernel's length scale.
+        The kernel's length scale, a positive ``Real``.
+    amplitude
+        The kernel's amplitude, a positive ``Real`` whose square scales
+        the matrix.
     jitter
         The diagonal added for numerical positive definiteness.
     result_type
@@ -454,7 +495,8 @@ class KernelMatrix(QiecModel):
 
     inputs: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     kernel: str
-    length_scale: float
+    length_scale: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    amplitude: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     jitter: float
     result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["kernel_matrix"] = "kernel_matrix"
@@ -558,26 +600,63 @@ class Rowwise(QiecModel):
     tag: Literal["rowwise"] = "rowwise"
 
 
-class CholeskyFactor(QiecModel):
-    """The lower Cholesky factor of a symmetric positive-definite matrix.
+type KernelOptionValue = bool | int | float | str | IndexTerm
+"""A static option of a tensor kernel: a literal, or an index term for an extent."""
 
-    The factor ``L`` of ``A`` is the lower-triangular matrix with a positive
-    diagonal and ``L L^T = A``. Leading axes, if any, index independent
-    matrices.
+
+class KernelOption(QiecModel):
+    """One named static option of a tensor-kernel application.
 
     Parameters
     ----------
+    name
+        The option's name, as the kernel's registry entry declares it.
     value
-        A tensor of reals whose last two axes have one extent.
-    result_type
-        The tensor's own type.
+        Its value: a Boolean, integer, real or string literal, or an index
+        term of the ``Nat`` sort when the option states an extent.
     tag
-        The serialization discriminator; always ``"cholesky_factor"``.
+        The serialization discriminator; always ``"kernel_option"``.
     """
 
-    value: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    name: str
+    value: KernelOptionValue = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["kernel_option"] = "kernel_option"
+
+
+class TensorKernel(QiecModel):
+    """The application of a registered tensor kernel to its operands.
+
+    A tensor kernel is a builtin whose value is a whole-tensor computation
+    with no finite expression in selections and sums: a factorization, a
+    solve, a decomposition, a transform. Its meaning, shape and sort rule,
+    and implementation are declared once in the kernel registry
+    (``quivers.qiec.kernels.TENSOR_KERNELS``); this term only names the
+    kernel, so every kernel shares one checker, evaluator, substitution,
+    serialization, content hash and transpile path.
+
+    Parameters
+    ----------
+    kernel
+        The registry name of the kernel, which is the QVR builtin's name.
+    arguments
+        The runtime operands, in the kernel's declared order. An omitted
+        optional operand is absent from the tail.
+    options
+        The static options, sorted by name, with every default filled in.
+    result_type
+        The type the kernel's rule assigns: a tensor, a product, or a
+        record whose fields are the kernel's declared outputs.
+    tag
+        The serialization discriminator; always ``"tensor_kernel"``.
+    """
+
+    kernel: str
+    arguments: tuple[Value, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    options: tuple[KernelOption, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    tag: Literal["cholesky_factor"] = "cholesky_factor"
+    tag: Literal["tensor_kernel"] = "tensor_kernel"
 
 
 class Comprehension(QiecModel):
@@ -635,6 +714,42 @@ class IndexFold(QiecModel):
     body: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["index_fold"] = "index_fold"
+
+
+class IndexScan(QiecModel):
+    """Every accumulator of a fold over the indices of an axis, in order.
+
+    The accumulator starts at ``initial``; at each index ``0, 1, ...,
+    extent - 1`` the body is evaluated with the accumulator and the index
+    bound, and its value is the next accumulator. The result stacks the
+    accumulators after each step along a new leading axis, so its entry
+    ``k`` is the :class:`IndexFold` of the same body over the first
+    ``k + 1`` indices; ``initial`` itself is not an entry. The extent is
+    an index term, so the term's size does not depend on it.
+
+    Parameters
+    ----------
+    binders
+        The accumulator local and the ``Int`` index local, in that order.
+    extent
+        The axis's extent, an index term of the nat sort.
+    initial
+        The first accumulator, outside the binders' scope.
+    body
+        The next accumulator, read with both binders in scope.
+    result_type
+        ``T[Fin extent]`` for the accumulator's type ``T``, or, when that
+        is itself a tensor, the tensor with ``extent`` prepended.
+    tag
+        The serialization discriminator; always ``"index_scan"``.
+    """
+
+    binders: tuple[Local, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    initial: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["index_scan"] = "index_scan"
 
 
 class ConditionalValue(QiecModel):
@@ -1152,6 +1267,7 @@ type Value = (
     | TensorValue
     | Projection
     | DistributionValue
+    | BijectorValue
     | LogMass
     | LogDensity
     | SiteValue
@@ -1166,9 +1282,10 @@ type Value = (
     | DppLogProb
     | DirectedTreeLogPartition
     | Rowwise
-    | CholeskyFactor
+    | TensorKernel
     | Comprehension
     | IndexFold
+    | IndexScan
     | ConditionalValue
     | LetValue
     | RecordValue
@@ -1771,6 +1888,58 @@ class Traverse(QiecModel):
     tag: Literal["traverse"] = "traverse"
 
 
+class Loop(QiecModel):
+    """Run a computation at every index of an axis, threading a state.
+
+    The effectful counterpart of :class:`IndexFold` and
+    :class:`IndexScan`, as :class:`Traverse` is of
+    :class:`Comprehension`. The state starts at ``initial``; at each index
+    ``0, 1, ..., extent - 1`` the body runs with the state and the index
+    bound, each run's effects performed before the next starts, and its
+    result is the next state. The loop returns the final state, or, when
+    ``collect`` holds, the states after each step along a new leading
+    axis. The extent is an index term, so the term's size does not
+    depend on it. A loop over an axis whose extent is known only when
+    the loop runs, as a sequence's length is, gives its trip count as an
+    ``Int`` value in ``count`` instead, and returns its final state.
+
+    Parameters
+    ----------
+    binders
+        The state local and the ``Int`` index local, in that order.
+    extent
+        The axis's extent, an index term of the nat sort, or ``None``
+        when ``count`` gives the trip count.
+    initial
+        The first state, outside the binders' scope.
+    body
+        The computation giving the next state, run with both binders in
+        scope.
+    collect
+        Whether the loop returns every state after a step rather than
+        the last one; only a loop of index-term extent collects.
+    result_type
+        The state's type, or, when ``collect`` holds, ``T[Fin extent]``
+        for the state's type ``T`` (the tensor with ``extent`` prepended
+        when ``T`` is itself a tensor).
+    count
+        The trip count, an ``Int`` value computed when the loop runs,
+        outside the binders' scope, or ``None`` when ``extent`` gives it;
+        exactly one of the two is set.
+    tag
+        The serialization discriminator; always ``"loop"``.
+    """
+
+    binders: tuple[Local, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: IndexTerm | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    initial: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    collect: bool
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    count: Value | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["loop"] = "loop"
+
+
 class Mask(QiecModel):
     """Route one instance's requests past the innermost handler of it.
 
@@ -1819,6 +1988,7 @@ type Computation = (
     | VariantSplit
     | LetRec
     | Traverse
+    | Loop
     | Mask
 )
 """A computation term: every term that may perform effects or control flow."""
@@ -1830,12 +2000,12 @@ __all__ = [
     "ApplyPure",
     "AttachmentRef",
     "Bind",
+    "BijectorValue",
     "Call",
     "CallAddress",
     "Case",
     "CaseBranch",
     "CaseMotive",
-    "CholeskyFactor",
     "Comprehension",
     "Computation",
     "ConstructorValue",
@@ -1845,6 +2015,7 @@ __all__ = [
     "EvidenceValue",
     "FieldProjection",
     "IndexFold",
+    "IndexScan",
     "Gather",
     "Handle",
     "HandlerClauseAddress",
@@ -1853,6 +2024,8 @@ __all__ = [
     "If",
     "InstanceAddress",
     "KernelMatrix",
+    "KernelOption",
+    "KernelOptionValue",
     "Lambda",
     "LetBinding",
     "LetRec",
@@ -1861,6 +2034,7 @@ __all__ = [
     "LiteralValue",
     "Local",
     "LogDensity",
+    "Loop",
     "Mask",
     "NewInstance",
     "Perform",
@@ -1885,6 +2059,7 @@ __all__ = [
     "ParameterName",
     "SiteValue",
     "TableMap",
+    "TensorKernel",
     "TensorValue",
     "TransportValue",
     "Traverse",

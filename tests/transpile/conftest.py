@@ -100,6 +100,7 @@ _TRANSPILE_DIR = pathlib.Path(__file__).parent
 PROBE_MODULES = frozenset(
     {
         "test_closed_form_marginals",
+        "test_complex_transpile",
         "test_construct_let_numeric",
         "test_construct_numeric",
         "test_equivalence_sensitivity",
@@ -113,6 +114,7 @@ PROBE_MODULES = frozenset(
         "test_grouped_per_group_prior_numeric",
         "test_marginalize_numeric",
         "test_matrix_family_numeric",
+        "test_native_loops",
         "test_numeric_equivalence",
         "test_ordinal_matrix_numeric",
         "test_over_array_numeric",

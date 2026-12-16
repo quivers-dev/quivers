@@ -15,7 +15,9 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIfComputation,
     QiecCaseMotive,
     QiecComputation,
+    QiecBijectorDecl,
     QiecComputationDecl,
+    QiecDistributionDecl,
     QiecInterpretationClause,
     QiecInterpretationDecl,
     QiecRelationArc,
@@ -168,6 +170,8 @@ _QIEC_STATEMENT_KINDS = frozenset(
         "scoped_operation_decl",
         "handler_decl",
         "computation_decl",
+        "distribution_decl",
+        "bijector_decl",
         "typed_hole_decl",
         "record_decl",
         "pattern_synonym_decl",
@@ -416,6 +420,43 @@ def _walk_qiec_statement(t: _Tree, vid: str):
                 cast(QiecComputationDecl, _walk_qiec_statement(t, child))
                 for child in t.fields(vid, "locals")
             ),
+        )
+    if kind in ("distribution_decl", "bijector_decl"):
+        parameters = tuple(
+            _walk_value_parameter(t, child)
+            for child in t.fields(vid, "parameters")
+            if t.kind(child) not in _MODULE_PARAMETER_KINDS
+        )
+        options_vid = t.field(vid, "options")
+        options = _walk_option_block(t, options_vid) if options_vid else ()
+        members = tuple(
+            cast(QiecComputationDecl, _walk_qiec_statement(t, child))
+            for child in t.fields(vid, "members")
+        )
+        if kind == "distribution_decl":
+            return QiecDistributionDecl(
+                name=_field_text(t, vid, "name"),
+                binders=_walk_telescope_field(t, vid, "binders"),
+                parameters=parameters,
+                result_type=_walk_type(t, _required_field(t, vid, "result")),
+                options=options,
+                members=members,
+                docs=docs,
+                line=line,
+                col=col,
+            )
+        arrow = _required_field(t, vid, "type")
+        return QiecBijectorDecl(
+            name=_field_text(t, vid, "name"),
+            binders=_walk_telescope_field(t, vid, "binders"),
+            parameters=parameters,
+            domain_type=_walk_type(t, _required_field(t, arrow, "parameter")),
+            codomain_type=_walk_type(t, _required_field(t, arrow, "result")),
+            options=options,
+            members=members,
+            docs=docs,
+            line=line,
+            col=col,
         )
     if kind == "typed_hole_decl":
         # A declaration hole is the define whose body returns the hole of

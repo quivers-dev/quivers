@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Literal, Protocol, runtime_checkable
 
 import didactic.api as dx
@@ -31,6 +32,7 @@ from quivers.transpile.ir import (
     CSInteger,
     CSIntegerInterval,
     CSNonnegativeInteger,
+    Dim,
     DimStatic,
     IRArg,
     IRArgBroadcast,
@@ -83,6 +85,35 @@ emits nothing of its own.
 #: type is how a family's `arg_constraints` entry is recognised as a
 #: mixing-weight slot.
 _SIMPLEX_CONSTRAINT: type[Constraint] = type(simplex)
+
+
+def loop_counter_names(prefix: str, dims: Sequence[Dim]) -> tuple[str, ...]:
+    """Name one loop counter per occurrence of an axis.
+
+    A loop nest runs once over each of its axes, and an axis may occur
+    more than once (a square table over one axis), so each occurrence
+    after an axis's first takes its position among that axis's
+    occurrences as a suffix: ``m_Resp``, ``m_Resp_2``.
+
+    Parameters
+    ----------
+    prefix : str
+        The counters' common prefix.
+    dims : Sequence[Dim]
+        The axes the loops run over, outermost first.
+
+    Returns
+    -------
+    tuple[str, ...]
+        One distinct counter per axis occurrence, outermost first.
+    """
+    seen: dict[str, int] = {}
+    names: list[str] = []
+    for dim in dims:
+        seen[dim.name] = seen.get(dim.name, 0) + 1
+        suffix = "" if seen[dim.name] == 1 else f"_{seen[dim.name]}"
+        names.append(f"{prefix}_{dim.name}{suffix}")
+    return tuple(names)
 
 
 class RenderContext:
@@ -687,9 +718,9 @@ class RendererBase(abc.ABC):
     def index_for(self, ctx: RenderContext, plate: Plate) -> tuple[str, ...]:
         """Return loop-index names for the plate's batch_dims.
 
-        Returns one name per batch_dim, generated via
-        `ctx.fresh_counter`. Renderers pair these with each batch
-        dim's size to emit nested `for (m_i in 1:B_i)` loops.
+        Returns one name per batch_dim, distinct when an axis occurs more
+        than once. Renderers pair these with each batch dim's size to
+        emit nested `for (m_i in 1:B_i)` loops.
 
         Parameters
         ----------
@@ -704,7 +735,7 @@ class RendererBase(abc.ABC):
             One index name per batch dimension, outermost first.
         """
         del ctx
-        return tuple(f"m_{dim.name}" for dim in plate.batch_dims)
+        return loop_counter_names("m", plate.batch_dims)
 
     def substitute_indices(self, arg: IRArg, names: tuple[str, ...]) -> IRArg:
         """Apply the loop-index names from `names` to the arg's
@@ -802,18 +833,19 @@ class RendererBase(abc.ABC):
         else:
             weight_args = node.args
             weight_arg_names = node.arg_names
-        return tuple(
-            IRMarginalAtom(
-                value=IRArgNumber(value=float(k)),
-                weight_family=support.weight_family,
-                weight_args=weight_args,
-                weight_arg_names=weight_arg_names,
-                scope=substitute_latent(
-                    node.scope, node.latent, IRArgNumber(value=float(k))
-                ),
+        atoms: list[IRMarginalAtom] = []
+        for k in range(size):
+            value = IRArgNumber(value=k if support.atoms == "class_index" else float(k))
+            atoms.append(
+                IRMarginalAtom(
+                    value=value,
+                    weight_family=support.weight_family,
+                    weight_args=weight_args,
+                    weight_arg_names=weight_arg_names,
+                    scope=substitute_latent(node.scope, node.latent, value),
+                )
             )
-            for k in range(size)
-        )
+        return tuple(atoms)
 
     def _marginal_weight_arg(self, node: IRMarginalize, arg_name: str) -> IRArg:
         """Return the probability argument the atom weights read."""
@@ -1000,10 +1032,15 @@ def _substitute_latent_arg(arg: IRArg, latent: str, value: IRArgNumber) -> IRArg
                 else _substitute_latent_arg(arg.operand, latent, value)
             ),
         )
-    if isinstance(arg, (IRArgNumber, IRArgFamilyRef, IRArgKernel)):
-        # A literal binds no name; a family ref names a morphism and a
-        # kernel arg an exogenous input, neither of which a
-        # marginalized latent can shadow.
+    if isinstance(arg, IRArgKernel):
+        return arg.with_(
+            length_scale=_substitute_latent_arg(arg.length_scale, latent, value),
+            amplitude=_substitute_latent_arg(arg.amplitude, latent, value),
+            inputs=_substitute_latent_arg(arg.inputs, latent, value),
+        )
+    if isinstance(arg, (IRArgNumber, IRArgFamilyRef)):
+        # A literal binds no name, and a family ref names a morphism,
+        # which a marginalized latent cannot shadow.
         return arg
     raise UnsupportedConstruct(
         "qvr-renderer",
@@ -1014,7 +1051,13 @@ def _substitute_latent_arg(arg: IRArg, latent: str, value: IRArgNumber) -> IRArg
 def _substitute_latent_expr(expr: IRExpr, latent: str, value: IRArgNumber) -> IRExpr:
     """Specialize a marginal atom through the canonical expression traversal."""
     replaced = substitute_let_expr(
-        expr, {latent: LetExprLiteral(value=value.value)}, extension=AFFINE_EXPRESSION
+        expr,
+        {
+            latent: LetExprLiteral(
+                value=value.value, integral=isinstance(value.value, int)
+            )
+        },
+        extension=AFFINE_EXPRESSION,
     )
 
     def simplify(node: LetExprNode) -> LetExprNode:
@@ -1058,6 +1101,40 @@ def ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
         ):
             return True
     return False
+
+
+def refuse_computed_observations(ir: IRProgram, target: str) -> None:
+    """Refuse an observation of a value the model computes.
+
+    A target whose observed nodes are only the data it is given cannot
+    condition on a value the model binds from its own nodes: the binding
+    and the observation would both define the node.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The program.
+    target : str
+        The target, for the refusal.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If an observation, at any depth, names a value that is not one of
+        the program's data inputs.
+    """
+    inputs = {item.name for item in ir.inputs}
+
+    def visit(body: tuple[IRNode, ...]) -> None:
+        for node in body:
+            if isinstance(node, IRObserve) and node.name not in inputs:
+                raise UnsupportedConstruct(
+                    f"qvr-{target}", [f"observe:computed:{node.family}:{node.name}"]
+                )
+            if isinstance(node, IRMarginalize):
+                visit(node.scope)
+
+    visit(ir.body)
 
 
 # ---------------------------------------------------------------------------
@@ -1271,14 +1348,9 @@ def _check_arg_refs(arg: IRArg, declared: set[str], program_name: str) -> None:
             # consult ctx.morphisms during emission.
             return
     if isinstance(arg, IRArgKernel):
-        if arg.x_name not in declared:
-            raise UnsupportedConstruct(
-                "qvr-renderer",
-                [
-                    f"program:{program_name}: GP kernel input "
-                    f"references undeclared name {arg.x_name!r}"
-                ],
-            )
+        _check_arg_refs(arg.length_scale, declared, program_name)
+        _check_arg_refs(arg.amplitude, declared, program_name)
+        _check_arg_refs(arg.inputs, declared, program_name)
         return
 
 
@@ -1510,6 +1582,7 @@ __all__ = [
     "assert_no_lists",
     "ir_uses_family",
     "logit_weighted",
+    "loop_counter_names",
     "mixture_component_count",
     "mixture_normal_components",
     "substitute_latent",

@@ -346,6 +346,39 @@ def test_a_first_state_with_zero_mass_somewhere_is_summed_in_log_space() -> None
     assert abs(float(compiled[0]) - uniform) > 1e-4
 
 
+def test_an_impossible_observation_keeps_a_short_chain_at_zero_mass() -> None:
+    source = (
+        _hmm(2, 2)
+        .replace(
+            "program hmm : Symbol -> StartVec",
+            "program hmm(emission : Real[Fin State, Fin Symbol]) : Symbol -> StartVec",
+        )
+        .replace(
+            "    let emission : State <- sample Dirichlet(concentration=1.0) [over=Symbol, iid_over=State]\n",
+            "",
+        )
+        .replace("Categorical(probs=emission[z])", "Categorical(logits=emission[z])")
+    )
+    start = torch.tensor([0.5, 0.5], dtype=torch.float64)
+    transition = torch.tensor([[0.7, 0.3], [0.4, 0.6]], dtype=torch.float64)
+    emission = torch.tensor([[-torch.inf, 0.0], [-torch.inf, 0.0]], dtype=torch.float64)
+    probabilities = emission.softmax(-1)
+    mass = torch.einsum(
+        "i,ij,j,jk,k->",
+        start,
+        transition,
+        probabilities[:, 0],
+        transition,
+        probabilities[:, 1],
+    )
+    program = loads(source)
+    actual = program.morphism.log_joint(
+        torch.tensor([[0, 1]]),
+        {"start": start, "transition": transition, "emission": emission},
+    )
+    torch.testing.assert_close(actual, mass.log().reshape(1))
+
+
 def _enumerated_from(
     first: int, weight: Callable[[int, int, int], float], states: int, length: int
 ) -> float:

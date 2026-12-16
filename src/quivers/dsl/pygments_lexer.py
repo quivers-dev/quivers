@@ -87,7 +87,7 @@ _ALGEBRA_NAMES = frozenset(
 _COMPOSITION_LEVEL_NAMES = frozenset({"algebra", "semigroupoid", "magmoid", "rule"})
 
 _KEYWORD_TOKENS = _GRAMMAR_KEYWORDS
-_STATIC_INDEX_FUNCTION_TOKENS = frozenset({"nat_add"})
+_STATIC_INDEX_FUNCTION_TOKENS = frozenset({"nat_add", "nat_mul"})
 _BUILTIN_FUNCTION_TOKENS = frozenset(
     (
         *_GRAMMAR_BUILTIN_FUNCTIONS,
@@ -142,6 +142,7 @@ _IDENTIFIER_RULES = (
         parents=("interpretation_clause",),
         fields=("constructor", "operation"),
     ),
+    _rule(Name.Variable, parents=("let_step", "qiec_local_binding"), fields=("name",)),
     _rule(Name.Builtin, PURE_BUILTINS, parents=("let_call",), fields=("func",)),
     _rule(Name.Function, parents=("let_call",), fields=("func",)),
     _rule(

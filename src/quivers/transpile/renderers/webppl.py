@@ -664,84 +664,6 @@ class WebPPLRenderer(RendererBase):
         self._binding_plates[name] = plate
         return rhs
 
-    def _emit_gp_block(
-        self,
-        ctx: RenderContext,
-        node,
-    ) -> None:
-        """Emit a Gaussian-process sample as three WebPPL var-decls:
-
-            var __gp_mean_<name> = _qvr_zeros(N);
-            var __gp_cov_<name>  = _qvr_rbf_kernel(x, length_scale, jitter);
-            var <name> = sample(MultivariateGaussian({mu: __gp_mean_<name>,
-                                                       cov: __gp_cov_<name>}));
-
-        The ``_qvr_rbf_kernel`` / ``_qvr_zeros`` helpers live in
-        [`runtime_webppl.js`][quivers.transpile.runtime_webppl] and
-        are grafted into the emit through the existing runtime-helper
-        graft path; GP is added to the helper-family set so the
-        helpers appear above the model body when the IR uses GP.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                "qvr-webppl",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-webppl",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # var __gp_mean_<name> = _qvr_zeros(N);
-        mean_rhs = self._call(
-            ctx,
-            self._ident(ctx, "_qvr_zeros"),
-            (self._number_literal(ctx, n),),
-        )
-        self._emit_var_decl(ctx, self._body_vid, mean_name, mean_rhs)
-        # var __gp_cov_<name> = _qvr_rbf_kernel(x, ls, jitter);
-        cov_rhs = self._call(
-            ctx,
-            self._ident(ctx, "_qvr_rbf_kernel"),
-            (
-                self._ident(ctx, x),
-                self._number_literal(ctx, ls),
-                self._number_literal(ctx, jitter),
-            ),
-        )
-        self._emit_var_decl(ctx, self._body_vid, cov_name, cov_rhs)
-        # var <name> = sample(MultivariateGaussian({mu, cov}));
-        params = self._object_literal(
-            ctx,
-            (
-                ("mu", self._ident(ctx, mean_name)),
-                ("cov", self._ident(ctx, cov_name)),
-            ),
-        )
-        dist_call = self._call(
-            ctx,
-            self._ident(ctx, "MultivariateGaussian"),
-            (params,),
-        )
-        sample_call = self._call(
-            ctx,
-            self._ident(ctx, "sample"),
-            (dist_call,),
-        )
-        self._emit_var_decl(
-            ctx,
-            self._body_vid,
-            node.name,
-            sample_call,
-        )
-
     def _emit_sample(
         self,
         ctx: RenderContext,
@@ -767,6 +689,13 @@ class WebPPLRenderer(RendererBase):
         dist_obj = self._object_literal(ctx, rendered_args)
         dist_call = self._call(ctx, self._ident(ctx, webppl_name), (dist_obj,))
         sample_call = self._call(ctx, self._ident(ctx, "sample"), (dist_call,))
+        if webppl_name in _WEBPPL_TENSOR_SAMPLES:
+            # Subsequent model expressions consume vectors as JavaScript arrays.
+            unpack = self._fresh(ctx, "mem")
+            ctx.sb.vertex(unpack, "member_expression")
+            ctx.sb.edge(unpack, self._ident(ctx, "T"), "object")
+            ctx.sb.edge(unpack, self._prop_ident(ctx, "toScalars"), "property")
+            sample_call = self._call(ctx, unpack, (sample_call,))
         # Wrap the residual event axes (the ones the source declared
         # with `[over=<Axis>]` beyond the family's own event rank)
         # innermost, then the batch axis outermost. A `Normal` site
@@ -1444,9 +1373,6 @@ class WebPPLRenderer(RendererBase):
         whose binding plate matches the index map's group axis.
         """
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             self.declare(
                 ctx,
                 node.name,
@@ -1703,13 +1629,8 @@ class WebPPLRenderer(RendererBase):
         loop-index access when the call site is index-dependent.
         """
         alias_map = meta.arg_aliases.get("webppl", {})
-        # Pull the per-arg constraint table for broadcast detection.
         cls_attr = getattr(meta.distribution_class, "arg_constraints", None)
-        per_arg_constraints: tuple[object, ...]
-        if isinstance(cls_attr, dict):
-            per_arg_constraints = tuple(cls_attr.values())
-        else:
-            per_arg_constraints = ()
+        constraints = cls_attr if isinstance(cls_attr, dict) else {}
         if len(args) != len(arg_names):
             # The IR contract is parallel arrays; a mismatch is a
             # genuine bug rather than a renderer concern.
@@ -1721,17 +1642,16 @@ class WebPPLRenderer(RendererBase):
                 ],
             )
         out: list[tuple[str, str]] = []
-        for idx, (arg, raw_name) in enumerate(zip(args, arg_names, strict=True)):
+        for arg, raw_name in zip(args, arg_names, strict=True):
             keyword = alias_map.get(raw_name, raw_name)
-            expected = (
-                per_arg_constraints[idx] if idx < len(per_arg_constraints) else None
-            )
-            broadcasted = self._maybe_broadcast(arg, expected, plate)
             substituted = self._substitute_for_indexing(
-                broadcasted, plate, loop_name, index_dependent
+                arg, plate, loop_name, index_dependent
             )
             if loop_name is not None and scalar_parameter(meta.qvr_name, raw_name):
                 substituted = self._read_at_position(substituted, plate, loop_name)
+            substituted = self._maybe_broadcast(
+                substituted, constraints.get(raw_name), plate
+            )
             reciprocal = raw_name in _WEBPPL_ARG_RECIPROCAL.get(
                 meta.qvr_name, frozenset()
             )
@@ -1857,8 +1777,9 @@ class WebPPLRenderer(RendererBase):
         The expected event rank is read from the family's
         `arg_constraints` entry's `event_dim`; the target shape is
         taken from the surrounding sample's `plate.event_dims`.
-        Refs whose binding plate is already vector-shaped pass
-        through unchanged.
+        A reference with any unselected axis already reads an array.
+        This includes arrays constructed cell by cell, whose storage
+        plate declares their axes as batch dimensions.
         """
         if expected_constraint is None:
             return arg
@@ -1881,8 +1802,10 @@ class WebPPLRenderer(RendererBase):
         # shape.
         if isinstance(arg, IRArgRef):
             decl_plate = self._binding_plates.get(arg.name)
-            if decl_plate is not None and decl_plate.event_dims:
-                return arg
+            if decl_plate is not None:
+                rank = len(decl_plate.batch_dims) + len(decl_plate.event_dims)
+                if rank > len(arg.indices):
+                    return arg
         # Compute the target shape from the surrounding plate's
         # event dims (first `expected_rank` entries).
         sizes: list[int] = []
@@ -2210,9 +2133,42 @@ class WebPPLRenderer(RendererBase):
             return self._render_matrix(ctx, arg)
         if isinstance(arg, IRArgFamilyRef):
             return self._render_family_ref(ctx, arg)
+        if isinstance(arg, IRArgKernel):
+            return self._render_kernel(ctx, arg)
         raise UnsupportedConstruct(
             "qvr-webppl",
             [f"arg:unknown:{type(arg).__name__}"],
+        )
+
+    def _render_kernel(self, ctx: RenderContext, arg: IRArgKernel) -> SchemaFragment:
+        """Render a kernel covariance as a call of the grafted builder.
+
+        The covariance is ``_qvr_rbf_kernel(inputs, length_scale,
+        amplitude, jitter)``, defined in
+        [`runtime_webppl.js`][quivers.transpile.runtime_webppl] over an
+        array of one-feature locations or an array of feature rows.
+
+        Parameters
+        ----------
+        ctx : RenderContext
+            The render state.
+        arg : IRArgKernel
+            The covariance argument.
+
+        Returns
+        -------
+        SchemaFragment
+            The call's vertex.
+        """
+        return self._call(
+            ctx,
+            self._ident(ctx, "_qvr_rbf_kernel"),
+            (
+                self._render_arg(ctx, arg.inputs),
+                self._render_arg(ctx, arg.length_scale),
+                self._render_arg(ctx, arg.amplitude),
+                self._number_literal(ctx, arg.jitter),
+            ),
         )
 
     def _render_reciprocal(self, ctx: RenderContext, arg: IRArg) -> SchemaFragment:
@@ -2264,7 +2220,7 @@ class WebPPLRenderer(RendererBase):
             return "call_expression"
         if isinstance(arg, (IRArgList, IRArgMatrix)):
             return "array"
-        if isinstance(arg, IRArgFamilyRef):
+        if isinstance(arg, IRArgFamilyRef | IRArgKernel):
             return "call_expression"
         raise UnsupportedConstruct(
             "qvr-webppl",
@@ -2649,7 +2605,12 @@ _LAST_AXIS_REDUCERS: dict[str, str] = {
     "prod": "_qvr_prod_last",
     "max": "_qvr_max_last",
     "min": "_qvr_min_last",
+    "logsumexp": "_qvr_logsumexp_last",
 }
+
+
+#: Reducers the WebPPL globals do not provide.
+_RUNTIME_REDUCERS = frozenset({"mean", "logsumexp"})
 
 
 def _js_event_rank(expr: LetExprNode, ranks: Mapping[str, int]) -> int:
@@ -2736,9 +2697,7 @@ def _reduce_last_axis(
             and len(expr.args) == 1
             and (
                 _needs_last_axis(expr.args[0], ranks, full_ranks)
-                # WebPPL has no global `mean`; the helper reduces a vector
-                # whole as it reduces each row of a table.
-                or expr.func == "mean"
+                or expr.func in _RUNTIME_REDUCERS
             )
         ):
             helper = _LAST_AXIS_REDUCERS.get(expr.func)
@@ -2820,12 +2779,17 @@ def _ir_has_affine_map(body: tuple[IRNode, ...]) -> bool:
 def _ir_reduces_event_axis(
     body: tuple[IRNode, ...], ranks: dict[str, int], full_ranks: dict[str, int]
 ) -> bool:
-    """True iff any deterministic / score body reduces an event axis,
-    so the emit references a `_qvr_<f>_last` runtime helper."""
+    """Whether a rendered expression uses a last-axis runtime helper."""
     for node in body:
         if isinstance(node, (IRDeterministic, IRScore)):
             if _let_expr_reduces_event_axis(node.expr, ranks, full_ranks):
                 return True
+        elif isinstance(node, IRCall) and any(
+            isinstance(argument, LetExprNode)
+            and _let_expr_reduces_event_axis(argument, ranks, full_ranks)
+            for argument in node.arguments
+        ):
+            return True
         elif isinstance(node, IRMarginalize):
             if _ir_reduces_event_axis(node.scope, ranks, full_ranks):
                 return True
@@ -2843,9 +2807,7 @@ def _let_expr_reduces_event_axis(
             and len(expr.args) == 1
             and (
                 _needs_last_axis(expr.args[0], ranks, full_ranks)
-                # WebPPL has no global `mean`; the helper reduces a vector
-                # whole as it reduces each row of a table.
-                or expr.func == "mean"
+                or expr.func in _RUNTIME_REDUCERS
             )
         ):
             return True
@@ -3165,7 +3127,11 @@ _WEBPPL_ARG_RECIPROCAL: dict[str, frozenset[str]] = {
 _WEBPPL_TENSOR_ARGS: dict[str, frozenset[str]] = {
     "Dirichlet": frozenset({"concentration"}),
     "MultivariateNormal": frozenset({"loc"}),
+    "GP": frozenset({"loc"}),
 }
+
+#: Native WebPPL constructors whose samples are vector tensors.
+_WEBPPL_TENSOR_SAMPLES = frozenset({"Dirichlet", "MultivariateGaussian"})
 
 #: Argument slots whose WebPPL parameter type is a matrix tensor, keyed
 #: as `_WEBPPL_TENSOR_ARGS` is: `MultivariateGaussian` declares its
@@ -3173,6 +3139,7 @@ _WEBPPL_TENSOR_ARGS: dict[str, frozenset[str]] = {
 #: the rendered value is wrapped in WebPPL's `Matrix(...)` constructor.
 _WEBPPL_MATRIX_ARGS: dict[str, frozenset[str]] = {
     "MultivariateNormal": frozenset({"covariance_matrix"}),
+    "GP": frozenset({"covariance_matrix"}),
 }
 
 

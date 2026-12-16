@@ -2,11 +2,13 @@
 
 import pytest
 import torch
-from torch.distributions import Beta, Exponential, Gamma, Independent, Normal
+from torch.distributions import Beta, Cauchy, Exponential, Gamma, Independent, Normal
 
+from quivers._traced import GraphCache
 from quivers.continuous._atoms import atom_reference, log_atom_mass, safe_log_prob
 from quivers.continuous._batch_selection import sample_active, select_batch
 from quivers.continuous._closed_probability import ClosedBinomial, ClosedPoisson
+from quivers.continuous.measure import Restrict
 
 
 def test_selective_poisson_never_samples_inactive_unrepresentable_rate():
@@ -70,6 +72,28 @@ def test_safe_component_density_masks_support_without_changing_valid_scores():
             dtype=torch.float64,
         ),
     )
+
+
+@pytest.mark.parametrize("family", [Normal, Cauchy])
+@pytest.mark.parametrize("interval", [False, True])
+def test_scalar_score_rechecks_component_mask_after_replay(family, interval):
+    law = family(
+        torch.tensor(0.0, dtype=torch.float64), torch.tensor(1.0, dtype=torch.float64)
+    )
+    cache = GraphCache()
+
+    def score(value):
+        return safe_log_prob(law, value, active=value >= 0)
+
+    replay = Restrict(law, low=0.0).log_prob if interval else score
+    for datum in (0.4, 0.7, -1.0, float("nan"), 0.0, 0.9):
+        value = torch.tensor([datum], dtype=torch.float64, requires_grad=True)
+        actual = cache.call_flat(law, "score", replay, (value,))
+        expected = score(value)
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+        (actual_grad,) = torch.autograd.grad(actual.sum(), value)
+        (expected_grad,) = torch.autograd.grad(expected.sum(), value)
+        torch.testing.assert_close(actual_grad, expected_grad, atol=0, rtol=0)
 
 
 def test_masked_vector_count_selection_preserves_event_axes_and_exact_trials():

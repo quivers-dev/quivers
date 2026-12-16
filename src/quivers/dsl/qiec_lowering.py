@@ -34,6 +34,14 @@ from quivers._family_schemas import (
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._declared_laws import declare_laws, with_declared_members
+from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
+from quivers.dsl._bijections import (
+    BijectionError,
+    BijectorLink,
+    ChainLowering,
+    lower_bijection_chain,
+)
 from quivers.dsl._effect_law_declarations import (
     _authored_bernoulli_completions,
     _authored_checkpoint_derivatives,
@@ -45,6 +53,7 @@ from quivers.dsl._effect_law_declarations import (
 )
 from quivers.dsl._symbol_families import (
     enumerated_object,
+    expected_symbol,
     symbol_family,
     unknown_symbol,
 )
@@ -62,6 +71,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.builtins import BUILTIN_EFFECTS
+from quivers.qiec.bijectors import find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec._closed_interpretation_binding import ClosedInterpretationBinding
@@ -70,7 +80,7 @@ from quivers.qiec._packed_boolean_interpretation import (
     check_packed_boolean_bindings,
 )
 from quivers.qiec._proof_interpretation import bind_operands
-from quivers.qiec.axes import registration_order
+from quivers.qiec.axes import is_canonical, registration_order
 from quivers.qiec.checking import _plated_sample_type
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.effects import EMPTY_ROW, render_row
@@ -80,7 +90,7 @@ from quivers.qiec.scoped_elaboration import (
     _elaborate_static_scope,
     _validate_static_scope_signature,
 )
-from quivers.qiec.types import render_static
+from quivers.qiec.types import IndexProduct, multiply_indices, render_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.digests import NameRecord
 from quivers.qiec.module_names import renamed
@@ -95,8 +105,11 @@ from quivers.dsl.let_expr_traversal import let_expr_children, substitute_let_exp
 from quivers.dsl.pure_builtins import (
     HOST_ONLY_BUILTINS,
     LAYER_NORM_EPS,
-    MATRIX_FUNCTIONS,
-    PURE_BUILTINS,
+    KERNEL_BUILTINS,
+    OPTION_BUILTINS,
+    NEGATIONS,
+    NUMERIC_PROMOTIONS,
+    promoted_overload,
     RMS_NORM_EPS,
     SHAPE_BUILTINS,
     _BINARY_PRIMITIVES,
@@ -139,7 +152,18 @@ from quivers.qiec.holes import has_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
+from quivers.qiec.kernel_application import (
+    check_kernel_arity,
+    checked_options,
+    kernel_result_type,
+    normalize_options,
+)
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.dsl.kernel_options import literal_option
+from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.kinds import DATA_ROW
+from quivers.qiec.tensor_kernels import KernelTypeError, KernelTyping, broadcast_batch
+from quivers.qiec.terms import Apply, KernelOptionValue, Lambda
 from quivers.qiec.module import row_theory
 from quivers.qiec.hefty import (
     HigherOrderElaboration,
@@ -147,7 +171,7 @@ from quivers.qiec.hefty import (
     elaborator_obstacle,
 )
 from quivers.qiec.tunneling import tunnel_body
-from quivers.qiec.types import RecordType, VariantType
+from quivers.qiec.types import COMPLEX, SCALAR_TYPES, RecordType, VariantType
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 import quivers.dsl.lexical.expand as lexical_expansion
 from quivers.dsl.lexical.errors import LexicalError
@@ -160,7 +184,7 @@ from quivers.dsl.structure_terms import (
 from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
     GAP_CODE,
-    LATENT_WEIGHT_HEADS,
+    LEARNED_KERNEL_FAMILIES,
     ObjectInfo,
     _ArrowOperation,
     _extent,
@@ -191,11 +215,13 @@ from quivers.qiec import (
     Reduction,
     ReductionOperator,
     Rowwise,
-    CholeskyFactor,
+    TensorKernel,
     ConditionalValue,
     Comprehension,
     Traverse,
+    Loop,
     IndexFold,
+    IndexScan,
     LetBinding,
     LetValue,
     primitive,
@@ -304,6 +330,8 @@ identifier, which names the QVR surface the elaboration reads.
 """
 
 QIEC_STATEMENT_TYPES = (
+    surface.QiecDistributionDecl,
+    surface.QiecBijectorDecl,
     surface.QiecIndexDecl,
     surface.QiecIndexMapDecl,
     surface.QiecFamilyDecl,
@@ -619,13 +647,65 @@ def _substitute_let(
 _ATOMIC_LET_EXPRESSIONS = (
     surface.LetExprVar,
     surface.LetExprLiteral,
+    surface.LetExprImaginary,
     surface.LetExprBool,
     surface.LetExprUnit,
     surface.LetExprString,
 )
 
 _WEIGHTED_TOTAL_LIMIT = 32
+_SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
+    "nat_add": add_indices,
+    "nat_mul": multiply_indices,
+}
+"""The size operations a Nat index is written with, by name."""
 _CONTEXTUAL_LIFTS = frozenset({"lift_first", "lift_second"})
+
+
+def _static_index(argument: surface.LetExprNode) -> surface.QiecIndexExpr | None:
+    """The Nat index an expression writes, if it writes one.
+
+    A static binder, a natural-number literal, and a size operation of
+    such indices (``nat_add(m, 1)``, ``nat_mul(n, m)``) are indices; any
+    other expression is not.
+
+    Parameters
+    ----------
+    argument : surface.LetExprNode
+        The authored expression.
+
+    Returns
+    -------
+    surface.QiecIndexExpr or None
+        The index it writes, or ``None``.
+    """
+    if isinstance(argument, surface.LetExprVar):
+        return surface.QiecIndexName(
+            name=argument.name, line=argument.line, col=argument.col
+        )
+    if (
+        isinstance(argument, surface.LetExprLiteral)
+        and argument.integral
+        and argument.value >= 0
+    ):
+        return surface.QiecIndexLiteral(
+            value=int(argument.value), line=argument.line, col=argument.col
+        )
+    if (
+        isinstance(argument, surface.LetExprCall)
+        and argument.func in _SIZE_OPERATIONS
+        and not any(argument.arg_names)
+    ):
+        operands = tuple(_static_index(operand) for operand in argument.args)
+        if any(operand is None for operand in operands):
+            return None
+        return surface.QiecIndexApplication(
+            constructor=argument.func,
+            arguments=tuple(operand for operand in operands if operand is not None),
+            line=argument.line,
+            col=argument.col,
+        )
+    return None
 
 
 def _contextual_rule_call(
@@ -661,6 +741,8 @@ def _call_operand(
     computations: Container[str],
     distributions: Container[str],
     macros: Container[str] = (),
+    *,
+    context: CheckContext | None = None,
 ) -> surface.LetExprCall | None:
     """Resolve a direct operand while preserving the value namespace.
 
@@ -670,6 +752,8 @@ def _call_operand(
         An argument in computation-call position.
     computations, distributions, macros
         The checked computation, constructor and lexical macro names in scope.
+    context
+        The checked value bindings when a typing context is available.
 
     Returns
     -------
@@ -682,13 +766,63 @@ def _call_operand(
     name = value.func
     if (
         name in computations
-        and name not in PURE_BUILTINS
+        and (context is None or context.local_type(name) is None)
         and name not in distributions
         and name not in macros
-        and name not in ("site", "traverse")
     ):
         return value
     return None
+
+
+def _is_loop_statement(
+    authored: surface.QiecCallComputation,
+    computations: Container[str],
+    context: CheckContext,
+) -> bool:
+    """Whether a call statement is the computation form of ``fold`` or ``scan``.
+
+    Parameters
+    ----------
+    authored : surface.QiecCallComputation
+        The call statement.
+    computations : Container[str]
+        The computation names in scope, which shadow the operations.
+    context : CheckContext
+        Value bindings in scope, whose names shadow the operations too.
+
+    Returns
+    -------
+    bool
+        True when the callee is ``fold`` or ``scan`` and names no
+        computation or local in scope.
+    """
+    return (
+        authored.callee in ("fold", "scan")
+        and authored.callee not in computations
+        and context.local_type(authored.callee) is None
+    )
+
+
+def _stacked_result_type(element: TypeExpr, extent: IndexTerm) -> TypeExpr:
+    """The type of a tensor of ``element`` values along a new leading axis.
+
+    Parameters
+    ----------
+    element : TypeExpr
+        The type of one entry.
+    extent : IndexTerm
+        The new axis's extent.
+
+    Returns
+    -------
+    TypeExpr
+        ``element[Fin extent]``, or, when ``element`` is itself a tensor,
+        that tensor with ``extent`` prepended to its axes.
+    """
+    inner = tensor_shape(element)
+    if inner is None:
+        return tensor_type(element, (extent,))
+    return tensor_type(inner[0], (extent, *inner[1]))
 
 
 def _atomic(expr: surface.LetExprNode) -> bool:
@@ -1460,7 +1594,7 @@ def _lower_qvr_with_companions(
     )
     module = qualify_holes(expansion.module)
     try:
-        module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+        module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
     except LatentWeightsError as error:
         raise QiecDiagnosticError(
             str(error),
@@ -1647,7 +1781,7 @@ def _checked_structure_layer(
         weight head does not expand.
     """
     try:
-        expanded = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+        expanded = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
     except LatentWeightsError as error:
         raise QiecDiagnosticError(
             str(error),
@@ -1664,21 +1798,89 @@ def _checked_structure_layer(
         ) from error
 
 
+def _shape_kernel(
+    authored: surface.LetExprCall,
+) -> tuple[str, surface.LetExprCall] | None:
+    """The kernel a ``concat`` or ``slice`` call applies, when it applies one.
+
+    ``concat`` with an ``axis`` joins along that axis (the kernel
+    ``concat_axis``), and ``slice`` with an ``axis``, or with a start that
+    is not a literal, keeps a window read at a run-time start
+    (the kernel ``window``, whose static ``length`` is the slice's third
+    argument). Without either, each keeps its elaboration into selections
+    along the last axis.
+
+    Parameters
+    ----------
+    authored : surface.LetExprCall
+        The call.
+
+    Returns
+    -------
+    tuple[str, surface.LetExprCall] or None
+        The kernel and the call with its arguments named as the kernel
+        reads them, or ``None``.
+    """
+    named = any(authored.arg_names)
+    if authored.func == "concat" and named:
+        return "concat_axis", authored
+    if authored.func != "slice":
+        return None
+    names = authored.arg_names or ("",) * len(authored.args)
+    positional = sum(not name for name in names)
+    start = authored.args[1] if positional >= 2 else None
+    literal = isinstance(start, surface.LetExprLiteral)
+    if positional != 3 or (literal and not named):
+        return None
+    return "window", authored.with_(arg_names=("", "", "length", *names[3:]))
+
+
 def _check_named_law_calls(
     syntax: surface.Module, families: Container[str], file_path: str
 ) -> None:
-    """Refuse names outside the family catalog before specialized consumers run.
+    """Refuse named arguments outside family and tensor-kernel calls.
 
     Only the module's code is checked: in a test body a call with named
     arguments runs a computation of the module, which is not a law call.
+    Builtins that take static options take them by name.
+
+    Parameters
+    ----------
+    syntax : surface.Module
+        The parsed module.
+    families : Container[str]
+        The distribution families in scope; the module's own
+        ``distribution`` and ``bijector`` declarations are read from
+        ``syntax``.
+    file_path : str
+        The path recorded on diagnostics.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        With code ``qiec-distribution`` for a call with named arguments
+        whose head is neither a family nor a builtin that takes options.
     """
+    declared = {
+        statement.name
+        for statement in syntax.statements
+        if isinstance(
+            statement, surface.QiecDistributionDecl | surface.QiecBijectorDecl
+        )
+    }
     pending: list[HeldValue] = list(syntax.statements)
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
-            if node.func not in families:
+            if (
+                node.func not in families
+                and node.func not in declared
+                and node.func not in OPTION_BUILTINS
+                and find_bijector(node.func) is None
+            ):
                 raise QiecDiagnosticError(
-                    f"named arguments require a distribution family, got {node.func!r}",
+                    "named arguments require a distribution family, a bijector, "
+                    f"or a builtin that takes options, got {node.func!r}",
                     code="qiec-distribution",
                     file=file_path,
                     line=node.line,
@@ -2137,6 +2339,16 @@ class _DidacticGadtProjection:
                 self._sort_for(term.sort)(),
             )
             return operation()
+        if isinstance(term, IndexProduct):
+            operation = self._code_operation(
+                "nat_product",
+                len(term.factors),
+                tuple(self._sort_for(NAT)() for _ in term.factors),
+                self._sort_for(NAT)(),
+            )
+            return operation(
+                *(self._static_term(factor, scope) for factor in term.factors)
+            )
         if isinstance(term, IndexSum):
             arguments = (*term.terms, IndexLiteral(value=term.constant, sort=NAT))
             operation = self._code_operation(
@@ -2294,7 +2506,11 @@ class _Elaborator(
 
     def __init__(self, source: QvrQiecSource) -> None:
         self.source = source
-        self.statements = source.syntax.statements
+        self.statements = with_declared_members(source.syntax.statements)
+        # the distribution families and bijectors the module declares, in
+        # source order, recorded once their members' signatures are known
+        self.declared_families: list[DeclaredFamily] = []
+        self.declared_bijectors: list[DeclaredBijector] = []
         self._enumerated_roots: dict[str, str | None] = {}
         # the generated members to declare: the ones the syntax names and
         # the ones asked for from outside it
@@ -2457,6 +2673,7 @@ class _Elaborator(
         declare_text_relation_words(self)
         declare_string_graph_words(self)
         self._declare_computation_signatures()
+        declare_laws(self)
         interpretations = declare_interpretations(self, scoped_interpretations)
         relation_routes = declare_relation_scores(self)
         self._declare_handlers()
@@ -2501,6 +2718,8 @@ class _Elaborator(
                 computations=bodies,
                 entries=tuple(self.entries),
                 structures=self.source.structures,
+                declared_families=tuple(self.declared_families),
+                declared_bijectors=tuple(self.declared_bijectors),
             )
         )
 
@@ -3204,7 +3423,12 @@ class _Elaborator(
                 self._items(surface.QiecEffectDecl),
             )
         }
+        # An enumerated object's family registers itself, with its symbol
+        # constructors, when a type first names the object, which a family
+        # or constructor header may do before this pass.
         for family in self.families.values():
+            if self.registry.families.get(family.id) == family:
+                continue
             try:
                 self.registry.register_family(family)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -3218,6 +3442,8 @@ class _Elaborator(
         for constructor in registration_order(
             self.families.values(), self.constructors.values()
         ):
+            if self.registry.constructors.get(constructor.id) == constructor:
+                continue
             try:
                 self.registry.register_constructor(constructor)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
@@ -4111,14 +4337,11 @@ class _Elaborator(
             )
             if binder is not None:
                 return TypeVariable(name=binder.name, kind=binder.kind)
-            primitive = {
-                "Unit": UNIT,
-                "Bool": BOOL,
-                "Int": INT,
-                "Real": REAL,
-                "String": STRING,
-                "LogWeight": LOG_WEIGHT,
-            }.get(authored.name)
+            primitive = (
+                LOG_WEIGHT
+                if authored.name == "LogWeight"
+                else SCALAR_TYPES.get(authored.name)
+            )
             if primitive is not None:
                 return primitive
             family = self.families.get(authored.name) or symbol_family(
@@ -4469,6 +4692,7 @@ class _Elaborator(
                     | IndexLiteral
                     | IndexConstructor
                     | IndexSum
+                    | IndexProduct
                     | ShapeIndex,
                 ):
                     if index_sort(bound) != expected:
@@ -4526,12 +4750,15 @@ class _Elaborator(
             except (TypeError, ValueError, dx.ValidationError) as error:
                 self._fail_kernel(authored, error, fallback="qiec-index")
         if isinstance(authored, surface.QiecIndexApplication):
-            if authored.constructor == "nat_add" and expected == NAT:
+            size_operation = _SIZE_OPERATIONS.get(authored.constructor)
+            if size_operation is not None and expected == NAT:
                 if len(authored.arguments) != 2:
                     self._fail(
-                        authored, "nat_add expects two Nat indices", code="qiec-index"
+                        authored,
+                        f"{authored.constructor} expects two Nat indices",
+                        code="qiec-index",
                     )
-                return add_indices(
+                return size_operation(
                     *(
                         self._lower_index(argument, NAT, scope, static_bindings)
                         for argument in authored.arguments
@@ -4819,6 +5046,20 @@ class _Elaborator(
                         path,
                         expected,
                     )
+                symbol = expected_symbol(self, authored.name, expected)
+                if symbol is not None:
+                    return self._lower_constructor_application(
+                        authored,
+                        symbol.name,
+                        (symbol,),
+                        None,
+                        (),
+                        scope,
+                        context,
+                        static_bindings,
+                        path,
+                        expected,
+                    )
                 missing = unknown_symbol(self, authored.name)
                 if missing is not None:
                     self._fail(authored, missing, code="qiec-kind")
@@ -4828,6 +5069,16 @@ class _Elaborator(
             if authored.integral and expected != REAL:
                 return LiteralValue(value=int(authored.value), type=INT)
             return LiteralValue(value=authored.value, type=REAL)
+        if isinstance(authored, surface.LetExprImaginary):
+            return self._primitive(
+                "complex",
+                (
+                    LiteralValue(value=0.0, type=REAL),
+                    LiteralValue(value=authored.value, type=REAL),
+                ),
+                authored,
+                path,
+            )
         if isinstance(authored, surface.LetExprBool):
             return LiteralValue(value=authored.value, type=BOOL)
         if isinstance(authored, surface.LetExprUnit):
@@ -4848,9 +5099,7 @@ class _Elaborator(
                 authored, authored.op, (operand_type,)
             )
             if authored.op == "-":
-                name = self._numeric_primitive(
-                    authored, "-", element, {INT: "neg_int", REAL: "neg_real"}
-                )
+                name = self._numeric_primitive(authored, "-", element, NEGATIONS)
             else:
                 if element != BOOL:
                     self._fail(
@@ -4984,10 +5233,54 @@ class _Elaborator(
                 return self._lower_family_application(
                     authored, scope, context, static_bindings, path, expected
                 )
+            # A local function shadows every builtin of its name.
+            macro = self._lambda_macros.get(authored.func)
+            if macro is not None:
+                if authored.arg_names:
+                    self._fail(
+                        authored,
+                        "named arguments are only admitted for distribution "
+                        "families and tensor kernels",
+                        code="qiec-distribution",
+                    )
+                return self._lower_macro_application(
+                    macro, authored, scope, context, static_bindings, path, expected
+                )
+            if authored.func in self.computation_signatures:
+                self._fail(
+                    authored,
+                    f"{authored.func!r} is a computation; bind its result "
+                    f"with `let x <- {authored.func}(...)` before using it as a value",
+                    code="qiec-primitive",
+                )
+            if authored.func in KERNEL_BUILTINS:
+                return self._lower_kernel_application(
+                    authored, scope, context, static_bindings, path
+                )
+            if authored.func == "filter" and any(authored.arg_names):
+                return self._lower_bounded_filter(
+                    authored, scope, context, static_bindings, path
+                )
+            shape_kernel = _shape_kernel(authored)
+            if shape_kernel is not None:
+                kernel, call = shape_kernel
+                return self._lower_kernel_application(
+                    call, scope, context, static_bindings, path, kernel=kernel
+                )
+            if authored.func in AXIS_FORMS and any(authored.arg_names):
+                return self._lower_kernel_application(
+                    authored,
+                    scope,
+                    context,
+                    static_bindings,
+                    path,
+                    kernel=AXIS_FORMS[authored.func],
+                )
             if authored.arg_names:
                 self._fail(
                     authored,
-                    "named arguments are only admitted for distribution families",
+                    "named arguments are only admitted for distribution families "
+                    "and tensor kernels",
                     code="qiec-distribution",
                 )
             if authored.func == "site":
@@ -4999,11 +5292,6 @@ class _Elaborator(
             if authored.func == "log_mass":
                 return self._lower_log_mass(
                     authored, scope, context, static_bindings, path
-                )
-            macro = self._lambda_macros.get(authored.func)
-            if macro is not None:
-                return self._lower_macro_application(
-                    macro, authored, scope, context, static_bindings, path, expected
                 )
             if authored.func in _COLLECTION_BUILTINS:
                 return self._lower_collection_value(
@@ -5081,21 +5369,6 @@ class _Elaborator(
                         path,
                         frozenset(local.name for local in context.locals),
                     )
-            if authored.func in MATRIX_FUNCTIONS:
-                split = tensor_shape(types[0]) if len(arguments) == 1 else None
-                if (
-                    split is None
-                    or split[0] != REAL
-                    or len(split[1]) < 2
-                    or split[1][-1] != split[1][-2]
-                ):
-                    self._fail(
-                        authored,
-                        f"builtin {authored.func!r} takes one Real tensor whose "
-                        "last two axes have one extent",
-                        code="qiec-primitive",
-                    )
-                return CholeskyFactor(value=arguments[0], result_type=types[0])
             if authored.func in _ROWWISE:
                 if len(arguments) != 1 or tensor_shape(types[0]) is None:
                     self._fail(
@@ -5125,6 +5398,14 @@ class _Elaborator(
                     )
                 shape = tuple(split[1])
             name = self._builtin_primitive(authored, tuple(elements))
+            arguments = tuple(
+                self._converted(
+                    argument, type_, parameter, authored, (*path, position)
+                )[0]
+                for position, (argument, type_, parameter) in enumerate(
+                    zip(arguments, types, primitive(name).parameters, strict=True)
+                )
+            )
             return self._primitive(name, arguments, authored, path, shape)
         if isinstance(authored, surface.LetExprList):
             return self._lower_tensor_literal(
@@ -5414,45 +5695,117 @@ class _Elaborator(
             authored,
         )
 
-    def _lower_symbolic_fold(
+    def _lower_bounded_filter(
         self,
         authored: surface.LetExprCall,
-        accumulator: surface.LetExprLambda,
-        item_lambda: surface.LetExprLambda,
-        source: Value,
-        source_expr: surface.LetExprNode,
-        source_type: TypeExpr,
-        extent: IndexTerm,
-        initial_expr: surface.LetExprNode,
         scope: Telescope,
         context: CheckContext,
         static_bindings: Mapping[str, StaticArgument] | None,
         path: tuple[str | int, ...],
     ) -> Value:
-        """Lower a ``fold`` whose leading extent is an index term.
+        """Lower ``filter(xs, p, capacity=c)`` to a compaction at a capacity.
 
-        The body is lowered once, over an accumulator local of the initial
-        value's type and the source at a fresh ``Int`` index, under an
-        :class:`IndexFold`, so the term does not grow with the extent. The
-        accumulator keeps one type throughout: a body whose value has
-        another type than the initial value is refused.
+        The call is ``compact(map(xs, p), xs, capacity=c)``: the items of
+        ``xs`` along its leading axis that ``p`` keeps, in order, in a
+        record of the kept ``values`` padded to ``c``, their ``count``, and
+        the ``valid`` slots. A run that keeps more than ``c`` items aborts
+        with the code ``tensor-compact:capacity``. A source other than a
+        variable or literal is lowered once and shared.
 
         Parameters
         ----------
         authored : surface.LetExprCall
-            The ``fold`` application.
-        accumulator, item_lambda : surface.LetExprLambda
-            The curried lambda ``acc -> item -> body`` and its inner part.
-        source : Value
-            The lowered source.
-        source_expr : surface.LetExprNode
-            The source as written.
-        source_type : TypeExpr
-            Its type.
-        extent : IndexTerm
-            Its leading extent.
-        initial_expr : surface.LetExprNode
-            The initial accumulator.
+            The call.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Locals in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the call.
+
+        Returns
+        -------
+        Value
+            The compaction, wrapped in the source's binding when shared.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the call is not two positional arguments and a ``capacity``,
+            the predicate does not return one Bool per item, or the
+            capacity is not static.
+        """
+        names = authored.arg_names
+        if names[:2] != ("", "") or names[2:] != ("capacity",):
+            self._fail(
+                authored,
+                "filter with a capacity takes a source, a predicate, and the "
+                "capacity: filter(xs, x -> p, capacity=c)",
+                code="qiec-collection:filter:arguments",
+            )
+        source_expr, predicate, capacity = authored.args
+        bindings: list[LetBinding] = []
+        outer = context
+        if not _atomic(source_expr):
+            source = self._lower_value(
+                source_expr, scope, context, static_bindings, (*path, "source")
+            )
+            source_type = self._value_type(source, context, source_expr)
+            shared = self._shared_local("filter_source", source_type, context)
+            bindings.append(LetBinding(binder=shared, value=source))
+            outer = context.extend(shared)
+            source_expr = surface.LetExprVar(
+                name=shared.name, line=authored.line, col=authored.col
+            )
+        mask = surface.LetExprCall(
+            func="map",
+            args=(source_expr, predicate),
+            line=authored.line,
+            col=authored.col,
+        )
+        call = authored.with_(
+            args=(mask, source_expr, capacity),
+            arg_names=("", "", "capacity"),
+        )
+        compaction = self._lower_kernel_application(
+            call, scope, outer, static_bindings, path, kernel="compact"
+        )
+        return self._let(bindings, compaction, context, authored)
+
+    def _lower_index_iteration(
+        self,
+        authored: surface.LetExprCall,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+        expected: TypeExpr | None,
+    ) -> Value:
+        """Lower ``fold`` or ``scan`` with a pure lambda to an index loop.
+
+        ``fold(xs, init, acc -> x -> body)`` and ``scan(...)`` run the
+        body along the source's leading axis in order, the accumulator
+        reading the previous step's result. The body is lowered once per
+        accumulator type, over a local for the accumulator and an ``Int``
+        local for the position, and the steps run under one
+        :class:`IndexFold` (or :class:`IndexScan`) over the extent, so the
+        term does not grow with the extent, literal or symbolic.
+
+        A ``fold`` whose accumulator changes type in its first steps (an
+        ``Int`` initial value and a ``Real`` step) applies those steps
+        before the loop, at literal positions, until the type is stable,
+        and then loops over the remaining positions. When the position's
+        expected type refines the body at the type the loop keeps, the
+        last step is applied after the loop at that type. A ``scan``
+        stacks every accumulator, so it keeps the initial value's type
+        throughout and refuses a step of another type.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The ``fold`` or ``scan`` application.
         scope : Telescope
             Static binders in scope.
         context : CheckContext
@@ -5461,18 +5814,61 @@ class _Elaborator(
             Bindings from an enclosing case refinement.
         path : tuple[str | int, ...]
             Structural path of the application.
+        expected : TypeExpr or None
+            The type the position calls for.
 
         Returns
         -------
         Value
-            The fold, after the source's binding when it is not atomic.
+            The loop, wrapped in the bindings it reads.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the application is not the operation of a non-scalar
+            tensor, an initial value, and a curried lambda, or the
+            accumulator's type does not settle where it must.
         """
+        name = authored.func
+        collect = name == "scan"
+        if len(authored.args) != 3:
+            self._fail(
+                authored,
+                f"{name} takes 3 arguments, got {len(authored.args)}",
+                code="qiec-primitive",
+            )
+        source_expr, initial_expr, _function = authored.args
+        source = self._lower_value(
+            source_expr, scope, context, static_bindings, (*path, "source")
+        )
+        source_type = self._value_type(source, context, source_expr)
+        shape = tensor_shape(source_type)
+        if shape is None or not shape[1]:
+            self._fail(
+                source_expr,
+                f"{name} expects a non-scalar tensor, got {self._render(source_type)}",
+                code="qiec-primitive",
+            )
+        extent = shape[1][0]
+        count = int(extent.value) if isinstance(extent, IndexLiteral) else None
+        accumulator = self._collection_lambda(authored, 2, parameters=2)
+        if not isinstance(accumulator.body, surface.LetExprLambda):
+            self._fail(
+                accumulator.body,
+                f"{name}'s lambda is curried as `acc -> item -> body`",
+                code="qiec-primitive",
+            )
+        item_lambda = accumulator.body
+        if count == 0 and not collect:
+            return self._lower_value(
+                initial_expr, scope, context, static_bindings, (*path, "init"), expected
+            )
         bindings: list[LetBinding] = []
-        outer = context
+        base = context
         if not _atomic(source_expr):
-            shared = self._shared_local("fold_source", source_type, context)
+            shared = self._shared_local(f"{name}_source", source_type, base)
             bindings.append(LetBinding(binder=shared, value=source))
-            outer = context.extend(shared)
+            base = base.extend(shared)
             source_expr = surface.LetExprVar(
                 name=shared.name, line=authored.line, col=authored.col
             )
@@ -5480,52 +5876,204 @@ class _Elaborator(
             initial_expr, scope, context, static_bindings, (*path, "init")
         )
         state_type = self._value_type(initial, context, initial_expr)
-        state = self._shared_local("fold_state", state_type, outer)
-        index = Local(
-            name=self._fresh_collection_index(outer.extend(state), (*path, "fold")),
-            type=INT,
-        )
-        body_context = outer.extend(state).extend(index)
-        item = self._collection_item(
-            source_expr,
-            source_type,
-            surface.LetExprVar(name=index.name, line=authored.line, col=authored.col),
-            Var(local=index),
-            body_context,
-        )
-        body_expr = substitute_let_expr(
-            item_lambda.body,
-            {
-                accumulator.param: surface.LetExprVar(
-                    name=state.name, line=authored.line, col=authored.col
+
+        def share(value: Value, value_type: TypeExpr) -> Var:
+            """Bind a value to a fresh local and read it through that local.
+
+            Parameters
+            ----------
+            value : Value
+                The value.
+            value_type : TypeExpr
+                Its type.
+
+            Returns
+            -------
+            Var
+                The reference to the new local.
+            """
+            nonlocal base
+            local = self._shared_local(f"{name}_acc", value_type, base)
+            bindings.append(LetBinding(binder=local, value=value))
+            base = base.extend(local)
+            return Var(local=local)
+
+        def step(
+            accumulator_type: TypeExpr, refined: TypeExpr | None
+        ) -> tuple[Local, Local, Value, TypeExpr]:
+            """The body lowered over an accumulator and a position local.
+
+            Parameters
+            ----------
+            accumulator_type : TypeExpr
+                The accumulator's type.
+            refined : TypeExpr or None
+                The type the body's position calls for, if any.
+
+            Returns
+            -------
+            tuple[Local, Local, Value, TypeExpr]
+                The accumulator local, the ``Int`` position local, the
+                lowered body, and its type.
+            """
+            state = self._shared_local(f"{name}_state", accumulator_type, base)
+            position = self._shared_local(f"{name}_position", INT, base.extend(state))
+            body_context = base.extend(state).extend(position)
+            item = self._collection_item(
+                source_expr,
+                source_type,
+                surface.LetExprVar(
+                    name=position.name, line=authored.line, col=authored.col
                 ),
-                item_lambda.param: item,
-            },
-        )
-        body = self._lower_value(
-            body_expr, scope, body_context, static_bindings, (*path, "body"), state_type
-        )
-        body_type = self._value_type(body, body_context, body_expr)
-        if body_type != state_type:
-            self._fail(
-                authored,
-                f"fold over a symbolic extent keeps one accumulator type; the "
-                f"initial value is {self._render(state_type)} and a step gives "
-                f"{self._render(body_type)}",
-                code="qiec-primitive",
+                Var(local=position),
+                body_context,
             )
-        return self._let(
-            bindings,
-            IndexFold(
+            body_expr = substitute_let_expr(
+                item_lambda.body,
+                {
+                    accumulator.param: surface.LetExprVar(
+                        name=state.name, line=authored.line, col=authored.col
+                    ),
+                    item_lambda.param: item,
+                },
+            )
+            body = self._lower_value(
+                body_expr,
+                scope,
+                body_context,
+                static_bindings,
+                (*path, "body"),
+                refined,
+            )
+            return (
+                state,
+                position,
+                body,
+                self._value_type(body, body_context, body_expr),
+            )
+
+        current: Value = initial
+        peeled = 0
+        state, position, body, body_type = step(state_type, None)
+        while body_type != state_type:
+            if collect or count is None or peeled == count:
+                self._fail(
+                    authored,
+                    f"{name}{' over a symbolic extent' if count is None else ''} "
+                    "keeps one accumulator type; the initial value is "
+                    f"{self._render(state_type)} and a step gives "
+                    f"{self._render(body_type)}"
+                    + (
+                        "; write the initial value at the step's type"
+                        if collect
+                        else ""
+                    ),
+                    code="qiec-primitive",
+                )
+            if not isinstance(current, Var | LiteralValue):
+                current = share(current, state_type)
+            current = share(
+                _replace_locals(
+                    body,
+                    {state: current, position: LiteralValue(value=peeled, type=INT)},
+                ),
+                body_type,
+            )
+            peeled += 1
+            state_type = body_type
+            state, position, body, body_type = step(state_type, None)
+        remaining = None if count is None else count - peeled
+        # The last step of a literal fold is lowered at the position's type,
+        # which may refine it beyond the type the loop keeps.
+        last: tuple[Local, Local, Value, TypeExpr] | None = None
+        if (
+            not collect
+            and remaining is not None
+            and remaining > 0
+            and expected is not None
+            and expected != state_type
+        ):
+            candidate = step(state_type, expected)
+            if candidate[3] != state_type:
+                last = candidate
+                remaining -= 1
+        if remaining == 0 and last is None:
+            if collect:
+                self._fail(
+                    authored,
+                    "scan over an empty axis has no accumulator to stack",
+                    code="qiec-primitive",
+                )
+            return self._let(bindings, current, context, authored)
+        if remaining is not None and remaining > 0:
+            loop_extent: IndexTerm = IndexLiteral(value=remaining, sort=NAT)
+        elif remaining is None:
+            loop_extent = extent
+        else:
+            loop_extent = IndexLiteral(value=0, sort=NAT)
+        result: Value = current
+        if remaining is None or remaining > 0:
+            index = Local(
+                name=self._fresh_collection_index(
+                    base.extend(state).extend(position), (*path, name)
+                ),
+                type=INT,
+            )
+            loop_body = body
+            if peeled:
+                offset = self._lower_value(
+                    surface.LetExprBinOp(
+                        op="+",
+                        left=surface.LetExprVar(
+                            name=index.name, line=authored.line, col=authored.col
+                        ),
+                        right=surface.LetExprLiteral(
+                            value=float(peeled),
+                            integral=True,
+                            line=authored.line,
+                            col=authored.col,
+                        ),
+                        line=authored.line,
+                        col=authored.col,
+                    ),
+                    scope,
+                    base.extend(state).extend(index),
+                )
+                loop_body = LetValue(
+                    bindings=(LetBinding(binder=position, value=offset),),
+                    body=loop_body,
+                    result_type=state_type,
+                )
+            else:
+                loop_body = _replace_locals(loop_body, {position: Var(local=index)})
+            node = IndexScan if collect else IndexFold
+            result = node(
                 binders=(state, index),
-                extent=extent,
-                initial=initial,
-                body=body,
-                result_type=state_type,
-            ),
-            context,
-            authored,
-        )
+                extent=loop_extent,
+                initial=current,
+                body=loop_body,
+                result_type=(
+                    _stacked_result_type(state_type, loop_extent)
+                    if collect
+                    else state_type
+                ),
+            )
+        if last is not None:
+            assert count is not None
+            accumulator_value = (
+                result
+                if isinstance(result, Var | LiteralValue)
+                else share(result, state_type)
+            )
+            last_state, last_position, last_body, _last_type = last
+            result = _replace_locals(
+                last_body,
+                {
+                    last_state: accumulator_value,
+                    last_position: LiteralValue(value=count - 1, type=INT),
+                },
+            )
+        return self._let(bindings, result, context, authored)
 
     def _lower_collection_value(
         self,
@@ -5599,8 +6147,8 @@ class _Elaborator(
                 result_type=tensor_type(INT, (extent,)),
             )
             return Reduction(operator="sum", value=ones, result_type=INT)
-        if authored.func == "fold":
-            return self._lower_fold(
+        if authored.func in ("fold", "scan"):
+            return self._lower_index_iteration(
                 authored, scope, context, static_bindings, path, expected
             )
         if authored.func == "logsumexp_over":
@@ -5630,215 +6178,12 @@ class _Elaborator(
             self._fail(
                 authored,
                 "filter has data-dependent output length, which fixed-shape QIEC "
-                "tensors cannot represent; use a Boolean mask and a reduction",
+                "tensors cannot represent; declare the most items it keeps, "
+                "filter(xs, x -> p, capacity=c), or use a Boolean mask and a "
+                "reduction",
                 code="qiec-collection:filter:dynamic-shape",
             )
         self._fail(authored, f"unknown collection builtin {authored.func!r}")
-
-    def _lower_fold(
-        self,
-        authored: surface.LetExprCall,
-        scope: Telescope,
-        context: CheckContext,
-        static_bindings: Mapping[str, StaticArgument] | None,
-        path: tuple[str | int, ...],
-        expected: TypeExpr | None,
-    ) -> Value:
-        """Unroll a ``fold`` over a statically sized leading axis.
-
-        ``fold(xs, init, acc -> x -> body)`` applies the body at each
-        item in order, the accumulator reading the previous step's
-        result. The body is lowered once per accumulator type, over a
-        local for the accumulator and one for the item; each step
-        instantiates that lowered body at the previous accumulator and
-        the step's item, and every intermediate accumulator is bound once
-        by a :class:`LetValue` that each of the body's reads refers to.
-        The lowered term and the lowering's work thus grow linearly in
-        the axis's extent however often the body reads the accumulator.
-        A source or initial value other than a variable or literal is
-        bound once the same way.
-
-        Parameters
-        ----------
-        authored : surface.LetExprCall
-            The ``fold`` application.
-        scope : Telescope
-            Static binders in scope.
-        context : CheckContext
-            Value bindings in scope.
-        static_bindings : Mapping[str, StaticArgument] or None
-            Bindings from an enclosing case refinement.
-        path : tuple[str | int, ...]
-            Structural path of the application.
-        expected : TypeExpr or None
-            The type the position calls for, passed to the final step.
-
-        Returns
-        -------
-        Value
-            The final accumulator, wrapped in the bindings it reads.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the application is not ``fold`` of a statically sized
-            tensor, an initial value, and a curried lambda.
-        """
-        if len(authored.args) != 3:
-            self._fail(
-                authored,
-                f"fold takes 3 arguments, got {len(authored.args)}",
-                code="qiec-primitive",
-            )
-        source_expr, initial_expr, _function = authored.args
-        source = self._lower_value(
-            source_expr,
-            scope,
-            context,
-            static_bindings,
-            (*path, "source"),
-        )
-        source_type = self._value_type(source, context, source_expr)
-        shape = tensor_shape(source_type)
-        if shape is None or not shape[1]:
-            self._fail(
-                source_expr,
-                f"fold expects a non-scalar tensor, got {self._render(source_type)}",
-                code="qiec-primitive",
-            )
-        extent = shape[1][0]
-        accumulator = self._collection_lambda(authored, 2, parameters=2)
-        if not isinstance(accumulator.body, surface.LetExprLambda):
-            self._fail(
-                accumulator.body,
-                "fold's lambda is curried as `acc -> item -> body`",
-                code="qiec-primitive",
-            )
-        item_lambda = accumulator.body
-        if not isinstance(extent, IndexLiteral):
-            return self._lower_symbolic_fold(
-                authored,
-                accumulator,
-                item_lambda,
-                source,
-                source_expr,
-                source_type,
-                extent,
-                initial_expr,
-                scope,
-                context,
-                static_bindings,
-                path,
-            )
-        count = int(extent.value)
-        if count == 0:
-            return self._lower_value(
-                initial_expr, scope, context, static_bindings, (*path, "init"), expected
-            )
-        bindings: list[LetBinding] = []
-        inner = context
-
-        def share(value: Value, value_type: TypeExpr) -> Var:
-            """Bind a value to a fresh local and read it through that local.
-
-            Parameters
-            ----------
-            value : Value
-                The value.
-            value_type : TypeExpr
-                Its type.
-
-            Returns
-            -------
-            Var
-                The reference to the new local.
-            """
-            nonlocal inner
-            local = self._shared_local("fold_acc", value_type, inner)
-            bindings.append(LetBinding(binder=local, value=value))
-            inner = inner.extend(local)
-            return Var(local=local)
-
-        if not _atomic(source_expr):
-            source_local = self._shared_local("fold_source", source_type, inner)
-            bindings.append(LetBinding(binder=source_local, value=source))
-            inner = inner.extend(source_local)
-            source_expr = surface.LetExprVar(
-                name=source_local.name, line=authored.line, col=authored.col
-            )
-        base = inner
-        initial = self._lower_value(
-            initial_expr, scope, context, static_bindings, (*path, "init")
-        )
-        current_type = self._value_type(initial, context, initial_expr)
-        current: Value = (
-            initial
-            if isinstance(initial, Var | LiteralValue)
-            else share(initial, current_type)
-        )
-        # The body lowered over an accumulator of each type it meets, and
-        # separately for the last step, which the position's expected
-        # type may refine.
-        bodies: dict[tuple[TypeExpr, bool], tuple[Local, Local, Value, TypeExpr]] = {}
-        item_type: TypeExpr | None = None
-        result: Value | None = None
-        for position in range(count):
-            item_expr = self._collection_item(
-                source_expr,
-                source_type,
-                surface.LetExprLiteral(
-                    value=float(position),
-                    integral=True,
-                    line=authored.line,
-                    col=authored.col,
-                ),
-                LiteralValue(value=position, type=INT),
-                base,
-            )
-            item = self._lower_value(
-                item_expr, scope, base, static_bindings, (*path, "items", position)
-            )
-            if item_type is None:
-                item_type = self._value_type(item, base, item_expr)
-            last = position == count - 1
-            entry = bodies.get((current_type, last))
-            if entry is None:
-                state = self._shared_local("fold_state", current_type, base)
-                element = self._shared_local("fold_item", item_type, base.extend(state))
-                body_context = base.extend(state).extend(element)
-                renamed: dict[str, surface.LetExprNode] = {
-                    accumulator.param: surface.LetExprVar(
-                        name=state.name, line=authored.line, col=authored.col
-                    )
-                }
-                renamed[item_lambda.param] = surface.LetExprVar(
-                    name=element.name, line=authored.line, col=authored.col
-                )
-                body_expr = substitute_let_expr(item_lambda.body, renamed)
-                body = self._lower_value(
-                    body_expr,
-                    scope,
-                    body_context,
-                    static_bindings,
-                    (*path, "body"),
-                    expected if last else None,
-                )
-                entry = (
-                    state,
-                    element,
-                    body,
-                    self._value_type(body, body_context, body_expr),
-                )
-                bodies[(current_type, last)] = entry
-            state, element, body, body_type = entry
-            step = _replace_locals(body, {state: current, element: item})
-            if last:
-                result = step
-            else:
-                current = share(step, body_type)
-                current_type = body_type
-        assert result is not None
-        return self._let(bindings, result, context, authored)
 
     def _lower_tensor_trace(
         self,
@@ -6186,13 +6531,7 @@ class _Elaborator(
                 )
             if len(names) != len(authored.args):
                 raise TypeError("each family argument must have one source name")
-            # A first-class GP binds a materialized mean and kernel.
-            # The model-morphism recipe builds those values from its grid.
-            schemas = (
-                (record.parameter_names,)
-                if record.name == "GP"
-                else family_parameterizations(authored.func, record.parameter_names)
-            )
+            schemas = family_parameterizations(authored.func, record.parameter_names)
             _select_parameterization(authored.func, names, schemas)
             aliases = PARAMETER_ALIASES.get(authored.func, {})
             return tuple(record.parameter(aliases.get(name, name)) for name in names)
@@ -6267,12 +6606,18 @@ class _Elaborator(
                 self._fail(authored, str(error), code="qiec-distribution")
         arguments: list[tuple[str, Value]] = []
         intrinsic_batch: tuple[IndexTerm, ...] = ()
+        bijections: list[tuple[int, FamilyParameter, surface.LetExprNode]] = []
         for position, (parameter, argument) in enumerate(
             zip(parameters, authored.args, strict=True)
         ):
+            if parameter.constraint == "bijection":
+                # The law a bijection pushes fixes the shapes it maps, so
+                # bijections are lowered once every law argument is.
+                bijections.append((position, parameter, argument))
+                continue
             numeric = (
                 parameter.constraint
-                not in ("boolean", "sampleable", "transform", "numeric")
+                not in ("boolean", "sampleable", "bijection", "numeric")
                 and "integer" not in parameter.constraint
             )
             if (
@@ -6364,6 +6709,21 @@ class _Elaborator(
                             code="qiec-distribution",
                         )
                     intrinsic_batch = longer
+        for position, parameter, argument in bijections:
+            arguments.insert(
+                position,
+                (
+                    parameter.name,
+                    self._lower_bijection(
+                        argument,
+                        self._applied_law(record, arguments, context, authored),
+                        scope,
+                        context,
+                        static_bindings,
+                        (*path, position),
+                    ),
+                ),
+            )
         # Use the same sample-carrier and dependent-shape rules as the kernel.
         value = DistributionValue(
             family=record.id,
@@ -6399,6 +6759,134 @@ class _Elaborator(
         value = value.with_(result_type=result_type)
         self._value_type(value, context, authored)
         return value
+
+    def _applied_law(
+        self,
+        record: DistributionFamily,
+        arguments: Sequence[tuple[str, Value]],
+        context: CheckContext,
+        authored: surface.LetExprCall,
+    ) -> TypeExpr:
+        """The type of one value of the law a family pushes through bijections.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        arguments : Sequence[tuple[str, Value]]
+            The law arguments lowered, by parameter name.
+        context : CheckContext
+            Value bindings in scope.
+        authored : surface.LetExprCall
+            The application, for diagnostics.
+
+        Returns
+        -------
+        TypeExpr
+            The sample type of the family's first law argument.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the family takes no law to push.
+        """
+        for name, value in arguments:
+            if record.parameter(name).constraint != "sampleable":
+                continue
+            law = sampled_element(self._value_type(value, context, authored))
+            if law is not None:
+                return law
+        self._fail(
+            authored,
+            f"family {record.name!r} pushes no law through its bijections",
+            code="qiec-distribution",
+        )
+
+    def _lower_bijection(
+        self,
+        authored: surface.LetExprNode,
+        law: TypeExpr,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+    ) -> Value:
+        """Lower the bijections a pushforward applies to a law's values.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            A bijector's name, its application to parameters, or a list of
+            them applied first to last.
+        law : TypeExpr
+            The type of one value of the law pushed.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the argument.
+
+        Returns
+        -------
+        Value
+            The bijection, or a tuple of them.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not a bijection, or a link names no
+            registered bijector, misapplies one, or does not take the
+            shape the law or the link before it gives.
+        """
+
+        def links(item: surface.LetExprNode) -> list[BijectorLink]:
+            if isinstance(item, surface.LetExprList):
+                return [link for entry in item.items for link in links(entry)]
+            if isinstance(item, surface.LetExprVar):
+                return [BijectorLink(name=item.name)]
+            if isinstance(item, surface.LetExprCall):
+                names = item.arg_names or ("",) * len(item.args)
+                return [
+                    BijectorLink(
+                        name=item.func,
+                        arguments=tuple(
+                            (name or None, argument)
+                            for name, argument in zip(names, item.args, strict=True)
+                        ),
+                    )
+                ]
+            self._fail(
+                item,
+                "a pushforward's transforms are a bijector, its application to "
+                "parameters, or a list of them",
+                code="qiec-distribution",
+            )
+
+        split = tensor_shape(law)
+        element, domain = (
+            (split[0], tuple(split[1])) if split is not None else (law, ())
+        )
+        lowering = ChainLowering(
+            lower=lambda raw, parameter: self._lower_value(
+                cast(surface.LetExprNode, raw),
+                scope,
+                context,
+                static_bindings,
+                path,
+                REAL
+                if parameter.rank == 0 and "integer" not in parameter.constraint
+                else None,
+            ),
+            value_type=lambda value: self._value_type(value, context, authored),
+            bijectors=self.registry.bijectors,
+        )
+        try:
+            return lower_bijection_chain(links(authored), element, domain, lowering)
+        except BijectionError as error:
+            self._fail(authored, str(error), code="qiec-distribution")
 
     def _lower_site(
         self, authored: surface.LetExprCall, expected: TypeExpr | None
@@ -6653,19 +7141,12 @@ class _Elaborator(
                     "execution and has no checked QIEC lowering",
                     code="qiec-builtin:host-only",
                 )
-            if authored.func in self.computation_signatures:
-                self._fail(
-                    authored,
-                    f"{authored.func!r} is a computation, not a builtin; call it "
-                    f"with `let x <- {authored.func}(...)`",
-                    code="qiec-primitive",
-                )
             self._fail(
                 authored,
                 f"unknown builtin {authored.func!r}",
                 code="qiec-primitive",
             )
-        name = overloads.get(types)
+        name = overloads.get(types) or promoted_overload(overloads, types)
         if name is None:
             rendered = ", ".join(self._render(item) for item in types)
             self._fail(
@@ -6725,12 +7206,13 @@ class _Elaborator(
         authored: object,
         path: tuple[str | int, ...],
     ) -> tuple[Value, TypeExpr]:
-        """Convert an integer operand to a real beside a real operand.
+        """Convert an operand up the numeric tower beside a wider operand.
 
-        An operator over an ``Int`` and a ``Real`` applies at ``Real``,
-        the integer converted first; the conversion is explicit in the
-        kernel term as ``int_to_real``, applied over the operand's shape
-        when it is a tensor.
+        The numeric scalars are ordered ``Int < Real < Complex``. An
+        operator over two of them applies at the wider one, the narrower
+        operand converted first; each conversion is explicit in the
+        kernel term (``int_to_real``, ``real_to_complex``), applied over
+        the operand's shape when it is a tensor.
 
         Parameters
         ----------
@@ -6748,18 +7230,51 @@ class _Elaborator(
         Returns
         -------
         tuple[Value, TypeExpr]
-            The operand and its type, converted when it is integral and
-            the other operand is real.
+            The operand and its type, converted when the other operand's
+            element type is wider in the numeric tower.
+        """
+        other_split = tensor_shape(other)
+        other_element = other_split[0] if other_split is not None else other
+        return self._converted(value, type_, other_element, authored, path)
+
+    def _converted(
+        self,
+        value: Value,
+        type_: TypeExpr,
+        target: TypeExpr,
+        authored: object,
+        path: tuple[str | int, ...],
+    ) -> tuple[Value, TypeExpr]:
+        """Convert a value's numeric elements up the tower to a target type.
+
+        Parameters
+        ----------
+        value : Value
+            The operand.
+        type_ : TypeExpr
+            Its type, a numeric scalar or a tensor of one.
+        target : TypeExpr
+            The element type to convert to.
+        authored : object
+            The source node.
+        path : tuple[str | int, ...]
+            The operand's path.
+
+        Returns
+        -------
+        tuple[Value, TypeExpr]
+            The converted operand and its type; the operand unchanged when
+            its element is not strictly below ``target`` in the tower.
         """
         own = tensor_shape(type_)
-        other_split = tensor_shape(other)
         own_element = own[0] if own is not None else type_
-        other_element = other_split[0] if other_split is not None else other
-        if own_element != INT or other_element != REAL:
+        steps = NUMERIC_PROMOTIONS.get((own_element, target))
+        if steps is None:
             return value, type_
         shape = tuple(own[1]) if own is not None else None
-        converted = self._primitive("int_to_real", (value,), authored, path, shape)
-        return converted, (REAL if shape is None else tensor_type(REAL, shape))
+        for step in steps:
+            value = self._primitive(step, (value,), authored, path, shape)
+        return value, (target if shape is None else tensor_type(target, shape))
 
     def _broadcast_element(
         self,
@@ -6903,6 +7418,275 @@ class _Elaborator(
             value = Gather(value=value, index=index_value, result_type=result)
             value_type = result
         return value
+
+    def _lower_kernel_application(
+        self,
+        authored: surface.LetExprCall,
+        scope: Telescope,
+        context: CheckContext,
+        static_bindings: Mapping[str, StaticArgument] | None,
+        path: tuple[str | int, ...],
+        *,
+        kernel: str | None = None,
+    ) -> TensorKernel:
+        """Lower a call of a registered tensor kernel.
+
+        Positional arguments are the kernel's operands in declared order.
+        A named argument is an operand when it names one, and otherwise a
+        static option: a literal, or for an ``index`` option an integer
+        literal or a static ``Nat`` binder in scope. A builtin whose call
+        with options is another kernel (``sum(x, axis=0)`` is the kernel
+        ``sum_axis``) names that kernel in ``kernel``; diagnostics name the
+        builtin as written.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Locals in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+        path : tuple[str | int, ...]
+            Structural path of the call.
+        kernel : str or None
+            The kernel applied, when it is not the called builtin.
+
+        Returns
+        -------
+        TensorKernel
+            The checked application.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If an argument is repeated, the operand count is invalid, an
+            option is not static, or the kernel's rule refuses the call.
+        """
+        applied = authored.func if kernel is None else kernel
+        spec = TENSOR_KERNELS[applied]
+        names = authored.arg_names or ("",) * len(authored.args)
+        operand_names = tuple(operand.name for operand in spec.operands)
+        operands: dict[int, surface.LetExprNode] = {}
+        given: dict[str, KernelOptionValue] = {}
+        position = 0
+        for name, argument in zip(names, authored.args, strict=True):
+            if not name:
+                if given or len(operands) != position:
+                    self._fail(
+                        authored,
+                        f"{authored.func}'s positional operands precede its named "
+                        "arguments",
+                        code=f"kernel:{authored.func}:arguments",
+                    )
+                operands[position] = argument
+                position += 1
+                continue
+            if name in operand_names:
+                index = operand_names.index(name)
+                if index in operands:
+                    self._fail(
+                        authored,
+                        f"{authored.func}'s operand {name!r} is given twice",
+                        code=f"kernel:{authored.func}:arguments",
+                    )
+                operands[index] = argument
+                continue
+            if name in given:
+                self._fail(
+                    authored,
+                    f"{authored.func}'s option {name!r} is given twice",
+                    code=f"kernel:{authored.func}:arguments",
+                )
+            given[name] = self._kernel_option(
+                authored, name, argument, scope, static_bindings
+            )
+        if sorted(operands) != list(range(len(operands))):
+            missing = operand_names[min(set(range(len(operand_names))) - set(operands))]
+            self._fail(
+                authored,
+                f"{authored.func} is missing its operand {missing!r}",
+                code=f"kernel:{authored.func}:arity",
+            )
+        try:
+            check_kernel_arity(spec, len(operands))
+        except KernelTypeError as error:
+            self._fail(authored, error.message, code=error.code)
+        # Every other operand is lowered first: a function operand is then
+        # elaborated at the type its declaration derives from their types.
+        lowered: dict[int, Value] = {}
+        known: dict[int, TypeExpr] = {}
+        for index in range(len(operands)):
+            if spec.operands[index].kind == "function":
+                continue
+            lowered[index] = self._lower_value(
+                operands[index], scope, context, static_bindings, (*path, index)
+            )
+            known[index] = self._value_type(lowered[index], context, operands[index])
+        for index in range(len(operands)):
+            declared = spec.operands[index]
+            if declared.kind != "function":
+                continue
+            expected: TypeExpr | None = None
+            if declared.expects is not None:
+                try:
+                    defaults = normalize_options(spec, given)
+                    expected = declared.expects(
+                        KernelTyping(
+                            operands=tuple(
+                                known.get(position)
+                                for position in range(len(spec.operands))
+                            ),
+                            options={option.name: option.value for option in defaults},
+                        )
+                    )
+                except KernelTypeError as error:
+                    self._fail(authored, error.message, code=error.code)
+            function = self._lower_value(
+                operands[index],
+                scope,
+                context,
+                static_bindings,
+                (*path, index),
+                expected,
+            )
+            lowered[index] = self._kernel_function(
+                function,
+                context,
+                authored,
+                (*path, index),
+                f"{applied}_{declared.name}",
+            )
+            known[index] = self._value_type(lowered[index], context, operands[index])
+        arguments = tuple(lowered[index] for index in range(len(operands)))
+        types = tuple(known[index] for index in range(len(operands)))
+        try:
+            options = checked_options(applied, types, given)
+            result = kernel_result_type(applied, types, options)
+        except KernelTypeError as error:
+            self._fail(authored, error.message, code=error.code)
+        return TensorKernel(
+            kernel=applied,
+            arguments=arguments,
+            options=options,
+            result_type=result,
+        )
+
+    def _kernel_function(
+        self,
+        function: Value,
+        context: CheckContext,
+        authored: surface.LetExprCall,
+        path: tuple[str | int, ...],
+        stem: str,
+    ) -> Value:
+        """A kernel's function operand as a function written in place.
+
+        A kernel's function operand is the body the kernel runs, not a
+        value that flows, so it is always a lambda: a function local or
+        any other function value is written as the lambda applying it.
+        Elimination then keeps the lambda in its slot, converting only the
+        functions its body builds and applies.
+
+        Parameters
+        ----------
+        function : Value
+            The lowered operand.
+        context : CheckContext
+            Locals in scope.
+        authored : surface.LetExprCall
+            The call, for origins and diagnostics.
+        path : tuple[str | int, ...]
+            The operand's structural path.
+        stem : str
+            The name stem of the generated parameter.
+
+        Returns
+        -------
+        Value
+            The operand itself when it is a lambda, otherwise the lambda
+            applying it.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the operand is not a function.
+        """
+        if isinstance(function, Lambda):
+            return function
+        function_type = self._value_type(function, context, authored)
+        if not isinstance(function_type, FunctionType):
+            self._fail(
+                authored,
+                f"{authored.func}'s operand at {path[-1]} is a function, not "
+                f"{render_static(function_type)}",
+                code=f"kernel:{authored.func}:function",
+            )
+        parameter = self._shared_local(
+            f"{stem}_argument", function_type.parameter, context
+        )
+        return Lambda(
+            code=ComputationId.derive(self.source.module_name, "function", *path),
+            name=f"__{stem}",
+            parameter=parameter,
+            body=Apply(
+                function=function,
+                argument=Var(local=parameter),
+                result_type=function_type.result,
+                effects=function_type.effects,
+                origin=self._origin(authored, path, "call"),
+            ),
+            result_type=function_type,
+            origin=self._origin(authored, path, "function"),
+        )
+
+    def _kernel_option(
+        self,
+        authored: surface.LetExprCall,
+        name: str,
+        argument: surface.LetExprNode,
+        scope: Telescope,
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> KernelOptionValue:
+        """Read a static option of a tensor-kernel call.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call, blamed on failure.
+        name : str
+            The option's name.
+        argument : surface.LetExprNode
+            Its authored value.
+        scope : Telescope
+            Static binders in scope.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing case refinement.
+
+        Returns
+        -------
+        KernelOptionValue
+            The literal, or the index term a static binder names.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the value is not a literal or a static index.
+        """
+        literal = literal_option(argument)
+        if literal is not None:
+            return literal
+        index = _static_index(argument)
+        if index is not None:
+            return self._lower_index(index, NAT, scope, static_bindings)
+        self._fail(
+            authored,
+            f"{authored.func}'s option {name!r} is static: write a literal, "
+            "a static Nat binder, or a size of them",
+            code=f"kernel:{authored.func}:option",
+        )
 
     def _lower_shape_builtin(
         self,
@@ -7128,6 +7912,45 @@ class _Elaborator(
             )
         return dimensions
 
+    def _field_tensor(
+        self,
+        authored: surface.LetExprCall,
+        position: int,
+        argument_type: TypeExpr,
+        ranks: tuple[int, ...] | None = None,
+    ) -> tuple[TypeExpr, tuple[IndexTerm, ...]]:
+        """The field and dimensions of a ``Real`` or ``Complex`` tensor argument.
+
+        Parameters
+        ----------
+        authored : surface.LetExprCall
+            The call.
+        position : int
+            The argument's position.
+        argument_type : TypeExpr
+            Its type.
+        ranks : tuple[int, ...] or None
+            The ranks the argument may have, or ``None`` for any rank of
+            one or more.
+
+        Returns
+        -------
+        tuple[TypeExpr, tuple[IndexTerm, ...]]
+            Its element type, ``Real`` or ``Complex``, and its dimensions.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the argument is not a tensor of reals or complex numbers of
+            an admitted rank.
+        """
+        split = tensor_shape(argument_type)
+        if split is not None and split[0] == COMPLEX:
+            return COMPLEX, self._real_tensor(
+                authored, position, tensor_type(REAL, tuple(split[1])), ranks
+            )
+        return REAL, self._real_tensor(authored, position, argument_type, ranks)
+
     def _bound_operand(
         self,
         stem: str,
@@ -7172,13 +7995,11 @@ class _Elaborator(
     ) -> Value:
         """Lower ``matmul(a, b)`` to sums of products over the shared axis.
 
-        ``a`` has one or more axes and ``b`` one or two; the last axis of
-        ``a`` and the first of ``b`` have one extent and are summed over.
-        The result has the leading axes of ``a`` followed by the second
-        axis of ``b`` when it has one: a matrix times a vector is a
-        vector, a vector times a matrix a vector, a vector times a vector
-        a number, and each row of a tensor of any rank is multiplied
-        alike.
+        The last axis of ``a`` is summed against the row axis of
+        ``b``, or its only axis when it is a vector. A right operand
+        with batch axes joins the operands' batch prefixes from the
+        right. A vector or matrix on the right instead acts on every
+        row of ``a``.
 
         Parameters
         ----------
@@ -7201,8 +8022,8 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If the arity is wrong, an operand is not a tensor of reals of
-            an admitted rank, or the contracted extents differ.
+            If the arity is wrong, an operand is not a tensor of numbers,
+            or the contracted or shared batch axes differ.
         """
         if len(arguments) != 2:
             self._fail(
@@ -7210,17 +8031,35 @@ class _Elaborator(
                 "matmul takes two tensors: matmul(a, b)",
                 code="qiec-primitive",
             )
-        left = self._real_tensor(authored, 0, types[0])
-        right = self._real_tensor(authored, 1, types[1], (1, 2))
-        if left[-1] != right[0]:
+        left_field, left = self._field_tensor(authored, 0, types[0])
+        right_field, right = self._field_tensor(authored, 1, types[1])
+        field = COMPLEX if COMPLEX in (left_field, right_field) else REAL
+        arguments = tuple(
+            self._converted(
+                argument, type_, field, authored.args[index], (*path, index)
+            )[0]
+            for index, (argument, type_) in enumerate(
+                zip(arguments, types, strict=True)
+            )
+        )
+        right_batch = right[:-2]
+        left_batch = left[:-2] if right_batch else ()
+        contracted = right[len(right_batch)]
+        if left[-1] != contracted:
             self._fail(
                 authored,
                 f"matmul sums the last axis of its first argument, of extent "
-                f"{render_static(left[-1])}, against the first axis of its "
-                f"second, of extent {render_static(right[0])}; they differ",
+                f"{render_static(left[-1])}, against its second argument's "
+                f"contracted axis, of extent {render_static(contracted)}; they differ",
                 code="qiec-primitive",
             )
-        return self._finite_contraction(authored, arguments, left, right, context, path)
+        try:
+            batch = broadcast_batch("matmul", left_batch, right_batch)
+        except KernelTypeError as error:
+            self._fail(authored, str(error), code="qiec-primitive")
+        return self._finite_contraction(
+            authored, arguments, left, right, context, path, field=field, batch=batch
+        )
 
     def _lower_arrow_operation(
         self,
@@ -7387,14 +8226,43 @@ class _Elaborator(
         path: tuple[str | int, ...],
         *,
         noisy_or: bool = False,
+        field: TypeExpr = REAL,
+        batch: tuple[IndexTerm, ...] = (),
     ) -> Value:
-        """Contract compatible real tensors over one positional axis."""
+        """Contract compatible tensors of one field over one positional axis.
+
+        Parameters
+        ----------
+        authored : surface.LetExprNode
+            The source node.
+        arguments : tuple[Value, ...]
+            The two operands, both of the field.
+        left, right : tuple[IndexTerm, ...]
+            Their axes; the last of ``left`` is summed against the row
+            axis of ``right``, after any right batch prefix.
+        context : CheckContext
+            Value bindings in scope.
+        path : tuple[str | int, ...]
+            Structural path of the operation, which names the binders.
+        noisy_or : bool
+            Whether the join is the noisy-or of a fuzzy rule (``Real`` only).
+        field : TypeExpr
+            The operands' element type, ``Real`` or ``Complex``.
+        batch : tuple[IndexTerm, ...]
+            The checked, right-aligned batch prefix when the right operand
+            is batched.
+
+        Returns
+        -------
+        Value
+            The contraction.
+        """
         bindings: list[LetBinding] = []
         a = self._bound_operand(
-            "matmul_left", arguments[0], tensor_type(REAL, left), context, bindings
+            "matmul_left", arguments[0], tensor_type(field, left), context, bindings
         )
         b = self._bound_operand(
-            "matmul_right", arguments[1], tensor_type(REAL, right), context, bindings
+            "matmul_right", arguments[1], tensor_type(field, right), context, bindings
         )
         stem = "_".join(str(item) for item in path)
         taken = {local.name for local in context.locals} | {
@@ -7422,50 +8290,60 @@ class _Elaborator(
             taken.add(name)
             return Local(name=name, type=INT)
 
-        leading = left[:-1]
+        left_batch = max(0, len(left) - 2) if batch else 0
+        right_batch = max(0, len(right) - 2)
+        leading = (*batch, *left[left_batch:-1])
         lead_binders = [fresh(f"row{axis}") for axis in range(len(leading))]
         row: Value = a
-        for axis, binder in enumerate(lead_binders):
+        for axis, binder in enumerate(lead_binders[len(batch) - left_batch :]):
             row = Gather(
                 value=row,
                 index=Var(local=binder),
-                result_type=tensor_type(REAL, left[axis + 1 :]),
+                result_type=tensor_type(field, left[axis + 1 :]),
+            )
+        for axis, binder in enumerate(
+            lead_binders[len(batch) - right_batch : len(batch)]
+        ):
+            b = Gather(
+                value=b,
+                index=Var(local=binder),
+                result_type=tensor_type(field, right[axis + 1 :]),
             )
         inner = fresh("inner")
-        column = fresh("column") if len(right) == 2 else None
+        column = fresh("column") if len(right) >= 2 else None
         right_entry: Value = Gather(
             value=b,
             index=Var(local=inner),
-            result_type=REAL if column is None else tensor_type(REAL, right[1:]),
+            result_type=field if column is None else tensor_type(field, right[-1:]),
         )
         if column is not None:
             right_entry = Gather(
-                value=right_entry, index=Var(local=column), result_type=REAL
+                value=right_entry, index=Var(local=column), result_type=field
             )
         product = self._primitive(
-            "mul_real",
-            (Gather(value=row, index=Var(local=inner), result_type=REAL), right_entry),
+            "mul_complex" if field == COMPLEX else "mul_real",
+            (Gather(value=row, index=Var(local=inner), result_type=field), right_entry),
             authored,
             (*path, "product"),
         )
         body = self._finite_join(
-            product, inner, left[-1], authored, path, noisy_or=noisy_or
+            product, inner, left[-1], authored, path, noisy_or=noisy_or, field=field
         )
         trailing: tuple[IndexTerm, ...] = ()
         if column is not None:
-            trailing = (right[1],)
+            trailing = (right[-1],)
             body = Comprehension(
                 binder=column,
-                extent=right[1],
+                extent=right[-1],
                 body=body,
-                result_type=tensor_type(REAL, trailing),
+                result_type=tensor_type(field, trailing),
             )
         for axis in reversed(range(len(leading))):
             body = Comprehension(
                 binder=lead_binders[axis],
                 extent=leading[axis],
                 body=body,
-                result_type=tensor_type(REAL, (*leading[axis:], *trailing)),
+                result_type=tensor_type(field, (*leading[axis:], *trailing)),
             )
         return self._let(bindings, body, context, authored)
 
@@ -7478,8 +8356,32 @@ class _Elaborator(
         path: tuple[str | int, ...],
         *,
         noisy_or: bool,
+        field: TypeExpr = REAL,
     ) -> Value:
-        """Join one finite axis with the numerical convention of its rule."""
+        """Join one finite axis with the numerical convention of its rule.
+
+        Parameters
+        ----------
+        entry : Value
+            The entry at the binder.
+        binder : Local
+            The axis's binder.
+        extent : IndexTerm
+            The axis.
+        authored : object
+            The source node.
+        path : tuple[str | int, ...]
+            Structural path, which names the primitives.
+        noisy_or : bool
+            Whether the join is the noisy-or of a fuzzy rule (``Real`` only).
+        field : TypeExpr
+            The entries' element type.
+
+        Returns
+        -------
+        Value
+            The sum over the axis, or the noisy-or of the entries.
+        """
         if noisy_or:
             from quivers.core._util import EPS
 
@@ -7501,9 +8403,9 @@ class _Elaborator(
                 binder=binder,
                 extent=extent,
                 body=entry,
-                result_type=tensor_type(REAL, (extent,)),
+                result_type=tensor_type(field, (extent,)),
             ),
-            result_type=REAL,
+            result_type=field,
         )
         if noisy_or:
             body = self._primitive("expm1", (body,), authored, (*path, "join"))
@@ -7838,9 +8740,12 @@ class _Elaborator(
             return int(argument.value)
         self._fail(
             argument,
-            f"the {role} of a slice is a non-negative integer literal, so the "
-            "slice's extent is known where it is checked; a position computed "
-            "at run time is read by a gather, v[i]",
+            f"the {role} of a slice is a non-negative integer literal"
+            + (
+                " or an Int computed at run time"
+                if role == "start"
+                else ", so the slice's extent is known where it is checked"
+            ),
             code="qiec-primitive",
         )
 
@@ -8880,6 +9785,7 @@ class _Elaborator(
                     self.computation_signatures,
                     self.distribution_families,
                     self._lambda_macros,
+                    context=context,
                 )
                 argument_path = (*path, position)
                 if application is None:
@@ -8959,14 +9865,20 @@ class _Elaborator(
             If the callee is undeclared, or the static arguments do not
             instantiate its telescope.
         """
-        if authored.callee == "traverse":
+        signature = self.computation_signatures.get(authored.callee)
+        if (
+            signature is None
+            and authored.callee == "traverse"
+            and context.local_type(authored.callee) is None
+        ):
             return self._lower_traverse(authored, scope, context, path, static_bindings)
+        if _is_loop_statement(authored, self.computation_signatures, context):
+            return self._lower_loop(authored, scope, context, path, static_bindings)
         owned = self._lower_call_with_functions(
             authored, scope, context, path, static_bindings
         )
         if owned is not None:
             return owned
-        signature = self.computation_signatures.get(authored.callee)
         if signature is None and authored.callee in _CONTEXTUAL_LIFTS:
             return self._lower_contextual_rule(
                 authored, scope, context, path, static_bindings
@@ -9027,6 +9939,7 @@ class _Elaborator(
                 self.computation_signatures,
                 self.distribution_families,
                 self._lambda_macros,
+                context=context,
             )
             for value in authored.arguments
         )
@@ -9156,6 +10069,358 @@ class _Elaborator(
         finally:
             self._lambda_macros = previous
 
+    def _lower_loop(
+        self,
+        authored: surface.QiecCallComputation,
+        scope: Telescope,
+        context: CheckContext,
+        path: tuple[str | int, ...],
+        static_bindings: Mapping[str, StaticArgument] | None,
+    ) -> Computation:
+        """Lower ``fold`` or ``scan`` in computation position to a loop.
+
+        ``let y <- fold(xs, init, acc -> x -> step(acc, x, ...))`` runs a
+        computation at each item of ``xs`` in order, threading the
+        accumulator; ``scan`` returns every accumulator. The step is a
+        call of a named computation or of a function value, whose effects
+        join the enclosing row and are performed item by item, or any
+        expression, whose applications of function values are bound
+        before it. The step is lowered once, at a symbolic position, under
+        a :class:`Loop` over the source's leading extent, so the term does
+        not grow with the extent. A step that is a pure value without
+        applications lowers to :class:`IndexFold` (or :class:`IndexScan`)
+        as the pure form does.
+
+        A ``fold`` whose accumulator changes type in its first steps runs
+        those steps before the loop, at literal positions, until the type
+        is stable; a ``scan`` keeps the initial value's type.
+
+        Parameters
+        ----------
+        authored : surface.QiecCallComputation
+            The ``fold`` or ``scan`` statement.
+        scope : Telescope
+            Static binders in scope.
+        context : CheckContext
+            Value bindings in scope.
+        path : tuple[str | int, ...]
+            Structural path of the statement.
+        static_bindings : Mapping[str, StaticArgument] or None
+            Bindings from an enclosing static refinement.
+
+        Returns
+        -------
+        Computation
+            The loop, after the bindings it reads.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the arguments are not a non-scalar tensor, an initial value,
+            and a function of the accumulator and the item, or the
+            accumulator's type does not settle where it must.
+        """
+        name = authored.callee
+        collect = name == "scan"
+        if authored.static_arguments:
+            self._fail(authored, f"{name} takes no static arguments", code="qiec-kind")
+        if len(authored.arguments) != 3:
+            self._fail(
+                authored,
+                f"{name} takes 3 arguments, got {len(authored.arguments)}",
+                code="qiec-primitive",
+            )
+        source_expr, initial_expr, function_arg = authored.arguments
+        if isinstance(function_arg, surface.LetExprVar) and (
+            function_arg.name not in self._lambda_macros
+        ):
+            if (
+                self._function_value(function_arg.name, context) is None
+                and function_arg.name not in self.computation_signatures
+            ):
+                self._fail(
+                    function_arg,
+                    f"{function_arg.name!r} is neither a lambda nor a function",
+                    code="qiec-primitive",
+                )
+            signature = self.computation_signatures.get(function_arg.name)
+            if (
+                signature is not None
+                and self._function_value(function_arg.name, context) is None
+                and len(signature.parameters) != 2
+            ):
+                self._fail(
+                    function_arg,
+                    f"`{function_arg.name}` takes {len(signature.parameters)} "
+                    f"parameter(s); {name} applies it to the accumulator and "
+                    "the item",
+                    code="qiec-primitive",
+                )
+            accumulator_name = self._fresh_anf_name("acc", context)
+            item_name = self._fresh_anf_name("item", context)
+            line, col = function_arg.line, function_arg.col
+            function_arg = surface.LetExprLambda(
+                param=accumulator_name,
+                body=surface.LetExprLambda(
+                    param=item_name,
+                    body=surface.LetExprCall(
+                        func=function_arg.name,
+                        args=(
+                            surface.LetExprVar(
+                                name=accumulator_name, line=line, col=col
+                            ),
+                            surface.LetExprVar(name=item_name, line=line, col=col),
+                        ),
+                        line=line,
+                        col=col,
+                    ),
+                    line=line,
+                    col=col,
+                ),
+                line=line,
+                col=col,
+            )
+        lambdas = surface.LetExprCall(
+            func=name,
+            args=(source_expr, initial_expr, function_arg),
+            line=authored.line,
+            col=authored.col,
+        )
+        accumulator = self._collection_lambda(lambdas, 2, parameters=2)
+        if not isinstance(accumulator.body, surface.LetExprLambda):
+            self._fail(
+                accumulator.body,
+                f"{name}'s function is curried as `acc -> item -> step`",
+                code="qiec-primitive",
+            )
+        item_lambda = accumulator.body
+        source = self._lower_value(
+            source_expr, scope, context, static_bindings, (*path, "source")
+        )
+        source_type = self._value_type(source, context, source_expr)
+        shape = tensor_shape(source_type)
+        if shape is None or not shape[1]:
+            self._fail(
+                source_expr,
+                f"{name} expects a non-scalar tensor, got {self._render(source_type)}",
+                code="qiec-primitive",
+            )
+        extent = shape[1][0]
+        count = int(extent.value) if isinstance(extent, IndexLiteral) else None
+        prefix: list[tuple[Local, Computation]] = []
+        base = context
+        if not _atomic(source_expr):
+            shared = self._shared_local(f"{name}_source", source_type, base)
+            prefix.append((shared, Return(value=source)))
+            base = base.extend(shared)
+            source_expr = surface.LetExprVar(
+                name=shared.name, line=authored.line, col=authored.col
+            )
+        initial = self._lower_value(
+            initial_expr, scope, context, static_bindings, (*path, "init")
+        )
+        state_type = self._value_type(initial, context, initial_expr)
+        if not isinstance(initial, Var | LiteralValue):
+            first = self._shared_local(f"{name}_init", state_type, base)
+            prefix.append((first, Return(value=initial)))
+            base = base.extend(first)
+            initial = Var(local=first)
+
+        def step(
+            accumulator_type: TypeExpr, position: Local | int
+        ) -> tuple[Local, Computation, TypeExpr]:
+            """The step lowered at an accumulator type and a position.
+
+            Parameters
+            ----------
+            accumulator_type : TypeExpr
+                The accumulator's type.
+            position : Local or int
+                The ``Int`` local the item is read at, or a literal one.
+
+            Returns
+            -------
+            tuple[Local, Computation, TypeExpr]
+                The accumulator local, the step, and the step's result.
+            """
+            state = self._shared_local(f"{name}_state", accumulator_type, base)
+            body_context = base.extend(state)
+            if isinstance(position, Local):
+                body_context = body_context.extend(position)
+                index_expr: surface.LetExprNode = surface.LetExprVar(
+                    name=position.name, line=authored.line, col=authored.col
+                )
+                lowered_position: Var | LiteralValue = Var(local=position)
+            else:
+                index_expr = surface.LetExprLiteral(
+                    value=float(position),
+                    integral=True,
+                    line=authored.line,
+                    col=authored.col,
+                )
+                lowered_position = LiteralValue(value=position, type=INT)
+            item = self._collection_item(
+                source_expr, source_type, index_expr, lowered_position, body_context
+            )
+            body_expr = substitute_let_expr(
+                item_lambda.body,
+                {
+                    accumulator.param: surface.LetExprVar(
+                        name=state.name, line=authored.line, col=authored.col
+                    ),
+                    item_lambda.param: item,
+                },
+            )
+            call = _call_operand(
+                body_expr,
+                self.computation_signatures,
+                self.distribution_families,
+                self._lambda_macros,
+                context=body_context,
+            )
+            if call is None and isinstance(body_expr, surface.LetExprCall):
+                if (
+                    not body_expr.arg_names
+                    and self._function_value(body_expr.func, body_context) is not None
+                ):
+                    call = body_expr
+            statement: surface.QiecComputation = (
+                surface.QiecCallComputation(
+                    callee=call.func,
+                    arguments=call.args,
+                    line=call.line,
+                    col=call.col,
+                )
+                if call is not None
+                else surface.QiecReturnComputation(
+                    value=body_expr, line=authored.line, col=authored.col
+                )
+            )
+            with self._lambda_definition_scope(accumulator):
+                lowered = self._lower_computation(
+                    statement, scope, body_context, (*path, "step"), static_bindings
+                )
+            try:
+                inferred = infer_computation(lowered, self.registry, body_context)
+            except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
+                self._fail_kernel(authored, error)
+            return state, lowered, inferred.result
+
+        current: Value = initial
+        peeled = 0
+        position = self._shared_local(f"{name}_position", INT, base)
+        state, body, body_type = step(state_type, position)
+        while body_type != state_type:
+            if collect or count is None or peeled == count:
+                self._fail(
+                    authored,
+                    f"{name}{' over a symbolic extent' if count is None else ''} "
+                    "keeps one accumulator type; the initial value is "
+                    f"{self._render(state_type)} and a step gives "
+                    f"{self._render(body_type)}"
+                    + (
+                        "; write the initial value at the step's type"
+                        if collect
+                        else ""
+                    ),
+                    code="qiec-primitive",
+                )
+            peeled_state, peeled_body, _ = step(state_type, peeled)
+            result_local = self._shared_local(f"{name}_acc", body_type, base)
+            prefix.append(
+                (
+                    result_local,
+                    Bind(
+                        binder=peeled_state,
+                        first=Return(value=current),
+                        then=peeled_body,
+                    ),
+                )
+            )
+            base = base.extend(result_local)
+            current = Var(local=result_local)
+            peeled += 1
+            state_type = body_type
+            position = self._shared_local(f"{name}_position", INT, base)
+            state, body, body_type = step(state_type, position)
+        remaining = None if count is None else count - peeled
+        result: Computation
+        if remaining == 0:
+            if collect:
+                self._fail(
+                    authored,
+                    "scan over an empty axis has no accumulator to stack",
+                    code="qiec-primitive",
+                )
+            result = Return(value=current)
+        else:
+            loop_extent: IndexTerm = (
+                extent if remaining is None else IndexLiteral(value=remaining, sort=NAT)
+            )
+            index = Local(
+                name=self._fresh_collection_index(
+                    base.extend(state).extend(position), (*path, name)
+                ),
+                type=INT,
+            )
+            result_type = (
+                _stacked_result_type(state_type, loop_extent) if collect else state_type
+            )
+            offset: Value = Var(local=index)
+            if peeled:
+                offset = self._lower_value(
+                    surface.LetExprBinOp(
+                        op="+",
+                        left=surface.LetExprVar(
+                            name=index.name, line=authored.line, col=authored.col
+                        ),
+                        right=surface.LetExprLiteral(
+                            value=float(peeled),
+                            integral=True,
+                            line=authored.line,
+                            col=authored.col,
+                        ),
+                        line=authored.line,
+                        col=authored.col,
+                    ),
+                    scope,
+                    base.extend(state).extend(index),
+                )
+            if isinstance(body, Return):
+                pure_body = (
+                    body.value
+                    if not peeled
+                    else LetValue(
+                        bindings=(LetBinding(binder=position, value=offset),),
+                        body=body.value,
+                        result_type=state_type,
+                    )
+                )
+                if not peeled:
+                    pure_body = _replace_locals(pure_body, {position: Var(local=index)})
+                node = IndexScan if collect else IndexFold
+                result = Return(
+                    value=node(
+                        binders=(state, index),
+                        extent=loop_extent,
+                        initial=current,
+                        body=pure_body,
+                        result_type=result_type,
+                    )
+                )
+            else:
+                result = Loop(
+                    binders=(state, index),
+                    extent=loop_extent,
+                    initial=current,
+                    body=Bind(binder=position, first=Return(value=offset), then=body),
+                    collect=collect,
+                    result_type=result_type,
+                )
+        for local, computation in reversed(prefix):
+            result = Bind(binder=local, first=computation, then=result)
+        return result
+
     def _lower_traverse(
         self,
         authored: surface.QiecCallComputation,
@@ -9220,6 +10485,14 @@ class _Elaborator(
             )
         extent = shape[1][0]
         symbolic = not isinstance(extent, IndexLiteral)
+        item_type = None
+        if self._expected_result is not None:
+            expected = tensor_shape(self._expected_result)
+            if expected is not None and extent in expected[1]:
+                element, axes = expected
+                position = axes.index(extent)
+                item_axes = (*axes[:position], *axes[position + 1 :])
+                item_type = tensor_type(element, item_axes) if item_axes else element
         count = 0 if symbolic else int(cast(IndexLiteral, extent).value)
         if not symbolic and count == 0:
             self._fail(
@@ -9287,19 +10560,20 @@ class _Elaborator(
                 name=shared.name, line=authored.line, col=authored.col
             )
         if symbolic:
-            return self._lower_symbolic_traverse(
-                authored,
-                function,
-                source_expr,
-                source_type,
-                extent,
-                shared,
-                source,
-                scope,
-                context,
-                path,
-                static_bindings,
-            )
+            with self._expect_result(item_type):
+                return self._lower_symbolic_traverse(
+                    authored,
+                    function,
+                    source_expr,
+                    source_type,
+                    extent,
+                    shared,
+                    source,
+                    scope,
+                    context,
+                    path,
+                    static_bindings,
+                )
         for position in range(count):
             item = self._collection_item(
                 source_expr,
@@ -9333,7 +10607,10 @@ class _Elaborator(
                     line=applied.line,
                     col=applied.col,
                 )
-            with self._lambda_definition_scope(function):
+            with (
+                self._lambda_definition_scope(function),
+                self._expect_result(item_type),
+            ):
                 call = self._lower_computation(
                     call_surface,
                     scope,
@@ -9373,6 +10650,20 @@ class _Elaborator(
                 result_type=tensor_result,
             )
         )
+        split = tensor_shape(tensor_result)
+        if split is not None and not is_canonical(tuple(split[1])):
+            items = context
+            for local, _call in calls:
+                items = items.extend(local)
+            body = Return(
+                value=self._canonical(
+                    cast(Return, body).value,
+                    tensor_result,
+                    items,
+                    authored,
+                    (*path, "canonical"),
+                )
+            )
         for local, call in reversed(calls):
             body = Bind(binder=local, first=call, then=body)
         if shared is not None:
@@ -9497,12 +10788,68 @@ class _Elaborator(
             if inner is None
             else tensor_type(inner[0], (extent, *inner[1]))
         )
-        body: Computation = Traverse(
-            binder=index, extent=extent, body=call, result_type=result_type
+        body: Computation = self._canonical_traversal(
+            Traverse(binder=index, extent=extent, body=call, result_type=result_type),
+            result_type,
+            context,
+            authored,
+            path,
         )
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
+
+    def _canonical_traversal(
+        self,
+        traversal: Computation,
+        result_type: TypeExpr,
+        context: CheckContext,
+        authored: surface.QiecCallComputation,
+        path: tuple[str | int, ...],
+    ) -> Computation:
+        """A traversal whose result has its axes in canonical order.
+
+        A traversal stacks its items along its source's leading axis, so a
+        positional source and items with named axes give a tensor whose
+        positional axis comes first; the result is permuted into the
+        canonical order every tensor type is written in.
+
+        Parameters
+        ----------
+        traversal : Computation
+            The traversal, its result laid out source axis first.
+        result_type : TypeExpr
+            That result's type.
+        context : CheckContext
+            Value bindings in scope.
+        authored : surface.QiecCallComputation
+            The traversal as written, for provenance.
+        path : tuple[str | int, ...]
+            Structural path of the traversal.
+
+        Returns
+        -------
+        Computation
+            The traversal itself when its layout is canonical, else the
+            traversal bound once and returned permuted.
+        """
+        split = tensor_shape(result_type)
+        if split is None or is_canonical(tuple(split[1])):
+            return traversal
+        stacked = self._shared_local("traverse_stacked", result_type, context)
+        return Bind(
+            binder=stacked,
+            first=traversal,
+            then=Return(
+                value=self._canonical(
+                    Var(local=stacked),
+                    result_type,
+                    context.extend(stacked),
+                    authored,
+                    (*path, "canonical"),
+                )
+            ),
+        )
 
     def _rename_binder(
         self,

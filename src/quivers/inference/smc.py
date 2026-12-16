@@ -45,11 +45,13 @@ from __future__ import annotations
 
 import copy
 import math
+from collections.abc import Hashable, Mapping
 from typing import Literal
 
 import didactic.api as dx
 import torch
 
+from quivers._aten_graph import inherits_behaviour
 from quivers._positions import rejects_position
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.morphisms import ContinuousMorphism
@@ -68,6 +70,7 @@ from quivers.inference.mcmc.kernel import (
     _check_observed_support,
     _with_generator,
 )
+from quivers.inference.prior import PriorDraws, _ancestral_program
 from quivers.inference.registry import LatentRegistry, _require_one_run
 from quivers.inference.trace import trace
 from quivers.effects.observation_scoring import observation_scoring
@@ -300,12 +303,20 @@ class TemperedPotential(PotentialFn):
         refuse_subsampling("TemperedPotential")
         self._counts[0] += 1
         minus_inf = torch.tensor(float("-inf"), device=z.device, dtype=z.dtype)
-        try:
-            log_prior, log_likelihood = self._parts(z)
-        except (ValueError, RuntimeError) as error:
-            if not rejects_position(error):
-                raise
-            return minus_inf, minus_inf
+        replayed = (
+            self._graph_run(z, False, "parts", self._split_scores)
+            if not torch.is_grad_enabled() and z.numel()
+            else None
+        )
+        if replayed is not None:
+            log_prior, log_likelihood = replayed
+        else:
+            try:
+                log_prior, log_likelihood = self._parts(z)
+            except (ValueError, RuntimeError) as error:
+                if not rejects_position(error):
+                    raise
+                return minus_inf, minus_inf
         if not torch.isfinite(log_prior):
             return minus_inf, minus_inf
         if torch.isnan(log_likelihood):
@@ -333,6 +344,59 @@ class TemperedPotential(PotentialFn):
         """
         trace_side, log_det_total = self._trace_side(z)
         densities, _ = self._densities({**trace_side, **self._observations})
+        return self._split(z, densities, log_det_total)
+
+    def _split_scores(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_p: torch.Tensor,
+        log_det_total: torch.Tensor,
+    ) -> tuple[torch.Tensor, ...]:
+        """`_split` as the scores a graph of the two parts returns.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_p : torch.Tensor
+            The joint of the run, unused: the parts are summed by role.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            :math:`\\log p(z)` and :math:`\\log L(z)`.
+        """
+        del log_p
+        return self._split(z, densities, log_det_total)
+
+    def _split(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_det_total: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The prior and likelihood parts of the scores at a position.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position, whose device and dtype the parts take.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            :math:`\\log p(z)` with the log-Jacobian and
+            :math:`\\log L(z)`, scalars.
+        """
         latent = set(self._registry.names) | set(self._conditioned)
         log_prior = log_det_total
         log_likelihood = torch.zeros((), device=z.device, dtype=z.dtype)
@@ -401,9 +465,76 @@ class TemperedPotential(PotentialFn):
         """
         _require_partitionable_joint(self._model)
         log_prior, log_likelihood = self._parts(z)
+        return self._tempered(log_prior, log_likelihood)
+
+    def _tempered(
+        self, log_prior: torch.Tensor, log_likelihood: torch.Tensor
+    ) -> torch.Tensor:
+        """The tempered log-density from its two parts.
+
+        Parameters
+        ----------
+        log_prior : torch.Tensor
+            :math:`\\log p(z)` with the log-Jacobian.
+        log_likelihood : torch.Tensor
+            :math:`\\log L(z)`.
+
+        Returns
+        -------
+        torch.Tensor
+            :math:`\\log p(z) + \\beta \\log L(z)`, the prior alone at
+            temperature zero.
+        """
         if self._temperature == 0.0:
             return log_prior
         return log_prior + self._temperature * log_likelihood
+
+    def graph_state(self) -> Hashable | None:
+        """The temperature, and the sites the likelihood leaves out.
+
+        Returns
+        -------
+        Hashable | None
+            The values the tempered density branches on besides the
+            prepared joint's scores; ``None`` for a subclass that replaces
+            a method of this class.
+        """
+        if not inherits_behaviour(type(self), TemperedPotential):
+            return None
+        return (
+            self._temperature,
+            frozenset(self._conditioned),
+            frozenset(self._potential_scores),
+        )
+
+    def _scored(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_p: torch.Tensor,
+        log_det_total: torch.Tensor,
+    ) -> torch.Tensor:
+        """The tempered log-density from the prepared joint's scores.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_p : torch.Tensor
+            The joint of the run, unused: the parts are summed by role.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        torch.Tensor
+            The scalar `_joint_density` computes from the same scores.
+        """
+        del log_p
+        _require_partitionable_joint(self._model)
+        return self._tempered(*self._split(z, densities, log_det_total))
 
 
 def _check_temperature(temperature: float) -> float:
@@ -483,6 +614,49 @@ class SMCResult(ValueModel):
     def num_temperatures(self) -> int:
         """The number of tempering steps ``T``."""
         return int(self.ess.shape[0])
+
+
+class SMCDraws(PriorDraws):
+    """The final particles of an `SMC` run, read as posterior draws.
+
+    The particles are equally weighted after the last resampling, so they
+    are held on one draw axis, ``(1, particle, *event_shape)``, like other
+    independent draws. They are not a Markov chain and carry no chain
+    diagnostics.
+
+    Parameters
+    ----------
+    samples : Mapping[str, torch.Tensor]
+        Each site at ``(1, num_particles, *constrained_shape)``.
+    num_samples : int
+        The number of particles.
+    result : SMCResult
+        The run, with its evidence and tempering diagnostics.
+    """
+
+    result: SMCResult = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    @classmethod
+    def of(cls, result: SMCResult) -> SMCDraws:
+        """The particles of a run as draws.
+
+        Parameters
+        ----------
+        result : SMCResult
+            The run.
+
+        Returns
+        -------
+        SMCDraws
+            Its particles on one draw axis, and the run.
+        """
+        return cls(
+            samples={
+                name: value.unsqueeze(0) for name, value in result.samples.items()
+            },
+            num_samples=result.num_particles,
+            result=result,
+        )
 
 
 class SMC:
@@ -694,8 +868,6 @@ class SMC:
         _require_partitionable_joint(model)
         _require_one_run(x, "SMC.run")
         refuse_subsampling("SMC.run")
-        from quivers.inference.prior import _ancestral_program
-
         prior_program = _ancestral_program(model)
         _check_observed_support(model, observations, "SMC.run")
         base = self._run_seed()
@@ -984,6 +1156,7 @@ def _conditioned(potential: TemperedPotential, state: KernelState) -> PotentialF
 
 __all__ = [
     "SMC",
+    "SMCDraws",
     "SMCResult",
     "TemperedPotential",
     "ResamplingScheme",

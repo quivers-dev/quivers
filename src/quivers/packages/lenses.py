@@ -22,12 +22,20 @@ every stored run record that names one of its symbols must follow. A
   dropped silently.
 
 A place the lens keeps is renamed to the image of its symbol under ``phi``.
+
+The lens between two versions of one package (`DependencyLens.between`) is
+the special case of a lens built from a relation between two
+[coproducts](https://ncatlab.org/nlab/show/coproduct) of interfaces
+(`DependencyLens.from_relation`): each side is a family of package
+interfaces whose symbol paths, which start with their package's name, are
+disjoint, and the relation pairs old paths with their images. A derivation
+between packages (`quivers.packages.derivation_lens`) yields such a relation.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 import didactic.api as dx
 import panproto
@@ -200,15 +208,60 @@ def _renames(
     )
 
 
+def _summand_paths(side: str, interfaces: Sequence[PackageInterface]) -> list[str]:
+    """Every symbol path of a coproduct, refusing summands whose paths meet."""
+    packages = [interface.package for interface in interfaces]
+    for package in packages:
+        if packages.count(package) > 1:
+            raise LensError(
+                f"the {side} side names {package} twice; a lens relates one "
+                "release of each package"
+            )
+    owner: dict[str, str] = {}
+    for interface in interfaces:
+        for symbol in interface.symbols:
+            previous = owner.setdefault(symbol.path, interface.package)
+            if previous != interface.package:
+                raise LensError(
+                    f"the {side} interfaces of {previous} and {interface.package} "
+                    f"both have {symbol.path}; a coproduct of interfaces needs "
+                    "disjoint symbol paths"
+                )
+    return list(owner)
+
+
+def _side_name(interfaces: Sequence[PackageInterface]) -> str:
+    return ", ".join(
+        f"{interface.package}@{interface.version.render()}" for interface in interfaces
+    )
+
+
+def _side_version(interfaces: Sequence[PackageInterface]) -> Version | None:
+    """A side's version: its release's, when the side is one release."""
+    if len(interfaces) == 1:
+        return interfaces[0].version
+    return None
+
+
+_ADDED = "#added"
+"""Marks a new path that spells an old path with no image: it is not that
+old symbol, so the residual chain must add it rather than keep it."""
+
+
 class DependencyLens(dx.Model):
-    """The lens from one version of a package's interface to another.
+    """The lens from one family of package interfaces to another.
+
+    For a version change of one package (`between`) each side is one
+    interface; for a derivation (`from_relation`) each side is a coproduct
+    of interfaces, and ``package`` is a label naming both sides.
 
     Attributes
     ----------
     package : str
-        The package.
-    old_version, new_version : Version
-        The versions.
+        The package, or the label of a lens between coproducts.
+    old_version, new_version : Version | None
+        The versions, when each side is one release; ``None`` for a side
+        that is a coproduct of several releases.
     renames : tuple[Rename, ...]
         The symbols kept under new paths, by old path.
     removed : tuple[str, ...]
@@ -224,8 +277,8 @@ class DependencyLens(dx.Model):
     """
 
     package: str
-    old_version: Version
-    new_version: Version
+    old_version: Version | None = None
+    new_version: Version | None = None
     renames: tuple[Rename, ...] = ()
     removed: tuple[str, ...] = ()
     added: tuple[str, ...] = ()
@@ -236,6 +289,11 @@ class DependencyLens(dx.Model):
     @classmethod
     def between(cls, old: PackageInterface, new: PackageInterface) -> DependencyLens:
         """The lens from an old interface to a new one.
+
+        It is `from_relation` over the one-summand coproducts, whose
+        relation keeps every path both interfaces have and pairs each
+        rename (a removed symbol whose kind and identity exactly one added
+        symbol shares) with its new path.
 
         Parameters
         ----------
@@ -252,36 +310,131 @@ class DependencyLens(dx.Model):
         LensError
             If panproto cannot derive the residual chain.
         """
-        renames, removed, added = _renames(old, new)
-        back = {rename.new: rename.old for rename in renames}
-        old_paths = [symbol.path for symbol in old.symbols]
-        new_in_old = [back.get(symbol.path, symbol.path) for symbol in new.symbols]
+        renames, _removed, _added = _renames(old, new)
+        new_paths = {symbol.path for symbol in new.symbols}
+        pairs = [
+            (symbol.path, symbol.path)
+            for symbol in old.symbols
+            if symbol.path in new_paths
+        ]
+        pairs.extend((rename.old, rename.new) for rename in renames)
+        return cls.from_relation(
+            (old,),
+            (new,),
+            pairs,
+            f"{old.package}@{old.version.render()}..{new.version.render()}",
+            package=old.package,
+        )
+
+    @classmethod
+    def from_relation(
+        cls,
+        old: Sequence[PackageInterface],
+        new: Sequence[PackageInterface],
+        pairs: Iterable[tuple[str, str]],
+        label: str,
+        *,
+        package: str = "",
+    ) -> DependencyLens:
+        """The lens of a relation between two coproducts of interfaces.
+
+        A pair ``(s, t)`` says the old symbol at path ``s`` is the new
+        symbol at path ``t``. The relation must be a partial function: an
+        old symbol has at most one image. Several old symbols may share an
+        image (a merge). ``renames`` are the pairs whose paths differ,
+        ``removed`` the old paths with no image, and ``added`` the new
+        paths that are no old symbol's image; the residual chain and the
+        renaming morphism are built from them as for a version change.
+
+        Parameters
+        ----------
+        old, new : Sequence[PackageInterface]
+            The summands of each side; their symbol paths must be disjoint
+            (each starts with its package's name) and each package appears
+            once. A side may be empty (the empty coproduct): every old
+            symbol of a lens into it is removed.
+        pairs : Iterable[tuple[str, str]]
+            The relation, as (old path, new path) pairs.
+        label : str
+            The name of the lens's morphism, e.g.
+            ``response_models@0.1.0..eeg, meg``.
+        package : str
+            What the lens reports as its package; defaults to ``label``.
+
+        Returns
+        -------
+        DependencyLens
+            The lens.
+
+        Raises
+        ------
+        LensError
+            If a summand repeats a path or a package, a pair names a path
+            its side does not have, an old path has two images, or panproto
+            cannot derive the residual chain.
+        """
+        old_paths = _summand_paths("old", old)
+        new_paths = _summand_paths("new", new)
+        old_known = set(old_paths)
+        new_known = set(new_paths)
+        kinds = {symbol.path: symbol.kind for side in old for symbol in side.symbols}
+        image: dict[str, str] = {}
+        for source, target in pairs:
+            if source not in old_known:
+                raise LensError(
+                    f"the lens {label} relates {source}, which no old interface has"
+                )
+            if target not in new_known:
+                raise LensError(
+                    f"the lens {label} relates {source} to {target}, which no new "
+                    "interface has"
+                )
+            previous = image.get(source)
+            if previous is not None and previous != target:
+                raise LensError(
+                    f"the lens {label} relates {source} to both {previous} and "
+                    f"{target}; a lens gives each old symbol one image"
+                )
+            image[source] = target
+        renames = tuple(
+            sorted(
+                (
+                    Rename(old=source, new=target, kind=kinds[source])
+                    for source, target in image.items()
+                    if source != target
+                ),
+                key=lambda rename: rename.old,
+            )
+        )
+        removed = tuple(sorted(path for path in old_paths if path not in image))
+        images = set(image.values())
+        added = tuple(sorted(path for path in new_paths if path not in images))
+        # The new side spelled in old names: every old symbol with an image
+        # keeps its old name; an added path that happens to spell an old
+        # path is marked, since it is not that symbol.
+        new_in_old = list(image)
+        new_in_old.extend(
+            path + _ADDED if path in old_known else path for path in added
+        )
         try:
             chain = panproto.diff_to_protolens(
                 _inventory(old_paths), _inventory(new_in_old)
             )
         except panproto.LensError as error:
             raise LensError(
-                f"panproto cannot derive the interface chain of {old.package}: {error}"
+                f"panproto cannot derive the interface chain of {label}: {error}"
             ) from error
-        image = {rename.old: rename.new for rename in renames}
         sort_map = {_ROOT: _ROOT}
-        for path in old_paths:
-            if path in removed:
-                continue
-            target = image.get(path, path)
-            sort_map[path] = target
-            sort_map[path + _USE] = target + _USE
+        for source, target in image.items():
+            sort_map[source] = target
+            sort_map[source + _USE] = target + _USE
         morphism = panproto.TheoryMorphism(
-            f"{old.package}@{old.version.render()}..{new.version.render()}",
-            f"{old.package}@{old.version.render()}",
-            f"{new.package}@{new.version.render()}",
-            sort_map,
+            label, _side_name(old), _side_name(new), sort_map
         )
         return cls(
-            package=old.package,
-            old_version=old.version,
-            new_version=new.version,
+            package=package or label,
+            old_version=_side_version(old),
+            new_version=_side_version(new),
             renames=renames,
             removed=removed,
             added=added,
@@ -309,6 +462,16 @@ class DependencyLens(dx.Model):
             if rename.old == path:
                 return rename.new
         return path
+
+    def _old_side(self) -> str:
+        if self.old_version is None:
+            return f"the source of {self.package}"
+        return f"{self.package} {self.old_version.render()}"
+
+    def _new_side(self) -> str:
+        if self.new_version is None:
+            return f"by {self.package}"
+        return f"from {self.package} in {self.new_version.render()}"
 
     def is_identity(self) -> bool:
         """Whether the lens renames, removes, and adds nothing.
@@ -349,8 +512,8 @@ class DependencyLens(dx.Model):
             for use in uses:
                 if use.symbol not in known:
                     raise LensError(
-                        f"{member} names {use.symbol}, which {self.package} "
-                        f"{self.old_version.render()} does not provide"
+                        f"{member} names {use.symbol}, which {self._old_side()} "
+                        "does not provide"
                     )
         chain = panproto.ProtolensChain.from_json(self.chain)
         kept_by: dict[str, set[str]] = {}
@@ -400,8 +563,8 @@ class DependencyLens(dx.Model):
                     dropped.append(
                         Unmigratable(
                             use=use,
-                            reason=f"{use.symbol} was removed from {self.package} in "
-                            f"{self.new_version.render()} and has no replacement",
+                            reason=f"{use.symbol} was removed {self._new_side()} "
+                            "and has no replacement",
                         )
                     )
                     continue

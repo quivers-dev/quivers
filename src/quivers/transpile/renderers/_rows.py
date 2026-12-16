@@ -250,10 +250,28 @@ def scalar_parameter(family: str, parameter: str) -> bool:
     bool
         True when the family declares the parameter with rank 0.
     """
+    return parameter_rank(family, parameter) == 0
+
+
+def parameter_rank(family: str, parameter: str) -> int | None:
+    """Look up the event rank of a declared family parameter.
+
+    Parameters
+    ----------
+    family : str
+        The family's QVR name.
+    parameter : str
+        The parameter's name.
+
+    Returns
+    -------
+    int or None
+        The declared rank when the family has this parameter.
+    """
     record = FAMILIES.get(family)
     if record is None or parameter not in record.parameter_names:
-        return False
-    return record.parameter(parameter).rank == 0
+        return None
+    return record.parameter(parameter).rank
 
 
 def visited_position(plate: Plate | None, loops: Mapping[str, str]) -> tuple[str, ...]:

@@ -135,4 +135,58 @@ def dependency_edit(
         raise ManifestError(f"{where}: {error}") from error
 
 
+def workspace_edit(
+    text: str, label: str, fields: Mapping[str, str] | None = None, *, where: str
+) -> str:
+    """Add or remove a ``[workspaces]`` entry while retaining the formatting.
+
+    Parameters
+    ----------
+    text : str
+        The manifest's text.
+    label : str
+        The entry's label.
+    fields : Mapping[str, str] | None
+        The entry's ``version`` and ``workspace`` to add it; ``None`` to
+        remove it.
+    where : str
+        The manifest's file, for diagnostics.
+
+    Returns
+    -------
+    str
+        The edited text, which parses as a manifest.
+
+    Raises
+    ------
+    ManifestError
+        If the manifest is malformed, the label is already declared when
+        adding or undeclared when removing, or the edited manifest does not
+        parse.
+    """
+    manifest = parse_manifest(text, where=where)
+    found = manifest.workspace(label) is not None
+    if not found and fields is None:
+        raise ManifestError(f"{where} declares no workspace {label}")
+    if found and fields is not None:
+        raise ManifestError(f"{where} already declares a workspace {label}")
+    try:
+        document = tomlkit.parse(text)
+        if "workspaces" not in document:
+            document.add("workspaces", tomlkit.table())
+        workspaces = document["workspaces"]
+        assert isinstance(workspaces, MutableMapping)
+        if fields is None:
+            del workspaces[label]
+        else:
+            entry = tomlkit.inline_table()
+            entry.update(fields)
+            workspaces[label] = entry
+        edited = document.as_string()
+    except TOMLKitError as error:
+        raise ManifestError(f"{where}: {error}") from error
+    parse_manifest(edited, where=where)
+    return edited
+
+
 __all__: list[str] = []

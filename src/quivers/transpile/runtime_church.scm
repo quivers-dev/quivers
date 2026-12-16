@@ -87,6 +87,10 @@
         (else (fold-left (lambda (acc x) (broadcast2 %div acc x))
                          (car args) (cdr args)))))
 
+;; The let-expression equality operators, element-wise.
+(define (== a b) (broadcast2 = a b))
+(define (!= a b) (broadcast2 (lambda (x y) (not (= x y))) a b))
+
 ;; ---- numeric constants and helpers ------------------------------------
 (define *pi* 3.141592653589793)
 (define *neg-inf* (/ -1.0 0.0))
@@ -669,6 +673,28 @@
       (+ (log-gamma (sum alphas))
          (- (sum (map log-gamma alphas)))
          (sum (map (lambda (a xi) (* (- a 1.0) (log xi))) alphas x))))))
+
+;; ---- Gaussian-process covariance ---------------------------------------
+;; The squared-exponential covariance over input locations `x`, each a
+;; number or a list of features:
+;; amplitude^2 exp(-|x_i - x_j|^2 / (2 length-scale^2)), plus `jitter`
+;; on the diagonal.
+(define (qvr-gp-squared-distance a b)
+  (if (pair? a)
+      (sum (map (lambda (u v) (* (- u v) (- u v))) a b))
+      (* (- a b) (- a b))))
+
+(define (qvr-rbf-kernel x length-scale amplitude jitter)
+  (let ((n (length x)))
+    (map (lambda (i)
+           (map (lambda (j)
+                  (+ (* amplitude amplitude
+                        (exp (/ (* -0.5 (qvr-gp-squared-distance
+                                          (list-ref x i) (list-ref x j)))
+                                (* length-scale length-scale))))
+                     (if (= i j) jitter 0)))
+                (iota n)))
+         (iota n))))
 
 (define (multivariate-gaussian mean cov)
   (make-dist

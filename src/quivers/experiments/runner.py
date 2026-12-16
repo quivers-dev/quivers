@@ -64,6 +64,17 @@ from quivers.incremental.engine import engine_identity
 from quivers.incremental.fits import ExternalValue, FitCache
 from quivers.incremental.store import ArtifactStore
 from quivers.inference import MCMCResult
+from quivers.inference.modes import (
+    LaplaceCurvatureError,
+    LaplaceDraws,
+    ModeDraws,
+    ModeNotFound,
+    PosteriorMode,
+)
+from quivers.experiments.evidence import EvidenceError, evidence_estimator
+from quivers.experiments.resampling import run_null
+from quivers.inference.reporting import ReportsDiagnostics
+from quivers.inference.smc import SMCDraws
 from quivers.modeling.model import ModelFit
 from quivers.learning.executor import run_plan
 from quivers.learning.qvr import check_qvr_plan
@@ -667,6 +678,32 @@ def _objects(names: tuple[str, ...]) -> str:
     return f"object {listed}" if len(names) == 1 else f"objects {listed}"
 
 
+def _mode_diagnostics(mode: PosteriorMode) -> dict[str, JsonValue]:
+    """What a mode search reports.
+
+    Parameters
+    ----------
+    mode : PosteriorMode
+        The search's result.
+
+    Returns
+    -------
+    dict[str, JsonValue]
+        The unconstrained position, the objective there, the largest
+        gradient entry, the iteration and evaluation counts, why the search
+        stopped, and whether the objective included the log-Jacobian.
+    """
+    return {
+        "position": _tensor_json(mode.position),
+        "log_density": mode.log_density,
+        "gradient_max": mode.gradient_max,
+        "iterations": mode.iterations,
+        "evaluations": mode.evaluations,
+        "termination": mode.termination,
+        "jacobian": mode.jacobian,
+    }
+
+
 def _fit_outputs(
     plan: ExperimentPlan,
     given: Mapping[str, HostValue],
@@ -742,7 +779,49 @@ def _fit_outputs(
             "num_samples": posterior.num_samples,
             "stopped_by": list(posterior.stopped_by),
         }
+    elif isinstance(posterior, ModeDraws):
+        diagnostics = _mode_diagnostics(posterior.mode)
+    elif isinstance(posterior, LaplaceDraws):
+        approximation = posterior.approximation
+        diagnostics = {
+            **_mode_diagnostics(approximation.mode),
+            "log_evidence": approximation.log_evidence,
+            "covariance": _tensor_json(approximation.covariance),
+        }
+    elif isinstance(posterior, SMCDraws):
+        result = posterior.result
+        diagnostics = {
+            "log_evidence": result.log_evidence,
+            "temperatures": _tensor_json(result.temperatures),
+            "ess": _tensor_json(result.ess),
+            "acceptance": _tensor_json(result.acceptance),
+            "log_evidence_increments": _tensor_json(result.log_evidence_increments),
+            "num_particles": result.num_particles,
+            "num_evaluations": result.num_evaluations,
+        }
+    elif isinstance(posterior, ReportsDiagnostics):
+        diagnostics = posterior.diagnostics()
+    evidence: dict[str, JsonValue] = {}
+    for planned in plan.evidence:
+        estimator = evidence_estimator(planned.estimator)
+        assert estimator is not None
+        try:
+            estimate = estimator.estimate(fit, planned.option_values(), plan.seed)
+        except (EvidenceError, ModeNotFound, LaplaceCurvatureError) as error:
+            raise ExperimentError(
+                "experiment-evidence",
+                f"evidence {planned.estimator}: {error}",
+                file=plan.file,
+                line=planned.line,
+                column=planned.column,
+            ) from error
+        evidence[planned.estimator] = {
+            "log_evidence": estimate.log_evidence,
+            "error": estimate.error,
+            "diagnostics": cast(JsonValue, dict(estimate.diagnostics)),
+        }
     return {
+        **({"evidence": evidence} if evidence else {}),
         "kind": "fit",
         "fit_artifact": cache.log[-1].artifact,
         "draw_schema": {
@@ -1087,6 +1166,7 @@ def run_experiment(
         clock = time.perf_counter()
         before = len(cache.log)
         preparation: list[PreparationRun] = []
+        scope: Mapping[str, HostValue] = given
         if plan.preparation:
             assert target_names is not None
             prepared, preparation = prepare_values(
@@ -1099,6 +1179,7 @@ def run_experiment(
                 identity,
                 checked_inputs=checked_inputs,
             )
+            scope = prepared
             given = {
                 name: value for name, value in prepared.items() if name in target_names
             }
@@ -1140,6 +1221,20 @@ def run_experiment(
             )
         else:
             outputs = _run_outputs(plan, given, cache, _values(plan, point))
+        if plan.nulls:
+            if not isinstance(outputs, dict):
+                raise ExperimentError(
+                    "experiment-null", f"{plan.method} records no outputs a null joins"
+                )
+            nulls_clock = time.perf_counter()
+            nulls: dict[str, JsonValue] = {
+                item.source.name: run_null(plan.module, item, scope)
+                for item in plan.nulls
+            }
+            outputs["nulls"] = nulls
+            nulls_log = f"nulls took {time.perf_counter() - nulls_clock:.3f} s"
+        else:
+            nulls_log = ""
         ended = datetime.now(UTC)
         log = [
             *learning_log,
@@ -1153,6 +1248,8 @@ def run_experiment(
             ),
         ]
         log.append(f"{plan.method} took {time.perf_counter() - clock:.3f} s")
+        if nulls_log:
+            log.append(nulls_log)
         record = _record(
             plan,
             point,

@@ -1,0 +1,7 @@
+object Row : FinSet 2
+object Col : FinSet 2
+object Obs : Real 4
+program complexwishart_fixture : Obs -> Obs
+    let w <- sample ComplexWishart(df=3.0, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=[Row, Col]]
+    return w
+export complexwishart_fixture

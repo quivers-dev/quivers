@@ -1,0 +1,52 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.package.succession",
+  "description": "A claim, in the successor's repository, that a package or workspace record of the same name under another account and this one are one package or workspace, so their version histories join. It takes effect when the predecessor endorses it (dev.quivers.provenance.endorsement) or a trusted index attests for the predecessor.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["predecessor", "successor", "carried", "createdAt"],
+        "properties": {
+          "predecessor": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The predecessor's dev.quivers.package.package (or dev.quivers.workspace.workspace) record."
+          },
+          "successor": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The successor's record of the same collection and name, in this repository."
+          },
+          "carried": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 1024,
+            "items": { "type": "ref", "ref": "#carried" },
+            "description": "Every release of the predecessor that is a version of the joined history. Releases the predecessor publishes later are not."
+          },
+          "note": { "type": "string", "maxLength": 2048, "maxGraphemes": 512 },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "carried": {
+      "type": "object",
+      "required": ["release"],
+      "properties": {
+        "release": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "A release record of the predecessor."
+        },
+        "republished": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The successor's release of the same version, for a move within a version. Its content must equal the predecessor's: module pins, data pins, Quivers constraint, and dependencies by name, minimum, and lineage."
+        }
+      }
+    }
+  }
+}

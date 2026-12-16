@@ -152,3 +152,61 @@ def test_lifted_calls_require_the_operand_effects_and_types() -> None:
                 "independent(probability : Real) : Real !{}",
             )
         )
+
+
+@pytest.mark.parametrize(
+    ("name", "result", "body", "expected"),
+    (
+        ("exp", "Real", "x + 2.0", 2.0),
+        ("flip", "Bool", "x == 0.0", True),
+    ),
+)
+def test_module_computations_shadow_builtins_in_call_operands(
+    name: str, result: str, body: str, expected: float | bool
+) -> None:
+    """A declaration takes precedence over a scalar primitive or tensor kernel.
+
+    Parameters
+    ----------
+    name
+        The computation's name, shared with a builtin.
+    result
+        Its result type.
+    body
+        Its body as a QVR value.
+    expected
+        The result of the authored computation at zero.
+    """
+    source = f"""define {name}(x : Real) : {result} !{{}} =
+    return {body}
+
+define identity(x : {result}) : {result} !{{}} =
+    return x
+
+define operand() : {result} !{{}} =
+    identity({name}(0.0))
+
+define binding() : {result} !{{}} =
+    let x <- {name}(0.0)
+    return x
+"""
+    module = load_source(source).qiec
+    assert isinstance(module, QiecModule)
+    assert run_named(module, "operand", ()).value == expected
+    assert run_named(module, "binding", ()).value == expected
+    assert [
+        site.callee for site in call_sites(parse(source)) if site.owner == "operand"
+    ] == ["identity", name]
+
+
+def test_a_pure_expression_does_not_reinterpret_a_module_computation() -> None:
+    """A call nested in a pure value requires a computation binding."""
+    with pytest.raises(QiecDiagnosticError, match="exp.*bind its result"):
+        load_source(
+            """define exp(x : Real) : Real !{} =
+    return x + 2.0
+
+define invalid() : Real !{} =
+    return 1.0 + exp(0.0)
+"""
+        )

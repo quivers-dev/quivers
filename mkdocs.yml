@@ -182,12 +182,14 @@ nav:
         - DSL Contractions: guides/dsl-contractions.md
         - "Interactive tools: REPL, kernel, and language server": guides/repl-and-lsp.md
         - Migrating .qvr source between grammar revisions: guides/migration.md
+        - Moving, splitting, and merging packages: guides/moving-and-splitting-packages.md
       - Morphisms and composition:
         - Core Types & Algebras: guides/core.md
         - Transformations and Composition Rules: guides/transformations.md
         - Morphisms & Composition: guides/morphisms.md
         - Continuous Spaces and Morphisms: guides/continuous-spaces.md
         - Continuous Distribution Families: guides/continuous-families.md
+        - "Sparse Precisions, Matrix Manifolds, and Stationary Series": guides/structured-gaussian-laws.md
         - Stochastic Morphisms: guides/stochastic.md
         - Categorical Structures: guides/categorical.md
         - Monads & Comonads: guides/monadic.md
@@ -222,6 +224,7 @@ nav:
       - Mixins, holes, linking, and sites: reference/qvr/linking-and-sites.md
       - Packages, lockfiles, and versions: reference/qvr/packages.md
       - Experiments: reference/qvr/experiments.md
+      - Resampling and cluster inference: reference/qvr/resampling-and-cluster-inference.md
       - Literate modules: reference/qvr/literate-modules.md
     - Language reference:
       - Overview: reference/qvr/index.md
@@ -230,10 +233,18 @@ nav:
         - Records, variants, and function values: reference/qvr/records-variants-and-functions.qvr.md
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
+        - Dense linear algebra: reference/qvr/linear-algebra.md
+        - Differential equations: reference/qvr/differential-equations.md
+        - Complex numbers: reference/qvr/complex-numbers.md
+        - Fourier transforms: reference/qvr/fourier-transforms.md
+        - Convolution and filtering: reference/qvr/convolution-and-filtering.md
+        - Axes, order statistics, and compaction: reference/qvr/axes-and-order-statistics.md
       - Computations, effects, and programs:
         - Computations: reference/qvr/computations.md
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
+        - Pushforwards and bijectors: reference/qvr/pushforwards.md
+        - Declared distributions and bijectors: reference/qvr/declared-distributions.md
         - Generated computation graphs: reference/qvr/generated-computations.md
         - Relation declarations: reference/qvr/relation-declarations.qvr.md
       - Object languages:
@@ -286,6 +297,7 @@ nav:
       - Signatures, functors, and their static interpretation: semantics/functors.md
       - Linking and sites: semantics/linking.md
       - Packages and dependency lenses: semantics/packages.md
+      - "Package provenance: lineages and derivations": semantics/provenance.md
       - Content identity: semantics/content-identity.md
     - Theories:
       - Theories, views, and models: semantics/theories.md
@@ -387,12 +399,19 @@ nav:
     - Overview: api/index.md
     - Standard library:
       - Overview: reference/stdlib/index.md
+      - std.basis: reference/stdlib/basis.qvr.md
+      - std.clusters: reference/stdlib/clusters.qvr.md
       - std.data: reference/stdlib/data.qvr.md
       - std.fn: reference/stdlib/fn.qvr.md
       - std.layers: reference/stdlib/layers.qvr.md
       - std.learning: reference/stdlib/learning.qvr.md
       - std.math: reference/stdlib/math.qvr.md
+      - std.ode: reference/stdlib/ode.qvr.md
+      - std.quadrature: reference/stdlib/quadrature.qvr.md
+      - std.sde: reference/stdlib/sde.qvr.md
+      - std.resampling: reference/stdlib/resampling.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
+      - std.statespace: reference/stdlib/statespace.qvr.md
       - std.strings: reference/stdlib/strings.qvr.md
       - std.syntax.lambda: reference/stdlib/syntax/lambda.qvr.md
       - std.syntax.typed_lambda: reference/stdlib/syntax/typed_lambda.qvr.md
@@ -409,6 +428,8 @@ nav:
       - Exact numbers: api/core/exact.md
       - Laws: api/core/laws.md
       - Spanning trees: api/core/spanning.md
+      - Signal processing: api/core/signal.md
+      - Differential equations: api/core/ode.md
       - Carriers: api/core/carriers.md
       - Morphisms: api/core/morphisms.md
       - Relation engine: api/core/relation-engine.md
@@ -491,15 +512,26 @@ nav:
       - Tensor Distribution Backend: api/continuous/tensor_backend.md
       - Programs: api/continuous/programs.md
       - Program Steps: api/continuous/program_steps.md
+      - Parameter Parts: api/continuous/parameter_parts.md
+      - Literal Precision: api/continuous/literal_precision.md
       - Plates: api/continuous/plate.md
       - Marginalized responses: api/continuous/marginal.md
       - Subsampled units: api/continuous/unit_subsets.md
       - Deterministic Morphisms: api/continuous/deterministic.md
       - Measure Algebra: api/continuous/measure.md
       - Bijectors: api/continuous/bijectors.md
+      - Declared Laws: api/continuous/declared_laws.md
+      - Parameter Transforms: api/continuous/param_transforms.md
+      - Manifold Bijectors: api/continuous/manifold_bijectors.md
+      - Sparse Matrices: api/continuous/sparse.md
+      - Gaussian Markov Random Fields: api/continuous/gmrf.md
+      - Stationary Series: api/continuous/stationary.md
+      - Kalman Steps: api/continuous/kalman.md
+      - Chain Draws: api/continuous/chain_draws.md
       - Scan: api/continuous/scan.md
       - Boundaries: api/continuous/boundaries.md
       - Flows: api/continuous/flows.md
+    - Special functions: api/special.md
     - DSL:
       - Overview: api/dsl/index.md
       - Parser: api/dsl/parser.md
@@ -524,6 +556,7 @@ nav:
       - Composite lets: api/dsl/composite_lets.md
       - Step resolution: api/dsl/step_resolution.md
       - Draw arguments: api/dsl/draw_args.md
+      - Learned kernel heads: api/dsl/kernel_heads.md
       - Sequence functions: api/dsl/sequence_functions.md
       - Pure builtins: api/dsl/pure_builtins.md
       - QIEC lowering: api/dsl/qiec_lowering.md
@@ -559,7 +592,11 @@ nav:
       - Predictive: api/inference/predictive.md
       - Unit likelihoods: api/inference/units.md
       - Prior sampling: api/inference/prior.md
+      - Forward runs: api/inference/forward.md
       - Pathfinder: api/inference/pathfinder.md
+      - Posterior modes and Laplace: api/inference/modes.md
+      - Proximal MAP: api/inference/proximal.md
+      - Simulation-based inference: api/inference/simulation.md
     - Data:
       - Overview: api/data/index.md
       - Dataset Schema: api/data/schema.md
@@ -598,6 +635,8 @@ nav:
       - Workspaces: api/packages/workspace.md
       - Interfaces and versions: api/packages/bump.md
       - Dependency lenses: api/packages/lenses.md
+      - Repository CI and continuity: api/packages/ci.md
+      - Provenance: api/packages/provenance.md
     - Experiments:
       - Overview: api/experiments/index.md
       - Plans and hashes: api/experiments/plan.md
@@ -605,6 +644,9 @@ nav:
       - Pinned data: api/experiments/data.md
       - Finite learning: api/learning.md
       - Inference methods: api/experiments/methods.md
+      - Evidence estimators: api/experiments/evidence.md
+      - Model comparison: api/experiments/comparison.md
+      - Resampling nulls: api/experiments/resampling.md
       - Reference checks: api/experiments/check.md
       - Provenance: api/experiments/provenance.md
       - Errors: api/experiments/errors.md
@@ -691,7 +733,15 @@ nav:
       - Checking: api/qiec/checking.md
       - Canonical types: api/qiec/canonical.md
       - Families: api/qiec/families.md
+      - Bijectors: api/qiec/bijectors.md
+      - Declared families: api/qiec/declared_families.md
+      - Declared family runtime: api/qiec/declared_runtime.md
+      - Hosted laws: api/qiec/hosted_laws.md
+      - Chain messages: api/qiec/chain_messages.md
       - Primitives: api/qiec/primitives.md
+      - Tensor kernels: api/qiec/tensor_kernels.md
+      - Axis kernels: api/qiec/axis_kernels.md
+      - Kernel function operands: api/qiec/kernel_functions.md
       - Numbers: api/qiec/numbers.md
       - Scopes: api/qiec/scope.md
       - Distributions: api/qiec/distributions.md

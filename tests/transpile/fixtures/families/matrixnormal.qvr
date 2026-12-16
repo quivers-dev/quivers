@@ -1,9 +1,9 @@
 # Hand-written MatrixNormal fixture (matrix family; Kronecker covariance).
-# ``over=[Row, Col]`` binds the two event axes to the Kronecker factors.
+# ``over=[Row, Col]`` binds the two event axes to the Kronecker factors;
+# the mean and the two covariance factors are the program's inputs.
 object Row : FinSet 3
 object Col : FinSet 4
-morphism mn_kernel : Row * Col -> Row * Col [role=kernel, over=[Row, Col]] ~ MatrixNormal
-program matrixnormal_fixture : Row * Col -> Row * Col
-    let m <- sample mn_kernel
+program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], m_row_covariance : Real[Fin Row, Fin Row], m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Row * Col
+    let m <- sample MatrixNormal(loc=m_loc, row_covariance=m_row_covariance, col_covariance=m_col_covariance) [over=[Row, Col]]
     return m
 export matrixnormal_fixture

@@ -21,7 +21,7 @@ from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.predictive import _require_replayed_sites
 from quivers.inference.prior import PriorDraws
 from quivers.inference.registry import LatentRegistry
-from quivers.inference.trace import Trace, trace
+from quivers.inference.trace import Trace, _replay_trace
 from quivers.inference.units import UnitLogLikelihood
 
 # Pathfinder draws report variational provenance.
@@ -124,14 +124,25 @@ def _replayed[S](
                     latents = {
                         name: value[chain, draw] for name, value in samples.items()
                     }
-                    recorded = trace(program, bound.input, values | latents)
+                    recorded = _replay_trace(program, bound.input, values, latents)
                     _require_replayed_sites(recorded, latents)
                     if registry is None:
                         unresolved = LatentRegistry.from_trace(program, recorded)
-                        if unresolved.names:
+                        missing = {
+                            name
+                            for name, site in recorded.occurrences.items()
+                            if not site.is_observed and not site.is_deterministic
+                        }
+                        stacked = {
+                            name
+                            for label, site in recorded.sites.items()
+                            if site.occurrence_shape
+                            for name in label.split(",")
+                        }
+                        missing.update(set(unresolved.names) - stacked)
+                        if missing:
                             raise ValueError(
-                                "posterior is missing latent sites "
-                                f"{sorted(unresolved.names)}"
+                                f"posterior is missing latent sites {sorted(missing)}"
                             )
                     yield recorded
 

@@ -270,7 +270,7 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await expect(release.getByText("Version record", { exact: true })).toBeVisible();
     expect(requests.some(url => url.endsWith(".wasm"))).toBe(false);
     const tabs = page.getByRole("navigation", { name: "Package views" }).getByRole("link");
-    await expect(tabs).toHaveCount(3);
+    await expect(tabs).toHaveCount(4);
     const rowsOfTabs = await tabs.evaluateAll(links => new Set(links.map(a => a.offsetTop)).size);
     expect(rowsOfTabs).toBe(1);
     for (const tab of await tabs.all()) {
@@ -1111,4 +1111,312 @@ version="${version}"`, contentType: "text/plain" });
     await page.getByRole("link", { name: "All packages" }).click();
     await expect(page.getByText("A shared grammar library.", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+// The provenance network of the design's worked examples, served from its
+// repositories. The index grants the predecessor, so the lineage is official
+// through a publication other than its head.
+async function serveProvenance(page, network, { grant = network.records.oldPackage, documentation = () => "# Documentation" } = {}) {
+    const { ENTRY, INDEX, RELEASE } = await import("./catalog.js");
+    const { HANDLES } = await import("./fixtures.js");
+    const reads = [];
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        const collection = url.searchParams.get("collection");
+        if (url.hostname === "plc.directory") {
+            const id = url.pathname.slice(1);
+            return route.fulfill({ json: { id, alsoKnownAs: HANDLES[id] ? ["at://" + HANDLES[id]] : [], service: [
+                { id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example" }] } });
+        }
+        if (url.hostname === "public.api.bsky.app") {
+            const did = Object.keys(HANDLES).find(key => HANDLES[key] === url.searchParams.get("handle"));
+            return route.fulfill({ json: { did } });
+        }
+        if (url.hostname === "constellation.microcosm.blue") return route.fulfill({ json: { linking_records: [] } });
+        if (url.hostname === "bsky.network") {
+            const repos = [...network.repositories].filter(([, rows]) => rows.has(collection)).map(([did]) => ({ did }));
+            return route.fulfill({ json: { repos } });
+        }
+        if (url.hostname === "pds.example") {
+            const did = url.searchParams.get("repo");
+            if (url.pathname.endsWith("/com.atproto.repo.getRecord")) return route.fulfill({ status: 400, json: { error: "RecordNotFound" } });
+            if (did === INDEX && collection === ENTRY) {
+                const name = grant.value.name;
+                return route.fulfill({ json: { records: [{ uri: `at://${INDEX}/${ENTRY}/${name}`,
+                    value: { $type: ENTRY, name, status: "active", package: grant.uri } }] } });
+            }
+            reads.push(did + " " + collection);
+            return route.fulfill({ json: { records: network.list(did, collection) } });
+        }
+        if (url.hostname === "raw.githubusercontent.com") {
+            // The manifest at a release's commit and directory names that release.
+            if (url.pathname.endsWith("/qvr.toml")) {
+                const release = [...network.repositories.values()].flatMap(rows => rows.get(RELEASE) ?? []).find(({ value }) =>
+                    url.pathname === new URL(value.git).pathname + "/" + value.commit + "/" + (value.subdir ? value.subdir + "/" : "") + "qvr.toml");
+                if (!release) return route.fulfill({ status: 404 });
+                return route.fulfill({ body: `[package]\nname="${release.value.name}"\nversion="${release.value.version}"`, contentType: "text/plain" });
+            }
+            return route.fulfill({ body: documentation(url), contentType: "text/plain" });
+        }
+        return route.abort();
+    });
+    return reads;
+}
+
+test("a moved package is one lineage, and the provenance tab draws its succession and derivations", async ({ page }, testInfo) => {
+    const { provenanceNetwork, OLD_COMMIT } = await import("./fixtures.js");
+    const { INDEX, METADATA } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { newPackage, oldPackage, succession, derivation } = network.records;
+    derivation.value.dropped[0].supersededBy = [structuredClone(derivation.value.pairs[5].target)];
+    network.put(INDEX, METADATA, { uri: `at://${INDEX}/${METADATA}/timecourse`, cid: "metadata",
+        value: { $type: METADATA, package: newPackage.uri, description: "Time-course representations.",
+            source: "https://github.com/example/recordings" } });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await serveProvenance(page, network);
+    await page.goto("https://quivers.dev/packages/");
+    const rows = page.locator(".qv-publication");
+    const search = page.getByRole("searchbox", { name: "Find a package" });
+    await search.fill("timecourse");
+    // One row per lineage: the head, official through the predecessor's grant.
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("moved from aaronstevenwhite.io");
+    await expect(rows.first()).toContainText("Official");
+    // A search for the predecessor's publisher finds the lineage.
+    await search.fill("aaronstevenwhite.io");
+    await expect(rows.filter({ hasText: "timecourse" })).toHaveCount(1);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri }));
+    const heading = page.getByRole("heading", { name: "timecourse", exact: true });
+    await expect(heading).toBeVisible();
+    const moved = page.locator(".qv-moved-from");
+    await expect(moved).toHaveText("Moved from aaronstevenwhite.io at 0.1.0 · endorsed by both accounts");
+    await expect(moved.getByRole("link")).toHaveAttribute("href", /view=provenance/);
+    await expect(page.locator(".qv-developed-in")).toHaveText("Developed in github.com/example/recordings");
+    const versions = page.getByLabel("Package version");
+    await expect(versions.locator("option")).toHaveText(["0.1.0 · aaronstevenwhite.io, republished by quivers.dev"]);
+    // The orphan published by the predecessor after the move is not a version here.
+    await expect(versions.locator("option", { hasText: "0.2.0" })).toHaveCount(0);
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
+    const release = page.locator(".qv-release");
+    await release.locator("summary").click();
+    await expect(release).toContainText(OLD_COMMIT);
+    await expect(release.locator("dt", { hasText: "Republished by" }).locator("xpath=following-sibling::dd[1]")).toContainText("@quivers.dev");
+
+    await page.getByRole("navigation", { name: "Package views" }).getByRole("link", { name: "Provenance" }).click();
+    await expect(page).toHaveURL(url => url.searchParams.get("view") === "provenance");
+    const plot = page.locator(".qv-network-plot");
+    const edge = (claim, kind) => plot.locator(`path[data-claim="${claim}"][data-kind="${kind}"]:not(.qv-edge-hit):not(.qv-edge-gap)`);
+    await expect(edge(succession.uri, "succession")).toHaveAttribute("data-state", "established");
+    await expect(edge(succession.uri, "succession")).not.toHaveAttribute("marker-end", /./);
+    const same = plot.locator(`.qv-network-node[data-direction="same-package"]`);
+    await expect(same).toHaveCount(1);
+    const description = page.locator("#" + await same.getAttribute("aria-describedby"));
+    await expect(description).toContainText("Same package as timecourse 0.1.0 by aaronstevenwhite.io (same package, endorsed by both accounts).");
+    await plot.locator(`path.qv-edge-hit[data-claim="${succession.uri}"]`).dispatchEvent("click");
+    const inspector = page.locator(".qv-edge-inspector");
+    await expect(inspector).toContainText("same package · endorsed by both accounts");
+    await expect(inspector).toContainText("established");
+    await expect(inspector).toContainText("Endorsement by aaronstevenwhite.io");
+    await expect(inspector).toContainText("0.1.0 · republished by quivers.dev with the same content");
+    await inspector.getByRole("button", { name: "Close" }).click();
+
+    // The derivation is drawn from the release of response_models.
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace("timecourse", "response_models"),
+        version: "0.1.0", view: "provenance" }));
+    const into = edge(derivation.uri, "derivation");
+    await expect(into).toHaveCount(5);
+    for (const path of await into.all()) {
+        await expect(path).toHaveAttribute("data-state", "established");
+        await expect(path).toHaveAttribute("marker-end", /./);
+    }
+    const intoNodes = plot.locator(`.qv-network-node[data-direction="derived-into"]`);
+    await expect(intoNodes).toHaveCount(5);
+    const eeg = intoNodes.filter({ hasText: "eeg" });
+    await expect(page.locator("#" + await eeg.getAttribute("aria-describedby"))).toHaveText(
+        /\. Version 0\.1\.0\. Derived into eeg 0\.1\.0 \(1 adapted, 1 dropped\)\.$/);
+    const fmriNode = intoNodes.filter({ hasText: "fmri" });
+    await expect(page.locator("#" + await fmriNode.getAttribute("aria-describedby"))).toContainText("Derived into fmri 0.1.0 (2 same).");
+    const eegKey = await eeg.getAttribute("data-key");
+    await plot.locator(`path.qv-edge-hit[data-claim="${derivation.uri}"][data-to="${eegKey.split("|")[0]}"]`).dispatchEvent("click");
+    await expect(inspector).toContainText("Coverage");
+    await expect(inspector).toContainText("response_models 0.1.0: 6 of 6 exports accounted for (complete)");
+    const table = inspector.locator(".qv-components table");
+    await expect(table.locator("caption")).toHaveText(["eeg.forward"]);
+    await expect(table.locator("tbody tr")).toHaveText([/response_models\.electromagnetic\.predict\s*eeg\.forward\.predict\s*adapted · major/]);
+    await expect(inspector.locator(".qv-drops")).toContainText("response_models.electromagnetic.Modality");
+    await expect(inspector.locator(".qv-drops")).toContainText("Superseded by eeg.forward.predict");
+    await expect(inspector.getByRole("link", { name: "Open as module graph" })).toHaveAttribute("href", /view=modules/);
+    // The list fallback carries every edge and opens the same details.
+    const list = page.locator(".qv-network-list");
+    await list.locator("summary").click();
+    await expect(list.locator('li[data-kind="derivation"][data-state="established"]')).toHaveCount(5);
+    await list.locator("li", { hasText: "fmri" }).getByRole("button", { name: "Claim details" }).click();
+    await expect(inspector).toContainText("2 same");
+    await expect(inspector.locator(".qv-components caption")).toHaveText(["fmri.balloon", "fmri.hrf"]);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("provenance-desktop.png") });
+});
+
+test("a predecessor points to its head, keeps its orphans apart, and a lineage reads each version from its own repository", async ({ page }) => {
+    const { provenanceNetwork, MOVER, OLD_COMMIT, OLD_GIT } = await import("./fixtures.js");
+    const { RELEASE } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { oldPackage, newPackage, succession } = network.records;
+    // An older version at the root of a repository of its own, carried by the move.
+    const firstGit = "https://github.com/example/timecourse", firstCommit = "e".repeat(40);
+    const first = network.put(MOVER, RELEASE, { uri: `at://${MOVER}/${RELEASE}/timecourse:0.0.9`, cid: "release-timecourse-0.0.9",
+        value: { ...structuredClone(network.records.oldTimecourse.value), version: "0.0.9", git: firstGit, commit: firstCommit, subdir: undefined } });
+    succession.value.carried.push({ release: network.strong(first) });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await serveProvenance(page, network, { documentation: url => "# Readme\n\nRead from " + url.pathname });
+
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri }));
+    const banner = page.locator(".qv-moved-banner");
+    await expect(banner).toContainText("This package moved to quivers.dev at 0.1.0. Its versions here remain available to locked builds.");
+    await expect(banner.getByRole("link", { name: "Open timecourse by quivers.dev" })).toHaveAttribute("href",
+        "?" + new URLSearchParams({ package: newPackage.uri, version: "0.1.0" }));
+    // A locked build may still use these versions, but a new one installs the head.
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
+    const orphans = page.locator(".qv-orphans");
+    await expect(orphans.getByRole("heading", { name: "Published here after the move" })).toBeVisible();
+    await expect(orphans.getByRole("link")).toHaveText(["timecourse 0.2.0"]);
+
+    await banner.getByRole("link").click();
+    const versions = page.getByLabel("Package version");
+    await expect(versions.locator("option")).toHaveText([
+        "0.1.0 · aaronstevenwhite.io, republished by quivers.dev",
+        "0.0.9 · published by aaronstevenwhite.io",
+    ]);
+    // The release details stay closed; their links are read in place.
+    const repository = page.locator(".qv-release-links a", { hasText: "Source repository" });
+    const prose = page.locator(".qv-prose");
+    // Each version names its own repository, commit and directory.
+    await expect(repository).toHaveAttribute("href", OLD_GIT);
+    await expect(prose).toContainText("Read from /example/parser-linking/" + OLD_COMMIT + "/packages/timecourse/");
+    await versions.selectOption("0.0.9");
+    await expect(page).toHaveURL(url => url.searchParams.get("version") === "0.0.9");
+    await expect(repository).toHaveAttribute("href", firstGit);
+    await expect(prose).toContainText("Read from /example/timecourse/" + firstCommit + "/");
+    await expect(prose).not.toContainText("packages/timecourse");
+    await expect(page.locator(".qv-release")).toContainText("Published by");
+    await versions.selectOption("0.1.0");
+    await expect(repository).toHaveAttribute("href", OLD_GIT);
+    await expect(prose).toContainText("Read from /example/parser-linking/" + OLD_COMMIT + "/packages/timecourse/");
+});
+
+test("a succession its predecessor has not endorsed is only noted", async ({ page }) => {
+    const { provenanceNetwork, MOVER } = await import("./fixtures.js");
+    const { ENDORSEMENT } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { oldPackage, newPackage, succession } = network.records;
+    const rows = network.repositories.get(MOVER);
+    rows.set(ENDORSEMENT, rows.get(ENDORSEMENT).filter(record => record.value.subject.uri !== succession.uri));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await serveProvenance(page, network);
+    await page.goto("https://quivers.dev/packages/");
+    await page.getByRole("searchbox", { name: "Find a package" }).fill("timecourse");
+    await expect(page.locator(".qv-publication")).toHaveCount(2);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri }));
+    await expect(page.locator(".qv-claimed-note")).toHaveText(
+        "quivers.dev claims to succeed this package; aaronstevenwhite.io has not endorsed it.");
+    await expect(page.locator(".qv-moved-banner")).toHaveCount(0);
+    await expect(page.getByLabel("Package version").locator("option")).toHaveText(["0.2.0", "0.1.0"]);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri, view: "provenance" }));
+    await expect(page.locator(".qv-moved-from")).toHaveCount(0);
+    const path = page.locator(`.qv-network-plot path[data-claim="${succession.uri}"][data-kind="succession"]:not(.qv-edge-hit)`);
+    await expect(path).toHaveAttribute("data-state", "claimed");
+    await expect(path).toHaveCSS("stroke-dasharray", /\d/);
+});
+
+test("a workspace page shows where the workspace came from and draws it as a graph", async ({ page }, testInfo) => {
+    const { provenanceNetwork, attestation } = await import("./fixtures.js");
+    const { INDEX, ATTESTATION } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { recordings, parserLinking, grammarWorkspace, factored, succession, oldPackage } = network.records;
+    // The index checked that the history continues across the lineage edges.
+    for (const [n, subject] of [[30, factored], [31, succession]])
+        network.put(INDEX, ATTESTATION, attestation(n, subject, "attests", { standsFor: [], checks: ["records", "content", "continuity"] }));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await serveProvenance(page, network);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: recordings.value.workspace.uri, version: "0.1.0" }));
+    const section = page.locator(".qv-workspace-provenance");
+    await expect(section.getByRole("heading", { name: "Provenance" })).toBeVisible();
+    const claim = section.locator(".qv-workspace-claims > li");
+    await expect(claim.locator("p").first()).toHaveText("Factored out of parser_linking 0.1.0 (aaronstevenwhite.io) · endorsed");
+    await expect(claim.locator(".qv-member-map li")).toHaveText([
+        /^timecourse 0\.1\.0 → timecourse 0\.1\.0 \(same package · history continues\)$/,
+        /^response_models 0\.1\.0 → eeg 0\.1\.0, meg 0\.1\.0, fmri 0\.1\.0, reading 0\.1\.0, response_core 0\.1\.0 \(derivation\)$/,
+    ]);
+    // The section stands above the pinned members.
+    expect(await page.evaluate(() => {
+        const provenance = document.querySelector(".qv-workspace-provenance");
+        const members = [...document.querySelectorAll("h2")].find(h => h.textContent === "Pinned members");
+        return Boolean(provenance.compareDocumentPosition(members) & Node.DOCUMENT_POSITION_FOLLOWING);
+    })).toBe(true);
+    await page.locator(".qv-workspace-graph summary").click();
+    const source = page.locator('.qv-network-node[data-kind="workspace"][data-direction="derived-from"]');
+    await expect(source).toContainText("parser_linking");
+    await page.getByRole("checkbox", { name: "Members" }).check();
+    await expect(page.locator('.qv-network-node[data-direction="members"]')).toHaveCount(6);
+    await expect(page.locator('.qv-network-plot path[data-kind="factored"]:not(.qv-edge-hit)')).toHaveAttribute("data-state", "established");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-provenance.png"), fullPage: true });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace(oldPackage.uri.split("/")[2], INDEX) }));
+    await expect(page.locator(".qv-moved-from")).toHaveText(
+        "Moved from aaronstevenwhite.io at 0.1.0 · endorsed by both accounts · verified by quivers.dev · history continues");
+
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: parserLinking.value.workspace.uri, version: "0.1.0" }));
+    await expect(page.locator(".qv-workspace-claims > li p").first()).toHaveText("Factored into recordings 0.1.0 (quivers.dev) · endorsed");
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: grammarWorkspace.value.workspace.uri, version: "0.1.0" }));
+    await expect(page.locator(".qv-workspace-claims > li p").first()).toHaveText(
+        "Gathered from grammar 0.3.0, categorial 0.3.0, ccg 0.3.0, mg 0.3.0, tlg 0.3.0 · their histories continue");
+});
+
+test("the catalog graph, the module graph, and withdrawn claims draw provenance on request", async ({ page }) => {
+    const { provenanceNetwork, attestation } = await import("./fixtures.js");
+    const { INDEX, ATTESTATION } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { responseModels, targetReleases, derivation } = network.records;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await serveProvenance(page, network);
+    // The provenance directions of the catalog graph start unchecked.
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ view: "graph", node: responseModels.value.package.uri, version: "0.1.0" }));
+    const into = page.getByRole("checkbox", { name: "Derived into" });
+    await expect(into).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Derived from" })).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Same package" })).not.toBeChecked();
+    const derived = page.locator('.qv-network-node[data-direction="derived-into"]');
+    await expect(derived).toHaveCount(0);
+    await into.check();
+    await expect(derived).toHaveCount(5);
+    await expect(page.locator(`.qv-network-plot path[data-claim="${derivation.uri}"][data-kind="derivation"]:not(.qv-edge-hit)`)).toHaveCount(5);
+
+    // A target module shows the modules its symbols came from.
+    const eeg = targetReleases[0];
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: eeg.value.package.uri, version: "0.1.0",
+        module: "eeg.forward", view: "modules" }));
+    const sources = page.getByRole("checkbox", { name: "Show sources" });
+    await expect(sources).not.toBeChecked();
+    await sources.check();
+    const source = page.locator('.qv-network-node[data-kind="source-module"]');
+    await expect(source).toHaveCount(1);
+    await expect(source).toContainText("response_models.electromagnetic");
+    await expect(source).toHaveAttribute("href", /module=response_models\.electromagnetic/);
+
+    // A claim the index disputes leaves the default view.
+    network.put(INDEX, ATTESTATION, attestation(9, derivation, "disputes", { reason: "Not the same content." }));
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: responseModels.value.package.uri,
+        version: "0.1.0", view: "provenance" }));
+    const withdrawn = page.getByRole("checkbox", { name: "Show withdrawn" });
+    await expect(withdrawn).not.toBeChecked();
+    const paths = page.locator(`.qv-network-plot path[data-claim="${derivation.uri}"]:not(.qv-edge-hit)`);
+    await expect(paths).toHaveCount(0);
+    await withdrawn.check();
+    await expect(paths).toHaveCount(5);
+    for (const path of await paths.all()) await expect(path).toHaveAttribute("data-state", "disputed");
+    await page.locator(`.qv-network-plot path.qv-edge-hit[data-claim="${derivation.uri}"]`).first().dispatchEvent("click");
+    await expect(page.locator(".qv-edge-inspector")).toContainText("Dispute by quivers.dev");
 });

@@ -80,8 +80,7 @@ _CASES: dict[str, tuple[str, str]] = {
         "qiec-collection:filter:dynamic-shape",
     ),
     "an eager-only builtin": (
-        "define normalized(x : Real[Fin 2]) : Real[Fin 2] !{} =\n"
-        "    return softmin(x)\n",
+        "define dropped(x : Real[Fin 2]) : Real[Fin 2] !{} =\n    return dropout(x)\n",
         "qiec-builtin:host-only",
     ),
 }

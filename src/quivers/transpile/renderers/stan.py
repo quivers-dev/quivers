@@ -62,6 +62,12 @@ from collections.abc import Callable, Mapping
 
 import panproto
 import torch.distributions.constraints as _torch_constraints
+
+from quivers._family_schemas import (
+    _select_parameterization,
+    _semantic_parameterizations,
+)
+from quivers.continuous._complex import complex_number
 from torch.distributions.constraints import Constraint
 
 from quivers.dsl.ast_nodes import (
@@ -79,7 +85,13 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile.lower import free_vars_in_let
-from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.transpile._builtin_spellings import (
+    BUILTIN_SPELLINGS,
+    NativeCall,
+    _probability_builtins_used,
+)
+from quivers.transpile.qiec_ir import complex_computation
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile._stan_measures import STAN_INTERVAL_HELPERS
 from quivers.dsl.let_expr_traversal import let_expr_children
 
@@ -136,9 +148,11 @@ from quivers.transpile.ir import (
     is_real_unit_interval,
     is_real_vector,
     real_interval_bounds,
+    native_laws,
 )
 from quivers.transpile.renderers._base import (
     BlockKind,
+    loop_counter_names,
     RendererBase,
     SchemaFragment,
     RenderContext,
@@ -152,9 +166,14 @@ from quivers.transpile.renderers._qiec import (
     _checked_static_computations,
     render_computations_static,
     has_runtime_computations,
+    qiec_families_used,
+    render_stan_native_laws,
+    stan_law_density_name,
 )
 from quivers.transpile.renderers._one_based import counter_value, is_class_code_family
 from quivers.transpile.renderers._ranks import (
+    kernel_call_inside_an_expression,
+    kernel_value,
     let_expr_rank,
     name_rank_map,
     several_axis_reductions,
@@ -231,6 +250,33 @@ _STAN_PARAMETERIZED_NAMES: dict[tuple[str, str], str] = {
     ("MultivariateNormal", "precision_matrix"): "multi_normal_prec",
     ("MultivariateNormal", "scale_tril"): "multi_normal_cholesky",
 }
+
+
+def _stan_family_name(family: str) -> str:
+    """The Stan name of a QVR family.
+
+    Parameters
+    ----------
+    family : str
+        The family's QVR name.
+
+    Returns
+    -------
+    str
+        Its Stan name, before any parameterization suffix.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If quivers does not know the family, or Stan has no form for it.
+    """
+    meta = FAMILY_META.get(family)
+    if meta is None:
+        raise UnsupportedConstruct("qvr-stan", [f"family:unknown:{family}"])
+    stan_name = meta.target_names.get("stan")
+    if stan_name is None:
+        raise UnsupportedConstruct("qvr-stan", [f"family:no-stan-target:{family}"])
+    return stan_name
 
 
 def _stan_parameterized_name(
@@ -510,9 +556,19 @@ class StanRenderer(RendererBase):
         # A needed computation the static subset lacks is refused before
         # the body is walked, so its call site is never rendered.
         carried = _checked_static_computations(ir, self.target)
+        inside = kernel_call_inside_an_expression(ir)
+        if inside is not None:
+            raise UnsupportedConstruct(
+                "qvr-stan",
+                [
+                    f"let-expr:builtin:{inside}: stan computes {inside!r} whole, "
+                    f"as the whole value of a binding, and the call reads a name "
+                    f"its expression binds, so it has no binding of its own"
+                ],
+            )
         # Program root.
         ctx.sb.vertex("prog", "program")
-        if carried:
+        if carried or native_laws(ir.body):
             self._ensure_block(ctx, "function_body")
         # Stan ships `normal`, `beta`, `gamma`, ... as built-in
         # densities but lacks `kumaraswamy`. When the IR samples or
@@ -525,8 +581,10 @@ class StanRenderer(RendererBase):
         # `<family>_lpdf` lookup convention.
         if (
             any(_ir_uses_family(ir.body, f) for f in _STAN_RUNTIME_HELPER_FAMILIES)
+            or qiec_families_used(ir) & _STAN_RUNTIME_HELPER_FAMILIES
             or _probability_builtins_used(ir.body)
-            or _uses_normal_interval_helpers(ir.body)
+            or _calls_runtime_helpers(ir.body)
+            or any(complex_computation(item) for item in carried)
         ):
             _graft_runtime_stan_helper(
                 ctx.sb, self, self._ensure_block(ctx, "function_body")
@@ -568,6 +626,13 @@ class StanRenderer(RendererBase):
                 destination=self._blocks.get("function_body", "prog"),
                 computations=carried,
             )
+        render_stan_native_laws(
+            ctx.sb,
+            ir,
+            self._blocks.get("function_body", "prog"),
+            carried,
+            self._native_distribution_call,
+        )
         return ctx.sb.build()
 
     def _let_ctx(self, ctx: RenderContext) -> _StanLetCtx:
@@ -1104,6 +1169,9 @@ class StanRenderer(RendererBase):
     ) -> None:
         """Materialise the appropriate top_var_type child per the
         renderer's support dispatch table."""
+        if sup is complex_number:
+            self._emit_complex_type(ctx, tvt_vid, event_dims)
+            return
         # A real-valued family with non-empty event dims is logically
         # a vector / matrix even though the per-element support is
         # `CSReal`; defer to the event-shape-aware emitters so the
@@ -1347,6 +1415,45 @@ class StanRenderer(RendererBase):
         ctx.sb.edge(mt, col_vid, "child_of")
         ctx.sb.edge(tvt_vid, mt, "child_of")
 
+    def _emit_complex_type(
+        self, ctx: RenderContext, tvt_vid: str, event_dims: tuple[Dim, ...]
+    ) -> None:
+        """Declare a complex scalar, vector, or matrix.
+
+        Parameters
+        ----------
+        ctx : RenderContext
+            The render context.
+        tvt_vid : str
+            The type vertex the declaration hangs from.
+        event_dims : tuple[Dim, ...]
+            No axes for ``complex``, one for ``complex_vector`` and two
+            for ``complex_matrix``.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the value has more than two event axes.
+        """
+        if len(event_dims) > 2:
+            raise UnsupportedConstruct(
+                "qvr-stan",
+                [
+                    f"declare:complex:event-rank:{len(event_dims)}: "
+                    f"Stan's complex containers have at most two axes"
+                ],
+            )
+        kind = ("complex_type", "complex_vector_type", "complex_matrix_type")[
+            len(event_dims)
+        ]
+        vertex = self._fresh(ctx, "ct")
+        ctx.sb.vertex(vertex, kind)
+        if not event_dims:
+            ctx.sb.constraint(vertex, "literal-value", "complex")
+        for dim in event_dims:
+            ctx.sb.edge(vertex, self._dim_size_vertex(ctx, dim), "child_of")
+        ctx.sb.edge(tvt_vid, vertex, "child_of")
+
     def _maybe_emit_range_constraint(
         self,
         ctx: RenderContext,
@@ -1460,19 +1567,8 @@ class StanRenderer(RendererBase):
         del observed  # The sample emission shape does not differ.
         del constraint  # The constraint shaped the declaration; the
         # log-density suffix comes from the Stan family name.
-        # Resolve the per-target family name.
-        meta = FAMILY_META.get(family)
-        if meta is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:unknown:{family}"],
-            )
-        stan_name = meta.target_names.get("stan")
-        if stan_name is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:no-stan-target:{family}"],
-            )
+        stan_name = _stan_family_name(family)
+        meta = FAMILY_META[family]
         if family == "MixtureNormal":
             return self._emit_mixture_normal(
                 ctx, name=name, args=args, arg_names=arg_names, plate=plate
@@ -1490,21 +1586,8 @@ class StanRenderer(RendererBase):
         injected = self._inject_stan_specific_args(family, args)
         rewritten = self._broadcast_scalar_refs(injected, meta, plate)
         # `<density_name>(<lhs> | <args>)`.
-        de = self._fresh(ctx, "de")
-        ctx.sb.vertex(de, "distr_expression")
-        dn = self._fresh(ctx, "dnm")
-        ctx.sb.vertex(dn, "identifier")
-        ctx.sb.constraint(dn, "literal-value", density_name)
-        ctx.sb.edge(de, dn, "name")
-        dal = self._fresh(ctx, "dal")
-        ctx.sb.vertex(dal, "distr_argument_list")
-        # Variate: name indexed by loop vars, read one higher when it is
-        # a zero-based class code.
-        ctx.sb.edge(
-            dal,
-            self._class_code(ctx, family, self._build_lhs(ctx, name, loop_names)),
-            "child_of",
-        )
+        variate = self._class_code(ctx, family, self._build_lhs(ctx, name, loop_names))
+        density, dal = self._density_call(ctx, density_name, variate)
         if family == "NegativeBinomial":
             self._emit_neg_binomial_2_args(ctx, dal, rewritten, plate, loop_names)
         else:
@@ -1529,12 +1612,61 @@ class StanRenderer(RendererBase):
                         ctx, "multiply_lower_tri_self_transpose", (arg_vid,)
                     )
                 ctx.sb.edge(dal, arg_vid, "child_of")
-        ctx.sb.edge(de, dal, "child_of")
-        ts = self._fresh(ctx, "sts")
-        ctx.sb.vertex(ts, "target_statement")
-        ctx.sb.edge(ts, de, "child_of")
-        ctx.sb.edge(innermost_parent, ts, "child_of")
-        return ts
+        return self._target_increment(ctx, innermost_parent, density)
+
+    def _density_call(
+        self, ctx: RenderContext, name: str, variate: str
+    ) -> tuple[str, str]:
+        """Start a Stan probability function call with its variate first."""
+        density = self._fresh(ctx, "de")
+        ctx.sb.vertex(density, "distr_expression")
+        identifier = self._fresh(ctx, "dnm")
+        ctx.sb.vertex(identifier, "identifier")
+        ctx.sb.constraint(identifier, "literal-value", name)
+        ctx.sb.edge(density, identifier, "name")
+        arguments = self._fresh(ctx, "dal")
+        ctx.sb.vertex(arguments, "distr_argument_list")
+        ctx.sb.edge(arguments, variate, "child_of")
+        ctx.sb.edge(density, arguments, "child_of")
+        return density, arguments
+
+    def _target_increment(self, ctx: RenderContext, parent: str, density: str) -> str:
+        """Add a log density expression to the model target."""
+        statement = self._fresh(ctx, "sts")
+        ctx.sb.vertex(statement, "target_statement")
+        ctx.sb.edge(statement, density, "child_of")
+        ctx.sb.edge(parent, statement, "child_of")
+        return statement
+
+    def _emit_native_site(self, ctx: RenderContext, node: IRSample | IRObserve) -> None:
+        """Score each position of a checked law using its own probability function."""
+        law = node.native_law
+        assert law is not None
+        if isinstance(node, IRSample) or node.name not in self._declared_shapes:
+            self.declare(
+                ctx,
+                node.name,
+                node.constraint,
+                node.plate,
+                block="parameters" if isinstance(node, IRSample) else "data",
+            )
+        loop_names = self.index_for(ctx, node.plate)
+        parent = self._wrap_in_for_loops(
+            ctx, self._ensure_block(ctx, "model"), node.plate.batch_dims, loop_names
+        )
+        variate = self._build_lhs(ctx, node.name, loop_names)
+        density, arguments = self._density_call(
+            ctx, stan_law_density_name(law), variate
+        )
+        for argument, rank in zip(node.args, law.parameter_ranks, strict=True):
+            indexed = self._substitute_for_loops(
+                argument, node.plate, loop_names, scalar_slot=rank == 0
+            )
+            value = self._render_arg(ctx, indexed)
+            if rank == 1 and self._reads_real_array(indexed):
+                value = self._as_event(ctx, value, rank)
+            ctx.sb.edge(arguments, value, "child_of")
+        self._target_increment(ctx, parent, density)
 
     def _emit_mixture_normal(
         self,
@@ -1679,12 +1811,6 @@ class StanRenderer(RendererBase):
         family's `support`, dispatched by `is_real_positive` in
         `declare`.
 
-        GP families carry an `IRArgNumber(0.0)` mean and an
-        `IRArgKernel(...)` covariance; Stan's `multi_normal` expects
-        a vector mean of size `N`, so the scalar zero is wrapped in
-        `IRArgBroadcast` whose `target_shape` is the kernel's grid
-        size.
-
         `Weibull(scale, concentration)` (torch's positional order)
         maps to Stan's `weibull(alpha, sigma)` which is shape-first
         (`alpha` = concentration, `sigma` = scale); the two positional
@@ -1692,16 +1818,6 @@ class StanRenderer(RendererBase):
         """
         if family == "Weibull" and len(args) == 2:
             return (args[1], args[0])
-        if family == "GP" and len(args) == 2:
-            mean_arg, kernel_arg = args
-            if isinstance(mean_arg, IRArgNumber) and isinstance(
-                kernel_arg, IRArgKernel
-            ):
-                broadcast_mean = IRArgBroadcast(
-                    value=mean_arg,
-                    target_shape=(kernel_arg.grid_size,),
-                )
-                return (broadcast_mean, kernel_arg)
         if family in _PREPEND_ZERO:
             return (IRArgNumber(value=0.0), *args)
         pos = _INSERT_ZERO_AT.get(family)
@@ -2238,19 +2354,6 @@ class StanRenderer(RendererBase):
               }
             }
         """
-        meta = FAMILY_META.get(node.family)
-        if meta is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:unknown:{node.family}"],
-            )
-        stan_name = meta.target_names.get("stan")
-        if stan_name is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:no-stan-target:{node.family}"],
-            )
-        stan_name = _stan_parameterized_name(node.family, node.arg_names, stan_name)
         lps_name = self._marginalize_var or ""
         if not lps_name:
             raise UnsupportedConstruct(
@@ -2307,7 +2410,7 @@ class StanRenderer(RendererBase):
         ctx.sb.constraint(op, "literal-value", "+=")
         ctx.sb.edge(asn, op, "child_of")
         # RHS: <family>_lpdf/_lpmf(observed_var[n] | substituted args)
-        lpdf_name = self._log_density_name(node.family, stan_name)
+        lpdf_name = self._site_density_name(node)
         lpdf_call = self._build_lpdf_call(
             ctx,
             lpdf_name,
@@ -2317,6 +2420,7 @@ class StanRenderer(RendererBase):
             node.args,
             k_name,
             node.arg_names,
+            node.native_law.parameter_ranks if node.native_law is not None else None,
         )
         ctx.sb.edge(asn, lpdf_call, "child_of")
 
@@ -2339,15 +2443,7 @@ class StanRenderer(RendererBase):
         value. Unrolled, the off atom's rate folds to a constant and
         the model samples.
         """
-        meta = FAMILY_META.get(node.family)
-        stan_name = meta.target_names.get("stan") if meta is not None else None
-        if stan_name is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:no-stan-target:{node.family}"],
-            )
-        stan_name = _stan_parameterized_name(node.family, node.arg_names, stan_name)
-        lpdf_name = self._log_density_name(node.family, stan_name)
+        lpdf_name = self._site_density_name(node)
         lps_name = self._marginalize_var or ""
         group_idx_exprs = self._marginalize_group_index_exprs(node, parent, loop_names)
         previous_atom = self._marginalize_atom
@@ -2378,6 +2474,9 @@ class StanRenderer(RendererBase):
                         node.args,
                         str(position + 1),
                         node.arg_names,
+                        node.native_law.parameter_ranks
+                        if node.native_law is not None
+                        else None,
                     ),
                     "child_of",
                 )
@@ -2534,11 +2633,11 @@ class StanRenderer(RendererBase):
         """Generate per-observe loop-variable names. Distinct from
         the outer marginalize group's loop names to keep nesting
         unambiguous."""
-        return tuple(f"n_{dim.name}" for dim in batch_dims)
+        return loop_counter_names("n", batch_dims)
 
     def _marginalize_loop_names(self, batch_dims: tuple[Dim, ...]) -> tuple[str, ...]:
         """Generate group-loop names for the outer marginalize."""
-        return tuple(f"g_{dim.name}" for dim in batch_dims)
+        return loop_counter_names("g", batch_dims)
 
     def _build_lpdf_call(
         self,
@@ -2550,6 +2649,7 @@ class StanRenderer(RendererBase):
         args: tuple[IRArg, ...],
         k_name: str,
         arg_names: tuple[str, ...],
+        ranks: tuple[int, ...] | None = None,
     ) -> str:
         """Build `<lpdf_name>(<observed>[<loop_idx>] | <args with z=k>)`.
 
@@ -2581,37 +2681,32 @@ class StanRenderer(RendererBase):
             The Stan subscript of the atom the call scores.
         arg_names : tuple[str, ...]
             The arguments' names.
+        ranks : tuple[int, ...] | None
+            Intrinsic parameter ranks of a checked native law, when present.
 
         Returns
         -------
         str
             The call's vertex.
         """
-        de = self._fresh(ctx, "de")
-        ctx.sb.vertex(de, "distr_expression")
-        fnid = self._fresh(ctx, "defnid")
-        ctx.sb.vertex(fnid, "identifier")
-        ctx.sb.constraint(fnid, "literal-value", lpdf_name)
-        ctx.sb.edge(de, fnid, "name")
-        dal = self._fresh(ctx, "dal")
-        ctx.sb.vertex(dal, "distr_argument_list")
-        # First arg: observed[loop_idx] or bare observed.
-        if loop_names:
-            obs_vid = self._indexed_expression_text(ctx, observed_var, loop_names[0])
-        else:
-            obs_vid = self._variable_expression(ctx, observed_var)
-        ctx.sb.edge(dal, self._class_code(ctx, family, obs_vid), "child_of")
+        obs_vid = self._build_lhs(ctx, observed_var, loop_names)
+        variate = self._class_code(ctx, family, obs_vid)
+        density, dal = self._density_call(ctx, lpdf_name, variate)
         meta = FAMILY_META.get(family)
         arg_constraints = (
             meta.distribution_class.arg_constraints if meta is not None else None
         )
-        for arg, arg_name in zip(args, arg_names, strict=True):
+        for position, (arg, arg_name) in enumerate(zip(args, arg_names, strict=True)):
             expected = (
                 arg_constraints.get(arg_name)
                 if isinstance(arg_constraints, dict)
                 else None
             )
-            event = int(getattr(expected, "event_dim", 0))
+            event = (
+                ranks[position]
+                if ranks is not None
+                else int(getattr(expected, "event_dim", 0))
+            )
             expr = self._scope_arg_expr(arg, loop_names, event)
             if expr is None:
                 substituted = self._substitute_latent_for_k(arg, k_name)
@@ -2619,8 +2714,7 @@ class StanRenderer(RendererBase):
             else:
                 arg_vid = render_let_expr_stan(self._let_ctx(ctx), expr)
             ctx.sb.edge(dal, arg_vid, "child_of")
-        ctx.sb.edge(de, dal, "child_of")
-        return de
+        return density
 
     def _resolve_scope_lets(self, scope: tuple[IRNode, ...]) -> dict[str, LetExprNode]:
         """The expression each let of a marginalize body stands for.
@@ -2769,6 +2863,81 @@ class StanRenderer(RendererBase):
         idx_node = self._build_index_node(ctx, index_text)
         ctx.sb.edge(ie, idx_node, "child_of")
         return ie
+
+    def _site_density_name(self, node: IRSample | IRObserve) -> str:
+        """Choose the probability function which scores the site."""
+        if node.native_law is not None:
+            return stan_law_density_name(node.native_law)
+        default = _stan_family_name(node.family)
+        spelling = _stan_parameterized_name(node.family, node.arg_names, default)
+        return self._log_density_name(node.family, spelling)
+
+    def _native_distribution_call(
+        self,
+        family: str,
+        parameters: tuple[tuple[str, str], ...],
+        point: str | None,
+    ) -> str:
+        """Render a library density or RNG call inside a checked law member.
+
+        Parameters
+        ----------
+        family : str
+            The registry family used by the member.
+        parameters : tuple[tuple[str, str], ...]
+            Its semantic argument names and rendered expressions.
+        point : str | None
+            The scored point, or no point for a draw.
+
+        Returns
+        -------
+        str
+            A fully parameterized Stan expression.
+        """
+        values = dict(parameters)
+        names = tuple(values)
+        schemas = _semantic_parameterizations(family, names)
+        order = _select_parameterization(family, names, schemas) if names else ()
+        spelling = _stan_parameterized_name(family, order, _stan_family_name(family))
+        arguments = [values[name] for name in order]
+        half_line = family in _PREPEND_ZERO or family in _INSERT_ZERO_AT
+        if half_line:
+            arguments.insert(_INSERT_ZERO_AT.get(family, 0), "0.0")
+        elif family == "Weibull":
+            arguments.reverse()
+        elif family == "NegativeBinomial":
+            total = values["total_count"]
+            if "logits" in values:
+                mean = f"{total} * exp({values['logits']})"
+            else:
+                probability = values["probs"]
+                mean = f"{total} * {probability} / (1 - {probability})"
+            arguments = [mean, total]
+        elif family == "Wishart" and "scale_tril" in values:
+            arguments[-1] = f"multiply_lower_tri_self_transpose({arguments[-1]})"
+        arguments_text = ", ".join(arguments)
+        if point is None:
+            if spelling == "binomial_logit":
+                spelling = "binomial"
+                arguments_text = f"{arguments[0]}, inv_logit({arguments[1]})"
+            elif spelling == "multi_normal_prec":
+                spelling = "multi_normal"
+                arguments_text = f"{arguments[0]}, inverse_spd({arguments[1]})"
+            elif family == "TruncatedNormal":
+                raise UnsupportedConstruct(
+                    "qvr-stan", [f"qiec:capability:law-rng:{family}"]
+                )
+            draw = f"{spelling}_rng({arguments_text})"
+            if half_line:
+                return f"abs({draw})"
+            return f"({draw} - 1)" if is_class_code_family(family) else draw
+        variate = f"({point} + 1)" if is_class_code_family(family) else point
+        density = (
+            f"{self._log_density_name(family, spelling)}({variate} | {arguments_text})"
+        )
+        if half_line:
+            return f"({point} >= 0 ? log(2.0) + {density} : negative_infinity())"
+        return density
 
     def _log_density_name(
         self,
@@ -3221,74 +3390,51 @@ class StanRenderer(RendererBase):
         ctx: RenderContext,
         arg: IRArgKernel,
     ) -> SchemaFragment:
-        """Emit ``gp_exp_quad_cov(x, 1.0, length_scale) +
-        diag_matrix(rep_vector(jitter, N))`` for an
+        """Emit the covariance of an
         [`IRArgKernel`][quivers.transpile.ir.IRArgKernel].
 
-        Stan's built-in ``gp_exp_quad_cov(x, alpha, rho)`` returns the
-        N-by-N squared-exponential covariance matrix; the diagonal
-        jitter ensures positive-definiteness under the Cholesky
-        decomposition `multi_normal` performs internally.
+        The expression is ``gp_exp_quad_cov(qvr_gp_locations(x),
+        amplitude, length_scale) + diag_matrix(rep_vector(jitter, N))``.
+        Stan's ``gp_exp_quad_cov(x, alpha, rho)`` is the squared-exponential
+        covariance ``alpha^2 exp(-|x_i - x_j|^2 / (2 rho^2))`` over an array
+        of reals or of feature vectors; the runtime helper
+        ``qvr_gp_locations`` reads a vector, a real array, a matrix or a
+        two-dimensional real array of locations as that array. The
+        hyperparameters render as ordinary arguments, so a literal, a
+        datum and a parameter all fill them.
         """
-        if arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"arg:kernel:{arg.kernel}: only rbf is implemented"],
-            )
-        # gp_exp_quad_cov(x, alpha=1.0, length_scale)
-        kernel_fn = self._fresh(ctx, "gpfn")
-        ctx.sb.vertex(kernel_fn, "function_expression")
-        kernel_id = self._fresh(ctx, "gpfid")
-        ctx.sb.vertex(kernel_id, "identifier")
-        ctx.sb.constraint(kernel_id, "literal-value", "gp_exp_quad_cov")
-        ctx.sb.edge(kernel_fn, kernel_id, "name")
-        kernel_args = self._fresh(ctx, "gpal")
-        ctx.sb.vertex(kernel_args, "argument_list")
-        x_ref = self._variable_expression(ctx, arg.x_name)
-        ctx.sb.edge(kernel_args, x_ref, "child_of")
-        # amplitude = 1.0
-        alpha = self._fresh(ctx, "gpal_a")
-        ctx.sb.vertex(alpha, "real_literal")
-        ctx.sb.constraint(alpha, "literal-value", "1.0")
-        ctx.sb.edge(kernel_args, alpha, "child_of")
-        # length_scale literal
-        ls = self._fresh(ctx, "gpal_l")
-        ctx.sb.vertex(ls, "real_literal")
-        ctx.sb.constraint(ls, "literal-value", repr(arg.length_scale))
-        ctx.sb.edge(kernel_args, ls, "child_of")
-        ctx.sb.edge(kernel_fn, kernel_args, "child_of")
-        # diag_matrix(rep_vector(jitter, N))
-        diag_fn = self._fresh(ctx, "djfn")
-        ctx.sb.vertex(diag_fn, "function_expression")
-        diag_id = self._fresh(ctx, "djfid")
-        ctx.sb.vertex(diag_id, "identifier")
-        ctx.sb.constraint(diag_id, "literal-value", "diag_matrix")
-        ctx.sb.edge(diag_fn, diag_id, "name")
-        diag_args = self._fresh(ctx, "djal")
-        ctx.sb.vertex(diag_args, "argument_list")
-        rep_fn = self._fresh(ctx, "rvfn")
-        ctx.sb.vertex(rep_fn, "function_expression")
-        rep_id = self._fresh(ctx, "rvfid")
-        ctx.sb.vertex(rep_id, "identifier")
-        ctx.sb.constraint(rep_id, "literal-value", "rep_vector")
-        ctx.sb.edge(rep_fn, rep_id, "name")
-        rep_args = self._fresh(ctx, "rval")
-        ctx.sb.vertex(rep_args, "argument_list")
-        jit = self._fresh(ctx, "jit")
-        ctx.sb.vertex(jit, "real_literal")
-        ctx.sb.constraint(jit, "literal-value", repr(arg.jitter))
-        ctx.sb.edge(rep_args, jit, "child_of")
-        ctx.sb.edge(rep_args, self._int_literal(ctx, arg.grid_size), "child_of")
-        ctx.sb.edge(rep_fn, rep_args, "child_of")
-        ctx.sb.edge(diag_args, rep_fn, "child_of")
-        ctx.sb.edge(diag_fn, diag_args, "child_of")
-        # Sum: gp_exp_quad_cov(...) + diag_matrix(rep_vector(...))
-        sum_v = self._fresh(ctx, "ksum")
-        ctx.sb.vertex(sum_v, "infix_op_expression")
-        ctx.sb.constraint(sum_v, "chose-alt-fingerprint", "+")
-        ctx.sb.edge(sum_v, kernel_fn, "child_of")
-        ctx.sb.edge(sum_v, diag_fn, "child_of")
-        return sum_v
+        locations = self._stan_call(
+            ctx, "qvr_gp_locations", (self._render_arg(ctx, arg.inputs),)
+        )
+        covariance = self._stan_call(
+            ctx,
+            "gp_exp_quad_cov",
+            (
+                locations,
+                self._render_arg(ctx, arg.amplitude),
+                self._render_arg(ctx, arg.length_scale),
+            ),
+        )
+        jitter = self._fresh(ctx, "jit")
+        ctx.sb.vertex(jitter, "real_literal")
+        ctx.sb.constraint(jitter, "literal-value", repr(arg.jitter))
+        diagonal = self._stan_call(
+            ctx,
+            "diag_matrix",
+            (
+                self._stan_call(
+                    ctx,
+                    "rep_vector",
+                    (jitter, self._int_literal(ctx, arg.grid_size)),
+                ),
+            ),
+        )
+        total = self._fresh(ctx, "ksum")
+        ctx.sb.vertex(total, "infix_op_expression")
+        ctx.sb.constraint(total, "chose-alt-fingerprint", "+")
+        ctx.sb.edge(total, covariance, "child_of")
+        ctx.sb.edge(total, diagonal, "child_of")
+        return total
 
     def _render_number(self, ctx: RenderContext, value: float) -> str:
         if math.isinf(value):
@@ -3625,6 +3771,12 @@ class StanRenderer(RendererBase):
                         f"marginalized rather than sampled"
                     ],
                 )
+            if node.native_law is not None:
+                self._emit_native_site(ctx, node)
+                return
+            # The family is read before the support is declared, so a
+            # family Stan has no form for is refused as that family.
+            _stan_family_name(node.family)
             self.declare(
                 ctx,
                 node.name,
@@ -3644,13 +3796,18 @@ class StanRenderer(RendererBase):
             )
             return
         if isinstance(node, IRObserve):
-            self.declare(
-                ctx,
-                node.name,
-                node.constraint,
-                node.plate,
-                block="data",
-            )
+            if node.native_law is not None:
+                self._emit_native_site(ctx, node)
+                return
+            _stan_family_name(node.family)
+            if node.name not in self._declared_shapes:
+                self.declare(
+                    ctx,
+                    node.name,
+                    node.constraint,
+                    node.plate,
+                    block="data",
+                )
             self.sample(
                 ctx,
                 node.name,
@@ -3803,13 +3960,18 @@ class StanRenderer(RendererBase):
                 if promoted_k is not None
                 else stan_plate.event_dims
             )
+            # A complex value takes Stan's complex scalar or container.
+            prefix = "complex" if sup is complex_number else ""
             if sup.is_discrete:
                 ctx.sb.constraint(tvt, "literal-value", "int")
             elif not event_dims:
-                ctx.sb.constraint(tvt, "literal-value", "real")
+                ctx.sb.constraint(tvt, "literal-value", prefix or "real")
             elif len(event_dims) in (1, 2):
+                container = "vector" if len(event_dims) == 1 else "matrix"
                 ctx.sb.constraint(
-                    tvt, "literal-value", "vector" if len(event_dims) == 1 else "matrix"
+                    tvt,
+                    "literal-value",
+                    f"{prefix}_{container}" if prefix else container,
                 )
                 for dim in event_dims:
                     ctx.sb.edge(tvt, self._dim_size_vertex(ctx, dim), "child_of")
@@ -3839,9 +4001,15 @@ class StanRenderer(RendererBase):
         #     [`LetExprAffineMap`][quivers.transpile.ir.LetExprAffineMap]
         #     produces it as one matrix-vector product, so Stan accepts
         #     the array-to-array assignment directly).
-        if not stan_plate.batch_dims or (
-            event == 0
-            and isinstance(body_expr, (LetExprAffineMap, LetExprFactor, LetExprList))
+        if (
+            not stan_plate.batch_dims
+            or _kernel_call(body_expr)
+            or (
+                event == 0
+                and isinstance(
+                    body_expr, (LetExprAffineMap, LetExprFactor, LetExprList)
+                )
+            )
         ):
             self._refuse_several_axis_reductions(node.name, body_expr)
             rhs = render_let_expr_stan(self._let_ctx(ctx), body_expr)
@@ -4461,6 +4629,7 @@ _STAN_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
         "LogitNormal",
         "LogGamma",
         "LogitBeta",
+        "GP",
     }
 )
 
@@ -4518,8 +4687,45 @@ def _iter_ir_nodes(body: tuple[IRNode, ...]) -> list[IRNode]:
     return out
 
 
-def _uses_normal_interval_helpers(body: tuple[IRNode, ...]) -> bool:
-    """Find a scalar interval query in the original and nested plan scopes."""
+def _kernel_call(expression: LetExprNode) -> bool:
+    """Whether an expression is a call of a tensor kernel.
+
+    A kernel's Stan helper takes its operands whole and returns its result
+    whole, so such a call, or one field of a record kernel's call, is a
+    binding's whole array, as a tensor literal is.
+
+    Parameters
+    ----------
+    expression : LetExprNode
+        A binding's right-hand side.
+
+    Returns
+    -------
+    bool
+        Whether it calls a tensor kernel.
+    """
+    return kernel_value(expression) is not None
+
+
+#: The builtins the runtime helper defines a function for: the scalar
+#: interval queries, and the tensor kernels Stan spells by a helper that
+#: converts the program's arrays to its matrix and vector types.
+_RUNTIME_HELPER_CALLS: frozenset[str] = (
+    STAN_INTERVAL_HELPERS
+    | frozenset(
+        name for name, kernel in TENSOR_KERNELS.items() if "stan" in kernel.spellings
+    )
+    | frozenset(
+        # The builtins Stan spells with a helper of its own.
+        name
+        for name, spelling in BUILTIN_SPELLINGS["stan"].items()
+        if isinstance(spelling, NativeCall) and spelling.path[0].startswith("qvr_")
+    )
+)
+
+
+def _calls_runtime_helpers(body: tuple[IRNode, ...]) -> bool:
+    """Find a call of a runtime helper in the original and nested plan scopes."""
     pending = [
         node.expr
         for node in _iter_ir_nodes(body)
@@ -4531,7 +4737,7 @@ def _uses_normal_interval_helpers(body: tuple[IRNode, ...]) -> bool:
             continue  # The Stan expression renderer diagnoses opaque values.
         if (
             isinstance(expression, LetExprCall)
-            and expression.func in STAN_INTERVAL_HELPERS
+            and expression.func in _RUNTIME_HELPER_CALLS
         ):
             return True
         pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))

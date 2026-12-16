@@ -35,15 +35,46 @@ export model
 
 
 @pytest.mark.parametrize("target", sorted(available_targets()))
-@pytest.mark.parametrize("family", ["Mixture", "Transformed"])
 @pytest.mark.parametrize("plated", [False, True])
-def test_nested_measure_refusal_names_the_construction_through_its_plate(
-    target: str, family: str, plated: bool
+def test_nested_mixture_refusal_names_the_construction_through_its_plate(
+    target: str, plated: bool
 ) -> None:
     with pytest.raises(UnsupportedConstruct) as caught:
-        transpile(parse(_source(family, plated)), target=target)
-    assert len(caught.value.kinds) == 1
-    assert caught.value.kinds[0].startswith(f"nested-distribution-arg:{family}:")
+        transpile(parse(_source("Mixture", plated)), target=target)
+    (kind,) = caught.value.kinds
+    assert kind.startswith("nested-distribution-arg:Mixture:")
+
+
+@pytest.mark.parametrize("target", sorted(available_targets()))
+@pytest.mark.parametrize("plated", [False, True])
+def test_pushforward_observation_lowers_the_preimage_and_jacobian(
+    target: str, plated: bool
+) -> None:
+    module = parse(_source("Transformed", plated))
+    if target in {"bugs", "jags"}:
+        with pytest.raises(UnsupportedConstruct) as caught:
+            transpile(module, target=target)
+        assert caught.value.kinds == ["observe:computed:Normal:y_base"]
+        return
+    source = transpile(module, target=target).decode()
+    if target == "pymc":
+        assert "pymc.CustomDist(" in source
+        assert "_jacobian" in source
+        assert "y_base" not in source
+        return
+    if target == "stan":
+        assert "qvr_law_" in source
+        assert "_lpdf(" in source
+        assert "_rng(" in source
+        variate = "y[m_Row]" if plated else "y"
+        assert f"_lpdf({variate}|" in "".join(source.split())
+        assert "y_base" not in source
+        return
+    assert "y_base" in source
+    assert "y_jacobian" in source
+    if target == "gen":
+        point = "y_base[" if plated else "y_base,"
+        assert f"_qvr_qiec_factor(Gen.logpdf(normal, {point}" in source
 
 
 @pytest.mark.parametrize("family", ["Mixture", "Transformed"])

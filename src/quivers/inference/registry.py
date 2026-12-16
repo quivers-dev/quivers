@@ -63,7 +63,12 @@ from quivers.effects.trace_types import Trace
 
 @runtime_checkable
 class ReducedSupport(Protocol):
-    """A support with fewer free coordinates than its constrained vector."""
+    """A support that counts its own free coordinates.
+
+    A linear subspace has fewer free coordinates than its constrained
+    vector; a complex vector has two per entry, its real and imaginary
+    parts; a Hermitian matrix of order ``p`` has ``p * p``.
+    """
 
     def unconstrained_dim(self, constrained_dim: int) -> int:
         """Count the free coordinates of a constrained vector.
@@ -247,6 +252,8 @@ class LatentSite(ValueModel):
     event_shape : tuple[int, ...]
         Declared intrinsic event axes, including rectangular matrix events.
         Empty retains the legacy scalar/support-derived geometry.
+    occurrence_shape : tuple[int, ...]
+        Extents of the enclosing loops or traversals, in outermost-first order.
     """
 
     name: str
@@ -262,6 +269,7 @@ class LatentSite(ValueModel):
     flat_length: int
     plate_shape: tuple[int, ...] = ()
     event_shape: tuple[int, ...] = ()
+    occurrence_shape: tuple[int, ...] = ()
 
     @dx.model_validator()
     def _check_runtime_fields(self) -> None:
@@ -320,6 +328,8 @@ class LatentSite(ValueModel):
         matrix, so its event shape is ``(d, d)`` rather
         than ``(d,)``.
         """
+        if self.occurrence_shape:
+            return (*self.occurrence_shape, *self.plate_shape, *self.event_shape)
         return _constrained_shape(
             self.support,
             self.constrained_dim,
@@ -331,9 +341,8 @@ class LatentSite(ValueModel):
     def unconstrained_shape(self) -> tuple[int, ...]:
         """The variational-side shape of this site's value in
         unconstrained space (before the bijector)."""
-        if self.is_plate:
-            return (self.plate_index_size, self.unconstrained_dim)
-        return (self.unconstrained_dim,)
+        plate = (self.plate_index_size,) if self.is_plate else ()
+        return (*self.occurrence_shape, *plate, self.unconstrained_dim)
 
     def constrain(self, value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Map flat site coordinates to the declared structured event.
@@ -572,7 +581,11 @@ def _constrained_shape(
     tuple[int, ...]
         One constrained draw's plate and event axes.
     """
-    if support in (_constraints.corr_cholesky, _constraints.positive_definite):
+    if support in (_constraints.corr_cholesky, _constraints.positive_definite) or (
+        support.event_dim == 2 and len(event_shape) < 2
+    ):
+        # A square-matrix support of order ``dimension``, whose space
+        # declares no rectangle of its own.
         event = (dimension, dimension)
     elif dimension == 1 and support.event_dim == 0:
         event = ()
@@ -630,6 +643,7 @@ def _trace_latent_values(
     *,
     include_observed: bool = False,
     selected: frozenset[str] | None = None,
+    runs: int | None = None,
 ) -> dict[str, torch.Tensor]:
     """Extract one constrained draw, including discrete and dynamically scanned sites.
 
@@ -645,11 +659,15 @@ def _trace_latent_values(
         registry sites; independent ancestral extraction omits these sites.
     selected : frozenset[str] or None
         Restrict extraction to named sites, or retain every latent site.
+    runs : int or None
+        The number of independent runs the trace holds, one draw each
+        along a leading axis; ``None`` for a trace of one draw.
 
     Returns
     -------
     dict[str, torch.Tensor]
-        Detached values at their declared constrained shape.
+        Detached values at their declared constrained shape, behind an
+        axis of length ``runs`` when it is given.
 
     Raises
     ------
@@ -682,11 +700,14 @@ def _trace_latent_values(
         shape = _constrained_shape(
             support, dimension, plate or ((size,) if size else ()), event
         )
+        if record.occurrence_shape:
+            shape = (*record.occurrence_shape, *plate, *event)
         value = record.value
         assert isinstance(value, torch.Tensor)
         parts = value.chunk(len(names), dim=-1) if len(names) > 1 else (value,)
+        lead = () if runs is None else (runs,)
         for name, value in zip(names, parts, strict=True):
-            values[name] = value.detach().reshape(shape)
+            values[name] = value.detach().reshape((*lead, *shape))
     return values
 
 
@@ -696,6 +717,7 @@ def _latent_site(
     names: int,
     spec_index: int,
     flat_offset: int,
+    occurrence_shape: tuple[int, ...] = (),
 ) -> LatentSite:
     """Describe one latent site from the morphism it draws from.
 
@@ -713,6 +735,8 @@ def _latent_site(
         site.
     flat_offset : int
         The site's first index in the flat unconstrained vector.
+    occurrence_shape : tuple[int, ...]
+        Extents of the site's enclosing loops or traversals, outermost first.
 
     Returns
     -------
@@ -749,9 +773,10 @@ def _latent_site(
         plate_index_size=plate_index_size,
         spec_index=spec_index,
         flat_offset=flat_offset,
-        flat_length=flat_length,
+        flat_length=flat_length * math.prod(occurrence_shape),
         plate_shape=plate_shape,
         event_shape=event_shape,
+        occurrence_shape=occurrence_shape,
     )
 
 
@@ -978,11 +1003,9 @@ class LatentRegistry:
         """Assemble the registry from a run of the model.
 
         Every sample site the run reached that is neither observed nor
-        intervened on is a latent, in the order the run reached it. A
-        site a scan reaches once per position is one latent per
-        position, ``"<label>@<n>"``, so a scanned program cell's latent
-        trajectory is inferred site by site, as many as the input's
-        sequence has positions. Build ``recorded`` with
+        intervened on is a latent, in the order the run reached it.
+        A stacked site is one latent whose leading occurrence axes
+        hold the value at each loop or traversal position. Build ``recorded`` with
         ``trace(model, x, observations)`` at the input and data the
         latents are inferred at.
 
@@ -1046,6 +1069,7 @@ class LatentRegistry:
                     len(names),
                     spec_index,
                     flat_cursor,
+                    record.occurrence_shape,
                 )
                 sites[site.name] = site
                 flat_cursor += site.flat_length

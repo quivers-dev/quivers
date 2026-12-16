@@ -41,6 +41,7 @@ from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprCall,
     LetExprFactor,
+    LetExprImaginary,
     LetExprIndex,
     LetExprLambda,
     LetExprList,
@@ -56,9 +57,9 @@ from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.dsl.let_expr_traversal import substitute_let_expr
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
-from quivers.transpile._builtin_spellings import native_path
+from quivers.transpile._builtin_spellings import kernel_field_path, native_path
 from quivers.transpile.renderers._one_based import one_based_subscript
-from quivers.transpile.renderers._ranks import let_expr_rank
+from quivers.transpile.renderers._ranks import let_expr_rank, record_kernel_field
 from quivers.transpile.ir import LetAffineSource, LetExprAffineMap
 
 
@@ -117,6 +118,13 @@ def _render(ctx, expr: LetExprNode) -> tuple[str, str]:
     parents can populate ``chose-alt-child-kinds`` accurately."""
     if isinstance(expr, LetExprLiteral):
         return _emit_literal(ctx, expr.value, integral=expr.integral)
+    if isinstance(expr, LetExprImaginary):
+        # ``to_complex(0, v)``: the value of Stan's imaginary literal.
+        return _emit_function_expression(
+            ctx,
+            "to_complex",
+            (LetExprLiteral(value=0.0), LetExprLiteral(value=expr.value)),
+        )
     if isinstance(expr, LetExprVar):
         return _emit_variable_expression(ctx, expr.name)
     if isinstance(expr, LetExprBinOp):
@@ -169,6 +177,15 @@ def _render(ctx, expr: LetExprNode) -> tuple[str, str]:
             return _emit_function_expression(ctx, _REAL_POINTWISE[expr.func], expr.args)
         return _emit_function_expression(ctx, expr.func, expr.args)
     if isinstance(expr, LetExprIndex):
+        field = record_kernel_field(expr)
+        if field is not None:
+            # A field of a record kernel is computed by its own function.
+            call, position = field
+            return _emit_call_rendered(
+                ctx,
+                ".".join(kernel_field_path("stan", call.func, position)),
+                tuple(_render(ctx, a) for a in call.args),
+            )
         return _emit_indexed(ctx, expr)
     if isinstance(expr, LetExprAffineMap):
         return _emit_affine_map(ctx, expr)

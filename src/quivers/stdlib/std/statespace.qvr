@@ -1,0 +1,103 @@
+# Linear-Gaussian state-space models: the Kalman filter, its log
+# likelihood, and the Rauch-Tung-Striebel smoother.
+#
+# The model has states `s_t : Real[Fin n]` and observations
+# `y_t : Real[Fin k]` at positions `t = 0, ..., m - 1`:
+#
+# $$
+# \begin{aligned}
+# s_t &= F s_{t-1} + c + e_t, & e_t &\sim \mathcal N(0, Q), \\
+# y_t &= H s_t + d + f_t, & f_t &\sim \mathcal N(0, R),
+# \end{aligned}
+# $$
+#
+# from a Gaussian message `s_{-1} ~ N(mean, covariance)` before the first
+# position (a covariance of zero starts from a known point). Each
+# observation carries a weight `w_t`: one scores it, zero leaves it out
+# (a missing sample), and any other positive weight tempers its density to
+# the power `w_t`. The covariance forms update in Joseph's form; the
+# square-root forms carry lower Cholesky factors of the covariances and
+# update by orthogonal (QR) array steps, which keeps every covariance
+# symmetric and positive semidefinite in floating point. The `_varying`
+# forms read the matrices of each position from a leading position axis.
+# Every recursion runs as one loop whatever the number of positions, and
+# gradients flow through every step.
+
+#! The log likelihood `log p(y_0, ..., y_{m-1})` of the observations, each
+#! weighted by `observed`.
+#! example "a scalar random walk seen twice at zero":
+#!     expect log_likelihood(n=1, k=1, m=2, transition=[[1.0]], offset=[0.0], noise=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise=[[1.0]], mean=[0.0], covariance=[[0.0]], ys=[[0.0], [0.0]], observed=[1.0, 1.0]) == -2.6425960226263956 within 1e-12
+#! example "a missing second sample is left out":
+#!     expect log_likelihood(n=1, k=1, m=2, transition=[[1.0]], offset=[0.0], noise=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise=[[1.0]], mean=[0.0], covariance=[[0.0]], ys=[[0.0], [5.0]], observed=[1.0, 0.0]) == -1.2655121234846454 within 1e-12
+export define log_likelihood[n : Nat, k : Nat, m : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise : Real[Fin k, Fin k], mean : Real[Fin n], covariance : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m]) : Real !{} =
+    let last <- fold(observed, {covariance = covariance, log_likelihood = 0.0, mean = mean, position = 0, predicted_covariance = covariance, predicted_mean = mean}, s -> w -> filter_step(transition, offset, noise, loading, observation_offset, observation_noise, ys[s.position], s, w))
+    return last.log_likelihood
+
+#! The filter: at every position, the predicted and filtered means and
+#! covariances and the log likelihood of the observations up to it.
+#! example "a scalar random walk seen at two":
+#!     expect filtered_mean(n=1, k=1, m=1, transition=[[1.0]], offset=[0.0], noise=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise=[[1.0]], mean=[0.0], covariance=[[0.0]], ys=[[2.0]], observed=[1.0], position=0) == [1.0] within 1e-12
+export define kalman_filter[n : Nat, k : Nat, m : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise : Real[Fin k, Fin k], mean : Real[Fin n], covariance : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m]) : ({covariance : Real[Fin n, Fin n], log_likelihood : Real, mean : Real[Fin n], position : Int, predicted_covariance : Real[Fin n, Fin n], predicted_mean : Real[Fin n]})[Fin m] !{} =
+    let steps <- scan(observed, {covariance = covariance, log_likelihood = 0.0, mean = mean, position = 0, predicted_covariance = covariance, predicted_mean = mean}, s -> w -> filter_step(transition, offset, noise, loading, observation_offset, observation_noise, ys[s.position], s, w))
+    return steps
+
+#! The filtered mean at one position.
+#! example "an exact observation fixes the state":
+#!     expect filtered_mean(n=1, k=1, m=1, transition=[[1.0]], offset=[0.0], noise=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise=[[0.0]], mean=[0.0], covariance=[[0.0]], ys=[[3.0]], observed=[1.0], position=0) == [3.0] within 1e-12
+export define filtered_mean[n : Nat, k : Nat, m : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise : Real[Fin k, Fin k], mean : Real[Fin n], covariance : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m], position : Int) : Real[Fin n] !{} =
+    let steps <- kalman_filter[n, k, m](transition, offset, noise, loading, observation_offset, observation_noise, mean, covariance, ys, observed)
+    return steps[position].mean
+
+#! The Rauch-Tung-Striebel smoother: the mean and covariance of every
+#! state given every observation.
+#! example "the first of two states of a random walk seen at 0 and 2":
+#!     expect smoothed_mean(n=1, k=1, m=2, transition=[[1.0]], offset=[0.0], noise=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise=[[1.0]], mean=[0.0], covariance=[[0.0]], ys=[[0.0], [2.0]], observed=[1.0, 1.0], position=0) == [0.4] within 1e-12
+export define rts_smoother[n : Nat, k : Nat, m : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise : Real[Fin k, Fin k], mean : Real[Fin n], covariance : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m]) : ({covariance : Real[Fin n, Fin n], mean : Real[Fin n]})[Fin m] !{} =
+    let filtered <- kalman_filter[n, k, m](transition, offset, noise, loading, observation_offset, observation_noise, mean, covariance, ys, observed)
+    let last = length(observed) - 1
+    let backward <- scan(observed, {covariance = covariance, mean = mean, position = last}, s -> w -> smooth_step(transition, filtered, s, last))
+    let ordered = scan(observed, {covariance = covariance, mean = mean, position = 0}, s -> w -> {covariance = backward[last - s.position].covariance, mean = backward[last - s.position].mean, position = s.position + 1})
+    return map(ordered, r -> {covariance = r.covariance, mean = r.mean})
+
+#! The smoothed mean at one position.
+#! example "the last state is its filtered mean":
+#!     expect smoothed_mean(n=1, k=1, m=2, transition=[[1.0]], offset=[0.0], noise=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise=[[1.0]], mean=[0.0], covariance=[[0.0]], ys=[[0.0], [2.0]], observed=[1.0, 1.0], position=1) == [1.2] within 1e-12
+export define smoothed_mean[n : Nat, k : Nat, m : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise : Real[Fin k, Fin k], mean : Real[Fin n], covariance : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m], position : Int) : Real[Fin n] !{} =
+    let smoothed <- rts_smoother[n, k, m](transition, offset, noise, loading, observation_offset, observation_noise, mean, covariance, ys, observed)
+    return smoothed[position].mean
+
+#! The log likelihood in square-root form: `noise_factor`,
+#! `observation_noise_factor`, and `start_factor` are lower Cholesky factors of
+#! `Q`, `R`, and the first covariance.
+#! example "the square-root form of a scalar random walk":
+#!     expect log_likelihood_sqrt(n=1, k=1, m=2, transition=[[1.0]], offset=[0.0], noise_factor=[[1.0]], loading=[[1.0]], observation_offset=[0.0], observation_noise_factor=[[1.0]], mean=[0.0], start_factor=[[0.0]], ys=[[0.0], [0.0]], observed=[1.0, 1.0]) == -2.6425960226263956 within 1e-12
+export define log_likelihood_sqrt[n : Nat, k : Nat, m : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise_factor : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise_factor : Real[Fin k, Fin k], mean : Real[Fin n], start_factor : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m]) : Real !{} =
+    let last <- fold(observed, {log_likelihood = 0.0, mean = mean, position = 0, root = start_factor}, s -> w -> factor_step(transition, offset, noise_factor, loading, observation_offset, observation_noise_factor, ys[s.position], s, w))
+    return last.log_likelihood
+
+#! The log likelihood with the matrices of each position read from a
+#! leading position axis: `transitions[t]` maps `s_{t-1}` to `s_t`.
+#! example "a random walk whose second step is exact":
+#!     expect log_likelihood_varying(n=1, k=1, m=2, transitions=[[[1.0]], [[1.0]]], offsets=[[0.0], [0.0]], noises=[[[1.0]], [[0.0]]], loadings=[[[1.0]], [[1.0]]], observation_offsets=[[0.0], [0.0]], observation_noises=[[[1.0]], [[1.0]]], mean=[0.0], covariance=[[0.0]], ys=[[0.0], [0.0]], observed=[1.0, 1.0]) == -2.3871832107434 within 1e-12
+export define log_likelihood_varying[n : Nat, k : Nat, m : Nat](transitions : Real[Fin m, Fin n, Fin n], offsets : Real[Fin m, Fin n], noises : Real[Fin m, Fin n, Fin n], loadings : Real[Fin m, Fin k, Fin n], observation_offsets : Real[Fin m, Fin k], observation_noises : Real[Fin m, Fin k, Fin k], mean : Real[Fin n], covariance : Real[Fin n, Fin n], ys : Real[Fin m, Fin k], observed : Real[Fin m]) : Real !{} =
+    let last <- fold(observed, {covariance = covariance, log_likelihood = 0.0, mean = mean, position = 0, predicted_covariance = covariance, predicted_mean = mean}, s -> w -> filter_step(transitions[s.position], offsets[s.position], noises[s.position], loadings[s.position], observation_offsets[s.position], observation_noises[s.position], ys[s.position], s, w))
+    return last.log_likelihood
+
+define filter_step[n : Nat, k : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise : Real[Fin k, Fin k], y : Real[Fin k], s : {covariance : Real[Fin n, Fin n], log_likelihood : Real, mean : Real[Fin n], position : Int, predicted_covariance : Real[Fin n, Fin n], predicted_mean : Real[Fin n]}, w : Real) : {covariance : Real[Fin n, Fin n], log_likelihood : Real, mean : Real[Fin n], position : Int, predicted_covariance : Real[Fin n, Fin n], predicted_mean : Real[Fin n]} !{} =
+    let predicted = kalman_predict(s.mean, s.covariance, transition, offset, noise)
+    let updated = kalman_update(predicted.mean, predicted.covariance, y, loading, observation_offset, observation_noise, w)
+    return {covariance = updated.covariance, log_likelihood = s.log_likelihood + updated.log_evidence, mean = updated.mean, position = s.position + 1, predicted_covariance = predicted.covariance, predicted_mean = predicted.mean}
+
+define factor_step[n : Nat, k : Nat](transition : Real[Fin n, Fin n], offset : Real[Fin n], noise_factor : Real[Fin n, Fin n], loading : Real[Fin k, Fin n], observation_offset : Real[Fin k], observation_noise_factor : Real[Fin k, Fin k], y : Real[Fin k], s : {log_likelihood : Real, mean : Real[Fin n], position : Int, root : Real[Fin n, Fin n]}, w : Real) : {log_likelihood : Real, mean : Real[Fin n], position : Int, root : Real[Fin n, Fin n]} !{} =
+    let predicted = kalman_predict_factor(s.mean, s.root, transition, offset, noise_factor)
+    let updated = kalman_update_factor(predicted.mean, predicted.factor, y, loading, observation_offset, observation_noise_factor, w)
+    return {log_likelihood = s.log_likelihood + updated.log_evidence, mean = updated.mean, position = s.position + 1, root = updated.factor}
+
+define smooth_step[n : Nat, m : Nat](transition : Real[Fin n, Fin n], filtered : ({covariance : Real[Fin n, Fin n], log_likelihood : Real, mean : Real[Fin n], position : Int, predicted_covariance : Real[Fin n, Fin n], predicted_mean : Real[Fin n]})[Fin m], s : {covariance : Real[Fin n, Fin n], mean : Real[Fin n], position : Int}, last : Int) : {covariance : Real[Fin n, Fin n], mean : Real[Fin n], position : Int} !{} =
+    let here = filtered[s.position]
+    if s.position == last then
+        return {covariance = here.covariance, mean = here.mean, position = s.position - 1}
+    else
+        let next = filtered[s.position + 1]
+        let back = rts_step(here.mean, here.covariance, next.predicted_mean, next.predicted_covariance, transition, s.mean, s.covariance)
+        return {covariance = back.covariance, mean = back.mean, position = s.position - 1}

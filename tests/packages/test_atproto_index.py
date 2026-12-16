@@ -9,11 +9,9 @@ publisher's handle, and resolve, lock, and build from the records.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import sys
 from collections.abc import Iterator
-from importlib.resources import files
+import sys
 from pathlib import Path
 
 import pytest
@@ -43,6 +41,7 @@ from quivers.packages.atnames import (  # noqa: E402
     COLLECTION,
     ENTRY_COLLECTION,
     GRANT_STATUSES,
+    METADATA_COLLECTION,
     PACKAGE_COLLECTION,
     grant_status,
     is_actor,
@@ -74,29 +73,37 @@ from quivers.packages.lockfile import (  # noqa: E402
     read_lockfile,
     render_lockfile,
 )
+from quivers.packages.metadata import write_package_metadata  # noqa: E402
 from quivers.packages.release import ReleaseError, grant, publish_record  # noqa: E402
 from quivers.packages.resolve import ResolutionError  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
 from quivers.packages.workspace import PackageError, Workspace  # noqa: E402
 
+from tests.packages._lexicons import (  # noqa: E402
+    assert_valid,
+    content_cid,
+    definitions,
+)
+from tests.packages._network import (  # noqa: E402
+    ALICE,
+    BOB,
+    ENDPOINT,
+    INDEX,
+    INDEX_DID,
+    FakeNetwork,
+    fake_network,
+)
 from tests.packages._support import (  # noqa: E402
     LIBRARY,
     bare_clone,
     cache_at,
     commit_all,
     git,
-    isolate_git,
     package_manifest,
     push,
     write_package,
 )
 
-ALICE = "did:plc:alice"
-BOB = "did:plc:bob"
-INDEX_DID = "did:plc:index"
-HANDLES = {"alice.test": ALICE, "bob.test": BOB, "index.test": INDEX_DID}
-INDEX = "at://index.test"
-ENDPOINT = "https://pds.test"
 WORLDS_URI = f"at://{ALICE}/{PACKAGE_COLLECTION}/worlds"
 BOB_WORLDS_URI = f"at://{BOB}/{PACKAGE_COLLECTION}/worlds"
 
@@ -124,104 +131,9 @@ THROUGH_INDEX = 'worlds = { version = "1.0.0", index = "main" }\n'
 BY_HANDLE = 'worlds = { version = "1.0.0", package = "@alice.test/worlds" }\n'
 
 
-class FakeNetwork:
-    """Every account's records, served over XRPC by one PDS."""
-
-    def __init__(self) -> None:
-        self.records: dict[tuple[str, str, str], tuple[str, JsonObject]] = {}
-        self.handles: dict[str, str] = dict(HANDLES)
-        self.page_size_seen: list[int] = []
-        self.client = httpx.Client(transport=httpx.MockTransport(self.handle))
-
-    def did(self, actor: str | None) -> str | None:
-        if actor is None:
-            return None
-        if actor.startswith("did:"):
-            return actor if actor in HANDLES.values() else None
-        return self.handles.get(actor)
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        method = request.url.path.removeprefix("/xrpc/")
-        params = request.url.params
-        if method == "com.atproto.repo.listRecords":
-            did = self.did(params.get("repo"))
-            if did is None:
-                return httpx.Response(400, json={"error": "RepoNotFound"})
-            collection = params["collection"]
-            limit = int(params.get("limit", "50"))
-            self.page_size_seen.append(limit)
-            keys = sorted(
-                rkey
-                for owner, kind, rkey in self.records
-                if owner == did and kind == collection
-            )
-            cursor = params.get("cursor")
-            if cursor is not None:
-                keys = [key for key in keys if key > cursor]
-            page = keys[:limit]
-            body: JsonObject = {
-                "records": [self._record(did, collection, rkey) for rkey in page]
-            }
-            if len(keys) > limit:
-                body["cursor"] = page[-1]
-            return httpx.Response(200, json=body)
-        if method == "com.atproto.repo.getRecord":
-            did = self.did(params.get("repo"))
-            key = (did or "", params["collection"], params["rkey"])
-            if did is None or key not in self.records:
-                return httpx.Response(400, json={"error": "RecordNotFound"})
-            return httpx.Response(200, json=self._record(*key))
-        if method in ("com.atproto.repo.createRecord", "com.atproto.repo.putRecord"):
-            payload = json.loads(request.content)
-            did = self.did(payload["repo"])
-            if did is None:
-                return httpx.Response(401, json={"error": "AuthRequired"})
-            key = (did, payload["collection"], payload["rkey"])
-            if method.endswith("createRecord") and key in self.records:
-                return httpx.Response(400, json={"error": "InvalidRequest"})
-            if (
-                "swapRecord" in payload
-                and self.records.get(key, (None,))[0] != payload["swapRecord"]
-            ):
-                return httpx.Response(400, json={"error": "InvalidSwap"})
-            self.put(*key, payload["record"])
-            return httpx.Response(200, json=self._record(*key))
-        return httpx.Response(501, json={"error": "MethodNotImplemented"})
-
-    def put(self, did: str, collection: str, rkey: str, value: JsonObject) -> None:
-        text = json.dumps(value, sort_keys=True).encode("utf-8")
-        self.records[(did, collection, rkey)] = (
-            "bafy" + hashlib.sha256(text).hexdigest()[:32],
-            value,
-        )
-
-    def value(self, did: str, collection: str, rkey: str) -> JsonObject:
-        return self.records[(did, collection, rkey)][1]
-
-    def cid(self, did: str, collection: str, rkey: str) -> str:
-        return self.records[(did, collection, rkey)][0]
-
-    def _record(self, did: str, collection: str, rkey: str) -> JsonObject:
-        cid, value = self.records[(did, collection, rkey)]
-        return {"uri": f"at://{did}/{collection}/{rkey}", "cid": cid, "value": value}
-
-    def repository(self, actor: str) -> PdsRepository:
-        did = self.did(actor)
-        if did is None:
-            raise PackageIndexError(f"{actor} does not resolve")
-        handle = next(name for name, owner in HANDLES.items() if owner == did)
-        return PdsRepository(did, ENDPOINT, handle=handle, client=self.client)
-
-
 @pytest.fixture
 def network(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[FakeNetwork]:
-    isolate_git(monkeypatch, tmp_path)
-    fake = FakeNetwork()
-    monkeypatch.setattr(
-        atindex, "connect_repository", lambda url: fake.repository(actor_of(url))
-    )
-    yield fake
-    fake.client.close()
+    yield from fake_network(monkeypatch, tmp_path)
 
 
 def _release(
@@ -351,7 +263,10 @@ _DATA = (
 )
 
 _WORLDS_PACKAGE = PublishedPackage(
-    name="worlds", uri=WORLDS_URI, cid="bafypackage", source="https://example.org/w.git"
+    name="worlds",
+    uri=WORLDS_URI,
+    cid=content_cid({"package": "worlds"}),
+    source="https://example.org/w.git",
 )
 
 _LOGIC = IndexRequirement(
@@ -395,7 +310,7 @@ def test_a_version_record_round_trips_an_entry_naming_dependencies_by_uri() -> N
     )
     value = entry_record(entry, package=_WORLDS_PACKAGE)
     assert value["$type"] == COLLECTION
-    assert value["package"] == {"uri": WORLDS_URI, "cid": "bafypackage"}
+    assert value["package"] == {"uri": WORLDS_URI, "cid": _WORLDS_PACKAGE.cid}
     assert parse_record(value, where="t", package=WORLDS_URI) == entry
     with pytest.raises(PackageIndexError, match="belongs to .*worlds, not to"):
         parse_record(value, where="t", package=BOB_WORLDS_URI)
@@ -931,33 +846,7 @@ def test_writing_needs_the_account_that_owns_the_repository(
     assert repository.did == BOB
 
 
-def _definitions(collection: str) -> dict[str, JsonValue]:
-    text = (
-        files("quivers.packages")
-        .joinpath("lexicons", f"{collection}.json")
-        .read_text(encoding="utf-8")
-    )
-    lexicon = json.loads(text)
-    assert lexicon["id"] == collection
-    return lexicon["defs"]
-
-
-def _fits(definition: JsonValue, value: JsonValue) -> None:
-    assert isinstance(definition, dict) and isinstance(value, dict)
-    required = definition["required"]
-    properties = definition["properties"]
-    assert isinstance(required, list) and isinstance(properties, dict)
-    assert set(required) <= set(value)
-    assert set(value) - {"$type"} <= set(properties)
-
-
-def _record_definition(collection: str) -> JsonValue:
-    main_definition = _definitions(collection)["main"]
-    assert isinstance(main_definition, dict)
-    return main_definition["record"]
-
-
-def test_records_match_the_shipped_lexicons() -> None:
+def test_records_validate_against_lexicons() -> None:
     entry = IndexEntry(
         name="worlds",
         version=Version.parse("1.0.0"),
@@ -969,23 +858,21 @@ def test_records_match_the_shipped_lexicons() -> None:
     )
     value = entry_record(entry, package=_WORLDS_PACKAGE)
     assert parse_record(value, where="version", package=WORLDS_URI) == entry
-    _fits(_record_definition(COLLECTION), value)
-    definitions = _definitions(COLLECTION)
-    for key, name in (("dependencies", "dependency"), ("data", "data")):
-        items = value[key]
-        assert isinstance(items, list) and items
-        for item in items:
-            _fits(definitions[name], item)
+    assert value["dependencies"] and value["data"]
+    assert_valid(COLLECTION, value)
     assert (
         package_record("worlds", "https://example.org/w.git")["registry"]
         == "https://quivers.dev/packages/"
     )
-    _fits(
-        _record_definition(PACKAGE_COLLECTION),
-        package_record("worlds", "https://example.org/w.git"),
+    assert_valid(
+        PACKAGE_COLLECTION, package_record("worlds", "https://example.org/w.git")
     )
-    entry_definition = _record_definition(ENTRY_COLLECTION)
-    _fits(entry_definition, grant_record(Grant(name="worlds", package=WORLDS_URI)))
+    assert_valid(
+        ENTRY_COLLECTION, grant_record(Grant(name="worlds", package=WORLDS_URI))
+    )
+    entry_definition = definitions(ENTRY_COLLECTION)["main"]
+    assert isinstance(entry_definition, dict)
+    entry_definition = entry_definition["record"]
     assert isinstance(entry_definition, dict)
     properties = entry_definition["properties"]
     assert isinstance(properties, dict) and isinstance(properties["status"], dict)
@@ -1079,10 +966,7 @@ def test_default_registry_can_find_update_and_yank_a_published_version(
     assert 'version = "1.1.0"' in lock
     cid = network.cid(ALICE, COLLECTION, "worlds:1.1.0")
     assert main(["yank", "worlds@1.1.0"]) == 0
-    _fits(
-        _record_definition(YANK_COLLECTION),
-        network.value(ALICE, YANK_COLLECTION, "worlds:1.1.0"),
-    )
+    assert_valid(YANK_COLLECTION, network.value(ALICE, YANK_COLLECTION, "worlds:1.1.0"))
     assert network.cid(ALICE, COLLECTION, "worlds:1.1.0") == cid
     assert main(["build"]) == 0
     assert (root / "qvr.lock").read_text() == lock
@@ -1216,7 +1100,7 @@ def test_request_grant_and_notify_maintainers(
     assert main() == 0
     [key] = [key for key in network.records if key[1] == REQUEST]
     request = network.value(*key)
-    _fits(_record_definition(REQUEST), request)
+    assert_valid(REQUEST, request)
     assert request["index"] == INDEX_DID
     assert request["package"] == {
         "uri": WORLDS_URI,
@@ -1546,14 +1430,16 @@ def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
         "worlds",
         package_record("worlds", "https://git.test/worlds"),
     )
-    release = repo.create_record(
+    # A version record reduced to what the metadata edit reads: written
+    # around the lexicon check, as a stand-in for a published version.
+    network.put(
+        ALICE,
         COLLECTION,
         "worlds:1.0.0",
-        {
-            "name": "worlds",
-            "package": {"uri": WORLDS_URI, "cid": identity.cid},
-        },
+        {"name": "worlds", "package": {"uri": WORLDS_URI, "cid": identity.cid}},
     )
+    release = repo.get_record(COLLECTION, "worlds:1.0.0")
+    assert release is not None
     monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
     monkeypatch.setattr(
         sys,
@@ -1582,6 +1468,9 @@ def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
     ]
     metadata["futureField"] = "preserved"
     network.put(ALICE, METADATA_COLLECTION, "worlds", metadata)
+    # The record carries a field of a later lexicon version, which an edit
+    # keeps; this lexicon does not declare it.
+    network.validate_writes = False
     monkeypatch.setattr(
         sys, "argv", ["qvr", "metadata", "worlds", "--description", "Revised"]
     )
@@ -1596,6 +1485,42 @@ def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
     assert network.value(ALICE, METADATA_COLLECTION, "worlds")["tags"] == []
     with pytest.raises(PackageIndexError, match="record changed"):
         repo.put_record(METADATA_COLLECTION, "worlds", new, swap_record=identity.cid)
+
+
+def test_package_metadata_records_the_current_source(
+    network: FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = network.repository(ALICE)
+    identity = repo.create_record(
+        PACKAGE_COLLECTION,
+        "worlds",
+        package_record("worlds", "https://git.test/worlds"),
+    )
+    network.put(
+        ALICE,
+        COLLECTION,
+        "worlds:1.0.0",
+        {"name": "worlds", "package": {"uri": WORLDS_URI, "cid": identity.cid}},
+    )
+    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
+    moved = "https://example.org/lab/worlds.git"
+    monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", "--source", moved])
+    assert main() == 0
+    metadata = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert metadata["source"] == moved
+    assert_valid(METADATA_COLLECTION, metadata)
+    assert network.cid(ALICE, PACKAGE_COLLECTION, "worlds") == identity.cid
+    monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", "--source", ""])
+    assert main() == 0
+    assert "source" not in network.value(ALICE, METADATA_COLLECTION, "worlds")
+    for refused in ("javascript:alert(1)", "lab/worlds", "https://a.test/x\ny"):
+        with pytest.raises(PackageIndexError, match="source"):
+            write_package_metadata(
+                repo, "worlds", description=None, tags=None, source=refused
+            )
+    with pytest.raises(PackageIndexError, match="a source"):
+        write_package_metadata(repo, "worlds", description=None, tags=None)
 
 
 @pytest.mark.parametrize(

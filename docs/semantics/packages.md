@@ -4,7 +4,8 @@ A package build uses the identities pinned in its lockfile to select the
 modules it assembles. The interface determines how a change affects the
 version and what a dependency lens must preserve when migrating a dependent.
 The [packages reference](../reference/qvr/packages.md) gives the corresponding
-commands and declarations.
+commands and declarations, and [package provenance](provenance.md) defines how
+publications join into lineages and how releases derive from one another.
 
 ## Builds
 
@@ -42,6 +43,34 @@ availability for new resolutions while leaving the version record and its CID
 available to locked builds. A refusal is explained by the derivation PubGrub reports
 [@pubgrub2018solver]. An incompatible pair of requirements has no common version.
 Each requirement edge lifts the incompatibility one step toward the root of the build.
+
+**Lineages in a build.** An atproto listing is a [lineage](provenance.md#lineages), not a
+publication: a requirement $(p, v)$ on a publication $p$ is read as a requirement $(L, v)$ on the
+lineage $L$ that holds $p$, with respect to the successions established for the root's trusted
+indexes, and the versions of $L$ are the version numbers of $\mathrm{Rel}(L)$. Minimal version
+selection then runs unchanged with lineages for publications. A requirement keeps $p$ as its
+origin beside $L$, so an explanation names the publication a manifest or version record wrote,
+while requirements are grouped and compared by $L$. Its refusals gain two cases:
+
+* a requirement names a version of $p$ that is an orphan, a release outside $\mathrm{Rel}(L)$; and
+* two releases of $\mathrm{Rel}(L)$ share a version without a within-version pair.
+
+The selected version $v$ of $L$ is realized by one release: the release of a within-version pair
+that the lockfile being replaced pins, and otherwise the successor's. A build *relies* on $L$ when
+the publications its requirements name, together with the selected release's, number two or more;
+the lockfile then records the successions of $L$ with their evidence, and a strict replay computes
+$L$ from those records alone, so a succession revoked after locking changes nothing until the
+build locks again.
+
+**Workspaces in a build.** A workspace release $w$ pins one release of each member, $M(w)$. A
+requirement $(W, u)$ on a workspace $W$ is a node of the requirement graph whose own requirements
+are $\{(m, v) : m@v \in M(W@u)\}$, every pinned member version a minimum. Requirements on $W$
+select the largest $u$ on one compatibility line, exactly as for a package, and the members of the
+selected release are dependencies of every package that requires $W$. Since a later release on the
+line must satisfy every requirement an earlier one stated, a workspace version is
+[computed from its member changes](../reference/qvr/packages.md#publish-a-workspace-release): with
+$w \sqsubseteq w'$ on one line, each member of $w$ is a member of $w'$ at a compatible version no
+earlier than its pin in $w$.
 
 A feature selection projects a manifest to the dependencies and modules
 available to that build. An item declared in several features is available

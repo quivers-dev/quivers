@@ -36,12 +36,21 @@ from typing import Literal
 from functools import partial
 from numbers import Integral, Real
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import torch
 import torch.distributions as D
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
-from quivers._positions import demand
+from torch.distributions.utils import lazy_property
+from quivers._positions import (
+    check_mapped_real,
+    demand,
+    depends_on_position,
+    reject_unless,
+    rsample_distribution,
+)
 from quivers.core.objects import ProductSet, Unit
+from quivers.continuous._closed_densities import normal_log_density
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
 from quivers.continuous._closed_probability import (
@@ -74,12 +83,21 @@ from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
 from quivers.continuous.family_spec import (
     FAMILY_REGISTRY,
     FamilySpec,
+    closed_log_prob,
+    deferred_checks,
 )
 import quivers.continuous.param_transforms as parameter_domains
-from quivers.continuous.bijectors import BIJECTORS_BY_NAME, Bijector, SigmoidBijector
+from quivers.continuous.bijectors import Bijector, ComposeBijector, SigmoidBijector
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    parameter_rows,
+    stack_parameters,
+)
 from quivers.continuous.program_steps import Indexed, StepArgument
 from quivers.family_catalog import FamilyCatalog
-from quivers.qiec.families import FAMILIES
+from quivers.qiec.bijectors import BijectorEntry, find_bijector
+from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.family_shapes import ENTRYWISE_CONSTRAINTS, literal_extent_sources
 from quivers.dsl.ast_nodes import (
     DrawArg,
     DrawArgDist,
@@ -185,6 +203,35 @@ def _discrete_value(
     return value.long() if value.dtype.is_floating_point else value
 
 
+def _row_scalars(parameter: torch.Tensor, rows: int) -> torch.Tensor:
+    """The per-row values of a scalar parameter of width one, as ``(rows,)``.
+
+    The parameter holds either one value per row or one value every row
+    shares; its rows are read off it directly, with no block laid out and
+    sliced back.
+
+    Parameters
+    ----------
+    parameter : torch.Tensor
+        ``rows`` entries, or one.
+    rows : int
+        The row count.
+
+    Returns
+    -------
+    torch.Tensor
+        The values, shape ``(rows,)``: a view of the parameter, with a
+        shared value expanded.
+    """
+    if parameter.shape == (rows,):
+        return parameter
+    if parameter.numel() == rows:
+        return parameter.reshape(rows)
+    if parameter.dim() > 1:
+        parameter = parameter.reshape(1)
+    return parameter.expand(rows)
+
+
 def _to_event_shape(value: torch.Tensor, dist: D.Distribution) -> torch.Tensor:
     """Unflatten a matrix-valued value to its distribution's event shape.
 
@@ -231,6 +278,48 @@ def _fixed_coordinate_shape(codomain: AnySpace) -> tuple[int, ...]:
     return (int(getattr(codomain, "dim", 1)),)
 
 
+def literal_dtype_for(
+    *dtypes: torch.dtype | None, absent: torch.dtype | None = None
+) -> torch.dtype:
+    """The floating dtype at which a family's literal parameters are built.
+
+    A literal parameter is an exact double-precision number. Built at
+    the promotion of the floating dtypes it meets (the parameter input
+    and the value being scored), it never rounds below the precision
+    of the density it enters, and it widens nothing the computation
+    did not already carry. When none of them is floating, nothing
+    fixes a working precision: a density is then scored at float64,
+    where the literal is exact, and a draw takes the default dtype.
+
+    Parameters
+    ----------
+    *dtypes : torch.dtype or None
+        The dtypes of the tensors the literal meets; ``None`` for a
+        tensor that is absent.
+    absent : torch.dtype or None
+        The dtype when no floating dtype is met: ``torch.float64`` for
+        scoring; ``None`` (the default dtype) for drawing.
+
+    Returns
+    -------
+    torch.dtype
+        The promotion of the floating dtypes among ``dtypes``, or
+        ``absent`` (the default dtype when it is ``None``) when there
+        is none.
+    """
+    floating = [
+        candidate
+        for candidate in dtypes
+        if candidate is not None and candidate.is_floating_point
+    ]
+    if not floating:
+        return absent if absent is not None else torch.get_default_dtype()
+    result = floating[0]
+    for candidate in floating[1:]:
+        result = torch.promote_types(result, candidate)
+    return result
+
+
 class FixedDistribution(ContinuousMorphism):
     """A distribution with all parameters fixed at construction time.
 
@@ -246,7 +335,10 @@ class FixedDistribution(ContinuousMorphism):
     codomain : AnySpace
         The output space.
     make_dist : callable
-        ``(batch_size: int, device: torch.device) -> Distribution``.
+        ``(batch_size: int, device: torch.device, dtype: torch.dtype)
+        -> Distribution``. The dtype is the one `literal_dtype_for`
+        derives from the input and, when scoring, the scored value;
+        a builder makes its literal parameters at that dtype.
     discrete : bool
         Whether the output is discrete (returns LongTensor).
     support : _constraints.Constraint, optional
@@ -311,16 +403,20 @@ class FixedDistribution(ContinuousMorphism):
         Parameters
         ----------
         x : torch.Tensor
-            Input, used only for its batch size and device.
+            Input, used only for its batch size, device and dtype.
 
         Returns
         -------
         torch.distributions.Distribution
             The distribution, with a batch shape of the input's rows.
         """
-        return self._fixed_distribution(x.shape[0], x.device)
+        return self._fixed_distribution(
+            x.shape[0], x.device, literal_dtype_for(x.dtype)
+        )
 
-    def _fixed_distribution(self, batch: int, device: torch.device) -> D.Distribution:
+    def _fixed_distribution(
+        self, batch: int, device: torch.device, dtype: torch.dtype
+    ) -> D.Distribution:
         """Apply explicit event ownership at the shared fixed-constructor boundary.
 
         Parameters
@@ -329,6 +425,8 @@ class FixedDistribution(ContinuousMorphism):
             Number of native execution rows.
         device : torch.device
             Device on which literal parameters are constructed.
+        dtype : torch.dtype
+            Floating dtype at which literal parameters are constructed.
 
         Returns
         -------
@@ -340,7 +438,7 @@ class FixedDistribution(ContinuousMorphism):
         ValueError
             If the constructor's intrinsic event disagrees with the carrier.
         """
-        dist = self._make_dist_fn(batch, device)
+        dist = self._make_dist_fn(batch, device, dtype)
         codomain = self.codomain
         if not isinstance(codomain, Euclidean) or codomain.intrinsic_shape is None:
             return dist
@@ -393,7 +491,7 @@ class FixedDistribution(ContinuousMorphism):
         if self._discrete:
             return _discrete_sample(dist, shape, self._support)
         if getattr(dist, "has_rsample", True):
-            return dist.rsample(shape)
+            return rsample_distribution(dist, shape)
         # Continuous but non-reparameterizable (e.g. VonMises).
         return dist.sample(shape)
 
@@ -436,7 +534,9 @@ class FixedDistribution(ContinuousMorphism):
         # shared prior across the program's response count, or read an
         # event coordinate as a batch row.
         device = value.device if value.dim() >= 1 else x.device
-        dist = self._fixed_distribution(1, device)
+        dist = self._fixed_distribution(
+            1, device, literal_dtype_for(x.dtype, y.dtype, absent=torch.float64)
+        )
         # A `Measure` (an operator-algebra sub-distribution such as
         # the `Restrict` a desugared half-family produces) carries its
         # residual mass symbolically in ``log_normalizer``; the
@@ -460,6 +560,12 @@ class FixedDistribution(ContinuousMorphism):
         else:
             lp = dist.log_prob(value)
         if not explicit and lp.dim() > 1:
+            if (
+                type(dist) is D.Normal
+                and type(lp) is torch.Tensor
+                and lp.shape[-1] == 1
+            ):
+                return lp.squeeze(-1)
             return lp.sum(dim=-1)
         return lp
 
@@ -524,6 +630,19 @@ class MixedInlineDistribution(ContinuousMorphism):
     structural_batch_ndims : int
         Intrinsic base batch rank proved by a compositional constructor,
         separate from the conditioning input's leading run axis.
+    literal_axes : tuple[tuple[tuple[int, int], ...] | None, ...] or None
+        For each literal filling a parameter of positive rank, where each
+        of its axes takes its extent: the position of another parameter
+        and the negative position of that parameter's axis. The literal
+        is that number at every entry of the tensor so shaped. ``None``
+        elsewhere, and by default everywhere.
+    event_fills : tuple[bool, ...] or None
+        For each parameter, whether a scalar binding fills it although it
+        has positive rank: the scalar is that number along the parameter's
+        own axes, which are the codomain's trailing event axes. By default
+        no parameter.
+    compact_scalar_score : bool
+        Whether scoring a scalar plate can broadcast its shared parameters.
     """
 
     mappable: bool = True
@@ -542,9 +661,19 @@ class MixedInlineDistribution(ContinuousMorphism):
         param_constraints: tuple[str | None, ...] | None = None,
         param_batch_ndims: tuple[int | None, ...] | None = None,
         structural_batch_ndims: int = 0,
+        literal_axes: tuple[tuple[tuple[int, int], ...] | None, ...] | None = None,
+        event_fills: tuple[bool, ...] | None = None,
+        compact_scalar_score: bool = False,
     ) -> None:
         super().__init__(domain, codomain)
         self._param_spec = param_spec
+        self._literal_axes = literal_axes or (None,) * len(param_spec)
+        if len(self._literal_axes) != len(param_spec):
+            raise ValueError("literal axes must match the parameter packing")
+        self._event_fills = event_fills or (False,) * len(param_spec)
+        self._compact_scalar_score = compact_scalar_score
+        if len(self._event_fills) != len(param_spec):
+            raise ValueError("event fills must match the parameter packing")
         self._dist_builder = dist_builder
         self._discrete = discrete
         self._support = support if support is not None else _constraints.real
@@ -651,6 +780,9 @@ class MixedInlineDistribution(ContinuousMorphism):
             param_constraints=self._param_constraints,
             param_batch_ndims=self._param_batch_ndims,
             structural_batch_ndims=self._structural_batch_ndims,
+            literal_axes=self._literal_axes,
+            event_fills=self._event_fills,
+            compact_scalar_score=self._compact_scalar_score,
         )
 
     def validate_parameter(self, position: int, value: object) -> None:
@@ -701,7 +833,9 @@ class MixedInlineDistribution(ContinuousMorphism):
                 ),
             )
 
-    def _resolve_params(self, x: torch.Tensor) -> list[torch.Tensor]:
+    def _resolve_params(
+        self, x: torch.Tensor, point_dtype: torch.dtype | None = None
+    ) -> list[torch.Tensor]:
         """Reconstruct full parameter list from input + stored literals.
 
         Parameters
@@ -711,6 +845,10 @@ class MixedInlineDistribution(ContinuousMorphism):
             May be ``(batch,)`` if total variable dimension is 1. When
             the family declares a vector-typed final parameter, the
             trailing columns of ``x`` are the vector values.
+        point_dtype : torch.dtype or None
+            The dtype of the value being scored, when there is one. A
+            literal is materialized at a floating dtype wide enough for
+            it and for ``x``.
 
         Returns
         -------
@@ -747,40 +885,95 @@ class MixedInlineDistribution(ContinuousMorphism):
                 variables.append(x[..., var_offset : var_offset + dim])
             batch_ranks.append(variables[-1].dim() - event_rank)
             var_offset += dim
+        return self._with_literals(
+            variables, batch_ranks, int(x.shape[0]), x.dtype, x.device, point_dtype
+        )
+
+    def _with_literals(
+        self,
+        variables: list[torch.Tensor],
+        batch_ranks: list[int],
+        rows: int,
+        dtype: torch.dtype,
+        device: torch.device,
+        point_dtype: torch.dtype | None = None,
+    ) -> list[torch.Tensor]:
+        """Complete the variable parameters with the literal ones.
+
+        A literal is an exact double-precision number. It is
+        materialized at the promotion of the floating dtypes among the
+        parameter input and the scored value, so a literal never rounds
+        below the precision of the density it enters; only when neither
+        is floating does it take the default dtype.
+
+        Parameters
+        ----------
+        variables : list[torch.Tensor]
+            The variable parameters, in order.
+        batch_ranks : list[int]
+            The batch rank of each.
+        rows : int
+            The number of rows of the input they were read from.
+        dtype : torch.dtype
+            The dtype of that input.
+        device : torch.device
+            Its device.
+        point_dtype : torch.dtype or None
+            The dtype of the value being scored, when there is one.
+
+        Returns
+        -------
+        list of torch.Tensor
+            One tensor per parameter, in declaration order.
+        """
         # A literal broadcasts against the widest variable parameter: a
         # per-row value, with a unit axis for each further axis a scalar
         # or vector parameter carries. A matrix parameter's own axes are
         # its value's, which a literal does not broadcast along.
         rank = max(batch_ranks, default=1)
-        literal_shape = (x.shape[0],) + (1,) * (rank - 1)
+        literal_shape = (rows,) + (1,) * (rank - 1)
+        literal_dtype = literal_dtype_for(
+            dtype,
+            point_dtype,
+            absent=torch.float64 if point_dtype is not None else None,
+        )
         params: list[torch.Tensor] = []
         supplied = iter(variables)
         for (kind, value), integer in zip(
             self._param_spec, self._param_integers, strict=True
         ):
-            dtype = (
-                torch.float64
-                if integer
-                else x.dtype
-                if x.is_floating_point()
-                else torch.get_default_dtype()
-            )
+            dtype_ = torch.float64 if integer else literal_dtype
             if kind == "lit":
                 assert isinstance(value, int | float)
                 params.append(
-                    torch.full(
-                        literal_shape, float(value), device=x.device, dtype=dtype
-                    )
+                    torch.full(literal_shape, float(value), device=device, dtype=dtype_)
                 )
             elif kind == "const":
                 assert isinstance(value, torch.Tensor)
-                constant_dtype = (
-                    value.dtype if value.is_floating_point() and not integer else dtype
-                )
-                constant = value.to(device=x.device, dtype=constant_dtype)
-                params.append(constant.expand(x.shape[0], *constant.shape))
+                constant = value.to(device=device, dtype=dtype_)
+                params.append(constant.expand(rows, *constant.shape))
             else:
                 params.append(next(supplied))
+        # A literal filling a tensor parameter is that number at every
+        # entry, at the extents the parameters its axes are tied to carry.
+        for position, axes in enumerate(self._literal_axes):
+            if axes is not None:
+                params[position] = (
+                    params[position]
+                    .reshape(*literal_shape, *(1 for _ in axes))
+                    .expand(
+                        *literal_shape,
+                        *(params[source].shape[axis] for source, axis in axes),
+                    )
+                )
+        # A scalar binding filling a parameter of positive rank is that
+        # number along the parameter's own axes, the codomain's event axes.
+        for position, fill in enumerate(self._event_fills):
+            if fill:
+                rank = self._param_event_ranks[position]
+                event = self._codomain_event_shape()[-rank:]
+                value = params[position]
+                params[position] = value.expand(*value.shape[:-rank], *event)
         return [
             value.to(torch.bool)
             if constraint == "boolean"
@@ -791,6 +984,100 @@ class MixedInlineDistribution(ContinuousMorphism):
                 params, self._param_constraints, self._param_integers, strict=True
             )
         ]
+
+    def _codomain_event_shape(self) -> tuple[int, ...]:
+        """The codomain's event shape: its intrinsic shape, or its width.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The intrinsic shape of a structured codomain, otherwise
+            ``(dim,)``.
+
+        Raises
+        ------
+        ValueError
+            If the codomain carries no event width.
+        """
+        codomain = self.codomain
+        intrinsic = getattr(codomain, "intrinsic_shape", None)
+        if intrinsic:
+            return tuple(int(extent) for extent in intrinsic)
+        width = getattr(codomain, "dim", None)
+        if not isinstance(width, int):
+            raise ValueError(
+                f"{type(codomain).__name__} has no event width to fill a scalar along"
+            )
+        return (width,)
+
+    def _parts_params(
+        self,
+        parts: ParameterParts,
+        point_dtype: torch.dtype | None = None,
+        *,
+        compact_scalars: bool = False,
+    ) -> list[torch.Tensor]:
+        """The parameters `_resolve_params` reads from the packed parts.
+
+        Each variable parameter is read from its own argument, at the
+        rows and shape the packed input gives it, so the matrix and
+        vector arguments are not copied into one input and sliced back
+        out. Where the widths the family reads off the packed input do
+        not split it along the arguments, the parts are packed and read
+        as `_resolve_params` reads them.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The variable parameters, as a draw step passes them.
+        point_dtype : torch.dtype or None
+            The dtype of the value being scored, when there is one.
+        compact_scalars : bool
+            Let the density broadcast shared scalar bindings when scoring.
+
+        Returns
+        -------
+        list of torch.Tensor
+            One tensor per parameter, equal to
+            ``_resolve_params(stack_parameters(*parts), point_dtype)`` after
+            broadcasting.
+        """
+        tensors, ranks, dims = parts
+        positions = [
+            pos for pos, (kind, _) in enumerate(self._param_spec) if kind == "var"
+        ]
+        if not tensors or len(tensors) != len(positions):
+            return self._resolve_params(
+                stack_parameters(tensors, ranks, dims), point_dtype
+            )
+        dtype, shaped, rows = parameter_rows(tensors, ranks, dims)
+        widths = [int(block.shape[-1]) for block in shaped]
+        if self._variable_widths(sum(widths)) != widths:
+            return self._resolve_params(
+                stack_parameters(tensors, ranks, dims), point_dtype
+            )
+        variables: list[torch.Tensor] = []
+        batch_ranks: list[int] = []
+        for pos, tensor, block, width in zip(
+            positions, tensors, shaped, widths, strict=True
+        ):
+            event_rank = self._param_event_ranks[pos]
+            if event_rank >= 2:
+                shape = self._param_shapes[pos]
+                assert shape is not None
+                value = tensor.to(dtype).reshape(block.shape[0], *shape)
+                if block.shape[0] != rows:
+                    value = value.expand(rows, *shape)
+            elif width == 1 and event_rank < 1:
+                scalar_rows = block.shape[0] if compact_scalars and rows else rows
+                value = _row_scalars(tensor.to(dtype), scalar_rows)
+            else:
+                value = block if block.shape[0] == rows else block.expand(rows, width)
+            variables.append(value)
+            batch_ranks.append(value.dim() - event_rank)
+        return self._with_literals(
+            variables, batch_ranks, rows, dtype, shaped[0].device, point_dtype
+        )
 
     def _is_shared_vector(self, x: torch.Tensor) -> bool:
         """Whether a 1-D input is one shared vector rather than a column.
@@ -919,7 +1206,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             The distribution the builder makes of the resolved
             parameters.
         """
-        return self._dist_builder(self._resolve_params(x))
+        return _validated_build(self._dist_builder, self._resolve_params(x))
 
     def rsample(
         self, x: torch.Tensor, sample_shape: torch.Size = torch.Size()
@@ -938,14 +1225,51 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             Samples from the distribution.
         """
-        params = self._resolve_params(x)
-        dist = self._dist_builder(params)
+        return self._rsample_at(self._resolve_params(x), sample_shape)
+
+    def rsample_parts(
+        self, parts: ParameterParts, sample_shape: torch.Size = torch.Size()
+    ) -> torch.Tensor:
+        """Sample at the parameters given as parts.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The variable parameters, as a draw step passes them.
+        sample_shape : torch.Size
+            Additional leading sample dimensions.
+
+        Returns
+        -------
+        torch.Tensor
+            ``rsample`` at the parameters packed by `stack_parameters`.
+        """
+        return self._rsample_at(self._parts_params(parts), sample_shape)
+
+    def _rsample_at(
+        self, params: list[torch.Tensor], sample_shape: torch.Size
+    ) -> torch.Tensor:
+        """Sample at resolved parameters.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter.
+        sample_shape : torch.Size
+            Additional leading sample dimensions.
+
+        Returns
+        -------
+        torch.Tensor
+            Samples from the distribution.
+        """
+        dist = _validated_build(self._dist_builder, params)
         if self._discrete:
             # Discrete samples are kept at the distribution's native
             # batch shape; downstream code unpacks as needed.
             return _discrete_sample(dist, torch.Size(sample_shape), self._support)
         if getattr(dist, "has_rsample", True):
-            result = dist.rsample(sample_shape)
+            result = rsample_distribution(dist, sample_shape)
         else:
             # Continuous but non-reparameterizable (e.g. VonMises).
             result = dist.sample(sample_shape)
@@ -970,8 +1294,44 @@ class MixedInlineDistribution(ContinuousMorphism):
             distribution's batch shape with ``y``'s shape, with any
             event dimension summed out.
         """
-        params = self._resolve_params(x)
-        dist = self._dist_builder(params)
+        return self._log_prob_at(self._resolve_params(x, y.dtype), y)
+
+    def log_prob_parts(self, parts: ParameterParts, y: torch.Tensor) -> torch.Tensor:
+        """Log-probability at the parameters given as parts.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The variable parameters, as a draw step passes them.
+        y : torch.Tensor
+            Observed values.
+
+        Returns
+        -------
+        torch.Tensor
+            ``log_prob`` at the parameters packed by `stack_parameters`.
+        """
+        params = self._parts_params(
+            parts, y.dtype, compact_scalars=self._compact_scalar_score and y.ndim == 1
+        )
+        return self._log_prob_at(params, y)
+
+    def _log_prob_at(self, params: list[torch.Tensor], y: torch.Tensor) -> torch.Tensor:
+        """Log-probability at resolved parameters.
+
+        Parameters
+        ----------
+        params : list[torch.Tensor]
+            One tensor per parameter.
+        y : torch.Tensor
+            Observed values.
+
+        Returns
+        -------
+        torch.Tensor
+            As `log_prob` returns it.
+        """
+        dist = _validated_build(self._dist_builder, params, defer=True)
         # A discrete value is scored at its support's dtype: floating
         # for a Boolean or one-hot support, integer otherwise, whether
         # it is observed data or a draw of the site.
@@ -1006,11 +1366,69 @@ class MixedInlineDistribution(ContinuousMorphism):
                 )
             while y_in.dim() > target_dim and y_in.shape[-1] == 1:
                 y_in = y_in.squeeze(-1)
-        lp = (
-            dist.log_prob_normalized(y_in)
-            if isinstance(dist, _Measure)
-            else dist.log_prob(y_in)
-        )
+        if isinstance(dist, _Measure):
+            lp = dist.log_prob_normalized(y_in)
+        else:
+            # A declared closed form reads each parameter at its own shape.
+            # For this Normal formula a NaN observation makes its score NaN.
+            # The score reduction can also discharge the real support check.
+            defer_observation = (
+                type(dist) is D.Normal
+                and dist._validate_args
+                and type(y_in) is torch.Tensor
+                and y_in.dtype in (torch.float32, torch.float64)
+                and y_in.device.type == "cpu"
+                and y_in.layout == torch.strided
+                and not depends_on_position(y_in)
+                and not is_functorch_wrapped_tensor(y_in)
+                and parameter_domains.broadcast_shape(
+                    tuple(y_in.shape), tuple(dist.batch_shape)
+                )
+                is not None
+            )
+            if defer_observation:
+                dist._validate_args = False
+            try:
+                if (
+                    self._dist_builder is _normal_builder
+                    and type(dist) is D.Normal
+                    and all(
+                        type(param) is torch.Tensor
+                        and param.layout == torch.strided
+                        and all(
+                            size <= 1 or stride != 0
+                            for size, stride in zip(
+                                param.shape, param.stride(), strict=True
+                            )
+                        )
+                        for param in params
+                    )
+                ):
+                    # The builder keeps both input tensors and broadcasts them
+                    # for validation. The density can read the original inputs.
+                    closed = normal_log_density(dist, y_in, *params)
+                else:
+                    closed = closed_log_prob(dist, y_in)
+            finally:
+                if defer_observation:
+                    dist._validate_args = True
+            lp = dist.log_prob(y_in) if closed is None else closed
+            deferred = deferred_checks(dist) if dist._validate_args else ()
+            # A NaN parameter entry makes the density NaN wherever it is
+            # read, so a density with no NaN discharges the deferred
+            # checks; they run, refusing as before, only when it has one,
+            # when it reads no entry, or when it cannot be read on the host.
+            # isnan has no gradient. Keeping the sum attached lets a
+            # traced joint share it with its final site reduction.
+            if (defer_observation or deferred) and (
+                lp.numel() == 0
+                or depends_on_position(lp)
+                or is_functorch_wrapped_tensor(lp)
+                or bool(torch.isnan(lp.sum()))
+            ):
+                if defer_observation:
+                    dist._validate_sample(y_in)
+                _check_deferred(dist, deferred)
         # Scalar parameters read one value per coordinate make the
         # coordinates independent draws of one value: their densities
         # sum, as a fixed distribution's do, leaving one per row.
@@ -1067,9 +1485,11 @@ def make_fixed_logitnormal(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        mu_t = torch.full((batch, *coordinate_shape), mu, device=device)
-        sigma_t = torch.full((batch, *coordinate_shape), sigma, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        mu_t = torch.full((batch, *coordinate_shape), mu, device=device, dtype=dtype)
+        sigma_t = torch.full(
+            (batch, *coordinate_shape), sigma, device=device, dtype=dtype
+        )
         return _logitnormal_builder([mu_t, sigma_t])
 
     return FixedDistribution(
@@ -1098,9 +1518,11 @@ def make_fixed_uniform(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        low_t = torch.full((batch, *coordinate_shape), low, device=device)
-        high_t = torch.full((batch, *coordinate_shape), high, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        low_t = torch.full((batch, *coordinate_shape), low, device=device, dtype=dtype)
+        high_t = torch.full(
+            (batch, *coordinate_shape), high, device=device, dtype=dtype
+        )
         return D.Uniform(low_t, high_t)
 
     return FixedDistribution(
@@ -1129,9 +1551,11 @@ def make_fixed_normal(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        loc_t = torch.full((batch, *coordinate_shape), loc, device=device)
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        loc_t = torch.full((batch, *coordinate_shape), loc, device=device, dtype=dtype)
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.Normal(loc_t, scale_t)
 
     return FixedDistribution(codomain, builder, mappable=True)
@@ -1153,8 +1577,8 @@ def make_fixed_bernoulli(prob: float, codomain: AnySpace) -> FixedDistribution:
         Distribution morphism sampling from Bernoulli(prob).
     """
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        probs_t = torch.full((batch,), prob, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        probs_t = torch.full((batch,), prob, device=device, dtype=dtype)
         return ClosedBernoulli(probs=probs_t)
 
     return FixedDistribution(
@@ -1183,9 +1607,13 @@ def make_fixed_beta(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        a = torch.full((batch, *coordinate_shape), concentration1, device=device)
-        b = torch.full((batch, *coordinate_shape), concentration0, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        a = torch.full(
+            (batch, *coordinate_shape), concentration1, device=device, dtype=dtype
+        )
+        b = torch.full(
+            (batch, *coordinate_shape), concentration0, device=device, dtype=dtype
+        )
         return D.Beta(a, b)
 
     return FixedDistribution(
@@ -1227,9 +1655,13 @@ def make_fixed_logit_beta(
     _require_positive("LogitBeta", concentration0=concentration0)
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        a = torch.full((batch, *coordinate_shape), concentration1, device=device)
-        b = torch.full((batch, *coordinate_shape), concentration0, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        a = torch.full(
+            (batch, *coordinate_shape), concentration1, device=device, dtype=dtype
+        )
+        b = torch.full(
+            (batch, *coordinate_shape), concentration0, device=device, dtype=dtype
+        )
         return LogitBeta(a, b)
 
     return FixedDistribution(
@@ -1271,9 +1703,13 @@ def make_fixed_log_gamma(
     _require_positive("LogGamma", rate=rate)
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        conc_t = torch.full((batch, *coordinate_shape), concentration, device=device)
-        rate_t = torch.full((batch, *coordinate_shape), rate, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        conc_t = torch.full(
+            (batch, *coordinate_shape), concentration, device=device, dtype=dtype
+        )
+        rate_t = torch.full(
+            (batch, *coordinate_shape), rate, device=device, dtype=dtype
+        )
         return LogGamma(conc_t, rate_t)
 
     return FixedDistribution(
@@ -1318,8 +1754,10 @@ def make_fixed_exponential(rate: float, codomain: AnySpace) -> FixedDistribution
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        rate_t = torch.full((batch, *coordinate_shape), rate, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        rate_t = torch.full(
+            (batch, *coordinate_shape), rate, device=device, dtype=dtype
+        )
         return D.Exponential(rate_t)
 
     return FixedDistribution(
@@ -1344,8 +1782,10 @@ def make_fixed_halfcauchy(scale: float, codomain: AnySpace) -> FixedDistribution
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.HalfCauchy(scale_t)
 
     return FixedDistribution(
@@ -1370,8 +1810,10 @@ def make_fixed_halfnormal(scale: float, codomain: AnySpace) -> FixedDistribution
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.HalfNormal(scale_t)
 
     return FixedDistribution(
@@ -1400,9 +1842,11 @@ def make_fixed_lognormal(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        loc_t = torch.full((batch, *coordinate_shape), loc, device=device)
-        scale_t = torch.full((batch, *coordinate_shape), scale, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        loc_t = torch.full((batch, *coordinate_shape), loc, device=device, dtype=dtype)
+        scale_t = torch.full(
+            (batch, *coordinate_shape), scale, device=device, dtype=dtype
+        )
         return D.LogNormal(loc_t, scale_t)
 
     return FixedDistribution(
@@ -1431,9 +1875,13 @@ def make_fixed_gamma(
     """
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        conc_t = torch.full((batch, *coordinate_shape), concentration, device=device)
-        rate_t = torch.full((batch, *coordinate_shape), rate, device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        conc_t = torch.full(
+            (batch, *coordinate_shape), concentration, device=device, dtype=dtype
+        )
+        rate_t = torch.full(
+            (batch, *coordinate_shape), rate, device=device, dtype=dtype
+        )
         return D.Gamma(conc_t, rate_t)
 
     return FixedDistribution(
@@ -1488,8 +1936,8 @@ def make_fixed_dirichlet(
         )
     conc_tuple = tuple(conc_values)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        conc_t = torch.tensor(conc_tuple, device=device).expand(batch, d)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        conc_t = torch.tensor(conc_tuple, device=device, dtype=dtype).expand(batch, d)
         return D.Dirichlet(conc_t)
 
     return FixedDistribution(
@@ -1507,9 +1955,9 @@ def make_fixed_truncated_normal(
     """Create a fixed truncated normal with literal parameters."""
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
         params = [
-            torch.full((batch, *coordinate_shape), value, device=device)
+            torch.full((batch, *coordinate_shape), value, device=device, dtype=dtype)
             for value in (mu, sigma, low, high)
         ]
         return _truncated_normal_builder(params)
@@ -1560,8 +2008,10 @@ def make_fixed_categorical(
     else:
         vector = [float(_literal_scalar(values, "Categorical"))] * cardinality
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        parameter = torch.tensor(vector, device=device).expand(batch, cardinality)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        parameter = torch.tensor(vector, device=device, dtype=dtype).expand(
+            batch, cardinality
+        )
         if parameterization == "logits":
             return _ValidatedCategorical(logits=parameter)
         return _ValidatedCategorical(probs=parameter)
@@ -1608,8 +2058,8 @@ def make_fixed_lkj_cholesky(
     if dim < 2:
         raise ValueError(f"LKJCholesky needs a matrix size of at least 2, got {dim}")
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
-        shape = torch.full((batch,), float(concentration), device=device)
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
+        shape = torch.full((batch,), float(concentration), device=device, dtype=dtype)
         return OnionLKJCholesky(dim, shape)
 
     return FixedDistribution(
@@ -1684,6 +2134,7 @@ _OPERATOR_PARAM_NAMES: dict[str, tuple[str, ...]] = {
     "Restrict": ("base", "low", "high", "lower_closed", "upper_closed"),
     "Truncate": ("base", "low", "high", "lower_closed", "upper_closed"),
     "Pushforward": ("base", "bijector"),
+    "Transformed": ("base", "transforms"),
     "Mixture": ("weights", "components"),
     "Independent": ("base", "reinterpreted_batch_ndims"),
     "Normalize": ("base",),
@@ -1729,6 +2180,142 @@ def get_inline_parameterizations(family: str) -> tuple[tuple[str, ...], ...]:
     if canonical is None:
         return ()
     return family_parameterizations(family, canonical)
+
+
+def _validated_build(
+    builder: Callable[[list[torch.Tensor]], D.Distribution],
+    params: list[torch.Tensor],
+    proven: frozenset[str] = frozenset(),
+    defer: bool = False,
+) -> D.Distribution:
+    """Build a distribution, checking its parameters once per distinct entry.
+
+    The distribution's own constructor checks every parameter against
+    its constraint at every entry, a broadcast entry once per
+    repetition. The parameters are checked here instead, against the
+    same constraints, at each distinct entry (`distinct_entries`), and
+    the distribution keeps the validation of its values it would have
+    had. A parameter the builder itself checked against the same
+    constraint (`parameter_domains.recorded_checks`) is not checked
+    again.
+
+    Parameters
+    ----------
+    builder : Callable[[list[torch.Tensor]], D.Distribution]
+        The family's builder.
+    params : list[torch.Tensor]
+        One tensor per parameter.
+    proven : frozenset[str]
+        The names, among the distribution's ``arg_constraints``, of
+        parameters whose constraints are proven before the run and so
+        are not checked in it.
+    defer : bool
+        Leave unchecked the parameters whose checks the distribution's
+        closed-form density answers (`deferred_checks`); the caller runs
+        them (`_check_deferred`) when the density it computes is NaN.
+
+    Returns
+    -------
+    D.Distribution
+        The distribution.
+
+    Raises
+    ------
+    ValueError
+        If a parameter violates its constraint.
+    """
+    validate = D.Distribution._validate_args
+    D.Distribution.set_default_validate_args(False)
+    try:
+        with parameter_domains.recorded_checks() as checked:
+            dist = builder(params)
+    finally:
+        D.Distribution.set_default_validate_args(validate)
+    if not validate:
+        return dist
+    dist._validate_args = True
+    if defer:
+        proven = proven | frozenset(deferred_checks(dist))
+    for name, constraint in dist.arg_constraints.items():
+        if name in proven or _constraints.is_dependent(constraint):
+            continue
+        if name not in dist.__dict__ and isinstance(
+            getattr(type(dist), name, None), lazy_property
+        ):
+            continue
+        value = getattr(dist, name)
+        if not isinstance(value, torch.Tensor):
+            continue
+        # The builder's own check of the same constraint holds already.
+        if parameter_domains.covered(value, constraint, checked):
+            continue
+        _check_argument(dist, name, constraint, value)
+    return dist
+
+
+def _check_argument(
+    dist: D.Distribution,
+    name: str,
+    constraint: _constraints.Constraint,
+    value: torch.Tensor,
+) -> None:
+    """Check one parameter of a distribution against its constraint.
+
+    Parameters
+    ----------
+    dist : D.Distribution
+        The distribution.
+    name : str
+        The parameter's name among its ``arg_constraints``.
+    constraint : torch.distributions.constraints.Constraint
+        Its constraint.
+    value : torch.Tensor
+        Its value, checked at each distinct entry.
+
+    Raises
+    ------
+    ValueError
+        With torch's message, if an entry violates the constraint.
+    """
+
+    def invalid() -> ValueError:
+        """Identify the parameter that violated its constraint."""
+        return ValueError(
+            f"Expected parameter {name} of distribution "
+            f"{type(dist).__name__} to satisfy the constraint "
+            f"{constraint!r}, but found invalid values"
+        )
+
+    entries = parameter_domains.distinct_entries(value)
+    if (
+        constraint is _constraints.real
+        and entries.dtype
+        in (torch.float16, torch.bfloat16, torch.float32, torch.float64)
+        and entries.layout == torch.strided
+        and entries.numel() > 1
+        and check_mapped_real(entries, invalid)
+    ):
+        return
+    reject_unless(constraint.check(entries), invalid)
+
+
+def _check_deferred(dist: D.Distribution, names: tuple[str, ...]) -> None:
+    """Run the parameter checks `_validated_build` deferred to the density.
+
+    Parameters
+    ----------
+    dist : D.Distribution
+        The distribution.
+    names : tuple[str, ...]
+        The deferred parameters (`deferred_checks`).
+
+    Raises
+    ------
+    ValueError
+        With torch's message, if an entry violates its constraint.
+    """
+    for name in names:
+        _check_argument(dist, name, dist.arg_constraints[name], getattr(dist, name))
 
 
 def _normal_builder(params: list[torch.Tensor]) -> D.Distribution:
@@ -1962,7 +2549,9 @@ def _beta_binomial_builder(params: list[torch.Tensor]) -> D.Distribution:
     return _BetaBinomial(total_count, a, b)
 
 
-_DIM_DEPENDENT_FAMILIES: frozenset[str] = frozenset({"LKJCholesky", "Dirichlet"})
+_DIM_DEPENDENT_FAMILIES: frozenset[str] = frozenset(
+    {"LKJCholesky", "Dirichlet", "LogisticNormal"}
+)
 
 
 def _dim_dependent_builder(
@@ -1974,8 +2563,10 @@ def _dim_dependent_builder(
 
     LKJ's dimension fixes its Cholesky factor's shape. Dirichlet uses
     the codomain dimension to broadcast one symmetric concentration over
-    every simplex coordinate. The closures retain that dimension, with
-    expansion as a view so gradients return to the supplied concentration.
+    every simplex coordinate. LogisticNormal draws a ``K``-simplex by
+    stick-breaking ``K - 1`` independent normal coordinates, each at its
+    scalar ``loc`` and ``scale``. The closures retain that dimension, with
+    expansion as a view so gradients return to the supplied parameters.
     """
     dim = _codomain_dim_or_raise(family, codomain)
     if family == "Dirichlet":
@@ -1995,6 +2586,23 @@ def _dim_dependent_builder(
             return D.Dirichlet(concentration)
 
         return _dirichlet
+    if family == "LogisticNormal":
+        if dim < 1:
+            raise ValueError("LogisticNormal requires a positive event dimension")
+
+        def _stick_breaking_coordinates(parameter: torch.Tensor) -> torch.Tensor:
+            # A scalar parameter arrives with the batch axes alone; each
+            # batch entry spreads over the stick-breaking coordinates.
+            return parameter.unsqueeze(-1).expand(*parameter.shape, dim - 1)
+
+        def _logistic_normal(params: list[torch.Tensor]) -> D.Distribution:
+            loc = _stick_breaking_coordinates(params[0])
+            scale = _stick_breaking_coordinates(
+                parameter_domains.positive_parameter(params[1])
+            )
+            return D.LogisticNormal(loc, scale)
+
+        return _logistic_normal
     if family == "LKJCholesky":
 
         def _builder(params: list[torch.Tensor]) -> D.Distribution:
@@ -2287,6 +2895,7 @@ _OPERATOR_FAMILIES: frozenset[str] = frozenset(
         "Restrict",
         "Truncate",  # alias of Restrict
         "Pushforward",
+        "Transformed",
         "PointMass",
         "Independent",
         "Normalize",
@@ -2384,7 +2993,7 @@ def _inline_argument(
     if isinstance(arg, int | float) and not isinstance(arg, bool):
         return "lit", arg
     if isinstance(arg, DrawArgList):
-        return "const", torch.tensor(_list_values(arg))
+        return "const", torch.tensor(_list_values(arg), dtype=torch.float64)
     if isinstance(arg, DrawArgName):
         return "var", arg.text
     if isinstance(arg, DrawArgIndex):
@@ -2410,7 +3019,14 @@ def _normalize_inline_args(args):
 
 
 type _ConstructorValue = (
-    D.Distribution | torch.Tensor | int | float | bool | str | list[_ConstructorValue]
+    D.Distribution
+    | Bijector
+    | torch.Tensor
+    | int
+    | float
+    | bool
+    | str
+    | list[_ConstructorValue]
 )
 
 
@@ -2503,23 +3119,41 @@ def _restriction_bound(value: object, family: str) -> torch.Tensor | float | Non
 def _eval_draw_arg_value(
     arg: object,
     variable_types,
+    *,
+    families: FamilyCatalog | None,
 ) -> _ConstructorValue:
     """Evaluate a draw-arg to a Python value usable inside the
-    measure-algebra constructors. Scalars become floats; numeric
-    `DrawArgList`s become lists of floats; `DrawArgDist`s become
-    `Distribution` instances built recursively.
+    measure-algebra constructors.
 
-    Identifiers stay as strings; the operator family decides what
-    to do with them (e.g. `PointMass(x)` where `x` is an identifier
-    must be resolved at trace time, which the operator dispatch
-    handles by raising for the current implementation).
+    Scalars stay numbers, numeric `DrawArgList`s become lists, a bijector's
+    application becomes the bijector, and other `DrawArgDist`s become
+    `Distribution` instances built recursively. Identifiers stay as
+    strings; the operator family decides what to do with them.
+
+    Parameters
+    ----------
+    arg : object
+        The draw argument, or a value already built.
+    variable_types : dict or None
+        Existing source-value context for recursive literal evaluation.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    _ConstructorValue
+        The value.
     """
-    if isinstance(arg, D.Distribution | torch.Tensor):
+    if isinstance(arg, D.Distribution | torch.Tensor | Bijector):
         return arg
     if isinstance(arg, tuple | list):
-        return [_eval_draw_arg_value(item, variable_types) for item in arg]
+        return [
+            _eval_draw_arg_value(item, variable_types, families=families)
+            for item in arg
+        ]
     if isinstance(arg, DrawArgNamed):
-        return _eval_draw_arg_value(arg.value, variable_types)
+        return _eval_draw_arg_value(arg.value, variable_types, families=families)
     if isinstance(arg, DrawArgScalar):
         return arg.value
     if isinstance(arg, DrawArgName):
@@ -2527,9 +3161,21 @@ def _eval_draw_arg_value(
             return arg.text == "true"
         return arg.text
     if isinstance(arg, DrawArgList):
-        return [_eval_draw_arg_value(item, variable_types) for item in arg.items]
+        return [
+            _eval_draw_arg_value(item, variable_types, families=families)
+            for item in arg.items
+        ]
     if isinstance(arg, DrawArgDist):
-        return _build_inner_distribution(arg, variable_types)
+        entry = _find_bijector(arg.family, families)
+        if entry is not None:
+            return _bijector_instance(
+                entry,
+                {
+                    name: _eval_draw_arg_value(value, variable_types, families=families)
+                    for name, value in _bijector_arguments(arg, entry)
+                },
+            )
+        return _build_inner_distribution(arg, variable_types, families=families)
     if isinstance(arg, (int, float)):
         return arg
     if isinstance(arg, str):
@@ -2537,7 +3183,210 @@ def _eval_draw_arg_value(
     raise TypeError(f"_eval_draw_arg_value: unexpected arg type {type(arg).__name__}")
 
 
-def _build_inner_distribution(arg: DrawArgDist, variable_types):
+def _bijector_instance(
+    entry: BijectorEntry, arguments: Mapping[str, object]
+) -> Bijector:
+    """Build a registered bijector at evaluated parameters.
+
+    Parameters
+    ----------
+    entry : BijectorEntry
+        The registered bijector.
+    arguments : Mapping[str, object]
+        Its parameters by name: tensors, numbers, or numeric lists.
+
+    Returns
+    -------
+    Bijector
+        The bijector.
+
+    Raises
+    ------
+    ValueError
+        If a parameter is missing or unknown, an integer parameter is not
+        an integer, or the registered constructor builds no `Bijector`.
+    """
+    contract = entry.contract
+    unknown = sorted(set(arguments) - set(contract.parameter_names))
+    missing = [name for name in contract.parameter_names if name not in arguments]
+    if unknown or missing:
+        raise ValueError(
+            f"bijector {contract.name!r} takes {contract.parameter_names}; "
+            f"unknown {tuple(unknown)}, missing {tuple(missing)}"
+        )
+    values: dict[str, torch.Tensor | int] = {}
+    for parameter in contract.parameters:
+        value = arguments[parameter.name]
+        if "integer" in parameter.constraint:
+            if isinstance(value, torch.Tensor) and value.ndim == 0:
+                value = value.item()
+            if not isinstance(value, Integral) or isinstance(value, bool):
+                raise ValueError(
+                    f"parameter {parameter.name!r} of bijector {contract.name!r} "
+                    "is an integer fixed at construction"
+                )
+            values[parameter.name] = int(value)
+        elif isinstance(value, torch.Tensor):
+            values[parameter.name] = value
+        elif isinstance(value, Real | list | tuple):
+            values[parameter.name] = torch.as_tensor(value, dtype=torch.float64)
+        else:
+            raise ValueError(
+                f"parameter {parameter.name!r} of bijector {contract.name!r} "
+                f"takes numbers, not {type(value).__name__}"
+            )
+    built = entry.factory(**values)
+    if not isinstance(built, Bijector):
+        raise ValueError(
+            f"bijector {contract.name!r} builds a {type(built).__name__}, "
+            "which the compiled runtime cannot push a law through"
+        )
+    return built
+
+
+def _find_bijector(name: str, families: FamilyCatalog | None) -> BijectorEntry | None:
+    """The bijector a name denotes in a compilation.
+
+    Parameters
+    ----------
+    name : str
+        The name.
+    families : FamilyCatalog or None
+        The compilation's catalog, which holds the bijectors its module
+        declares; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    BijectorEntry | None
+        The catalog's bijector of the name, else the registered one, or
+        ``None`` when there is neither.
+    """
+    return families.bijector(name) if families is not None else find_bijector(name)
+
+
+def _as_bijector(
+    value: object, family: str, *, families: FamilyCatalog | None
+) -> Bijector:
+    """Read a pushforward's transforms as one bijector.
+
+    Parameters
+    ----------
+    value : object
+        A `Bijector`, a registered bijector's name, or a list of either,
+        applied first to last.
+    family : str
+        The pushforward family, for diagnostics.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    Bijector
+        The bijector; a chain composes its links in order.
+
+    Raises
+    ------
+    ValueError
+        If the value names no registered bijector, is an empty list, or
+        is not a bijector.
+    """
+    if isinstance(value, Bijector):
+        return value
+    if isinstance(value, str):
+        entry = _find_bijector(value, families)
+        if entry is None:
+            raise ValueError(f"{family}: {value!r} is not a registered bijector")
+        return _bijector_instance(entry, {})
+    if isinstance(value, list | tuple):
+        if not value:
+            raise ValueError(f"{family}: a chain of transforms has at least one")
+        links = [_as_bijector(item, family, families=families) for item in value]
+        chain = links[0]
+        for link in links[1:]:
+            chain = ComposeBijector(link, chain)
+        return chain
+    raise ValueError(
+        f"{family}: transforms are a bijector or a list of them, "
+        f"not {type(value).__name__}"
+    )
+
+
+def _is_bijector(argument: object, *, families: FamilyCatalog | None) -> bool:
+    """Whether a source argument names or applies a bijector.
+
+    Parameters
+    ----------
+    argument : object
+        A draw argument.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    bool
+        ``True`` for a bijector's name or its application to parameters.
+    """
+    if isinstance(argument, DrawArgNamed):
+        argument = argument.value
+    if isinstance(argument, DrawArgDist):
+        return _find_bijector(argument.family, families) is not None
+    if isinstance(argument, DrawArgName):
+        return _find_bijector(argument.text, families) is not None
+    return isinstance(argument, str) and _find_bijector(argument, families) is not None
+
+
+def _bijector_arguments(
+    argument: DrawArgDist, entry: BijectorEntry
+) -> tuple[tuple[str, object], ...]:
+    """Bind a bijector application's arguments to its contract's parameters.
+
+    Parameters
+    ----------
+    argument : DrawArgDist
+        The application, with positional or named arguments.
+    entry : BijectorEntry
+        The registered bijector.
+
+    Returns
+    -------
+    tuple[tuple[str, object], ...]
+        Each parameter with its source argument, in contract order.
+
+    Raises
+    ------
+    ValueError
+        If an argument names no parameter, a parameter is given twice or
+        not at all, or there are too many positional arguments.
+    """
+    names = entry.contract.parameter_names
+    bound: dict[str, object] = {}
+    for position, item in enumerate(argument.args):
+        if isinstance(item, DrawArgNamed):
+            name = item.parameter
+            raw: object = item.value
+        else:
+            if position >= len(names):
+                raise ValueError(
+                    f"bijector {argument.family!r} takes {len(names)} arguments"
+                )
+            name, raw = names[position], item
+        if name not in names or name in bound:
+            raise ValueError(
+                f"bijector {argument.family!r} takes {names}; {name!r} is "
+                "unknown or repeated"
+            )
+        bound[name] = raw
+    missing = [name for name in names if name not in bound]
+    if missing:
+        raise ValueError(f"bijector {argument.family!r} is missing {tuple(missing)}")
+    return tuple((name, bound[name]) for name in names)
+
+
+def _build_inner_distribution(
+    arg: DrawArgDist, variable_types, *, families: FamilyCatalog | None
+):
     """Resolve a nested literal through the canonical native constructor.
 
     Parameters
@@ -2546,6 +3395,9 @@ def _build_inner_distribution(arg: DrawArgDist, variable_types):
         Structural family call retaining its keyword parameterization.
     variable_types : dict or None
         Existing source-value context for recursive literal evaluation.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
 
     Returns
     -------
@@ -2556,9 +3408,10 @@ def _build_inner_distribution(arg: DrawArgDist, variable_types):
     return _raw_distribution_value(
         arg.family,
         {
-            name: _eval_draw_arg_value(value, variable_types)
+            name: _eval_draw_arg_value(value, variable_types, families=families)
             for name, value in zip(names or (), values, strict=True)
         },
+        families=families,
     )
 
 
@@ -2569,17 +3422,40 @@ def _build_operator_value(
     *,
     bound: bool = False,
     parameter_names: tuple[str, ...] | None = None,
+    families: FamilyCatalog | None,
 ) -> D.Distribution:
-    """Evaluate an operator-family call inside a compositional
-    expression. Returns a `Distribution` / `Measure` value usable as
-    a parameter to an enclosing operator.
+    """Evaluate an operator-family call inside a compositional expression.
+
+    Parameters
+    ----------
+    family : str
+        The operator family.
+    args : tuple
+        Its source arguments, or its values when ``bound``.
+    variable_types : dict or None
+        Existing source-value context for recursive literal evaluation.
+    bound : bool
+        Whether ``args`` are values already bound to ``parameter_names``.
+    parameter_names : tuple[str, ...] or None
+        The names of bound values.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    D.Distribution
+        A `Distribution` or `Measure` usable as a parameter of an enclosing
+        operator.
     """
     if bound:
         values = args
         names = parameter_names
     else:
         values, names = _bind_inline_arguments(family, args)
-    evaluated = [_eval_draw_arg_value(a, variable_types) for a in values]
+    evaluated = [
+        _eval_draw_arg_value(a, variable_types, families=families) for a in values
+    ]
     if family == "PointMass":
         if len(evaluated) != 1:
             raise ValueError(f"PointMass: expected 1 arg, got {len(evaluated)}")
@@ -2608,26 +3484,15 @@ def _build_operator_value(
             lower_closed=lower_closed,
             upper_closed=upper_closed,
         )
-    if family == "Pushforward":
+    if family in ("Pushforward", "Transformed"):
         if len(evaluated) != 2:
             raise ValueError(
-                f"Pushforward: expected (base, bijector), got {len(evaluated)} args"
+                f"{family}: expected (base, transforms), got {len(evaluated)} args"
             )
         base = _distribution_argument(evaluated[0], family)
-        bij = evaluated[1]
-        if isinstance(bij, str):
-            bij_cls = BIJECTORS_BY_NAME.get(bij)
-            if bij_cls is None:
-                raise ValueError(
-                    f"Pushforward: unknown bijector {bij!r}; "
-                    f"register or use the named operators."
-                )
-            bij = bij_cls()
-        if not isinstance(bij, Bijector):
-            raise ValueError(
-                f"Pushforward: second arg must be a Bijector, got {type(bij).__name__}"
-            )
-        return _MeasurePushforward(base, bij)
+        return _MeasurePushforward(
+            base, _as_bijector(evaluated[1], family, families=families)
+        )
     if family == "Mixture":
         if len(evaluated) != 2:
             raise ValueError(
@@ -2694,13 +3559,16 @@ class _SupportOnlyDistribution(D.Distribution):
         return _SupportOnlyDistribution(self.support, batch_shape, self.event_shape)
 
 
-def _dynamic_distribution_arguments(arguments):
+def _dynamic_distribution_arguments(arguments, *, families: FamilyCatalog | None):
     """Find free values recursively through the distribution argument AST.
 
     Parameters
     ----------
     arguments : tuple
         Existing source arguments, including nested constructor arguments.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
 
     Returns
     -------
@@ -2709,21 +3577,96 @@ def _dynamic_distribution_arguments(arguments):
     """
     for argument in arguments:
         if isinstance(argument, DrawArgNamed):
-            if _dynamic_distribution_arguments((argument.value,)):
+            if _dynamic_distribution_arguments((argument.value,), families=families):
                 return True
         elif isinstance(argument, DrawArgDist):
-            if _dynamic_distribution_arguments(argument.args):
+            if _dynamic_distribution_arguments(argument.args, families=families):
                 return True
         elif isinstance(argument, DrawArgList):
-            if _dynamic_distribution_arguments(argument.items):
+            if _dynamic_distribution_arguments(argument.items, families=families):
                 return True
         elif isinstance(argument, DrawArgIndex | Indexed):
             return True
         elif isinstance(argument, DrawArgName | str):
             name = argument.text if isinstance(argument, DrawArgName) else argument
-            if name not in {"true", "false"} and name not in BIJECTORS_BY_NAME:
+            if name not in {"true", "false"} and _find_bijector(name, families) is None:
                 return True
     return False
+
+
+def _static_integer(
+    argument: object,
+) -> tuple[Callable[[Sequence[torch.Tensor]], int], int]:
+    """Read a bijector's integer parameter, which fixes its shapes.
+
+    Parameters
+    ----------
+    argument : object
+        The parameter's draw argument.
+
+    Returns
+    -------
+    tuple[Callable, int]
+        A builder returning the integer, and the integer as the probe.
+
+    Raises
+    ------
+    ValueError
+        If the argument is not an integer literal.
+    """
+    if isinstance(argument, DrawArgNamed):
+        argument = argument.value
+    if (
+        not isinstance(argument, DrawArgScalar)
+        or isinstance(argument.value, bool)
+        or not float(argument.value).is_integer()
+    ):
+        raise ValueError(
+            "an integer parameter of a bijector fixes its shapes, so it must be "
+            "an integer literal"
+        )
+    number = int(argument.value)
+    return (lambda params: number), number
+
+
+def _own_event_shape(
+    family: str,
+    record: DistributionFamily,
+    children: Mapping[str, tuple[Callable[[Sequence[torch.Tensor]], object], object]],
+) -> tuple[int, ...]:
+    """The event shape a law's own parameters give it.
+
+    Parameters
+    ----------
+    family : str
+        The family's name, for diagnostics.
+    record : DistributionFamily
+        Its contract, whose event sources carry the event axes.
+    children : Mapping[str, tuple[Callable, object]]
+        Each parameter's builder and probe value.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The trailing ``event_rank`` extents of the first event source's
+        probe.
+
+    Raises
+    ------
+    ValueError
+        If the family names no event source whose probe has that rank.
+    """
+    for source in record.event_sources:
+        child = children.get(source)
+        if child is None:
+            continue
+        probe = torch.as_tensor(child[1])
+        if probe.ndim >= record.event_rank:
+            return tuple(probe.shape[probe.ndim - record.event_rank :])
+    raise ValueError(
+        f"{family} under a pushforward fixes no event shape: none of its event "
+        f"sources {record.event_sources!r} has {record.event_rank} event axes"
+    )
 
 
 def _make_dynamic_operator_distribution(
@@ -2849,11 +3792,56 @@ def _make_dynamic_operator_distribution(
 
         return build, prototype
 
-    def value(argument, owner, name, rank, integer, reserve=None):
+    def bijector(argument):
+        """Build one registered bijector from its runtime parameters.
+
+        Parameters
+        ----------
+        argument : DrawArgDist
+            The bijector's application to its parameters.
+
+        Returns
+        -------
+        tuple
+            Runtime builder and a bijector built at probe parameters.
+        """
+        entry = _find_bijector(argument.family, families)
+        assert entry is not None
+        bound = _bijector_arguments(argument, entry)
+        children = [
+            (
+                parameter,
+                _static_integer(raw)
+                if "integer" in entry.contract.parameter(parameter).constraint
+                else value(
+                    raw,
+                    argument.family,
+                    parameter,
+                    entry.contract.parameter(parameter).rank,
+                    False,
+                ),
+            )
+            for parameter, raw in bound
+        ]
+
+        def build(params):
+            return _bijector_instance(
+                entry, {parameter: fn(params) for parameter, (fn, _) in children}
+            )
+
+        return build, _bijector_instance(
+            entry, {parameter: probe for parameter, (_, probe) in children}
+        )
+
+    def value(argument, owner, name, rank, integer, reserve=None, own_event=False):
         if isinstance(argument, DrawArgNamed):
             argument = argument.value
+        if isinstance(argument, DrawArgDist) and _is_bijector(
+            argument, families=families
+        ):
+            return bijector(argument)
         if isinstance(argument, DrawArgDist):
-            return node(argument.family, argument.args, reserve)
+            return node(argument.family, argument.args, reserve, own_event)
         if (
             owner == "Independent"
             and name == "reinterpreted_batch_ndims"
@@ -2864,12 +3852,13 @@ def _make_dynamic_operator_distribution(
             return (lambda params: argument.value), argument.value
         if isinstance(argument, DrawArgList) and any(
             isinstance(item, DrawArgDist)
+            or _is_bijector(item, families=families)
             or isinstance(item, DrawArgName)
             and item.text in references
             for item in argument.items
         ):
             children = [
-                value(item, owner, name, rank, integer, reserve)
+                value(item, owner, name, rank, integer, reserve, own_event)
                 for item in argument.items
             ]
             return (
@@ -2880,8 +3869,10 @@ def _make_dynamic_operator_distribution(
             text = argument.text if isinstance(argument, DrawArgName) else argument
             if text in references:
                 return reference_value(text)
-            if text in {"true", "false"} or text in BIJECTORS_BY_NAME:
-                literal = _eval_draw_arg_value(argument, variable_types)
+            if text in {"true", "false"} or _find_bijector(text, families) is not None:
+                literal = _eval_draw_arg_value(
+                    argument, variable_types, families=families
+                )
                 return (lambda params: literal), literal
         packing_rank = rank
         consumed = None
@@ -2940,7 +3931,10 @@ def _make_dynamic_operator_distribution(
             probe = torch.ones(shape)
         return (lambda params: params[position]), probe
 
-    def node(current, arguments, reserve=None):
+    def node(current, arguments, reserve=None, own_event=False):
+        # ``own_event``: the node lies under a pushforward, so its event is
+        # the one its own parameters give rather than the draw's codomain,
+        # which is the bijection's image.
         bound, parameters = _bind_inline_arguments(
             current, tuple(arguments), families=families
         )
@@ -2958,16 +3952,35 @@ def _make_dynamic_operator_distribution(
             reserve = independent_ndims(raw.value) + (reserve or 0)
         own_ranks = _registry_event_ranks(current, parameters, families)
         own_integers = _registry_integer_parameters(current, parameters, families)
+        record = (families if families is not None else FAMILIES)[
+            FAMILY_ALIASES.get(current, current) or current
+        ]
+        pushes_forward = any(
+            parameter.constraint == "bijection" for parameter in record.parameters
+        )
         children = [
-            value(arg, current, name, rank, integer, reserve)
+            value(
+                arg,
+                current,
+                name,
+                rank,
+                integer,
+                reserve,
+                own_event or pushes_forward,
+            )
             for arg, name, rank, integer in zip(
                 bound, parameters, own_ranks, own_integers, strict=True
             )
         ]
-        event_rank = (families if families is not None else FAMILIES)[
-            FAMILY_ALIASES.get(current, current) or current
-        ].event_rank
-        event_shape = tuple(getattr(codomain, "event_shape", ())) if event_rank else ()
+        event_rank = record.event_rank
+        if not event_rank:
+            event_shape = ()
+        elif own_event:
+            event_shape = _own_event_shape(
+                current, record, dict(zip(parameters, children, strict=True))
+            )
+        else:
+            event_shape = tuple(getattr(codomain, "event_shape", ()))
 
         def build(params):
             values = {
@@ -3005,12 +4018,13 @@ def _make_dynamic_operator_distribution(
                     for name, probe, arg in zip(
                         parameters, probes.values(), bound, strict=True
                     )
-                    if name != "base" and not _dynamic_distribution_arguments((arg,))
+                    if name != "base"
+                    and not _dynamic_distribution_arguments((arg,), families=families)
                 }
                 base = probes["base"]
                 if static.get("low") is not None or static.get("high") is not None:
                     prototype = _raw_distribution_value(
-                        current, {"base": base, **static}
+                        current, {"base": base, **static}, families=families
                     )
                 else:
                     prototype = _SupportOnlyDistribution(
@@ -3119,6 +4133,42 @@ def _gathered_width(arg: Indexed, extents: tuple[int, ...]) -> int:
     return math.prod(extents[len(arg.indices) :])
 
 
+def _custom_event_shape(codomain: AnySpace, rank: int) -> tuple[int, ...]:
+    """The extents of one value of a custom family at its codomain.
+
+    Parameters
+    ----------
+    codomain : AnySpace
+        The draw's codomain.
+    rank : int
+        The family's event rank.
+
+    Returns
+    -------
+    tuple[int, ...]
+        No extents for a scalar family; otherwise the codomain's intrinsic
+        shape, or its width.
+
+    Raises
+    ------
+    ValueError
+        If the codomain's shape does not have the family's event rank.
+    """
+    if rank == 0:
+        return ()
+    intrinsic = getattr(codomain, "intrinsic_shape", None)
+    shape = (
+        tuple(int(extent) for extent in intrinsic)
+        if intrinsic
+        else (int(getattr(codomain, "dim")),)
+    )
+    if len(shape) != rank:
+        raise ValueError(
+            f"a value of rank {rank} cannot lie in a codomain of shape {shape}"
+        )
+    return shape
+
+
 def _raw_distribution_value(
     family: str,
     arguments: Mapping[str, object],
@@ -3179,6 +4229,7 @@ def _raw_distribution_value(
                 else torch.as_tensor(value)
                 for name, value in values.items()
             },
+            event_shape=event_shape,
         )
     if family == "Truncated":
         # The normalized source wrapper is the existing restriction algebra;
@@ -3205,6 +4256,7 @@ def _raw_distribution_value(
             {},
             bound=True,
             parameter_names=tuple(values),
+            families=families,
         )
     if family == "LogitNormal":
         aliases = PARAMETER_ALIASES[family]
@@ -3293,6 +4345,7 @@ def _inline_parameter_layout(
     param_spec: list[tuple[str, int | float | torch.Tensor | None]] = []
     param_shapes: list[tuple[int, ...] | None] = []
     var_name_order: list[StepArgument] = []
+    unit_axes = _registry_unit_trailing_axes(family, param_names)
     for i, arg in enumerate(args):
         kind, value = _inline_argument(arg)
         param_shapes.append(None)
@@ -3320,11 +4373,20 @@ def _inline_parameter_layout(
                 not isinstance(arg, Indexed)
                 and event_rank >= 1
                 and checked is not None
-                and len(checked) >= event_rank
+                and (
+                    len(checked) >= event_rank
+                    or (unit_axes[i] and len(checked) == event_rank - 1)
+                )
             ):
                 # A vector or matrix parameter's own axes are the trailing
                 # ones of its checked value; any leading axis is a plate's.
-                own = tuple(checked[len(checked) - event_rank :])
+                # A parameter with a unit trailing axis reads a value one
+                # rank short as having that axis of extent 1.
+                own = (
+                    tuple(checked[len(checked) - event_rank :])
+                    if len(checked) >= event_rank
+                    else (*checked, 1)
+                )
                 var_dim = math.prod(own)
                 if event_rank >= 2:
                     param_shapes[-1] = own
@@ -3415,9 +4477,14 @@ def make_inline_distribution(
         assert families is not None
         record = families[family]
         names = record.parameter_names
+        custom_event = _custom_event_shape(codomain, record.event_rank)
 
         def custom_builder(values):
-            return families.build(family, dict(zip(names, values, strict=True)))
+            return families.build(
+                family,
+                dict(zip(names, values, strict=True)),
+                event_shape=custom_event,
+            )
 
         builders = {**builders, family: (names, custom_builder, record.discrete)}
     if family in _OPERATOR_FAMILIES:
@@ -3448,7 +4515,9 @@ def make_inline_distribution(
         if family == "Categorical":
             parameterization = (selected_parameters or ("probs",))[0]
             if not isinstance(args[0], DrawArgList):
-                values = _eval_draw_arg_value(args[0], variable_types)
+                values = _eval_draw_arg_value(
+                    args[0], variable_types, families=families
+                )
                 return (
                     make_fixed_categorical(
                         values, codomain, parameterization=parameterization
@@ -3478,10 +4547,7 @@ def make_inline_distribution(
             ):
                 return (
                     _make_fixed_selected_parameters(
-                        family,
-                        args,
-                        selected_parameters,
-                        codomain,
+                        family, args, selected_parameters, codomain, families=families
                     ),
                     None,
                 )
@@ -3496,7 +4562,9 @@ def make_inline_distribution(
                 value = (
                     _list_values(args[0])
                     if isinstance(args[0], DrawArgList)
-                    else _eval_draw_arg_value(args[0], variable_types)
+                    else _eval_draw_arg_value(
+                        args[0], variable_types, families=families
+                    )
                 )
                 morph = factory(value, codomain)
             else:
@@ -3533,6 +4601,7 @@ def make_inline_distribution(
                     else value
                     for name, value in zip(_parameters, params, strict=True)
                 },
+                families=families,
             )
 
         param_names = selected_parameters
@@ -3638,8 +4707,127 @@ def make_inline_distribution(
         )
         if custom and families is not None
         else None,
+        literal_axes=_literal_axes(
+            family, param_names, param_spec, fam_event_ranks, families
+        ),
+        event_fills=_event_fills(args, fam_event_ranks, value_extents),
+        compact_scalar_score=(
+            dist_builder is _normal_builder
+            or (families is not None and families._broadcasts_density(family))
+        ),
     )
     return (morph, tuple(var_name_order) if var_name_order else None)
+
+
+def _event_fills(
+    args: Sequence[DrawArg | int | float | str | Indexed],
+    event_ranks: tuple[int, ...],
+    value_extents: Mapping[str, tuple[int, ...]] | None,
+) -> tuple[bool, ...]:
+    """Which parameters of positive rank a checked scalar binding fills.
+
+    Parameters
+    ----------
+    args : Sequence[DrawArg | int | float | str | Indexed]
+        The family's arguments, in parameter order.
+    event_ranks : tuple[int, ...]
+        The intrinsic rank of each parameter.
+    value_extents : Mapping[str, tuple[int, ...]] or None
+        The checked extents of the program's bindings.
+
+    Returns
+    -------
+    tuple[bool, ...]
+        Per parameter, whether a binding the checker typed as a scalar
+        fills it although the parameter has positive rank.
+    """
+    fills: list[bool] = []
+    for arg, rank in zip(args, event_ranks, strict=True):
+        kind, value = _inline_argument(arg)
+        fills.append(
+            kind == "var"
+            and rank >= 1
+            and isinstance(value, str)
+            and value_extents is not None
+            and value_extents.get(value) == ()
+        )
+    return tuple(fills)
+
+
+def _literal_axes(
+    family: str,
+    parameters: tuple[str, ...],
+    param_spec: list[tuple[str, int | float | torch.Tensor | None]],
+    event_ranks: tuple[int, ...],
+    families: FamilyCatalog | None = None,
+) -> tuple[tuple[tuple[int, int], ...] | None, ...]:
+    """Where each literal filling a tensor parameter takes its extents.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The parameter names, in argument order, as the source spells them.
+    param_spec : list[tuple[str, int | float | torch.Tensor | None]]
+        The packing of each argument.
+    event_ranks : tuple[int, ...]
+        The intrinsic rank of each parameter.
+    families : FamilyCatalog or None
+        Catalog that records the family, or None for the built-in one.
+
+    Returns
+    -------
+    tuple[tuple[tuple[int, int], ...] | None, ...]
+        For each literal of a parameter of positive rank, the position
+        of the parameter each of its axes takes its extent from and the
+        negative position of that axis; ``None`` elsewhere.
+
+    Raises
+    ------
+    ValueError
+        If such a literal fills a parameter whose constraint holds only
+        of the tensor as a whole, or one whose extents no other argument
+        fixes.
+    """
+    spread = [
+        position
+        for position, ((kind, _), rank) in enumerate(
+            zip(param_spec, event_ranks, strict=True)
+        )
+        if kind == "lit" and rank >= 1
+    ]
+    if not spread:
+        return (None,) * len(param_spec)
+    record = (families if families is not None else FAMILIES)[
+        FAMILY_ALIASES.get(family, family)
+    ]
+    aliases = PARAMETER_ALIASES.get(family, {})
+    semantic = tuple(aliases.get(name, name) for name in parameters)
+    sources = [
+        semantic[position]
+        for position, (kind, _) in enumerate(param_spec)
+        if kind != "lit"
+    ]
+    axes: list[tuple[tuple[int, int], ...] | None] = [None] * len(param_spec)
+    for position in spread:
+        parameter = record.parameter(semantic[position])
+        if parameter.constraint not in ENTRYWISE_CONSTRAINTS:
+            raise ValueError(
+                f"{family} takes its {parameters[position]!r} as a tensor under "
+                f"the constraint {parameter.constraint!r}, which holds of the "
+                "tensor as a whole; a single number does not fill it"
+            )
+        try:
+            located = literal_extent_sources(
+                record.effective_shape_signature, semantic[position], sources
+            )
+        except ValueError as error:
+            raise ValueError(f"{family}: {error}") from error
+        axes[position] = tuple(
+            (semantic.index(source), axis) for source, axis in located
+        )
+    return tuple(axes)
 
 
 def _registry_integer_parameters(
@@ -3742,15 +4930,69 @@ def _registry_event_ranks(
     return tuple(ranks)
 
 
+def _registry_unit_trailing_axes(
+    family: str, parameters: tuple[str, ...]
+) -> tuple[bool, ...]:
+    """Whether each parameter reads a value one rank short, as the registry says.
+
+    Parameters
+    ----------
+    family : str
+        The family's source name.
+    parameters : tuple[str, ...]
+        The parameter names the call supplies, in order, as the source
+        spells them.
+
+    Returns
+    -------
+    tuple[bool, ...]
+        One flag per parameter: the registry's ``unit_trailing_axis``,
+        through the family's surface aliases, and ``False`` for a
+        parameter the registry does not record.
+    """
+    record = FAMILIES.get(FAMILY_ALIASES.get(family, family))
+    aliases = PARAMETER_ALIASES.get(family, {})
+    return tuple(
+        record is not None
+        and aliases.get(name, name) in record.parameter_names
+        and record.parameter(aliases.get(name, name)).unit_trailing_axis
+        for name in parameters
+    )
+
+
 def _make_fixed_selected_parameters(
     family: str,
     args: tuple,
     parameters: tuple[str, ...],
     codomain: AnySpace,
+    *,
+    families: FamilyCatalog | None,
 ) -> FixedDistribution:
-    """Build a literal family through the parameterization named in QVR."""
+    """Build a literal family through the parameterization named in QVR.
+
+    Parameters
+    ----------
+    family : str
+        The registered family.
+    args : tuple
+        Its literal source arguments.
+    parameters : tuple[str, ...]
+        The parameterization the source names.
+    codomain : AnySpace
+        The space of the values.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    FixedDistribution
+        The family at the literal parameters.
+    """
     spec = FAMILY_REGISTRY[family]
-    evaluated = [_eval_draw_arg_value(argument, None) for argument in args]
+    evaluated = [
+        _eval_draw_arg_value(argument, None, families=families) for argument in args
+    ]
     integers = _registry_integer_parameters(family, parameters)
     for value, integer in zip(evaluated, integers, strict=True):
         if integer:
@@ -3759,19 +5001,21 @@ def _make_fixed_selected_parameters(
             )
     coordinate_shape = _fixed_coordinate_shape(codomain)
 
-    def builder(batch: int, device: torch.device) -> D.Distribution:
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
         values: dict[str, torch.Tensor] = {}
         for name, value, integer in zip(parameters, evaluated, integers, strict=True):
-            dtype = torch.float64 if integer else torch.get_default_dtype()
+            parameter_dtype = torch.float64 if integer else dtype
             if isinstance(value, (list, tuple)):
-                literal = torch.as_tensor(value, device=device, dtype=dtype)
+                literal = torch.as_tensor(value, device=device, dtype=torch.float64).to(
+                    parameter_dtype
+                )
                 tensor = literal.expand(batch, *literal.shape)
             else:
                 tensor = torch.full(
                     (batch, *coordinate_shape),
                     float(_literal_scalar(value, family)),
                     device=device,
-                    dtype=dtype,
+                    dtype=parameter_dtype,
                 )
             values[name] = _selected_clamp(spec, name, tensor)
         alternative = _ALTERNATIVE_BUILDERS.get((family, parameters))
@@ -3971,16 +5215,16 @@ def _build_generic_fixed_factory(spec: FamilySpec) -> Callable:
                 float(param.inline_clamp(torch.tensor(f, dtype=torch.float64)).item())
             )
 
-        def builder(batch: int, device: torch.device) -> D.Distribution:
+        def builder(
+            batch: int, device: torch.device, dtype: torch.dtype
+        ) -> D.Distribution:
             kwargs = {}
             for param, val in zip(spec.params, clamped_floats):
                 kwargs[param.name] = torch.full(
                     (batch, *coordinate_shape),
                     val,
                     device=device,
-                    dtype=torch.float64
-                    if param.kind == "integer"
-                    else torch.get_default_dtype(),
+                    dtype=torch.float64 if param.kind == "integer" else dtype,
                 )
             return spec.dist_class(**kwargs)
 

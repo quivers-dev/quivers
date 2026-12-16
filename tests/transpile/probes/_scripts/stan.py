@@ -185,10 +185,63 @@ def _generated_quantities(
     return values
 
 
+def _score_source(source: str) -> tuple[str, str | None]:
+    """Prepare the probe's Stan source for the log-probability command.
+
+    CmdStan requires a parameter even to evaluate a data-only model.
+    For an empty parameters block or no block at all, add one unused
+    unconstrained coordinate. It contributes zero to the original target.
+
+    Parameters
+    ----------
+    source : str
+        The generated Stan source.
+
+    Returns
+    -------
+    tuple[str, str | None]
+        The source for the probe and the name of its added coordinate, if any.
+
+    """
+    # Mask comments and strings while retaining offsets in the source.
+    blocks = re.sub(
+        r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"',
+        lambda match: " " * len(match.group()),
+        source,
+    )
+    first = re.search(
+        r"\b(parameters|transformed\s+parameters|model|generated\s+quantities)\s*\{",
+        blocks,
+    )
+    has_parameters = first is not None and first.group(1) == "parameters"
+    if (
+        has_parameters
+        and first is not None
+        and not re.match(r"\s*}", blocks[first.end() :])
+    ):
+        return source, None
+
+    prefix = "qvr_probe_coordinate"
+    name = prefix
+    suffix = 0
+    while re.search(rf"\b{name}\b", blocks):
+        suffix += 1
+        name = f"{prefix}_{suffix}"
+    if has_parameters and first is not None:
+        at = first.end()
+        insertion = f"\n  real {name};\n"
+    else:
+        at = len(source) if first is None else first.start()
+        insertion = f"\nparameters {{\n  real {name};\n}}\n"
+    return source[:at] + insertion + source[at:], name
+
+
 def main() -> None:
     io = pathlib.Path("/io")
     source = io / "source.stan"
-    source_text = source.read_text()
+    source_text, coordinate = _score_source(source.read_text())
+    if coordinate is not None:
+        source.write_text(source_text)
     points = json.loads((io / "points.json").read_text())
     shapes, dtypes = load_tables(io)
     export_names = load_export_names(io)
@@ -208,6 +261,8 @@ def main() -> None:
             simplex_names,
         )
         data = reshaped.get("data", {})
+        if coordinate is not None:
+            params[coordinate] = 0.0
         # `jacobian=False` returns the constrained-space log
         # density (the model-statement contribution alone), without
         # adding the change-of-variables Jacobian Stan uses

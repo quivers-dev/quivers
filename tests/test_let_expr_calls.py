@@ -23,8 +23,11 @@ import torch.nn as nn
 from quivers.dsl import loads
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
+    LetExprBool,
     LetExprCall,
     LetExprLiteral,
+    LetExprNode,
+    LetExprString,
     LetExprVar,
 )
 from quivers.dsl.compiler import CompileError
@@ -34,6 +37,9 @@ from quivers.dsl.compiler.programs import (
     _expected_call_arity,
 )
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelTypeError
+from quivers.qiec.terms import KernelOptionValue
 
 
 # ---------------------------------------------------------------------------
@@ -55,6 +61,22 @@ def _call(func: str, *args) -> LetExprCall:
 
 def _binop(op: str, left, right) -> LetExprBinOp:
     return LetExprBinOp(op=op, left=left, right=right)
+
+
+def _option_literal(kernel: str, option: str, value: KernelOptionValue) -> LetExprNode:
+    """A source literal of a kernel option's value, at the sort it declares."""
+    (spec,) = (o for o in TENSOR_KERNELS[kernel].options if o.name == option)
+    if spec.kind in ("int", "index"):
+        assert isinstance(value, int) and not isinstance(value, bool)
+        return LetExprLiteral(value=value, integral=True)
+    if spec.kind == "float":
+        assert isinstance(value, int | float) and not isinstance(value, bool)
+        return LetExprLiteral(value=float(value))
+    if spec.kind == "bool":
+        assert isinstance(value, bool)
+        return LetExprBool(value=value)
+    assert isinstance(value, str)
+    return LetExprString(value=value)
 
 
 def _compile(node, globals_=None):
@@ -86,17 +108,41 @@ class TestBuiltinPrimitives:
             x = x.sigmoid()
         elif name == "observation_status":
             x = torch.randint(-1, 3, x.shape)
-        elif name == "cholesky":
-            # The factorization reads a square positive-definite matrix.
-            x = x @ x.T + torch.eye(4)
         elif name == "projective_tree_partition":
             x = x[:, : x.shape[0]]
-        fn = _compile(_call(name, _var("x")))
-        out = fn({"x": x})
+        options: tuple[tuple[str, LetExprNode], ...] = ()
+        example = TENSOR_KERNELS[name].example if name in TENSOR_KERNELS else None
+        if example is not None:
+            # A kernel whose operand has a requirement, or that has a
+            # required option, declares a call on its domain.
+            (x,) = example.operands
+            options = tuple(
+                (option, _option_literal(name, option, value))
+                for option, value in example.options
+            )
+        call = LetExprCall(
+            func=name,
+            args=(_var("x"), *(literal for _, literal in options)),
+            arg_names=("", *(option for option, _ in options)) if options else (),
+        )
+        out = _compile(call)({"x": x})
         # min/max/argmin/argmax etc collapse the last axis; sum/mean
         # too. Most everything else is shape-preserving. Just ensure
         # the call doesn't crash and returns a tensor.
-        assert isinstance(out, torch.Tensor)
+        # A kernel returning a record gives the tuple of its fields.
+        fields = out if isinstance(out, tuple) else (out,)
+        assert fields and all(isinstance(field, torch.Tensor) for field in fields)
+
+    def test_an_integer_option_given_a_fraction_is_refused(self):
+        call = LetExprCall(
+            func="matrix_power",
+            args=(_var("x"), LetExprLiteral(value=2.0)),
+            arg_names=("", "n"),
+        )
+        with pytest.raises(
+            KernelTypeError, match="option .n. takes a int value, not 2.0"
+        ):
+            _compile(call)({"x": torch.eye(3, dtype=torch.float64)})
 
     @pytest.mark.parametrize(
         ("name", "argument", "expected"),

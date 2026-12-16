@@ -33,9 +33,32 @@ export p
     assert abs(float(a.var()) - 4) < 0.5
     assert abs(float((b - a).var()) - 0.25) < 0.04
     assert abs(float(torch.cov(torch.stack((a, b)))[0, 1]) - 4) < 0.5
-    again = prior_draws(model, torch.zeros(1, 1), num_samples=4, seed=4)
+    again = prior_draws(
+        model, torch.zeros(1, 1), {"y": torch.tensor(999.0)}, num_samples=1000, seed=4
+    )
     for name in result.samples:
-        torch.testing.assert_close(again.samples[name], result.samples[name][:, :4])
+        torch.testing.assert_close(
+            again.samples[name], result.samples[name], rtol=0, atol=0
+        )
+
+
+def test_prior_draws_take_one_seeded_draw_per_site_in_site_order():
+    source = """object R:Real 1
+program p:R->R
+    let a <- sample Normal(loc=0.0,scale=1.0)
+    let b <- sample Normal(loc=0.0,scale=1.0)
+    return b
+export p
+"""
+    model = loads(source).morphism
+    result = prior_draws(model, torch.zeros(1, 1), num_samples=5, seed=13)
+    generator = torch.Generator().manual_seed(13)
+    for name in ("a", "b"):
+        values = result.samples[name]
+        expected = torch.randn(
+            (5, *values.shape[2:]), dtype=values.dtype, generator=generator
+        ).unsqueeze(0)
+        torch.testing.assert_close(values, expected, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize(
@@ -196,8 +219,8 @@ def test_prior_projection_preserves_scan_sites_and_feedback_without_its_downstre
         params=None,
     )
     result = prior_draws(program, torch.ones(1, 3, 1), num_samples=7, seed=3)
-    assert set(result.samples) == {"noise@0", "noise@1", "noise@2"}
-    assert all(value.shape == (1, 7) for value in result.samples.values())
+    assert set(result.samples) == {"noise"}
+    assert result.samples["noise"].shape == (1, 7, 3, 1)
 
 
 def test_prior_container_validates_draw_axes_and_discrete_summaries_do_not_claim_chains():

@@ -122,28 +122,57 @@ so specialization at $n=k$ substitutes the same $k$ into every shape and
 finite-object position. A module-level object cannot refer to a binder local
 to one program; the scope is the program signature and its body.
 
-Natural-number addition has the static rule
+Natural-number addition and multiplication have the static rules
 
 $$
 \frac{\Delta\vdash a:\mathsf{Nat}\qquad\Delta\vdash b:\mathsf{Nat}}
-     {\Delta\vdash\mathsf{nat\_add}(a,b):\mathsf{Nat}}.
+     {\Delta\vdash\mathsf{nat\_add}(a,b):\mathsf{Nat}}
+\qquad
+\frac{\Delta\vdash a:\mathsf{Nat}\qquad\Delta\vdash b:\mathsf{Nat}}
+     {\Delta\vdash\mathsf{nat\_mul}(a,b):\mathsf{Nat}}.
 $$
 
-It introduces no term into $\Gamma_v$ and no effect. Under valuation
-$\delta$, its denotation is $\llbracket a\rrbracket_\delta+
-\llbracket b\rrbracket_\delta$. Canonical sums collect constants and
-nominal summands, including repeated variables. Substitution rebuilds
-that normal form while leaving rigid skolems untouched; a sum cannot
-hide an escaping skolem from the ordinary scope checks. Unproved Nat
-subtraction is absent. An exact affine solution must have nonnegative
-integer coefficients and constant before it becomes a symbolic Nat term.
+Neither introduces a term into $\Gamma_v$ or an effect. Under valuation
+$\delta$, their denotations are $\llbracket a\rrbracket_\delta+
+\llbracket b\rrbracket_\delta$ and $\llbracket a\rrbracket_\delta\cdot
+\llbracket b\rrbracket_\delta$. A size is held in the normal form of a
+polynomial with nonnegative integer coefficients over the nominal Nat
+variables: a sum of monomials, each a product of variables in a fixed
+order, and a constant. Two sizes are equal exactly when their normal forms
+are, so the equational theory is that of the [commutative semiring](https://ncatlab.org/nlab/show/rig)
+$(\mathbb{N},+,\cdot,0,1)$ over free variables, which is decidable by
+normalization. Substitution rebuilds that normal form while leaving rigid
+skolems untouched; neither a sum nor a product can hide an escaping skolem
+from the ordinary scope checks. Unproved Nat subtraction and division are
+absent. An exact affine solution must have nonnegative integer coefficients
+and constant before it becomes a symbolic Nat term, and a product is solved
+for one factor only once its other factors are known.
+
+A product axis $A\times B$ of two finite types, or the positional axis
+$\mathsf{Fin}\,(n\cdot m)$ of two positional ones, enumerates the pairs of
+entries with the first component varying slowest. The reshapes between a
+tensor over adjacent axes and one over their product have the rules
+
+$$
+\frac{\Gamma\vdash x:\tau[\ldots,A,B,\ldots]}
+     {\Gamma\vdash\mathsf{flatten}(x):\tau[\ldots,A\times B,\ldots]}
+\qquad
+\frac{\Gamma\vdash y:\tau[\ldots,A\times B,\ldots]}
+     {\Gamma\vdash\mathsf{unflatten}(y):\tau[\ldots,A,B,\ldots]},
+$$
+
+with the positional instances over $\mathsf{Fin}\,n$, $\mathsf{Fin}\,m$, and
+$\mathsf{Fin}\,(n\cdot m)$, where `unflatten` takes the factor it cannot
+read from a positional size as an option. Both denote the bijection
+$(a,b)\mapsto a\cdot|B|+b$ on positions, so each is the inverse of the
+other, and the result's axes are put in canonical order.
 
 Binding solves exact affine equations from checked shapes. It rejects
 conflicting evidence and forced negative or fractional extents, while
 underdetermined extents remain parameters requiring further evidence.
 A shape-only zero extent does not require an inhabitable categorical
 finite-set object. The
-[index reference](../reference/qvr/types-and-indexed-families.md#natural-number-extent-addition)
+[index reference](../reference/qvr/types-and-indexed-families.md#natural-number-extent-arithmetic)
 distinguishes this arithmetic from user-defined index constructors.
 
 A distribution construction first selects one complete parameter schema.

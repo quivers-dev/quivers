@@ -14,6 +14,14 @@ from quivers.continuous.spaces import Euclidean
 from quivers.dsl.ast_nodes.program_steps import DrawArgNamed, DrawArgScalar
 
 
+_EPS = torch.finfo(torch.float64).eps
+
+
+def _f64(*values):
+    """Literal parameters at the float64 precision the factories score at."""
+    return tuple(torch.tensor(value, dtype=torch.float64) for value in values)
+
+
 def _logit_beta(y):
     return (
         math.lgamma(5)
@@ -29,7 +37,7 @@ def _log_gamma(y):
 
 
 def _truncated(y):
-    base = torch.distributions.Normal(0.0, 1.0)
+    base = torch.distributions.Normal(*_f64(0.0, 1.0))
     mass = base.cdf(torch.tensor(1.5, dtype=y.dtype)) - base.cdf(
         torch.tensor(-0.5, dtype=y.dtype)
     )
@@ -41,7 +49,7 @@ CASES = [
         "normal",
         inline.make_fixed_normal,
         (0.5, 1.25),
-        lambda y: torch.distributions.Normal(0.5, 1.25).log_prob(y),
+        lambda y: torch.distributions.Normal(*_f64(0.5, 1.25)).log_prob(y),
         (-0.4, 0.8),
     ),
     (
@@ -49,7 +57,7 @@ CASES = [
         inline.make_fixed_logitnormal,
         (0.5, 0.75),
         lambda y: (
-            torch.distributions.Normal(0.5, 0.75).log_prob(torch.logit(y))
+            torch.distributions.Normal(*_f64(0.5, 0.75)).log_prob(torch.logit(y))
             - y.log()
             - torch.log1p(-y)
         ),
@@ -59,14 +67,14 @@ CASES = [
         "uniform",
         inline.make_fixed_uniform,
         (-0.5, 1.5),
-        lambda y: torch.distributions.Uniform(-0.5, 1.5).log_prob(y),
+        lambda y: torch.distributions.Uniform(*_f64(-0.5, 1.5)).log_prob(y),
         (-0.4, 0.8),
     ),
     (
         "beta",
         inline.make_fixed_beta,
         (2.0, 3.0),
-        lambda y: torch.distributions.Beta(2.0, 3.0).log_prob(y),
+        lambda y: torch.distributions.Beta(*_f64(2.0, 3.0)).log_prob(y),
         (0.2, 0.8),
     ),
     ("logitbeta", inline.make_fixed_logit_beta, (2.0, 3.0), _logit_beta, (-0.5, 0.7)),
@@ -75,35 +83,35 @@ CASES = [
         "exponential",
         inline.make_fixed_exponential,
         (1.25,),
-        lambda y: torch.distributions.Exponential(1.25).log_prob(y),
+        lambda y: torch.distributions.Exponential(*_f64(1.25)).log_prob(y),
         (0.2, 1.4),
     ),
     (
         "halfcauchy",
         inline.make_fixed_halfcauchy,
         (0.5,),
-        lambda y: torch.distributions.HalfCauchy(0.5).log_prob(y),
+        lambda y: torch.distributions.HalfCauchy(*_f64(0.5)).log_prob(y),
         (0.2, 1.4),
     ),
     (
         "halfnormal",
         inline.make_fixed_halfnormal,
         (0.75,),
-        lambda y: torch.distributions.HalfNormal(0.75).log_prob(y),
+        lambda y: torch.distributions.HalfNormal(*_f64(0.75)).log_prob(y),
         (0.2, 1.4),
     ),
     (
         "lognormal",
         inline.make_fixed_lognormal,
         (0.5, 0.75),
-        lambda y: torch.distributions.LogNormal(0.5, 0.75).log_prob(y),
+        lambda y: torch.distributions.LogNormal(*_f64(0.5, 0.75)).log_prob(y),
         (0.2, 1.4),
     ),
     (
         "gamma",
         inline.make_fixed_gamma,
         (2.0, 1.5),
-        lambda y: torch.distributions.Gamma(2.0, 1.5).log_prob(y),
+        lambda y: torch.distributions.Gamma(*_f64(2.0, 1.5)).log_prob(y),
         (0.2, 1.4),
     ),
     (
@@ -135,11 +143,14 @@ def test_scalar_factory_density_and_coordinate_gradients_preserve_each_run(
     actual = morphism.log_prob(x, value)
     expected = oracle(value).flatten(1).sum(-1)
     assert actual.shape == (4,)
-    torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-6)
+    assert actual.dtype == torch.float64
+    # Six float64 terms per run: a few ulps of the largest term's magnitude.
+    scale = float(oracle(value).abs().max().detach()) + 1.0
+    torch.testing.assert_close(actual, expected, atol=16 * _EPS * scale, rtol=0)
     if name != "uniform":
         got = torch.autograd.grad(actual.sum(), value, retain_graph=True)[0]
         wanted = torch.autograd.grad(expected.sum(), value)[0]
-        torch.testing.assert_close(got, wanted, atol=2e-6, rtol=2e-6)
+        torch.testing.assert_close(got, wanted, atol=16 * _EPS * scale, rtol=0)
     draw = morphism.rsample(x, torch.Size((2,)))
     assert draw.shape == (2, 4, *event)
     native = morphism.sampling_distribution(x)
@@ -159,21 +170,25 @@ def test_normal_scalar_vector_matrix_empty_geometry_rng_moments_and_hessian(
     native = morphism.sampling_distribution(x)
     assert native.mean.shape == (rows, *event)
     assert native.variance.shape == (rows, *event)
-    torch.testing.assert_close(native.mean, torch.full((rows, *event), 0.5))
-    torch.testing.assert_close(native.variance, torch.full((rows, *event), 1.25**2))
+    full = torch.full((rows, *event), 0.5, dtype=torch.float64)
+    torch.testing.assert_close(native.mean, full, atol=0, rtol=0)
+    torch.testing.assert_close(
+        native.variance, torch.full_like(full, 1.25**2), atol=0, rtol=0
+    )
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(83)
         actual = morphism.rsample(x, torch.Size((2,)))
         state = torch.random.get_rng_state()
         torch.manual_seed(83)
         expected = torch.distributions.Normal(
-            torch.full((rows, *event), 0.5), torch.full((rows, *event), 1.25)
+            torch.full((rows, *event), 0.5, dtype=torch.float64),
+            torch.full((rows, *event), 1.25, dtype=torch.float64),
         ).rsample(torch.Size((2,)))
         assert torch.equal(state, torch.random.get_rng_state())
     torch.testing.assert_close(actual, expected, atol=0, rtol=0)
     point = actual.double().requires_grad_()
     score = morphism.log_prob(x, point)
-    expected_score = torch.distributions.Normal(0.5, 1.25).log_prob(point)
+    expected_score = torch.distributions.Normal(*_f64(0.5, 1.25)).log_prob(point)
     if event:
         expected_score = expected_score.sum(tuple(range(-len(event), 0)))
     assert score.shape == (2, rows)
@@ -220,11 +235,11 @@ def test_generated_and_alternative_factories_use_the_same_explicit_coordinate_co
 def test_raw_measure_coordinates_normalize_once_and_keep_analytical_moments_where_defined():
     carrier = Euclidean(name="matrix", dim=6, intrinsic_shape=(2, 3))
 
-    def constructor(batch, device):
+    def constructor(batch, device, dtype):
         return Restrict(
             torch.distributions.Normal(
-                torch.zeros(batch, 2, 3, device=device),
-                torch.ones(batch, 2, 3, device=device),
+                torch.zeros(batch, 2, 3, device=device, dtype=dtype),
+                torch.ones(batch, 2, 3, device=device, dtype=dtype),
             ),
             -0.5,
             1.5,
@@ -241,8 +256,9 @@ def test_incompatible_native_event_shape_and_flattened_queries_fail_explicitly()
     carrier = Euclidean(name="matrix", dim=6, intrinsic_shape=(2, 3))
     mismatched = inline.FixedDistribution(
         carrier,
-        lambda batch, device: torch.distributions.MultivariateNormal(
-            torch.zeros(batch, 6, device=device), torch.eye(6, device=device)
+        lambda batch, device, dtype: torch.distributions.MultivariateNormal(
+            torch.zeros(batch, 6, device=device, dtype=dtype),
+            torch.eye(6, device=device, dtype=dtype),
         ),
     )
     with pytest.raises(ValueError, match="native event shape"):

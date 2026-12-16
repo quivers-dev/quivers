@@ -2,17 +2,24 @@
 
 # `std.math`
 
-Mathematical constants as pure computations returning a Real.
+Mathematical constants, and sums of quantities held as logarithms.
 
 Import std.math as M and call M.pi() for the ratio of a circle's
 circumference to its diameter. Finite constants use binary64 precision.
+`log_add` and `log_sum` add numbers given by their logarithms without
+leaving the logarithmic scale, so neither overflows at `1e308` nor
+underflows where every term is far below the smallest number; negative
+infinity stands for zero.
 
-The examples on this page run in this module, which opens `std.math`:
+The examples on this page run in this module, which opens `std.math` with the imports and opens the module itself makes:
 
 ```qvr
 import std.math
 open std.math
+import std.data as D
 ```
+
+Imports: [`std.data`](data.qvr.md)
 
 ## `e` (computation)
 
@@ -36,6 +43,20 @@ Example: euler_gamma as a real number.
 
 ```qvr example [numbers=float64]
 expect euler_gamma() == 0.5772156649015329 within 0.0
+```
+
+## `finite` (computation)
+
+`define finite(x : Real) : Bool !{}`
+
+Whether `x` is neither infinite nor NaN.
+
+Example: finite and infinite values.
+
+```qvr example [numbers=float64]
+expect finite(x=1e308)
+expect not finite(x=inf())
+expect not finite(x=nan())
 ```
 
 ## `inf` (computation)
@@ -72,6 +93,50 @@ Example: ln2 as a real number.
 
 ```qvr example [numbers=float64]
 expect ln2() == 0.6931471805599453 within 0.0
+```
+
+## `log_add` (computation)
+
+`define log_add(x : Real, y : Real) : Real !{}`
+
+`log(exp(x) + exp(y))`: the logarithm of a sum of two numbers given by
+their logarithms, negative infinity when both are.
+
+Example: the sum of two halves.
+
+```qvr example [numbers=float64]
+expect log_add(x=-0.6931471805599453, y=-0.6931471805599453) == 0.0 within 1e-16
+```
+
+Example: two zeros.
+
+```qvr example [numbers=float64]
+expect log_add(x=-inf(), y=-inf()) < -1e308
+```
+
+Example: no overflow near the largest number.
+
+```qvr example [numbers=float64]
+expect log_add(x=1e308, y=1e308) == 1e308 within 0.0
+```
+
+## `log_sum` (computation)
+
+`define log_sum(xs : D.List[Real]) : Real !{}`
+
+`log(sum(exp(xs)))`: the logarithm of a sum of numbers given by their
+logarithms, negative infinity for the empty list.
+
+Example: three equal terms.
+
+```qvr example [numbers=float64]
+expect log_sum(xs=D.Cons(0.0, D.Cons(0.0, D.Cons(0.0, D.Nil)))) == 1.0986122886681098 within 1e-15
+```
+
+Example: the empty sum.
+
+```qvr example [numbers=float64]
+expect log_sum(xs=D.Nil) < -1e308
 ```
 
 ## `nan` (computation)

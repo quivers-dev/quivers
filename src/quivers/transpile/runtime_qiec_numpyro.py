@@ -213,3 +213,87 @@ _qvr_qiec_host_math.update(
         "interval_upper": _qvr_interval_upper,
     }
 )
+
+
+def _qvr_qiec_jax_require(valid, error):
+    # A refusal the host raises at evaluation, through an IO callback when
+    # the operands are traced, as observation weights are checked.
+    def require_valid(flag):
+        if not bool(flag):
+            raise error
+
+    if isinstance(valid, _qvr_qiec_jax.core.Tracer):
+        _qvr_qiec_io_callback(
+            require_valid, None, _qvr_qiec_jax.lax.stop_gradient(valid), ordered=False
+        )
+    else:
+        require_valid(valid)
+
+
+def _qvr_qiec_jax_complex(real, imaginary):
+    real, imaginary = jnp.asarray(real), jnp.asarray(imaginary)
+    dtype = jnp.result_type(real.dtype, imaginary.dtype, float)
+    real, imaginary = jnp.broadcast_arrays(real.astype(dtype), imaginary.astype(dtype))
+    return _qvr_qiec_jax.lax.complex(real, imaginary)
+
+
+def _qvr_qiec_jax_polar(modulus, angle):
+    modulus, angle = jnp.asarray(modulus), jnp.asarray(angle)
+    _qvr_qiec_jax_require(
+        jnp.all(modulus >= 0), ValueError("polar takes a nonnegative modulus")
+    )
+    return _qvr_qiec_jax_complex(modulus * jnp.cos(angle), modulus * jnp.sin(angle))
+
+
+def _qvr_qiec_jax_nonzero(name, value):
+    value = jnp.asarray(value)
+    _qvr_qiec_jax_require(
+        jnp.all(value != 0), ZeroDivisionError(f"{name} divides by zero")
+    )
+    return value
+
+
+def _qvr_qiec_jax_complex_power(base, exponent):
+    base, exponent = jnp.asarray(base), jnp.asarray(exponent)
+    _qvr_qiec_jax_require(
+        jnp.all((base != 0) | (jnp.real(exponent) > 0) | (exponent == 0)),
+        ZeroDivisionError(
+            "pow_complex raises zero to an exponent whose real part is not positive"
+        ),
+    )
+    return jnp.power(base, exponent)
+
+
+# Complex numbers on JAX arrays: the parts keep their gradients, and the
+# partial operations refuse where the reference machine refuses.
+_qvr_qiec_host_math.update(
+    {
+        "real_to_complex": lambda value: _qvr_qiec_jax_complex(value, 0.0),
+        "complex": _qvr_qiec_jax_complex,
+        "polar": _qvr_qiec_jax_polar,
+        "cis": lambda angle: _qvr_qiec_jax_polar(1.0, angle),
+        "re": jnp.real,
+        "im": jnp.imag,
+        "conj": jnp.conj,
+        "abs_complex": jnp.abs,
+        "arg": jnp.angle,
+        "div_complex": lambda left, right: (
+            left / _qvr_qiec_jax_nonzero("div_complex", right)
+        ),
+        "reciprocal_complex": lambda value: (
+            1.0 / _qvr_qiec_jax_nonzero("reciprocal_complex", value)
+        ),
+        "select_complex": jnp.where,
+        "pow_complex": _qvr_qiec_jax_complex_power,
+        "exp_complex": jnp.exp,
+        "log_complex": jnp.log,
+        "sqrt_complex": jnp.sqrt,
+        "square_complex": jnp.square,
+        "sin_complex": jnp.sin,
+        "cos_complex": jnp.cos,
+        "tan_complex": jnp.tan,
+        "sinh_complex": jnp.sinh,
+        "cosh_complex": jnp.cosh,
+        "tanh_complex": jnp.tanh,
+    }
+)

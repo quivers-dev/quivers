@@ -104,11 +104,101 @@ _SIGMAS: list[dict[str, Host]] = [
     {"sigma": [[4.0, -1.0], [-1.0, 3.0]]},
 ]
 
+
+def _segmented_student_oracle(
+    value: torch.Tensor | Host, scale: list[list[float]], final_variance: float
+) -> torch.Tensor:
+    """Score observed coordinates 0 and 2 together, then restart at 3.
+
+    Parameters
+    ----------
+    value : torch.Tensor or Host
+        Observations, including the masked coordinate 1.
+    scale : list[list[float]]
+        Student scale matrix of coordinates 0 and 2.
+    final_variance : float
+        Squared scale of the new segment's only observation.
+
+    Returns
+    -------
+    torch.Tensor
+        The sum of the two independent Student log densities.
+    """
+    z = _t(value)
+    matrix = _t(scale)
+    observed = z[[0, 2]]
+    quadratic = observed @ torch.linalg.solve(matrix, observed)
+    # At df=5 and dimension=2 the gamma ratio is 5/2.
+    first = (
+        -math.log(2.0 * math.pi)
+        - 0.5 * matrix.logdet()
+        - 3.5 * torch.log1p(quadratic / 5.0)
+    )
+    return first + D.StudentT(_t(5.0), scale=_t(math.sqrt(final_variance))).log_prob(
+        z[3]
+    )
+
+
 #: Each case: the family and parameter it covers, its fixture, its data,
 #: its points, and its oracle.
 _CASES: dict[
-    str, tuple[str, str, str, dict[str, Host], list[dict[str, Host]], Oracle]
+    str,
+    tuple[
+        str, str | tuple[str, ...], str, dict[str, Host], list[dict[str, Host]], Oracle
+    ],
 ] = {
+    "intrinsic-gaussian-markov": (
+        "GaussianMarkov",
+        "null_space",
+        "steps/observe_intrinsic_gaussian_markov",
+        {"z": [0.3, -0.3]},
+        [{"m": -0.2}, {"m": 0.4}],
+        # The path Laplacian has eigenvalue two on the sum-zero axis.
+        lambda v: (
+            _mean(v)
+            + D.Normal(math.sqrt(2.0) * _t(v["m"]), 1.0 / math.sqrt(2.0)).log_prob(
+                math.sqrt(2.0) * _t(v["z"])[0]
+            )
+        ),
+    ),
+    "constrained-gaussian-markov": (
+        "GaussianMarkov",
+        ("constraint_matrix", "constraint_value"),
+        "steps/observe_constrained_gaussian_markov",
+        {"z": [0.25, 0.3]},
+        [{"m": -0.2}, {"m": 0.4}],
+        # Fixing the first coordinate leaves the independent second one.
+        lambda v: _mean(v) + D.Normal(_t(v["m"]), 0.5).log_prob(_t(v["z"])[1]),
+    ),
+    "arma-series-optional": (
+        "ArmaSeries",
+        ("ar", "ma", "white", "observed", "first", "df"),
+        "steps/observe_arma_series_optional",
+        {"z": [0.4, 6.0, -0.2, 0.9]},
+        [{}],
+        # ARMA variance 7/4 plus white variance 1/4, and lag-two scale 9/16.
+        lambda v: _segmented_student_oracle(
+            v["z"], [[2.0, 0.5625], [0.5625, 2.0]], 2.0
+        ),
+    ),
+    "covariance-series-optional": (
+        "CovarianceSeries",
+        ("observed", "first", "df"),
+        "steps/observe_covariance_series_optional",
+        {"z": [0.4, 6.0, -0.2, 0.9]},
+        [{}],
+        lambda v: _segmented_student_oracle(v["z"], [[1.0, 0.4], [0.4, 1.5]], 0.75),
+    ),
+    "sar-series-optional": (
+        "SarSeries",
+        ("observed", "df"),
+        "steps/observe_sar_series_optional",
+        {"z": [6.0, 0.4]},
+        [{}],
+        lambda v: D.StudentT(
+            _t(5.0), scale=_t(0.5 * math.sqrt(1.0 + 0.25**2) / (1.0 - 0.25**2))
+        ).log_prob(_t(v["z"])[1]),
+    ),
     "relaxed-bernoulli-logits": (
         "RelaxedBernoulli",
         "logits",
@@ -467,6 +557,22 @@ _SCORED_ELSEWHERE: dict[tuple[str, str], str] = {
     ),
 }
 
+#: The complex-value fixtures use the tensor and reference complex oracles.
+_COMPLEX_SURFACE_FIXTURES = {
+    ("ComplexNormal", "scale_tril"): (
+        "tests/transpile/test_complex_laws.py",
+        "test_complex_normal_draws_score_as_the_runtime_does",
+    ),
+    ("ComplexNormal", "pseudo_covariance"): (
+        "tests/transpile/test_complex_laws.py",
+        "test_complex_normal_draws_score_as_the_runtime_does",
+    ),
+    ("ComplexWishart", "scale_tril"): (
+        "tests/continuous/test_complex_families.py",
+        "test_programs_score_complex_draws_in_both_runtimes",
+    ),
+}
+
 
 def _source(fixture: str) -> str:
     """A fixture's QVR source.
@@ -667,7 +773,19 @@ def test_every_target_renders_or_refuses_every_fixture() -> None:
 
 
 def test_every_surface_alternative_has_a_fixture() -> None:
-    covered = {(family, parameter) for family, parameter, *_ in _CASES.values()}
+    covered = {
+        (family, parameter)
+        for family, parameters, *_ in _CASES.values()
+        for parameter in ((parameters,) if isinstance(parameters, str) else parameters)
+    }
+    for (family, parameter), (fixture, test) in _COMPLEX_SURFACE_FIXTURES.items():
+        source = (pathlib.Path(__file__).parents[2] / fixture).read_text()
+        assert f"def {test}(" in source
+        assert any(
+            f"sample {family}(" in line and f"{parameter}=" in line
+            for line in source.splitlines()
+        )
+        covered.add((family, parameter))
     for record in FAMILIES.values():
         schemas = family_parameterizations(record.name, record.parameter_names)
         if len(schemas) < 2 or record.compositional or record.name == "Categorical":

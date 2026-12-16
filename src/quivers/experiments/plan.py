@@ -58,6 +58,7 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentDecl,
     ExperimentHandler,
     ExperimentLink,
+    ExperimentValue,
 )
 from quivers.dsl.ast_nodes.qiec import QiecBinder, QiecRelationDecl
 from quivers.dsl.literate.tangle import module_stem, read_module_text
@@ -77,9 +78,10 @@ from quivers.experiments._lockfile import (
     resolve_pin,
     write_lock,
 )
+from quivers.experiments._nulls import NULL_OPTIONS, PlannedNull
 from quivers.experiments._preparation import (
     PlannedPreparation,
-    check_experiment_bindings,
+    check_experiment_scope,
 )
 from quivers.experiments.data import (
     check_pin,
@@ -89,9 +91,11 @@ from quivers.experiments.data import (
     read_pinned_bytes,
 )
 from quivers.experiments.errors import ExperimentError
+from quivers.experiments.evidence import evidence_estimator, evidence_estimators
 from quivers.experiments.methods import (
     ExperimentMethod,
     MethodKind,
+    MethodOption,
     OptionValue,
     experiment_method,
     experiment_methods,
@@ -245,6 +249,52 @@ class PointValue(dx.Model):
     value: str
 
 
+class PlannedEvidence(dx.Model):
+    """One checked ``evidence`` clause.
+
+    Parameters
+    ----------
+    estimator : str
+        The registered estimator.
+    options : tuple[PointValue, ...]
+        Its options after defaults, sorted by name.
+    compare : str | None
+        The sweep whose arms are the compared models, or None.
+    units : str | None
+        The sweep whose arms are the units of a random-effects comparison,
+        or None.
+    prior : tuple[float, ...]
+        The prior over the compared models: probabilities for a fixed
+        effects comparison, Dirichlet counts for a random-effects one;
+        empty for the uniform default.
+    line : int
+        The clause's line.
+    column : int
+        The clause's column.
+    """
+
+    estimator: str
+    options: tuple[PointValue, ...]
+    compare: str | None = None
+    units: str | None = None
+    prior: tuple[float, ...] = ()
+    line: int = 0
+    column: int = 0
+
+    def option_values(self) -> dict[str, OptionValue]:
+        """The estimator's options as values.
+
+        Returns
+        -------
+        dict[str, OptionValue]
+            Each option's value, by name.
+        """
+        return {
+            item.name: cast(OptionValue, json.loads(item.value))
+            for item in self.options
+        }
+
+
 class ExperimentPoint(dx.Model):
     """One run of an experiment: one point of its sweeps' product.
 
@@ -368,6 +418,10 @@ class ExperimentPlan(ValueModel):
     report_entry : str or None
         The entry a fit runs at each draw to read them: the program, or
         its report entry when it has ``report`` steps.
+    evidence : tuple[PlannedEvidence, ...]
+        The evidence estimators each fit is reported with.
+    nulls : tuple[PlannedNull, ...]
+        The resampling nulls each point computes, with their options.
     """
 
     name: str
@@ -402,6 +456,10 @@ class ExperimentPlan(ValueModel):
     report_entry: str | None = None
     upstream_plans: tuple[ExperimentPlan, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    evidence: tuple[PlannedEvidence, ...] = ()
+    nulls: tuple[PlannedNull, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     def option_values(self) -> dict[str, OptionValue]:
@@ -745,23 +803,58 @@ def _options(
     Raises
     ------
     ExperimentError
-        With code ``experiment-option`` for an option the method does not
-        have, one given twice, or a value of the wrong type or below the
-        option's minimum.
+        With code ``experiment-option``, as `checked_options` raises.
     """
-    given: dict[str, OptionValue] = {}
-    for item in experiment.infer.options:
-        option = method.option(item.name)
+    return checked_options(method.name, method.options, experiment.infer.options, file)
+
+
+def checked_options(
+    owner: str,
+    declared: tuple[MethodOption, ...],
+    given: tuple[ExperimentValue, ...],
+    file: str,
+) -> tuple[PointValue, ...]:
+    """Options written in a clause, checked against their declarations.
+
+    Parameters
+    ----------
+    owner : str
+        What declares the options (a method, an evidence estimator, a
+        resampling null), for diagnostics.
+    declared : tuple[MethodOption, ...]
+        The declared options.
+    given : tuple[ExperimentValue, ...]
+        The options the clause writes, in source order.
+    file : str
+        The experiment's file.
+
+    Returns
+    -------
+    tuple[PointValue, ...]
+        Each declared option's value after defaults, as canonical JSON,
+        sorted by name; an optional bound left unset is ``null``.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-option`` for an option that is not declared,
+        one given twice, a value of the wrong type, a number outside the
+        option's bounds, or a string that is not one of its choices.
+    """
+    by_name = {option.name: option for option in declared}
+    values: dict[str, OptionValue] = {}
+    for item in given:
+        option = by_name.get(item.name)
         if option is None:
-            names = ", ".join(entry.name for entry in method.options) or "none"
+            names = ", ".join(entry.name for entry in declared) or "none"
             raise ExperimentError(
                 "experiment-option",
-                f"{method.name} has no option {item.name!r}; its options are {names}",
+                f"{owner} has no option {item.name!r}; its options are {names}",
                 file=file,
                 line=item.line,
                 column=item.col,
             )
-        if item.name in given:
+        if item.name in values:
             raise ExperimentError(
                 "experiment-option",
                 f"option {item.name!r} is given twice",
@@ -782,38 +875,188 @@ def _options(
                 and isinstance(value, int | float)
                 and not isinstance(value, bool)
             )
+            or (option.type == "string" and isinstance(value, str))
         )
         if not valid:
             raise ExperimentError(
                 "experiment-option",
-                f"option {item.name!r} of {method.name} is a {option.type}, not {item.value}",
+                f"option {item.name!r} of {owner} is a {option.type}, not {item.value}",
                 file=file,
                 line=item.line,
                 column=item.col,
             )
-        if (
-            option.minimum is not None
-            and not isinstance(value, bool)
-            and value < option.minimum
-        ):
+        if isinstance(value, str):
+            if option.choices and value not in option.choices:
+                raise ExperimentError(
+                    "experiment-option",
+                    f"option {item.name!r} of {owner} is one of "
+                    f"{', '.join(repr(choice) for choice in option.choices)}, "
+                    f"not {item.value}",
+                    file=file,
+                    line=item.line,
+                    column=item.col,
+                )
+        elif not isinstance(value, bool) and not option.admits(value):
             raise ExperimentError(
                 "experiment-option",
-                f"option {item.name!r} of {method.name} is at least "
-                f"{option.minimum:g}, not {item.value}",
+                f"option {item.name!r} of {owner} is {option.bounds()}, "
+                f"not {item.value}",
                 file=file,
                 line=item.line,
                 column=item.col,
             )
-        given[item.name] = (
+        values[item.name] = (
             float(value) if option.type == "float" else cast(OptionValue, value)
         )
     resolved = {
-        option.name: given.get(option.name, option.default) for option in method.options
+        option.name: values.get(option.name, option.default) for option in declared
     }
     return tuple(
         PointValue(name=name, value=json.dumps(resolved[name]))
         for name in sorted(resolved)
     )
+
+
+def _seeded(options: tuple[PointValue, ...], seed: int) -> tuple[PointValue, ...]:
+    """A null's options with an omitted seed resolved to the experiment's.
+
+    Parameters
+    ----------
+    options : tuple[PointValue, ...]
+        The checked options; ``seed`` is ``null`` when omitted.
+    seed : int
+        The experiment's seed.
+
+    Returns
+    -------
+    tuple[PointValue, ...]
+        The options, ``seed`` an integer, so writing the experiment's seed
+        out does not change the hash.
+    """
+    return tuple(
+        item.with_(value=json.dumps(seed))
+        if item.name == "seed" and item.value == "null"
+        else item
+        for item in options
+    )
+
+
+def _evidence(
+    experiment: ExperimentDecl, kind: MethodKind, file: str
+) -> tuple[PlannedEvidence, ...]:
+    """Check the experiment's ``evidence`` clauses.
+
+    Parameters
+    ----------
+    experiment : ExperimentDecl
+        The experiment.
+    kind : MethodKind
+        The kind of its inference method.
+    file : str
+        The experiment's file.
+
+    Returns
+    -------
+    tuple[PlannedEvidence, ...]
+        One plan per clause, in source order.
+
+    Raises
+    ------
+    ExperimentError
+        With code ``experiment-evidence`` if the method does not fit a
+        posterior, the estimator is not registered or is named twice, a
+        comparison entry is unknown or names no sweep, the compared and
+        unit sweeps coincide, units are given without models, or the prior
+        has the wrong length or a value that is not positive; with code
+        ``experiment-option`` as `checked_options` raises.
+    """
+    planned: list[PlannedEvidence] = []
+    sweeps = {sweep.name: sweep for sweep in experiment.sweeps}
+    for clause in experiment.evidence:
+
+        def refuse(
+            message: str, line: int = clause.line, column: int = clause.col
+        ) -> ExperimentError:
+            return ExperimentError(
+                "experiment-evidence", message, file=file, line=line, column=column
+            )
+
+        if kind != "fit":
+            raise refuse(
+                "evidence is estimated from a fit of a program's posterior; "
+                f"infer {experiment.infer.method} does not fit one"
+            )
+        estimator = evidence_estimator(clause.estimator)
+        if estimator is None:
+            names = ", ".join(item.name for item in evidence_estimators())
+            raise refuse(
+                f"no evidence estimator {clause.estimator!r}; the estimators are {names}"
+            )
+        if any(item.estimator == clause.estimator for item in planned):
+            raise refuse(f"evidence {clause.estimator} is given twice")
+        settings: dict[str, str] = {}
+        for entry in clause.comparison:
+            if entry.name not in ("compare", "units", "prior"):
+                raise refuse(
+                    f"a comparison takes compare, units, and prior, not {entry.name!r}",
+                    entry.line,
+                    entry.col,
+                )
+            if entry.name in settings:
+                raise refuse(f"{entry.name} is given twice", entry.line, entry.col)
+            settings[entry.name] = entry.value
+            if entry.name in ("compare", "units"):
+                swept = json.loads(entry.value)
+                if not isinstance(swept, str) or swept not in sweeps:
+                    raise refuse(
+                        f"{entry.name} names a sweep of the experiment, not {entry.value}",
+                        entry.line,
+                        entry.col,
+                    )
+        compare = json.loads(settings["compare"]) if "compare" in settings else None
+        units = json.loads(settings["units"]) if "units" in settings else None
+        if units is not None and compare is None:
+            raise refuse("units are compared across models: name them with compare")
+        if units is not None and units == compare:
+            raise refuse("the compared models and the units are different sweeps")
+        prior: tuple[float, ...] = ()
+        if "prior" in settings:
+            if compare is None:
+                raise refuse("a prior is over compared models: name them with compare")
+            values = json.loads(settings["prior"])
+            arms = len(sweeps[compare].values)
+            if (
+                not isinstance(values, list)
+                or len(values) != arms
+                or not all(
+                    isinstance(value, int | float)
+                    and not isinstance(value, bool)
+                    and value > 0
+                    for value in values
+                )
+            ):
+                raise refuse(
+                    f"the prior is a list of {arms} positive numbers, one per arm "
+                    f"of {compare}, not {settings['prior']}"
+                )
+            prior = tuple(float(value) for value in values)
+        planned.append(
+            PlannedEvidence(
+                estimator=estimator.name,
+                options=checked_options(
+                    f"evidence {estimator.name}",
+                    estimator.options,
+                    clause.options,
+                    file,
+                ),
+                compare=compare,
+                units=units,
+                prior=prior,
+                line=clause.line,
+                column=clause.col,
+            )
+        )
+    return tuple(planned)
 
 
 def point_hash(
@@ -827,6 +1070,8 @@ def point_hash(
     seed: int,
     upstream: tuple[tuple[str, str, str], ...] = (),
     reports: tuple[str, ...] = (),
+    evidence: tuple[PlannedEvidence, ...] = (),
+    nulls: tuple[PlannedNull, ...] = (),
 ) -> str:
     """The hash of one run of an experiment.
 
@@ -853,6 +1098,12 @@ def point_hash(
     reports : tuple[str, ...]
         The names of the values a fit evaluates at each draw and
         summarizes, in order.
+    evidence : tuple[PlannedEvidence, ...]
+        The evidence estimators and their options.
+    nulls : tuple[PlannedNull, ...]
+        The resampling nulls: each one's name, computations' digest, and
+        options other than ``chunk``, which changes how many elements one
+        pass evaluates and not the result.
 
     Returns
     -------
@@ -898,6 +1149,26 @@ def point_hash(
         inputs["upstream"] = cast(CoreJson, sorted(list(item) for item in upstream))
     if reports:
         inputs["reports"] = cast(CoreJson, list(reports))
+    if evidence:
+        inputs["evidence"] = cast(
+            CoreJson,
+            sorted(
+                [item.estimator, [[o.name, o.value] for o in item.options]]
+                for item in evidence
+            ),
+        )
+    if nulls:
+        inputs["nulls"] = cast(
+            CoreJson,
+            sorted(
+                [
+                    item.source.name,
+                    item.digest,
+                    [[o.name, o.value] for o in item.options if o.name != "chunk"],
+                ]
+                for item in nulls
+            ),
+        )
     return tagged_digest("experiment-point", cast(CoreJson, inputs))
 
 
@@ -2011,7 +2282,7 @@ def _plan(
         reading=(*reading, me),
         planned=planned,
     )
-    module, stages = check_experiment_bindings(
+    scope = check_experiment_scope(
         module,
         flat.module,
         file,
@@ -2023,7 +2294,27 @@ def _plan(
             if item.value_type is not None
         },
     )
-    preparation_inputs = {name for stage in stages for name in stage.arguments}
+    module, stages = scope.module, scope.stages
+    nulls = tuple(
+        item.with_(
+            options=tuple(
+                ExperimentValue(name=option.name, value=option.value)
+                for option in _seeded(
+                    checked_options(
+                        f"null {item.source.name}",
+                        NULL_OPTIONS,
+                        item.source.options,
+                        file,
+                    ),
+                    experiment.seed,
+                )
+            )
+        )
+        for item in scope.nulls
+    )
+    preparation_inputs = {name for stage in stages for name in stage.arguments} | {
+        name for item in nulls for name in item.arguments
+    }
     prepared_fields = {stage.source.binder.name for stage in stages}
     # a sweep the entry does not take may still index the points of an
     # experiment it reads, which sweeps the same name
@@ -2150,6 +2441,7 @@ def _plan(
     fixed = tuple(
         PointValue(name=item.name, value=item.value) for item in experiment.fixed
     )
+    evidence = _evidence(experiment, method.kind, file)
     points: list[ExperimentPoint] = []
     sweeps = experiment.sweeps
     for position, index in enumerate(
@@ -2180,6 +2472,8 @@ def _plan(
                         for item, source in zip(upstreams, upstream_plans, strict=True)
                     ),
                     reports=tuple(item.name for item in reports),
+                    evidence=evidence,
+                    nulls=nulls,
                 ),
             )
         )
@@ -2215,6 +2509,8 @@ def _plan(
         indexing=indexing,
         reports=reports,
         report_entry=report_entry,
+        evidence=evidence,
+        nulls=nulls,
     )
     planned[(me.file, me.name)] = plan
     return plan
@@ -2228,6 +2524,7 @@ __all__ = [
     "ExperimentPoint",
     "ExperimentRef",
     "PlannedData",
+    "PlannedEvidence",
     "PlannedReport",
     "PlannedUpstream",
     "PointValue",

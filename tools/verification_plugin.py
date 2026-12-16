@@ -315,6 +315,13 @@ class JobPlugin:
         """
         spent = self._ran.get(report.nodeid, 0.0)
         self._ran[report.nodeid] = round(spent + report.duration, 3)
+        if report.failed:
+            terminal = self._config.pluginmanager.get_plugin("terminalreporter")
+            if terminal is not None:
+                terminal.write_line(
+                    f"{report.nodeid} failed during {report.when}", red=True
+                )
+                sys.stdout.flush()
         if report.skipped and not hasattr(report, "wasxfail"):
             reason = report.longrepr
             self._skipped[report.nodeid] = (

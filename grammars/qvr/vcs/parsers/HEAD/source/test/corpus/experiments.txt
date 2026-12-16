@@ -219,3 +219,122 @@ experiment fit_channel
           (integer))))
     (experiment_seed
       (integer))))
+
+==================
+Experiment evidence and resampling null clauses
+==================
+
+experiment compare
+    program regression
+    infer laplace(draws = 200)
+    seed 3
+    sweep model in [0, 1]
+    evidence laplace(iterations = 500) [compare = model, units = subject]
+    evidence smc
+    null t over g in sign_flips[4]() = mean(g * y)
+    null max_t(draws = 1000, seed = 7) over g in permutations[8]() <- tstat(y, g)
+
+---
+
+(source_file
+  (experiment_decl
+    (identifier)
+    (experiment_program
+      (identifier))
+    (experiment_infer
+      (identifier)
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer))))
+    (experiment_seed
+      (integer))
+    (experiment_sweep
+      (identifier)
+      (option_list
+        (signed_number
+          (integer))
+        (signed_number
+          (integer))))
+    (experiment_evidence
+      (identifier)
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer)))
+      (option_block
+        (option_entry
+          (identifier)
+          (identifier))
+        (option_entry
+          (identifier)
+          (identifier))))
+    (experiment_evidence
+      (identifier))
+    (experiment_null
+      (identifier)
+      (identifier)
+      (qiec_constructor_value
+        (identifier)
+        (qiec_static_argument
+          (qiec_index_literal
+            (integer))))
+      (let_call
+        (identifier)
+        (let_binop
+          (let_var
+            (identifier))
+          (let_var
+            (identifier)))))
+    (experiment_null
+      (identifier)
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer)))
+      (option_entry
+        (identifier)
+        (signed_number
+          (integer)))
+      (identifier)
+      (qiec_constructor_value
+        (identifier)
+        (qiec_static_argument
+          (qiec_index_literal
+            (integer))))
+      (qiec_call_computation
+        (identifier)
+        (let_var
+          (identifier))
+        (let_var
+          (identifier))))))
+
+==================
+Evidence and null stay names outside experiment clauses
+==================
+
+define evidence(null : Int) : Int !{} =
+    let over = null
+    return over
+
+---
+
+(source_file
+  (computation_decl
+    (identifier)
+    (qiec_value_parameter
+      (identifier)
+      (qiec_type_name
+        (identifier)))
+    (qiec_type_name
+      (identifier))
+    (qiec_effect_row
+      (qiec_effect_row_literal))
+    (qiec_pure_binding
+      (qiec_local_binding
+        (identifier))
+      (let_var
+        (identifier))
+      (qiec_return_computation
+        (let_var
+          (identifier))))))

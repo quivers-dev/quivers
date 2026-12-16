@@ -11,7 +11,7 @@ export function accepts(minimum, version) {
 
 export const graphNodeKey = node => node.uri + "|" + (node.version || "");
 
-export function neighborDependencies(incoming, outgoing, releaseFor) {
+export function neighborDependencies(incoming, outgoing, releaseFor, lineageOf = uri => uri) {
     const visible = new Map([...outgoing, ...incoming].map(node => [graphNodeKey(node), node]));
     const byPackage = new Map();
     for (const node of visible.values()) {
@@ -21,7 +21,8 @@ export function neighborDependencies(incoming, outgoing, releaseFor) {
     const edges = [];
     for (const [fromKey, node] of visible) {
         const seen = new Set([fromKey]);
-        for (const { package: to, minimum } of releaseFor(node)?.dependencies ?? []) {
+        for (const { package: declared, minimum } of releaseFor(node)?.dependencies ?? []) {
+            const to = byPackage.has(declared) ? declared : lineageOf(declared);
             for (const target of byPackage.get(to) ?? []) {
                 const toKey = graphNodeKey(target);
                 if (seen.has(toKey) || (target.version && !accepts(minimum, target.version))) continue;
@@ -33,19 +34,23 @@ export function neighborDependencies(incoming, outgoing, releaseFor) {
     return edges;
 }
 
-export function packageGraph(item, release, catalog) {
+// lineageOf maps a publication to the head of its lineage, so a dependency
+// declared on a predecessor publication reaches the package it moved to.
+export function packageGraph(item, release, catalog, lineageOf = uri => uri) {
     const items = new Map(Array.from(catalog, other => [other.uri, other]));
     const outgoing = release.dependencies.map(d => {
-        const dependency = items.get(d.package)?.versions.find(version => !version.yanked && accepts(d.minimum, version.version));
-        return { ...reference(d.package), minimum: d.minimum, version: dependency?.version };
+        const uri = items.has(lineageOf(d.package)) ? lineageOf(d.package) : d.package;
+        const dependency = items.get(uri)?.versions.find(version => !version.yanked && accepts(d.minimum, version.version));
+        return { ...reference(uri), minimum: d.minimum, version: dependency?.version };
     });
     const incoming = [];
+    const own = lineageOf(item.uri);
     for (const other of items.values()) {
-        if (other.uri === item.uri) continue;
+        if (other.uri === item.uri || lineageOf(other.uri) === own) continue;
         // A newer release may have dropped the dependency or changed its publisher.
         for (const consumer of other.versions) {
             if (consumer.yanked) continue;
-            const declaration = consumer.dependencies.find(d => d.package === item.uri && accepts(d.minimum, release.version));
+            const declaration = consumer.dependencies.find(d => lineageOf(d.package) === own && accepts(d.minimum, release.version));
             if (declaration) {
                 incoming.push({ uri: other.uri, name: other.name, did: other.did,
                     version: consumer.version, minimum: declaration.minimum });
@@ -57,7 +62,7 @@ export function packageGraph(item, release, catalog) {
     incoming.sort(order);
     outgoing.sort(order);
     const edges = neighborDependencies(incoming, outgoing, node =>
-        items.get(node.uri)?.versions.find(version => version.version === node.version));
+        items.get(node.uri)?.versions.find(version => version.version === node.version), lineageOf);
     return { center: { name: item.name, version: release.version, did: item.did, uri: item.uri },
         incoming, outgoing, edges };
 }

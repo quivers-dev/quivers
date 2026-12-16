@@ -37,8 +37,8 @@ not meet its checks.
 #
 # scan(sv_step, init=h0) runs the step at every position of the input
 # sequence (one entry per return; the entries themselves are unused),
-# starting from h_0. The step draws h at every position, addressed h@0,
-# h@1, ..., and observes the return r there.
+# starting from h_0. The step draws h at every position, one site h
+# stacked over the positions, and observes the return r there.
 #
 # Reference: [Kim, Shephard, and Chib 1998](https://doi.org/10.1111/1467-937X.00050).
 
@@ -77,9 +77,9 @@ r_t &\sim \mathcal{N}\bigl(0, \exp(h_t / 2)\bigr),
 \end{aligned}
 $$
 
-with $h_{-1}$ the start, the site `h0`, and $h_t$ the site `h@t`, under priors $\mu \sim \mathcal{N}(0, 10)$, $\phi \sim \mathrm{Uniform}(-1, 1)$, and $\sigma_h \sim \mathrm{HalfCauchy}(2.5)$. A volatile stretch has large returns even though their expected value is zero: raising $h_t$ widens the return distribution at $t$ without moving its center, and $\phi$ near one makes such stretches persist. The start is drawn from the autoregression's stationary distribution, whose standard deviation is $\sigma_h / \sqrt{1 - \phi^2}$, so the series has no transient at its beginning [@kim1998volatility].
+with $h_{-1}$ the start, the site `h0`, and $h_t$ entry $t$ of the stacked site `h`, under priors $\mu \sim \mathcal{N}(0, 10)$, $\phi \sim \mathrm{Uniform}(-1, 1)$, and $\sigma_h \sim \mathrm{HalfCauchy}(2.5)$. A volatile stretch has large returns even though their expected value is zero: raising $h_t$ widens the return distribution at $t$ without moving its center, and $\phi$ near one makes such stretches persist. The start is drawn from the autoregression's stationary distribution, whose standard deviation is $\sigma_h / \sqrt{1 - \phi^2}$, so the series has no transient at its beginning [@kim1998volatility].
 
-Each input row is one run: a series of $T$ positions whose entries the cell ignores (the entries `u_t` are unused, but the sequence length determines the number of steps), with the returns observed at the sites `r@0`, `r@1`, and so on and the log-volatilities drawn at `h@0`, `h@1`, and so on.
+Each input row is one run: a series of $T$ positions whose entries the cell ignores (the entries `u_t` are unused, but the sequence length determines the number of steps), with the returns observed at the stacked site `r` and the log-volatilities drawn at the stacked site `h`, each of shape `(runs, T, 1)`. [`Program.run`][quivers.program.Program.run] takes the log-volatility trajectory for one run under `h`, with shape `(T, 1)`.
 
 ## Walkthrough
 
@@ -123,7 +123,7 @@ def oracle(values, r, start_from_zero=False):
     )
     previous = torch.zeros_like(h0) if start_from_zero else h0
     for t in range(r.shape[0]):
-        h = values[f"h@{t}"]
+        h = values["h"][t]
         total = total + D.Normal(mu + phi * (previous - mu), sigma).log_prob(h)
         total = total + D.Normal(0.0, torch.exp(0.5 * h)).log_prob(r[t])
         previous = h
@@ -138,10 +138,10 @@ torch.manual_seed(1)
 recorded = trace(
     program.morphism,
     torch.zeros(1, steps, 1),
-    observations={f"r@{t}": r[:, t] for t in range(steps)},
+    observations={"r": r},
 )
-names = ["mu", "phi", "sigma_h", "h0", *(f"h@{t}" for t in range(steps))]
-values = {name: recorded.sites[name].value.reshape(()).double() for name in names}
+values = {name: recorded.sites[name].value.reshape(()).double() for name in ("mu", "phi", "sigma_h", "h0")}
+values["h"] = recorded.sites["h"].value.reshape(steps).double()
 expected = float(oracle(values, r.reshape(steps).double()))
 wrong = float(oracle(values, r.reshape(steps).double(), start_from_zero=True))
 got = float(recorded.log_joint)
@@ -154,13 +154,11 @@ fixed = {
     "phi": torch.tensor(0.85, dtype=torch.float64),
     "sigma_h": torch.tensor(0.3, dtype=torch.float64),
     "h0": torch.tensor(-0.2, dtype=torch.float64),
+    "h": 0.5 * torch.randn(steps, generator=generator, dtype=torch.float64),
 }
-for t in range(steps):
-    fixed[f"h@{t}"] = 0.5 * torch.randn((), generator=generator, dtype=torch.float64)
 returns = torch.randn(steps, generator=generator, dtype=torch.float64)
-sites = {name: float(value) for name, value in fixed.items()}
-for t in range(steps):
-    sites[f"h@{t}"] = (float(fixed[f"h@{t}"]),)
+sites = {name: float(fixed[name]) for name in ("mu", "phi", "sigma_h", "h0")}
+sites["h"] = tuple((float(state),) for state in fixed["h"])
 run = program.run(
     "stochastic_volatility",
     data={"val": tuple((0.0,) for _ in range(steps)), "r": tuple((float(v),) for v in returns)},

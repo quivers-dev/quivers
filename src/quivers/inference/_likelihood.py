@@ -7,6 +7,8 @@ holds no other row, and the units have log likelihoods in every case.
 """
 
 from collections.abc import Iterable, Iterator
+from itertools import chain
+from math import prod
 
 import didactic.api as dx
 import torch
@@ -63,13 +65,42 @@ def observation_sites(
         are omitted so each consumer can provide its own capability error.
     """
     current: dict[str, list[SampleSite]] = {}
-    for name, site in recorded.sites.items():
+    for name, site in chain(recorded.sites.items(), recorded.occurrences.items()):
         if site.sampleable is None:
             continue
         selected = selected_name(name, names)
         if selected in names:
             current.setdefault(selected, []).append(site)
     return {name: tuple(sites) for name, sites in current.items()}
+
+
+def _stack_response_occurrences(
+    recorded: Trace, name: str, values: list[torch.Tensor]
+) -> torch.Tensor:
+    """Put a response's retained occurrences ahead of its native axes.
+
+    Parameters
+    ----------
+    recorded
+        The replayed trace with each stacked site's occurrence shape.
+    name
+        The requested name or exact occurrence label.
+    values
+        The selected moments or scores in visit order.
+
+    Returns
+    -------
+    torch.Tensor
+        The response tensor. All occurrences form the original loop
+        axes. An exact selector leaves the native tensor unchanged.
+    """
+    site = recorded.sites.get(name)
+    if site is not None and site.occurrence_shape:
+        stacked = torch.stack(values)
+        if len(values) == prod(site.occurrence_shape):
+            return stacked.reshape(*site.occurrence_shape, *stacked.shape[1:])
+        return stacked
+    return values[0] if len(values) == 1 else torch.stack(values)
 
 
 def _site_log_likelihood(site: SampleSite) -> torch.Tensor:
@@ -228,9 +259,7 @@ def row_log_likelihood(
                 add(label, name, units.row_log_likelihood(label))
     _require_scored(observations, scored)
     return {
-        name: next(iter(own.values()))
-        if len(own) == 1
-        else torch.stack([*own.values()])
+        name: _stack_response_occurrences(recorded, name, list(own.values()))
         for name, own in scored.items()
     }
 

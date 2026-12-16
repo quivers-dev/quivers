@@ -11,14 +11,26 @@ from typing import cast
 import didactic.api as dx
 import torch
 
-from quivers.dsl.ast_nodes import Module, QiecCallComputation, QiecReturnComputation
-from quivers.dsl.ast_nodes.experiments import ExperimentBinding, ExperimentDecl
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
+
+from quivers.dsl.ast_nodes import (
+    Module,
+    QiecCallComputation,
+    QiecLocalBinding,
+    QiecReturnComputation,
+)
+from quivers.dsl.ast_nodes.experiments import (
+    ExperimentBinding,
+    ExperimentDecl,
+    ExperimentNull,
+)
 from quivers.dsl._row_elaboration import match_static
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import QvrQiecSource, _Elaborator
 from quivers.dsl.row_inference import InferenceError, _Inference
 from quivers.experiments._dependencies import content_path
 from quivers.experiments.data import checked_data_reader
+from quivers.experiments._nulls import PlannedNull, lower_nulls
 from quivers.experiments.errors import ExperimentError
 from quivers.incremental.fits import FitCacheError, value_digest
 from quivers.modeling._artifact_codec import _Codec
@@ -26,7 +38,7 @@ from quivers.incremental.store import ArtifactStore, StoreError
 from quivers.qiec.axes import named_dimensions, tensor_axes
 from quivers.qiec.axis_data import ModuleDeclarations, align_value
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.content_hash import ModuleContent, tagged_digest
+from quivers.qiec.content_hash import CoreJson, ModuleContent, tagged_digest
 from quivers.qiec.checking import CheckContext, KernelError, infer_computation
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.elimination import free_locals, nodes
@@ -72,6 +84,12 @@ class PlannedPreparation(dx.Model):
     arguments: tuple[str, ...]
     entry: str
     digest: str
+
+
+def _null_error(file: str, step: ExperimentBinding, message: str) -> ExperimentError:
+    return ExperimentError(
+        "experiment-null", message, file=file, line=step.line, column=step.col
+    )
 
 
 def _error(file: str, step: ExperimentBinding, message: str) -> ExperimentError:
@@ -242,6 +260,27 @@ class _Bindings:
         )
 
 
+class ExperimentScope(ValueModel):
+    """The checked computations an experiment adds to its module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module with one computation per let clause and four per null
+        clause.
+    stages : tuple[PlannedPreparation, ...]
+        The let clauses' stages, in order.
+    nulls : tuple[PlannedNull, ...]
+        The null clauses' plans, in order.
+    """
+
+    module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    stages: tuple[PlannedPreparation, ...] = ()
+    nulls: tuple[PlannedNull, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
 def check_experiment_bindings(
     module: QiecModule,
     syntax: Module,
@@ -251,7 +290,54 @@ def check_experiment_bindings(
     entry: str | None = None,
     upstream_types: Mapping[str, TypeExpr] | None = None,
 ) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
-    """Check the experiment's let clauses using declarations and literals only.
+    """Check the experiment's let and null clauses, returning the lets' stages.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module the entry runs in.
+    syntax : Module
+        The module's syntax, which the clauses' expressions are read in.
+    file : str
+        The file declaring the experiment, for diagnostics.
+    experiment : ExperimentDecl
+        The experiment.
+    entry : str | None
+        The entry it runs, when it is not the ``program`` clause's.
+    upstream_types : Mapping[str, TypeExpr] | None
+        The checked type of each value an upstream data clause binds.
+
+    Returns
+    -------
+    tuple[QiecModule, tuple[PlannedPreparation, ...]]
+        The module with the clauses' computations, and the lets' stages.
+
+    Raises
+    ------
+    ExperimentError
+        As `check_experiment_scope` raises.
+    """
+    scope = check_experiment_scope(
+        module,
+        syntax,
+        file,
+        experiment,
+        entry=entry,
+        upstream_types=upstream_types,
+    )
+    return scope.module, scope.stages
+
+
+def check_experiment_scope(
+    module: QiecModule,
+    syntax: Module,
+    file: str,
+    experiment: ExperimentDecl,
+    *,
+    entry: str | None = None,
+    upstream_types: Mapping[str, TypeExpr] | None = None,
+) -> ExperimentScope:
+    """Check the experiment's let and null clauses using declarations and literals only.
 
     Parameters
     ----------
@@ -273,15 +359,16 @@ def check_experiment_bindings(
 
     Returns
     -------
-    tuple[QiecModule, tuple[PlannedPreparation, ...]]
-        The module with one computation per let clause, and the clauses'
-        stages in order.
+    ExperimentScope
+        The module with one computation per let clause and four per null
+        clause, the lets' stages, and the nulls' plans.
 
     Raises
     ------
     ExperimentError
         If the entry is not in the module, a typed input's type differs
-        from the parameter it fills, or a let clause does not check.
+        from the parameter it fills, or a let or null clause does not
+        check.
     """
     target_name = experiment.program if entry is None else entry
     program = next((item for item in module.entries if item.name == target_name), None)
@@ -355,6 +442,7 @@ def check_experiment_bindings(
         syntax,
         file,
         experiment.bindings,
+        experiment.nulls,
         {
             item.name
             for item in (
@@ -377,14 +465,49 @@ def plan_preparation(
     syntax: Module,
     file: str,
     preparation: tuple[ExperimentBinding, ...],
+    nulls: tuple[ExperimentNull, ...],
     inputs: set[str],
     parameters: Mapping[str, TypeExpr],
     literals: Mapping[str, tuple[str, ...]],
     source_types: Mapping[str, TypeExpr],
-) -> tuple[QiecModule, tuple[PlannedPreparation, ...]]:
-    """Check each RHS as an ordinary pure QIEC fragment with its exact inputs."""
-    if not preparation:
-        return module, ()
+) -> ExperimentScope:
+    """Check each let RHS and each null clause as pure QIEC with its exact inputs.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module.
+    syntax : Module
+        The module's syntax.
+    file : str
+        The experiment's file.
+    preparation : tuple[ExperimentBinding, ...]
+        The let clauses, in order.
+    nulls : tuple[ExperimentNull, ...]
+        The null clauses, in order.
+    inputs : set[str]
+        The names the experiment's data, fixed, and swept values bind.
+    parameters : Mapping[str, TypeExpr]
+        The entry's parameter types.
+    literals : Mapping[str, tuple[str, ...]]
+        The literal values of each fixed or swept name.
+    source_types : Mapping[str, TypeExpr]
+        The checked types of data read by typed readers or upstreams.
+
+    Returns
+    -------
+    ExperimentScope
+        The module with the clauses' computations, the lets' stages, and
+        the nulls' plans.
+
+    Raises
+    ------
+    ExperimentError
+        If a let is defined twice, does not check, or is unused, or a null
+        clause does not check.
+    """
+    if not preparation and not nulls:
+        return ExperimentScope(module=module)
     checker = _Bindings(syntax, module, file)
     annotations = {}
     produced = set(inputs)
@@ -424,12 +547,33 @@ def plan_preparation(
         used.update(item.name for item in computation.parameters)
         computations.append(computation)
 
+    def lower_null(
+        step: ExperimentBinding,
+        types: Mapping[str, TypeExpr],
+        expected: TypeExpr | None,
+        entry: str,
+    ) -> NamedComputation:
+        try:
+            return checker.lower(step, types, expected, entry)
+        except QiecDiagnosticError as error:
+            raise _null_error(file, step, error.message) from error
+        except (KernelError, dx.ValidationError) as error:
+            raise _null_error(file, step, str(error)) from error
+        except ExperimentError as error:
+            raise _null_error(file, step, error.message) from error
+
+    lowered = lower_nulls(lower_null, nulls, types, occupied, file)
+    for item in lowered.nulls:
+        used.update(item.arguments)
+
     for step in preparation:
         if step.binder.name not in used:
             raise _error(
                 file, step, f"experiment binding {step.binder.name!r} is unused"
             )
-    module = module.with_(computations=(*module.computations, *computations))
+    module = module.with_(
+        computations=(*module.computations, *computations, *lowered.computations)
+    )
     opaque = {
         item.id: item.name
         for item in module.handlers
@@ -449,15 +593,60 @@ def plan_preparation(
                     "experiment bindings require declared handler semantics for "
                     + ", ".join(names),
                 )
+        for item in lowered.nulls:
+            names = sorted(
+                opaque[handler]
+                for entry in (item.size, item.observed, item.exact, item.random)
+                for handler in reached_handlers(
+                    module,
+                    next(c.id for c in lowered.computations if c.name == entry),
+                )
+                if handler in opaque
+            )
+            if names:
+                raise _null_error(
+                    file,
+                    ExperimentBinding(
+                        binder=QiecLocalBinding(name=item.source.name),
+                        rhs=item.source.statistic,
+                        line=item.source.line,
+                        col=item.source.col,
+                    ),
+                    "a null requires declared handler semantics for "
+                    + ", ".join(sorted(set(names))),
+                )
     content = ModuleContent(module)
-    return module, tuple(
-        PlannedPreparation(
-            source=step,
-            arguments=tuple(item.name for item in computation.parameters),
-            entry=computation.name,
-            digest=content.hashes.declaration("computation", computation.name).hash,
-        )
-        for step, computation in zip(preparation, computations, strict=True)
+    return ExperimentScope(
+        module=module,
+        stages=tuple(
+            PlannedPreparation(
+                source=step,
+                arguments=tuple(item.name for item in computation.parameters),
+                entry=computation.name,
+                digest=content.hashes.declaration("computation", computation.name).hash,
+            )
+            for step, computation in zip(preparation, computations, strict=True)
+        ),
+        nulls=tuple(
+            item.with_(
+                digest=tagged_digest(
+                    "experiment-null/v1",
+                    cast(
+                        CoreJson,
+                        [
+                            content.hashes.declaration("computation", entry).hash
+                            for entry in (
+                                item.size,
+                                item.observed,
+                                item.exact,
+                                item.random,
+                            )
+                        ],
+                    ),
+                )
+            )
+            for item in lowered.nulls
+        ),
     )
 
 

@@ -10,7 +10,7 @@ each kind, reading git repositories through the project cache.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import didactic.api as dx
 
@@ -26,11 +26,14 @@ from quivers.packages.git import GitCache
 from quivers.packages.lockfile import LockedData, LockedModule, SourceKind
 from quivers.packages.manifest import (
     MANIFEST_NAME,
+    WORKSPACE_MANIFEST_NAME,
     Manifest,
     ManifestError,
+    inherit_workspaces,
     parse_manifest,
+    parse_workspace_manifest,
     package_directory,
-    read_manifest,
+    read_member_manifest,
 )
 from quivers.packages.versions import Version
 
@@ -111,6 +114,21 @@ class Package(dx.Model):
         """
         return Path(self.directory) / self.manifest.source
 
+    def contains_module(self, path: tuple[str, ...]) -> bool:
+        """Whether a path belongs to this package before checking its source file.
+
+        A nested manifest starts its own project, even under this package's
+        namespace directory.
+        """
+        if not path or path[0] != self.name:
+            return False
+        directory = self.module_root()
+        for name in path[:-1]:
+            directory /= name
+            if (directory / MANIFEST_NAME).is_file():
+                return False
+        return ".".join(path) not in self.manifest.disabled_modules
+
     def module_paths(self) -> tuple[str, ...]:
         """Every QVR and literate QVR module in the package namespace.
 
@@ -124,8 +142,13 @@ class Package(dx.Model):
         found: set[str] = set()
         candidates = [root / (self.name + suffix) for suffix in MODULE_SUFFIXES]
         if namespace.is_dir():
-            for suffix in MODULE_SUFFIXES:
-                candidates.extend(namespace.rglob("*" + suffix))
+            for directory, children, names in namespace.walk():
+                if MANIFEST_NAME in names and (directory / MANIFEST_NAME).is_file():
+                    children.clear()
+                    continue
+                candidates.extend(
+                    directory / name for name in names if name.endswith(MODULE_SUFFIXES)
+                )
 
         for file in candidates:
             if not file.is_file():
@@ -224,9 +247,9 @@ class PackageSources:
             If its manifest is missing or malformed.
         """
         return Package(
-            manifest=(self.root_manifest or read_manifest(self.root)).select_features(
-                features
-            ),
+            manifest=(
+                self.root_manifest or read_member_manifest(self.root)
+            ).select_features(features),
             directory=str(self.root),
             source="path",
         )
@@ -252,7 +275,7 @@ class PackageSources:
         resolved = directory.resolve()
         relative = Path(_relative(resolved, self.root))
         return Package(
-            manifest=read_manifest(resolved).select_features(),
+            manifest=read_member_manifest(resolved).select_features(),
             directory=str(resolved),
             source="path",
             location=relative.as_posix(),
@@ -284,7 +307,18 @@ class PackageSources:
         where = f"{url} at {commit[:12]}: {MANIFEST_NAME}"
         if text is None:
             raise ManifestError(f"{where} does not exist: the repository is no package")
-        return parse_manifest(text, where=where).select_features()
+        manifest = parse_manifest(text, where=where)
+        workspace_text = self.cache.read(url, commit, WORKSPACE_MANIFEST_NAME)
+        if workspace_text is not None:
+            here = f"{url} at {commit[:12]}: {WORKSPACE_MANIFEST_NAME}"
+            workspace = parse_workspace_manifest(workspace_text, where=here)
+            if any(
+                PurePosixPath(member).as_posix() == "." for member in workspace.members
+            ):
+                manifest = inherit_workspaces(
+                    manifest, workspace.workspaces, where=here
+                )
+        return manifest.select_features()
 
     def git(
         self,
@@ -323,7 +357,7 @@ class PackageSources:
         """
         directory = package_directory(self.cache.checkout(url, commit), subdir)
         return Package(
-            manifest=read_manifest(directory).select_features(),
+            manifest=read_member_manifest(directory).select_features(),
             directory=str(directory),
             source=source,
             location=url,

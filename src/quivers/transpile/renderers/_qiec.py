@@ -12,6 +12,7 @@ import json
 import pathlib
 import re
 from collections.abc import Callable
+from typing import NamedTuple
 
 import panproto
 
@@ -29,6 +30,7 @@ from quivers.transpile.family_spelling import (
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
+    LetExprImaginary,
     LetExprLiteral,
     LetExprNode,
     LetExprUnaryOp,
@@ -42,11 +44,15 @@ from quivers.transpile._builtin_spellings import (
     spell_builtin,
 )
 from quivers.transpile.ir import (
+    CSPositive,
+    CSUnitInterval,
     IRCall,
     IRMarginalize,
+    IRNativeLaw,
     IRNode,
     IRProgram,
     IRQiecValueExpr,
+    native_laws,
 )
 from quivers.transpile.renderers._python_helpers import (
     PyCtx,
@@ -86,14 +92,17 @@ from quivers.transpile.qiec_ir import (
     IRQiecTableMap,
     IRQiecComprehension,
     IRQiecDistributionValue,
+    IRQiecIndexFold,
+    IRQiecLoop,
     IRQiecLetValue,
     IRQiecReduction,
     IRQiecRowwise,
-    IRQiecCholeskyFactor,
+    IRQiecTensorKernel,
     IRQiecGather,
     IRQiecKernelMatrix,
     IRQiecLogDensity,
     IRQiecLogMass,
+    IRQiecBijectorValue,
     IRQiecConditionalValue,
     IRQiecSegmentSum,
     IRQiecWeightSum,
@@ -215,9 +224,17 @@ def render_computations_dynamic(
         If the target lacks a capability a computation needs.
     """
     module = ir.module
+    public_target = qiec_target_name(target)
+    if public_target == "pymc":
+        computations = {item.id.text: item for item in module.computations}
+        for law in native_laws(ir.body):
+            computations.setdefault(law.density.id.text, law.density)
+            for member in (law.sampler, law.adjustment, *law.guards):
+                if member is not None:
+                    computations.setdefault(member.id.text, member)
+        module = module.with_(computations=tuple(computations.values()))
     if not _runtime_computations(module):
         return
-    public_target = qiec_target_name(target)
     diagnostics = analyze_qiec_capabilities(module, public_target)
     if diagnostics:
         raise UnsupportedConstruct(
@@ -329,7 +346,7 @@ def _callee_ids(node: IRQiecComputation) -> list[str]:
     elif isinstance(node, IRQiecIf):
         found.extend(_callee_ids(node.then))
         found.extend(_callee_ids(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
+    elif isinstance(node, IRQiecNewInstance | IRQiecMask | IRQiecLoop):
         found.extend(_callee_ids(node.body))
     return found
 
@@ -1436,7 +1453,7 @@ def _free_runtime_capture(
         elif isinstance(item, IRQiecTensorValue):
             for entry in item.items:
                 value(entry, locally_bound)
-        elif isinstance(item, IRQiecDistributionValue):
+        elif isinstance(item, IRQiecDistributionValue | IRQiecBijectorValue):
             for argument in item.arguments:
                 value(argument.value, locally_bound)
         elif isinstance(item, IRQiecConditionalValue):
@@ -1455,6 +1472,8 @@ def _free_runtime_capture(
             value(item.value, locally_bound)
         elif isinstance(item, IRQiecKernelMatrix):
             value(item.inputs, locally_bound)
+            value(item.length_scale, locally_bound)
+            value(item.amplitude, locally_bound)
         elif isinstance(item, IRQiecAffineMap):
             value(item.weight, locally_bound)
             value(item.bias, locally_bound)
@@ -1463,10 +1482,16 @@ def _free_runtime_capture(
         elif isinstance(item, IRQiecTableMap):
             value(item.table, locally_bound)
             value(item.index, locally_bound)
-        elif isinstance(item, IRQiecReduction | IRQiecRowwise | IRQiecCholeskyFactor):
+        elif isinstance(item, IRQiecReduction | IRQiecRowwise):
             value(item.value, locally_bound)
+        elif isinstance(item, IRQiecTensorKernel):
+            for argument in item.arguments:
+                value(argument, locally_bound)
         elif isinstance(item, IRQiecComprehension):
             value(item.body, locally_bound | {item.binder.name})
+        elif isinstance(item, IRQiecIndexFold):
+            value(item.initial, locally_bound)
+            value(item.body, locally_bound | {item.state.name, item.index.name})
         elif isinstance(item, IRQiecLetValue):
             for binding in item.bindings:
                 value(binding.value, locally_bound)
@@ -1508,6 +1533,9 @@ def _free_runtime_capture(
                 value(argument, locally_bound)
         elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             computation(item.body, locally_bound)
+        elif isinstance(item, IRQiecLoop):
+            value(item.initial, locally_bound)
+            computation(item.body, locally_bound | {item.state.name, item.index.name})
 
     computation(node, bound)
     return tuple(sorted(locals_)), tuple(sorted(attachments))
@@ -1539,6 +1567,9 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
             found.add(item.name)
             for argument in item.arguments:
                 value(argument.value)
+        elif isinstance(item, IRQiecBijectorValue):
+            for argument in item.arguments:
+                value(argument.value)
         elif isinstance(item, IRQiecConditionalValue):
             value(item.condition)
             value(item.then)
@@ -1555,6 +1586,8 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
             value(item.value)
         elif isinstance(item, IRQiecKernelMatrix):
             value(item.inputs)
+            value(item.length_scale)
+            value(item.amplitude)
         elif isinstance(item, IRQiecAffineMap):
             value(item.weight)
             value(item.bias)
@@ -1563,9 +1596,15 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
         elif isinstance(item, IRQiecTableMap):
             value(item.table)
             value(item.index)
-        elif isinstance(item, IRQiecReduction | IRQiecRowwise | IRQiecCholeskyFactor):
+        elif isinstance(item, IRQiecReduction | IRQiecRowwise):
             value(item.value)
+        elif isinstance(item, IRQiecTensorKernel):
+            for argument in item.arguments:
+                value(argument)
         elif isinstance(item, IRQiecComprehension):
+            value(item.body)
+        elif isinstance(item, IRQiecIndexFold):
+            value(item.initial)
             value(item.body)
         elif isinstance(item, IRQiecLetValue):
             for binding in item.bindings:
@@ -1616,9 +1655,16 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
                 value(argument)
         elif isinstance(item, IRQiecNewInstance | IRQiecMask):
             computation(item.body)
+        elif isinstance(item, IRQiecLoop):
+            value(item.initial)
+            computation(item.body)
 
     for named in _runtime_computations(module):
         computation(named.body)
+    for law in native_laws(ir.body):
+        for member in (law.density, law.sampler, law.adjustment, *law.guards):
+            if member is not None:
+                computation(member.body)
     for handler in module.handlers:
         if handler.implementation != "authored":
             continue
@@ -1732,6 +1778,27 @@ def _extent_literal(term: IRQiecStatic) -> int:
     raise UnsupportedConstruct("qvr-lower", ["qiec:open-extent"])
 
 
+def _runtime_extent(term: IRQiecStatic, data: Callable[[object], str]) -> str:
+    """An extent a host runtime reads as a number when a loop starts.
+
+    Parameters
+    ----------
+    term : IRQiecStatic
+        The extent.
+    data : Callable[[object], str]
+        Renders checked IR data as a literal of the host language.
+
+    Returns
+    -------
+    str
+        The literal number, or for an open extent the data that the
+        runtime's ``extent`` helper closes over the static environment.
+    """
+    if isinstance(term, IRQiecIndexLiteral) and isinstance(term.value, int):
+        return str(term.value)
+    return data(_ir_data(term))
+
+
 _DISTRIBUTION_ARGUMENT = re.compile(r"\b_qvr_qiec_family_operand_([0-9]+)\b")
 
 
@@ -1841,6 +1908,74 @@ def _branch_static(rendered: str, identifier: str) -> str:
     if "_" in identifier:
         replacement = identifier.replace("static", "branch_static", 1)
     return re.sub(pattern, replacement, rendered)
+
+
+def pymc_native_law_definitions(ir: IRProgram) -> str:
+    """Define PyMC CustomDist callbacks that run the checked law members.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan and its canonical random operation.
+
+    Returns
+    -------
+    str
+        The density and optional symbolic sampler callbacks. The sampler
+        draws unregistered random variables and uses the size PyMC gives
+        the custom distribution.
+    """
+    definitions: list[str] = []
+    laws = native_laws(ir.body)
+    if any(law.sampler is not None for law in laws):
+        definitions.append(
+            "def qvr_native_law_draw(request, size):\n"
+            "    _, law = request['arguments']\n"
+            "    offset = None\n"
+            "    if isinstance(law, _QvrQiecShifted):\n"
+            "        law, offset = law.distribution, law.offset\n"
+            "    shape = pymc.distributions.shape_utils\n"
+            "    draw = law if shape.rv_size_is_none(size) else shape.change_dist_size(law, size)\n"
+            "    return draw if offset is None else draw - offset\n"
+        )
+    for law in laws:
+        name = law.helper_name
+        density = f"{_function_name(law.density)}(*params, value)"
+        if law.adjustment is not None:
+            density += f" + {_function_name(law.adjustment)}(*params, value)"
+        if law.guards:
+            valid = " & ".join(
+                f"{_function_name(guard)}(*params, value)" for guard in law.guards
+            )
+            density = f"pymc.math.switch({valid}, {density}, -np.inf)"
+        elif isinstance(law.support, CSPositive):
+            comparison = ">" if law.support.strict else ">="
+            density = f"pymc.math.switch(value {comparison} 0, {density}, -np.inf)"
+        elif isinstance(law.support, CSUnitInterval):
+            density = (
+                f"pymc.math.switch((value >= 0) & (value <= 1), {density}, -np.inf)"
+            )
+        definitions.append(f"def {name}_logp(value, *params):\n    return {density}\n")
+        if law.sampler is not None:
+            sample_operation, _ = canonical_operations(ir.module)
+            instances = tuple(
+                entry.instance.text for entry in law.sampler.type.effects.entries
+            )
+            handlers = ", ".join(
+                f"{(instance, sample_operation)!r}: "
+                "lambda request: qvr_native_law_draw(request, size)"
+                for instance in instances
+            )
+            sampler = _function_name(law.sampler)
+            parameters = tuple(
+                f"parameter_{index}" for index in range(len(law.parameter_ranks))
+            )
+            arguments = "".join(f"{parameter}, " for parameter in parameters)
+            definitions.append(
+                f"def {name}_dist({', '.join((*parameters, 'size'))}):\n"
+                f"    return {sampler}({arguments}qiec_operations={{{handlers}}})\n"
+            )
+    return "\n".join(definitions)
 
 
 def _case_metadata(node: IRQiecCase) -> dict[str, object]:
@@ -2019,6 +2154,23 @@ def _python_computation(
         )
     if isinstance(node, IRQiecNewInstance):
         return f"_qvr_qiec_instance(lambda: {_python_computation(target, node.body, module)})"
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = (
+            "{"
+            + ", ".join(f"{name!r}: {_local_name(name)}" for name in capture_names)
+            + "}"
+        )
+        return (
+            f"_qvr_qiec_loop(_qvr_qiec_extent({_runtime_extent(node.extent, repr)}, "
+            f"qiec_static), {_python_value(target, node.initial)}, "
+            f"lambda {_local_name(node.state.name)}, {_local_name(node.index.name)}: "
+            f"{_python_computation(target, node.body, module, tail=False)}, "
+            f"{node.collect!r}, "
+            f"_qvr_qiec_capture({captures}, {attachment_ids!r}, qiec_attachments))"
+        )
     if isinstance(node, IRQiecMask):
         return (
             f"_qvr_qiec_mask({node.instance.text!r}, "
@@ -2139,6 +2291,13 @@ def _python_value(target: str, node: IRQiecValue) -> str:
         return (
             f"tuple({_python_value(target, node.body)} for {binder} in "
             f"range({_extent_literal(node.extent)}))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        return (
+            f"_qvr_qiec_fold(_qvr_qiec_extent({_runtime_extent(node.extent, repr)}, "
+            f"qiec_static), {_python_value(target, node.initial)}, "
+            f"lambda {_local_name(node.state.name)}, {_local_name(node.index.name)}: "
+            f"{_python_value(target, node.body)}, {node.collect!r})"
         )
     if isinstance(node, IRQiecLetValue):
         # Assignment expressions bind in order and are read by the later
@@ -2317,6 +2476,26 @@ def _julia_computation(
         return (
             f"_qvr_qiec_instance(() -> {_julia_computation(target, node.body, module)})"
         )
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = _julia_data(
+            {name: f"__QVR_LOCAL__{_local_name(name)}" for name in capture_names}
+        )
+        for name in capture_names:
+            captures = captures.replace(
+                _julia_string(f"__QVR_LOCAL__{_local_name(name)}"),
+                _local_name(name),
+            )
+        return (
+            f"_qvr_qiec_loop(_qvr_qiec_extent({_runtime_extent(node.extent, _julia_data)}, "
+            f"qiec_static), {_julia_value(target, node.initial)}, "
+            f"({_local_name(node.state.name)}, {_local_name(node.index.name)}) -> "
+            f"{_julia_computation(target, node.body, module, tail=False)}, "
+            f"{'true' if node.collect else 'false'}, "
+            f"_qvr_qiec_capture({captures}, {_julia_data(attachment_ids)}, qiec_attachments))"
+        )
     if isinstance(node, IRQiecCase):
         pairs = []
         for branch in node.branches:
@@ -2408,6 +2587,13 @@ def _julia_value(target: str, node: IRQiecValue) -> str:
         return (
             f"Tuple({_julia_value(target, node.body)} for {binder} in "
             f"0:({_extent_literal(node.extent)} - 1))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        return (
+            f"_qvr_qiec_fold(_qvr_qiec_extent({_runtime_extent(node.extent, _julia_data)}, "
+            f"qiec_static), {_julia_value(target, node.initial)}, "
+            f"({_local_name(node.state.name)}, {_local_name(node.index.name)}) -> "
+            f"{_julia_value(target, node.body)}, {'true' if node.collect else 'false'})"
         )
     if isinstance(node, IRQiecLetValue):
         bindings = ", ".join(
@@ -2656,6 +2842,28 @@ def _javascript_computation(
         return f"_qvr_qiec_resume(qiec_resume, {_javascript_value(target, node.value)}, [{', '.join(_javascript_value(target, value) for value in node.arguments)}])"
     if isinstance(node, IRQiecNewInstance):
         return f"_qvr_qiec_instance(function() {{ return {_javascript_computation(target, node.body, module)}; }})"
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = (
+            "{"
+            + ", ".join(
+                f"{json.dumps(name)}: {_local_name(name)}" for name in capture_names
+            )
+            + "}"
+        )
+        extent = _runtime_extent(
+            node.extent, lambda data: json.dumps(data, ensure_ascii=False)
+        )
+        return (
+            f"_qvr_qiec_loop(_qvr_qiec_extent({extent}, qiec_static), "
+            f"{_javascript_value(target, node.initial)}, "
+            f"function({_local_name(node.state.name)}, {_local_name(node.index.name)}) "
+            f"{{ return {_javascript_computation(target, node.body, module, tail=False)}; }}, "
+            f"{'true' if node.collect else 'false'}, "
+            f"_qvr_qiec_capture({captures}, {json.dumps(attachment_ids)}, qiec_attachments))"
+        )
     if isinstance(node, IRQiecMask):
         return f"_qvr_qiec_mask({json.dumps(node.instance.text)}, function() {{ return {_javascript_computation(target, node.body, module)}; }})"
     if isinstance(node, IRQiecCase):
@@ -2738,6 +2946,17 @@ def _javascript_value(target: str, node: IRQiecValue) -> str:
         return (
             f"Object.freeze(mapN(function({binder}) {{ return "
             f"{_javascript_value(target, node.body)}; }}, {_extent_literal(node.extent)}))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        extent = _runtime_extent(
+            node.extent, lambda data: json.dumps(data, ensure_ascii=False)
+        )
+        return (
+            f"_qvr_qiec_fold(_qvr_qiec_extent({extent}, qiec_static), "
+            f"{_javascript_value(target, node.initial)}, "
+            f"function({_local_name(node.state.name)}, {_local_name(node.index.name)}) "
+            f"{{ return {_javascript_value(target, node.body)}; }}, "
+            f"{'true' if node.collect else 'false'})"
         )
     if isinstance(node, IRQiecLetValue):
         bindings = " ".join(
@@ -2912,6 +3131,26 @@ def _scheme_computation(
         return f"(_qvr-qiec-resume qiec-resume {_scheme_value(target, node.value)} (list {' '.join(_scheme_value(target, value) for value in node.arguments)}))"
     if isinstance(node, IRQiecNewInstance):
         return f"(_qvr-qiec-instance (lambda () {_scheme_computation(target, node.body, module)}))"
+    if isinstance(node, IRQiecLoop):
+        capture_names, attachment_ids = _free_runtime_capture(
+            node.body, frozenset({node.state.name, node.index.name})
+        )
+        captures = (
+            "(list "
+            + " ".join(
+                f"(cons {_scheme_string(name)} {_local_name(name)})"
+                for name in capture_names
+            )
+            + ")"
+        )
+        return (
+            f"(_qvr-qiec-loop (_qvr-qiec-extent {_runtime_extent(node.extent, _scheme_data)} "
+            f"qiec-static) {_scheme_value(target, node.initial)} "
+            f"(lambda ({_local_name(node.state.name)} {_local_name(node.index.name)}) "
+            f"{_scheme_computation(target, node.body, module, tail=False)}) "
+            f"{'#t' if node.collect else '#f'} "
+            f"(_qvr-qiec-capture {captures} {_scheme_data(attachment_ids)} qiec-attachments))"
+        )
     if isinstance(node, IRQiecMask):
         return f"(_qvr-qiec-mask {_scheme_string(node.instance.text)} (lambda () {_scheme_computation(target, node.body, module)}))"
     if isinstance(node, IRQiecCase):
@@ -3000,6 +3239,13 @@ def _scheme_value(target: str, node: IRQiecValue) -> str:
         return (
             f"(_qvr-qiec-tuple (map (lambda ({binder}) {_scheme_value(target, node.body)}) "
             f"(iota {_extent_literal(node.extent)})))"
+        )
+    if isinstance(node, IRQiecIndexFold):
+        return (
+            f"(_qvr-qiec-fold (_qvr-qiec-extent {_runtime_extent(node.extent, _scheme_data)} "
+            f"qiec-static) {_scheme_value(target, node.initial)} "
+            f"(lambda ({_local_name(node.state.name)} {_local_name(node.index.name)}) "
+            f"{_scheme_value(target, node.body)}) {'#t' if node.collect else '#f'})"
         )
     if isinstance(node, IRQiecLetValue):
         bindings = " ".join(
@@ -3183,8 +3429,10 @@ def _stan_type(type_: object) -> str:
     name = type_.constructor.name
     if name in {"Int", "Bool"}:
         return "int"
-    if name == "Real":
+    if name in {"Real", "LogWeight"}:
         return "real"
+    if name == "Complex":
+        return "complex"
     raise TypeError(
         f"the QIEC capability analyzer admitted unsupported Stan type {name}"
     )
@@ -3233,6 +3481,26 @@ _STAN_PRIMITIVES: dict[str, str] = {
     "bool_to_int": "({0} ? 1 : 0)",
     "select_real": "({0} ? {1} : {2})",
     "select_int": "({0} ? {1} : {2})",
+}
+
+
+#: Stan spellings of the complex primitives with no builtin of their own,
+#: and of the partial ones, whose helpers in ``runtime_stan_functions.stan``
+#: reject where the reference machine refuses.
+_STAN_COMPLEX_PRIMITIVES: dict[str, str] = {
+    "real_to_complex": "to_complex({0}, 0)",
+    "add_complex": "({0} + {1})",
+    "sub_complex": "({0} - {1})",
+    "mul_complex": "({0} * {1})",
+    "div_complex": "qvr_div_complex({0}, {1})",
+    "neg_complex": "(-{0})",
+    "eq_complex": "({0} == {1})",
+    "ne_complex": "({0} != {1})",
+    "select_complex": "({0} ? {1} : {2})",
+    "pow_complex": "qvr_pow_complex({0}, {1})",
+    "reciprocal_complex": "qvr_div_complex(to_complex(1, 0), {0})",
+    "square_complex": "({0} * {0})",
+    "polar": "qvr_polar({0}, {1})",
 }
 
 
@@ -3288,6 +3556,8 @@ def _stan_primitive(name: str, arguments: tuple[str, ...], computation: str) -> 
     UnsupportedConstruct
         If Stan has no declared implementation.
     """
+    if name in _STAN_COMPLEX_PRIMITIVES:
+        return _STAN_COMPLEX_PRIMITIVES[name].format(*arguments)
     builtin = PRIMITIVE_BUILTINS.get(name)
     spelling = (
         None if builtin is None else builtin_spelling("stan", builtin, len(arguments))
@@ -3369,8 +3639,12 @@ def _stan_text(expr: LetExprNode, arguments: dict[str, str]) -> str:
     """
     if isinstance(expr, LetExprVar):
         return arguments[expr.name]
+    if isinstance(expr, LetExprImaginary):
+        return f"to_complex(0, {float(expr.value)!r})"
     if isinstance(expr, LetExprLiteral):
-        return repr(float(expr.value))
+        # An integral literal stays an int: Stan's signatures, such as the
+        # order of a Bessel function, take an int where a real is refused.
+        return str(int(expr.value)) if expr.integral else repr(float(expr.value))
     if isinstance(expr, LetExprBinOp):
         return (
             f"({_stan_text(expr.left, arguments)} {expr.op} "
@@ -3378,6 +3652,12 @@ def _stan_text(expr: LetExprNode, arguments: dict[str, str]) -> str:
         )
     if isinstance(expr, LetExprUnaryOp):
         return f"(-{_stan_text(expr.operand, arguments)})"
+    if isinstance(expr, LetExprCall) and expr.func == "select" and len(expr.args) == 3:
+        # Stan has no select function; its conditional operator is one.
+        condition, then, otherwise = (
+            _stan_text(argument, arguments) for argument in expr.args
+        )
+        return f"({condition} ? {then} : {otherwise})"
     if isinstance(expr, LetExprCall):
         path = native_path("stan", expr.func, len(expr.args))
         name = (
@@ -3392,33 +3672,184 @@ def _stan_text(expr: LetExprNode, arguments: dict[str, str]) -> str:
     )
 
 
-def _stan_signature(item: IRQiecNamedComputation) -> str:
+type StanFamilyCall = Callable[[str, tuple[tuple[str, str], ...], str | None], str]
+
+
+class _StanNativeCalls(NamedTuple):
+    """The Stan spellings of calls from a checked law member."""
+
+    distribution: StanFamilyCall
+    sample_operation: str
+    samplers: frozenset[str]
+
+
+def stan_law_density_name(law: IRNativeLaw) -> str:
+    """The probability function used to score a point under the checked law."""
+    suffix = "lpmf" if law.support.to_constraint().is_discrete else "lpdf"
+    return f"{law.helper_name}_{suffix}"
+
+
+def render_stan_native_laws(
+    sb: panproto.SchemaBuilder,
+    ir: IRProgram,
+    destination: str,
+    carried: tuple[IRQiecNamedComputation, ...],
+    distribution: StanFamilyCall,
+) -> None:
+    """Place native density and sampling functions in the Stan functions block.
+
+    Parameters
+    ----------
+    sb : panproto.SchemaBuilder
+        The target schema builder.
+    ir : IRProgram
+        The program plan with checked native-law members.
+    destination : str
+        The functions block's vertex.
+    carried : tuple[IRQiecNamedComputation, ...]
+        Computations emitted by the ordinary scalar renderer.
+    distribution : StanFamilyCall
+        Spell a checked base-family density or draw through Stan's library.
+    """
+    laws = native_laws(ir.body)
+    if not laws:
+        return
+    available = {item.id.text for item in carried}
+    module = {item.id.text: item for item in ir.module.computations}
+    dependencies: dict[str, IRQiecNamedComputation] = {}
+    pending = [
+        member
+        for law in laws
+        for member in (law.density, law.sampler, law.adjustment, *law.guards)
+        if member is not None
+    ]
+    while pending:
+        item = pending.pop()
+        identity = item.id.text
+        if identity in available or identity in dependencies:
+            continue
+        dependencies[identity] = item
+        for callee in _callee_ids(item.body):
+            if callee not in module:
+                raise UnsupportedConstruct(
+                    "qvr-stan", [f"qiec:capability:law-callee:{item.name}"]
+                )
+            pending.append(module[callee])
+    sample_operation, _ = canonical_operations(ir.module)
+    samplers = frozenset(
+        item.id.text for item in dependencies.values() if item.type.effects.entries
+    ) | frozenset(
+        law.sampler.id.text
+        for law in laws
+        if law.sampler is not None and law.sampler.id.text in dependencies
+    )
+    calls = _StanNativeCalls(distribution, sample_operation, samplers)
+    definitions = []
+    for item in dependencies.values():
+        try:
+            definition = _stan_function(
+                item, name=_stan_member_name(item, calls), native=calls
+            )
+        except TypeError as error:
+            raise UnsupportedConstruct(
+                "qvr-stan", [f"qiec:capability:law-function:{item.name}"]
+            ) from error
+        definitions.append(definition)
+    definitions.extend(_stan_law_wrappers(law, calls) for law in laws)
+    _graft_parsed_children(
+        sb,
+        grammar="stan",
+        source="functions {\n" + "\n".join(definitions) + "\n}\n",
+        source_root_kind="functions",
+        destination=destination,
+        prefix="qvr_native_stan_laws",
+    )
+
+
+def _stan_member_name(item: IRQiecNamedComputation, native: _StanNativeCalls) -> str:
+    """The helper name, with Stan's RNG suffix for sampling computations."""
+    suffix = "_rng" if item.id.text in native.samplers else ""
+    return f"{_function_name(item)}{suffix}"
+
+
+def _stan_law_wrappers(law: IRNativeLaw, native: _StanNativeCalls) -> str:
+    """Expose the checked members as Stan probability and RNG functions."""
+    *parameters, point = law.density.parameters
+    arguments = ", ".join(_local_name(item.name) for item in (*parameters, point))
+    value = _local_name(point.name)
+    density = f"{_function_name(law.density)}({arguments})"
+    if law.adjustment is not None:
+        density += f" + {_function_name(law.adjustment)}({arguments})"
+    guard = ""
+    if law.guards:
+        guard = "".join(
+            f"  if (!{_function_name(test)}({arguments})) return negative_infinity();\n"
+            for test in law.guards
+        )
+    elif isinstance(law.support, CSPositive):
+        operator = "<=" if law.support.strict else "<"
+        guard = f"  if ({value} {operator} 0) return negative_infinity();\n"
+    elif isinstance(law.support, CSUnitInterval):
+        guard = f"  if ({value} < 0 || {value} > 1) return negative_infinity();\n"
+    inputs = ", ".join(
+        f"{_stan_type(item.type)} {_local_name(item.name)}"
+        for item in (point, *parameters)
+    )
+    result = (
+        f"real {stan_law_density_name(law)}({inputs}) {{\n"
+        f"{guard}  return {density};\n}}"
+    )
+    if law.sampler is not None:
+        inputs = ", ".join(
+            f"{_stan_type(item.type)} {_local_name(item.name)}"
+            for item in law.sampler.parameters
+        )
+        arguments = ", ".join(_local_name(item.name) for item in law.sampler.parameters)
+        result += (
+            f"\n{_stan_type(law.sampler.type.result)} {law.helper_name}_rng({inputs}) {{\n"
+            f"  return {_stan_member_name(law.sampler, native)}({arguments});\n}}"
+        )
+    return result
+
+
+def _stan_signature(item: IRQiecNamedComputation, name: str | None = None) -> str:
     """A computation's Stan function signature.
 
     Parameters
     ----------
     item : IRQiecNamedComputation
         The computation.
+    name : str | None
+        Its target name when exposed as a sampling function.
 
     Returns
     -------
     str
-        ``<type> qiec_<name>(<typed parameters>)``.
+        The return type and the typed parameters of the function.
     """
     params = ", ".join(
         f"{_stan_type(parameter.type)} {_local_name(parameter.name)}"
         for parameter in item.parameters
     )
-    return f"{_stan_type(item.type.result)} {_function_name(item)}({params})"
+    return f"{_stan_type(item.type.result)} {name or _function_name(item)}({params})"
 
 
-def _stan_function(item: IRQiecNamedComputation) -> str:
-    """A pure computation as a Stan function definition.
+def _stan_function(
+    item: IRQiecNamedComputation,
+    *,
+    name: str | None = None,
+    native: _StanNativeCalls | None = None,
+) -> str:
+    """A checked computation as a Stan function definition.
 
     Parameters
     ----------
     item : IRQiecNamedComputation
         The computation.
+    name : str | None
+        Its target name, if different from its ordinary symbol.
+    native : _StanNativeCalls | None
+        The distribution and sampling call conventions for a law member.
 
     Returns
     -------
@@ -3427,8 +3858,10 @@ def _stan_function(item: IRQiecNamedComputation) -> str:
         as `if` statements, and its calls as calls.
     """
     binders = {local.name: local for local in _bound_locals(item.body)}
-    lines = [f"{_stan_signature(item)} {{"]
-    lines.extend(_stan_statements(item.body, binders, item.name, None, "  ", [0]))
+    lines = [f"{_stan_signature(item, name)} {{"]
+    lines.extend(
+        _stan_statements(item.body, binders, item.name, None, "  ", [0], native)
+    )
     lines.append("}")
     return "\n".join(lines)
 
@@ -3440,6 +3873,7 @@ def _stan_statements(
     target: str | None,
     indent: str,
     temporaries: list[int],
+    native: _StanNativeCalls | None = None,
 ) -> list[str]:
     """The Stan statements running a pure computation.
 
@@ -3458,6 +3892,8 @@ def _stan_statements(
         The indentation of the statements.
     temporaries : list[int]
         Shared function-local counter for generated conditional results.
+    native : _StanNativeCalls | None
+        The call conventions of a native-law member, when rendering one.
 
     Returns
     -------
@@ -3465,28 +3901,59 @@ def _stan_statements(
         The statements.
     """
     if isinstance(node, IRQiecReturn):
-        lines, value = _stan_expression(node.value, computation, indent, temporaries)
+        lines, value = _stan_expression(
+            node.value, computation, indent, temporaries, native
+        )
         if target is None:
             return [*lines, f"{indent}return {value};"]
         return [*lines, f"{indent}{target} = {value};"]
+    if isinstance(node, IRQiecPerform) and native is not None:
+        request = node.request
+        if request.operation.text != native.sample_operation:
+            raise UnsupportedConstruct(
+                "qvr-stan", [f"qiec:capability:law-effect:{computation}"]
+            )
+        if len(request.arguments) != 2 or not isinstance(
+            law := request.arguments[1], IRQiecDistributionValue
+        ):
+            raise UnsupportedConstruct(
+                "qvr-stan", [f"qiec:capability:law-sampleable:{computation}"]
+            )
+        lines, draw = _stan_distribution(
+            law, None, computation, indent, temporaries, native
+        )
+        assignment = "return " if target is None else f"{target} = "
+        return [*lines, f"{indent}{assignment}{draw};"]
     if isinstance(node, IRQiecCall):
-        lines, callee = _stan_call(node, computation, indent, temporaries)
+        lines, callee = _stan_call(node, computation, indent, temporaries, native)
         if target is None:
             return [*lines, f"{indent}return {callee};"]
         return [*lines, f"{indent}{target} = {callee};"]
     if isinstance(node, IRQiecIf):
         lines, condition = _stan_expression(
-            node.condition, computation, indent, temporaries
+            node.condition, computation, indent, temporaries, native
         )
         return [
             *lines,
             f"{indent}if ({condition}) {{",
             *_stan_statements(
-                node.then, binders, computation, target, indent + "  ", temporaries
+                node.then,
+                binders,
+                computation,
+                target,
+                indent + "  ",
+                temporaries,
+                native,
             ),
             f"{indent}}} else {{",
             *_stan_statements(
-                node.otherwise, binders, computation, target, indent + "  ", temporaries
+                node.otherwise,
+                binders,
+                computation,
+                target,
+                indent + "  ",
+                temporaries,
+                native,
             ),
             f"{indent}}}",
         ]
@@ -3498,13 +3965,13 @@ def _stan_statements(
             declared = f"{indent}{_stan_type(local.type)} {name}"
             if isinstance(step.first, IRQiecReturn):
                 before, value = _stan_expression(
-                    step.first.value, computation, indent, temporaries
+                    step.first.value, computation, indent, temporaries, native
                 )
                 lines.extend(before)
                 lines.append(f"{declared} = {value};")
             elif isinstance(step.first, IRQiecCall):
                 before, callee = _stan_call(
-                    step.first, computation, indent, temporaries
+                    step.first, computation, indent, temporaries, native
                 )
                 lines.extend(before)
                 lines.append(f"{declared} = {callee};")
@@ -3512,20 +3979,65 @@ def _stan_statements(
                 lines.append(f"{declared};")
                 lines.extend(
                     _stan_statements(
-                        step.first, binders, computation, name, indent, temporaries
+                        step.first,
+                        binders,
+                        computation,
+                        name,
+                        indent,
+                        temporaries,
+                        native,
                     )
                 )
         lines.extend(
             _stan_statements(
-                node.then, binders, computation, target, indent, temporaries
+                node.then, binders, computation, target, indent, temporaries, native
             )
         )
         return lines
+    if isinstance(node, IRQiecLoop):
+        lines, initial = _stan_expression(
+            node.initial, computation, indent, temporaries, native
+        )
+        state = _local_name(node.state.name)
+        index = _local_name(node.index.name)
+        following = f"qiec_next_{temporaries[0]}"
+        temporaries[0] += 1
+        state_type = _stan_type(node.state.type)
+        lines.extend(
+            (
+                f"{indent}{state_type} {state} = {initial};",
+                f"{indent}for ({index} in 0:({_extent_literal(node.extent)} - 1)) {{",
+                f"{indent}  {state_type} {following};",
+            )
+        )
+        lines.extend(
+            _stan_statements(
+                node.body,
+                binders,
+                computation,
+                following,
+                indent + "  ",
+                temporaries,
+                native,
+            )
+        )
+        lines.extend((f"{indent}  {state} = {following};", f"{indent}}}"))
+        if target is None:
+            return [*lines, f"{indent}return {state};"]
+        return [*lines, f"{indent}{target} = {state};"]
+    if native is not None:
+        raise UnsupportedConstruct(
+            "qvr-stan", [f"qiec:capability:law-{node.kind}:{computation}"]
+        )
     raise TypeError("the QIEC capability analyzer admitted a non-pure computation")
 
 
 def _stan_call(
-    node: IRQiecCall, computation: str, indent: str, temporaries: list[int]
+    node: IRQiecCall,
+    computation: str,
+    indent: str,
+    temporaries: list[int],
+    native: _StanNativeCalls | None,
 ) -> tuple[list[str], str]:
     """A call of a module computation as a Stan call expression.
 
@@ -3539,6 +4051,9 @@ def _stan_call(
         The indentation of the declarations the arguments need.
     temporaries : list[int]
         Shared function-local conditional-result counter.
+
+    native : _StanNativeCalls | None
+        Distribution and sampling call conventions when rendering a law.
 
     Returns
     -------
@@ -3554,14 +4069,23 @@ def _stan_call(
     lines: list[str] = []
     arguments: list[str] = []
     for argument in node.arguments:
-        before, rendered = _stan_expression(argument, computation, indent, temporaries)
+        before, rendered = _stan_expression(
+            argument, computation, indent, temporaries, native
+        )
         lines.extend(before)
         arguments.append(rendered)
-    return lines, f"qiec_{_safe_name(node.name)}({', '.join(arguments)})"
+    suffix = (
+        "_rng" if native is not None and node.callee.text in native.samplers else ""
+    )
+    return lines, f"qiec_{_safe_name(node.name)}{suffix}({', '.join(arguments)})"
 
 
 def _stan_expression(
-    node: IRQiecValue, computation: str, indent: str, temporaries: list[int]
+    node: IRQiecValue,
+    computation: str,
+    indent: str,
+    temporaries: list[int],
+    native: _StanNativeCalls | None,
 ) -> tuple[list[str], str]:
     """A pure scalar value as Stan declarations and one expression.
 
@@ -3582,6 +4106,9 @@ def _stan_expression(
     temporaries : list[int]
         Shared function-local conditional-result counter. Generated names
         omit the ``qv_`` prefix reserved for authored locals.
+
+    native : _StanNativeCalls | None
+        Distribution and sampling call conventions when rendering a law.
 
     Returns
     -------
@@ -3637,6 +4164,32 @@ def _stan_expression(
             # The generated identifier is already hygienic; _stan_value
             # renders authored locals through their separate qv_ namespace.
             return name
+        if isinstance(item, IRQiecIndexFold):
+            # The capability analyzer admits a scalar state and no
+            # stacked result, so the fold is one local updated in a loop.
+            initial = expression(item.initial, block, output)
+            state = _local_name(item.state.name)
+            index = _local_name(item.index.name)
+            output.extend(
+                (
+                    f"{block}{_stan_type(item.state.type)} {state} = {initial};",
+                    f"{block}for ({index} in 0:({_extent_literal(item.extent)} - 1)) {{",
+                )
+            )
+            following = expression(item.body, block + "  ", output)
+            output.extend((f"{block}  {state} = {following};", f"{block}}}"))
+            return state
+        if isinstance(item, IRQiecLogDensity) and native is not None:
+            if not isinstance(law := item.sampleable, IRQiecDistributionValue):
+                raise UnsupportedConstruct(
+                    "qvr-stan", [f"qiec:capability:law-sampleable:{computation}"]
+                )
+            point = expression(item.value, block, output)
+            before, density = _stan_distribution(
+                law, point, computation, block, temporaries, native
+            )
+            output.extend(before)
+            return density
         if isinstance(item, IRQiecPrimitiveApplication):
             return _stan_primitive(
                 item.name,
@@ -3649,6 +4202,30 @@ def _stan_expression(
 
     value = expression(node, indent, lines)
     return lines, value
+
+
+def _stan_distribution(
+    law: IRQiecDistributionValue,
+    point: str | None,
+    computation: str,
+    indent: str,
+    temporaries: list[int],
+    native: _StanNativeCalls,
+) -> tuple[list[str], str]:
+    """Render a distribution's parameter expressions and its density or draw."""
+    lines: list[str] = []
+    arguments: list[tuple[str, str]] = []
+    if law.plate.batch or law.plate.event:
+        raise UnsupportedConstruct(
+            "qvr-stan", [f"qiec:capability:law-plated-sampleable:{computation}"]
+        )
+    for argument in law.arguments:
+        before, rendered = _stan_expression(
+            argument.value, computation, indent, temporaries, native
+        )
+        lines.extend(before)
+        arguments.append((argument.name, rendered))
+    return lines, native.distribution(law.name, tuple(arguments), point)
 
 
 def _bound_locals(node: IRQiecComputation) -> tuple[IRQiecLocal, ...]:
@@ -3667,6 +4244,8 @@ def _bound_locals(node: IRQiecComputation) -> tuple[IRQiecLocal, ...]:
     """
     if isinstance(node, IRQiecIf):
         return (*_bound_locals(node.then), *_bound_locals(node.otherwise))
+    if isinstance(node, IRQiecLoop):
+        return _bound_locals(node.body)
     if not isinstance(node, IRQiecBind):
         return ()
     found: list[IRQiecLocal] = []
@@ -3682,6 +4261,7 @@ __all__ = [
     "emit_call_python",
     "graft_python_statements",
     "python_call_source",
+    "pymc_native_law_definitions",
     "python_operations_source",
     "render_computations_dynamic",
     "render_computations_static",

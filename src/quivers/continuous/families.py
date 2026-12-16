@@ -26,8 +26,6 @@ implemented as standalone classes.
 
 from __future__ import annotations
 
-from quivers._positions import demand, largest
-from quivers._quadrature_constants import _NODES_16, _WEIGHTS_16
 
 import math
 from collections.abc import Callable, Sequence
@@ -38,8 +36,23 @@ import torch.nn.functional as F
 import torch.distributions as D
 from torch.distributions import constraints as _constraints
 
+from quivers.continuous._closed_densities import (
+    distribution_log_density,
+    cauchy_log_density,
+    chi2_log_density,
+    exponential_log_density,
+    gamma_log_density,
+    gumbel_log_density,
+    half_cauchy_log_density,
+    half_normal_log_density,
+    laplace_log_density,
+    normal_log_density,
+    student_t_log_density,
+    uniform_log_density,
+)
 from quivers.continuous._com_poisson import COMPoisson
 from quivers.continuous._bernstein_hazard import BernsteinHazard
+from quivers.continuous._gaussian_process import GaussianProcess
 from quivers.continuous._extended_beta import ExtendedBeta
 from quivers.continuous._cox import CoxPH
 from quivers._splines import MSplineBasis
@@ -53,11 +66,22 @@ from quivers.continuous._multinomial import (
 )
 from quivers.continuous._closed_probability import _ValidatedCategorical
 from quivers.continuous._discrete_weibull import DiscreteWeibull
+from quivers.continuous._von_mises import VonMises
+from quivers.continuous._horseshoe import Horseshoe, horseshoe_log_prob
 from quivers.continuous._wiener import Wiener
 from quivers.continuous._zero_inflated_asymmetric_laplace import (
     ZeroInflatedAsymmetricLaplace,
 )
 from quivers.continuous._asymmetric_laplace import AsymmetricLaplace
+from quivers.continuous._group_laplace import GroupLaplace
+from quivers.continuous.gmrf import GaussianMarkov
+from quivers.continuous.stationary import ArmaSeries, CovarianceSeries, SarSeries
+from quivers.continuous._structured_conditionals import (
+    ConditionalArmaSeries,
+    ConditionalCovarianceSeries,
+    ConditionalGaussianMarkov,
+    ConditionalSarSeries,
+)
 from quivers.continuous._shape_families import (
     ShiftedLogNormal,
     Frechet,
@@ -82,6 +106,12 @@ from quivers.continuous._closed_probability import (
     _check_trial_count_source,
     ClosedPoisson,
 )
+from quivers.continuous._complex import (
+    ComplexNormal,
+    ComplexWishart,
+    complex_vector,
+    hermitian_positive_definite,
+)
 from quivers.continuous._matrix import InverseWishart, MatrixNormal
 from quivers.continuous._ordered import OrderedLogistic
 from quivers.continuous._truncated_normal import TruncatedNormal
@@ -97,6 +127,8 @@ from quivers.continuous.log_space import LogGamma, LogitBeta
 from quivers.continuous.bijectors import Bijector
 from quivers.continuous.family_spec import (
     FamilySpec,
+    KernelHead,
+    LogDensity,
     ParamSpec,
     register_family as _register_family,
 )
@@ -384,6 +416,8 @@ def _make_family(
     support: _constraints.Constraint | None = None,
     discrete: bool | None = None,
     inline_bounds: dict[str, tuple[float, float]] | None = None,
+    log_density: LogDensity | None = None,
+    nan_propagating: frozenset[str] = frozenset(),
 ) -> type:
     """Generate a named conditional distribution class.
 
@@ -417,6 +451,13 @@ def _make_family(
         The closed interval accepted for each named inline parameter,
         including any boundary value admitted by its family. See
         [`ParamSpec`][quivers.continuous.family_spec.ParamSpec].
+    log_density : LogDensity, optional
+        The family's closed-form log density, see
+        [`FamilySpec.log_density`][quivers.continuous.family_spec.FamilySpec].
+    nan_propagating : frozenset[str], optional
+        The parameters whose NaN entry makes `log_density` NaN at every
+        point, see
+        [`FamilySpec.nan_propagating`][quivers.continuous.family_spec.FamilySpec].
 
     Returns
     -------
@@ -491,6 +532,8 @@ def _make_family(
             output_kind="independent",
             docstring=doc,
             conditional_class_override=_Cls,
+            log_density=log_density,
+            nan_propagating=nan_propagating,
         )
     )
     return _Cls
@@ -913,6 +956,77 @@ class ConditionalDirichlet(ContinuousMorphism):
         return dist.rsample(sample_shape)
 
 
+class ConditionalGroupLaplace(ContinuousMorphism):
+    """Conditional group Laplace law on a real vector.
+
+    For each input x, produces a `GroupLaplace` with center mu(x) and one
+    positive radius scale b(x), whose density falls off with the Euclidean
+    norm of the deviation from the center.
+
+    Parameters
+    ----------
+    domain : SetObject or ContinuousSpace
+        Source space.
+    codomain : ContinuousSpace
+        Target real vector space.
+    hidden_dim : int or Sequence[int] or None
+        Hidden layer widths of the neural parameter source.
+    param_source : ParamSource or None
+        Reusable source emitting the center and one scale head.
+    param_source_option : str or None
+        Existing parameter-source strategy.
+    """
+
+    mappable: bool = True
+
+    def __init__(
+        self,
+        domain: AnySpace,
+        codomain: ContinuousSpace,
+        hidden_dim: int | Sequence[int] | None = None,
+        param_source: ParamSource | None = None,
+        param_source_option: str | None = None,
+    ) -> None:
+        super().__init__(domain, codomain)
+        self.param_source = _make_source(
+            domain,
+            codomain.dim + 1,
+            hidden_dim,
+            param_source=param_source,
+            param_source_option=param_source_option,
+        )
+
+    @property
+    def support(self) -> _constraints.Constraint:
+        return _constraints.real_vector
+
+    def _get_dist(self, x: torch.Tensor) -> GroupLaplace:
+        """The law at the parameters the source gives for ``x``.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Conditioning input.
+
+        Returns
+        -------
+        GroupLaplace
+            Center from the first heads, scale from the softplus of the last.
+        """
+        raw = self.param_source(x)
+        return GroupLaplace(raw[..., :-1], F.softplus(raw[..., -1]) + EPS)
+
+    def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        return self._get_dist(x).log_prob(y)
+
+    def rsample(
+        self,
+        x: torch.Tensor,
+        sample_shape: torch.Size = torch.Size(),
+    ) -> torch.Tensor:
+        return self._get_dist(x).rsample(sample_shape)
+
+
 class _ConditionalCountVector(ContinuousMorphism):
     """Shared fixed-trial vector kernel with learned category parameters."""
 
@@ -1058,14 +1172,20 @@ class ConditionalDirichletMultinomial(_ConditionalCountVector):
     _distribution_class = DirichletMultinomial
 
 
-for _name, _distribution, _conditional, _parameter, _transform in (
-    ("Multinomial", Multinomial, ConditionalMultinomial, "probs", "id"),
+for _name, _distribution, _conditional, _parameter, _transform, _density in (
+    # The multinomial's constructor renormalizes the probabilities it
+    # stores, so it cannot be rebuilt from them exactly: it keeps its own
+    # log_prob.
+    ("Multinomial", Multinomial, ConditionalMultinomial, "probs", "id", None),
     (
         "DirichletMultinomial",
         DirichletMultinomial,
         ConditionalDirichletMultinomial,
         "concentration",
         "softplus_shifted",
+        distribution_log_density(
+            DirichletMultinomial, ("total_count", "concentration")
+        ),
     ),
 ):
     _register_family(
@@ -1080,6 +1200,7 @@ for _name, _distribution, _conditional, _parameter, _transform in (
             discrete=True,
             output_kind="vector",
             conditional_class_override=_conditional,
+            log_density=_density,
         )
     )
 
@@ -1095,6 +1216,8 @@ ConditionalCauchy = _make_family(
     D.Cauchy,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional Cauchy(loc(x), scale(x)). Heavy-tailed, no finite moments.",
+    log_density=cauchy_log_density,
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional Cauchy(loc(x), scale(x)). Heavy-tailed, no finite moments."""
 
@@ -1103,6 +1226,8 @@ ConditionalLaplace = _make_family(
     D.Laplace,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional Laplace(loc(x), scale(x)). Sharp peak, heavier tails than normal.",
+    log_density=laplace_log_density,
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional Laplace(loc(x), scale(x)). Sharp peak, heavier tails than normal."""
 
@@ -1128,6 +1253,7 @@ ConditionalWiener = _make_family(
     "Conditional joint signed Wiener reaction times and boundary decisions.",
     discrete=False,
     inline_bounds={"ndt": (0.0, math.inf)},
+    log_density=distribution_log_density(Wiener, ("boundary", "ndt", "bias", "drift")),
 )
 """Conditional Wiener joint signed response-time law."""
 
@@ -1137,6 +1263,7 @@ ConditionalDiscreteWeibull = _make_family(
     [("probs", "sigmoid"), ("concentration", "softplus")],
     "Conditional discrete Weibull survival probability and positive power.",
     discrete=True,
+    log_density=distribution_log_density(DiscreteWeibull, ("probs", "concentration")),
 )
 """Conditional discrete Weibull count law."""
 
@@ -1151,6 +1278,10 @@ ConditionalZeroInflatedAsymmetricLaplace = _make_family(
     ],
     "Conditional structural zero and asymmetric Laplace quantile response.",
     discrete=False,
+    log_density=distribution_log_density(
+        ZeroInflatedAsymmetricLaplace, ("zero_prob", "loc", "scale", "quantile")
+    ),
+    nan_propagating=frozenset({"zero_prob"}),
 )
 """Conditional zero atom and asymmetric Laplace continuous component."""
 
@@ -1159,6 +1290,10 @@ ConditionalAsymmetricLaplace = _make_family(
     AsymmetricLaplace,
     [("loc", "id"), ("scale", "softplus"), ("quantile", "sigmoid")],
     "Conditional asymmetric Laplace with input-driven location, scale, and quantile.",
+    log_density=distribution_log_density(
+        AsymmetricLaplace, ("loc", "scale", "quantile")
+    ),
+    nan_propagating=frozenset({"loc", "scale", "quantile"}),
 )
 """Conditional quantile regression distribution with three input-driven parameters."""
 
@@ -1167,6 +1302,8 @@ ConditionalExGaussian = _make_family(
     ExGaussian,
     [("loc", "id"), ("scale", "softplus"), ("rate", "softplus")],
     "Conditional exponentially modified Gaussian with location, Normal scale, and Exponential rate.",
+    log_density=distribution_log_density(ExGaussian, ("loc", "scale", "rate")),
+    nan_propagating=frozenset({"loc", "scale", "rate"}),
 )
 """Conditional sum of a Normal and an independent Exponential variable."""
 
@@ -1177,6 +1314,7 @@ ConditionalExtendedBeta = _make_family(
     "Conditional censored extended Beta with mean, precision, and extension heads.",
     discrete=False,
     inline_bounds={"kappa": (0.0, math.inf)},
+    log_density=distribution_log_density(ExtendedBeta, ("mu", "phi", "kappa")),
 )
 """Conditional extended-Beta component parameters with endpoint censoring atoms."""
 
@@ -1185,6 +1323,7 @@ ConditionalInverseGaussian = _make_family(
     InverseGaussian,
     [("mu", "softplus"), ("shape", "softplus")],
     "Conditional inverse Gaussian with input-driven mean and shape.",
+    log_density=distribution_log_density(InverseGaussian, ("mu", "shape")),
 )
 """Conditional inverse Gaussian with implicit reparameterized sampling."""
 
@@ -1194,6 +1333,9 @@ ConditionalHurdleGamma = _make_family(
     [("zero_prob", "sigmoid"), ("concentration", "softplus"), ("rate", "softplus")],
     "Conditional structural zero probability and Gamma shape/rate response.",
     discrete=False,
+    log_density=distribution_log_density(
+        HurdleGamma, ("zero_prob", "concentration", "rate")
+    ),
 )
 """Conditional zero atom combined with a positive Gamma component."""
 
@@ -1203,6 +1345,9 @@ ConditionalHurdleLogNormal = _make_family(
     [("zero_prob", "sigmoid"), ("loc", "id"), ("scale", "softplus")],
     "Conditional structural zero probability and LogNormal log-location/log-scale response.",
     discrete=False,
+    log_density=distribution_log_density(
+        HurdleLogNormal, ("zero_prob", "loc", "scale")
+    ),
 )
 """Conditional zero atom combined with a positive LogNormal component."""
 
@@ -1211,6 +1356,8 @@ ConditionalSkewNormal = _make_family(
     SkewNormal,
     [("loc", "id"), ("scale", "softplus"), ("skewness", "id")],
     "Conditional SkewNormal response distribution.",
+    log_density=distribution_log_density(SkewNormal, ("loc", "scale", "skewness")),
+    nan_propagating=frozenset({"loc", "scale", "skewness"}),
 )
 """Conditional skew-normal with learned location, positive scale, and real skewness."""
 
@@ -1221,6 +1368,7 @@ ConditionalShiftedLogNormal = _make_family(
     "Conditional ShiftedLogNormal response distribution.",
     support=_constraints.real,
     inline_bounds={"shift": (0.0, math.inf)},
+    log_density=distribution_log_density(ShiftedLogNormal, ("loc", "scale", "shift")),
 )
 """Conditional lognormal component with a learned nonnegative additive shift."""
 
@@ -1229,6 +1377,7 @@ ConditionalFrechet = _make_family(
     Frechet,
     [("scale", "softplus"), ("concentration", "softplus")],
     "Conditional Frechet response distribution.",
+    log_density=distribution_log_density(Frechet, ("scale", "concentration")),
 )
 """Conditional Fréchet with learned positive scale and concentration."""
 
@@ -1238,6 +1387,9 @@ ConditionalGeneralizedExtremeValue = _make_family(
     [("loc", "id"), ("scale", "softplus"), ("concentration", "id")],
     "Conditional GeneralizedExtremeValue response distribution.",
     support=_constraints.real,
+    log_density=distribution_log_density(
+        GeneralizedExtremeValue, ("loc", "scale", "concentration")
+    ),
 )
 """Conditional generalized extreme value with learned location, scale, and tail index."""
 
@@ -1246,6 +1398,8 @@ ConditionalGumbel = _make_family(
     D.Gumbel,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional Gumbel(loc(x), scale(x)). Extreme value distribution (type I).",
+    log_density=gumbel_log_density,
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional Gumbel(loc(x), scale(x)). Extreme value distribution (type I)."""
 
@@ -1254,6 +1408,8 @@ ConditionalLogNormal = _make_family(
     D.LogNormal,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional LogNormal(loc(x), scale(x)). Positive-valued, right-skewed.",
+    log_density=distribution_log_density(D.LogNormal, ("loc", "scale")),
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional LogNormal(loc(x), scale(x)). Positive-valued, right-skewed."""
 
@@ -1262,6 +1418,8 @@ ConditionalStudentT = _make_family(
     D.StudentT,
     [("df", "softplus_shifted"), ("loc", "id"), ("scale", "softplus")],
     "Conditional StudentT(df(x), loc(x), scale(x)). Heavy-tailed with learnable df.",
+    log_density=student_t_log_density,
+    nan_propagating=frozenset({"df", "loc", "scale"}),
 )
 """Conditional StudentT(df(x), loc(x), scale(x)). Heavy-tailed with learnable df."""
 
@@ -1272,6 +1430,8 @@ ConditionalExponential = _make_family(
     D.Exponential,
     [("rate", "softplus")],
     "Conditional Exponential(rate(x)). Memoryless, positive-valued.",
+    log_density=exponential_log_density,
+    nan_propagating=frozenset({"rate"}),
 )
 """Conditional Exponential(rate(x)). Memoryless, positive-valued."""
 
@@ -1280,6 +1440,8 @@ ConditionalGamma = _make_family(
     D.Gamma,
     [("concentration", "softplus_shifted"), ("rate", "softplus")],
     "Conditional Gamma(concentration(x), rate(x)). Positive-valued, flexible shape.",
+    log_density=gamma_log_density,
+    nan_propagating=frozenset({"concentration", "rate"}),
 )
 """Conditional Gamma(concentration(x), rate(x)). Positive-valued, flexible shape."""
 
@@ -1288,6 +1450,8 @@ ConditionalChi2 = _make_family(
     D.Chi2,
     [("df", "softplus_shifted")],
     "Conditional Chi2(df(x)). Positive-valued, sum of squared normals.",
+    log_density=chi2_log_density,
+    nan_propagating=frozenset({"df"}),
 )
 """Conditional Chi2(df(x)). Positive-valued, sum of squared normals."""
 
@@ -1296,6 +1460,7 @@ ConditionalHalfCauchy = _make_family(
     D.HalfCauchy,
     [("scale", "softplus")],
     "Conditional HalfCauchy(scale(x)). Heavy-tailed positive prior.",
+    log_density=half_cauchy_log_density,
 )
 """Conditional HalfCauchy(scale(x)). Heavy-tailed positive prior."""
 
@@ -1304,6 +1469,7 @@ ConditionalHalfNormal = _make_family(
     D.HalfNormal,
     [("scale", "softplus")],
     "Conditional HalfNormal(scale(x)). Folded normal, positive-valued.",
+    log_density=half_normal_log_density,
 )
 """Conditional HalfNormal(scale(x)). Folded normal, positive-valued."""
 
@@ -1312,6 +1478,8 @@ ConditionalInverseGamma = _make_family(
     D.InverseGamma,
     [("concentration", "softplus_shifted"), ("rate", "softplus")],
     "Conditional InverseGamma(concentration(x), rate(x)). Conjugate prior for normal variance.",
+    log_density=distribution_log_density(D.InverseGamma, ("concentration", "rate")),
+    nan_propagating=frozenset({"concentration", "rate"}),
 )
 """Conditional InverseGamma(concentration(x), rate(x)). Conjugate prior for normal variance."""
 
@@ -1320,6 +1488,8 @@ ConditionalWeibull = _make_family(
     D.Weibull,
     [("scale", "softplus"), ("concentration", "softplus")],
     "Conditional Weibull(scale(x), concentration(x)). Survival analysis, reliability.",
+    log_density=distribution_log_density(D.Weibull, ("scale", "concentration")),
+    nan_propagating=frozenset({"scale", "concentration"}),
 )
 """Conditional Weibull(scale(x), concentration(x)). Survival analysis, reliability."""
 
@@ -1328,6 +1498,8 @@ ConditionalPareto = _make_family(
     D.Pareto,
     [("scale", "softplus"), ("alpha", "softplus")],
     "Conditional Pareto(scale(x), alpha(x)). Power-law tail.",
+    log_density=distribution_log_density(D.Pareto, ("scale", "alpha")),
+    nan_propagating=frozenset({"scale", "alpha"}),
 )
 """Conditional Pareto(scale(x), alpha(x)). Power-law tail."""
 
@@ -1344,6 +1516,8 @@ ConditionalLogGamma = _make_family(
     [("concentration", "softplus"), ("rate", "softplus")],
     "Conditional LogGamma(concentration(x), rate(x)). The log of a Gamma "
     "variable, scored and sampled on the real line.",
+    log_density=distribution_log_density(LogGamma, ("concentration", "rate")),
+    nan_propagating=frozenset({"concentration", "rate"}),
 )
 """Conditional LogGamma(concentration(x), rate(x)). The log of a Gamma variable, scored and sampled on the real line."""
 
@@ -1353,6 +1527,10 @@ ConditionalLogitBeta = _make_family(
     [("concentration1", "softplus"), ("concentration0", "softplus")],
     "Conditional LogitBeta(a(x), b(x)). The logit of a Beta variable, scored "
     "and sampled on the real line.",
+    log_density=distribution_log_density(
+        LogitBeta, ("concentration1", "concentration0")
+    ),
+    nan_propagating=frozenset({"concentration1", "concentration0"}),
 )
 """Conditional LogitBeta(a(x), b(x)). The logit of a Beta variable, scored and sampled on the real line."""
 
@@ -1363,6 +1541,10 @@ ConditionalKumaraswamy = _make_family(
     D.Kumaraswamy,
     [("concentration1", "softplus_shifted"), ("concentration0", "softplus_shifted")],
     "Conditional Kumaraswamy(a(x), b(x)). Beta-like on (0,1), closed-form CDF.",
+    log_density=distribution_log_density(
+        D.Kumaraswamy, ("concentration1", "concentration0")
+    ),
+    nan_propagating=frozenset({"concentration1", "concentration0"}),
 )
 """Conditional Kumaraswamy(a(x), b(x)). Beta-like on (0,1), closed-form CDF."""
 
@@ -1489,6 +1671,8 @@ ConditionalContinuousBernoulli = _make_family(
     _LogSpaceContinuousBernoulli,
     [("logits", "id")],
     "Conditional ContinuousBernoulli(logits(x)). Continuous relaxation of Bernoulli.",
+    log_density=distribution_log_density(_LogSpaceContinuousBernoulli, ("logits",)),
+    nan_propagating=frozenset({"logits"}),
 )
 """Conditional ContinuousBernoulli(logits(x)). Continuous relaxation of Bernoulli."""
 
@@ -1499,6 +1683,7 @@ ConditionalFisherSnedecor = _make_family(
     D.FisherSnedecor,
     [("df1", "softplus_shifted"), ("df2", "softplus_shifted")],
     "Conditional FisherSnedecor(df1(x), df2(x)). F-distribution, ratio of chi-squared.",
+    log_density=distribution_log_density(D.FisherSnedecor, ("df1", "df2")),
 )
 """Conditional FisherSnedecor(df1(x), df2(x)). F-distribution, ratio of chi-squared."""
 
@@ -1511,6 +1696,7 @@ ConditionalPoisson = _make_family(
     "Conditional Poisson(rate(x)). Discrete, non-negative integer counts.",
     # A rate of zero is the point mass at zero.
     inline_bounds={"rate": (0.0, math.inf)},
+    log_density=distribution_log_density(ClosedPoisson, ("rate",)),
 )
 """Conditional Poisson(rate(x)). Discrete, non-negative integer counts."""
 
@@ -1528,6 +1714,9 @@ ConditionalZeroInflatedNegativeBinomial = _make_family(
         "total_count": (0.0, math.inf),
         "probs": (0.0, 1.0),
     },
+    log_density=distribution_log_density(
+        ZeroInflatedNegativeBinomial, ("zero_prob", "total_count", "probs")
+    ),
 )
 """Conditional zero-inflated negative binomial with three parameter heads."""
 
@@ -1541,6 +1730,9 @@ ConditionalHurdleNegativeBinomial = _make_family(
     ],
     "Conditional structural zeros plus a normalized positive negative binomial.",
     inline_bounds={"zero_prob": (0.0, 1.0), "probs": (0.0, 1.0)},
+    log_density=distribution_log_density(
+        HurdleNegativeBinomial, ("zero_prob", "total_count", "probs")
+    ),
 )
 """Conditional hurdle negative binomial with an efficiently sampled positive count."""
 
@@ -1733,6 +1925,10 @@ for _count_name, _count_class, _conditional_count, _extra_heads in (
             output_kind="independent",
             docstring="Structural zero atom plus a finite-trial count component.",
             conditional_class_override=_conditional_count,
+            log_density=distribution_log_density(
+                _count_class,
+                ("zero_prob", "total_count", *(name for name, _ in _extra_heads)),
+            ),
         )
     )
 
@@ -1745,6 +1941,7 @@ ConditionalGeometric = _make_family(
     # A success probability of one is the point mass at zero failures.
     # Zero is refused by the proper native law.
     inline_bounds={"probs": (0.0, 1.0)},
+    log_density=distribution_log_density(ClosedGeometric, ("probs",)),
 )
 """Conditional Geometric(probs(x)). Number of failures before first success."""
 
@@ -1758,6 +1955,9 @@ ConditionalNegativeBinomial = _make_family(
     # point mass at zero; a success probability of one is no
     # distribution, so the distribution validates that open endpoint.
     inline_bounds={"total_count": (0.0, math.inf), "probs": (0.0, 1.0)},
+    log_density=distribution_log_density(
+        ClosedNegativeBinomial, ("total_count", "probs")
+    ),
 )
 """Conditional NegativeBinomial(total_count(x), probs(x)). Discrete, over-dispersed count distribution."""
 
@@ -1769,11 +1969,13 @@ ConditionalNegativeBinomial = _make_family(
 # class uses ``.sample()`` without casting to long.
 ConditionalVonMises = _make_family(
     "ConditionalVonMises",
-    D.VonMises,
+    VonMises,
     [("loc", "id"), ("concentration", "softplus")],
     "Conditional VonMises(loc(x), concentration(x)). "
     "Circular analogue of the Normal distribution.",
     discrete=False,
+    log_density=distribution_log_density(VonMises, ("loc", "concentration")),
+    nan_propagating=frozenset({"loc", "concentration"}),
 )
 """Conditional VonMises(loc(x), concentration(x)). Circular analogue of the Normal distribution."""
 
@@ -2286,6 +2488,263 @@ class ConditionalWishart(ContinuousMorphism):
         mat = dist.rsample(sample_shape)
         # flatten d x d to d^2
         return mat.reshape(*mat.shape[:-2], self._d * self._d)
+
+
+# ============================================================================
+# complex-valued: ComplexNormal, ComplexWishart
+# ============================================================================
+
+
+def _complex_lower_factor(raw: torch.Tensor, d: int) -> torch.Tensor:
+    """A complex lower factor with positive real diagonal from ``d^2`` reals.
+
+    Parameters
+    ----------
+    raw : torch.Tensor
+        Unconstrained coordinates, ``(..., d * d)``: ``d`` for the
+        diagonal through a softplus, then the real and the imaginary
+        parts of the strict lower triangle.
+    d : int
+        The matrix size.
+
+    Returns
+    -------
+    torch.Tensor
+        The complex factor, ``(..., d, d)``.
+    """
+    strict = d * (d - 1) // 2
+    rows, cols = torch.tril_indices(d, d, offset=-1, device=raw.device)
+    real = raw.new_zeros(*raw.shape[:-1], d, d)
+    imag = raw.new_zeros(*raw.shape[:-1], d, d)
+    real[..., rows, cols] = raw[..., d : d + strict]
+    imag[..., rows, cols] = raw[..., d + strict : d + 2 * strict]
+    real = real + torch.diag_embed(F.softplus(raw[..., :d]) + 1e-6)
+    return torch.complex(real, imag)
+
+
+class ConditionalComplexNormal(ContinuousMorphism):
+    """Conditional circular complex normal over ``C^d``.
+
+    The codomain's dimension ``d`` counts complex entries; a draw is a
+    complex tensor ``(..., d)``. The parameter source emits ``2 d`` real
+    coordinates for the mean and ``d^2`` for a lower factor of the
+    covariance.
+
+    Parameters
+    ----------
+    domain : SetObject or ContinuousSpace
+        Source space.
+    codomain : ContinuousSpace
+        Target space; its dimension is the number of complex entries.
+    hidden_dim : int or Sequence[int] or None
+        Hidden layer width for a neural parameter source.
+    param_source : ParamSource or None
+        An explicit parameter source.
+    param_source_option : str or None
+        A named parameter-source option.
+    """
+
+    mappable: bool = True
+
+    def __init__(
+        self,
+        domain: AnySpace,
+        codomain: ContinuousSpace,
+        hidden_dim: int | Sequence[int] | None = None,
+        param_source: ParamSource | None = None,
+        param_source_option: str | None = None,
+    ) -> None:
+        super().__init__(domain, codomain)
+        d = codomain.dim
+        self.param_source = _make_source(
+            domain,
+            2 * d + d * d,
+            hidden_dim,
+            param_source=param_source,
+            param_source_option=param_source_option,
+        )
+        self._d = d
+
+    @property
+    def support(self) -> _constraints.Constraint:
+        """Complex vectors.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint
+            The support.
+        """
+        return complex_vector
+
+    def _get_dist(self, x: torch.Tensor) -> ComplexNormal:
+        """The law at the given inputs.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The inputs.
+
+        Returns
+        -------
+        ComplexNormal
+            The circular complex normal.
+        """
+        raw = self.param_source(x)
+        d = self._d
+        loc = torch.complex(raw[..., :d], raw[..., d : 2 * d])
+        return ComplexNormal(
+            loc, scale_tril=_complex_lower_factor(raw[..., 2 * d :], d)
+        )
+
+    def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """The log density of ``y`` given ``x``.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The inputs.
+        y : torch.Tensor
+            Complex points, ``(..., d)``.
+
+        Returns
+        -------
+        torch.Tensor
+            The log densities.
+        """
+        return self._get_dist(x).log_prob(y)
+
+    def rsample(
+        self,
+        x: torch.Tensor,
+        sample_shape: torch.Size = torch.Size(),
+    ) -> torch.Tensor:
+        """Draw by reparameterization.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The inputs.
+        sample_shape : torch.Size
+            Leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            Complex draws, ``(*sample_shape, ..., d)``.
+        """
+        return self._get_dist(x).rsample(sample_shape)
+
+
+class ConditionalComplexWishart(ContinuousMorphism):
+    """Conditional complex Wishart over ``d x d`` Hermitian matrices.
+
+    Draws are flattened to ``d^2`` complex entries. The parameter source
+    emits one coordinate for the degrees of freedom, above ``d - 1``
+    through a softplus, and ``d^2`` for a lower factor of the scale.
+
+    Parameters
+    ----------
+    domain : SetObject or ContinuousSpace
+        Source space.
+    codomain : ContinuousSpace
+        Target space; its dimension is the matrix size ``d``.
+    hidden_dim : int or Sequence[int] or None
+        Hidden layer width for a neural parameter source.
+    param_source : ParamSource or None
+        An explicit parameter source.
+    param_source_option : str or None
+        A named parameter-source option.
+    """
+
+    mappable: bool = True
+
+    def __init__(
+        self,
+        domain: AnySpace,
+        codomain: ContinuousSpace,
+        hidden_dim: int | Sequence[int] | None = None,
+        param_source: ParamSource | None = None,
+        param_source_option: str | None = None,
+    ) -> None:
+        super().__init__(domain, codomain)
+        d = codomain.dim
+        self.param_source = _make_source(
+            domain,
+            1 + d * d,
+            hidden_dim,
+            param_source=param_source,
+            param_source_option=param_source_option,
+        )
+        self._d = d
+
+    @property
+    def support(self) -> _constraints.Constraint:
+        """Hermitian positive-definite matrices.
+
+        Returns
+        -------
+        torch.distributions.constraints.Constraint
+            The support.
+        """
+        return hermitian_positive_definite
+
+    def _get_dist(self, x: torch.Tensor) -> ComplexWishart:
+        """The law at the given inputs.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The inputs.
+
+        Returns
+        -------
+        ComplexWishart
+            The complex Wishart.
+        """
+        raw = self.param_source(x)
+        d = self._d
+        df = F.softplus(raw[..., 0]) + d
+        return ComplexWishart(df, scale_tril=_complex_lower_factor(raw[..., 1:], d))
+
+    def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        """The log density of ``y`` given ``x``.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The inputs.
+        y : torch.Tensor
+            Flattened Hermitian matrices, ``(..., d * d)``.
+
+        Returns
+        -------
+        torch.Tensor
+            The log densities.
+        """
+        d = self._d
+        return self._get_dist(x).log_prob(y.reshape(*y.shape[:-1], d, d))
+
+    def rsample(
+        self,
+        x: torch.Tensor,
+        sample_shape: torch.Size = torch.Size(),
+    ) -> torch.Tensor:
+        """Draw by the complex Bartlett decomposition.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The inputs.
+        sample_shape : torch.Size
+            Leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            Flattened draws, ``(*sample_shape, ..., d * d)``.
+        """
+        draw = self._get_dist(x).rsample(sample_shape)
+        return draw.reshape(*draw.shape[:-2], self._d * self._d)
 
 
 # ============================================================================
@@ -3558,53 +4017,28 @@ class ConditionalLKJCholesky(ContinuousMorphism):
 # ============================================================================
 
 
-class _GPCholeskyError(RuntimeError):
-    """Raised when the jittered GP kernel matrix fails Cholesky.
-
-    The kernel matrix `K + jitter * I` should be positive definite by
-    construction; failure indicates that the chosen length scale,
-    amplitude, or input locations have produced a numerically
-    degenerate covariance (e.g. duplicate locations with near-zero
-    length scale). The error surfaces the diagnostic moments rather
-    than silently inflating the jitter, which would corrupt the
-    log-density without notice.
-    """
-
-
-_GP_KERNEL_CHOICES = ("rbf", "matern52", "linear")
-
-
-def _gp_squared_distance(x: torch.Tensor) -> torch.Tensor:
-    """Pairwise squared Euclidean distance over the last-but-one axis.
-
-    Parameters
-    ----------
-    x : torch.Tensor
-        Tensor of shape ``(..., N, D)``.
-
-    Returns
-    -------
-    torch.Tensor
-        Tensor of shape ``(..., N, N)`` whose ``[i, j]`` entry is
-        ``||x[..., i, :] - x[..., j, :]||^2``.
-    """
-    norms = (x * x).sum(dim=-1, keepdim=True)
-    cross = x @ x.transpose(-1, -2)
-    sq = norms + norms.transpose(-1, -2) - 2.0 * cross
-    return sq.clamp(min=0.0)
+_GP_HYPERPARAMETER_TRANSFORM = "softplus"
+"""The transform from a ``GP`` hyperparameter's raw value to its value."""
 
 
 class ConditionalGaussianProcess(ContinuousMorphism):
-    """Gaussian process prior with mean zero and a chosen covariance kernel.
+    """The ``GP`` law as a kernel from input locations to function values.
 
     A [Gaussian process](https://en.wikipedia.org/wiki/Gaussian_process)
-    is a Markov kernel ``X^N -> G(R^N)`` whose value at a finite set
-    of input locations ``x_1, ..., x_N`` follows a multivariate
-    Normal with covariance matrix ``K(x_i, x_j)``. Unlike the
-    parametric families that derive their distribution parameters
-    from a neural network on the input, the GP's "parameters" are
-    the input locations themselves: the kernel function evaluated
-    on the inputs produces the covariance directly.
+    gives its values at input locations ``x_1, ..., x_N`` in
+    ``R^D`` the multivariate normal law with mean zero and covariance
+    ``amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))`` plus
+    [`GAUSSIAN_PROCESS_JITTER`][quivers.qiec.families.GAUSSIAN_PROCESS_JITTER]
+    on the diagonal, the law
+    [`GaussianProcess`][quivers.continuous._gaussian_process.GaussianProcess]
+    builds. As a morphism it maps the ``N`` locations, one row of ``D``
+    features each, to that law on ``R^N``.
+
+    The length scale and amplitude are learned: each is the registered
+    ``softplus`` transform of a raw parameter, ``param_length_scale``
+    and ``param_amplitude``, which are the values a program's
+    ``{name}_param_length_scale`` and ``{name}_param_amplitude`` inputs
+    hold on the reference machine.
 
     Reference: Rasmussen & Williams (2006),
     [Gaussian Processes for Machine Learning](http://www.gaussianprocess.org/gpml/).
@@ -3612,24 +4046,20 @@ class ConditionalGaussianProcess(ContinuousMorphism):
     Parameters
     ----------
     domain : SetObject or ContinuousSpace
-        Source space. Its ``dim`` is the per-location feature
-        dimensionality ``D`` of the inputs.
+        Source space. Its ``dim`` is the number of features ``D`` of
+        one location.
     codomain : ContinuousSpace
         Target space. Its ``dim`` is the number of input locations
-        ``N`` at which the GP is evaluated.
-    kernel : {"rbf", "matern52", "linear"}
-        Covariance kernel. ``"rbf"`` is the squared-exponential
-        kernel; ``"matern52"`` is the Matern kernel with smoothness
-        ``nu = 5/2``; ``"linear"`` is the inner-product kernel.
+        ``N`` at which the process is evaluated.
     length_scale : float
-        Initial length scale of the kernel (positive; learnable).
-        Ignored by the linear kernel.
+        The initial length scale, positive.
     amplitude : float
-        Initial amplitude (positive; learnable). Multiplies the
-        kernel by ``amplitude^2``.
-    jitter : float
-        Diagonal regulariser added to ``K`` for numerical
-        positive-definiteness of the Cholesky factorisation.
+        The initial amplitude, positive.
+
+    Raises
+    ------
+    ValueError
+        If an initial hyperparameter is not positive.
     """
 
     mappable: bool = True
@@ -3638,151 +4068,108 @@ class ConditionalGaussianProcess(ContinuousMorphism):
         self,
         domain: AnySpace,
         codomain: ContinuousSpace,
-        kernel: str = "rbf",
         length_scale: float = 1.0,
         amplitude: float = 1.0,
-        jitter: float = 1e-6,
     ) -> None:
         super().__init__(domain, codomain)
-        if kernel not in _GP_KERNEL_CHOICES:
-            raise ValueError(
-                f"ConditionalGaussianProcess: unknown kernel {kernel!r}; "
-                f"valid choices: {_GP_KERNEL_CHOICES}"
-            )
-        if length_scale <= 0.0:
-            raise ValueError(
-                f"ConditionalGaussianProcess: length_scale must be > 0, got {length_scale!r}"
-            )
-        if amplitude <= 0.0:
-            raise ValueError(
-                f"ConditionalGaussianProcess: amplitude must be > 0, got {amplitude!r}"
-            )
-        self._kernel = kernel
-        self._jitter = jitter
+        for label, value in (("length_scale", length_scale), ("amplitude", amplitude)):
+            if not value > 0.0:
+                raise ValueError(
+                    f"ConditionalGaussianProcess: {label} must be > 0, got {value!r}"
+                )
+        self._transform = resolve_transform(_GP_HYPERPARAMETER_TRANSFORM)
         self._n = codomain.dim
-        self._d = getattr(domain, "dim", None)
-        # Store raw (pre-softplus) parameters so the transformed value
-        # is strictly positive and the optimiser sees unconstrained
-        # variables.
-        inv_softplus_ls = math.log(math.expm1(length_scale))
-        inv_softplus_amp = math.log(math.expm1(amplitude))
-        self._raw_length_scale = torch.nn.Parameter(
-            torch.tensor(inv_softplus_ls, dtype=torch.get_default_dtype())
+        dtype = torch.get_default_dtype()
+        self.param_length_scale = torch.nn.Parameter(
+            self._transform.inverse(torch.tensor(float(length_scale), dtype=dtype))
         )
-        self._raw_amplitude = torch.nn.Parameter(
-            torch.tensor(inv_softplus_amp, dtype=torch.get_default_dtype())
+        self.param_amplitude = torch.nn.Parameter(
+            self._transform.inverse(torch.tensor(float(amplitude), dtype=dtype))
         )
 
     @property
     def length_scale(self) -> torch.Tensor:
-        """Current (positive) length scale of the kernel."""
-        return F.softplus(self._raw_length_scale) + EPS
+        """The current length scale, the transform of its raw parameter."""
+        return self._transform.forward(self.param_length_scale)
 
     @property
     def amplitude(self) -> torch.Tensor:
-        """Current (positive) amplitude of the kernel."""
-        return F.softplus(self._raw_amplitude) + EPS
+        """The current amplitude, the transform of its raw parameter."""
+        return self._transform.forward(self.param_amplitude)
 
-    def _kernel_matrix(self, x: torch.Tensor) -> torch.Tensor:
-        """Compute the kernel matrix ``K(x, x)`` of shape ``(..., N, N)``."""
-        amp2 = self.amplitude * self.amplitude
-        if self._kernel == "linear":
-            inner = x @ x.transpose(-1, -2)
-            return amp2 * inner
-        ls = self.length_scale
-        sq = _gp_squared_distance(x)
-        if self._kernel == "rbf":
-            return amp2 * torch.exp(-0.5 * sq / (ls * ls))
-        # matern52
-        r = torch.sqrt(sq + EPS)
-        sqrt5_r_over_l = math.sqrt(5.0) * r / ls
-        poly = 1.0 + sqrt5_r_over_l + (5.0 / 3.0) * sq / (ls * ls)
-        return amp2 * poly * torch.exp(-sqrt5_r_over_l)
+    def law(self, x: torch.Tensor) -> GaussianProcess:
+        """The ``GP`` law at input locations.
 
-    def _jittered_cholesky(self, x: torch.Tensor) -> torch.Tensor:
-        K = self._kernel_matrix(x)
-        n = K.shape[-1]
-        eye = torch.eye(n, dtype=K.dtype, device=K.device)
-        K_j = K + self._jitter * eye
-        factor, info = torch.linalg.cholesky_ex(K_j)
+        Parameters
+        ----------
+        x : torch.Tensor
+            The locations, of shape ``(..., N, D)``.
 
-        def refusal() -> _GPCholeskyError:
-            """The error of a kernel matrix with no factor.
+        Returns
+        -------
+        GaussianProcess
+            The law of the function values at the locations.
 
-            Returns
-            -------
-            _GPCholeskyError
-                The error.
-            """
-            diagonal = K_j.diagonal(dim1=-2, dim2=-1)
-            return _GPCholeskyError(
-                "ConditionalGaussianProcess: Cholesky failed on the "
-                f"jittered kernel matrix (kernel={self._kernel!r}, "
-                f"length_scale={largest(self.length_scale, math.nan):.6g}, "
-                f"amplitude={largest(self.amplitude, math.nan):.6g}, "
-                f"jitter={self._jitter:.3g}, N={n}, "
-                f"diag(K_j) in [{-largest(-diagonal, math.nan):.3g}, "
-                f"{largest(diagonal, math.nan):.3g}]). "
-                "Check for duplicate input locations or an excessively "
-                "small length scale."
-            )
-
-        demand(info == 0, refusal)
-        return factor
-
-    def _validate_input_shape(self, x: torch.Tensor) -> torch.Tensor:
-        """Reshape ``x`` to ``(..., N, D)`` and validate dims."""
-        if x.dim() < 2:
+        Raises
+        ------
+        ValueError
+            If ``x`` is not ``N`` rows of features.
+        """
+        if x.dim() < 2 or x.shape[-2] != self._n:
             raise ValueError(
                 "ConditionalGaussianProcess: input must have shape "
                 f"(..., N, D) with N={self._n}; got tensor of shape {tuple(x.shape)}"
             )
-        if x.shape[-2] != self._n:
-            raise ValueError(
-                "ConditionalGaussianProcess: input location count "
-                f"x.shape[-2] = {x.shape[-2]} does not match codomain dim "
-                f"N = {self._n}"
-            )
-        return x
+        # The transform runs at the locations' precision, so a float64 run
+        # reads the raw values without a float32 rounding of the softplus.
+        return GaussianProcess(
+            self._transform.forward(self.param_length_scale.to(x.dtype)),
+            self._transform.forward(self.param_amplitude.to(x.dtype)),
+            x,
+        )
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        x = self._validate_input_shape(x)
-        L = self._jittered_cholesky(x)
-        loc = torch.zeros(x.shape[:-1], dtype=x.dtype, device=x.device)
-        mvn = D.MultivariateNormal(loc, scale_tril=L)
-        return mvn.log_prob(y)
+        """The log density of function values at input locations.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The locations, of shape ``(..., N, D)``.
+        y : torch.Tensor
+            The function values, of shape ``(..., N)``.
+
+        Returns
+        -------
+        torch.Tensor
+            The log density, of the batch shape.
+        """
+        return self.law(x).log_prob(y)
 
     def rsample(
         self,
         x: torch.Tensor,
         sample_shape: torch.Size = torch.Size(),
     ) -> torch.Tensor:
-        x = self._validate_input_shape(x)
-        L = self._jittered_cholesky(x)
-        loc = torch.zeros(x.shape[:-1], dtype=x.dtype, device=x.device)
-        mvn = D.MultivariateNormal(loc, scale_tril=L)
-        return mvn.rsample(sample_shape)
+        """Draw function values at input locations.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The locations, of shape ``(..., N, D)``.
+        sample_shape : torch.Size
+            The leading shape of the draws.
+
+        Returns
+        -------
+        torch.Tensor
+            The draws, of shape ``sample_shape + batch + (N,)``.
+        """
+        return self.law(x).rsample(sample_shape)
 
 
 # ============================================================================
-# Horseshoe: global-local shrinkage prior with numerical marginal density
+# Horseshoe: global-local shrinkage prior with closed-form marginal density
 # ============================================================================
-
-
-def _gauss_legendre_16(
-    device: torch.device, dtype: torch.dtype
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """16-point Gauss-Legendre nodes and weights on ``[0, 1]``.
-
-    Standard nodes / weights on ``[-1, 1]`` (from Abramowitz & Stegun,
-    table 25.4) are mapped to ``[0, 1]`` via ``t = (1 + xi) / 2`` with
-    weights scaled by ``1/2``.
-    """
-    nodes = torch.tensor(
-        [(1.0 + n) * 0.5 for n in _NODES_16], device=device, dtype=dtype
-    )
-    weights = torch.tensor([w * 0.5 for w in _WEIGHTS_16], device=device, dtype=dtype)
-    return nodes, weights
 
 
 class ConditionalHorseshoe(ContinuousMorphism):
@@ -3799,12 +4186,11 @@ class ConditionalHorseshoe(ContinuousMorphism):
 
     The global scale is a module parameter; it is not a sampled hyperprior.
     Formula ``RegularizedHorseshoe`` priors instead emit explicit global,
-    local, and slab latent sites. The marginal density of ``beta_d`` after integrating the local
-    scale ``lambda_d`` has no closed form; this implementation uses a
-    16-point Gauss-Legendre quadrature after mapping the half-line
-    ``lambda in (0, inf)`` to ``t in (0, 1)`` via the change of
-    variables ``lambda = tan(pi * t / 2)``, whose Jacobian is
-    ``(pi / 2) * sec^2(pi * t / 2)``.
+    local, and slab latent sites. The marginal density of ``beta_d`` after
+    integrating the local scale ``lambda_d`` is
+    ``exp(u) E1(u) / (tau sqrt(2 pi^3))`` with ``u = beta_d^2 / (2 tau^2)``
+    and ``E1`` the exponential integral
+    (`quivers.continuous._horseshoe.horseshoe_log_prob`).
 
     Reference: Carvalho, Polson & Scott (2010),
     [The horseshoe estimator for sparse signals](https://doi.org/10.1093/biomet/asq017).
@@ -3868,38 +4254,21 @@ class ConditionalHorseshoe(ContinuousMorphism):
         return tau * lam * z
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        tau = self.scale
-        device = y.device
-        dtype = y.dtype
-        t_nodes, t_weights = _gauss_legendre_16(device, dtype)
-        # Change of variables: lambda = tan(pi * t / 2), dlambda/dt
-        # = (pi / 2) * sec^2(pi * t / 2). Integrand:
-        #   p(beta) = int_0^inf Normal(beta; 0, (tau * lambda)^2)
-        #             * HalfCauchy(lambda; 0, 1) dlambda
-        pi = math.pi
-        half_pi_t = 0.5 * pi * t_nodes
-        lam = torch.tan(half_pi_t)
-        sec2 = 1.0 / (torch.cos(half_pi_t) ** 2)
-        jacobian = 0.5 * pi * sec2
-        # Half-Cauchy(0, 1) density on lambda: 2 / (pi * (1 + lambda^2)).
-        log_hc = math.log(2.0 / pi) - torch.log1p(lam * lam)
-        # Broadcast: y has shape (..., D); we need per-coordinate
-        # log-density. Add a quadrature axis at position 0.
-        y_expanded = y.unsqueeze(-1)  # (..., D, 1)
-        sigma = tau * lam  # (Q,)
-        # Normal log-density: -0.5 * log(2*pi) - log(sigma) - 0.5 * (y/sigma)^2
-        log_norm = (
-            -0.5 * math.log(2.0 * pi)
-            - torch.log(sigma)
-            - 0.5 * (y_expanded / sigma) ** 2
-        )  # (..., D, Q)
-        log_integrand = log_norm + log_hc + torch.log(jacobian)
-        # Sum (in log-space) weighted by quadrature weights.
-        log_weights = torch.log(t_weights)
-        log_p_per_coord = torch.logsumexp(
-            log_integrand + log_weights, dim=-1
-        )  # (..., D)
-        return log_p_per_coord.sum(dim=-1)
+        """The closed-form marginal log density, summed over coordinates.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Input, which carries only the batch shape.
+        y : torch.Tensor
+            Points of shape ``(..., D)``.
+
+        Returns
+        -------
+        torch.Tensor
+            Log densities of shape ``(...)``.
+        """
+        return horseshoe_log_prob(y, self.scale.to(y.dtype)).sum(dim=-1)
 
 
 class ConditionalLearnedOrderedLogistic(ContinuousMorphism):
@@ -4105,6 +4474,12 @@ _register_family(
         output_kind="independent",
         docstring="Conditional Normal(loc(x), scale(x)).",
         conditional_class_override=ConditionalNormal,
+        log_density=normal_log_density,
+        nan_propagating=frozenset({"loc", "scale"}),
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale", transform="exp_floor"),
+        ),
     )
 )
 
@@ -4120,6 +4495,10 @@ _register_family(
         output_kind="independent",
         docstring="LogitNormal(mu(x), sigma(x)) — Normal pushed through sigmoid.",
         conditional_class_override=ConditionalLogitNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale", transform="exp_floor"),
+        ),
     )
 )
 
@@ -4127,6 +4506,10 @@ _register_family(
     FamilySpec(
         name="Beta",
         dist_class=D.Beta,
+        log_density=distribution_log_density(
+            D.Beta, ("concentration1", "concentration0")
+        ),
+        nan_propagating=frozenset({"concentration1", "concentration0"}),
         params=(
             ParamSpec(name="concentration1", transform="softplus_shifted"),
             ParamSpec(name="concentration0", transform="softplus_shifted"),
@@ -4157,6 +4540,8 @@ _register_family(
     FamilySpec(
         name="Dirichlet",
         dist_class=D.Dirichlet,
+        log_density=distribution_log_density(D.Dirichlet, ("concentration",)),
+        nan_propagating=frozenset({"concentration"}),
         params=(
             ParamSpec(
                 name="concentration", transform="softplus_shifted", kind="vector"
@@ -4166,6 +4551,130 @@ _register_family(
         output_kind="vector",
         docstring="Conditional Dirichlet(alpha(x)) on the simplex.",
         conditional_class_override=ConditionalDirichlet,
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="GroupLaplace",
+        dist_class=GroupLaplace,
+        log_density=distribution_log_density(GroupLaplace, ("loc", "scale")),
+        nan_propagating=frozenset({"loc", "scale"}),
+        params=(
+            ParamSpec(name="loc", transform="id", kind="vector"),
+            ParamSpec(name="scale", transform="softplus"),
+        ),
+        support=_constraints.real_vector,
+        output_kind="vector",
+        docstring="Conditional GroupLaplace(mu(x), b(x)) on a real vector.",
+        conditional_class_override=ConditionalGroupLaplace,
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="GaussianMarkov",
+        dist_class=GaussianMarkov,
+        params=(
+            ParamSpec(name="loc", transform="id", kind="vector"),
+            ParamSpec(name="rows", transform="id", kind="vector"),
+            ParamSpec(name="cols", transform="id", kind="vector"),
+            ParamSpec(name="values", transform="id", kind="vector"),
+            ParamSpec(name="null_space", transform="id", kind="vector"),
+            ParamSpec(name="constraint_matrix", transform="id", kind="vector"),
+            ParamSpec(name="constraint_value", transform="id", kind="vector"),
+        ),
+        support=_constraints.real_vector,
+        output_kind="vector",
+        conditional_class_override=ConditionalGaussianMarkov,
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="ArmaSeries",
+        dist_class=ArmaSeries,
+        params=(
+            ParamSpec(name="loc", transform="id", kind="vector"),
+            ParamSpec(name="scale", transform="softplus"),
+            ParamSpec(name="ar", transform="id", kind="vector"),
+            ParamSpec(name="ma", transform="id", kind="vector"),
+            ParamSpec(name="white", transform="id", inline_bounds=(0.0, math.inf)),
+            ParamSpec(name="observed", transform="id", kind="vector"),
+            ParamSpec(name="first", transform="id", kind="vector"),
+            ParamSpec(name="df", transform="softplus"),
+        ),
+        support=_constraints.real_vector,
+        output_kind="vector",
+        conditional_class_override=ConditionalArmaSeries,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale", transform="softplus"),
+            KernelHead(parameter="ar", transform="tanh", extent=1),
+        ),
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="CovarianceSeries",
+        dist_class=CovarianceSeries,
+        params=(
+            ParamSpec(name="loc", transform="id", kind="vector"),
+            ParamSpec(name="covariance", transform="id", kind="vector"),
+            ParamSpec(name="observed", transform="id", kind="vector"),
+            ParamSpec(name="first", transform="id", kind="vector"),
+            ParamSpec(name="df", transform="softplus"),
+        ),
+        support=_constraints.real_vector,
+        output_kind="vector",
+        conditional_class_override=ConditionalCovarianceSeries,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="covariance", transform="softplus"),
+        ),
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="SarSeries",
+        dist_class=SarSeries,
+        params=(
+            ParamSpec(name="loc", transform="id", kind="vector"),
+            ParamSpec(name="rho", transform="id"),
+            ParamSpec(name="scale", transform="softplus"),
+            ParamSpec(name="rows", transform="id", kind="vector"),
+            ParamSpec(name="cols", transform="id", kind="vector"),
+            ParamSpec(name="values", transform="id", kind="vector"),
+            ParamSpec(name="observed", transform="id", kind="vector"),
+            ParamSpec(name="df", transform="softplus"),
+        ),
+        support=_constraints.real_vector,
+        output_kind="vector",
+        conditional_class_override=ConditionalSarSeries,
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="MatrixNormal",
+        dist_class=MatrixNormal,
+        nan_propagating=frozenset({"loc"}),
+        params=(
+            ParamSpec(name="loc", transform="id"),
+            ParamSpec(name="row_covariance", transform="id"),
+            ParamSpec(name="col_covariance", transform="id"),
+        ),
+        support=_constraints.independent(_constraints.real, 2),
+        output_kind="mvn",
+        docstring="Conditional MatrixNormal(loc(x), U(x), V(x)) with Kronecker covariance.",
+        conditional_class_override=ConditionalMatrixNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="row_scale_tril", transform="softplus"),
+            KernelHead(parameter="col_scale_tril", transform="softplus"),
+        ),
     )
 )
 
@@ -4181,6 +4690,8 @@ _register_family(
         output_kind="independent",
         docstring="Conditional Uniform(low(x), high(x)).",
         conditional_class_override=ConditionalUniform,
+        log_density=uniform_log_density,
+        nan_propagating=frozenset({"low", "high"}),
     )
 )
 
@@ -4188,6 +4699,10 @@ _register_family(
     FamilySpec(
         name="MultivariateNormal",
         dist_class=D.MultivariateNormal,
+        log_density=distribution_log_density(
+            D.MultivariateNormal, ("loc", "scale_tril")
+        ),
+        nan_propagating=frozenset({"loc", "scale_tril"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
@@ -4196,6 +4711,10 @@ _register_family(
         output_kind="mvn",
         docstring="Conditional MultivariateNormal(loc(x), scale_tril(x)).",
         conditional_class_override=ConditionalMultivariateNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale_tril", transform="softplus"),
+        ),
     )
 )
 
@@ -4203,6 +4722,10 @@ _register_family(
     FamilySpec(
         name="MultivariateStudentT",
         dist_class=MultivariateStudentT,
+        log_density=distribution_log_density(
+            MultivariateStudentT, ("df", "loc", "scale_tril")
+        ),
+        nan_propagating=frozenset({"df", "loc", "scale_tril"}),
         params=(
             ParamSpec(name="df", transform="softplus"),
             ParamSpec(name="loc", transform="id"),
@@ -4211,6 +4734,11 @@ _register_family(
         support=_constraints.real_vector,
         output_kind="mvn",
         conditional_class_override=ConditionalMultivariateStudentT,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale_tril", transform="softplus"),
+            KernelHead(parameter="df", transform="softplus"),
+        ),
     )
 )
 
@@ -4218,6 +4746,9 @@ _register_family(
     FamilySpec(
         name="AdditiveLogRatioNormal",
         dist_class=AdditiveLogRatioNormal,
+        log_density=distribution_log_density(
+            AdditiveLogRatioNormal, ("loc", "scale_tril"), options=("reference",)
+        ),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
@@ -4225,6 +4756,10 @@ _register_family(
         support=_constraints.simplex,
         output_kind="mvn",
         conditional_class_override=ConditionalAdditiveLogRatioNormal,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="scale_tril", transform="softplus"),
+        ),
     )
 )
 
@@ -4232,6 +4767,10 @@ _register_family(
     FamilySpec(
         name="LowRankMVN",
         dist_class=D.LowRankMultivariateNormal,
+        log_density=distribution_log_density(
+            D.LowRankMultivariateNormal, ("loc", "cov_factor", "cov_diag")
+        ),
+        nan_propagating=frozenset({"loc"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="cov_factor", transform="id"),
@@ -4241,6 +4780,11 @@ _register_family(
         output_kind="mvn",
         docstring="Conditional LowRankMVN(loc(x), W(x), D(x)) — Σ = W W^T + diag(D).",
         conditional_class_override=ConditionalLowRankMVN,
+        kernel_heads=(
+            KernelHead(parameter="loc"),
+            KernelHead(parameter="cov_factor", extent=2, extent_option="rank"),
+            KernelHead(parameter="cov_diag", transform="softplus"),
+        ),
     )
 )
 
@@ -4248,6 +4792,10 @@ _register_family(
     FamilySpec(
         name="RelaxedBernoulli",
         dist_class=D.RelaxedBernoulli,
+        log_density=distribution_log_density(
+            D.RelaxedBernoulli, ("temperature", "logits")
+        ),
+        nan_propagating=frozenset({"temperature"}),
         params=(
             ParamSpec(name="temperature", transform="softplus"),
             ParamSpec(name="logits", transform="id"),
@@ -4278,6 +4826,8 @@ _register_family(
     FamilySpec(
         name="Wishart",
         dist_class=D.Wishart,
+        log_density=distribution_log_density(D.Wishart, ("df", "scale_tril")),
+        nan_propagating=frozenset({"scale_tril"}),
         params=(
             ParamSpec(name="df", transform="softplus_shifted"),
             ParamSpec(name="scale_tril", transform="id"),
@@ -4291,8 +4841,40 @@ _register_family(
 
 _register_family(
     FamilySpec(
+        name="ComplexNormal",
+        dist_class=ComplexNormal,
+        params=(
+            ParamSpec(name="loc", transform="id"),
+            ParamSpec(name="covariance_matrix", transform="id"),
+        ),
+        support=complex_vector,
+        output_kind="mvn",
+        docstring="Conditional circular ComplexNormal(loc(x), scale_tril(x)) on C^d.",
+        conditional_class_override=ConditionalComplexNormal,
+    )
+)
+
+_register_family(
+    FamilySpec(
+        name="ComplexWishart",
+        dist_class=ComplexWishart,
+        params=(
+            ParamSpec(name="df", transform="softplus_shifted"),
+            ParamSpec(name="covariance_matrix", transform="id"),
+        ),
+        support=hermitian_positive_definite,
+        output_kind="matrix",
+        docstring="Conditional ComplexWishart(df(x), scale_tril(x)) on Hermitian matrices.",
+        conditional_class_override=ConditionalComplexWishart,
+    )
+)
+
+_register_family(
+    FamilySpec(
         name="Bernoulli",
         dist_class=ClosedBernoulli,
+        # The instance keeps authored logits even when their
+        # probabilities round to an endpoint.
         # A success probability of zero or one is the point mass at
         # failure or success.
         params=(
@@ -4303,6 +4885,7 @@ _register_family(
         output_kind="categorical",
         docstring="Conditional Bernoulli(probs(x)).",
         conditional_class_override=ConditionalBernoulli,
+        kernel_heads=(KernelHead(parameter="logits"),),
     )
 )
 
@@ -4316,6 +4899,7 @@ _register_family(
         output_kind="categorical",
         docstring="Conditional Categorical(probs(x)) over {0, ..., k-1}.",
         conditional_class_override=ConditionalCategorical,
+        kernel_heads=(KernelHead(parameter="logits"),),
     )
 )
 
@@ -4323,6 +4907,7 @@ _register_family(
     FamilySpec(
         name="Binomial",
         dist_class=ClosedBinomial,
+        log_density=distribution_log_density(ClosedBinomial, ("total_count", "probs")),
         # Zero trials, or a success probability of zero or one, is a
         # point mass.
         params=(
@@ -4347,6 +4932,8 @@ _register_family(
     FamilySpec(
         name="LogisticNormal",
         dist_class=D.LogisticNormal,
+        log_density=distribution_log_density(D.LogisticNormal, ("loc", "scale")),
+        nan_propagating=frozenset({"loc", "scale"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale", transform="softplus"),
@@ -4389,15 +4976,21 @@ _register_family(
 _register_family(
     FamilySpec(
         name="GP",
-        dist_class=D.MultivariateNormal,
+        dist_class=GaussianProcess,
         params=(
             ParamSpec(name="length_scale", transform="softplus"),
             ParamSpec(name="amplitude", transform="softplus"),
+            ParamSpec(name="inputs", transform="id", kind="vector"),
         ),
         support=_constraints.real_vector,
         output_kind="mvn",
         docstring="Gaussian process prior with covariance kernel evaluated at the inputs.",
         conditional_class_override=ConditionalGaussianProcess,
+        kernel_heads=(
+            KernelHead(parameter="length_scale", transform="softplus", role="free"),
+            KernelHead(parameter="amplitude", transform="softplus", role="free"),
+            KernelHead(parameter="inputs", role="domain"),
+        ),
     )
 )
 
@@ -4405,11 +4998,13 @@ _register_family(
 _register_family(
     FamilySpec(
         name="Horseshoe",
-        dist_class=D.Normal,  # surrogate; the marginal is numerical
+        dist_class=Horseshoe,
+        log_density=distribution_log_density(Horseshoe, ("scale",)),
+        nan_propagating=frozenset({"scale"}),
         params=(ParamSpec(name="scale", transform="softplus"),),
         support=_constraints.real,
         output_kind="vector",
-        docstring="Carvalho-Polson-Scott horseshoe prior with numerical marginal density.",
+        docstring="Carvalho-Polson-Scott horseshoe prior with closed-form marginal density.",
         conditional_class_override=ConditionalHorseshoe,
     )
 )
@@ -4429,6 +5024,10 @@ if _HAS_GPD:
             output_kind="independent",
             docstring="Conditional GeneralizedPareto(loc(x), scale(x), concentration(x)).",
             conditional_class_override=ConditionalGeneralizedPareto,  # type: ignore[name-defined]
+            log_density=distribution_log_density(
+                _GPD,  # type: ignore[name-defined]
+                ("loc", "scale", "concentration"),
+            ),
         )
     )
 # ---------------------------------------------------------------------------
@@ -5100,10 +5699,16 @@ __all__ = [
     "ConditionalMultivariateNormal",
     "MultivariateStudentT",
     "ConditionalMultivariateStudentT",
+    "GroupLaplace",
+    "ConditionalGroupLaplace",
     "ConditionalLowRankMVN",
     "ConditionalRelaxedBernoulli",
     "ConditionalRelaxedOneHotCategorical",
     "ConditionalWishart",
+    "ComplexNormal",
+    "ComplexWishart",
+    "ConditionalComplexNormal",
+    "ConditionalComplexWishart",
     "ConditionalMatrixNormal",
     "ConditionalInverseWishart",
     "ConditionalBernoulli",

@@ -17,14 +17,22 @@ from quivers.inference import (
     NUTSKernel,
     Objective,
     SMC,
-    SMCResult,
     SVI,
 )
 from quivers.modeling.model import BoundModel, Model, ModelFit
 from quivers.modeling.source import ProgramSource
 from quivers.family_catalog import FamilyCatalog
 from quivers.inference.mcmc.parallel import ChainStates, parallel_chains, run_chains
+from quivers.inference.modes import (
+    ModeSettings,
+    fit_laplace,
+    fit_mode,
+    observed_tensors,
+)
 from quivers.inference.pathfinder import Pathfinder
+from quivers.inference.proximal_map import ProximalMAP
+from quivers.inference.simulation import ABCRejection, ABCSMC, SyntheticLikelihood
+from quivers.inference.smc import SMCDraws
 from quivers.inference.svi import _prepare_optimizer
 
 
@@ -163,7 +171,7 @@ class MCMCMethod(ValueModel):
 
 
 class SMCMethod(ValueModel):
-    """Apply likelihood-tempered SMC to a checked data binding.
+    """Fit by likelihood-tempered SMC, keeping the run's evidence.
 
     Parameters
     ----------
@@ -174,10 +182,12 @@ class SMCMethod(ValueModel):
 
     Notes
     -----
-    The result retains the driver's particles, temperature ladder, weight ESS,
-    acceptance, evaluation count, and estimated log normalizing constant.
-    Particles are not recorded MCMC chains. A data-evidence interpretation
-    requires the declared prior and likelihood to define that comparison.
+    The fit's posterior is an `SMCDraws`: the final, equally weighted
+    particles on one draw axis, with the `SMCResult` (temperature ladder,
+    weight ESS, acceptance, evaluation count, and estimated log normalizing
+    constant). Particles are not recorded MCMC chains. A data-evidence
+    interpretation requires the declared prior and likelihood to define
+    that comparison.
     """
 
     sampler: SMC = dx.field(
@@ -186,8 +196,8 @@ class SMCMethod(ValueModel):
         extras=OPAQUE_BY_IDENTITY,
     )
 
-    def run(self, model: BoundModel) -> SMCResult:
-        """Run the existing sampler without converting its result.
+    def run(self, model: BoundModel) -> ModelFit:
+        """Run the sampler on the bound model.
 
         Parameters
         ----------
@@ -196,8 +206,9 @@ class SMCMethod(ValueModel):
 
         Returns
         -------
-        SMCResult
-            Equally weighted particles and the driver's evidence diagnostics.
+        ModelFit
+            The bound model and its particles, with the run's evidence and
+            diagnostics in ``posterior.result``.
 
         Raises
         ------
@@ -207,9 +218,191 @@ class SMCMethod(ValueModel):
             If the driver cannot partition the target, normalize its prior,
             or use an exact likelihood without observation subsampling.
         """
-        return self.sampler.run(
+        result = self.sampler.run(
             model.require_tensor_program(), model.input, model.tensor_data()
         )
+        return ModelFit(model=model, posterior=SMCDraws.of(result))
+
+
+class ModeMethod(ValueModel):
+    """Fit the posterior mode (maximum a posteriori estimate).
+
+    Parameters
+    ----------
+    settings : ModeSettings
+        The L-BFGS search: its budget, gradient tolerance, whether the
+        log-Jacobian of the bijectors enters the objective, and the seed of
+        the initial point.
+    """
+
+    settings: ModeSettings = dx.field(default_factory=ModeSettings)
+
+    def run(self, model: BoundModel) -> ModelFit:
+        """Find the mode of the bound model's posterior.
+
+        Parameters
+        ----------
+        model : BoundModel
+            Checked program, validated data, and one-run input.
+
+        Returns
+        -------
+        ModelFit
+            The bound model and a `ModeDraws` holding the mode as one draw.
+
+        Raises
+        ------
+        TypeError
+            If the entry has no tensor executor.
+        ValueError
+            If the program has no continuous latent or its density is not
+            finite at the initial point.
+        ModeNotFound
+            If the search stops before the gradient vanishes.
+        """
+        posterior = fit_mode(
+            model.require_tensor_program(),
+            model.input,
+            observed_tensors(model.tensor_data()),
+            self.settings,
+        )
+        return ModelFit(model=model, posterior=posterior)
+
+
+class ProximalMAPMethod(ValueModel):
+    """Fit the posterior mode of a program with non-smooth terms.
+
+    Parameters
+    ----------
+    estimator : ProximalMAP
+        The accelerated proximal gradient search: its budget, tolerance,
+        Lipschitz estimate and restart rule.
+    """
+
+    estimator: ProximalMAP = dx.field(default_factory=ProximalMAP)
+
+    def run(self, model: BoundModel) -> ModelFit:
+        """Find the mode of the bound model's posterior.
+
+        Parameters
+        ----------
+        model : BoundModel
+            Checked program, validated data, and one-run input.
+
+        Returns
+        -------
+        ModelFit
+            The bound model and a `ProximalMAPDraws` holding the mode as one
+            draw, with exact zeros where its terms put them.
+
+        Raises
+        ------
+        TypeError
+            If the entry has no tensor executor.
+        quivers.inference.proximal_map.ProximalRefusal
+            If a term is not smooth and declares no proximal operator, or
+            its parameters depend on latents in a way the schemes cannot take.
+        """
+        posterior = self.estimator.run(
+            model.require_tensor_program(),
+            model.input,
+            observed_tensors(model.tensor_data()),
+        )
+        return ModelFit(model=model, posterior=posterior)
+
+
+class SimulationMethod(ValueModel):
+    """Fit the posterior by simulation, without evaluating the likelihood.
+
+    Parameters
+    ----------
+    estimator : ABCRejection | ABCSMC | SyntheticLikelihood
+        The simulation-based estimator, with the program's summaries.
+    """
+
+    estimator: ABCRejection | ABCSMC | SyntheticLikelihood = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def run(self, model: BoundModel) -> ModelFit:
+        """Simulate the bound model and fit its approximate posterior.
+
+        Parameters
+        ----------
+        model : BoundModel
+            Checked program, validated data, and one-run input.
+
+        Returns
+        -------
+        ModelFit
+            The bound model and the estimator's draws: `ABCDraws` for the
+            ABC samplers, an `MCMCResult` for the synthetic likelihood.
+
+        Raises
+        ------
+        TypeError
+            If the entry has no tensor executor.
+        quivers.inference.simulation.SimulationRefusal
+            If the program, its summaries, or the simulations cannot be used.
+        """
+        posterior = self.estimator.run(
+            model.require_tensor_program(),
+            model.input,
+            observed_tensors(model.tensor_data()),
+        )
+        return ModelFit(model=model, posterior=posterior)
+
+
+class LaplaceMethod(ValueModel):
+    """Fit a Laplace approximation of the posterior.
+
+    Parameters
+    ----------
+    settings : ModeSettings
+        The search for the maximum of the density of the unconstrained
+        coordinates; ``jacobian`` must be True.
+    draws : int
+        Independent draws taken from the Gaussian approximation.
+    """
+
+    settings: ModeSettings = dx.field(
+        default_factory=lambda: ModeSettings(jacobian=True)
+    )
+    draws: int = 1000
+
+    def run(self, model: BoundModel) -> ModelFit:
+        """Expand the bound model's posterior about its mode and draw from it.
+
+        Parameters
+        ----------
+        model : BoundModel
+            Checked program, validated data, and one-run input.
+
+        Returns
+        -------
+        ModelFit
+            The bound model and a `LaplaceDraws` holding the draws and the
+            approximation with its evidence.
+
+        Raises
+        ------
+        TypeError
+            If the entry has no tensor executor.
+        ValueError
+            If ``settings.jacobian`` is False or ``draws`` is not positive.
+        ModeNotFound
+            If the search stops before the gradient vanishes.
+        LaplaceCurvatureError
+            If the curvature at the mode is not positive definite.
+        """
+        posterior = fit_laplace(
+            model.require_tensor_program(),
+            model.input,
+            observed_tensors(model.tensor_data()),
+            self.settings,
+            self.draws,
+        )
+        return ModelFit(model=model, posterior=posterior)
 
 
 class PathfinderMethod(ValueModel):
@@ -349,7 +542,9 @@ class VariationalMethod(ValueModel):
 
 
 __all__ = [
+    "LaplaceMethod",
     "MCMCMethod",
+    "ModeMethod",
     "PathfinderMethod",
     "SMCMethod",
     "SourceChainWorker",

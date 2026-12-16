@@ -286,18 +286,48 @@ module F(W : WorldModel with family pick = Int)
     assert "`with family pick` names no abstract family" in str(error)
 
 
-def test_a_signature_states_no_program() -> None:
+def test_a_program_given_in_full_is_a_manifest_item() -> None:
+    signature = """\
+object Row : FinSet 4
+
+signature Fixed
+    program draw : Row -> Row
+        let z <- sample Normal(loc=0.0, scale=1.0)
+        return z
+"""
+    loads(
+        signature
+        + """
+module Same : Fixed
+    export program draw : Row -> Row
+        let z <- sample Normal(loc=0.0, scale=1.0)
+        return z
+"""
+    )
+    error = _refused(
+        signature
+        + """
+module Other : Fixed
+    export program draw : Row -> Row
+        let z <- sample Normal(loc=0.0, scale=2.0)
+        return z
+"""
+    )
+    assert error.code == "signature-mismatch"
+    assert "program 'draw' differs from the signature's" in str(error)
+
+
+def test_a_module_or_signature_with_a_body_in_a_signature_is_refused() -> None:
     error = _refused(
         """\
-object A : FinSet 2
-
 signature Bad
-    program p : A -> A
-        return x
+    module Inner
+        export define x() : Int !{} =
+            return 1
 """
     )
     assert error.code == "signature-item"
-    assert "a program declaration" in str(error)
+    assert "states a nested module by the signature it matches" in str(error)
 
 
 def test_a_specification_outside_a_signature_is_refused() -> None:

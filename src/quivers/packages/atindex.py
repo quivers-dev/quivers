@@ -79,9 +79,11 @@ from quivers.packages.atrepo import (
     RecordRepository,
     StoredRecord,
 )
+from quivers.packages.atworkspace import split_workspace_uri
 from quivers.packages.index import (
     IndexEntry,
     IndexRequirement,
+    IndexWorkspace,
     PackageIndexError,
     documentation_url,
 )
@@ -232,7 +234,8 @@ class Grant(dx.Model):
     status : GrantStatus
         Where the grant stands: ``active``, ``deprecated`` (resolution
         follows it, and ``qvr lock`` reports it), or ``transferred`` (the
-        grant was repointed at the package's new publisher).
+        name was granted before an established succession joined the
+        package to another publication).
     """
 
     name: str
@@ -365,6 +368,22 @@ def entry_record(
             {"path": module.path, "core": module.core, "interface": module.interface}
             for module in sorted(entry.modules, key=lambda item: item.path)
         ],
+        **(
+            {
+                "workspaces": [
+                    {
+                        "workspace": workspace.workspace,
+                        "name": workspace.name,
+                        "minimum": workspace.minimum.render(),
+                    }
+                    for workspace in sorted(
+                        entry.workspaces, key=lambda item: item.workspace
+                    )
+                ]
+            }
+            if entry.workspaces
+            else {}
+        ),
         "data": [
             _data_record(datum)
             for datum in sorted(entry.data, key=lambda item: item.name)
@@ -548,6 +567,25 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
         for item in _objects(value, "modules", where)
     )
     data = tuple(_data_pin(item, where) for item in _objects(value, "data", where))
+    workspaces: list[IndexWorkspace] = []
+    for item in _objects(value, "workspaces", where):
+        workspace = _text(item, "workspace", f"{where}: workspace")
+        name = _text(item, "name", f"{where}: workspace {workspace}")
+        try:
+            _did, named = split_workspace_uri(workspace)
+            minimum = parse_requirement(
+                _text(item, "minimum", f"{where}: workspace {workspace}")
+            )
+        except (ValueError, VersionError) as error:
+            raise PackageIndexError(f"{where}: {error}") from error
+        if named != name:
+            raise PackageIndexError(
+                f"{where}: workspace {name} names the workspace {workspace}; a "
+                "workspace is depended on by its own name"
+            )
+        workspaces.append(
+            IndexWorkspace(workspace=workspace, name=name, minimum=minimum)
+        )
     try:
         subdir = (
             package_subdir(_text(value, "subdir", where)) if "subdir" in value else ""
@@ -567,6 +605,7 @@ def parse_record(value: JsonValue, *, where: str, package: str) -> IndexEntry:
         quivers=quivers,
         subdir=subdir,
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
+        workspaces=tuple(sorted(workspaces, key=lambda item: item.workspace)),
         modules=tuple(sorted(modules, key=lambda item: item.path)),
         data=tuple(sorted(data, key=lambda item: item.name)),
     )

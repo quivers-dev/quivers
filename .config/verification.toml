@@ -19,6 +19,7 @@
 name = "languages"
 files = [
     "tests/transpile/test_*.py",
+    "tests/dsl/test_linalg_builtins.py",
     "tests/test_event_primitive_renderers.py",
     "tests/test_formula_link_renderers.py",
     "tests/test_ordinal_primitive_renderers.py",
@@ -27,9 +28,10 @@ files = [
 jobs = 2
 tools = "languages"
 
+# Keep long-running library workers on shorter hosted runner jobs.
 [[bucket]]
 name = "library"
-jobs = 6
+jobs = 10
 
 # Gates run on a change that can affect them, and on every change to `main`.
 # A gate claims the collected tests that carry its `marker`, that stand under
@@ -170,6 +172,24 @@ reads = ["README.md", "docs/*"]
 everything = true
 jobs = 1
 
+# The performance parity cases time each QVR program against a direct PyTorch
+# or SciPy implementation and fail when QVR is slower beyond measurement
+# noise. `timing` gives the gate jobs of their own, outside the matrix of the
+# other tests, and `workers = 0` runs each job's tests one after another in
+# the pytest process, so no other test shares the runner's cores while a case
+# is timed. Every case compares two computations on one runner, so the cases
+# divide between jobs freely. `everything` runs the gate on every change: the
+# speed of compiled QVR depends on more than the import closure of the cases
+# (the locked dependencies, the runner image), and `CI status` requires it.
+[[gate]]
+name = "performance parity"
+marker = "perf"
+tests = ["tests/benchmarks/parity"]
+timing = true
+everything = true
+workers = 0
+jobs = 6
+
 # A selector `@name` stands for the files of the group of that name.
 
 [[group]]
@@ -178,6 +198,7 @@ files = [
     "tests/transpile/test_bernoulli_logits_numeric.py",
     "tests/transpile/test_builtin_numeric.py",
     "tests/transpile/test_closed_form_marginals.py",
+    "tests/transpile/test_complex_transpile.py",
     "tests/transpile/test_construct_let_numeric.py",
     "tests/transpile/test_construct_numeric.py",
     "tests/transpile/test_edward2_half_student_numeric.py",
@@ -191,6 +212,7 @@ files = [
     "tests/transpile/test_marginalize_numeric.py",
     "tests/transpile/test_marginalize_shared_prior_numeric.py",
     "tests/transpile/test_matrix_family_numeric.py",
+    "tests/transpile/test_native_loops.py",
     "tests/transpile/test_numeric_equivalence.py",
     "tests/transpile/test_ordinal_matrix_numeric.py",
     "tests/transpile/test_over_array_numeric.py",
@@ -277,6 +299,7 @@ also = [
     "tests/transpile/test_closed_form_marginals.py",
     "tests/transpile/test_marginalize_numeric.py",
     "tests/transpile/test_marginalize_shared_prior_numeric.py::test_stan_indexes_each_row_s_accumulator_by_the_row",
+    "tests/transpile/test_numeric_equivalence.py::test_stan_probe_evaluates_the_target_without_model_parameters",
     "tests/transpile/test_via_index_map_numeric.py",
 ]
 reads = [

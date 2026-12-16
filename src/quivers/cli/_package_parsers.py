@@ -31,8 +31,10 @@ def add_package_parsers(
             action="store_true",
             help="Write a .qvr.md starter module with a checked example.",
         )
-    add = sub.add_parser("add", help="Add a dependency to qvr.toml.")
-    add.add_argument("dependency", metavar="NAME[@VERSION]")
+    add = sub.add_parser(
+        "add", help="Add a dependency, or a workspace dependency, to qvr.toml."
+    )
+    add.add_argument("dependency", nargs="?", metavar="NAME[@VERSION]")
     _package_option(add)
     origin = add.add_mutually_exclusive_group()
     origin.add_argument("--index", metavar="NAME", help="Select a named registry.")
@@ -41,13 +43,30 @@ def add_package_parsers(
     )
     origin.add_argument("--path", metavar="DIR", help="Use a local package directory.")
     origin.add_argument("--git", metavar="URL", help="Use a git repository.")
+    origin.add_argument(
+        "--workspace",
+        metavar="@PUBLISHER/NAME[@VERSION]",
+        help="Depend on every member of a published workspace (in [workspaces]); "
+        "the newest release when VERSION is omitted.",
+    )
+    add.add_argument(
+        "--as",
+        dest="label",
+        metavar="LABEL",
+        help="The [workspaces] label for --workspace (default: the workspace's name).",
+    )
     add.add_argument("--rev", metavar="REV", help="Select a git revision with --git.")
     add.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
     _lock_jobs_option(add)
     remove = sub.add_parser(
         "remove", help="Remove a dependency and refresh its lockfile."
     )
-    remove.add_argument("name", metavar="NAME")
+    remove.add_argument("name", nargs="?", metavar="NAME")
+    remove.add_argument(
+        "--workspace",
+        metavar="LABEL",
+        help="Remove the [workspaces] entry of this label instead of a dependency.",
+    )
     remove.add_argument("--no-lock", action="store_true", help="Edit qvr.toml alone.")
     _package_option(remove)
     _lock_jobs_option(remove)
@@ -146,8 +165,11 @@ def add_package_parsers(
         "--against",
         required=True,
         metavar="REF",
-        help="The previous version: a directory, or a git revision (tag, branch, "
-        "commit) of the repository holding the package.",
+        help="The previous version: a directory; a published release "
+        "@<handle-or-did>/<name>@<version>; a version number, published by the "
+        "signed-in account; or a git revision (tag, branch, commit) of the "
+        "repository holding the package, which finds the package by name wherever "
+        "it was in the repository at that revision.",
     )
     bumping.add_argument(
         "--to",
@@ -206,6 +228,13 @@ def add_package_parsers(
         action="store_true",
         help="Check the release and preview its destination.",
     )
+    publishing.add_argument(
+        "--republish",
+        metavar="@PUBLISHER/NAME@VERSION",
+        help="Publish this version as the successor's side of a within-version "
+        "pair with the named release of another publisher, after checking that "
+        "their content is identical.",
+    )
     metadata = sub.add_parser(
         "metadata", help="Edit a published package's catalog entry."
     )
@@ -231,6 +260,14 @@ def add_package_parsers(
         help="Add a tag linked to a concept URI to the replacement tag list.",
     )
     metadata.add_argument("--clear-tags", action="store_true", help="Remove all tags.")
+    metadata.add_argument(
+        "--source",
+        metavar="URL",
+        help=(
+            "Set the repository the package is published from now, when it moved "
+            "since the package record was created. Pass an empty string to clear it."
+        ),
+    )
     workspace_publish = sub.add_parser(
         "publish-workspace",
         help="Publish or verify a workspace release and its pinned member versions.",

@@ -13,6 +13,7 @@ from quivers.dsl import loads
 from quivers.inference.mcmc import PotentialFn
 from quivers._positions import rejects_position
 from quivers.inference.registry import LatentRegistry
+from quivers.qiec.tensor_kernels import SingularSystem
 from tests.benchmarks.datasets import neal_funnel
 
 
@@ -76,3 +77,41 @@ export p
     with pytest.raises(ValueError) as unrelated:
         raise ValueError(str(genuine.value))
     assert not rejects_position(unrelated.value)
+
+
+def test_checked_cholesky_refuses_only_invalid_proposals() -> None:
+    model = loads("""
+object Obs : FinSet 1
+object Axis : FinSet 2
+object Out : Real 1
+program p(left : Real[Fin Axis, Fin Axis]) : Obs -> Out
+    let q <- sample Normal(loc=1.0, scale=1.0)
+    let covariance = q * left
+    let l = cholesky(covariance)
+    let totals = sum(l)
+    let centre = sum(totals)
+    observe y : Obs <- Normal(loc=centre, scale=1.0)
+    return q
+export p
+""").morphism
+    registry = LatentRegistry.from_model(model, {"y"})
+    potential = PotentialFn(
+        model, registry, torch.zeros(1, 1), {"left": torch.eye(2), "y": torch.ones(1)}
+    )
+    valid = torch.tensor([1.0])
+    invalid = torch.tensor([-1.0])
+    expected = potential.check_initial(valid)
+    assert torch.isfinite(expected)
+    warmed, _ = potential.value_and_grad(valid)
+    torch.testing.assert_close(warmed, expected)
+    with pytest.raises(SingularSystem) as error:
+        potential.check_initial(invalid)
+    assert error.value.code == "linalg:singular-system"
+    value, gradient = potential.value_and_grad(invalid)
+    assert torch.isneginf(value)
+    torch.testing.assert_close(gradient, torch.zeros_like(invalid), rtol=0, atol=0)
+    with torch.no_grad():
+        torch.testing.assert_close(potential.log_density(valid), expected)
+        assert torch.isneginf(potential.log_density(invalid))
+    batch = potential.log_density_batch(torch.stack((valid, invalid)))
+    torch.testing.assert_close(batch, torch.stack((expected, value)))

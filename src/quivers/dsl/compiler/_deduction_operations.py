@@ -46,11 +46,13 @@ from quivers.qiec.rules import Ground, Rule
 from quivers.qiec.types import (
     INT,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     IndexTerm,
     IndexVariable,
     TypeApplication,
 )
+from quivers.qiec.types import index_variables
 from quivers.stochastic.agenda import Bindings, Wildcard, instantiate
 from quivers.stochastic.indexed import side_condition_holds
 from quivers.stochastic.semiring import ChartSemiring
@@ -307,9 +309,9 @@ def variable_depths(rule: Rule, binders: frozenset[str]) -> dict[str, int]:
         """
         if isinstance(term, IndexVariable):
             depths.setdefault(term.name, depth)
-        elif isinstance(term, IndexSum):
-            for summand in term.terms:
-                depths.setdefault(summand.name, depth)
+        elif isinstance(term, IndexSum | IndexProduct):
+            for variable in index_variables(term):
+                depths.setdefault(variable.name, depth)
         elif isinstance(term, IndexConstructor):
             inner = depth + 1 if term.name in binders else depth
             for position, argument in enumerate(term.arguments):

@@ -32,7 +32,7 @@ introspection.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from importlib import import_module
 from typing import TYPE_CHECKING, ClassVar
 
@@ -192,6 +192,24 @@ class Guide(nn.Module, ABC):
             Observed values and host data.
         """
         del observations
+
+    def graph_state(self) -> Hashable | None:
+        """The Python state an SVI step's recorded graph depends on.
+
+        `SVI.step` may record the tensor operations of one step and
+        replay them at later steps of the same layouts. The replay holds
+        only while every Python value the guide's sampling and scoring
+        branch on is unchanged, so a guide that admits replay returns
+        those values here; its parameters are read at every replay and
+        need no declaration.
+
+        Returns
+        -------
+        Hashable | None
+            ``None``, which keeps every step interpreted, unless a
+            subclass declares its state.
+        """
+        return None
 
     @abstractmethod
     def rsample(self, x: torch.Tensor) -> dict[str, torch.Tensor]:

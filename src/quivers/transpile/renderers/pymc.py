@@ -25,9 +25,12 @@ from quivers.transpile._pipeline import (
     parser_registry,
     target_protocol,
 )
-from quivers.transpile.renderers._ranks import name_rank_map
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelNative
+from quivers.transpile.renderers._ranks import name_rank_map, tensor_kernels_called
 from quivers.transpile.renderers._python_helpers import (
     MarginalizeBody,
+    folds_natively,
     PyCtx,
     arg_expr,
     assignment,
@@ -37,6 +40,7 @@ from quivers.transpile.renderers._python_helpers import (
     float_literal,
     function_def,
     identifier,
+    import_module,
     marginal_support_size,
     marginal_weight_probs,
     marginalize_body,
@@ -46,7 +50,6 @@ from quivers.transpile.renderers._python_helpers import (
     number_literal,
     python_binary_op as _python_binary_op,
     python_list,
-    python_method_call as _python_method_call,
     python_paren as _python_paren,
     python_unary_minus as _python_unary_minus,
     render_deterministic_python,
@@ -57,6 +60,8 @@ from quivers.transpile.renderers._python_helpers import (
 )
 from quivers.transpile.family_meta import FAMILY_META, FamilyMeta
 from quivers.transpile.ir import (
+    CSPositive,
+    CSUnitInterval,
     ConstraintSpec,
     Dim,
     DimDynamic,
@@ -96,10 +101,23 @@ from quivers.transpile.renderers._base import (
 from quivers.transpile.renderers._qiec import (
     emit_call_python,
     graft_python_statements,
+    pymc_native_law_definitions,
     qiec_helper_families_used,
     render_computations_dynamic,
 )
 from quivers.transpile.renderers._subtree import subtree_vertices, vertex_kinds
+from quivers.transpile.renderers._gp_python import ArrayLibrary, rbf_covariance
+
+
+#: The `pymc.math` functions a kernel covariance is spelled with.
+_PYMC_ARRAYS = ArrayLibrary(
+    convert=("pymc", "math", "as_tensor"),
+    reshape=("pymc", "math", "reshape"),
+    total=("pymc", "math", "sum"),
+    axis_keyword="axis",
+    exp=("pymc", "math", "exp"),
+    eye=("pymc", "math", "eye"),
+)
 
 
 class PyMCRenderer(RendererBase):
@@ -220,6 +238,8 @@ class PyMCRenderer(RendererBase):
             py.e(with_body, noop, "child_of")
         for node in ir.body:
             self._dispatch_pymc(bag, node)
+        for path, alias in sorted(py.required_imports):
+            import_module(py, path, alias)
 
         # Graft runtime helpers for families PyMC does not ship, once,
         # as top-level definitions preceding `build_model`.
@@ -231,7 +251,12 @@ class PyMCRenderer(RendererBase):
             or _ir_uses_logit_helper(ir.body)
             or qiec_helper_families_used(ir, self.target)
         )
-        if family_helpers or _probability_builtins_used(ir.body, include_boolean=True):
+        if (
+            family_helpers
+            or _probability_builtins_used(ir.body, include_boolean=True)
+            or folds_natively(ir.body)
+            or _runtime_kernels_called(ir)
+        ):
             _graft_runtime_pymc_helpers(py, probability_only=not family_helpers)
 
         # Trailing `return model` inside the function body (outside
@@ -252,6 +277,11 @@ class PyMCRenderer(RendererBase):
         py.e("mod", fn, "child_of")
 
         render_computations_dynamic(sb, ir, target=self.target, root="mod")
+        native_definitions = pymc_native_law_definitions(ir)
+        if native_definitions:
+            graft_python_statements(
+                sb, native_definitions, "mod", prefix="qvr_native_laws"
+            )
         return sb.build()
 
     # ----- coord dict construction -----
@@ -357,9 +387,6 @@ class PyMCRenderer(RendererBase):
             # `function_def`. No additional emit inside the with-body.
             return
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             self._emit_sample(ctx, node, observed_name=None)
             return
         if isinstance(node, IRObserve):
@@ -449,141 +476,6 @@ class PyMCRenderer(RendererBase):
 
     # ----- sample / observe -----
 
-    def _emit_gp_block(
-        self,
-        ctx: _PyMCCtx,
-        node: IRSample,
-    ) -> None:
-        """Emit a Gaussian-process sample as a triple of PyMC
-        statements inside the with-block:
-
-            __gp_mean_<name> = pt.zeros(N)
-            __gp_cov_<name>  = pt.exp(-0.5 * (diff)*(diff) / (ls*ls))
-                                + jitter * pt.eye(N)
-            <name> = pymc.MvNormal("<name>", mu=__gp_mean_<name>,
-                                    cov=__gp_cov_<name>)
-
-        PyMC's `pt` namespace is PyTensor (the array backend
-        sym-differentiable layer); `pt.exp`, `pt.eye`, `pt.zeros`
-        and `pt.reshape` are the canonical math primitives. Parens
-        wrap the diff and squared-length-scale subexpressions so the
-        Python pretty-printer keeps precedence intact around the
-        nested binary_operator children.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                self.target,
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                self.target,
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        py = ctx.py
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = pt.zeros(N)
-        mean_rhs = call(
-            py,
-            attribute(py, ("pt", "zeros")),
-            positional=(number_literal(py, n),),
-        )
-        py.e(
-            ctx.with_body,
-            assignment(py, lhs_name=mean_name, rhs=mean_rhs),
-            "child_of",
-        )
-        # __gp_cov_<name> = pt.exp(...) + jitter * pt.eye(N)
-        # x_col = pt.reshape(x, (-1, 1)), x_row = pt.reshape(x, (1, -1))
-        # PyTensor accepts `x.reshape((-1, 1))` syntax.
-        x_col = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (
-                _python_unary_minus(py, number_literal(py, 1)),
-                number_literal(py, 1),
-            ),
-        )
-        x_row = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (
-                number_literal(py, 1),
-                _python_unary_minus(py, number_literal(py, 1)),
-            ),
-        )
-        diff = _python_paren(
-            py,
-            _python_binary_op(py, "-", x_col, x_row),
-        )
-        diff_sq = _python_paren(
-            py,
-            _python_binary_op(py, "*", diff, diff),
-        )
-        ls_sq = _python_paren(
-            py,
-            _python_binary_op(
-                py,
-                "*",
-                number_literal(py, ls),
-                number_literal(py, ls),
-            ),
-        )
-        quotient = _python_binary_op(py, "/", diff_sq, ls_sq)
-        neg_half = _python_unary_minus(py, number_literal(py, 0.5))
-        exponent = _python_binary_op(py, "*", neg_half, quotient)
-        kernel_call = call(
-            py,
-            attribute(py, ("pt", "exp")),
-            positional=(exponent,),
-        )
-        eye_call = call(
-            py,
-            attribute(py, ("pt", "eye")),
-            positional=(number_literal(py, n),),
-        )
-        jitter_term = _python_binary_op(
-            py,
-            "*",
-            number_literal(py, jitter),
-            eye_call,
-        )
-        cov_rhs = _python_binary_op(
-            py,
-            "+",
-            kernel_call,
-            jitter_term,
-        )
-        py.e(
-            ctx.with_body,
-            assignment(py, lhs_name=cov_name, rhs=cov_rhs),
-            "child_of",
-        )
-        # <name> = pymc.MvNormal("<name>", mu=__gp_mean_<name>,
-        #                         cov=__gp_cov_<name>)
-        mvn_call = call(
-            py,
-            attribute(py, ("pymc", "MvNormal")),
-            positional=(string_literal(py, node.name),),
-            keyword=(
-                ("mu", identifier(py, mean_name)),
-                ("cov", identifier(py, cov_name)),
-            ),
-        )
-        py.e(
-            ctx.with_body,
-            assignment(py, lhs_name=node.name, rhs=mvn_call),
-            "child_of",
-        )
-
     def _emit_sample(
         self,
         ctx: _PyMCCtx,
@@ -591,7 +483,33 @@ class PyMCRenderer(RendererBase):
         observed_name: str | None,
     ) -> None:
         """Build `<name> = pymc.<Family>("<name>", **args, dims=(...),
-        observed=<observed>)` and append to the with-body block."""
+        observed=<observed>)` and append to the with-body block.
+
+        PyMC observes only data, so an observation of a value the model
+        computes is the potential `pymc.Potential("<name>",
+        pymc.math.sum(pymc.logp(pymc.<Family>.dist(**args), <value>)))`.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the family has no PyMC spelling, or a computed value is
+            observed under a family PyMC spells through a helper with no
+            unregistered form.
+        """
+        if node.native_law is not None:
+            self._emit_native_law(ctx, node, observed_name)
+            return
+        computed = observed_name is not None and observed_name not in {
+            item.name for item in ctx.ir.inputs
+        }
+        if computed and (
+            node.family in {"Geometric", "LKJCholesky"}
+            or node.family in _PYMC_RUNTIME_HELPER_FAMILIES
+            or (node.family, tuple(node.arg_names)) in _PYMC_LOGIT_HELPERS
+        ):
+            raise UnsupportedConstruct(
+                self.target, [f"observe:computed:{node.family}:{node.name}"]
+            )
         if node.family == "Geometric":
             self._emit_geometric(ctx, node, observed_name=observed_name)
             return
@@ -662,6 +580,38 @@ class PyMCRenderer(RendererBase):
                 rendered, renamed = self._scale_from_factor(ctx, arg_to_emit, rendered)
             keyword.append((renamed, rendered))
 
+        if computed:
+            assert observed_name is not None
+            unregistered = call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", dist_class, "dist")),
+                positional=(),
+                keyword=tuple(keyword),
+            )
+            density = call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", "math", "sum")),
+                positional=(
+                    call(
+                        ctx.py,
+                        attribute(ctx.py, ("pymc", "logp")),
+                        positional=(unregistered, identifier(ctx.py, observed_name)),
+                        keyword=(),
+                    ),
+                ),
+                keyword=(),
+            )
+            potential = call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", "Potential")),
+                positional=(positional[0], density),
+                keyword=(),
+            )
+            statement = ctx.py.v(ctx.py.fresh("es"), "expression_statement")
+            ctx.py.e(statement, potential, "child_of")
+            ctx.py.e(ctx.with_body, statement, "child_of")
+            return
+
         # `dims=(<batch+event names>,)`.
         dims_tuple = self._dims_tuple(ctx.py, node.plate)
         if dims_tuple is not None:
@@ -684,6 +634,87 @@ class PyMCRenderer(RendererBase):
             stmt = ctx.py.v(ctx.py.fresh("es"), "expression_statement")
             ctx.py.e(stmt, rhs, "child_of")
         ctx.py.e(ctx.with_body, stmt, "child_of")
+
+    def _emit_native_law(
+        self, ctx: _PyMCCtx, node: IRSample | IRObserve, observed_name: str | None
+    ) -> None:
+        """Register a law's exact density and declared symbolic sampler.
+
+        Parameters
+        ----------
+        ctx : _PyMCCtx
+            The renderer's schema and scope.
+        node : IRSample | IRObserve
+            The law's site and its applied parameters.
+        observed_name : str | None
+            The name of the data observed, or no name for a latent.
+
+        A computed observation contributes the checked density as a potential.
+        """
+        law = node.native_law
+        assert law is not None
+        py = ctx.py
+        name = law.helper_name
+        args = tuple(self._render_arg(ctx, argument) for argument in node.args)
+        if observed_name is not None and observed_name not in {
+            item.name for item in ctx.ir.inputs
+        }:
+            score = call(
+                py,
+                identifier(py, f"{name}_logp"),
+                positional=(identifier(py, observed_name), *args),
+            )
+            density = call(
+                py, attribute(py, ("pymc", "math", "sum")), positional=(score,)
+            )
+            potential = call(
+                py,
+                attribute(py, ("pymc", "Potential")),
+                positional=(string_literal(py, f"{node.name}_logp"), density),
+            )
+            statement = py.v(py.fresh("es"), "expression_statement")
+            py.e(statement, potential, "child_of")
+            py.e(ctx.with_body, statement, "child_of")
+            return
+        signature_args = []
+        for index, rank in enumerate(law.parameter_ranks):
+            axes = ",".join(f"p{index}_{axis}" for axis in range(rank))
+            signature_args.append(f"({axes})")
+        event = ",".join(f"e{axis}" for axis in range(law.event_rank))
+        signature = f"{','.join(signature_args)}->({event})"
+        keywords = [
+            ("logp", identifier(py, f"{name}_logp")),
+            ("signature", string_literal(py, signature)),
+        ]
+        if law.sampler is not None:
+            keywords.append(("dist", identifier(py, f"{name}_dist")))
+        if node.constraint.to_constraint().is_discrete:
+            keywords.append(("dtype", string_literal(py, "int64")))
+        dims = self._dims_tuple(py, node.plate)
+        if dims is not None:
+            keywords.append(("dims", dims))
+        if observed_name is not None:
+            keywords.append(("observed", identifier(py, observed_name)))
+        elif isinstance(law.support, CSPositive | CSUnitInterval):
+            transform = "log" if isinstance(law.support, CSPositive) else "logodds"
+            keywords.append(
+                (
+                    "transform",
+                    attribute(py, ("pymc", "distributions", "transforms", transform)),
+                )
+            )
+        value = call(
+            py,
+            attribute(py, ("pymc", "CustomDist")),
+            positional=(string_literal(py, node.name), *args),
+            keyword=tuple(keywords),
+        )
+        if observed_name is None:
+            statement = assignment(py, lhs_name=node.name, rhs=value)
+        else:
+            statement = py.v(py.fresh("es"), "expression_statement")
+            py.e(statement, value, "child_of")
+        py.e(ctx.with_body, statement, "child_of")
 
     def _emit_geometric(
         self,
@@ -1368,7 +1399,17 @@ class PyMCRenderer(RendererBase):
 
     def _render_arg(self, ctx: _PyMCCtx, arg: IRArg) -> str:
         if isinstance(arg, IRArgNumber):
-            return number_literal(ctx.py, arg.value)
+            if isinstance(arg.value, int):
+                return number_literal(ctx.py, arg.value)
+            # PyTensor makes a Python float the narrowest float holding it
+            # exactly, so `0.5` would be single precision and a density's
+            # `log(sigma)` computed in single precision; the number is
+            # taken at PyMC's working precision instead.
+            return call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", "floatX")),
+                positional=(float_literal(ctx.py, arg.value),),
+            )
         if isinstance(arg, IRArgRef):
             return self._render_ref(ctx, arg)
         if isinstance(arg, IRArgBroadcast):
@@ -1381,7 +1422,36 @@ class PyMCRenderer(RendererBase):
             return self._render_family_ref(ctx, arg)
         if isinstance(arg, IRArgTransform):
             return self._render_transform(ctx, arg)
+        if isinstance(arg, IRArgKernel):
+            return rbf_covariance(
+                ctx.py,
+                _PYMC_ARRAYS,
+                arg,
+                lambda item: self._render_arg(ctx, item),
+            )
         raise UnsupportedConstruct(self.target, [f"arg:{type(arg).__name__}"])
+
+    def _render_element(self, ctx: _PyMCCtx, arg: IRArg) -> str:
+        """Render one entry of an array literal.
+
+        NumPy builds the array at double precision from Python floats, so
+        a number is its plain literal here.
+
+        Parameters
+        ----------
+        ctx : _PyMCCtx
+            The render state.
+        arg : IRArg
+            The entry.
+
+        Returns
+        -------
+        str
+            The entry's vertex.
+        """
+        if isinstance(arg, IRArgNumber):
+            return number_literal(ctx.py, arg.value)
+        return self._render_arg(ctx, arg)
 
     def _render_ref(self, ctx: _PyMCCtx, ref: IRArgRef) -> str:
         """Emit `name` or `name[i0][i1]...` as a subscript chain."""
@@ -1397,7 +1467,7 @@ class PyMCRenderer(RendererBase):
         """Render a list literal arg as `np.array([e0, e1, ...])`."""
         list_v = ctx.py.v(ctx.py.fresh("list"), "list")
         for e in lst.elements:
-            ctx.py.e(list_v, self._render_arg(ctx, e), "child_of")
+            ctx.py.e(list_v, self._render_element(ctx, e), "child_of")
         return call(
             ctx.py,
             attribute(ctx.py, ("np", "array")),
@@ -1410,7 +1480,7 @@ class PyMCRenderer(RendererBase):
         for row in mat.rows:
             inner = ctx.py.v(ctx.py.fresh("list"), "list")
             for e in row.elements:
-                ctx.py.e(inner, self._render_arg(ctx, e), "child_of")
+                ctx.py.e(inner, self._render_element(ctx, e), "child_of")
             ctx.py.e(outer, inner, "child_of")
         return call(
             ctx.py,
@@ -1829,6 +1899,28 @@ def _ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
     return False
 
 
+def _runtime_kernels_called(ir: IRProgram) -> bool:
+    """Whether a plan calls a kernel PyMC computes by a runtime helper.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan.
+
+    Returns
+    -------
+    bool
+        True when a called kernel's PyMC spelling is a function of
+        [`runtime_pymc.py`][quivers.transpile.runtime_pymc] rather than of
+        PyMC or PyTensor.
+    """
+    return any(
+        isinstance(spelling := TENSOR_KERNELS[name].spelling("pymc"), KernelNative)
+        and len(spelling.path) == 1
+        for name in tensor_kernels_called(ir)
+    )
+
+
 def _graft_runtime_pymc_helpers(py: PyCtx, *, probability_only: bool = False) -> None:
     """Graft every top-level `function_definition` subtree from
     [`runtime_pymc.py`][quivers.transpile.runtime_pymc] into the
@@ -1853,6 +1945,8 @@ def _graft_runtime_pymc_helpers(py: PyCtx, *, probability_only: bool = False) ->
                         "_qvr_interval_upper",
                         "_qvr_select",
                         "_qvr_bool_not",
+                        "_qvr_index_fold",
+                        "_qvr_linalg_",
                     )
                 )
                 for edge in src_schema.edges

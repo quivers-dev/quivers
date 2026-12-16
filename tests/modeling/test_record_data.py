@@ -39,8 +39,11 @@ RECS = [{"x": 1.0, "w": 1.0}, {"x": 2.0, "w": 0.5}, {"x": 0.5, "w": 2.0}]
 
 
 def _joint(mu: torch.Tensor, recs: list[dict[str, float]]) -> torch.Tensor:
-    total = sum(r["w"] * (r["x"] - mu) ** 2 for r in recs)
-    return D.Normal(0.0, 1.0).log_prob(mu) - 0.5 * total
+    # Real fields from Python record data enter the score in double precision.
+    location = mu.to(torch.float64)
+    total = sum(r["w"] * (r["x"] - location) ** 2 for r in recs)
+    prior = D.Normal(mu.new_zeros(()), mu.new_ones(())).log_prob(mu)
+    return prior - 0.5 * total
 
 
 def test_a_fit_traverses_a_tensor_of_records_with_a_define() -> None:

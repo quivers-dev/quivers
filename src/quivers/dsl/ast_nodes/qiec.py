@@ -2007,6 +2007,97 @@ class QiecComputationDecl(Statement):
     module_parameters: tuple[QiecModuleBinder, ...] = ()
 
 
+class QiecDistributionDecl(Statement):
+    """``distribution NAME[binders](params) : TYPE [options]`` with its members.
+
+    The declaration is a distribution family whose density, sampler, and
+    optional tails, quantile, and moments are computations of the module.
+    Its parameters are in scope in every member.
+
+    Parameters
+    ----------
+    name
+        The family's name.
+    binders
+        The static telescope, which sizes tensor parameters and the event.
+    parameters
+        The family's parameters, in positional order.
+    result_type
+        The type of one value the family samples.
+    options
+        The support and each parameter's constraint, by name.
+    members
+        The member computations: ``log_density``, ``sample``, and any of
+        ``log_cdf``, ``log_ccdf``, ``quantile``, ``mean``, ``variance``.
+    docs
+        The doc comment lines attached to the declaration.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"distribution_decl"``.
+    """
+
+    name: str
+    binders: tuple[QiecBinder, ...] = ()
+    parameters: tuple[QiecValueParameter, ...] = ()
+    result_type: QiecTypeExpr
+    options: tuple[OptionEntry, ...] = ()
+    members: tuple[QiecComputationDecl, ...] = ()
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["distribution_decl"] = "distribution_decl"
+
+
+class QiecBijectorDecl(Statement):
+    """``bijector NAME[binders](params) : DOMAIN -> CODOMAIN [options]``.
+
+    The declaration is a bijector whose forward map, inverse, and log
+    absolute Jacobian determinant are computations of the module. Its
+    parameters are in scope in every member.
+
+    Parameters
+    ----------
+    name
+        The bijector's name.
+    binders
+        The static telescope, which sizes tensor parameters and values.
+    parameters
+        The bijector's parameters, in positional order.
+    domain_type
+        The type of one value the bijector maps.
+    codomain_type
+        The type of one value it returns.
+    options
+        The domain and codomain supports and each parameter's constraint.
+    members
+        The member computations ``forward``, ``inverse``, and
+        ``log_abs_det_jacobian``.
+    docs
+        The doc comment lines attached to the declaration.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    kind
+        The discriminator; always ``"bijector_decl"``.
+    """
+
+    name: str
+    binders: tuple[QiecBinder, ...] = ()
+    parameters: tuple[QiecValueParameter, ...] = ()
+    domain_type: QiecTypeExpr
+    codomain_type: QiecTypeExpr
+    options: tuple[OptionEntry, ...] = ()
+    members: tuple[QiecComputationDecl, ...] = ()
+    docs: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["bijector_decl"] = "bijector_decl"
+
+
 class QiecInterpretationClause(dx.Model):
     """A computation assigned to one rule or axiom slot.
 

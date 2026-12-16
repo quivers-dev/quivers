@@ -58,6 +58,9 @@ class SampleSite(ValueModel):
     units : tuple[SiteUnits, ...]
         For a score step that declares a factorization, its units in each
         of the runs the trace holds; empty for any other site.
+    occurrence_shape : tuple[int, ...]
+        Extents of the enclosing loops or traversals for a stacked
+        tensor site, in outermost-first order.
     """
 
     name: str
@@ -80,6 +83,8 @@ class SampleSite(ValueModel):
     units: tuple[SiteUnits, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    occurrence_shape: tuple[int, ...] = ()
 
     @dx.model_validator()
     def _validate_runtime_fields(self) -> None:
@@ -160,9 +165,15 @@ class Trace(ValueModel):
         The program's return value.
     log_joint : torch.Tensor
         Sum of log-densities across all sites. Shape ``(batch,)``.
+    occurrences : dict[str, SampleSite]
+        The individual laws and values of stacked sites, keyed by
+        ``"<label>@<n>"`` in visit order when retained for source replay.
     """
 
     sites: dict[str, SampleSite] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    occurrences: dict[str, SampleSite] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     output: torch.Tensor | dict[str, torch.Tensor] | None = dx.field(
@@ -181,11 +192,15 @@ class Trace(ValueModel):
         TypeError
             If the trace contains a malformed runtime field.
         """
-        if not isinstance(self.sites, dict) or not all(
-            isinstance(name, str) and isinstance(site, SampleSite)
-            for name, site in self.sites.items()
+        for field, records in (
+            ("sites", self.sites),
+            ("occurrences", self.occurrences),
         ):
-            raise TypeError("trace sites must map strings to SampleSite values")
+            if not isinstance(records, dict) or not all(
+                isinstance(name, str) and isinstance(site, SampleSite)
+                for name, site in records.items()
+            ):
+                raise TypeError(f"trace {field} must map strings to SampleSite values")
         if self.output is not None and not isinstance(self.output, torch.Tensor):
             if not isinstance(self.output, dict) or not all(
                 isinstance(name, str) and isinstance(value, torch.Tensor)

@@ -12,3 +12,5 @@ variance near convergence [@roeder2017sticking]. For `IWAEBound` at large $K$,
 exponentiated CUBO through `GradientEstimator.moment_surrogate` [@dieng2017chi].
 
 ::: quivers.inference.estimators
+
+::: quivers.inference.reporting.ReportsDiagnostics

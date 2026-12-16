@@ -4139,8 +4139,8 @@ LAW_MUTATIONS: tuple[Mutation, ...] = (
         target=f"{ALGEBRAS}:LogProbAlgebra.join",
         rewrites=(
             Rewrite(
-                old="total = torch.logsumexp(safe, dim=axes)",
-                new="total = safe.amax(dim=axes)",
+                old="return cast(torch.Tensor, _LogSumReduce.apply(t, axes))",
+                new="return t.amax(dim=axes)",
             ),
         ),
         rejected_by=("core/LogProb/declared operations",),
@@ -4156,8 +4156,8 @@ LAW_MUTATIONS: tuple[Mutation, ...] = (
         target=f"{ALGEBRAS}:LogProbAlgebra.join_pair",
         rewrites=(
             Rewrite(
-                old="total = _LogSumPair.apply(",
-                new="total = torch.logaddexp(",
+                old="_LogSumPair.apply(",
+                new="torch.logaddexp(",
             ),
         ),
         rejected_by=(

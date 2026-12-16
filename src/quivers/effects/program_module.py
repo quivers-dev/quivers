@@ -40,6 +40,7 @@ from quivers.continuous.program_steps import (
     reads_of,
 )
 
+from quivers.continuous.inline import MixedInlineDistribution
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.spaces import ContinuousSpace, ProductSpace
@@ -73,16 +74,13 @@ from quivers.qiec.identifiers import (
     SourceOrigin,
 )
 from quivers.qiec.module import NamedComputation, NamedEffectInstance, QiecModule
-from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
     Bind,
     Call,
     Computation,
-    If,
-    LiteralValue,
     Local,
+    Loop,
     Perform,
-    PrimitiveApplication,
     Projection,
     Return,
     SiteValue,
@@ -91,7 +89,6 @@ from quivers.qiec.terms import (
     Var,
 )
 from quivers.qiec.types import (
-    BOOL,
     INT,
     REAL,
     UNIT,
@@ -185,7 +182,7 @@ class ProgramKernel(QiecModel):
     ----------
     module
         The kernel module: the interfaces, the instances, the entry
-        computation first, and the helper computation of each scan,
+        computation, whose scans are loops in its body,
         without handlers; a run adds its own.
     program
         The program encoded.
@@ -210,13 +207,18 @@ class ProgramKernel(QiecModel):
     locals
         The entry computation's local for each name the program binds.
     scanned
-        The labels of the sites reached once per scan position, whose
-        occurrences are addressed ``"<label>@<n>"``.
+        The labels of the sites reached once per scan position, each one
+        stacked site whose leading axis, after any run axis, indexes its
+        occurrences.
     site_morphisms
         The morphism each site draws from, by label.
     site_events
-        The event shape of one value of each site, by label: ``(dim,)``
-        for a continuous codomain, ``()`` otherwise.
+        One value's event shape by label. An extent of ``None`` is set
+        by a parameter whose width is available only at runtime.
+    scan_depths
+        The number of enclosing scan axes by stacked site label.
+    reversed_observation_axes
+        The axes of supplied observations whose scans visit them right to left.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -238,9 +240,41 @@ class ProgramKernel(QiecModel):
     site_morphisms: dict[str, ContinuousMorphism] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    site_events: dict[str, tuple[int, ...]] = dx.field(
+    site_events: dict[str, tuple[int | None, ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    scan_depths: dict[str, int] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    reversed_observation_axes: dict[str, tuple[int, ...]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+def _scan_event_shape(morphism: ContinuousMorphism) -> tuple[int | None, ...]:
+    """The event axes a stacked value places after the occurrences.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism
+        The site's declared drawing law.
+
+    Returns
+    -------
+    tuple[int | None, ...]
+        A discrete value has no event axes. An inline law with an open
+        parameter width has an event axis sized by that input when scored.
+    """
+    codomain = morphism.codomain
+    if not isinstance(codomain, ContinuousSpace):
+        return ()
+    if (
+        isinstance(morphism, MixedInlineDistribution)
+        and getattr(codomain, "intrinsic_shape", None) is None
+        and any(kind == "var" and width is None for kind, width in morphism._param_spec)
+    ):
+        return (None,)
+    return codomain.event_shape
 
 
 def space_type(space: SetObject | ContinuousSpace) -> TypeExpr:
@@ -375,12 +409,20 @@ class _Body:
 
     A computation's locals are named apart: a step program run in place
     may bind a name its caller binds too, and the caller's later steps
-    must still read the caller's binding.
+    must still read the caller's binding. A loop's body is a chain of its
+    own inside the enclosing computation, so it shares the enclosing
+    chain's names.
+
+    Parameters
+    ----------
+    used : set[str] | None
+        The names already taken, shared with the enclosing chain for a
+        loop's body; ``None`` starts a computation of its own.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, used: set[str] | None = None) -> None:
         self.binds: list[tuple[Local, Computation]] = []
-        self.used: set[str] = set()
+        self.used: set[str] = set() if used is None else used
 
     def local(self, name: str, type_: TypeExpr) -> Local:
         """A local of this computation no other local shares a name with.
@@ -412,9 +454,9 @@ class _Frame:
 
     A frame binds into one computation's chain. A call's frame sits
     inside its caller's, in the same computation, so a name the callee
-    does not bind reads the caller's binding; a scan's step runs in a
-    helper computation, whose frame starts from the bindings the scan
-    passes it.
+    does not bind reads the caller's binding; a scan's step runs in the
+    body of a loop, whose frame starts from the bindings the scan passes
+    it.
 
     Parameters
     ----------
@@ -422,15 +464,17 @@ class _Frame:
         The computation the frame binds into.
     parent : _Frame | None
         The enclosing frame of the same computation, or ``None``.
-    scanned : bool
-        Whether the frame's sites are reached once per position of a
-        scan.
+    scan_directions : tuple[bool, ...]
+        Whether each enclosing scan is reversed, outermost first.
     """
 
-    def __init__(self, body: _Body, parent: _Frame | None, scanned: bool) -> None:
+    def __init__(
+        self, body: _Body, parent: _Frame | None, scan_directions: tuple[bool, ...]
+    ) -> None:
         self.body = body
         self.parent = parent
-        self.scanned = scanned
+        self.scan_directions = scan_directions
+        self.scanned = bool(scan_directions)
         self.names: dict[str, Local] = {}
         self.order: list[str] = []
 
@@ -480,7 +524,7 @@ class _Frame:
         self.names[name] = local
 
 
-#: The reserved names a scan's helper reads its position, sequence, and
+#: The reserved names a scan's loop reads its position, sequence, and
 #: gathered states under.
 SCAN_POSITION = "_scan_position"
 SCAN_SEQUENCE = "_scan_sequence"
@@ -498,26 +542,50 @@ def _row(binds: Sequence[tuple[Local, Computation]]) -> list[RowEntry]:
     Returns
     -------
     list[RowEntry]
-        The entry of every request performed and of every computation
-        called, each once, in order.
+        The entry of every request performed, of every computation
+        called, and of every request a loop's body performs, each once,
+        in order.
     """
     performed: list[RowEntry] = []
     for _local, computation in binds:
-        if isinstance(computation, Perform):
-            entries: tuple[RowEntry, ...] = (
-                RowEntry(
-                    instance=computation.request.instance,
-                    effect=computation.request.effect,
-                ),
-            )
-        elif isinstance(computation, Call):
-            entries = computation.effects.entries
-        else:
-            entries = ()
-        for entry in entries:
+        for entry in _entries(computation):
             if entry not in performed:
                 performed.append(entry)
     return performed
+
+
+def _entries(computation: Computation) -> tuple[RowEntry, ...]:
+    """The effect row entries one bound computation performs.
+
+    Parameters
+    ----------
+    computation : Computation
+        A computation of a bind chain: a request, a call, a loop whose
+        body is a chain of its own, or a return.
+
+    Returns
+    -------
+    tuple[RowEntry, ...]
+        The entry of the request, the call's entries, or every entry the
+        loop's body performs, in order; none for a return.
+    """
+    if isinstance(computation, Perform):
+        return (
+            RowEntry(
+                instance=computation.request.instance,
+                effect=computation.request.effect,
+            ),
+        )
+    if isinstance(computation, Call):
+        return computation.effects.entries
+    if isinstance(computation, Loop):
+        chain: list[tuple[Local, Computation]] = []
+        body = computation.body
+        while isinstance(body, Bind):
+            chain.append((body.binder, body.first))
+            body = body.then
+        return tuple(_row(chain))
+    return ()
 
 
 def _chain(
@@ -583,32 +651,6 @@ def scanned_sites(program: MonadicProgram) -> frozenset[str]:
         elif isinstance(spec, CallStep):
             assert isinstance(spec.program, MonadicProgram)
             found |= scanned_sites(spec.program)
-    return frozenset(found)
-
-
-def reversed_scan_sites(program: MonadicProgram) -> frozenset[str]:
-    """The labels of the sites a reversed scan reaches once per position.
-
-    Parameters
-    ----------
-    program : MonadicProgram
-        The program.
-
-    Returns
-    -------
-    frozenset[str]
-        The labels of the sites the step programs of its reversed scans
-        reach, through the programs its steps call, at any depth. A
-        reversed scan reaches them first at its last position.
-    """
-    found: set[str] = set()
-    for spec in program.steps:
-        if isinstance(spec, Scan) and spec.reverse:
-            assert isinstance(spec.step, MonadicProgram)
-            found |= _reached_sites(spec.step)
-        elif isinstance(spec, CallStep):
-            assert isinstance(spec.program, MonadicProgram)
-            found |= reversed_scan_sites(spec.program)
     return frozenset(found)
 
 
@@ -721,24 +763,6 @@ def derived_bindings(program: MonadicProgram) -> tuple[frozenset[str], frozenset
     return frozenset(once), frozenset(per_position)
 
 
-def site_label(label: str, occurrence: int) -> str:
-    """The address of one occurrence of a site reached once per position.
-
-    Parameters
-    ----------
-    label : str
-        The site's label.
-    occurrence : int
-        How many times the run reached the site before, counted from zero.
-
-    Returns
-    -------
-    str
-        ``"<label>@<occurrence>"``.
-    """
-    return f"{label}@{occurrence}"
-
-
 class _Builder:
     """Accumulates the encoding of one program.
 
@@ -763,7 +787,8 @@ class _Builder:
         self.site_steps: dict[str, Draw | Observe] = {}
         self.scanned: set[str] = set()
         self.unscanned: set[str] = set()
-        self.helpers: list[NamedComputation] = []
+        self.scan_depths: dict[str, int] = {}
+        self.reversed_observation_axes: dict[str, tuple[int, ...]] = {}
         self.random = self._instance(RANDOM_INSTANCE, RANDOM)
         self.score = self._instance(SCORE_INSTANCE, SCORE)
         self.param = self._instance(PARAM_INSTANCE, PARAM)
@@ -981,31 +1006,23 @@ class _Builder:
         self.site_steps[label] = spec
         self.site_morphisms[label] = morphism
         (self.scanned if frame.scanned else self.unscanned).add(label)
+        if frame.scanned:
+            self.scan_depths[label] = len(frame.scan_directions)
+            if isinstance(spec, Observe) and any(frame.scan_directions):
+                self.reversed_observation_axes[label] = tuple(
+                    axis
+                    for axis, reverse in enumerate(frame.scan_directions, start=1)
+                    if reverse
+                )
         if label in self.scanned and label in self.unscanned:
             raise ValueError(
                 f"site {label!r} is reached once per scan position and also "
                 f"outside the scan, so its occurrences have no stable "
                 f"addresses; rename one of them"
             )
-        site: Value
-        if frame.scanned:
-            # The site is reached once per position: its address is the
-            # label with the occurrence the run counts, which a host step
-            # supplies.
-            site = Var(
-                local=self._host(
-                    frame,
-                    f"__site_{label}",
-                    "site",
-                    spec,
-                    program,
-                    site_type(type_),
-                    site=label,
-                    reads=(),
-                )
-            )
-        else:
-            site = SiteValue(label=label, result_type=site_type(type_))
+        # A site the scan's loop reaches once per position is one stacked
+        # site, addressed by its label; the run counts its occurrences.
+        site = SiteValue(label=label, result_type=site_type(type_))
         request = EffectRequest(
             instance=self.random.entry.instance,
             effect=self.random.entry.effect,
@@ -1060,7 +1077,7 @@ class _Builder:
         """
         program = self.program
         body = _Body()
-        frame = _Frame(body, None, scanned=False)
+        frame = _Frame(body, None, ())
         parameters: list[Local] = []
         x = body.local(INPUT_NAME, space_type(program.domain))
         frame.bind(INPUT_NAME, x)
@@ -1113,7 +1130,7 @@ class _Builder:
             source_protocol=SOURCE_PROTOCOL,
             effects=(RANDOM_EFFECT, SCORE_EFFECT, PARAM_EFFECT, COMPUTE_EFFECT),
             instances=tuple(self.instances),
-            computations=(computation, *self.helpers),
+            computations=(computation,),
         )
         return ProgramKernel(
             module=module,
@@ -1132,13 +1149,11 @@ class _Builder:
             scanned=frozenset(self.scanned),
             site_morphisms=dict(self.site_morphisms),
             site_events={
-                label: (
-                    (int(getattr(morphism.codomain, "dim")),)
-                    if isinstance(morphism.codomain, ContinuousSpace)
-                    else ()
-                )
+                label: _scan_event_shape(morphism)
                 for label, morphism in self.site_morphisms.items()
             },
+            scan_depths=self.scan_depths,
+            reversed_observation_axes=self.reversed_observation_axes,
         )
 
     def _steps(self, frame: _Frame, program: MonadicProgram) -> None:
@@ -1302,7 +1317,7 @@ class _Builder:
             The program's frame, inside ``frame``, with its parameters
             bound, and its input too when one of its draws reads it.
         """
-        inner = _Frame(frame.body, frame, frame.scanned)
+        inner = _Frame(frame.body, frame, frame.scan_directions)
         if callee._params is None:
             (argument,) = arguments
             self._bind(
@@ -1354,18 +1369,17 @@ class _Builder:
         self._bind(frame, spec.name, result_type, Return(value=result))
 
     def _scan(self, frame: _Frame, program: MonadicProgram, spec: Scan) -> None:
-        """Encode a scan: a recursive helper running the step per position.
+        """Encode a scan: a loop running the step program at each position.
 
-        The helper takes the count of positions visited, the sequence,
-        its length, the state, the states gathered so far when the scan
-        returns every state, and the value of each of the step's input
-        labels, the binding or host data the scan names for it; it
-        answers the state (or the gathered states) once the count
-        reaches the length, and otherwise runs the step program at the
-        entry of the next position visited (the count's position, or
-        for a reversed scan the one that many from the end) and recurs
-        with the state the step returned, gathered into the states in
-        input order.
+        The loop's trip count is the sequence's length, which a host step
+        reads when the scan runs. Its state is the scan's state, carried
+        with the states gathered so far when the scan returns every
+        state; at each index it reads the entry of the position it
+        visits (the index's position, or for a reversed scan the one that
+        many from the end), runs the step program there, and carries the
+        state the step returned, gathered into the states in input order.
+        The step program's sites are performed inside the loop, so each
+        is one stacked site whose leading axis indexes its occurrences.
 
         Parameters
         ----------
@@ -1379,7 +1393,8 @@ class _Builder:
         Raises
         ------
         ValueError
-            If the sequence names nothing bound.
+            If the sequence names nothing bound, or the scan starts from
+            a binding nothing makes before it.
         """
         step = spec.step
         assert isinstance(step, MonadicProgram)
@@ -1419,51 +1434,57 @@ class _Builder:
             ),
         )
         gathers = spec.outputs == "all"
-        result_type: TypeExpr = state_type
+        # The gathered states carry the position axis the state type does
+        # not name, so they are typed nominally, as a let is.
         gathered: Local | None = None
         if gathers:
-            # The gathered states carry the position axis the state type
-            # does not name, so they are typed nominally, as a let is.
-            result_type = REAL
             gathered = self._host(
                 frame,
                 f"__scan_states_{spec.name}",
                 "scan_states",
                 spec,
                 program,
-                result_type,
+                REAL,
                 reads=(source_name,),
             )
+        carry_type = product_type(state_type, REAL) if gathers else state_type
         # The step sees the enclosing program only through its input
         # labels, each carrying the binding or host data the scan names
         # for it; a label whose name is not visible here is host data the
         # run does not supply, which the step then cannot read.
-        carried_names: list[str] = []
-        carried: list[Local] = []
+        body = _Body(frame.body.used)
+        inner = _Frame(body, None, (*frame.scan_directions, spec.reverse))
         for label, name in spec.bindings.items():
             local = frame.lookup(name)
             if local is not None:
-                carried_names.append(label)
-                carried.append(local)
-        helper_name = f"scan_{len(self.helpers)}_{spec.name}"
-        identity = ComputationId.derive(self.module, "computation", helper_name)
-        body = _Body()
-        inner = _Frame(body, None, scanned=True)
+                inner.bind(label, local)
+        carry = body.local("_scan_carry", carry_type)
         position = body.local(SCAN_POSITION, INT)
-        sequence = body.local(SCAN_SEQUENCE, source.type)
-        count = body.local("_scan_length", INT)
-        state = body.local("_scan_state", state_type)
-        states = body.local(SCAN_STATES, result_type) if gathers else None
-        passed = [
-            body.local(name, local.type)
-            for name, local in zip(carried_names, carried, strict=True)
-        ]
-        for name, local in zip(carried_names, passed, strict=True):
-            inner.bind(name, local)
         inner.bind(SCAN_POSITION, position)
-        inner.bind(SCAN_SEQUENCE, sequence)
-        if states is not None:
-            inner.bind(SCAN_STATES, states)
+        inner.bind(SCAN_SEQUENCE, source)
+        if gathered is None:
+            state = carry
+        else:
+            state = self._bind(
+                inner,
+                "_scan_state",
+                state_type,
+                Return(
+                    value=Projection(
+                        value=Var(local=carry), position=0, result_type=state_type
+                    )
+                ),
+            )
+            self._bind(
+                inner,
+                SCAN_STATES,
+                REAL,
+                Return(
+                    value=Projection(
+                        value=Var(local=carry), position=1, result_type=REAL
+                    )
+                ),
+            )
         entry = self._host(
             inner,
             "__scan_entry",
@@ -1477,8 +1498,8 @@ class _Builder:
         self._steps(step_frame, step)
         _result(step_frame, step)
         # A let's local is typed nominally; the state the step returns is
-        # read back at the state's type, which the recursion carries.
-        following = Var(
+        # read back at the state's type, which the loop carries.
+        following: Value = Var(
             local=self._host(
                 step_frame,
                 "__scan_next",
@@ -1489,101 +1510,55 @@ class _Builder:
                 reads=step._return_vars,
             )
         )
-        following_states: tuple[Value, ...] = ()
-        if states is not None:
-            following_states = (
-                Var(
-                    local=self._host(
-                        step_frame,
-                        "__scan_states_next",
-                        "scan_collect",
-                        spec,
-                        program,
-                        result_type,
-                        reads=(SCAN_STATES, "__scan_next"),
+        if gathered is not None:
+            following = TupleValue(
+                items=(
+                    following,
+                    Var(
+                        local=self._host(
+                            step_frame,
+                            "__scan_states_next",
+                            "scan_collect",
+                            spec,
+                            program,
+                            REAL,
+                            reads=(SCAN_STATES, "__scan_next"),
+                        )
+                    ),
+                ),
+                result_type=carry_type,
+            )
+        if gathered is not None:
+            initial = self._bind(
+                frame,
+                f"__scan_initial_carry_{spec.name}",
+                carry_type,
+                Return(
+                    value=TupleValue(
+                        items=(Var(local=initial), Var(local=gathered)),
+                        result_type=carry_type,
                     )
                 ),
             )
-        # The helper's row is what one position performs, which is also
-        # what the recursion performs.
-        row = EffectRow(entries=tuple(_row(body.binds)))
-        origin = _origin(("scans", helper_name), "call", self.module)
-        recur = Call(
-            callee=identity,
-            name=helper_name,
-            static_arguments=(),
-            arguments=(
-                PrimitiveApplication(
-                    primitive=primitive("add_int").id,
-                    name="add_int",
-                    arguments=(Var(local=position), LiteralValue(value=1, type=INT)),
-                    result_type=INT,
-                    origin=_origin(
-                        ("scans", helper_name, "successor"), "primitive", self.module
-                    ),
-                ),
-                Var(local=sequence),
-                Var(local=count),
-                following,
-                *following_states,
-                *(Var(local=local) for local in passed),
-            ),
-            result_type=result_type,
-            effects=row,
-            origin=origin,
+        loop = Loop(
+            binders=(carry, position),
+            extent=None,
+            count=Var(local=length),
+            initial=Var(local=initial),
+            body=_chain(body.binds, Return(value=following)),
+            collect=False,
+            result_type=carry_type,
         )
-        finished = PrimitiveApplication(
-            primitive=primitive("eq_int").id,
-            name="eq_int",
-            arguments=(Var(local=position), Var(local=count)),
-            result_type=BOOL,
-            origin=_origin(
-                ("scans", helper_name, "finished"), "primitive", self.module
-            ),
-        )
-        self.helpers.append(
-            NamedComputation(
-                id=identity,
-                name=helper_name,
-                telescope=(),
-                parameters=(
-                    position,
-                    sequence,
-                    count,
-                    state,
-                    *(() if states is None else (states,)),
-                    *passed,
-                ),
-                body=If(
-                    condition=finished,
-                    then=Return(value=Var(local=state if states is None else states)),
-                    otherwise=_chain(body.binds, recur),
-                ),
-                type=ComputationType(effects=row, result=result_type),
-                origin=_origin(
-                    ("computations", helper_name), "computation", self.module
-                ),
-            )
-        )
+        if gathered is None:
+            self._bind(frame, spec.name, state_type, loop)
+            return
+        final = self._bind(frame, f"__scan_final_{spec.name}", carry_type, loop)
         self._bind(
             frame,
             spec.name,
-            result_type,
-            Call(
-                callee=identity,
-                name=helper_name,
-                static_arguments=(),
-                arguments=(
-                    LiteralValue(value=0, type=INT),
-                    Var(local=source),
-                    Var(local=length),
-                    Var(local=initial),
-                    *(() if gathered is None else (Var(local=gathered),)),
-                    *(Var(local=local) for local in carried),
-                ),
-                result_type=result_type,
-                effects=row,
-                origin=origin,
+            REAL,
+            Return(
+                value=Projection(value=Var(local=final), position=1, result_type=REAL)
             ),
         )
 

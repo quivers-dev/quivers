@@ -38,9 +38,40 @@ METADATA_COLLECTION = "dev.quivers.package.metadata"
 ENTRY_COLLECTION = "dev.quivers.index.entry"
 """The record collection of an index's grants of names to packages."""
 
+WORKSPACE_COLLECTION = "dev.quivers.workspace.workspace"
+"""The record collection of workspaces, one record per workspace per publisher."""
+
+WORKSPACE_RELEASE_COLLECTION = "dev.quivers.workspace.release"
+"""The record collection of published workspace releases."""
+
+SUCCESSION_COLLECTION = "dev.quivers.package.succession"
+"""Claims, in a successor's repository, that a publication of another account and
+one of the same name in this repository are one package or workspace."""
+
+DERIVATION_COLLECTION = "dev.quivers.package.derivation"
+"""Claims relating the exported symbols of target releases to those of source
+releases (or to files at a commit) that they were derived from."""
+
+WORKSPACE_DERIVATION_COLLECTION = "dev.quivers.workspace.derivation"
+"""Claims that a workspace release was factored, gathered, or merged from others."""
+
+ENDORSEMENT_COLLECTION = "dev.quivers.provenance.endorsement"
+"""A party's agreement with a provenance claim, pinning it by CID."""
+
+REVOCATION_COLLECTION = "dev.quivers.provenance.revocation"
+"""Withdrawals of an account's own claims, endorsements, or attestations."""
+
+ATTESTATION_COLLECTION = "dev.quivers.index.attestation"
+"""An index's attestation to, or dispute of, a provenance claim."""
+
+PROVENANCE_DEFS = "dev.quivers.provenance.defs"
+"""The lexicon of definitions the provenance claims share."""
+
 type GrantStatus = Literal["active", "deprecated", "transferred"]
-"""Where an index's grant of a name stands: in use, discouraged, or repointed
-at the package's new publisher."""
+"""Where an index's grant of a name stands: in use, discouraged, or transferred
+(recorded by an index that granted the name before an established succession
+joined the package to another publication; resolution follows successions from
+the granted package either way)."""
 
 GRANT_STATUSES: tuple[GrantStatus, ...] = ("active", "deprecated", "transferred")
 """Every grant status, in the order the lexicon lists them."""
@@ -194,8 +225,17 @@ def parse_package_reference(text: str) -> tuple[str, str]:
 
 
 __all__ = [
+    "ATTESTATION_COLLECTION",
     "COLLECTION",
+    "DERIVATION_COLLECTION",
+    "ENDORSEMENT_COLLECTION",
     "ENTRY_COLLECTION",
+    "PROVENANCE_DEFS",
+    "REVOCATION_COLLECTION",
+    "SUCCESSION_COLLECTION",
+    "WORKSPACE_COLLECTION",
+    "WORKSPACE_DERIVATION_COLLECTION",
+    "WORKSPACE_RELEASE_COLLECTION",
     "GRANT_STATUSES",
     "METADATA_COLLECTION",
     "GrantStatus",

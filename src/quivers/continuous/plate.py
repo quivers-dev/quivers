@@ -107,6 +107,11 @@ import torch
 from quivers._positions import demand
 from quivers.core.objects import EnumSet, FinSet
 from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    parameter_rows,
+    stack_parameters,
+)
 from quivers.continuous.param_source import LookupSource
 from quivers.continuous.spaces import (
     CholeskyFactor,
@@ -388,6 +393,35 @@ class PlateDraw(ContinuousMorphism):
     @property
     def family(self) -> ContinuousMorphism:
         return self._family
+
+    def row_distribution(
+        self, x: torch.Tensor | None
+    ) -> tuple[torch.distributions.Distribution, tuple[int, ...]]:
+        """The per-row law of every element, as `log_prob` scores them.
+
+        Parameters
+        ----------
+        x : torch.Tensor or None
+            The conditioning input, as `log_prob` reads it.
+
+        Returns
+        -------
+        tuple[torch.distributions.Distribution, tuple[int, ...]]
+            The family's native law at the parameters of each of the
+            ``|A|`` rows, and the shape ``(|A|, *B.shape)`` a plate value
+            takes when it is scored under that law.
+
+        Raises
+        ------
+        NotImplementedError
+            If the per-row family exposes no native distribution.
+        """
+        device = x.device if x is not None else None
+        row_input = self._row_conditioning(x, self._index_size, device)
+        return (
+            self._family.sampling_distribution(row_input),
+            (self._index_size, *self._per_row_shape),
+        )
 
     def _row_conditioning(
         self,
@@ -827,6 +861,66 @@ class VectorisedObserve(ContinuousMorphism):
         """
         return self._rsample(x, sample_shape, None)
 
+    def rsample_parts(
+        self, parts: ParameterParts, sample_shape: torch.Size = torch.Size()
+    ) -> torch.Tensor:
+        """Sample at parameters given as parts.
+
+        Observations whose rows carry no array, with parameters that
+        already hold the plate's rows (or a plate of one row), are drawn
+        by the family at the parts directly when it samples parts
+        itself; otherwise the parts are packed and drawn as `rsample`
+        draws them.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The family's parameters, as a draw step passes them.
+        sample_shape : torch.Size
+            Leading independent sampling dimensions.
+
+        Returns
+        -------
+        torch.Tensor
+            ``rsample`` at the parameters packed by `stack_parameters`.
+        """
+        family_parts = getattr(self._family, "rsample_parts", None)
+        plate = self.response.shape[0]
+        if not self._array_shape and callable(family_parts):
+            _, _, rows = parameter_rows(*parts)
+            if rows == plate or plate == 1:
+                drawn = family_parts(parts, sample_shape)
+                assert isinstance(drawn, torch.Tensor)
+                return self._at_response_layout(drawn, len(sample_shape))
+        return self.rsample(stack_parameters(*parts), sample_shape)
+
+    def _at_response_layout(self, drawn: torch.Tensor, lead: int) -> torch.Tensor:
+        """A draw at the response's layout, as a given value is held in a run.
+
+        A response that leaves out a one-dimensional codomain's event
+        axis (`_align_response`) draws without it.
+
+        Parameters
+        ----------
+        drawn : torch.Tensor
+            The family's draw.
+        lead : int
+            The number of leading sample axes.
+
+        Returns
+        -------
+        torch.Tensor
+            The draw, without a trailing event axis of one the response
+            leaves out.
+        """
+        if (
+            drawn.dim() == lead + self.response.dim() + 1
+            and int(drawn.shape[-1]) == 1
+            and tuple(drawn.shape[lead:-1]) == tuple(self.response.shape)
+        ):
+            return drawn.squeeze(-1)
+        return drawn
+
     def rsample_event(self, x, sample_shape, event):
         """Draw the underlying response law through the same observation layout.
 
@@ -933,7 +1027,9 @@ class VectorisedObserve(ContinuousMorphism):
         Returns
         -------
         Tensor
-            Response draws with retained sample, observation, array, and event axes.
+            Response draws with retained sample, observation, array, and
+            event axes; a one-dimensional codomain's event axis only when
+            the response holds it.
         """
         rows = self.response.shape[0]
         if x.dim() >= 1 and x.shape[0] == 1 and rows > 1:
@@ -960,7 +1056,7 @@ class VectorisedObserve(ContinuousMorphism):
             return self._family.rsample_event(theta, sample_shape, payload)
 
         if not self._array_shape:
-            return draw(x)
+            return self._at_response_layout(draw(x), len(sample_shape))
         draws = draw(self._array_rows(x))
         lead = tuple(sample_shape)
         event = tuple(draws.shape[len(lead) + 1 :])
@@ -1017,6 +1113,34 @@ class VectorisedObserve(ContinuousMorphism):
         for fast prior-predictive checks.
         """
         return self.log_prob_pointwise(x, y).sum()
+
+    def log_prob_parts(self, parts: ParameterParts, y: torch.Tensor) -> torch.Tensor:
+        """Sum of per-observation log-densities at parameters given as parts.
+
+        Observations whose rows carry no array are scored by the family
+        at the parts directly when it scores parts itself; otherwise the
+        parts are packed and scored as `log_prob` scores them.
+
+        Parameters
+        ----------
+        parts : ParameterParts
+            The family's parameters, as a draw step passes them.
+        y : torch.Tensor
+            Observations.
+
+        Returns
+        -------
+        torch.Tensor
+            ``log_prob`` at the parameters packed by `stack_parameters`.
+        """
+        family_parts = getattr(self._family, "log_prob_parts", None)
+        if self._array_shape or not callable(family_parts):
+            return self.log_prob(stack_parameters(*parts), y)
+        density = family_parts(parts, self._align_response(y))
+        assert isinstance(density, torch.Tensor)
+        if density.ndim > 1:
+            density = density.flatten(start_dim=1).sum(-1)
+        return density.sum()
 
     def log_prob_pointwise(
         self, x: torch.Tensor, y: torch.Tensor | None = None

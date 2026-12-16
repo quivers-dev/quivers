@@ -67,6 +67,8 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("morphism_decl", "names"): "morphism",
     ("define_decl", "name"): "define",
     ("computation_decl", "name"): "computation",
+    ("distribution_decl", "name"): "distribution",
+    ("bijector_decl", "name"): "bijector",
     ("typed_hole_decl", "name"): "computation",
     ("score_binding_decl", "name"): "computation",
     ("program_decl", "name"): "program",
@@ -107,6 +109,8 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("family_spec", "name"): "family",
     ("computation_spec", "name"): "computation",
     ("deduction_spec", "name"): "deduction",
+    ("program_spec", "name"): "program",
+    ("module_spec", "name"): "module",
     ("module_decl", "name"): "module",
     ("theory_decl", "name"): "theory",
     ("view_decl", "name"): "view",
@@ -141,6 +145,8 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("let_factor_binder", "var"),
         ("let_axis_binder", "name"),
         ("program_decl", "params"),
+        ("experiment_null", "element"),
+        ("program_spec", "params"),
         ("typed_program_param", "name"),
         ("sample_step", "vars"),
         ("observe_step", "vars"),
@@ -239,6 +245,8 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("experiment_fix", "value"),
         ("experiment_sweep", "name"),
         ("experiment_infer", "method"),
+        ("experiment_evidence", "estimator"),
+        ("experiment_null", "name"),
         # A typed hole's name names the hole, not anything in scope.
         ("let_hole", "name"),
         ("qiec_type_hole", "name"),
@@ -590,6 +598,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "object_term_abstraction": (frozenset({"names"}), frozenset({"body"})),
     "qiec_binder_pattern": (frozenset({"binders"}), frozenset({"body"})),
     "marginalize_step": (frozenset({"var"}), frozenset({"scope"})),
+    "experiment_null": (frozenset({"element"}), frozenset({"value", "first"})),
 }
 """Nodes whose binders (found in the first fields) are visible in the subtrees
 of the second fields only."""
@@ -597,6 +606,8 @@ of the second fields only."""
 WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
+    "distribution_decl": frozenset({"binders", "parameters"}),
+    "bijector_decl": frozenset({"binders", "parameters"}),
     "typed_hole_decl": frozenset({"binders", "parameters"}),
     "handler_decl": frozenset({"binders", "parameters"}),
     "indexed_family_decl": frozenset({"parameters", "indices"}),
@@ -604,6 +615,7 @@ WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "effect_decl": frozenset({"binders"}),
     "qiec_operation_decl": frozenset({"binders"}),
     "program_decl": frozenset({"binders", "parameters", "params"}),
+    "program_spec": frozenset({"binders", "parameters", "params"}),
     "rule_decl": frozenset({"variables"}),
     "schema_decl": frozenset({"parameters"}),
     "contraction_decl": frozenset({"inputs"}),
@@ -1481,6 +1493,11 @@ class _Walk:
                 return False
             if edge == "locals" and above_kind == "computation_decl":
                 return False
+            if edge == "members" and above_kind in (
+                "distribution_decl",
+                "bijector_decl",
+            ):
+                return False
             current = above
         return False
 
@@ -1519,6 +1536,8 @@ class _Walk:
                 if self.tree.kind(child) == "experiment_let":
                     self.visit(child, running, exported=exported)
                     running |= self.field_binders(child, frozenset({"binder"}))
+                elif self.tree.kind(child) == "experiment_null":
+                    self.visit(child, running, exported=exported)
                 else:
                     self.visit(child, env, exported=exported)
             return

@@ -40,6 +40,7 @@ from quivers.qiec._pure_application import _product_application
 from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.qiec.names import deduction_of, is_generated_by
 
@@ -414,6 +415,22 @@ class IRQiecIndexSum(IRQiecStatic):
     terms: tuple[IRQiecStatic, ...]
     constant: int = 0
     kind: Literal["index-sum"] = "index-sum"
+
+
+class IRQiecIndexProduct(IRQiecStatic):
+    """A canonical product of natural-number variables in the portable core.
+
+    Parameters
+    ----------
+    factors : tuple[IRQiecStatic, ...]
+        Nominal Nat-variable factors, at least two, with repetitions
+        retained.
+    kind : str
+        Discriminator, always ``"index-product"``.
+    """
+
+    factors: tuple[IRQiecStatic, ...]
+    kind: Literal["index-product"] = "index-product"
 
 
 class IRQiecShapeIndex(IRQiecStatic):
@@ -1048,6 +1065,30 @@ class IRQiecDistributionValue(IRQiecValue):
     kind: Literal["distribution"] = "distribution"
 
 
+class IRQiecBijectorValue(IRQiecValue):
+    """A bijection of a registered or declared bijector.
+
+    Parameters
+    ----------
+    bijector
+        The bijector's name.
+    arguments
+        The named parameters, in source order.
+    inverted
+        Whether the value is the bijector's inverse.
+    result_type
+        The ``Bijection`` type constructed.
+    kind
+        The discriminator; always ``"bijector"``.
+    """
+
+    bijector: str
+    arguments: tuple[IRQiecNamedArgument, ...]
+    inverted: bool
+    result_type: IRQiecStatic
+    kind: Literal["bijector"] = "bijector"
+
+
 class IRQiecConditionalValue(IRQiecValue):
     """One lazily selected pure value with a shared checked result type.
 
@@ -1187,6 +1228,8 @@ class IRQiecKernelMatrix(IRQiecValue):
         The kernel's name.
     length_scale
         Its length scale.
+    amplitude
+        Its amplitude, whose square scales the matrix.
     jitter
         The diagonal jitter.
     result_type
@@ -1197,7 +1240,8 @@ class IRQiecKernelMatrix(IRQiecValue):
 
     inputs: IRQiecValue
     kernel: str
-    length_scale: float
+    length_scale: IRQiecValue
+    amplitude: IRQiecValue
     jitter: float
     result_type: IRQiecStatic
     kind: Literal["kernel_matrix"] = "kernel_matrix"
@@ -1326,22 +1370,46 @@ class IRQiecRowwise(IRQiecValue):
     kind: Literal["rowwise"] = "rowwise"
 
 
-class IRQiecCholeskyFactor(IRQiecValue):
-    """The lower Cholesky factor of each matrix in a tensor's last two axes.
+class IRQiecKernelOption(dx.Model):
+    """One static option of a tensor-kernel application.
 
     Parameters
     ----------
-    value
-        The tensor of symmetric positive-definite matrices.
-    result_type
-        The tensor's type.
-    kind
-        The discriminator; always ``"cholesky_factor"``.
+    name
+        The option's name.
+    literal
+        Its value when it is a literal, else ``None``.
+    index
+        Its value when it is an index term, else ``None``.
     """
 
-    value: IRQiecValue
+    name: str
+    literal: bool | int | float | str | None = None
+    index: IRQiecStatic | None = None
+
+
+class IRQiecTensorKernel(IRQiecValue):
+    """The application of a registered tensor kernel.
+
+    Parameters
+    ----------
+    kernel
+        The kernel's registry name.
+    arguments
+        The runtime operands.
+    options
+        The static options, sorted by name.
+    result_type
+        The result's type: a tensor, a product, or a record.
+    kind
+        The discriminator; always ``"tensor_kernel"``.
+    """
+
+    kernel: str
+    arguments: tuple[IRQiecValue, ...]
+    options: tuple[IRQiecKernelOption, ...] = ()
     result_type: IRQiecStatic
-    kind: Literal["cholesky_factor"] = "cholesky_factor"
+    kind: Literal["tensor_kernel"] = "tensor_kernel"
 
 
 class IRQiecComprehension(IRQiecValue):
@@ -1403,6 +1471,41 @@ class IRQiecLetValue(IRQiecValue):
     body: IRQiecValue
     result_type: IRQiecStatic
     kind: Literal["let"] = "let"
+
+
+class IRQiecIndexFold(IRQiecValue):
+    """A pure step applied at every index of an axis, threading a state.
+
+    Parameters
+    ----------
+    state
+        The local the step reads the current state through.
+    index
+        The ``Int`` local the step reads the current index through.
+    extent
+        The number of steps.
+    initial
+        The state before the first step.
+    body
+        The next state.
+    collect
+        Whether the value is the states after every step, stacked along
+        a leading axis of the extent (a scan), rather than the last state
+        (a fold).
+    result_type
+        The value's type.
+    kind
+        The discriminator; always ``"index-fold"``.
+    """
+
+    state: IRQiecLocal
+    index: IRQiecLocal
+    extent: IRQiecStatic
+    initial: IRQiecValue
+    body: IRQiecValue
+    collect: bool
+    result_type: IRQiecStatic
+    kind: Literal["index-fold"] = "index-fold"
 
 
 class IRQiecTransportValue(IRQiecValue):
@@ -1734,6 +1837,41 @@ class IRQiecMask(IRQiecComputation):
     instance: IRQiecId
     body: IRQiecComputation
     kind: Literal["mask"] = "mask"
+
+
+class IRQiecLoop(IRQiecComputation):
+    """A computation run at every index of an axis, threading a state.
+
+    Parameters
+    ----------
+    state
+        The local the body reads the current state through.
+    index
+        The ``Int`` local the body reads the current index through.
+    extent
+        The number of steps.
+    initial
+        The state before the first step.
+    body
+        The step; it returns the next state, and its effects run in index
+        order.
+    collect
+        Whether the result is the states after every step, stacked along a
+        leading axis of the extent, rather than the last state.
+    result_type
+        The result's type.
+    kind
+        The discriminator; always ``"loop"``.
+    """
+
+    state: IRQiecLocal
+    index: IRQiecLocal
+    extent: IRQiecStatic
+    initial: IRQiecValue
+    body: IRQiecComputation
+    collect: bool
+    result_type: IRQiecStatic
+    kind: Literal["loop"] = "loop"
 
 
 class IRQiecFieldDef(dx.Model):
@@ -2210,6 +2348,8 @@ class IRQiecModule(dx.Model):
     module: str
     source_protocol: str
     distribution_families: tuple[DistributionFamily, ...] = ()
+    declared_families: tuple[DeclaredFamily, ...] = ()
+    declared_bijectors: tuple[DeclaredBijector, ...] = ()
     index_sorts: tuple[IRQiecUserIndexSort, ...] = ()
     families: tuple[IRQiecFamilyDecl, ...] = ()
     constructors: tuple[IRQiecConstructorDecl, ...] = ()
@@ -2305,7 +2445,9 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return value
     if isinstance(value, tuple):
         return tuple(_convert(item) for item in value)
-    if isinstance(value, DistributionFamily):
+    if isinstance(value, DistributionFamily | DeclaredFamily | DeclaredBijector):
+        # Contracts and declarations are already structural: the plan reads
+        # a declaration's members by their computation identities.
         return value
     if isinstance(value, ids.SourceOrigin):
         return IRQiecSourceOrigin(
@@ -2386,6 +2528,10 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return IRQiecIndexSum(
             terms=cast(tuple[IRQiecStatic, ...], _convert(value.terms)),
             constant=value.constant,
+        )
+    if isinstance(value, ty.IndexProduct):
+        return IRQiecIndexProduct(
+            factors=cast(tuple[IRQiecStatic, ...], _convert(value.factors))
         )
     if isinstance(value, ty.ShapeIndex):
         return IRQiecShapeIndex(
@@ -2520,6 +2666,16 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             origin=cast(IRQiecSourceOrigin, _convert(value.origin)),
             plate=cast(IRQiecPlateShape, _convert(value.plate)),
         )
+    if isinstance(value, tm.BijectorValue):
+        return IRQiecBijectorValue(
+            bijector=value.bijector,
+            arguments=tuple(
+                IRQiecNamedArgument(name=name, value=cast(IRQiecValue, _convert(item)))
+                for name, item in value.arguments
+            ),
+            inverted=value.inverted,
+            result_type=cast(IRQiecStatic, _convert(value.result_type)),
+        )
     if isinstance(value, tm.ConditionalValue):
         return IRQiecConditionalValue(
             condition=cast(IRQiecValue, _convert(value.condition)),
@@ -2559,7 +2715,8 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return IRQiecKernelMatrix(
             inputs=cast(IRQiecValue, _convert(value.inputs)),
             kernel=value.kernel,
-            length_scale=value.length_scale,
+            length_scale=cast(IRQiecValue, _convert(value.length_scale)),
+            amplitude=cast(IRQiecValue, _convert(value.amplitude)),
             jitter=value.jitter,
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
@@ -2575,9 +2732,21 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             value=cast(IRQiecValue, _convert(value.value)),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
-    if isinstance(value, tm.CholeskyFactor):
-        return IRQiecCholeskyFactor(
-            value=cast(IRQiecValue, _convert(value.value)),
+    if isinstance(value, tm.TensorKernel):
+        return IRQiecTensorKernel(
+            kernel=value.kernel,
+            arguments=tuple(
+                cast(IRQiecValue, _convert(argument)) for argument in value.arguments
+            ),
+            options=tuple(
+                IRQiecKernelOption(name=option.name, literal=option.value)
+                if isinstance(option.value, bool | int | float | str)
+                else IRQiecKernelOption(
+                    name=option.name,
+                    index=cast(IRQiecStatic, _convert(option.value)),
+                )
+                for option in value.options
+            ),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.Comprehension):
@@ -2585,6 +2754,17 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             binder=cast(IRQiecLocal, _convert(value.binder)),
             extent=cast(IRQiecStatic, _convert(value.extent)),
             body=cast(IRQiecValue, _convert(value.body)),
+            result_type=cast(IRQiecStatic, _convert(value.result_type)),
+        )
+    if isinstance(value, tm.IndexFold | tm.IndexScan):
+        state, index = value.binders
+        return IRQiecIndexFold(
+            state=cast(IRQiecLocal, _convert(state)),
+            index=cast(IRQiecLocal, _convert(index)),
+            extent=cast(IRQiecStatic, _convert(value.extent)),
+            initial=cast(IRQiecValue, _convert(value.initial)),
+            body=cast(IRQiecValue, _convert(value.body)),
+            collect=isinstance(value, tm.IndexScan),
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.LetValue):
@@ -2750,6 +2930,17 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             value=cast(IRQiecValue, _convert(value.value)),
             origin=cast(IRQiecSourceOrigin, _convert(value.origin)),
             arguments=cast(tuple[IRQiecValue, ...], _convert(value.arguments)),
+        )
+    if isinstance(value, tm.Loop):
+        state, index = value.binders
+        return IRQiecLoop(
+            state=cast(IRQiecLocal, _convert(state)),
+            index=cast(IRQiecLocal, _convert(index)),
+            extent=cast(IRQiecStatic, _convert(value.extent)),
+            initial=cast(IRQiecValue, _convert(value.initial)),
+            body=cast(IRQiecComputation, _convert(value.body)),
+            collect=value.collect,
+            result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.Mask):
         return IRQiecMask(
@@ -3120,6 +3311,7 @@ type QiecFeature = Literal[
     "tensor",
     "distribution",
     "native-family",
+    "bijection",
     "plate",
     "log-density",
     "log-mass",
@@ -3142,12 +3334,15 @@ type QiecFeature = Literal[
     "projective-tree-partition",
     "dpp-log-prob",
     "symbolic-traverse",
+    "loop",
     "directed-tree-log-partition",
     "rowwise",
-    "cholesky-factor",
+    "tensor-kernel",
     "comprehension",
     "let",
     "special",
+    "numerical-special",
+    "complex",
     "activation",
     "weight",
     "probability",
@@ -3302,6 +3497,7 @@ _GENERIC_RUNTIME = QiecTargetCapabilities(
             "reduction",
             "rowwise",
             "comprehension",
+            "loop",
             "let",
             "evidence",
             "transport",
@@ -3324,7 +3520,10 @@ _GENERIC_RUNTIME = QiecTargetCapabilities(
 )
 _PYRO_RUNTIME = _GENERIC_RUNTIME.with_(
     features=_GENERIC_RUNTIME.features
-    | {"strict-scalar-comparison", "strict-scalar-division"}
+    | {"strict-scalar-comparison", "strict-scalar-division", "complex"}
+)
+_COMPLEX_RUNTIME = _GENERIC_RUNTIME.with_(
+    features=_GENERIC_RUNTIME.features | {"complex"}
 )
 _STAN_STATIC = QiecTargetCapabilities(
     features=frozenset(
@@ -3339,11 +3538,14 @@ _STAN_STATIC = QiecTargetCapabilities(
             "conversion",
             "math",
             "special",
+            "numerical-special",
             "activation",
             "if",
             "call",
             "recursion",
             "let",
+            "loop",
+            "complex",
         }
     )
 )
@@ -3357,7 +3559,8 @@ def capabilities_for_target(target: str) -> QiecTargetCapabilities:
 
     The eight host-language backends lower the shared core through the
     QIEC runtime ABI. Pyro additionally supports partial scalar comparison
-    and division.
+    and division. Pyro, NumPyro, Stan, Turing and Gen, whose hosts have
+    complex types, support complex numbers.
     Stan admits closed, monomorphic, effect-free scalar
     computations as user-defined functions: binds, shared value bindings,
     scalar primitives, conditionals, calls, and recursion. BUGS and JAGS admit only
@@ -3377,12 +3580,11 @@ def capabilities_for_target(target: str) -> QiecTargetCapabilities:
     normalized = target.removeprefix("qvr-").lower()
     if normalized == "pyro":
         return _PYRO_RUNTIME
+    if normalized in {"numpyro", "turing", "gen"}:
+        return _COMPLEX_RUNTIME
     if normalized in {
-        "numpyro",
         "pymc",
         "edward2",
-        "turing",
-        "gen",
         "webppl",
         "church",
     }:
@@ -3485,6 +3687,10 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
                 required.add("plate")
             for argument in item.arguments:
                 value(argument.value)
+        elif isinstance(item, IRQiecBijectorValue):
+            required.add("bijection")
+            for argument in item.arguments:
+                value(argument.value)
         elif isinstance(item, IRQiecConditionalValue):
             required.add("if")
             value(item.condition)
@@ -3517,6 +3723,8 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecKernelMatrix):
             required.add("kernel-matrix")
             value(item.inputs)
+            value(item.length_scale)
+            value(item.amplitude)
         elif isinstance(item, IRQiecAffineMap):
             required.add("affine-map")
             value(item.weight)
@@ -3537,11 +3745,20 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecRowwise):
             required.add("rowwise")
             value(item.value)
-        elif isinstance(item, IRQiecCholeskyFactor):
-            required.add("cholesky-factor")
-            value(item.value)
+        elif isinstance(item, IRQiecTensorKernel):
+            required.add("tensor-kernel")
+            for argument in item.arguments:
+                value(argument)
         elif isinstance(item, IRQiecComprehension):
             required.add("comprehension")
+            value(item.body)
+        elif isinstance(item, IRQiecIndexFold):
+            required.add("loop")
+            if item.collect:
+                required.add("tensor")
+            if not _is_scalar_type(item.state.type):
+                required.add("non-scalar-parameter")
+            value(item.initial)
             value(item.body)
         elif isinstance(item, IRQiecLetValue):
             required.add("let")
@@ -3597,9 +3814,34 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
         elif isinstance(item, IRQiecMask):
             required.add("tunnel")
             visit(item.body)
+        elif isinstance(item, IRQiecLoop):
+            required.add("loop")
+            if item.collect:
+                required.add("tensor")
+            if not _is_scalar_type(item.state.type):
+                required.add("non-scalar-parameter")
+            value(item.initial)
+            visit(item.body)
 
     visit(node)
     return required
+
+
+def complex_computation(computation: IRQiecNamedComputation) -> bool:
+    """Whether a computation applies a complex primitive.
+
+    Parameters
+    ----------
+    computation
+        The named computation.
+
+    Returns
+    -------
+    bool
+        True when its body needs the ``complex`` capability, so a static
+        target defines the complex helpers beside it.
+    """
+    return "complex" in _required_features(computation)
 
 
 def _primitive_feature(name: str) -> QiecFeature:
@@ -4086,9 +4328,7 @@ def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
 
 def _traverse_bodies(module: QiecModule) -> tuple[StableId, ...]:
     """Find traversals over a symbolic extent in computations and handlers."""
-    return _native_term_bodies(
-        module, lambda node: isinstance(node, tm.Traverse | tm.IndexFold)
-    )
+    return _native_term_bodies(module, lambda node: isinstance(node, tm.Traverse))
 
 
 def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:
@@ -4449,6 +4689,7 @@ __all__ = [
     "IRQiecIndexVariable",
     "IRQiecIndexLiteral",
     "IRQiecIndexConstructor",
+    "IRQiecIndexProduct",
     "IRQiecIndexSum",
     "IRQiecShapeIndex",
     "IRQiecTypeVariable",
@@ -4490,6 +4731,7 @@ __all__ = [
     "IRQiecDistributionValue",
     "IRQiecLogDensity",
     "IRQiecLogMass",
+    "IRQiecBijectorValue",
     "IRQiecConditionalValue",
     "IRQiecGather",
     "IRQiecWeightSum",
@@ -4500,8 +4742,11 @@ __all__ = [
     "IRQiecSiteValue",
     "IRQiecReduction",
     "IRQiecRowwise",
-    "IRQiecCholeskyFactor",
+    "IRQiecKernelOption",
+    "IRQiecTensorKernel",
     "IRQiecComprehension",
+    "IRQiecIndexFold",
+    "IRQiecLoop",
     "IRQiecLetBinding",
     "IRQiecLetValue",
     "IRQiecTransportValue",

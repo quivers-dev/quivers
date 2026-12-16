@@ -384,3 +384,25 @@ rectangular event dimensions. See the [matrix-prior guide](../../guides/continuo
 
 
 ::: quivers.continuous._matrix.MatrixNormal
+
+## Complex Gaussian families
+
+[`ComplexNormal`][quivers.continuous.families.ComplexNormal] and
+[`ComplexWishart`][quivers.continuous.families.ComplexWishart] draw complex vectors and Hermitian
+positive-definite matrices; their densities and samplers are stated in the
+[complex numbers reference](../../reference/qvr/complex-numbers.md#complex-distribution-families).
+
+::: quivers.continuous.families.ComplexNormal
+
+::: quivers.continuous.families.ComplexWishart
+
+## Gaussian processes
+
+[`GaussianProcess`][quivers.continuous._gaussian_process.GaussianProcess] is the
+`GP(length_scale, amplitude, inputs)` law: the zero-mean normal at the input
+locations whose covariance is the squared-exponential kernel plus the jitter every
+machine adds, as the
+[Gaussian-process guide](../../guides/continuous-families.md#conditionalgaussianprocess)
+states it.
+
+::: quivers.continuous._gaussian_process

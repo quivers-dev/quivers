@@ -87,6 +87,7 @@ from quivers.inference import (
     AutoStructured,
 )
 from quivers.inference.dais import AutoDAIS
+from quivers.inference.guides import normal as normal_guide
 from quivers.inference.guides.base import Guide
 from quivers.inference.registry import LatentSite
 from quivers.inference.transforms import (
@@ -1196,6 +1197,90 @@ def test_a_run_axis_of_another_length_is_refused(kind: str) -> None:
     for theta in (torch.tensor([0.3]), torch.tensor([0.3, 0.4, 0.5])):
         with pytest.raises(ValueError, match="run axis of"):
             guide.log_prob(runs.input(), {**runs.sites, "theta": theta})
+
+
+@pytest.mark.parametrize("count", [1, 5])
+def test_normal_stratum_preserves_the_separate_draw_and_score(
+    count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A packed score preserves the per-site stratum gradients and draws."""
+    model = _model()
+    guide = AutoNormalGuide(model, {"r"})
+    parameters = tuple(guide.parameters())
+    x = _runs(count).input()
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(1234)
+        state = torch.random.get_rng_state()
+        expected_sites = guide.rsample(x)
+        expected_density = guide.log_prob(x, expected_sites)
+        after_draw = torch.random.get_rng_state()
+        torch.random.set_rng_state(state)
+        with monkeypatch.context() as unpacked:
+            unpacked.setattr(normal_guide, "_packed_log_probs", lambda *_: {})
+            (previous,) = guide.rsample_strata(x)
+            expected_gradients = torch.autograd.grad(
+                previous.log_density.sum(), parameters
+            )
+        torch.random.set_rng_state(state)
+        (draw,) = guide.rsample_strata(x)
+        actual_gradients = torch.autograd.grad(draw.log_density.sum(), parameters)
+        assert torch.equal(torch.random.get_rng_state(), after_draw)
+    assert draw.sites.keys() == expected_sites.keys()
+    for name, value in draw.sites.items():
+        assert torch.equal(value, expected_sites[name])
+    assert torch.equal(draw.log_density, expected_density)
+    for actual, expected in zip(actual_gradients, expected_gradients, strict=True):
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("first_invalid", [False, True])
+def test_packed_normal_validation_names_the_first_invalid_site(
+    first_invalid: bool,
+) -> None:
+    """A combined check keeps each site's original support error."""
+    left = torch.tensor([[float("nan") if first_invalid else -float("inf"), 0.0]])
+    right = torch.tensor([[0.0, float("nan")]])
+    normals = {
+        "left": torch.distributions.Normal(torch.zeros_like(left), 1.0),
+        "right": torch.distributions.Normal(torch.ones_like(right), 2.0),
+    }
+    values = {"left": left, "right": right}
+    invalid = "left" if first_invalid else "right"
+    with pytest.raises(ValueError) as expected:
+        normals[invalid].log_prob(values[invalid])
+    with pytest.raises(ValueError) as actual:
+        normal_guide._packed_log_probs(values, normals)
+    assert str(actual.value) == str(expected.value)
+    assert actual.value.__context__ is None
+
+
+class _OffsetNormalGuide(AutoNormalGuide):
+    """A guide with a scoring method that changes its draw's reported density."""
+
+    def log_prob(self, x: torch.Tensor, sites: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Add a sentinel to the base guide's density.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The execution input.
+        sites : dict[str, torch.Tensor]
+            The latent values being scored.
+
+        Returns
+        -------
+        torch.Tensor
+            The density with a fixed offset marking this implementation.
+        """
+        return super().log_prob(x, sites) + 2.0
+
+
+def test_normal_stratum_respects_a_subclass_scoring_method() -> None:
+    """Scoring a subclass's draw uses its own public method."""
+    guide = _OffsetNormalGuide(_model(), {"r"})
+    x = _runs(2).input()
+    (draw,) = guide.rsample_strata(x)
+    assert torch.equal(draw.log_density, guide.log_prob(x, draw.sites))
 
 
 @pytest.mark.parametrize("count", _RUN_COUNTS)

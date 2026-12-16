@@ -39,6 +39,8 @@ from quivers._positions import (
     reject_unless,
     rejects_position,
 )
+from quivers._traced import GraphCache
+from quivers.continuous.inline import _normal_builder, _validated_build
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +62,135 @@ def _rows(*values: float) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # Checks
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_stock_normal_factory_preserves_draw_layout_and_gradient(
+    dtype: torch.dtype,
+) -> None:
+    """Private Normal noise preserves the draw, its version, and its stream."""
+    loc = torch.arange(20, dtype=dtype).reshape(4, 5).T.requires_grad_()
+    scale = torch.full_like(loc, 2.0).requires_grad_()
+    normal = Normal(loc, scale)
+    shape = torch.Size([3])
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(2027)
+        expected = normal.rsample(shape)
+        state = torch.get_rng_state()
+        torch.manual_seed(2027)
+        actual = _positions.rsample_distribution(normal, shape)
+        assert torch.equal(torch.get_rng_state(), state)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, check_stride=True)
+    assert actual._version == expected._version
+    actual_grads = torch.autograd.grad(actual.sum(), (loc, scale))
+    expected_grads = torch.autograd.grad(expected.sum(), (loc, scale))
+    torch.testing.assert_close(actual_grads, expected_grads, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_mapped_normal_replay_guards_broadcast_unit_scale(dtype: torch.dtype) -> None:
+    locations = torch.linspace(-0.5, 0.5, 64, dtype=dtype).unsqueeze(-1)
+    scale = torch.ones(100, dtype=dtype)
+    cache = GraphCache()
+
+    def draw(loc: torch.Tensor, width: torch.Tensor) -> torch.Tensor:
+        return _positions.map_runs(
+            lambda row: Normal(row, width, validate_args=False).rsample(), loc
+        )
+
+    with torch.no_grad(), torch.random.fork_rng(devices=[]):
+        draw(locations, scale)
+        for index, final_width in enumerate((1.0, 0.75, 1.0, 1.25, 1.0)):
+            scale[-1] = final_width
+            seed = 805 + index
+            torch.manual_seed(seed)
+            expected = Normal(locations, scale, validate_args=False).rsample()
+            expected_state = torch.get_rng_state()
+            torch.manual_seed(seed)
+            actual = cache.call_flat(draw, (), draw, (locations, scale), physical=True)
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            assert torch.equal(torch.get_rng_state(), expected_state)
+            graphs = cache._graphs[draw][()]
+            assert isinstance(graphs, list)
+            assert len(graphs) == min(index + 1, 2)
+
+
+@pytest.mark.parametrize("check", [demand, reject_unless])
+@pytest.mark.parametrize("shape", [(), (1,), (1, 1)])
+def test_a_scalar_check_passes_or_raises(
+    check: Callable[[torch.Tensor, Callable[[], Exception]], None],
+    shape: tuple[int, ...],
+) -> None:
+    """Preserve the result of a scalar check without reducing its tensor.
+
+    Parameters
+    ----------
+    check
+        The kind of check, a demand or a position refusal.
+    shape : tuple of int
+        A shape with exactly one entry.
+    """
+    check(torch.full(shape, True), lambda: ValueError("scalar check"))
+    with pytest.raises(ValueError, match="scalar check"):
+        check(torch.full(shape, False), lambda: ValueError("scalar check"))
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_real_parameter_checks_keep_the_position_axis(explicit: bool) -> None:
+    """Both infinities pass, and a NaN refuses its first position."""
+    locations = torch.zeros(64, 20)
+    locations[7, 10] = -torch.inf
+    locations[11, 3] = torch.inf
+    scale = torch.tensor(1.0)
+
+    def checked(values: torch.Tensor) -> torch.Tensor:
+        """Return the Normal locations after the real support check."""
+        normal = _validated_build(_normal_builder, [values, scale])
+        assert isinstance(normal, Normal)
+        return normal.loc
+
+    def evaluate(values: torch.Tensor) -> torch.Tensor:
+        """Use the selected representation of the position axis."""
+        return (
+            lift(checked, "explicit locations", values) if explicit else checked(values)
+        )
+
+    actual = _positions.map_runs(evaluate, locations)
+    torch.testing.assert_close(actual, locations, rtol=0, atol=0)
+    locations[37, 19] = torch.nan
+    locations[56, 0] = torch.nan
+    with pytest.raises(_positions.RefusedRunError, match="at position 37 of 64"):
+        _positions.map_runs(evaluate, locations)
+
+
+def test_a_scalar_demand_is_checked_at_each_position() -> None:
+    """A scalar predicate can fail at one position in a mapped call."""
+
+    def checked(z: torch.Tensor) -> torch.Tensor:
+        """Read the coordinate once its position passes the demand.
+
+        Parameters
+        ----------
+        z
+            The coordinate as a length-one row.
+
+        Returns
+        -------
+        torch.Tensor
+            The coordinate.
+
+        Raises
+        ------
+        ArithmeticError
+            If the coordinate is nonpositive.
+        """
+        value = z[0]
+        demand(value > 0, lambda: ArithmeticError("nonpositive coordinate"))
+        return value
+
+    assert map_positions(checked, _rows(1.0, 2.0)).values.tolist() == [1.0, 2.0]
+    with pytest.raises(ArithmeticError, match="nonpositive coordinate"):
+        map_positions(checked, _rows(1.0, 0.0, 2.0))
 
 
 def test_a_rejected_position_is_marked_and_the_others_run() -> None:
@@ -289,6 +420,22 @@ def test_a_branch_is_computed_only_where_it_is_taken() -> None:
     (grad,) = torch.autograd.grad(found.values[:5].sum(), leaf)
     assert grad[:5].squeeze(-1).tolist() == [0.25, -6.0, 0.0, 1 / 6, -300.0]
     assert map_positions(density, _rows(1.0, 4.0)).values.tolist() == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("pass_shared", [False, True])
+def test_branch_without_position_dependent_arguments(pass_shared: bool) -> None:
+    shared = torch.tensor(3.0, requires_grad=True)
+
+    def density(row: torch.Tensor) -> torch.Tensor:
+        chosen = (row > 0).all()
+        if pass_shared:
+            return branch(chosen, torch.square, torch.neg, shared)
+        return branch(chosen, lambda _: shared.square(), lambda _: -shared, ())
+
+    result = map_positions(density, _rows(1.0, -1.0, 2.0)).values
+    torch.testing.assert_close(result, torch.tensor([9.0, -3.0, 9.0]))
+    (gradient,) = torch.autograd.grad(result.sum(), shared)
+    torch.testing.assert_close(gradient, torch.tensor(11.0))
 
 
 def test_branches_of_different_shapes_have_no_common_array() -> None:

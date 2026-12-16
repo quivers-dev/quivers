@@ -64,7 +64,7 @@ def expand_composite_lets(module: Module, *, target: str) -> Module:
 
 
 def _refuse_scans(steps: tuple[ProgramStep, ...]) -> None:
-    """Refuse every scan among a program's steps.
+    """Refuse every scan of a program cell among a program's steps.
 
     Parameters
     ----------
@@ -74,9 +74,9 @@ def _refuse_scans(steps: tuple[ProgramStep, ...]) -> None:
     Raises
     ------
     UnsupportedConstruct
-        If a let step calls ``scan``: a marginalized chain under
-        ``scan:marginal:no-lowering:<cell>``, any other scan under
-        ``scan:no-lowering:<cell>``.
+        If a let step scans a program cell: a marginalized chain under
+        ``scan:marginal:no-lowering:<cell>``, any other under
+        ``scan:no-lowering:<cell>``. A scan of a pure step is kept.
     """
     for step in steps:
         if isinstance(step, MarginalizeStep):
@@ -88,7 +88,11 @@ def _refuse_scans(steps: tuple[ProgramStep, ...]) -> None:
             and step.value.func == "scan"
         ):
             scan = scan_let_call(step.value)
-            if scan is not None and scan.marginal:
+            if scan is None:
+                # A scan of a pure step over values, not of a program cell
+                # over named sequences: it lowers as a fold that collects.
+                continue
+            if scan.marginal:
                 raise UnsupportedConstruct(
                     "qvr-transpile", [f"scan:marginal:no-lowering:{scan.step}"]
                 )

@@ -39,6 +39,15 @@ from quivers.continuous._shape_families import (
     GeneralizedExtremeValue,
 )
 from quivers.continuous._skew_normal import SkewNormal
+from quivers.continuous.gmrf import GaussianMarkov
+from quivers.continuous.stationary import ArmaSeries, CovarianceSeries, SarSeries
+from quivers.continuous._structured_conditionals import (
+    ConditionalArmaSeries,
+    ConditionalCovarianceSeries,
+    ConditionalGaussianMarkov,
+    ConditionalSarSeries,
+)
+from quivers.continuous._complex import ComplexNormal, ComplexWishart
 from quivers.continuous._matrix import InverseWishart, MatrixNormal
 from quivers.continuous._com_poisson import COMPoisson
 from quivers.continuous._bernstein_hazard import BernsteinHazard
@@ -96,6 +105,8 @@ from quivers.continuous.families import (
     ConditionalHorseshoe,
     ConditionalIndependent,
     ConditionalInverseGamma,
+    ConditionalComplexNormal,
+    ConditionalComplexWishart,
     ConditionalInverseWishart,
     ConditionalKumaraswamy,
     ConditionalLKJCholesky,
@@ -113,6 +124,8 @@ from quivers.continuous.families import (
     ConditionalMultivariateNormal,
     ConditionalMultivariateStudentT,
     MultivariateStudentT,
+    ConditionalGroupLaplace,
+    GroupLaplace,
     ConditionalNegativeBinomial,
     ConditionalNormal,
     ConditionalOneHotCategorical,
@@ -144,7 +157,6 @@ from quivers.continuous.ordered import (
     ConditionalOrderedProbit,
 )
 from quivers.transpile.ir import (
-    DomainGridAxis,
     IRArg,
     IRArgNumber,
     OverOrCodomainAxes,
@@ -336,23 +348,42 @@ class _TruncatedNormal(Distribution):
 
 
 class _GaussianProcess(Distribution):
-    """Gaussian process realised at a finite collection of points."""
+    """Gaussian process realised at a finite collection of points.
+
+    The zero-mean multivariate normal whose covariance is the
+    squared-exponential kernel of ``length_scale`` and ``amplitude``
+    over the rows of ``inputs``, one row of features per location.
+
+    Parameters
+    ----------
+    length_scale : torch.Tensor
+        The positive length scale.
+    amplitude : torch.Tensor
+        The positive amplitude.
+    inputs : torch.Tensor
+        The input locations, shape ``(points, features)``.
+    validate_args : bool or None
+        Whether torch validates the arguments.
+    """
 
     arg_constraints: dict[str, c.Constraint] = {
-        "mean": c.real_vector,
-        "kernel": c.positive_definite,
+        "length_scale": c.positive,
+        "amplitude": c.positive,
+        "inputs": c.independent(c.real, 2),
     }
     support: c.Constraint = c.real_vector
     has_rsample: bool = True
 
     def __init__(
         self,
-        mean: torch.Tensor,
-        kernel: torch.Tensor,
+        length_scale: torch.Tensor,
+        amplitude: torch.Tensor,
+        inputs: torch.Tensor,
         validate_args: bool | None = None,
     ) -> None:
-        self.mean = mean
-        self.kernel = kernel
+        self.length_scale = length_scale
+        self.amplitude = amplitude
+        self.inputs = inputs
         super().__init__(validate_args=validate_args)
 
 
@@ -1089,6 +1120,41 @@ FAMILY_META: dict[str, FamilyMeta] = {
             sample_constraint_kind="real_vector",
         ),
     ),
+    "GroupLaplace": FamilyMeta(
+        qvr_name="GroupLaplace",
+        event_rank=1,
+        distribution_class=GroupLaplace,
+        quivers_class=ConditionalGroupLaplace,
+        target_names={},
+    ),
+    "GaussianMarkov": FamilyMeta(
+        qvr_name="GaussianMarkov",
+        event_rank=1,
+        distribution_class=GaussianMarkov,
+        quivers_class=ConditionalGaussianMarkov,
+        target_names={},
+    ),
+    "ArmaSeries": FamilyMeta(
+        qvr_name="ArmaSeries",
+        event_rank=1,
+        distribution_class=ArmaSeries,
+        quivers_class=ConditionalArmaSeries,
+        target_names={},
+    ),
+    "CovarianceSeries": FamilyMeta(
+        qvr_name="CovarianceSeries",
+        event_rank=1,
+        distribution_class=CovarianceSeries,
+        quivers_class=ConditionalCovarianceSeries,
+        target_names={},
+    ),
+    "SarSeries": FamilyMeta(
+        qvr_name="SarSeries",
+        event_rank=1,
+        distribution_class=SarSeries,
+        quivers_class=ConditionalSarSeries,
+        target_names={},
+    ),
     "LowRankMVN": FamilyMeta(
         qvr_name="LowRankMVN",
         event_rank=1,
@@ -1150,6 +1216,20 @@ FAMILY_META: dict[str, FamilyMeta] = {
             },
             "pymc": {"df": "nu", "covariance_matrix": "V"},
         },
+    ),
+    "ComplexNormal": FamilyMeta(
+        qvr_name="ComplexNormal",
+        event_rank=1,
+        distribution_class=ComplexNormal,
+        quivers_class=ConditionalComplexNormal,
+        target_names={},
+    ),
+    "ComplexWishart": FamilyMeta(
+        qvr_name="ComplexWishart",
+        event_rank=2,
+        distribution_class=ComplexWishart,
+        quivers_class=ConditionalComplexWishart,
+        target_names={},
     ),
     "InverseWishart": FamilyMeta(
         qvr_name="InverseWishart",
@@ -1237,15 +1317,22 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "bugs": "dmnorm",
             "jags": "dmnorm",
         },
+        arg_aliases={
+            "pymc": {"loc": "mu", "covariance_matrix": "cov"},
+            "webppl": {"loc": "mu", "covariance_matrix": "cov"},
+        },
         structured_lowering=StructuredSampleLowering(
             args=(
-                StructuredZeroVectorArg(arg_name="mean"),
+                StructuredZeroVectorArg(arg_name="loc"),
                 StructuredKernelArg(
                     arg_name="covariance_matrix",
-                    x_input_name="x",
+                    kernel="rbf",
+                    length_scale="length_scale",
+                    amplitude="amplitude",
+                    inputs="inputs",
                 ),
             ),
-            event_axis_source=DomainGridAxis(),
+            event_axis_source=OverOrCodomainAxes(axis_count=1),
             sample_constraint_kind="real_vector",
             always_apply=True,
         ),

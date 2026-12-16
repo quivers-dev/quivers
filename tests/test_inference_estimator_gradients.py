@@ -77,8 +77,10 @@ class _Problem:
         self.theta = torch.nn.Parameter(torch.tensor(theta))
         target_mean = self.theta
 
-        def builder(batch: int, device: torch.device) -> D.Distribution:
-            del device
+        def builder(
+            batch: int, device: torch.device, dtype: torch.dtype
+        ) -> D.Distribution:
+            del device, dtype
             loc = target_mean.reshape(1, 1).expand(batch, 2)
             return D.Normal(loc, torch.ones(batch, 2))
 

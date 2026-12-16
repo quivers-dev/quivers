@@ -7,28 +7,79 @@ from dataclasses import dataclass
 
 from quivers.packages._runtime import compatible, runtime_version
 from quivers.packages.atindex import AtprotoIndex, Grant, Publisher
-from quivers.packages.atnames import parse_package_reference, split_package_uri
-from quivers.packages.atrepo import is_atproto_index
+from quivers.packages.atlineage import ProvenanceView, successions
+from quivers.packages.atnames import (
+    is_did,
+    parse_package_reference,
+    split_package_uri,
+)
+from quivers.packages.atrepo import actor_of, is_atproto_index
 from quivers.packages.git import GitCache
 from quivers.packages.index import IndexEntry, PackageIndex, PackageIndexError
+from quivers.packages.lineage import (
+    Lineage,
+    LineageError,
+    did_of,
+    lineage_of,
+    lineage_releases,
+    lineages,
+)
 from quivers.packages.versions import Version
 
 
 def search(url: str, query: str, cache: GitCache) -> Iterator[tuple[str, Version, str]]:
-    """Find granted names containing a substring, and show their newest versions."""
+    """Find granted names containing a substring, and show their newest versions.
+
+    In an atproto index each row is one lineage: a grant to any publication
+    of a lineage that an established succession joins (trusting the index)
+    lists the lineage's head, its newest available version, and the
+    publications it moved from. A publication no established succession
+    joins stays its own row.
+
+    Parameters
+    ----------
+    url : str
+        The registry: an atproto index or a git index.
+    query : str
+        The substring, compared without case.
+    cache : GitCache
+        The git cache, for a git index.
+
+    Yields
+    ------
+    tuple[str, Version, str]
+        The name, the newest available version, and where it is published.
+    """
     query = query.casefold()
     if is_atproto_index(url):
         index = AtprotoIndex.open("registry", url)
-        publishers: dict[str, Publisher] = {}
+        view = ProvenanceView()
+        actor = actor_of(url)
+        trust = (actor if is_did(actor) else view.repository(actor).did,)
+        rows: dict[str, tuple[Lineage, list[Grant]]] = {}
         for grant in index.grants():
             if query not in grant.name.casefold():
                 continue
-            did, _name = split_package_uri(grant.package)
-            if did not in publishers:
-                publishers[did] = Publisher.open(did)
-            versions = publishers[did].available(grant.name)
-            if versions:
-                yield grant.name, versions[-1], f"@{did}/{grant.name} ({grant.status})"
+            found = lineage_of(
+                grant.package, lineages(successions(grant.package, view, trust))
+            )
+            rows.setdefault(found.head, (found, []))[1].append(grant)
+        for head in sorted(rows, key=lambda uri: split_package_uri(uri)[1]):
+            found, grants = rows[head]
+            versions = _lineage_available(found, view, trust)
+            if not versions:
+                continue
+            did, name = split_package_uri(head)
+            statuses = ", ".join(sorted({grant.status for grant in grants}))
+            where = f"@{did}/{name} ({statuses})"
+            earlier = [
+                "@" + "/".join(split_package_uri(publication))
+                for publication in found.publications
+                if publication != head
+            ]
+            if earlier:
+                where += f", moved from {', '.join(earlier)}"
+            yield name, versions[-1], where
     else:
         index = PackageIndex.open("registry", url, cache)
         for name in index.packages():
@@ -36,6 +87,44 @@ def search(url: str, query: str, cache: GitCache) -> Iterator[tuple[str, Version
                 versions = index.versions(name)
                 if versions:
                     yield name, versions[-1], url
+
+
+def _lineage_available(
+    found: Lineage, view: ProvenanceView, trust: tuple[str, ...]
+) -> tuple[Version, ...]:
+    """The available versions of a lineage, ascending.
+
+    A lineage of one publication has its publisher's available versions;
+    a longer one has the versions its successions carry and its head
+    publishes, each available from the publication of its release.
+    """
+    did, name = split_package_uri(found.head)
+    if len(found.publications) == 1:
+        return Publisher.open(did).available(name)
+
+    def lineage_key(uri: str) -> str:
+        return lineage_of(uri, lineages(successions(uri, view, trust))).head
+
+    try:
+        checked = lineage_releases(
+            found,
+            {
+                publication: view.releases(publication)
+                for publication in found.publications
+            },
+            lineage_key,
+        )
+    except LineageError as error:
+        raise PackageIndexError(str(error)) from error
+    publishers: dict[str, Publisher] = {}
+    available: list[Version] = []
+    for item in checked.versions:
+        owner = did_of(item.release.uri)
+        if owner not in publishers:
+            publishers[owner] = Publisher.open(owner)
+        if item.version in publishers[owner].available(name):
+            available.append(item.version)
+    return tuple(available)
 
 
 def _listing(

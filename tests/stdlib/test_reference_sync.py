@@ -117,6 +117,17 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "Limits",
         "limits",
     ),
+    "std.resampling": _reasons(
+        "test terms cannot project a record's fields, so a group's elements are "
+        "read in computations; {spec} checks each group's size, elements, and "
+        "draws, and that its elements are the whole group",
+        "tests/experiments/test_resampling.py",
+        "Group",
+        "block_permutations",
+        "cyclic_shifts",
+        "permutations",
+        "sign_flips",
+    ),
     "std.syntax.lambda": {
         "LambdaNotation": "a notation changes how terms print, which the "
         "example 'printing through the notation' of Lambda shows",

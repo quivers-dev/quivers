@@ -28,12 +28,14 @@ from quivers.qiec.types import (
     FunctionType,
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
     IndexSum,
     IndexVariable,
     ShapeIndex,
     StaticArgument,
     TypeApplication,
     TypeVariable,
+    multiply_indices,
     shift_index,
 )
 
@@ -151,6 +153,7 @@ def apply(
             | AbstractAxisExtent
             | IndexConstructor
             | IndexSum
+            | IndexProduct
             | ShapeIndex,
         ):
             indices.append((name, value))
@@ -229,6 +232,8 @@ def _children(term: StaticArgument) -> tuple[StaticArgument, ...]:
         return tuple(term.arguments)
     if isinstance(term, IndexSum):
         return tuple(term.terms)
+    if isinstance(term, IndexProduct):
+        return tuple(term.factors)
     if isinstance(term, ShapeIndex):
         return tuple(term.dimensions)
     return ()
@@ -264,6 +269,8 @@ def unify(left: StaticArgument, right: StaticArgument, solution: Solution) -> bo
             return True
     if isinstance(left, IndexSum) or isinstance(right, IndexSum):
         return _unify_shift(left, right, solution)
+    if isinstance(left, IndexProduct) or isinstance(right, IndexProduct):
+        return _unify_factor(left, right, solution)
     if type(left) is not type(right):
         return False
     if isinstance(left, TypeApplication) and isinstance(right, TypeApplication):
@@ -322,6 +329,54 @@ def _unify_shift(
         except ValueError, TypeError:
             return False
         solution[meta] = shifted
+        return True
+    return False
+
+
+def _unify_factor(
+    left: StaticArgument, right: StaticArgument, solution: Solution
+) -> bool:
+    """Unify where one side is a product of sizes.
+
+    The factors the two sides share cancel, since a size is a product of
+    positive factors exactly as written; when what is left of one side is
+    a single metavariable, it is solved as the product of what is left of
+    the other.
+
+    Parameters
+    ----------
+    left : StaticArgument
+        One term.
+    right : StaticArgument
+        The other.
+    solution : Solution
+        The solution, extended in place on success.
+
+    Returns
+    -------
+    bool
+        True when cancellation leaves one metavariable to solve; false
+        otherwise, since the terms were already found unequal.
+    """
+    sides = []
+    for term in (left, right):
+        if isinstance(term, IndexProduct):
+            sides.append(list(term.factors))
+        elif isinstance(term, IndexVariable):
+            sides.append([term])
+        else:
+            return False
+    for factor in list(sides[0]):
+        if factor in sides[1]:
+            sides[0].remove(factor)
+            sides[1].remove(factor)
+    for alone, other in ((sides[0], sides[1]), (sides[1], sides[0])):
+        if len(alone) != 1 or not other:
+            continue
+        meta = _meta_name(alone[0])
+        if meta is None or meta in {_meta_name(item) for item in other}:
+            continue
+        solution[meta] = multiply_indices(*other)
         return True
     return False
 

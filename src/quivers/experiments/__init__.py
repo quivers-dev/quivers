@@ -107,6 +107,26 @@ if TYPE_CHECKING:
         run_experiment,
         stored_records,
     )
+    from quivers.experiments._nulls import PlannedNull
+    from quivers.experiments.comparison import (
+        EvidenceComparison,
+        RandomEffects,
+        compare_evidence,
+        exceedance_probabilities,
+    )
+    from quivers.experiments.evidence import (
+        EvidenceBuilder,
+        EvidenceError,
+        EvidenceEstimate,
+        EvidenceEstimator,
+        EvidenceValue,
+        evidence_estimator,
+        evidence_estimators,
+        register_evidence,
+        require_normalized,
+    )
+    from quivers.experiments.plan import PlannedEvidence
+    from quivers.experiments.resampling import run_null
 
 __all__ = [
     "RunRef",
@@ -188,5 +208,25 @@ __all__ = [
     "swhid",
     "using_experiment_modules",
 ]
+
+__all__ += [
+    "EvidenceBuilder",
+    "EvidenceComparison",
+    "EvidenceError",
+    "EvidenceEstimate",
+    "EvidenceEstimator",
+    "EvidenceValue",
+    "PlannedEvidence",
+    "PlannedNull",
+    "RandomEffects",
+    "compare_evidence",
+    "evidence_estimator",
+    "evidence_estimators",
+    "exceedance_probabilities",
+    "register_evidence",
+    "require_normalized",
+    "run_null",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)

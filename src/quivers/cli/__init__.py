@@ -27,6 +27,11 @@ Subcommands:
   preserves every core hash.
 - ``qvr cache {info,list,clear,prune,limit}``: inspect and manage the
   project's persistent cache of checked modules, fits, and runs.
+- ``qvr ci {layout,source,require-main-ci,plan,publish,verify}``: check a
+  package repository and publish its releases from CI, driven by
+  ``.github/qvr-ci.toml``.
+- ``qvr provenance {move,derive,publish,workspace,endorse,revoke,attest,verify,show}``:
+  claim, endorse, verify, and show moves and derivations of packages.
 
 Output format: human-readable by default, structured JSON when
 ``--json`` is supplied. Each diagnostic carries:
@@ -59,6 +64,8 @@ from quivers.cli.check import CheckDiagnostic, CheckSeverity, check_file, hole_n
 from quivers.cli.check import main as check_main
 from quivers.cli._targets import search_roots
 from quivers.cli._package_parsers import add_package_parsers
+from quivers.cli._ci_parsers import add_ci_parser
+from quivers.cli._provenance_parsers import add_provenance_parser
 from quivers.cli._experiment_parsers import add_experiment_parser, add_weave_parser
 from quivers.cli.repl_complete import (
     Completion,
@@ -131,6 +138,8 @@ _COMMAND_MODULES: dict[str, str] = {
     "cache": "quivers.cli.cache",
     "experiment": "quivers.cli.experiment",
     "weave": "quivers.cli.weave",
+    "ci": "quivers.cli.ci",
+    "provenance": "quivers.cli.provenance",
     "add": "quivers.cli.packages",
     "remove": "quivers.cli.packages",
     "docs": "quivers.cli.packages",
@@ -394,9 +403,12 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.add_argument(
         "--to",
         dest="to_ref",
+        action="append",
         default=None,
         help="Target grammar revision. Defaults to the upcoming "
-        "release (last entry on the chain).",
+        "release (last entry on the chain). With --derivation: a target "
+        "package chosen for symbols duplicated into several targets "
+        "(repeatable).",
     )
     migrate.add_argument(
         "--dry-run",
@@ -430,17 +442,26 @@ def build_parser() -> argparse.ArgumentParser:
         "from one version of a dependency to another along its interface lens.",
     )
     migrate.add_argument(
+        "--derivation",
+        action="append",
+        default=None,
+        metavar="URI",
+        help="Migrate the package's modules, manifest, and the run records given "
+        "as paths across an established derivation of its dependencies "
+        "(repeatable: successive derivations compose in order).",
+    )
+    migrate.add_argument(
         "--package",
         default=None,
         metavar="DIR",
-        help="With --dependency: the package directory (default: the one "
-        "containing the working directory).",
+        help="With --dependency or --derivation: the package directory (default: "
+        "the one containing the working directory).",
     )
     migrate.add_argument(
         "paths",
         nargs="*",
         help=".qvr files, Markdown or .qvr.md files, or directories to migrate; "
-        "with --dependency, run records.",
+        "with --dependency or --derivation, run records.",
     )
 
     kernel = sub.add_parser(
@@ -675,6 +696,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     add_package_parsers(sub)
+    add_ci_parser(sub)
+    add_provenance_parser(sub)
     add_experiment_parser(sub)
     add_weave_parser(sub)
     return parser

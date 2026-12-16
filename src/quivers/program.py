@@ -231,7 +231,9 @@ class Program(nn.Module):
             A program's parameters by name.
         sites : Mapping[str, HostValue] | None
             The sites a program run conditions on; every other site is
-            drawn.
+            drawn. A stacked site's value has one leading axis per
+            enclosing loop. A key ``"<label>@<n>"`` conditions on one
+            visit to a site, with visits counted from zero.
         static_arguments : Sequence[str]
             ``NAME=TERM`` specializations of a computation's telescope.
         fuel : int | None

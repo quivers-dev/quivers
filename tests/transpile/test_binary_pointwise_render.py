@@ -144,7 +144,13 @@ def _numpy_namespace(target: str) -> dict[str, object]:
         tensors = types.SimpleNamespace(
             pt=types.SimpleNamespace(as_tensor_variable=np.asarray, pow=np.power)
         )
-        return {"pymc": types.SimpleNamespace(math=math, pytensorf=tensors)}
+        return {
+            "pymc": types.SimpleNamespace(
+                math=math,
+                pytensorf=tensors,
+                floatX=lambda value: np.asarray(value, dtype=np.float64),
+            )
+        }
     return {"tf": types.SimpleNamespace(math=math, stack=np.stack)}
 
 

@@ -276,6 +276,32 @@ def test_a_module_of_a_package_that_is_no_dependency_is_refused(tmp_path: Path) 
     assert "package app does not depend on" in str(raised.value)
 
 
+def test_nested_package_under_the_namespace_builds_separately(tmp_path: Path) -> None:
+    root = write_package(
+        tmp_path / "project",
+        package_manifest("experiments", "0.1.0", modules=("experiments.main",)),
+        {"experiments.main": WORLDS},
+    )
+    nested = write_package(
+        root / "experiments" / "study",
+        package_manifest("study", "0.1.0", modules=("study.model",)),
+        {"study.model": WORLDS},
+    )
+    workspace = Workspace(root)
+    locked = workspace.lock()
+    _, modules = workspace.build(offline=True)
+    assert tuple(module.path for module in modules) == ("experiments.main",)
+
+    resolution = workspace.locked_build(locked)
+    loader = workspace.loader(resolution)
+    assert loader.find(("experiments", "study", "study", "model")) == ()
+
+    child = Workspace(nested)
+    child.lock()
+    _, modules = child.build(offline=True)
+    assert tuple(module.path for module in modules) == ("study.model",)
+
+
 def _holed(tmp_path: Path, holes: str) -> Path:
     write_package(
         tmp_path / "worlds",

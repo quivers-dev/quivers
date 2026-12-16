@@ -20,10 +20,12 @@ from quivers.dsl.ast_nodes.experiments import (
     ExperimentDataFile,
     ExperimentDataSource,
     ExperimentDecl,
+    ExperimentEvidence,
     ExperimentHandler,
     ExperimentInfer,
     ExperimentLink,
     ExperimentBinding,
+    ExperimentNull,
     ExperimentReference,
     ExperimentSweep,
     ExperimentValue,
@@ -303,6 +305,114 @@ def _handler(t: _Tree, vid: str) -> ExperimentHandler:
     )
 
 
+def _block_value(t: _Tree, vid: str) -> str:
+    """The canonical JSON text of a comparison block's value.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The value's vertex.
+
+    Returns
+    -------
+    str
+        A bare name (a sweep) as a JSON string; any other value as
+        `literal_json` reads it.
+    """
+    if t.kind(vid) == "identifier" and _raw(t, vid) not in ("true", "false"):
+        return json.dumps(_raw(t, vid))
+    return literal_json(t, vid)
+
+
+def _evidence(t: _Tree, vid: str) -> ExperimentEvidence:
+    """Read an ``evidence`` clause.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``experiment_evidence`` vertex.
+
+    Returns
+    -------
+    ExperimentEvidence
+        The estimator, its options, and the comparison block's entries.
+
+    Raises
+    ------
+    ParseError
+        If an option or a comparison entry has no value or a value that is
+        not a literal or a name.
+    """
+    line, col = t.line_col(vid)
+    block = t.field(vid, "comparison")
+    comparison: list[ExperimentValue] = []
+    if block is not None:
+        for entry in t.positional(block):
+            if t.kind(entry) != "option_entry":
+                continue
+            key = _raw(t, _required_field(t, entry, "key"))
+            value = t.field(entry, "value")
+            if value is None:
+                raise _located(
+                    t,
+                    entry,
+                    f"comparison entry {key!r} needs a value: write {key} = VALUE",
+                )
+            entry_line, entry_col = t.line_col(entry)
+            comparison.append(
+                ExperimentValue(
+                    name=key,
+                    value=_block_value(t, value),
+                    line=entry_line,
+                    col=entry_col,
+                )
+            )
+    return ExperimentEvidence(
+        estimator=_raw(t, _required_field(t, vid, "estimator")),
+        options=tuple(_option(t, item) for item in t.fields(vid, "options")),
+        comparison=tuple(comparison),
+        line=line,
+        col=col,
+    )
+
+
+def _null(t: _Tree, vid: str) -> ExperimentNull:
+    """Read a ``null`` clause.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``experiment_null`` vertex.
+
+    Returns
+    -------
+    ExperimentNull
+        The null's name, options, element, group, and statistic.
+    """
+    line, col = t.line_col(vid)
+    value = t.field(vid, "value")
+    statistic = (
+        QiecReturnComputation(value=_walk_value(t, value), line=line, col=col)
+        if value is not None
+        else _walk_computation(t, _required_field(t, vid, "first"))
+    )
+    return ExperimentNull(
+        name=_raw(t, _required_field(t, vid, "name")),
+        options=tuple(_option(t, item) for item in t.fields(vid, "options")),
+        element=_raw(t, _required_field(t, vid, "element")),
+        group=_walk_value(t, _required_field(t, vid, "group")),
+        statistic=statistic,
+        line=line,
+        col=col,
+    )
+
+
 def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
     """Walk an ``experiment`` declaration.
 
@@ -335,6 +445,8 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
     tolerances: list[ExperimentValue] = []
     links: list[ExperimentLink] = []
     handlers: list[ExperimentHandler] = []
+    evidence: list[ExperimentEvidence] = []
+    nulls: list[ExperimentNull] = []
     program = ""
     program_line = 0
     infer: ExperimentInfer | None = None
@@ -427,6 +539,10 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
             )
         elif kind == "experiment_handle":
             handlers.append(_handler(t, clause))
+        elif kind == "experiment_evidence":
+            evidence.append(_evidence(t, clause))
+        elif kind == "experiment_null":
+            nulls.append(_null(t, clause))
         else:
             raise _located(t, clause, f"unexpected experiment clause {kind}")
 
@@ -457,6 +573,8 @@ def walk_experiment_decl(t: _Tree, vid: str) -> ExperimentDecl:
         tolerances=tuple(tolerances),
         links=tuple(links),
         handlers=tuple(handlers),
+        evidence=tuple(evidence),
+        nulls=tuple(nulls),
         docs=_docs(t, vid),
         line=line,
         col=col,

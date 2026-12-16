@@ -264,7 +264,9 @@ def test_a_scanned_cell_scores_its_transition_density() -> None:
         for name, site in recorded.sites.items()
         if not site.is_deterministic
     }
-    moved = {**values, "s@2": values["s@2"] + 100.0}
+    altered = values["s"].clone()
+    altered[:, 2] += 100.0
+    moved = {**values, "s": altered}
     assert float(model.log_joint(u, moved)) < float(model.log_joint(u, values)) - 100.0
 
 
@@ -447,8 +449,9 @@ def test_the_registry_of_a_scan_holds_every_position() -> None:
     model = _model(SCAN)
     u = torch.randn(1, 5, 2)
     registry = LatentRegistry.from_trace(model, trace(model, u))
-    assert registry.names == tuple(f"s@{t}" for t in range(5))
-    assert all(registry[name].constrained_shape == (3,) for name in registry.names)
+    assert registry.names == ("s",)
+    assert registry["s"].constrained_shape == (5, 3)
+    assert registry.total_unconstrained_dim == 15
     with pytest.raises(ValueError, match="from_trace"):
         LatentRegistry.from_model(model, set())
 
@@ -458,7 +461,7 @@ def test_svi_and_mcmc_infer_a_scanned_trajectory() -> None:
     model = _model(SCAN)
     u = torch.randn(1, 5, 2)
     guide = AutoNormalGuide(model, observed_names=set(), x=u)
-    assert guide.latent_names == [f"s@{t}" for t in range(5)]
+    assert guide.latent_names == ["s"]
     svi = SVI(model, guide, torch.optim.Adam(guide.parameters(), lr=1e-2), ELBO())
     losses = [svi.step(u, {}) for _ in range(5)]
     assert all(math.isfinite(loss) for loss in losses)
@@ -469,5 +472,5 @@ def test_svi_and_mcmc_infer_a_scanned_trajectory() -> None:
         num_chains=1,
         seed=0,
     ).run(model, u, {})
-    assert set(result.samples) == {f"s@{t}" for t in range(5)}
-    assert all(draws.shape == (1, 10, 3) for draws in result.samples.values())
+    assert set(result.samples) == {"s"}
+    assert result.samples["s"].shape == (1, 10, 5, 3)

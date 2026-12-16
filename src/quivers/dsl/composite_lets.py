@@ -1512,9 +1512,10 @@ def _marginal_scan(
     Raises
     ------
     StepResolutionError
-        If the cell is not a chain step the forward algorithm sums out,
-        or the scan is composed with other elements, observed, started
-        from no distribution, or asked for every state.
+        If the cell is not a chain step a message algebra sums out, or
+        the scan is composed with other elements, observed, or asked for
+        every state. What the transition family's algebra needs of the
+        first state is checked where the family catalog is known.
     """
     markov_cell(cell)
     name = cell.name
@@ -1536,17 +1537,6 @@ def _marginal_scan(
                 f"the marginalized chain over {name!r} is observed at line "
                 f"{original.line}; its states are summed out and its "
                 f"observations are the cell's, so draw it with `sample`"
-            ),
-        )
-    if scan.init in ("zeros", "learned"):
-        raise StepResolutionError(
-            "qvr-expand",
-            [f"scan:marginal:init:{name}"],
-            explanation=(
-                f"the marginalized chain over {name!r} drawn at line "
-                f"{original.line} names no distribution of its first state; "
-                f"write `scan({name}, init=p)` with `p` a probability vector "
-                f"over the states bound before the scan"
             ),
         )
     if scan.outputs == "all":

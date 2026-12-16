@@ -81,6 +81,24 @@ class IndexRequirement(dx.Model):
     package: str = ""
 
 
+class IndexWorkspace(dx.Model):
+    """A dependency of a published version on every member of a workspace.
+
+    Attributes
+    ----------
+    workspace : str
+        The workspace record's AT-URI in DID form.
+    name : str
+        The workspace's name.
+    minimum : Version
+        The workspace release it was built against.
+    """
+
+    workspace: str
+    name: str
+    minimum: Version
+
+
 class IndexEntry(dx.Model):
     """One published version of a package.
 
@@ -104,6 +122,11 @@ class IndexEntry(dx.Model):
         The pins of the data its manifest's ``[data]`` table declares, by
         name, as they stand at its commit. A build checks them as it checks
         module hashes; they never constrain what a dependent pins.
+    workspaces : tuple[IndexWorkspace, ...]
+        For a version published as an atproto record, the workspaces it
+        depends on, by AT-URI. ``dependencies`` also lists every member of
+        each, with the version the selected workspace release pins as its
+        minimum.
     """
 
     name: str
@@ -111,6 +134,7 @@ class IndexEntry(dx.Model):
     url: str
     commit: str
     dependencies: tuple[IndexRequirement, ...] = ()
+    workspaces: tuple[IndexWorkspace, ...] = ()
     modules: tuple[LockedModule, ...] = ()
     data: tuple[LockedData, ...] = ()
     documentation: str = ""
@@ -433,6 +457,7 @@ __all__ = [
     "IndexEntry",
     "PackageIndexError",
     "IndexRequirement",
+    "IndexWorkspace",
     "PackageIndex",
     "entry_path",
     "parse_entry",

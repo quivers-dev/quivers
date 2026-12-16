@@ -18,8 +18,8 @@
 #
 # scan(sv_step, init=h0) runs the step at every position of the input
 # sequence (one entry per return; the entries themselves are unused),
-# starting from h_0. The step draws h at every position, addressed h@0,
-# h@1, ..., and observes the return r there.
+# starting from h_0. The step draws h at every position, one site h
+# stacked over the positions, and observes the return r there.
 #
 # Reference: [Kim, Shephard, and Chib 1998](https://doi.org/10.1111/1467-937X.00050).
 

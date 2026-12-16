@@ -33,6 +33,7 @@ named in its row, with examples that compile.
 | `record`, record and variant values, row-polymorphic computations, function values, `where` | [Records, variants, and function values](records-variants-and-functions.qvr.md) |
 | tensor types over finite types, `for` tabulations, selection by value, typed reductions, labeled data | [Tensors indexed by finite types](finite-axes.md) |
 | `map`, `fold`, `traverse`, and normalization over tensors of fixed shape | [Finite collection expressions](collection-expressions.qvr.md) |
+| solves, factorizations, spectral decompositions, matrix functions, and norms over batched matrices | [Dense linear algebra](linear-algebra.md) |
 
 ### Computations, effects, and programs
 

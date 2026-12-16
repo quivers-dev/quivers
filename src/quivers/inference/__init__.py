@@ -24,6 +24,7 @@ svi : Stochastic variational inference training loop.
 predictive : Posterior predictive sampling.
 units : Log likelihoods of independent units.
 prior : Independent conditional prior draws and prior-only inference.
+forward : Many independent forward runs of a program, made at once.
 transforms : Learnable bijections that normalizing-flow guides stack.
 dais : Differentiable annealed importance sampling guide.
 warmup : Variational warmup before HMC.
@@ -38,6 +39,7 @@ from quivers._lazy import lazy_package
 if TYPE_CHECKING:
     from quivers.inference.trace import Trace, SampleSite, trace
     from quivers.inference.prior import PriorDraws, PriorMode, prior_draws
+    from quivers.inference.forward import ForwardRuns, forward_runs
     from quivers.inference.conditioning import Conditioned, condition
     from quivers.inference.registry import LatentRegistry, LatentSite, RunCoordinates
     from quivers.inference.guides import (
@@ -99,9 +101,26 @@ if TYPE_CHECKING:
         NUTSKernel,
     )
     from quivers.inference.svi import SVI
+    from quivers.inference.modes import (
+        LaplaceApproximation,
+        LaplaceCurvatureError,
+        LaplaceDraws,
+        ModeDraws,
+        ModeNotFound,
+        ModeSettings,
+        PosteriorMode,
+        fit_laplace,
+        fit_mode,
+        double_precision,
+        laplace_approximation,
+        observed_tensors,
+        posterior_mode,
+        program_potential,
+    )
     from quivers.inference.smc import (
         SMC,
         ResamplingScheme,
+        SMCDraws,
         SMCResult,
         TemperedPotential,
         resample,
@@ -152,8 +171,54 @@ if TYPE_CHECKING:
         single_path,
         stream,
     )
+    from quivers.inference.modes import constrained_draws_of
+    from quivers.inference.proximal import (
+        ProximalDeclaration,
+        ProximalTerm,
+        RoughReader,
+        TermBuilder,
+        declare_proximal,
+        group_soft_threshold,
+        project_interval,
+        proximal_declaration,
+        soft_threshold,
+    )
+    from quivers.inference.proximal_map import (
+        ProximalMAP,
+        ProximalMAPDraws,
+        ProximalRefusal,
+    )
+    from quivers.inference.reporting import ReportsDiagnostics
+    from quivers.inference.simulation import (
+        ABCDraws,
+        ABCRejection,
+        ABCSMC,
+        DISTANCES,
+        Distance,
+        SimulationRefusal,
+        Simulator,
+        SyntheticLikelihood,
+        distances,
+        parse_summaries,
+        synthetic_log_likelihood,
+    )
 
 __all__ = [
+    "LaplaceApproximation",
+    "LaplaceCurvatureError",
+    "LaplaceDraws",
+    "ModeDraws",
+    "ModeNotFound",
+    "ModeSettings",
+    "PosteriorMode",
+    "SMCDraws",
+    "fit_laplace",
+    "fit_mode",
+    "double_precision",
+    "laplace_approximation",
+    "observed_tensors",
+    "posterior_mode",
+    "program_potential",
     "DiagonalRecovery",
     "NormalApproximation",
     "OptimizationPath",
@@ -171,6 +236,8 @@ __all__ = [
     "LBFGSSettings",
     "Pathfinder",
     "PathfinderDraws",
+    "ForwardRuns",
+    "forward_runs",
     "PriorDraws",
     "PriorMode",
     "prior_draws",
@@ -261,5 +328,34 @@ __all__ = [
     "alternating_mask",
     "half_mask",
 ]
+
+__all__ += [
+    "ABCDraws",
+    "ABCRejection",
+    "ABCSMC",
+    "DISTANCES",
+    "Distance",
+    "ProximalDeclaration",
+    "ProximalMAP",
+    "ProximalMAPDraws",
+    "ProximalRefusal",
+    "ProximalTerm",
+    "ReportsDiagnostics",
+    "RoughReader",
+    "SimulationRefusal",
+    "Simulator",
+    "SyntheticLikelihood",
+    "TermBuilder",
+    "constrained_draws_of",
+    "declare_proximal",
+    "distances",
+    "group_soft_threshold",
+    "parse_summaries",
+    "project_interval",
+    "proximal_declaration",
+    "soft_threshold",
+    "synthetic_log_likelihood",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)

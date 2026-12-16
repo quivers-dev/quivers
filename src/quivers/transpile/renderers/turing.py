@@ -51,6 +51,11 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.transpile.renderers._ranks import (
+    kernel_call_inside_an_expression,
+    kernel_value,
+    tensor_kernels_called,
+)
 
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.qiec_ir import IRQiecModule
@@ -130,6 +135,12 @@ from quivers.transpile.renderers._qiec import (
     emit_call_julia,
     render_computations_dynamic,
     qiec_helper_families_used,
+)
+from quivers.transpile.renderers._julia_runtime import (
+    DENSE,
+    graft_array_runtime,
+    graft_spectral_runtime,
+    spectral_runtime_called,
 )
 from quivers.transpile.renderers._subtree import subtree_vertices, vertex_kinds
 
@@ -567,6 +578,16 @@ class TuringRenderer(RendererBase):
         # `loc=` etc. is a let-bound vector (e.g. `mu = a + b *
         # x_design` in bayes_linear_regression).
         _seed_batch_shaped(ctx, ir.body)
+        inside = kernel_call_inside_an_expression(ir)
+        if inside is not None:
+            raise UnsupportedConstruct(
+                "qvr-turing",
+                [
+                    f"let-expr:builtin:{inside}: turing computes {inside!r} whole, "
+                    f"as the whole value of a binding, and the call reads a name "
+                    f"its expression binds, so it has no binding of its own"
+                ],
+            )
         for node in ir.body:
             self._dispatch(ctx, node)
 
@@ -574,8 +595,9 @@ class TuringRenderer(RendererBase):
         macro = _macro_call(sb, counter, "model", fn)
         # Turing.jl + Distributions.jl ship a large catalogue of
         # distributions but lack `ContinuousBernoulli` and an RBF
-        # kernel builder. When the IR samples or observes through
-        # either, graft the helper at
+        # kernel builder, and the dense linear-algebra builtins read
+        # tables the program builds row by row. When the IR samples or
+        # observes through either, or calls a tensor kernel, graft the helper at
         # [`runtime_turing.jl`][quivers.transpile.runtime_turing] onto
         # the source above the `@model function model` macrocall so the
         # body's `~ ContinuousBernoulli(...)` / `_qvr_rbf_kernel(...)`
@@ -584,8 +606,13 @@ class TuringRenderer(RendererBase):
             any(_ir_uses_family(ir.body, f) for f in _TURING_RUNTIME_HELPER_FAMILIES)
             or qiec_helper_families_used(ir, self.target)
             or _probability_builtins_used(ir.body)
+            or tensor_kernels_called(ir)
         ):
             _graft_runtime_turing_helper(sb, counter, source)
+        if spectral_runtime_called(ir, self.target):
+            graft_spectral_runtime(sb, lambda: _fresh_runtime_id(counter), source)
+        if DENSE in ctx.runtime_reads:
+            graft_array_runtime(sb, lambda: _fresh_runtime_id(counter), source)
         sb.edge(source, macro, "child_of")
         render_computations_dynamic(sb, ir, target=self.target, root=source)
         return sb.build()
@@ -595,9 +622,6 @@ class TuringRenderer(RendererBase):
     def _dispatch(self, ctx: _TuringCtx, node: IRNode) -> None:
         """Route one IR body node to the right Turing.jl emission."""
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             self.sample(
                 ctx,
                 node.name,
@@ -673,91 +697,6 @@ class TuringRenderer(RendererBase):
             place=lambda statement: sb.edge(ctx.body, statement, "child_of"),
         )
 
-    def _emit_gp_block(
-        self,
-        ctx: _TuringCtx,
-        node: IRSample,
-    ) -> None:
-        """Emit a Gaussian-process sample as a triple of Julia
-        statements inside the ``@model`` body:
-
-            __gp_mean_f = zeros(N)
-            __gp_cov_f  = _qvr_rbf_kernel(x, length_scale, jitter)
-            f ~ MvNormal(__gp_mean_f, __gp_cov_f)
-
-        The ``_qvr_rbf_kernel`` helper is defined in
-        [`runtime_turing.jl`][quivers.transpile.runtime_turing] and
-        is grafted onto the emit when GP is in the IR (handled by
-        the existing
-        `_graft_runtime_turing_helper`
-        path with GP added to the helper-family set).
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                "qvr-turing",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-turing",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        sb, counter = ctx.sb, ctx.counter
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = zeros(N)
-        mean_lhs = _identifier(sb, counter, mean_name)
-        mean_rhs = _call(
-            sb,
-            counter,
-            _identifier(sb, counter, "zeros"),
-            (_integer(sb, counter, n),),
-        )
-        sb.edge(
-            ctx.body,
-            _assignment(sb, counter, mean_lhs, mean_rhs),
-            "child_of",
-        )
-        # __gp_cov_<name> = _qvr_rbf_kernel(x, ls, jitter)
-        cov_lhs = _identifier(sb, counter, cov_name)
-        cov_rhs = _call(
-            sb,
-            counter,
-            _identifier(sb, counter, "_qvr_rbf_kernel"),
-            (
-                _identifier(sb, counter, x),
-                _float(sb, counter, ls),
-                _float(sb, counter, jitter),
-            ),
-        )
-        sb.edge(
-            ctx.body,
-            _assignment(sb, counter, cov_lhs, cov_rhs),
-            "child_of",
-        )
-        # f ~ MvNormal(__gp_mean_f, __gp_cov_f)
-        f_lhs = _identifier(sb, counter, node.name)
-        mvn_rhs = _call(
-            sb,
-            counter,
-            _identifier(sb, counter, "MvNormal"),
-            (
-                _identifier(sb, counter, mean_name),
-                _identifier(sb, counter, cov_name),
-            ),
-        )
-        sb.edge(
-            ctx.body,
-            _tilde(sb, counter, f_lhs, mvn_rhs),
-            "child_of",
-        )
-        ctx.sample_plates[node.name] = node.plate
-
     # ----- declare: Turing.jl has no separate declaration block -----
 
     def declare(
@@ -797,6 +736,69 @@ class TuringRenderer(RendererBase):
     # ----- sample / observe emission -----
 
     def sample(
+        self,
+        ctx: RenderContext,
+        name: str,
+        family: str,
+        args: tuple[IRArg, ...],
+        arg_names: tuple[str, ...],
+        constraint: ConstraintSpec,
+        plate: Plate,
+        observed: bool,
+        *,
+        via: str | None = None,
+    ) -> SchemaFragment:
+        """Emit the statement of a sample or observe step.
+
+        DynamicPPL reads `x ~ D` as a draw unless `x` is a model argument,
+        so an observation of a value the model computes is added to the
+        log joint as `@addlogprob! logpdf(D, x)` instead; every other
+        site is a `~` / `.~` statement.
+
+        Parameters
+        ----------
+        ctx
+            The render call's mutable state.
+        name
+            The variable's name.
+        family
+            The distribution family's QVR name.
+        args
+            The family's arguments, in family order.
+        arg_names
+            The parameter name of each argument.
+        constraint
+            The variable's support.
+        plate
+            The variable's event and batch dimensions.
+        observed
+            Whether the site is conditioned on data.
+        via
+            The index map an observe gathers its rows through, or ``None``.
+
+        Returns
+        -------
+        SchemaFragment
+            The emitted vertex id, or ``""`` when nothing is emitted.
+        """
+        assert isinstance(ctx, _TuringCtx)
+        ctx.computed_observation = observed and name not in ctx.input_plates
+        try:
+            return self._site_statement(
+                ctx,
+                name,
+                family,
+                args,
+                arg_names,
+                constraint,
+                plate,
+                observed,
+                via=via,
+            )
+        finally:
+            ctx.computed_observation = False
+
+    def _site_statement(
         self,
         ctx: RenderContext,
         name: str,
@@ -975,7 +977,7 @@ class TuringRenderer(RendererBase):
                 dotted=True,
                 event_dims=own_event,
             )
-            stmt = _tilde(sb, counter, lhs, rhs, broadcast=True)
+            stmt = self._site(ctx, lhs, rhs, broadcast=True)
             sb.edge(ctx.body, stmt, "child_of")
             return ""
 
@@ -1009,7 +1011,7 @@ class TuringRenderer(RendererBase):
                 _identifier(sb, counter, "product_distribution"),
                 (elemwise,),
             )
-            stmt = _tilde(sb, counter, lhs, rhs)
+            stmt = self._site(ctx, lhs, rhs)
             sb.edge(ctx.body, stmt, "child_of")
             return ""
 
@@ -1026,7 +1028,7 @@ class TuringRenderer(RendererBase):
                 rhs = self._arraydist_call(
                     ctx, target_dist, args, plate.batch_dims[0], family
                 )
-            stmt = _tilde(sb, counter, lhs, rhs)
+            stmt = self._site(ctx, lhs, rhs)
             sb.edge(ctx.body, stmt, "child_of")
             return ""
 
@@ -1051,9 +1053,50 @@ class TuringRenderer(RendererBase):
                 _identifier(sb, counter, "filldist"),
                 (dist, *size_vids),
             )
-        stmt = _tilde(sb, counter, lhs, dist)
+        stmt = self._site(ctx, lhs, dist)
         sb.edge(ctx.body, stmt, "child_of")
         return ""
+
+    def _site(
+        self, ctx: _TuringCtx, lhs: str, rhs: str, *, broadcast: bool = False
+    ) -> str:
+        """The statement placing one site's distribution on its variable.
+
+        Parameters
+        ----------
+        ctx
+            The render call's mutable state, which records whether the
+            site observes a value the model computes.
+        lhs
+            The variable, or one entry of it.
+        rhs
+            The distribution, or the per-entry distributions when
+            ``broadcast``.
+        broadcast
+            Whether the distribution applies entrywise.
+
+        Returns
+        -------
+        str
+            `lhs ~ rhs` (`.~` when ``broadcast``); for an observation of a
+            computed value, `@addlogprob! logpdf(rhs, lhs)`, its entrywise
+            densities summed when ``broadcast``.
+        """
+        sb, counter = ctx.sb, ctx.counter
+        if not ctx.computed_observation:
+            return _tilde(sb, counter, lhs, rhs, broadcast=broadcast)
+        logpdf = _identifier(sb, counter, "logpdf")
+        density = (
+            _call(
+                sb,
+                counter,
+                _identifier(sb, counter, "sum"),
+                (_broadcast_call(sb, counter, logpdf, (rhs, lhs)),),
+            )
+            if broadcast
+            else _call(sb, counter, logpdf, (rhs, lhs))
+        )
+        return _macro_call(sb, counter, "addlogprob!", density)
 
     def _emit_elementwise(
         self,
@@ -1145,7 +1188,7 @@ class TuringRenderer(RendererBase):
         )
         wrapper = "product_distribution" if observed else "arraydist"
         rhs = _call(sb, counter, _identifier(sb, counter, wrapper), (elemwise,))
-        stmt = _tilde(sb, counter, _identifier(sb, counter, name), rhs)
+        stmt = self._site(ctx, _identifier(sb, counter, name), rhs)
         sb.edge(ctx.body, stmt, "child_of")
         return ""
 
@@ -1210,7 +1253,7 @@ class TuringRenderer(RendererBase):
                 _identifier(sb, counter, "filldist"),
                 (dist, *size_vids),
             )
-        stmt = _tilde(sb, counter, _identifier(sb, counter, name), dist)
+        stmt = self._site(ctx, _identifier(sb, counter, name), dist)
         sb.edge(ctx.body, stmt, "child_of")
         return ""
 
@@ -1274,7 +1317,7 @@ class TuringRenderer(RendererBase):
                 *(_colon(sb, counter) for _ in own_event),
             ),
         )
-        stmts: tuple[str, ...] = (_tilde(sb, counter, lhs, dist),)
+        stmts: tuple[str, ...] = (self._site(ctx, lhs, dist),)
         for dim, loop_var in zip(reversed(loop_dims), reversed(loop_vars), strict=True):
             stmts = (
                 _for_stmt(
@@ -1819,6 +1862,12 @@ class TuringRenderer(RendererBase):
         # elementwise calls are dotted, as Julia applies `tanh` to a
         # number and not to a vector.
         one_event = bool(node.plate.event_dims) and not node.plate.batch_dims
+        if kernel_value(node.expr) is not None:
+            # A kernel's helper reads its operands whole and returns its
+            # result whole, so the binding is the call's value as it is.
+            rhs = render_let_expr_julia(shim, node.expr, shapes=shapes, dotted=False)
+            sb.edge(ctx.body, _assignment(sb, counter, lhs, rhs), "child_of")
+            return
         rhs = render_let_expr_julia(
             shim, node.expr, shapes=shapes, dotted=reduces_axis or one_event
         )
@@ -2305,6 +2354,9 @@ class _TuringCtx(RenderContext):
         self.shapes = shapes
         self.module = module
         self.operations_bound: set[str] = set()
+        self.computed_observation = False
+        # The runtime helpers the render calls whose definitions it grafts.
+        self.runtime_reads: set[str] = set()
 
 
 # `_JlCtxShim` lets us reuse
@@ -2594,7 +2646,44 @@ def _arg_to_julia(
         )
     if isinstance(arg, IRArgFamilyRef):
         return _family_ref_to_julia(ctx, arg)
+    if isinstance(arg, IRArgKernel):
+        return _kernel_to_julia(ctx, arg)
     raise UnsupportedConstruct("qvr-turing", [f"arg:{type(arg).__name__}"])
+
+
+def _kernel_to_julia(ctx: _TuringCtx, arg: IRArgKernel) -> str:
+    """Render a kernel covariance as a call of the grafted builder.
+
+    The covariance is ``_qvr_rbf_kernel(inputs, length_scale, amplitude,
+    jitter)``, defined in
+    [`runtime_turing.jl`][quivers.transpile.runtime_turing] for a vector
+    of one-feature locations and for a matrix with one row of features
+    per location.
+
+    Parameters
+    ----------
+    ctx : _TuringCtx
+        The render state.
+    arg : IRArgKernel
+        The covariance argument.
+
+    Returns
+    -------
+    str
+        The call's vertex.
+    """
+    sb, counter = ctx.sb, ctx.counter
+    return _call(
+        sb,
+        counter,
+        _identifier(sb, counter, "_qvr_rbf_kernel"),
+        (
+            _arg_to_julia(ctx, arg.inputs),
+            _arg_to_julia(ctx, arg.length_scale),
+            _arg_to_julia(ctx, arg.amplitude),
+            _float(sb, counter, arg.jitter),
+        ),
+    )
 
 
 def _ref_to_julia(ctx: _TuringCtx, ref: IRArgRef, *, via: str | None) -> str:
@@ -2609,6 +2698,11 @@ def _ref_to_julia(ctx: _TuringCtx, ref: IRArgRef, *, via: str | None) -> str:
     sb, counter = ctx.sb, ctx.counter
     base = _identifier(sb, counter, ref.name)
     if not ref.indices:
+        if ref.name in ctx.shapes.nested_names:
+            # A table held as nested vectors is read whole as the dense
+            # array a family takes.
+            ctx.runtime_reads.add(DENSE)
+            return _call(sb, counter, _identifier(sb, counter, DENSE), (base,))
         return base
     # Each gathered element carries the parent's axes after the indexed
     # ones: none for an entry of a vector, the columns for a row of a
@@ -3289,6 +3383,23 @@ def _ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
     return False
 
 
+def _fresh_runtime_id(counter: list[int]) -> str:
+    """A grafted vertex's identifier, distinct within the render.
+
+    Parameters
+    ----------
+    counter : list[int]
+        The render's identifier counter, advanced by one.
+
+    Returns
+    -------
+    str
+        The identifier.
+    """
+    counter[0] += 1
+    return f"rt{counter[0]}"
+
+
 def _graft_runtime_turing_helper(
     sb: panproto.SchemaBuilder, counter: list[int], source_vid: str
 ) -> None:
@@ -3307,8 +3418,7 @@ def _graft_runtime_turing_helper(
     kinds = vertex_kinds(src_schema)
 
     for old in subtree:
-        counter[0] += 1
-        new = f"rt{counter[0]}"
+        new = _fresh_runtime_id(counter)
         id_map[old] = new
         sb.vertex(new, kinds[old])
         for cstr in src_schema.constraints_for(old):

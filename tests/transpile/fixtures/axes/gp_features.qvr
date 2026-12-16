@@ -1,0 +1,8 @@
+# Exercises a GP over two-feature input locations with a drawn length scale.
+object Idx : FinSet 5
+object Feat : FinSet 2
+program prog(x : Real[Fin Idx, Fin Feat]) : Idx -> Idx
+    let ell <- sample LogNormal(loc=0.0, scale=0.5)
+    let f <- sample GP(length_scale=ell, amplitude=1.3, inputs=x) [over=Idx]
+    return f
+export prog

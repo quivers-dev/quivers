@@ -321,8 +321,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{ALGEBRAS}:LogProbAlgebra.join",
         rewrites=(
             Rewrite(
-                old="total = torch.logsumexp(safe, dim=axes)",
-                new="total = safe.amax(dim=axes)",
+                old="return cast(torch.Tensor, _LogSumReduce.apply(t, axes))",
+                new="return t.amax(dim=axes)",
             ),
         ),
         rejected_by=(
@@ -870,8 +870,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{ALGEBRAS}:LogProbAlgebra.join",
         rewrites=(
             Rewrite(
-                old="safe = torch.where(impossible, torch.zeros_like(t), t)",
-                new="safe = t",
+                old="return cast(torch.Tensor, _LogSumReduce.apply(t, axes))",
+                new="return torch.logsumexp(t, dim=axes)",
             ),
         ),
         rejected_by=("contraction/impossible_row",),
@@ -884,8 +884,9 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{ALGEBRAS}:LogProbAlgebra.join",
         rewrites=(
             Rewrite(
-                old='torch.full_like(total, -float("inf"))',
-                new="torch.full_like(total, -100.0)",
+                old="return cast(torch.Tensor, _LogSumReduce.apply(t, axes))",
+                new="total = cast(torch.Tensor, _LogSumReduce.apply(t, axes))\n"
+                "    return torch.where(torch.isneginf(total), -100.0, total)",
             ),
         ),
         rejected_by=("partition/machine-lexical", "partition/einsum-wiring"),
@@ -907,8 +908,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{ALGEBRAS}:LogProbAlgebra.join",
         rewrites=(
             Rewrite(
-                old="total = torch.logsumexp(safe, dim=axes)",
-                new="total = safe.exp().sum(dim=axes).log()",
+                old="return cast(torch.Tensor, _LogSumReduce.apply(t, axes))",
+                new="return t.exp().sum(dim=axes).log()",
             ),
         ),
         rejected_by=("deduction/value/fifo/logprob/tiny",),

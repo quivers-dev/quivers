@@ -66,5 +66,21 @@ def _qvr_qiec_factor(name, weight):
     )
 
 
+def _qvr_index_fold(extent, state, step, collect):
+    # A pure step at every index as one `tf.scan`: `step(state)(index)` is
+    # the next state; the states after every step stacked, or the last. The
+    # carried state takes the dtype one step gives it.
+    initial = tf.convert_to_tensor(state)
+    initial = tf.cast(initial, tf.convert_to_tensor(step(initial)(0)).dtype)
+    states = tf.scan(
+        lambda current, index: step(current)(index),
+        tf.range(extent),
+        initializer=initial,
+    )
+    if collect:
+        return states
+    return states[-1] if extent else initial
+
+
 # qvr-shared-probability:edward2:start
 # qvr-shared-probability:edward2:end

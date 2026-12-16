@@ -44,14 +44,21 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     LetExprBinOp,
+    LetExprBool,
     LetExprCall,
+    LetExprImaginary,
+    LetExprList,
     LetExprLiteral,
+    LetExprString,
     LetExprNode,
     LetExprUnaryOp,
     LetExprVar,
 )
 from quivers.dsl.ast_nodes.let_expressions import LetBinaryOperator
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY
+from quivers.qiec.primitives import NUMERICAL_SPECIAL_FUNCTIONS
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import HostOption, KernelNative, KernelRefused
 from quivers.transpile._api import UnsupportedConstruct
 
 if TYPE_CHECKING:
@@ -63,7 +70,7 @@ if TYPE_CHECKING:
 #: operations, and checked weight operations.
 #: These use canonical QIEC runtime terms.
 MATH_BUILTINS: Mapping[str, int] = {
-    name: min(spec.qiec_arities)
+    name: max(spec.qiec_arities)
     for name, spec in sorted(BUILTIN_REGISTRY.items())
     if spec.qiec_form == "primitive"
     and name
@@ -661,6 +668,7 @@ def _julia(root: str) -> dict[str, BuiltinSpelling]:
         "max": Dedicated(reason="the broadcast `max.(a, b)`"),
         "min": Dedicated(reason="the broadcast `min.(a, b)`"),
         "select": Dedicated(reason="the broadcast `ifelse.(c, a, b)`"),
+        **_julia_special(special),
     }
 
 
@@ -864,6 +872,425 @@ _BUGS: dict[str, BuiltinSpelling] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Numerical special functions
+# ---------------------------------------------------------------------------
+
+_PI = 3.141592653589793
+_SQRT_TWO = 1.4142135623730951
+
+
+def _int(value: int) -> LetExprLiteral:
+    return LetExprLiteral(value=value, integral=True)
+
+
+def _select(
+    condition: LetExprNode, then: LetExprNode, otherwise: LetExprNode
+) -> LetExprCall:
+    return _call("select", condition, then, otherwise)
+
+
+#: Definitions of the numerical special functions in terms of other
+#: builtins, shared by every target that lacks a function of its own.
+_SPECIAL_FORMS: dict[str, LetExprNode] = {
+    # Equal arguments, both infinite included, add `log 2`; otherwise
+    # `max(x, y) + log1p(exp(-|x - y|))` cannot overflow.
+    "log_add": _select(
+        _op("==", _X, _Y),
+        _op("+", _X, _lit(_LN2)),
+        _op(
+            "+",
+            _call("max", _X, _Y),
+            _call("log1p", _call("exp", _neg(_call("abs", _op("-", _X, _Y))))),
+        ),
+    ),
+    "log_diff": _op("+", _X, _call("log1mexp", _op("-", _Y, _X))),
+    "log1pexp": _call("softplus", _X),
+    # Zero times the logarithm is zero, whatever the logarithm.
+    "xlogy": _select(
+        _op("==", _X, _lit(0.0)), _lit(0.0), _op("*", _X, _call("log", _Y))
+    ),
+    "xlog1py": _select(
+        _op("==", _X, _lit(0.0)), _lit(0.0), _op("*", _X, _call("log1p", _Y))
+    ),
+    "ndtr": _op("*", _lit(0.5), _call("erfc", _neg(_op("*", _X, _lit(_SQRT_HALF))))),
+    "ndtri": _op(
+        "*",
+        _lit(_SQRT_TWO),
+        _call("erfinv", _op("-", _op("*", _lit(2.0), _X), _lit(1.0))),
+    ),
+    # The normalized sinc, `sin(pi x) / (pi x)`, one at zero.
+    "sinc": _select(
+        _op("==", _X, _lit(0.0)),
+        _lit(1.0),
+        _op(
+            "/",
+            _call("sin", _op("*", _lit(_PI), _X)),
+            _op("*", _lit(_PI), _X),
+        ),
+    ),
+    # `x - x` is zero exactly when `x` is finite, and NaN otherwise.
+    "finite": _op("==", _op("-", _X, _X), _lit(0.0)),
+    "i0e": _op("*", _call("exp", _neg(_call("abs", _X))), _call("i0", _X)),
+    "i1e": _op("*", _call("exp", _neg(_call("abs", _X))), _call("i1", _X)),
+    "log_gammainc": _call("log", _call("gammainc", _X, _Y)),
+    "log_gammaincc": _call("log", _call("gammaincc", _X, _Y)),
+    # `1 - I_x(a, b) = I_{1-x}(b, a)`.
+    "betaincc": _call("betainc", _Y, _X, _op("-", _lit(1.0), _Z)),
+    "log_betainc": _call("log", _call("betainc", _X, _Y, _Z)),
+    "log_betaincc": _call("log", _call("betaincc", _X, _Y, _Z)),
+    # `C(n, i) x^i (1 - x)^(n - i)`, the binomial coefficient through
+    # `lgamma`, which is infinite at `i > n` so that the term is zero.
+    "bernstein": _op(
+        "*",
+        _call(
+            "exp",
+            _op(
+                "-",
+                _op(
+                    "-",
+                    _call("lgamma", _op("+", _X, _lit(1.0))),
+                    _call("lgamma", _op("+", _Y, _lit(1.0))),
+                ),
+                _call("lgamma", _op("+", _op("-", _X, _Y), _lit(1.0))),
+            ),
+        ),
+        _op(
+            "*",
+            _call("pow", _Z, _Y),
+            _call("pow", _op("-", _lit(1.0), _Z), _op("-", _X, _Y)),
+        ),
+    ),
+}
+
+#: The numerical special functions, every one a surface builtin.
+_SPECIAL_NAMES: tuple[str, ...] = tuple(sorted(NUMERICAL_SPECIAL_FUNCTIONS))
+
+
+def _special_forms(*names: str) -> dict[str, BuiltinSpelling]:
+    return {name: _form(_SPECIAL_FORMS[name]) for name in names}
+
+
+def _special(
+    library: str, spelled: Mapping[str, BuiltinSpelling]
+) -> dict[str, BuiltinSpelling]:
+    """A target's spelling of every numerical special function.
+
+    Parameters
+    ----------
+    library : str
+        What the target computes with, named in its refusals.
+    spelled : Mapping[str, BuiltinSpelling]
+        The functions it spells.
+
+    Returns
+    -------
+    dict[str, BuiltinSpelling]
+        ``spelled``, and a refusal of every other numerical special function.
+    """
+    return {
+        name: spelled.get(name)
+        or Refusal(reason=f"{library} has no function computing it")
+        for name in _SPECIAL_NAMES
+    }
+
+
+_TORCH_SPECIAL = ("torch", "special")
+
+_PYRO.update(
+    _special(
+        "torch",
+        {
+            **{
+                name: _native(*_TORCH_SPECIAL, name)
+                for name in (
+                    "gammainc",
+                    "gammaincc",
+                    "xlogy",
+                    "xlog1py",
+                    "ndtr",
+                    "ndtri",
+                    "erfcx",
+                    "sinc",
+                    "i0",
+                    "i0e",
+                    "i1",
+                    "i1e",
+                )
+            },
+            "log_add": _native("torch", "logaddexp"),
+            "finite": _native("torch", "isfinite"),
+            # Torch's polynomials take the point first, as a tensor, and the
+            # degree second.
+            **{
+                name: _form(
+                    _call(
+                        ".".join((*_TORCH_SPECIAL, native)),
+                        _call("torch.as_tensor", _Y),
+                        _X,
+                    )
+                )
+                for name, native in (
+                    ("legendre", "legendre_polynomial_p"),
+                    ("chebyshev_t", "chebyshev_polynomial_t"),
+                    ("chebyshev_u", "chebyshev_polynomial_u"),
+                    ("hermite", "hermite_polynomial_h"),
+                    ("hermite_e", "hermite_polynomial_he"),
+                )
+            },
+            **_special_forms(
+                "log_diff", "log1pexp", "log_gammainc", "log_gammaincc", "bernstein"
+            ),
+        },
+    )
+)
+
+_NUMPYRO.update(
+    _special(
+        "jax.scipy.special",
+        {
+            **{
+                name: _imported(_JAX_SPECIAL, name)
+                for name in (
+                    "gammainc",
+                    "gammaincc",
+                    "betainc",
+                    "polygamma",
+                    "xlogy",
+                    "xlog1py",
+                    "ndtr",
+                    "ndtri",
+                    "i0",
+                    "i0e",
+                    "i1",
+                    "i1e",
+                )
+            },
+            "log_add": _native("jnp", "logaddexp"),
+            "sinc": _native("jnp", "sinc"),
+            "finite": _native("jnp", "isfinite"),
+            **_special_forms(
+                "log_diff",
+                "log1pexp",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+_PYMC.update(
+    _special(
+        "PyTensor",
+        {
+            **{
+                name: _pt(name)
+                for name in (
+                    "gammainc",
+                    "gammaincc",
+                    "betainc",
+                    "polygamma",
+                    "erfcx",
+                    "i0",
+                    "i1",
+                )
+            },
+            "log_add": _pt("logaddexp"),
+            **_special_forms(
+                "log_diff",
+                "log1pexp",
+                "xlogy",
+                "xlog1py",
+                "ndtr",
+                "ndtri",
+                "sinc",
+                "finite",
+                "i0e",
+                "i1e",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+_EDWARD2.update(
+    _special(
+        "TensorFlow",
+        {
+            "gammainc": _tfmath("igamma"),
+            "gammaincc": _tfmath("igammac"),
+            "betainc": _tfmath("betainc"),
+            **{name: _tfmath(name) for name in ("xlogy", "xlog1py", "ndtri")},
+            **{name: _tfmath(f"bessel_{name}") for name in ("i0", "i0e", "i1", "i1e")},
+            "finite": _tfmath("is_finite"),
+            **_special_forms(
+                "log_add",
+                "log_diff",
+                "log1pexp",
+                "ndtr",
+                "sinc",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+_STAN.update(
+    _special(
+        "Stan",
+        {
+            "gammainc": _native("gamma_p"),
+            "gammaincc": _native("gamma_q"),
+            "betainc": _native("inc_beta"),
+            # Stan's two-argument `log_sum_exp` and `log_diff_exp`.
+            "log_add": _native("log_sum_exp"),
+            "log_diff": _native("log_diff_exp"),
+            "log1pexp": _native("log1p_exp"),
+            # `lmultiply(0, 0)` is zero, as `xlogy(0, 0)` is.
+            "xlogy": _native("lmultiply"),
+            "ndtr": _native("Phi"),
+            "ndtri": _native("inv_Phi"),
+            "i0": _form(_call("modified_bessel_first_kind", _int(0), _X)),
+            "i1": _form(_call("modified_bessel_first_kind", _int(1), _X)),
+            **_special_forms(
+                "xlog1py",
+                "sinc",
+                "finite",
+                "i0e",
+                "i1e",
+                "log_gammainc",
+                "log_gammaincc",
+                "betaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+)
+
+
+def _julia_special(special: tuple[str, ...]) -> dict[str, BuiltinSpelling]:
+    """Julia's spelling of every numerical special function.
+
+    Parameters
+    ----------
+    special : tuple[str, ...]
+        The path of ``SpecialFunctions``.
+
+    Returns
+    -------
+    dict[str, BuiltinSpelling]
+        The spellings and refusals.
+    """
+
+    def function(name: str) -> str:
+        return ".".join((*special, name))
+
+    return _special(
+        "SpecialFunctions",
+        {
+            # `gamma_inc` and `beta_inc` return the pair of a value and its
+            # complement.
+            "gammainc": _form(_call("first", _call(function("gamma_inc"), _X, _Y))),
+            "gammaincc": _form(_call("last", _call(function("gamma_inc"), _X, _Y))),
+            "betainc": _form(_call("first", _call(function("beta_inc"), _X, _Y, _Z))),
+            "betaincc": _form(_call("last", _call(function("beta_inc"), _X, _Y, _Z))),
+            "polygamma": _native(*special, "polygamma"),
+            "erfcx": _native(*special, "erfcx"),
+            "i0": _form(_call(function("besseli"), _int(0), _X)),
+            "i1": _form(_call(function("besseli"), _int(1), _X)),
+            # `besselix(nu, x)` is `besseli(nu, x) exp(-|x|)` at a real `x`.
+            "i0e": _form(_call(function("besselix"), _int(0), _X)),
+            "i1e": _form(_call(function("besselix"), _int(1), _X)),
+            "ndtri": _form(
+                _op(
+                    "*",
+                    _lit(-_SQRT_TWO),
+                    _call(function("erfcinv"), _op("*", _lit(2.0), _X)),
+                )
+            ),
+            # Julia's `sinc` is the normalized one.
+            "sinc": _native("sinc"),
+            "finite": _native("isfinite"),
+            **_special_forms(
+                "log_add",
+                "log_diff",
+                "log1pexp",
+                "xlogy",
+                "xlog1py",
+                "ndtr",
+                "log_gammainc",
+                "log_gammaincc",
+                "log_betainc",
+                "log_betaincc",
+                "bernstein",
+            ),
+        },
+    )
+
+
+_ELEMENTARY_SPECIAL = (
+    "log_add",
+    "log_diff",
+    "log1pexp",
+    "xlogy",
+    "xlog1py",
+    "ndtr",
+    "sinc",
+    "finite",
+    "bernstein",
+)
+
+_WEBPPL.update(_special("The WebPPL runtime", _special_forms(*_ELEMENTARY_SPECIAL)))
+_CHURCH.update(_special("The Church runtime", _special_forms(*_ELEMENTARY_SPECIAL)))
+_BUGS.update(
+    _special(
+        "BUGS",
+        {
+            "ndtr": _native("phi"),
+            "ndtri": _native("probit"),
+            # BUGS has no `log1mexp`.
+            "log_diff": _form(
+                _op(
+                    "+",
+                    _X,
+                    _call("log", _op("-", _lit(1.0), _call("exp", _op("-", _Y, _X)))),
+                )
+            ),
+            **_special_forms(
+                "log_add", "log1pexp", "xlogy", "xlog1py", "sinc", "finite", "bernstein"
+            ),
+        },
+    )
+)
+
+#: JAGS's distribution functions, which OpenBUGS lacks.
+_JAGS_SPECIAL: dict[str, BuiltinSpelling] = {
+    # `pgamma(x, shape, rate)` and `pbeta(x, a, b)`.
+    "gammainc": _form(_call("pgamma", _Y, _X, _lit(1.0))),
+    "gammaincc": _form(_op("-", _lit(1.0), _call("pgamma", _Y, _X, _lit(1.0)))),
+    "betainc": _form(_call("pbeta", _Z, _X, _Y)),
+    **_special_forms(
+        "log_gammainc", "log_gammaincc", "betaincc", "log_betainc", "log_betaincc"
+    ),
+}
+
+
 _PROBABILITY_BUILTINS = frozenset(
     {
         "log_probability",
@@ -957,6 +1384,99 @@ def _probability_builtins_used(
     return frozenset(found)
 
 
+#: The builtins that make and take apart complex numbers.
+COMPLEX_BUILTINS: tuple[str, ...] = (
+    "arg",
+    "cis",
+    "complex",
+    "conj",
+    "im",
+    "polar",
+    "re",
+)
+
+_IMAGINARY_UNIT = LetExprImaginary(value=1.0)
+
+#: Constructors written with the imaginary unit, which every target with
+#: complex numbers spells as a literal: ``complex(a, b) = a + b i``,
+#: ``cis(t) = cos t + i sin t`` and ``polar(r, t) = r cis(t)``.
+_COMPLEX_FORMS: dict[str, BuiltinSpelling] = {
+    "complex": _form(_op("+", _X, _op("*", _Y, _IMAGINARY_UNIT))),
+    "cis": _form(
+        _op("+", _call("cos", _X), _op("*", _call("sin", _X), _IMAGINARY_UNIT))
+    ),
+    "polar": _form(
+        _op(
+            "*",
+            _X,
+            _op("+", _call("cos", _Y), _op("*", _call("sin", _Y), _IMAGINARY_UNIT)),
+        )
+    ),
+}
+
+_PYRO.update(
+    {
+        **_COMPLEX_FORMS,
+        "re": _native("torch", "real"),
+        # ``torch.imag`` refuses a real tensor, so the imaginary part is
+        # read as the real part of ``(z - conj z) / 2i``.
+        "im": _form(
+            _call(
+                "re",
+                _op(
+                    "*",
+                    _op("-", _X, _call("conj", _X)),
+                    LetExprImaginary(value=-0.5),
+                ),
+            )
+        ),
+        "conj": _native("torch", "conj_physical"),
+        "arg": _native("torch", "angle"),
+    }
+)
+_NUMPYRO.update(
+    {
+        **_COMPLEX_FORMS,
+        "re": _native("jnp", "real"),
+        "im": _native("jnp", "imag"),
+        "conj": _native("jnp", "conj"),
+        "arg": _native("jnp", "angle"),
+    }
+)
+_STAN.update(
+    {
+        "complex": _native("to_complex"),
+        "polar": _native("qvr_polar"),
+        "cis": _COMPLEX_FORMS["cis"],
+        "re": _native("get_real"),
+        "im": _native("get_imag"),
+        "conj": _native("conj"),
+        "arg": _native("arg"),
+    }
+)
+#: Julia's own complex functions; ``polar`` is ``r`` times ``cis``.
+_JULIA_COMPLEX: dict[str, BuiltinSpelling] = {
+    "complex": _native("complex"),
+    "polar": _form(_op("*", _X, _call("cis", _Y))),
+    "cis": _native("cis"),
+    "re": _native("real"),
+    "im": _native("imag"),
+    "conj": _native("conj"),
+    "arg": _native("angle"),
+}
+#: A target without complex numbers reads every complex value as the pair
+#: of its parts (`quivers.qiec.complex_pairs`), so the complex builtins
+#: reach it written out in real arithmetic. PyMC is one: PyTensor's
+#: gradients do not pass through complex values, and its samplers
+#: differentiate the log density.
+_REAL_PAIRS = Elaborated(
+    reason="real arithmetic on the real and imaginary parts, each complex value "
+    "a pair of reals"
+)
+for _table in (_PYMC, _BUGS, _EDWARD2, _WEBPPL, _CHURCH):
+    _table.update(dict.fromkeys(COMPLEX_BUILTINS, _REAL_PAIRS))
+
+
 #: How every target meets each builtin the elaboration writes out.
 _ELABORATED: dict[str, BuiltinSpelling] = {
     "concat": Elaborated(
@@ -991,12 +1511,12 @@ BUILTIN_SPELLINGS: Mapping[str, Mapping[str, BuiltinSpelling]] = {
         "pymc": _PYMC,
         "edward2": _EDWARD2,
         "stan": _STAN,
-        "turing": _julia("Turing"),
-        "gen": _julia("Gen"),
+        "turing": {**_julia("Turing"), **_JULIA_COMPLEX},
+        "gen": {**_julia("Gen"), **_JULIA_COMPLEX},
         "webppl": _WEBPPL,
         "church": _CHURCH,
         "bugs": _BUGS,
-        "jags": {**_BUGS, "select": _native("ifelse")},
+        "jags": {**_BUGS, "select": _native("ifelse"), **_JAGS_SPECIAL},
     }.items()
 }
 
@@ -1026,20 +1546,16 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
     ------
     UnsupportedConstruct
         If the target has no table, or its table has no entry for the
-        builtin, or the builtin factors matrices, which no target lowering
-        reads.
+        builtin, or the builtin is a tensor kernel whose declaration
+        refuses the target, or whose spelling passes keyword arguments
+        or reads a record from a tuple on a target that renders neither.
     """
-    spec = BUILTIN_REGISTRY.get(func)
-    if (
-        spec is not None
-        and spec.qiec_form == "matrix"
-        and target not in (NEUTRAL_TARGET, RUNTIME_TARGET)
-    ):
-        raise _refused(
-            target,
-            func,
-            "the planner lowers let expressions entry by entry, and a matrix "
-            "factorization reads every entry of its matrix at once",
+    if func in TENSOR_KERNELS and target not in (NEUTRAL_TARGET, RUNTIME_TARGET):
+        spelling = kernel_native(target, func)
+        return NativeCall(
+            path=spelling.path,
+            import_path=spelling.import_path,
+            import_alias=spelling.import_alias,
         )
     if MATH_BUILTINS.get(func) != arity or target in (NEUTRAL_TARGET, RUNTIME_TARGET):
         return None
@@ -1050,6 +1566,286 @@ def builtin_spelling(target: str, func: str, arity: int) -> BuiltinSpelling | No
             [f"let-expr:builtin:{func}: no {target} spelling is recorded for {func!r}"],
         )
     return table[func]
+
+
+#: The targets whose renderers pass keyword arguments in a call and read a
+#: record result from the tuple a native function returns.
+KEYWORD_CALL_TARGETS: frozenset[str] = frozenset({"pyro", "numpyro", "pymc", "edward2"})
+
+
+def kernel_native(target: str, func: str) -> KernelNative:
+    """A tensor kernel's native spelling on a target that renders it.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+
+    Returns
+    -------
+    KernelNative
+        The kernel's declared spelling.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the kernel's declaration refuses the target, or its spelling
+        passes keyword arguments or reads a record from a tuple and the
+        target's renderer writes a call positionally with one result.
+    """
+    kernel = TENSOR_KERNELS[func]
+    spelling = kernel.spelling(target)
+    if isinstance(spelling, KernelRefused):
+        raise _refused(target, func, spelling.reason)
+    assert isinstance(spelling, KernelNative)
+    if target not in KEYWORD_CALL_TARGETS and (
+        spelling.keywords
+        or spelling.constants
+        or (kernel.outputs and len(spelling.fields) != len(kernel.outputs))
+    ):
+        raise _refused(
+            target,
+            func,
+            f"{target}'s renderer writes a call positionally with one result, "
+            "and the spelling passes keyword arguments or reads a record",
+        )
+    return spelling
+
+
+def _option_literal(value: HostOption) -> LetExprNode:
+    """A constant keyword argument as a literal.
+
+    Parameters
+    ----------
+    value : HostOption
+        The constant.
+
+    Returns
+    -------
+    LetExprNode
+        A Boolean, string, or numeric literal.
+    """
+    if isinstance(value, bool):
+        return LetExprBool(value=value)
+    if isinstance(value, str):
+        return LetExprString(value=value)
+    return LetExprLiteral(value=value, integral=isinstance(value, int))
+
+
+def require_kernel_ranks(
+    target: str,
+    func: str,
+    spelling: KernelNative,
+    ranks: tuple[int | None, ...],
+) -> None:
+    """Refuse a call whose operands a target's unbatched function cannot take.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+    spelling : KernelNative
+        Its spelling for the target.
+    ranks : tuple[int | None, ...]
+        The rank of each given operand, in declared order, or ``None``
+        where the operand states no type.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If an operand's rank differs from the one the spelling requires,
+        or is not known.
+    """
+    names = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
+    for name, allowed, given in zip(names, spelling.ranks, ranks, strict=False):
+        if not allowed:
+            continue
+        required = " or ".join(str(rank) for rank in allowed)
+        if given is None:
+            raise _refused(
+                target,
+                func,
+                f"{'.'.join(spelling.path)} takes {name} of rank {required}, and "
+                f"the operand states no type to read its rank from",
+            )
+        if given not in allowed:
+            raise _refused(
+                target,
+                func,
+                f"{'.'.join(spelling.path)} takes {name} of rank {required} with "
+                f"no leading batch axes, and the call passes one of rank {given}",
+            )
+
+
+def spell_kernel(
+    target: str,
+    func: str,
+    operands: tuple[LetExprNode, ...],
+    options: Mapping[str, LetExprNode],
+    ranks: tuple[int | None, ...],
+    complex_operands: tuple[bool, ...] = (),
+) -> LetExprCall:
+    """A tensor kernel's call as the target's native function reads it.
+
+    Operands the spelling names a keyword for are passed by that keyword
+    and the rest by position, in declared order; the spelling's positional
+    options follow them, a named choice as its integer code; each option the spelling
+    names a keyword for is passed by it, as a one-item list where the
+    target reads a sequence, and the spelling's constants follow. An
+    option without a keyword is not passed: the target's function has the
+    declared behavior without it.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+    operands : tuple[LetExprNode, ...]
+        The given operands, spelled for the target.
+    options : Mapping[str, LetExprNode]
+        Every option, as a literal.
+    ranks : tuple[int | None, ...]
+        The rank of each given operand, in declared order, or ``None``
+        where the operand states no type; a spelling whose function takes
+        no batch axes reads them.
+    complex_operands : tuple[bool, ...]
+        Whether each given operand holds complex numbers, in declared
+        order; a spelling whose function takes real operands only reads
+        them.
+
+    Returns
+    -------
+    LetExprCall
+        The call under the kernel's name, its arguments named by the
+        target's keywords; the renderer emits the spelling's path.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target cannot express the kernel, its function takes no
+        batch axes and an operand has them, or its function takes real
+        operands only and an operand is complex.
+    """
+    spelling = kernel_native(target, func)
+    require_kernel_ranks(target, func, spelling, ranks)
+    if spelling.real_operands:
+        names = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
+        for name, is_complex in zip(names, complex_operands, strict=False):
+            if is_complex:
+                raise _refused(
+                    target,
+                    func,
+                    f"{'.'.join(spelling.path)} takes real tables, as the "
+                    f"library computes {func!r} on real matrices only, and the "
+                    f"call passes {name} as a Complex tensor",
+                )
+    keywords = dict(spelling.keywords)
+    declared = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
+    positional: list[LetExprNode] = []
+    named: list[tuple[str, LetExprNode]] = []
+    for name, operand in zip(declared, operands, strict=False):
+        if name in keywords:
+            named.append((keywords[name], operand))
+        else:
+            positional.append(operand)
+    codes = {name: dict(values) for name, values in spelling.codes}
+    for name in spelling.positional:
+        value = options[name]
+        if name in codes:
+            if not isinstance(value, LetExprString) or value.value not in codes[name]:
+                raise _refused(
+                    target,
+                    func,
+                    f"{'.'.join(spelling.path)} reads {name} as one of "
+                    f"{sorted(codes[name])}",
+                )
+            value = LetExprLiteral(value=codes[name][value.value], integral=True)
+        elif name in spelling.numeric:
+            if isinstance(value, LetExprBool):
+                value = LetExprLiteral(value=int(value.value), integral=True)
+            elif isinstance(value, LetExprString):
+                value = LetExprLiteral(value=float(value.value))
+            elif not isinstance(value, LetExprLiteral):
+                raise _refused(
+                    target, func, f"{'.'.join(spelling.path)} reads {name} as a number"
+                )
+        positional.append(value)
+    for name, value in options.items():
+        if name not in keywords:
+            continue
+        if name in spelling.sequences:
+            value = LetExprList(items=(value,))
+        named.append((keywords[name], value))
+    named.extend(
+        (keyword, _option_literal(constant)) for keyword, constant in spelling.constants
+    )
+    if not named:
+        return LetExprCall(func=func, args=tuple(positional))
+    return LetExprCall(
+        func=func,
+        args=(*positional, *(value for _, value in named)),
+        arg_names=(*("",) * len(positional), *(keyword for keyword, _ in named)),
+    )
+
+
+def kernel_field_path(target: str, func: str, position: int) -> tuple[str, ...]:
+    """The function computing one field of a record kernel on a target.
+
+    Parameters
+    ----------
+    target : str
+        A transpile target whose calls have one result.
+    func : str
+        The record kernel.
+    position : int
+        The field's position in label order, as the checked record orders
+        its fields.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The dotted path of the spelling's function for that field.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target cannot express the kernel.
+    """
+    kernel = TENSOR_KERNELS[func]
+    spelling = kernel_native(target, func)
+    label = sorted(kernel.outputs)[position]
+    return spelling.fields[kernel.outputs.index(label)]
+
+
+def kernel_result_order(target: str, func: str) -> tuple[int, ...]:
+    """Where each field of a record kernel sits in the native result.
+
+    Parameters
+    ----------
+    target : str
+        The transpile target.
+    func : str
+        The kernel.
+
+    Returns
+    -------
+    tuple[int, ...]
+        For each output in label order, as the checked record orders its
+        fields, its position in the tuple the native function returns;
+        empty for a kernel whose result is not a record.
+    """
+    kernel = TENSOR_KERNELS[func]
+    if not kernel.outputs:
+        return ()
+    native = kernel_native(target, func).outputs or tuple(range(len(kernel.outputs)))
+    return tuple(
+        native[kernel.outputs.index(label)] for label in sorted(kernel.outputs)
+    )
 
 
 def _refused(target: str, func: str, reason: str) -> UnsupportedConstruct:
@@ -1068,12 +1864,8 @@ def _instantiate(
     arguments are already spelled and are not walked again.
     """
     if isinstance(body, LetExprVar):
-        if body.name == _X.name:
-            return args[0]
-        if body.name == _Y.name:
-            return args[1]
-        if body.name == _Z.name:
-            return args[2]
+        if body.name.startswith("__arg") and body.name[5:].isdigit():
+            return args[int(body.name[5:])]
         return body
     if isinstance(body, LetExprBinOp):
         return LetExprBinOp(
@@ -1208,10 +2000,16 @@ __all__ = [
     "ClosedForm",
     "Dedicated",
     "Elaborated",
+    "KEYWORD_CALL_TARGETS",
     "NativeCall",
     "Refusal",
     "builtin_spelling",
+    "kernel_native",
+    "kernel_field_path",
+    "kernel_result_order",
+    "spell_kernel",
     "native_import",
     "native_path",
+    "require_kernel_ranks",
     "spell_builtin",
 ]

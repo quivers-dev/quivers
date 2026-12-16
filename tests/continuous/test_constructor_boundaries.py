@@ -22,7 +22,12 @@ from quivers.qiec import run_program, sample_program
 
 def _operator(name, values):
     return _build_operator_value(
-        name, tuple(values.values()), {}, bound=True, parameter_names=tuple(values)
+        name,
+        tuple(values.values()),
+        {},
+        bound=True,
+        parameter_names=tuple(values),
+        families=None,
     )
 
 

@@ -27,15 +27,17 @@ them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import partial
 import math
 from typing import cast
 
 import torch
 from torch import nn
+from torch._C._functorch import is_functorch_wrapped_tensor
 
-from quivers._positions import depends_on_position, map_positions
+from quivers._positions import depends_on_position, evaluating, map_positions
+from quivers._traced import GraphCache, tensor_layout
 from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
@@ -47,6 +49,7 @@ from quivers.effects.base import (
     _handler_stack,
     fixed_site_values,
     handle_chain,
+    run_entry_of,
 )
 from quivers.effects._observation_laws import (
     ObservationLaws,
@@ -69,6 +72,7 @@ from quivers.qiec.builtins import (
 )
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.effects import (
+    EMPTY_ROW,
     ComputationType,
     EffectRow,
     instantiate_effect,
@@ -165,6 +169,28 @@ def _run_axis(value: torch.Tensor, runs: int) -> bool:
     return value.dim() >= 1 and int(value.shape[0]) == runs
 
 
+def _given_tensors(values: Iterable[object]) -> list[torch.Tensor]:
+    """The tensors among given values, inside tuples and lists too.
+
+    Parameters
+    ----------
+    values : Iterable[object]
+        The data and site values of a call.
+
+    Returns
+    -------
+    list[torch.Tensor]
+        Every tensor they hold.
+    """
+    found: list[torch.Tensor] = []
+    for value in values:
+        if isinstance(value, torch.Tensor):
+            found.append(value)
+        elif isinstance(value, tuple | list):
+            found.extend(_given_tensors(value))
+    return found
+
+
 def _at_run(value: object, sampleable: object, *, row: int, runs: int) -> object:
     """A given site value's entry for one run of a call.
 
@@ -259,6 +285,18 @@ def _instance(module: QiecModule, effect: str) -> NamedEffectInstance | None:
         if instance.entry.effect.name == effect:
             return instance
     return None
+
+
+_FORWARD_GRAPHS = GraphCache(aten_fallback=False)
+"""Replay of pure one-run checked forwards over ordinary CPU tensors."""
+
+_SCORE_GRAPHS = GraphCache()
+"""Replay of checked scores over tensors with no installed host handlers."""
+
+_ONE_PASS = WorkReport(
+    phase=Phase.EXECUTION, iterations=1, measured=(WorkField.ITERATIONS,)
+)
+"""The work of one checked machine pass."""
 
 
 class CheckedProgram(MonadicProgram):
@@ -586,21 +624,25 @@ class CheckedProgram(MonadicProgram):
 
         return typed_host_value(registry, type_, value, f"${name}", numbers)
 
-    def _numbers(self, x: torch.Tensor) -> NumberDomain:
+    def _numbers(self, x: torch.Tensor, given: Mapping[str, object]) -> NumberDomain:
         """The numbers of a run.
 
         Parameters
         ----------
         x : torch.Tensor
             The input.
+        given : Mapping[str, object]
+            The data and the values of the given sites.
 
         Returns
         -------
         NumberDomain
-            The input's dtype and device when it is floating, else torch's
-            default floating dtype on its device.
+            The input's device, and the promotion of the floating dtypes of
+            the input and of every tensor given, so that data given in
+            ``float64`` keep their precision; torch's default floating
+            dtype when none is floating.
         """
-        return NumberDomain.of(x)
+        return NumberDomain.of_inputs(x, _given_tensors(given.values()))
 
     def _split(
         self,
@@ -996,7 +1038,7 @@ class CheckedProgram(MonadicProgram):
             If a parameter of the program is not given, or the program
             binds a static extent.
         """
-        numbers = self._numbers(x_row)
+        numbers = self._numbers(x_row, given)
         data, sites = self._split(x_row, given, numbers, row=row, runs=runs)
         data = broadcast_shared_data(self._entry, data)
         statics = static_arguments_for(self._entry, data)
@@ -1007,6 +1049,7 @@ class CheckedProgram(MonadicProgram):
             run_index=row,
             runs=runs,
             select_run=partial(_at_run, row=row, runs=runs),
+            run_entry=run_entry_of(row, runs),
         )
         stack = list(_handler_stack())
         installations, total, laws = self._installations(
@@ -1202,10 +1245,14 @@ class CheckedProgram(MonadicProgram):
         obstacle : str | None
             Why the runs were not one pass, or ``None``.
         """
-        self.work = WorkReport(
-            phase=Phase.EXECUTION,
-            iterations=passes,
-            measured=measuring((WorkField.ITERATIONS,)),
+        self.work = (
+            _ONE_PASS
+            if passes == 1
+            else WorkReport(
+                phase=Phase.EXECUTION,
+                iterations=passes,
+                measured=measuring((WorkField.ITERATIONS,)),
+            )
         )
         self.vectorization_obstacle = obstacle
 
@@ -1242,6 +1289,10 @@ class CheckedProgram(MonadicProgram):
             If the program returns a value that is not a tensor.
         """
         given = dict(observations or {})
+        if not sample_shape:
+            replayed = self._pure_forward(x, given)
+            if replayed is not None:
+                return replayed
         # Draws differ between the runs of one pass, so the runs of a call
         # are one pass unless a handler on the stack may watch each run.
         apart = OBSERVED_APART if _handler_stack() else None
@@ -1253,6 +1304,96 @@ class CheckedProgram(MonadicProgram):
         if not sample_shape:
             return stacked[0]
         return stacked.reshape((*sample_shape, *stacked.shape[1:]))
+
+    def _pure_forward(
+        self, x: torch.Tensor, given: dict[str, object]
+    ) -> torch.Tensor | None:
+        """Replay an eligible pure one-run forward at its current inputs.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input to the checked program.
+        given : dict[str, object]
+            The values given under its parameter and site names.
+
+        Returns
+        -------
+        torch.Tensor or None
+            The forward value, or ``None`` when the call needs its ordinary
+            execution path.
+        """
+        if (
+            self._computation.type.effects != EMPTY_ROW
+            or self._entry.sites
+            or (x.ndim != 0 and x.shape[0] != 1)
+            or _handler_stack()
+            or self.weights
+            or self._foreign.options.get("handlers")
+            or evaluating()
+            or torch.compiler.is_compiling()
+            or torch._C._len_torch_dispatch_stack()
+            or torch.is_inference_mode_enabled()
+            or torch.is_autocast_enabled("cpu")
+        ):
+            return None
+        operands = (x, *given.values())
+        grad = torch.is_grad_enabled()
+        forward_ad = torch.autograd.forward_ad
+        dual_level = forward_ad._current_level >= 0
+        if any(
+            type(value) is not torch.Tensor
+            or value.device.type != "cpu"
+            or value.layout != torch.strided
+            or (grad and value.requires_grad)
+            or (dual_level and forward_ad.unpack_dual(value).tangent is not None)
+            or value.is_inference()
+            or value.is_conj()
+            or value.is_neg()
+            or is_functorch_wrapped_tensor(value)
+            for value in operands
+        ):
+            return None
+        if len({id(value) for value in operands}) != len(operands):
+            return None
+        tensors = cast(tuple[torch.Tensor, ...], operands)
+        names = tuple(given)
+        key = (
+            names,
+            tuple(map(tensor_layout, tensors)),
+            grad,
+            torch.get_default_dtype(),
+            torch.get_float32_matmul_precision(),
+            torch.get_num_threads(),
+            torch.are_deterministic_algorithms_enabled(),
+        )
+        output = _FORWARD_GRAPHS.call_flat(
+            self, key, partial(self._forward_flat, names), tensors
+        )
+        self._report(passes=1, obstacle=None)
+        return output
+
+    def _forward_flat(
+        self, names: tuple[str, ...], x: torch.Tensor, *values: torch.Tensor
+    ) -> torch.Tensor:
+        """Execute a pure forward over its ordered tensor values.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            Names of the values after the program input.
+        x : torch.Tensor
+            The input to one program run.
+        values : torch.Tensor
+            Values in the named order.
+
+        Returns
+        -------
+        torch.Tensor
+            The value at the usual single-sample layout.
+        """
+        given = dict(zip(names, values, strict=True))
+        return torch.stack((self._calls(x, given, joint=False, apart=None),))[0]
 
     def has_conditional_density(self) -> bool:
         """No: a program's density at its output marginalizes its draws.
@@ -1313,10 +1454,45 @@ class CheckedProgram(MonadicProgram):
         KeyError
             If a site a run reaches is given no value.
         """
+        stack = _handler_stack()
+        if not stack:
+            given = dict(intermediates)
+            operands = (x, *given.values())
+            if (
+                (x.ndim == 0 or x.shape[0] == 1)
+                and not self.weights
+                and not self._foreign.options.get("handlers")
+                and not evaluating()
+                and not torch.is_inference_mode_enabled()
+                and not torch.is_autocast_enabled("cpu")
+                and all(
+                    (type(value) is torch.Tensor or type(value) is nn.Parameter)
+                    and value.device.type == "cpu"
+                    and value.layout == torch.strided
+                    and not value.is_inference()
+                    and not is_functorch_wrapped_tensor(value)
+                    for value in operands
+                )
+            ):
+                tensors = cast(tuple[torch.Tensor, ...], operands)
+                names = tuple(given)
+                key = (
+                    names,
+                    tuple(map(tensor_layout, tensors)),
+                    torch.is_grad_enabled(),
+                    torch.get_default_dtype(),
+                    torch.get_float32_matmul_precision(),
+                )
+                scored = _SCORE_GRAPHS.call_flat(
+                    self, key, partial(self._score_flat, names), tensors
+                )
+                self._report(passes=1, obstacle=None)
+                return scored
+            return self._score_given(x, given)
         if fixed_site_values() is not None:
             # The stack only fixes sites, so the joint is what each run's
             # accumulator receives, and no run's values are recorded.
-            return self._calls(x, dict(intermediates), joint=True, apart=None)
+            return self._score_given(x, dict(intermediates))
         with TraceHandler() as handler:
             self.rsample(x, observations=intermediates)
         for name, site in handler.trace.sites.items():
@@ -1327,6 +1503,44 @@ class CheckedProgram(MonadicProgram):
             ):
                 raise KeyError(name)
         return handler.total_log_joint(x.device)
+
+    def _score_given(self, x: torch.Tensor, given: dict[str, object]) -> torch.Tensor:
+        """Score one call without recording its sites.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Program inputs, one per run.
+        given : dict[str, object]
+            The data and the values of the given sites.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density of each run.
+        """
+        return self._calls(x, given, joint=True, apart=None)
+
+    def _score_flat(
+        self, names: tuple[str, ...], x: torch.Tensor, *values: torch.Tensor
+    ) -> torch.Tensor:
+        """Score the ordered operands of a replayable call.
+
+        Parameters
+        ----------
+        names : tuple of str
+            The data names and the labels of the given sites, in order.
+        x : torch.Tensor
+            The program input.
+        *values : torch.Tensor
+            The data and site values in the named order.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density at the given values.
+        """
+        return self._score_given(x, dict(zip(names, values, strict=True)))
 
     def __repr__(self) -> str:
         """The program's name and spaces.

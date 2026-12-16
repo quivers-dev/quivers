@@ -4,15 +4,24 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from itertools import chain
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import MonadicProgram
+from quivers.effects.checked_program import CheckedProgram
+from quivers.effects.interpreter import run_repeated
 from quivers.effects.observation_scoring import observation_scoring
+from quivers.effects.trace_handler import TraceHandler
 from quivers.inference.mcmc.driver import MCMC, MCMCResult
+
+if TYPE_CHECKING:
+    from quivers.inference import _posterior
+else:
+    _posterior = lazy_module("quivers.inference._posterior")
 
 
 type PriorMode = Literal["no", "yes", "only"]
@@ -148,7 +157,11 @@ def prior_draws(
     num_samples : int
         Positive number of independent draws under the ancestral method.
     seed : int
-        Isolated CPU random stream; the caller's state is restored.
+        Isolated CPU random stream; the caller's state is restored. Each
+        site takes all ``num_samples`` of its draws from the stream at
+        once, in site order, so the same seed and ``num_samples``
+        reproduce the draws exactly, and a run of more draws does not
+        extend a run of fewer.
     method : {"ancestral"} or MCMC
         Independent forward sampling, or a configured Markov-chain driver for
         priors containing explicit potentials. The latter retains its budgets.
@@ -166,12 +179,10 @@ def prior_draws(
     TypeError
         If an unsupported sampling method is requested.
     """
-    from quivers.inference._posterior import collect_site_draws, sample_count
     from quivers.inference._prior_projection import project_prior_sites
     from quivers.inference._response import response_rng
     from quivers.inference.mcmc.driver import MCMC
     from quivers.inference.registry import _require_one_run, _trace_latent_values
-    from quivers.inference.trace import trace
 
     if method != "ancestral" and not isinstance(method, MCMC):
         raise TypeError("prior method must be 'ancestral' or a configured MCMC driver")
@@ -180,7 +191,7 @@ def prior_draws(
     with observation_scoring(False):
         if isinstance(method, MCMC):
             return method.run(project_prior_sites(model), input, data)
-        count = sample_count(num_samples)
+        count = _posterior.sample_count(num_samples)
         projected = _ancestral_program(model)
         with (
             response_rng(
@@ -191,20 +202,21 @@ def prior_draws(
             ),
             torch.no_grad(),
         ):
-
-            def values():
-                """Yield one independent constrained joint draw.
-
-                Yields
-                ------
-                dict[str, torch.Tensor]
-                    Named latent values without the program run axis.
-                """
-                for _ in range(count):
-                    recorded = trace(projected, input, data)
-                    yield _trace_latent_values(recorded)
-
-            samples = collect_site_draws(values(), (1, count))
+            with TraceHandler() as handler:
+                if isinstance(projected, CheckedProgram):
+                    # Checked programs execute their own computation rather
+                    # than the native step interpreter. Put the independent
+                    # draws on its run axis so the handler merges the trace.
+                    batch = input.expand(count, *input.shape[1:])
+                    projected.rsample(batch, observations=data)
+                else:
+                    run_repeated(projected, input, count, data, by_run=True)
+            samples = {
+                name: value.unsqueeze(0)
+                for name, value in _trace_latent_values(
+                    handler.trace, runs=count
+                ).items()
+            }
     return PriorDraws(samples=samples, num_samples=count)
 
 

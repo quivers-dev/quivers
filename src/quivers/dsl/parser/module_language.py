@@ -22,12 +22,14 @@ from quivers.dsl.ast_nodes.module_language import (
     ModuleParameter,
     ModulePath,
     ModuleSeal,
+    ModuleSpec,
     QiecComputationSpec,
     QiecFamilySpec,
     RelationSpec,
     SharingConstraint,
     SignatureDecl,
     SignatureExpr,
+    SignatureInclude,
 )
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.parser._helpers import _field_text, _required_field
@@ -55,9 +57,12 @@ MODULE_LANGUAGE_KINDS = frozenset(
         "family_spec",
         "computation_spec",
         "deduction_spec",
+        "module_spec",
+        "signature_include",
     }
 )
-"""The statement kinds this module walks."""
+"""The statement kinds this module walks (``program_spec`` shares the
+program header walker of `quivers.dsl.parser.statements`)."""
 
 type StatementWalker = Callable[[_Tree, str], Statement | list[Statement]]
 """Walks one statement vertex, as the statement dispatcher does."""
@@ -309,6 +314,20 @@ def walk_module_language_statement(
             result_type=_walk_type(t, _required_field(t, vid, "result")),
             effects=_walk_effect_row(t, _required_field(t, vid, "row")),
             docs=_docs(t, vid),
+            line=line,
+            col=col,
+        )
+    if kind == "module_spec":
+        return ModuleSpec(
+            name=_field_text(t, vid, "name"),
+            signature=walk_signature_expr(t, _required_field(t, vid, "signature")),
+            docs=_docs(t, vid),
+            line=line,
+            col=col,
+        )
+    if kind == "signature_include":
+        return SignatureInclude(
+            signature=walk_signature_expr(t, _required_field(t, vid, "signature")),
             line=line,
             col=col,
         )

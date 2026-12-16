@@ -38,7 +38,7 @@ and the tails allow large effects.
 # each a host vector over Resp, so the linear predictor is the
 # dense inner product of every row with the full coefficient
 # vector. The non-centered product tau * lambda * z has the
-# horseshoe marginal for beta_p without a closed-form density.
+# horseshoe marginal for beta_p, and keeps tau and lambda_p as sites.
 #
 # Reference: [Carvalho, Polson, and Scott 2010](https://doi.org/10.1093/biomet/asq017).
 

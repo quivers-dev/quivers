@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from enum import Enum
 from fractions import Fraction
+from types import MappingProxyType
 from typing import cast
 
 import didactic.api as dx
@@ -48,6 +49,7 @@ type _Part = (
     | list[_Part]
     | frozenset[_Part]
     | dict[_Part, _Part]
+    | MappingProxyType[_Part, _Part]
     | dx.Model
 )
 """What a lowering is made of."""
@@ -144,6 +146,15 @@ class _Walk:
                 )
             )
             return value if unchanged else dict(pairs)
+        if type(value) is MappingProxyType:
+            pairs = [(self.value(key), self.value(item)) for key, item in value.items()]
+            unchanged = all(
+                new_key is key and new_item is item
+                for (new_key, new_item), (key, item) in zip(
+                    pairs, value.items(), strict=True
+                )
+            )
+            return value if unchanged else MappingProxyType(dict(pairs))
         if isinstance(value, dx.Model):
             fields = {
                 name: self.value(getattr(value, name))

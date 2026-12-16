@@ -4,6 +4,7 @@ A call projects to compiled steps when the callee's body can be stated as
 a fixed chain of steps:
 
 * pure calls nested inside pure callees are inlined in turn;
+* checked pure calls can specialize static binders and known constructors.
 * an ``if`` between pure branches is ``select`` of its branches;
 * a callee whose only requests are the program's ``Random`` and
   ``Score`` runs in place, its sites named ``binder$label``;
@@ -143,6 +144,127 @@ def test_nested_calls_have_the_oracles_gradient() -> None:
     expected = torch.autograd.grad(_nested_oracle(a64, s64, False), (a64, s64))
     for grad, value in zip(grads, expected, strict=True):
         assert float(grad) == pytest.approx(float(value), rel=1e-5, abs=1e-5)
+
+
+_PHASE_OPERATIONS = """
+export family Phase : Type
+    constructor Causal : Phase
+    constructor ZeroPhase : Phase
+
+export define phase_for(value : Real) : Phase !{} =
+    if value < 0.0 then
+        return Causal
+    else
+        return ZeroPhase
+
+export define apply[n : Nat](x : Real[Fin n], phase : Phase) : Real[Fin n] !{} =
+    case phase
+        Causal =>
+            return for i : Fin n. x[i] * 2.0
+        ZeroPhase =>
+            return for i : Fin n. 1.0 - x[i] * 3.0
+
+export define apply_pair(x : Real[Fin 2], phase : Phase) : Real[Fin 2] !{} =
+    apply[2](x, phase)
+"""
+
+_PHASE_CONSUMER = """
+import filters.phase as F
+
+object Run : FinSet 1
+object Result : Real {n}
+
+program transformed (signal : Real[Fin {n}]{parameters}) : Run -> Result
+    {body}
+    return response
+
+export transformed
+"""
+
+
+def test_a_qualified_pure_call_specializes_size_and_phase() -> None:
+    modules = {"filters.phase": _PHASE_OPERATIONS}
+    for size, phase, callee in (
+        (2, "Causal", "F.apply[2]"),
+        (3, "ZeroPhase", "F.apply[3]"),
+        (2, "ZeroPhase", "F.apply[2]"),
+        (2, "Causal", "F.apply_pair"),
+        (2, "Causal", "F.apply[2]"),
+    ):
+        loaded = loads(
+            _PHASE_CONSUMER.format(
+                n=size,
+                parameters="",
+                body=f"let response <- {callee}(signal + signal, F.{phase})",
+            ),
+            modules=modules,
+        )
+        program = loaded.morphism
+        assert type(program) is MonadicProgram
+        x = torch.linspace(-0.25, 0.5, size, dtype=_F64, requires_grad=True)
+        actual = program.rsample(
+            torch.zeros(1, 1, dtype=_F64), observations={"signal": x}
+        ).reshape(size)
+        oracle = 4.0 * x if phase == "Causal" else 1.0 - 6.0 * x
+        torch.testing.assert_close(actual, oracle, rtol=1e-12, atol=1e-12)
+        weights = torch.arange(1, size + 1, dtype=_F64)
+        gradient = torch.autograd.grad(actual, x, weights)[0]
+        expected = torch.autograd.grad(oracle, x, weights)[0]
+        torch.testing.assert_close(gradient, expected, rtol=1e-12, atol=1e-12)
+        reference = loaded.run("transformed", data={"signal": tuple(x.tolist())})
+        torch.testing.assert_close(torch.as_tensor(reference.value, dtype=_F64), oracle)
+
+
+def test_a_dynamic_phase_call_uses_checked_execution() -> None:
+    source = _PHASE_CONSUMER.format(
+        n=2,
+        parameters=", phase : F.Phase",
+        body="let response <- F.apply[2](signal, phase)",
+    )
+    source += """
+define choose_phase(control : Real) : F.Phase !{} =
+    F.phase_for(control)
+"""
+    loaded = loads(source, modules={"filters.phase": _PHASE_OPERATIONS})
+    program = loaded.morphism
+    assert isinstance(program, CheckedProgram)
+    assert "constructor known where it is analyzed" in str(program.refusal)
+    x = torch.tensor([-0.25, 0.5], dtype=_F64)
+    for control, expected in ((-1.0, 2.0 * x), (1.0, 1.0 - 3.0 * x)):
+        phase = loaded.run("choose_phase", control).value
+        actual = program.rsample(
+            torch.zeros(1, 1, dtype=_F64),
+            observations={"signal": x, "phase": phase},
+        )
+        torch.testing.assert_close(actual.reshape(2), expected, rtol=1e-12, atol=1e-12)
+
+
+def test_an_effectful_static_call_uses_checked_execution() -> None:
+    source = _PHASE_CONSUMER.format(
+        n=2,
+        parameters="",
+        body="let response <- scored[2](signal, F.Causal)",
+    )
+    source += """
+instance score : Score
+
+define scored[n : Nat](x : Real[Fin n], phase : F.Phase) : Real[Fin n] !{score} =
+    perform score.add(weight(-0.25))
+    let result <- F.apply[n](x, phase)
+    return result
+"""
+    loaded = loads(source, modules={"filters.phase": _PHASE_OPERATIONS})
+    program = loaded.morphism
+    assert isinstance(program, CheckedProgram)
+    assert "passes static arguments" in str(program.refusal)
+    x = torch.tensor([-0.25, 0.5], dtype=_F64)
+    joint = program.log_joint(torch.zeros(1, 1, dtype=_F64), {"signal": x})
+    torch.testing.assert_close(joint, torch.full_like(joint, -0.25), rtol=0, atol=0)
+    reference = loaded.run("transformed", data={"signal": tuple(x.tolist())})
+    assert reference.log_joint == -0.25
+    torch.testing.assert_close(
+        torch.as_tensor(reference.value, dtype=_F64), 2.0 * x, rtol=0, atol=0
+    )
 
 
 NESTED_LINE = """

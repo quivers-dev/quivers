@@ -102,7 +102,7 @@ def _inputs(seed: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
 def _given(
     binding: str, o: torch.Tensor, matrix: torch.Tensor
 ) -> dict[str, torch.Tensor]:
-    given = {f"o@{t}": o[:, t] for t in range(T)}
+    given = {"o": o}
     if binding == "host matrix":
         given["M"] = matrix
     return given
@@ -155,7 +155,7 @@ def test_compiled_runtime_matches_the_torch_oracle(binding: str, position: str) 
         binding
     ]
     states = (
-        [recorded.sites[f"s@{t}"].value.reshape(2).double() for t in range(T)]
+        list(recorded.sites["s"].value[0].double().unbind())
         if position == "sample"
         else []
     )
@@ -199,7 +199,7 @@ def test_reference_machine_matches_the_torch_oracle(
     else:
         sites[_name(binding)] = _host(value.tolist())
     if position == "sample":
-        sites.update({f"s@{t}": _host(states[t].tolist()) for t in range(T)})
+        sites["s"] = tuple(_host(state.tolist()) for state in states)
     run = program.run("model", data=data, sites=sites, seed=0)
     expected = _oracle(binding, position, x.double(), o.double(), value, states)
     assert run.log_joint == pytest.approx(float(expected), rel=1e-9)
@@ -308,11 +308,12 @@ def _exact_posterior(
 def test_the_latent_registry_holds_every_position() -> None:
     x, o = _gaussian_data()
     model = loads(GAUSSIAN).morphism
-    observations = {f"o@{t}": o[:, t] for t in range(STEPS)}
+    observations = {"o": o}
     registry = LatentRegistry.from_trace(
         model, trace(model, x, observations=observations)
     )
-    assert registry.names == ("b", "s@0", "s@1", "s@2", "s@3")
+    assert registry.names == ("b", "s")
+    assert registry["s"].constrained_shape == (STEPS, 1)
 
 
 @pytest.mark.slow
@@ -324,20 +325,16 @@ def test_nuts_recovers_the_exact_posterior_of_the_per_position_sites() -> None:
     # 1 / sqrt(2 * 200) = 0.05, so 4.5 of those is 0.225, rounded to 0.25.
     x, o = _gaussian_data()
     model = loads(GAUSSIAN).morphism
-    observations = {f"o@{t}": o[:, t] for t in range(STEPS)}
+    observations = {"o": o}
     result = MCMC(
         NUTSKernel(), num_warmup=300, num_samples=500, num_chains=2, seed=0
     ).run(model, x, observations)
     mean, sd = _exact_posterior(x, o)
     draws = torch.cat(
-        [result.samples["b"].reshape(-1, 2)]
-        + [result.samples[f"s@{t}"].reshape(-1, 1) for t in range(STEPS)],
+        [result.samples["b"].reshape(-1, 2), result.samples["s"].reshape(-1, STEPS)],
         dim=1,
     ).double()
-    ess = torch.cat(
-        [result.ess["b"].reshape(-1)]
-        + [result.ess[f"s@{t}"].reshape(-1) for t in range(STEPS)]
-    )
+    ess = torch.cat([result.ess["b"].reshape(-1), result.ess["s"].reshape(-1)])
     assert float(ess.min()) >= 200
     assert torch.all((draws.mean(0) - mean).abs() <= 4.5 * sd / math.sqrt(200))
     assert torch.all((draws.std(0) / sd - 1.0).abs() <= 0.25)
@@ -351,10 +348,10 @@ def test_svi_recovers_the_exact_posterior_mean_of_the_per_position_sites() -> No
     # posterior sd; the tolerance, fixed before running, is 0.2 sd.
     x, o = _gaussian_data()
     model = loads(GAUSSIAN).morphism
-    observations = {f"o@{t}": o[:, t] for t in range(STEPS)}
+    observations = {"o": o}
     torch.manual_seed(0)
     guide = AutoMultivariateNormalGuide(model, {"o"}, x=x, observations=observations)
-    assert guide.registry.names == ("b", "s@0", "s@1", "s@2", "s@3")
+    assert guide.registry.names == ("b", "s")
     svi = SVI(model, guide, torch.optim.Adam(guide.parameters(), lr=0.02), ELBO())
     iterates: list[torch.Tensor] = []
     for step in range(3000):

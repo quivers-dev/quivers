@@ -113,6 +113,8 @@ from quivers.qiec.terms import (
     Lambda,
     LetRec,
     IndexFold,
+    IndexScan,
+    Loop,
     Traverse,
     RecordConcat,
     RecordDefaults,
@@ -140,6 +142,7 @@ from quivers.qiec.terms import (
     Computation,
     ConstructorValue,
     DistributionValue,
+    BijectorValue,
     EvidenceValue,
     Handle,
     If,
@@ -165,7 +168,7 @@ from quivers.qiec.terms import (
     TableMap,
     Reduction,
     Rowwise,
-    CholeskyFactor,
+    TensorKernel,
     Comprehension,
     LetValue,
     TransportValue,
@@ -183,13 +186,27 @@ from quivers.qiec.canonical import (
     tensor_shape,
     tensor_type,
 )
-from quivers.qiec.families import FAMILIES, DistributionFamily, FamilyParameter
+from quivers.qiec.bijectors import (
+    BijectorEntry,
+    bijection_chain,
+    bijection_shapes,
+    bijector_entry,
+)
+from quivers.qiec.families import (
+    COMPLEX_CONSTRAINTS,
+    FAMILIES,
+    DistributionFamily,
+    FamilyParameter,
+)
 from quivers.qiec.family_shapes import match_family_shapes
+from quivers.qiec.kernel_application import kernel_result_type
 from quivers.qiec.primitives import PRIMITIVES
+from quivers.qiec.tensor_kernels import KernelTypeError
 from quivers.qiec.types import (
     IndexTerm,
     RowField,
     BOOL,
+    COMPLEX,
     product_type,
     INT,
     REAL,
@@ -200,6 +217,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexProduct,
     IndexSum,
     IndexLiteral,
     IndexVariable,
@@ -216,6 +234,7 @@ from quivers.qiec.types import (
     index_sort,
     render_static,
     static_kind,
+    validate_static_argument,
 )
 
 
@@ -480,6 +499,9 @@ class KernelRegistry(QiecModel):
     ----------
     distribution_families
         Compilation-local distribution contracts, extending the builtin table.
+    bijectors
+        The bijectors the module declares, by name, which a bijection's
+        name resolves to before the registered bijectors.
     families
         Indexed data families by identity.
     constructors
@@ -508,6 +530,9 @@ class KernelRegistry(QiecModel):
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    bijectors: Mapping[str, BijectorEntry] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     families: dict[FamilyId, FamilyDecl] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -637,8 +662,8 @@ class KernelRegistry(QiecModel):
             self._record_type_constructors(term.left)
             self._record_type_constructors(term.right)
             return
-        if isinstance(term, IndexSum):
-            for argument in term.terms:
+        if isinstance(term, IndexSum | IndexProduct):
+            for argument in _size_parts(term):
                 self._record_type_constructors(argument)
             return
         if isinstance(term, EffectRef | IndexConstructor):
@@ -685,8 +710,8 @@ class KernelRegistry(QiecModel):
                     f"invalid application of effect interface {term.name!r}"
                 )
             return
-        if isinstance(term, IndexSum):
-            for argument in term.terms:
+        if isinstance(term, IndexSum | IndexProduct):
+            for argument in _size_parts(term):
                 self._validate_effect_references(argument, additional)
             return
         if isinstance(term, TypeApplication | IndexConstructor):
@@ -1582,6 +1607,24 @@ def _sort_matches(expected: IndexSort, actual: IndexSort) -> bool:
     return expected == actual
 
 
+def _size_parts(
+    term: IndexSum | IndexProduct,
+) -> tuple[IndexVariable | IndexProduct, ...]:
+    """The immediate parts of a size polynomial: summands or factors.
+
+    Parameters
+    ----------
+    term : IndexSum or IndexProduct
+        A size term.
+
+    Returns
+    -------
+    tuple[IndexVariable | IndexProduct, ...]
+        A sum's summands or a product's factors.
+    """
+    return term.terms if isinstance(term, IndexSum) else term.factors
+
+
 def check_static(
     term: StaticArgument,
     scope: StaticScope | None = None,
@@ -1670,6 +1713,7 @@ def check_static(
                 AbstractAxisExtent,
                 IndexConstructor,
                 IndexSum,
+                IndexProduct,
                 ShapeIndex,
             )
             if not isinstance(term.left, index_nodes) or not isinstance(
@@ -1700,8 +1744,8 @@ def check_static(
             if term.name not in scope.effects:
                 raise KernelError(f"unbound effect variable {term.name!r}")
         return
-    if isinstance(term, IndexSum):
-        for argument in term.terms:
+    if isinstance(term, IndexSum | IndexProduct):
+        for argument in _size_parts(term):
             check_static(argument, scope)
         return
     if isinstance(term, IndexConstructor):
@@ -1816,6 +1860,7 @@ def _check_binder_argument(
                 AbstractAxisExtent,
                 IndexConstructor,
                 IndexSum,
+                IndexProduct,
                 ShapeIndex,
             ),
         ):
@@ -1990,7 +2035,7 @@ def _computation_static_scopes(computation: Computation) -> tuple[StaticScopeId,
         elif isinstance(term, LetRec):
             pending.append(term.body)
             pending.extend(binding.function.body for binding in term.bindings)
-        elif isinstance(term, Traverse):
+        elif isinstance(term, Traverse | Loop):
             pending.append(term.body)
         elif not isinstance(term, Apply):
             raise KernelError(f"unknown computation term {term!r}")
@@ -2016,10 +2061,10 @@ def _static_variable_identities(
     """
     if isinstance(term, TypeVariable | IndexVariable | EffectVariable):
         return (term.identity,) if term.identity is not None else ()
-    if isinstance(term, IndexSum):
+    if isinstance(term, IndexSum | IndexProduct):
         return tuple(
             identity
-            for argument in term.terms
+            for argument in _size_parts(term)
             for identity in _static_variable_identities(argument)
         )
     if isinstance(term, TypeApplication | EffectRef | IndexConstructor):
@@ -2156,9 +2201,10 @@ def _parameter_expectation(
     str | None
         ``None`` when the type fits, else a description of what the
         parameter takes. A ``"sampleable"`` parameter takes any
-        ``Sampleable``; a ``"transform"`` parameter takes a ``String``;
+        ``Sampleable``; a ``"bijection"`` parameter takes a ``Bijection``
+        or a chain of them;
         an integer constraint takes ``Int`` and a Boolean one ``Bool``,
-        otherwise ``Real``; a parameter of rank ``r`` takes that element
+        a complex one ``Complex`` or ``Real``, otherwise ``Real``; a parameter of rank ``r`` takes that element
         under ``r`` dimensions, or, over a plate, a scalar broadcast to
         every position or a tensor whose leading dimensions are a
         suffix of the plate's axes.
@@ -2174,8 +2220,13 @@ def _parameter_expectation(
         ):
             return None
         return "a Sampleable, or a vector of them"
-    if parameter.constraint == "transform":
-        return None if actual == STRING else "a String naming the transforms"
+    if parameter.constraint == "bijection":
+        if bijection_chain(actual) is not None:
+            return None
+        return (
+            "a Bijection, or a tuple of them each taking the shape the one "
+            "before it returns"
+        )
     if parameter.constraint == "numeric":
         if actual in (INT, REAL):
             return None
@@ -2187,18 +2238,21 @@ def _parameter_expectation(
         element: TypeApplication = BOOL
     elif "integer" in parameter.constraint:
         element = INT
+    elif parameter.constraint in COMPLEX_CONSTRAINTS:
+        element = COMPLEX
     else:
         element = REAL
+    fields = (COMPLEX, REAL) if element == COMPLEX else (element,)
     native = min(event_rank, len(plate.event))
     event_batch = plate.event[:-native] if native else plate.event
     axes = tuple(axis.size for axis in (*plate.batch, *event_batch))
-    if actual == element and (
+    if actual in fields and (
         parameter.rank == 0
         or (parameter.scalar_broadcast and (plate.batch or plate.event))
     ):
         return None
     shape = tensor_shape(actual)
-    if shape is not None and shape[0] == element:
+    if shape is not None and shape[0] in fields:
         leading = len(shape[1]) - parameter.rank
         if leading == 0:
             return None
@@ -2273,6 +2327,7 @@ def _plated_sample_type(
             if inner is not None:
                 element = inner
             break
+        element = _pushed_element(value.name, family, argument_types, element)
     inherited: tuple[IndexTerm, ...] = ()
     if family.compositional:
         from quivers.qiec._distribution_axes import distribution_axes
@@ -2771,6 +2826,187 @@ def _infer_distribution(
     return expected
 
 
+def _pushed_element(
+    name: str,
+    family: DistributionFamily,
+    argument_types: Mapping[str, TypeExpr],
+    element: TypeExpr,
+) -> TypeExpr:
+    """The sample type a law pushed through its bijections has.
+
+    Parameters
+    ----------
+    name : str
+        The family's name, for the message.
+    family : DistributionFamily
+        The family, whose ``"bijection"`` parameters map its samples.
+    argument_types : Mapping[str, TypeExpr]
+        The inferred types of the supplied parameters.
+    element : TypeExpr
+        The sample type of the law pushed.
+
+    Returns
+    -------
+    TypeExpr
+        The sample type after every bijection: the element under the
+        last bijection's codomain shape.
+
+    Raises
+    ------
+    KernelError
+        If a bijection takes values of another shape than the law samples.
+    """
+    for parameter in family.parameters:
+        actual = argument_types.get(parameter.name)
+        if parameter.constraint != "bijection" or actual is None:
+            continue
+        chain = bijection_chain(actual)
+        if chain is None:
+            raise KernelError(
+                f"{name} takes a bijection for {parameter.name!r}, not "
+                f"{render_static(actual)}",
+                "qiec-distribution",
+            )
+        mapped, domain, codomain = chain
+        split = tensor_shape(element)
+        scalar, shape = (
+            (split[0], tuple(split[1])) if split is not None else (element, ())
+        )
+        if scalar != mapped or shape != domain:
+            raise KernelError(
+                f"{name} pushes a law sampling {render_static(element)} through "
+                f"a bijection taking {render_static(mapped)} values of shape "
+                f"{render_static(ShapeIndex(dimensions=domain))}",
+                "qiec-distribution",
+            )
+        element = tensor_type(scalar, codomain) if codomain else scalar
+    return element
+
+
+def _infer_bijector(
+    value: BijectorValue,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> TypeExpr:
+    """Check a bijector construction against its registered contract.
+
+    Parameters
+    ----------
+    value : BijectorValue
+        The construction.
+    registry : KernelRegistry
+        Declarations the argument values are checked against.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    TypeExpr
+        The ``Bijection`` type the construction claims, once verified.
+
+    Raises
+    ------
+    KernelError
+        If the bijector is not registered, its parameters are not given
+        in the contract's order, an argument's element or rank does not
+        fit its parameter, or the claimed shapes are not the ones the
+        bijector's shape rule gives.
+    """
+    entry = registry.bijectors.get(value.bijector)
+    if entry is None:
+        try:
+            entry = bijector_entry(value.bijector)
+        except KeyError as error:
+            raise KernelError(str(error.args[0]), "qiec-bijector") from error
+    contract = entry.contract
+    given = tuple(name for name, _ in value.arguments)
+    if given != contract.parameter_names:
+        raise KernelError(
+            f"bijector {value.bijector!r} takes "
+            f"({', '.join(contract.parameter_names)}), given ({', '.join(given)})",
+            "qiec-bijector",
+        )
+    shapes: dict[str, tuple[IndexTerm, ...]] = {}
+    static: dict[str, int] = {}
+    for (name, argument), parameter in zip(
+        value.arguments, contract.parameters, strict=True
+    ):
+        actual = infer_value(argument, registry, context)
+        integral = "integer" in parameter.constraint
+        wanted = INT if integral else REAL
+        split = tensor_shape(actual)
+        element, dimensions = (
+            (split[0], tuple(split[1])) if split is not None else (actual, ())
+        )
+        if element != wanted or len(dimensions) < parameter.rank:
+            raise KernelError(
+                f"parameter {name!r} of bijector {value.bijector!r} has type "
+                f"{render_static(actual)}; it takes a {wanted.constructor.name} of "
+                f"rank {parameter.rank}",
+                "qiec-bijector",
+            )
+        shapes[name] = dimensions[len(dimensions) - parameter.rank :]
+        if (
+            integral
+            and isinstance(argument, LiteralValue)
+            and isinstance(argument.value, int)
+        ):
+            static[name] = argument.value
+    split = bijection_shapes(value.result_type)
+    if split is None or split[0] != REAL:
+        raise KernelError(
+            f"bijector {value.bijector!r} claims {render_static(value.result_type)}, "
+            "not a Bijection of reals",
+            "qiec-bijector",
+        )
+    _, domain, codomain = split
+    source, target = (codomain, domain) if value.inverted else (domain, codomain)
+    try:
+        image = entry.shape(source, shapes, static)
+    except (ValueError, KeyError) as error:
+        raise KernelError(
+            f"bijector {value.bijector!r} does not map values of shape "
+            f"{render_static(ShapeIndex(dimensions=source))}: {error}",
+            "qiec-bijector",
+        ) from error
+    if tuple(image) != tuple(target):
+        raise KernelError(
+            f"bijector {value.bijector!r} maps values of shape "
+            f"{render_static(ShapeIndex(dimensions=source))} to shape "
+            f"{render_static(ShapeIndex(dimensions=tuple(image)))}, not the "
+            f"claimed {render_static(ShapeIndex(dimensions=target))}",
+            "qiec-bijector",
+        )
+    registry.validate_type(value.result_type)
+    _check_static_variable_scope(value.result_type, context, subject="bijection type")
+    return value.result_type
+
+
+def _first_order_record(type_: TypeExpr) -> TypeExpr:
+    """A kernel's record result as row elimination writes it.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        A kernel's result type.
+
+    Returns
+    -------
+    TypeExpr
+        For a closed record, ``Unit`` for no field, the field's type for
+        one, else the product of the fields' first-order types in label
+        order; any other type unchanged.
+    """
+    if not isinstance(type_, RecordType) or not type_.row.closed:
+        return type_
+    fields = tuple(_first_order_record(field.type) for field in type_.row.fields)
+    if not fields:
+        return UNIT
+    if len(fields) == 1:
+        return fields[0]
+    return product_type(*fields)
+
+
 def infer_value(
     value: Value,
     registry: KernelRegistry,
@@ -2924,6 +3160,8 @@ def infer_value(
         return then
     if isinstance(value, DistributionValue):
         return _infer_distribution(value, registry, context)
+    if isinstance(value, BijectorValue):
+        return _infer_bijector(value, registry, context)
     if isinstance(value, ParameterName):
         if not value.owner or not value.member:
             raise KernelError(
@@ -3006,11 +3244,28 @@ def infer_value(
                 f"unknown kernel {value.kernel!r}; the kernels are rbf",
                 "qiec-distribution",
             )
-        if not value.length_scale > 0 or value.jitter < 0:
+        for role, hyperparameter in (
+            ("length scale", value.length_scale),
+            ("amplitude", value.amplitude),
+        ):
+            hyper = infer_value(hyperparameter, registry, context)
+            if hyper != REAL:
+                raise KernelError(
+                    f"a kernel matrix's {role} is a Real, not {hyper!r}",
+                    "qiec-distribution",
+                )
+            if isinstance(hyperparameter, LiteralValue) and not (
+                isinstance(hyperparameter.value, int | float)
+                and hyperparameter.value > 0
+            ):
+                raise KernelError(
+                    f"a kernel matrix needs a positive {role}, not "
+                    f"{hyperparameter.value!r}",
+                    "qiec-distribution",
+                )
+        if value.jitter < 0:
             raise KernelError(
-                "a kernel matrix needs a positive length scale and a "
-                "nonnegative jitter",
-                "qiec-distribution",
+                "a kernel matrix needs a nonnegative jitter", "qiec-distribution"
             )
         expected = tensor_type(REAL, (shape[1][0], shape[1][0]))
         if value.result_type != expected:
@@ -3067,11 +3322,20 @@ def infer_value(
             )
         element = shape[0]
         integral = value.operator in ("sum", "max", "min", "prod")
-        if element != REAL and not (integral and element == INT):
+        # sums, means and products are field operations, so they are
+        # defined on complex tensors; extrema and log-sum-exp need the
+        # ordering that the complex field lacks.
+        additive = value.operator in ("sum", "mean", "prod")
+        if (
+            element != REAL
+            and not (integral and element == INT)
+            and not (additive and element == COMPLEX)
+        ):
             raise KernelError(
                 f"a {value.operator} reduction takes a Real tensor"
                 + (" or an Int tensor" if integral else "")
-                + f", not one of {element!r}",
+                + (" or a Complex tensor" if additive else "")
+                + f", not one of {render_static(element)}",
                 "qiec-primitive",
             )
         if value.operator == "projective_tree_partition" and (
@@ -3106,27 +3370,32 @@ def infer_value(
                 "qiec-primitive",
             )
         return actual
-    if isinstance(value, CholeskyFactor):
-        actual = infer_value(value.value, registry, context)
-        shape = tensor_shape(actual)
-        if (
-            shape is None
-            or shape[0] != REAL
-            or len(shape[1]) < 2
-            or shape[1][-1] != shape[1][-2]
-        ):
-            raise KernelError(
-                "cholesky takes a Real tensor whose last two axes have one "
-                f"extent, not {actual!r}",
-                "qiec-primitive",
-            )
-        if value.result_type != actual:
-            raise KernelError(
-                f"cholesky keeps its argument's type {render_static(actual)}, not the "
-                f"claimed {render_static(value.result_type)}",
-                "qiec-primitive",
-            )
-        return actual
+    if isinstance(value, TensorKernel):
+        operands = tuple(
+            infer_value(argument, registry, context) for argument in value.arguments
+        )
+        for option in value.options:
+            if not isinstance(option.value, bool | int | float | str):
+                validate_static_argument(option.value)
+                _check_static_variable_scope(
+                    option.value, context, subject=f"{value.kernel} option"
+                )
+        try:
+            actual = kernel_result_type(value.kernel, operands, value.options)
+        except KernelTypeError as error:
+            raise KernelError(error.message, error.code) from error
+        registry.validate_type(value.result_type)
+        if value.result_type == actual:
+            return actual
+        if value.result_type == _first_order_record(actual):
+            # After row elimination a record result is the tuple of its
+            # fields in label order, which the machines then hold.
+            return value.result_type
+        raise KernelError(
+            f"{value.kernel} has type {render_static(actual)}, not the claimed "
+            f"{render_static(value.result_type)}",
+            f"kernel:{value.kernel}:result",
+        )
     if isinstance(value, Comprehension):
         if value.binder.type != INT:
             raise KernelError(
@@ -3148,10 +3417,11 @@ def infer_value(
             )
         _check_static_variable_scope(expected, context, subject="comprehension type")
         return expected
-    if isinstance(value, IndexFold):
+    if isinstance(value, IndexFold | IndexScan):
+        subject = "index fold" if isinstance(value, IndexFold) else "index scan"
         if len(value.binders) != 2 or value.binders[1].type != INT:
             raise KernelError(
-                "an index fold binds an accumulator and an Int index",
+                f"an {subject} binds an accumulator and an Int index",
                 "qiec-primitive",
             )
         registry.validate_type(value.result_type)
@@ -3161,16 +3431,25 @@ def infer_value(
             value.body, registry, context.extend(state).extend(value.binders[1])
         )
         for part, found in (("initial value", initial), ("step", body)):
-            if found != state.type or found != value.result_type:
+            if found != state.type:
                 raise KernelError(
-                    f"an index fold's {part} has type {render_static(found)}, and "
+                    f"an {subject}'s {part} has type {render_static(found)}, and "
                     f"its accumulator {render_static(state.type)}",
                     "qiec-primitive",
                 )
-        _check_static_variable_scope(
-            value.result_type, context, subject="index fold type"
+        expected = (
+            state.type
+            if isinstance(value, IndexFold)
+            else _stacked_type(state.type, value.extent)
         )
-        return value.result_type
+        if value.result_type != expected:
+            raise KernelError(
+                f"an {subject} has type {render_static(expected)}, not the claimed "
+                f"{render_static(value.result_type)}",
+                "qiec-primitive",
+            )
+        _check_static_variable_scope(expected, context, subject=f"{subject} type")
+        return expected
     if isinstance(value, LetValue):
         if not value.bindings:
             raise KernelError("a let binds at least one value", "qiec-primitive")
@@ -3963,7 +4242,119 @@ def _infer_computation(
         return _infer_row_or_function_computation(computation, registry, context)
     if isinstance(computation, Traverse):
         return _infer_traverse(computation, registry, context)
+    if isinstance(computation, Loop):
+        return _infer_loop(computation, registry, context)
     raise KernelError(f"unknown computation term {computation!r}")
+
+
+def _stacked_type(element: TypeExpr, extent: IndexTerm) -> TypeExpr:
+    """The type of a tensor of ``element`` values along a new leading axis.
+
+    Parameters
+    ----------
+    element : TypeExpr
+        The type of one entry.
+    extent : IndexTerm
+        The new axis's extent.
+
+    Returns
+    -------
+    TypeExpr
+        ``element[Fin extent]``, or, when ``element`` is itself a tensor,
+        that tensor with ``extent`` prepended to its axes.
+    """
+    inner = tensor_shape(element)
+    if inner is None:
+        return tensor_type(element, (extent,))
+    return tensor_type(inner[0], (extent, *inner[1]))
+
+
+def _infer_loop(
+    computation: Loop,
+    registry: KernelRegistry,
+    context: CheckContext,
+) -> ComputationType:
+    """Check a loop: its body once, at a symbolic index and state.
+
+    The body is checked once with the state and an ``Int`` index in
+    scope, whatever the extent, so the check does not grow with the
+    extent. The body returns the next state, of the state's type; the
+    loop returns the last state, or every state along a new leading axis
+    when it collects them, and its effects are the body's.
+
+    Parameters
+    ----------
+    computation : Loop
+        The loop.
+    registry : KernelRegistry
+        Declarations in scope.
+    context : CheckContext
+        Bindings in scope.
+
+    Returns
+    -------
+    ComputationType
+        The loop's result and the body's effects.
+
+    Raises
+    ------
+    KernelError
+        If the binders are not a state and an ``Int`` index, the initial
+        value or the body's result has another type than the state, or the
+        claimed result type is not the state's (or the stacked states').
+    """
+    if len(computation.binders) != 2 or computation.binders[1].type != INT:
+        raise KernelError("a loop binds a state and an Int index", "qiec-primitive")
+    if (computation.extent is None) == (computation.count is None):
+        raise KernelError(
+            "a loop's trip count is either its extent or its count, not both "
+            "or neither",
+            "qiec-primitive",
+        )
+    if computation.count is not None:
+        count = infer_value(computation.count, registry, context)
+        if count != INT:
+            raise KernelError(
+                f"a loop's count has type {render_static(count)}, not Int",
+                "qiec-primitive",
+            )
+        if computation.collect:
+            raise KernelError(
+                "a loop whose trip count is known only when it runs returns "
+                "its final state; it does not collect its states",
+                "qiec-primitive",
+            )
+    registry.validate_type(computation.result_type)
+    state, index = computation.binders
+    initial = infer_value(computation.initial, registry, context)
+    if initial != state.type:
+        raise KernelError(
+            f"a loop's initial value has type {render_static(initial)}, and its "
+            f"state {render_static(state.type)}",
+            "qiec-primitive",
+        )
+    body = _infer_computation(
+        computation.body, registry, context.extend(state).extend(index)
+    )
+    if body.result != state.type:
+        raise KernelError(
+            f"a loop's step returns {render_static(body.result)}, and its state "
+            f"has type {render_static(state.type)}",
+            "qiec-primitive",
+        )
+    expected = (
+        _stacked_type(state.type, computation.extent)
+        if computation.collect and computation.extent is not None
+        else state.type
+    )
+    if computation.result_type != expected:
+        raise KernelError(
+            f"loop has type {render_static(expected)}, not the claimed "
+            f"{render_static(computation.result_type)}",
+            "qiec-primitive",
+        )
+    _check_static_variable_scope(expected, context, subject="loop type")
+    return _checked_computation_type(body.effects, expected, registry, context)
 
 
 def _infer_traverse(
@@ -5080,7 +5471,7 @@ def resumption_use(computation: Computation) -> ResumptionUse:
         return NEVER
     if isinstance(computation, LetRec):
         return resumption_use(computation.body)
-    if isinstance(computation, Traverse):
+    if isinstance(computation, Traverse | Loop):
         # the body runs once per index, any number of times
         body = resumption_use(computation.body)
         return body.then(body)

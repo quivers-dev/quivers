@@ -14,6 +14,9 @@ marker filter for the current invocation.
 Every test runs with its own user configuration directory, so a command
 that makes the user's cache signing key or REPL history writes under the
 session's temporary directory, never the user's own.
+
+A test that leaves torch's global grad mode other than it found it
+fails, and the mode is restored for the tests after it.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+import torch
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -42,6 +46,26 @@ def _user_configuration(
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config")))
         yield
+
+
+@pytest.fixture(autouse=True)
+def _grad_mode_kept() -> Iterator[None]:
+    """Fail a test that leaves the global grad mode changed.
+
+    Yields
+    ------
+    None
+        While the test runs.
+    """
+    enabled = torch.is_grad_enabled()
+    yield
+    left = torch.is_grad_enabled()
+    if left != enabled:
+        torch.set_grad_enabled(enabled)
+        pytest.fail(
+            f"the test left grad mode {'enabled' if left else 'disabled'}, "
+            f"where it began {'enabled' if enabled else 'disabled'}"
+        )
 
 
 def pytest_addoption(parser):

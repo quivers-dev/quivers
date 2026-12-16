@@ -27,6 +27,9 @@ A package is a directory with a ``qvr.toml`` manifest::
     norms = { path = "data/norms.csv" }
     ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/ewt" }
 
+    [workspaces]
+    grammars = { version = "0.1.0", workspace = "@quivers.dev/grammars" }
+
 The package's name is the first segment of every module path it provides,
 so the modules of two packages never share a path. ``modules`` lists the
 modules other packages may import; the package's other modules are private
@@ -47,6 +50,26 @@ Layers collection: the record's AT-URI, in DID form, and ``path``, a local
 Lairs dataset directory holding it (``lairs pull``), read at its complete
 dataset pin or at the full commit ``revision`` names. ``qvr lock`` pins
 each entry's content by its BLAKE3 digest.
+
+``workspaces`` lists the published workspaces the package depends on, keyed
+by a local label: ``version`` is the minimum workspace release, and
+``workspace`` a reference ``@<handle-or-did>/<name>`` to the workspace its
+publisher's repository holds. Resolution selects one release of each
+workspace by minimal version selection and expands it into one requirement
+per member, the member's pinned version being its minimum, so the package
+depends on every member.
+
+A directory holding several packages may have a workspace manifest,
+``qvr-workspace.toml``, listing them::
+
+    [workspace]
+    members = ["packages/grammar", "packages/ccg"]
+
+    [workspaces]
+    recordings = { version = "0.1.0", workspace = "@quivers.dev/recordings" }
+
+Its ``[workspaces]`` table applies to every member, as if each member's
+manifest declared it (`read_member_manifest`).
 """
 
 from __future__ import annotations
@@ -75,6 +98,9 @@ DEFAULT_INDEX_URL = "at://did:plc:f5ikyd5ukm7tugfwrqb5mbpq"
 
 LOCKFILE_NAME = "qvr.lock"
 """The lockfile's file name, beside the manifest."""
+
+WORKSPACE_MANIFEST_NAME = "qvr-workspace.toml"
+"""The workspace manifest's file name, in the directory above its members."""
 
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _RECORD_URI = re.compile(
@@ -280,6 +306,40 @@ class DataSpec(dx.Model):
     source: DataSource
 
 
+class WorkspaceDependency(dx.Model):
+    """A dependency on every member of a published workspace.
+
+    Attributes
+    ----------
+    label : str
+        The key of the entry in the ``[workspaces]`` table, local to the
+        manifest (a workspace may share its name with one of its members).
+    publisher : str
+        The workspace publisher's DID or handle; ``qvr lock`` resolves a
+        handle to a DID once and records the DID.
+    name : str
+        The workspace's name, the record key of its workspace record.
+    minimum : Version
+        The workspace release the dependent was built against; any later
+        release on its compatibility line satisfies it.
+    """
+
+    label: str
+    publisher: str
+    name: str
+    minimum: Version
+
+    def reference(self) -> str:
+        """The workspace as a reference.
+
+        Returns
+        -------
+        str
+            ``@<publisher>/<name>``.
+        """
+        return f"@{self.publisher}/{self.name}"
+
+
 class Feature(dx.Model):
     """A named selection of optional dependencies and modules."""
 
@@ -320,6 +380,8 @@ class Manifest(dx.Model):
         The selected features of a projected manifest.
     disabled_modules : tuple[str, ...]
         Modules excluded by the feature selection.
+    workspaces : tuple[WorkspaceDependency, ...]
+        The workspace dependencies, by label.
     """
 
     name: str
@@ -331,6 +393,7 @@ class Manifest(dx.Model):
     dependencies: tuple[Dependency, ...] = ()
     indexes: tuple[IndexSpec, ...] = ()
     data: tuple[DataSpec, ...] = ()
+    workspaces: tuple[WorkspaceDependency, ...] = ()
     features: tuple[Feature, ...] = ()
     active_features: tuple[str, ...] | None = None
     disabled_modules: tuple[str, ...] = ()
@@ -403,6 +466,25 @@ class Manifest(dx.Model):
         for dependency in self.dependencies:
             if dependency.name == name:
                 return dependency
+        return None
+
+    def workspace(self, label: str) -> WorkspaceDependency | None:
+        """The workspace dependency of a label.
+
+        Parameters
+        ----------
+        label : str
+            The key of the entry in ``[workspaces]``.
+
+        Returns
+        -------
+        WorkspaceDependency | None
+            The dependency, or ``None`` when the manifest declares none of
+            that label.
+        """
+        for workspace in self.workspaces:
+            if workspace.label == label:
+                return workspace
         return None
 
     def index_url(self, name: str) -> str:
@@ -542,6 +624,46 @@ def _dependency(name: str, value: TomlValue, where: str) -> Dependency:
         )
     index = _string(value, "index", here) if "index" in value else ""
     return Dependency(name=name, source=IndexSource(index=index, minimum=minimum))
+
+
+def _workspace_dependency(
+    label: str, value: TomlValue, where: str
+) -> WorkspaceDependency:
+    here = f"{where}: workspaces.{label}"
+    if not _NAME.fullmatch(label):
+        raise ManifestError(
+            f"{here}: a workspace label is a lowercase identifier (letters, digits, "
+            "underscores)"
+        )
+    if not isinstance(value, dict):
+        raise ManifestError(
+            f"{here} must be a table naming a workspace and its minimum release, "
+            'e.g. { version = "0.1.0", workspace = "@quivers.dev/grammars" }'
+        )
+    _refuse_unknown(value, ("version", "workspace"), here)
+    for key in ("version", "workspace"):
+        if key not in value:
+            raise ManifestError(f"{here} must give {key}")
+    try:
+        minimum = parse_requirement(_string(value, "version", here))
+    except VersionError as error:
+        raise ManifestError(f"{here}: {error}") from error
+    try:
+        publisher, name = parse_package_reference(_string(value, "workspace", here))
+    except ValueError as error:
+        raise ManifestError(f"{here}.workspace: {error}") from error
+    return WorkspaceDependency(
+        label=label, publisher=publisher, name=name, minimum=minimum
+    )
+
+
+def _workspace_dependencies(
+    document: Mapping[str, TomlValue], where: str
+) -> tuple[WorkspaceDependency, ...]:
+    return tuple(
+        _workspace_dependency(label, value, where)
+        for label, value in sorted(_table(document, "workspaces", where).items())
+    )
 
 
 def _inside(path: str, where: str) -> str:
@@ -690,7 +812,16 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         raise ManifestError(f"{where}: {error}") from error
     _refuse_unknown(
         document,
-        ("package", "holes", "links", "dependencies", "indexes", "data", "features"),
+        (
+            "package",
+            "holes",
+            "links",
+            "dependencies",
+            "indexes",
+            "data",
+            "features",
+            "workspaces",
+        ),
         where,
     )
     package = _table(document, "package", where)
@@ -810,6 +941,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         dependencies=tuple(dependencies),
         indexes=tuple(indexes),
         data=data,
+        workspaces=_workspace_dependencies(document, where),
         features=_features(
             _table(document, "features", where),
             name,
@@ -870,6 +1002,235 @@ def find_package_root(start: Path) -> Path | None:
     return None
 
 
+class WorkspaceManifest(dx.Model):
+    """A parsed ``qvr-workspace.toml``.
+
+    Attributes
+    ----------
+    members : tuple[str, ...]
+        The member package directories, relative to the workspace's
+        directory, as written.
+    workspaces : tuple[WorkspaceDependency, ...]
+        The workspace dependencies every member declares, by label.
+    """
+
+    members: tuple[str, ...]
+    workspaces: tuple[WorkspaceDependency, ...] = ()
+
+
+def parse_workspace_manifest(
+    text: str, *, where: str = WORKSPACE_MANIFEST_NAME
+) -> WorkspaceManifest:
+    """Read a workspace manifest from its text.
+
+    Parameters
+    ----------
+    text : str
+        The TOML text.
+    where : str
+        The file name diagnostics name.
+
+    Returns
+    -------
+    WorkspaceManifest
+        The workspace manifest.
+
+    Raises
+    ------
+    ManifestError
+        If the text is not TOML, a key is unknown, ``members`` is not a
+        nonempty list of directories, or a ``[workspaces]`` entry is
+        malformed.
+    """
+    try:
+        document: dict[str, TomlValue] = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ManifestError(f"{where}: {error}") from error
+    _refuse_unknown(document, ("workspace", "workspaces"), where)
+    table = _table(document, "workspace", where)
+    _refuse_unknown(table, ("members",), f"{where}: workspace")
+    members = table.get("members")
+    if (
+        not isinstance(members, list)
+        or not members
+        or not all(isinstance(member, str) and member for member in members)
+    ):
+        raise ManifestError(
+            f"{where}: workspace.members must be a nonempty list of directories"
+        )
+    return WorkspaceManifest(
+        members=tuple(str(member) for member in members),
+        workspaces=_workspace_dependencies(document, where),
+    )
+
+
+def read_workspace_manifest(root: Path) -> WorkspaceManifest:
+    """Read the workspace manifest of a directory.
+
+    Parameters
+    ----------
+    root : Path
+        The directory holding ``qvr-workspace.toml``.
+
+    Returns
+    -------
+    WorkspaceManifest
+        Its workspace manifest.
+
+    Raises
+    ------
+    ManifestError
+        If the directory has no workspace manifest or it is malformed.
+    """
+    path = root / WORKSPACE_MANIFEST_NAME
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ManifestError(f"{path}: {error}") from error
+    return parse_workspace_manifest(text, where=str(path))
+
+
+def find_workspace_root(start: Path) -> Path | None:
+    """The nearest directory at or above a path that holds a workspace manifest.
+
+    Parameters
+    ----------
+    start : Path
+        A file or directory.
+
+    Returns
+    -------
+    Path | None
+        The workspace's directory, or ``None`` when no directory above has a
+        ``qvr-workspace.toml``.
+    """
+    current = start.resolve()
+    return next(
+        (
+            root
+            for root in (current, *current.parents)
+            if (root / WORKSPACE_MANIFEST_NAME).is_file()
+        ),
+        None,
+    )
+
+
+def inherit_workspaces(
+    manifest: Manifest, inherited: tuple[WorkspaceDependency, ...], *, where: str
+) -> Manifest:
+    """Add a workspace manifest's workspace dependencies to a member's manifest.
+
+    A label the member also declares must name the same workspace; the two
+    entries are then one requirement on its larger minimum, which minimal
+    version selection would select anyway.
+
+    Parameters
+    ----------
+    manifest : Manifest
+        The member's own manifest.
+    inherited : tuple[WorkspaceDependency, ...]
+        The workspace manifest's ``[workspaces]`` entries.
+    where : str
+        The workspace manifest's file, for diagnostics.
+
+    Returns
+    -------
+    Manifest
+        The manifest with every inherited entry.
+
+    Raises
+    ------
+    ManifestError
+        If a label names two workspaces, or two minima on different
+        compatibility lines.
+    """
+    merged = {workspace.label: workspace for workspace in manifest.workspaces}
+    for workspace in inherited:
+        own = merged.get(workspace.label)
+        if own is None:
+            merged[workspace.label] = workspace
+            continue
+        here = f"{where}: workspaces.{workspace.label}"
+        if own.reference() != workspace.reference():
+            raise ManifestError(
+                f"{here} names {workspace.reference()}, but package {manifest.name} "
+                f"gives the label to {own.reference()}"
+            )
+        if not own.minimum.compatible(workspace.minimum):
+            raise ManifestError(
+                f"{here} requires {workspace.minimum.render_line()} of "
+                f"{workspace.reference()}, but package {manifest.name} requires "
+                f"{own.minimum.render_line()}"
+            )
+        if workspace.minimum.key() > own.minimum.key():
+            merged[workspace.label] = own.with_(minimum=workspace.minimum)
+    return manifest.with_(workspaces=tuple(merged[label] for label in sorted(merged)))
+
+
+def read_member_manifest(directory: Path) -> Manifest:
+    """Read a package's manifest with what its workspace manifest adds.
+
+    The nearest ``qvr-workspace.toml`` at or above the package applies when
+    it lists the package's directory among its members; its
+    ``[workspaces]`` entries then join the package's own
+    (`inherit_workspaces`). Any other package reads as `read_manifest`
+    reads it.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's directory.
+
+    Returns
+    -------
+    Manifest
+        Its manifest.
+
+    Raises
+    ------
+    ManifestError
+        If either manifest is malformed.
+    """
+    return with_member_workspaces(read_manifest(directory), directory)
+
+
+def with_member_workspaces(manifest: Manifest, directory: Path) -> Manifest:
+    """Add what a package's workspace manifest adds to its parsed manifest.
+
+    Parameters
+    ----------
+    manifest : Manifest
+        The package's own manifest, as parsed.
+    directory : Path
+        The package's directory.
+
+    Returns
+    -------
+    Manifest
+        The manifest with the ``[workspaces]`` entries of the nearest
+        ``qvr-workspace.toml`` listing the directory as a member, or the
+        manifest itself when there is none.
+
+    Raises
+    ------
+    ManifestError
+        If the workspace manifest is malformed or conflicts with the
+        package's own entries.
+    """
+    root = find_workspace_root(directory)
+    if root is None:
+        return manifest
+    resolved = directory.resolve()
+    workspace = read_workspace_manifest(root)
+    if not workspace.workspaces or not any(
+        (root / member).resolve() == resolved for member in workspace.members
+    ):
+        return manifest
+    return inherit_workspaces(
+        manifest, workspace.workspaces, where=str(root / WORKSPACE_MANIFEST_NAME)
+    )
+
+
 __all__ = [
     "DataSource",
     "DataSpec",
@@ -889,7 +1250,16 @@ __all__ = [
     "PackageSource",
     "PathSource",
     "TomlValue",
+    "WORKSPACE_MANIFEST_NAME",
+    "WorkspaceDependency",
+    "WorkspaceManifest",
     "find_package_root",
+    "find_workspace_root",
+    "inherit_workspaces",
     "parse_manifest",
+    "parse_workspace_manifest",
     "read_manifest",
+    "read_member_manifest",
+    "read_workspace_manifest",
+    "with_member_workspaces",
 ]

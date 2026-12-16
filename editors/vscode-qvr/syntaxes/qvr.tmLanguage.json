@@ -97,6 +97,9 @@
       "include": "#weighted-total"
     },
     {
+      "include": "#keyword-law-declaration"
+    },
+    {
       "include": "#keyword-relation-declaration"
     },
     {
@@ -591,6 +594,15 @@
         }
       }
     },
+    "keyword-law-declaration": {
+      "comment": "distribution and bijector are keywords only where a declaration starts.",
+      "match": "^\\s*(distribution|bijector)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*[\\[(])",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.qvr"
+        }
+      }
+    },
     "keyword-relation-declaration": {
       "match": "^\\s*(relation)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\[\\s*algebra)",
       "captures": {
@@ -673,7 +685,7 @@
     },
     "builtin-function": {
       "name": "support.function.builtin.qvr",
-      "match": "\\b(?:Deduction|FreeMonoid|FreeResiduated|abs|acos|acosh|asin|asinh|atan|atanh|cap|ccg|ceil|change_base|chart_fold|cholesky|concat|cos|cosh|cumsum|cup|curry_left|curry_right|dagger|digamma|directed_tree_log_partition|dpp_log_prob|elu|erf|erfc|erfinv|exp|expm1|fan|filter|floor|fold|freeze|from_data|gelu|identity|int|interval_upper|lambek|layer_norm|length|lgamma|log|log10|log1mexp|log1p|log2|log_mass|log_ndtr|log_prob|log_probability|log_softmax|logsigmoid|logsumexp|logsumexp_over|map|matmul|max|mean|min|mish|normalize|observation_status|observation_weight|parser|positive_parameter|pow|prod|projective_tree_partition|real|reciprocal|relu|relu6|repeat|rms_norm|round|rsqrt|scale_weight|scan|select|selu|sigmoid|sign|silu|sin|sinh|slice|softmax|softplus|softsign|sort|sqrt|square|stack|string|string_compare|string_hash|sum|tan|tanh|trace|traverse|trunc|weight|weight_value)\\b"
+      "match": "\\b(?:Deduction|FreeMonoid|FreeResiduated|abs|acos|acosh|adjoint|amax|amin|analytic|ar_to_pacf|arg|argmax|argmin|argsort|arma_autocovariance|arma_log_density|arma_log_spectral_density|asin|asinh|assoc_legendre|assoc_legendre_normalized|assoc_legendre_table|atan|atanh|bernstein|bernstein_basis|betainc|betaincc|bspline_basis|cap|ccg|ceil|change_base|chart_fold|chebyshev_t|chebyshev_u|cholesky|cholesky_solve|cis|compact|complex|concat|cond|conj|connected_components|convolve|correlate|cos|cosh|cummax|cummin|cumprod|cumsum|cup|curry_left|curry_right|cyclic_bspline_basis|dagger|det|dft|dft_frequencies|diag|diagonal|digamma|directed_tree_log_partition|dpp_log_prob|dpss|eigh|eigvalsh|elu|erf|erfc|erfcx|erfinv|exp|expm|expm1|fan|filter|filtfilt|finite|flatten|flip|floor|fold|fourier_basis|freeze|from_data|gammainc|gammaincc|gather|gauss_hermite|gauss_jacobi|gauss_laguerre|gauss_legendre|gegenbauer|gelu|glu|gmrf_log_density|hermite|hermite_e|i0|i0e|i1|i1e|identity|idft|im|int|interpolate|interval_upper|inverse|irdft|ispline_basis|jacobi|kaiser_taper|kalman_predict|kalman_predict_factor|kalman_update|kalman_update_factor|kron|laguerre|lambek|layer_norm|legendre|legendre_table|length|lfilter|lfilter_zi|lgamma|log|log10|log1mexp|log1p|log1pexp|log2|log_add|log_betainc|log_betaincc|log_diff|log_gammainc|log_gammaincc|log_mass|log_ndtr|log_prob|log_probability|log_softmax|logdet_pd|logm_spd|logsigmoid|logsumexp|logsumexp_over|lstsq|map|matmul|matrix_norm|matrix_power|matrix_rank|max|mean|median|min|mish|mspline_basis|natural_spline_basis|ndtr|ndtri|normalize|observation_status|observation_weight|odeint|ordered_window_sum|outer|pacf_to_ar|pacf_to_ma|pairwise_slope_medians|parser|pinv|polar|polygamma|positive_parameter|pow|powm_spd|prod|projective_tree_partition|qr|quantile|rdft|rdft_frequencies|re|real|reciprocal|relu|relu6|repeat|resample_poly|rms_norm|round|rsqrt|rts_step|runs|sar_log_density|scale_weight|scan|scatter_add|sdeint|segment_max|segment_min|segment_sum|segmented_fir|select|selu|series_covariance_log_density|sigmoid|sign|silu|sin|sinc|sinh|slice|slogdet|softmax|softmin|softplus|softsign|solve|sort|sosfilt|sosfiltfilt|sparse_logdet|sparse_matvec|sparse_quadratic_form|sparse_solve|sph_harm_real|sph_harm_real_table|sqrt|sqrtm_spd|square|stack|std|string|string_compare|string_hash|sum|svd|svdvals|tan|tanh|taper|topk|trace|transpose|traverse|triangular_solve|trunc|unflatten|var|vector_norm|weight|weight_value|whittle_log_likelihood|xlog1py|xlogy)\\b"
     },
     "builtin-type": {
       "name": "support.class.builtin.qvr",
@@ -691,7 +703,7 @@
     },
     "distribution-family": {
       "name": "support.type.distribution.qvr",
-      "match": "\\b(?:AdditiveLogRatioNormal|AsymmetricLaplace|Bernoulli|BernsteinHazard|Beta|BetaBinomial|Binomial|COMPoisson|Categorical|Cauchy|Chi2|ContinuousBernoulli|Dirichlet|DirichletMultinomial|DiscreteWeibull|ExGaussian|Exponential|ExtendedBeta|FisherSnedecor|Frechet|GP|Gamma|GeneralizedExtremeValue|GeneralizedPareto|Geometric|Gumbel|HalfCauchy|HalfNormal|HalfStudentT|Horseshoe|HurdleGamma|HurdleLogNormal|HurdleNegativeBinomial|HurdlePoisson|Independent|InverseGamma|InverseGaussian|InverseWishart|Kumaraswamy|LKJCholesky|LKJCorrelationFactor|Laplace|LogGamma|LogNormal|Logistic|LogisticNormal|LogitBeta|LogitNormal|LowRankMVN|MatrixNormal|Mixture|MixtureNormal|Multinomial|MultivariateNormal|MultivariateStudentT|NegativeBinomial|Normal|Normalize|OneHotCategorical|OrderedLogistic|OrderedProbit|Pareto|PointMass|Poisson|Pushforward|RelaxedBernoulli|RelaxedOneHotCategorical|Restrict|ShiftedLogNormal|SkewNormal|StudentT|Transformed|Truncate|Truncated|TruncatedNormal|Uniform|VonMises|Weibull|Wiener|Wishart|ZeroInflatedAsymmetricLaplace|ZeroInflatedBetaBinomial|ZeroInflatedBinomial|ZeroInflatedNegativeBinomial|ZeroInflatedPoisson|ZeroOneInflatedBeta)\\b"
+      "match": "\\b(?:AdditiveLogRatioNormal|ArmaSeries|AsymmetricLaplace|Bernoulli|BernsteinHazard|Beta|BetaBinomial|Binomial|COMPoisson|Categorical|Cauchy|Chi2|ComplexNormal|ComplexWishart|ContinuousBernoulli|CovarianceSeries|Dirichlet|DirichletMultinomial|DiscreteWeibull|ExGaussian|Exponential|ExtendedBeta|FisherSnedecor|Frechet|GP|Gamma|GaussianMarkov|GeneralizedExtremeValue|GeneralizedPareto|Geometric|GroupLaplace|Gumbel|HalfCauchy|HalfNormal|HalfStudentT|Horseshoe|HurdleGamma|HurdleLogNormal|HurdleNegativeBinomial|HurdlePoisson|Independent|InverseGamma|InverseGaussian|InverseWishart|Kumaraswamy|LKJCholesky|LKJCorrelationFactor|Laplace|LogGamma|LogNormal|Logistic|LogisticNormal|LogitBeta|LogitNormal|LowRankMVN|MatrixNormal|Mixture|MixtureNormal|Multinomial|MultivariateNormal|MultivariateStudentT|NegativeBinomial|Normal|Normalize|OneHotCategorical|OrderedLogistic|OrderedProbit|Pareto|PointMass|Poisson|Pushforward|RelaxedBernoulli|RelaxedOneHotCategorical|Restrict|SarSeries|ShiftedLogNormal|SkewNormal|StudentT|Transformed|Truncate|Truncated|TruncatedNormal|Uniform|VonMises|Weibull|Wiener|Wishart|ZeroInflatedAsymmetricLaplace|ZeroInflatedBetaBinomial|ZeroInflatedBinomial|ZeroInflatedNegativeBinomial|ZeroInflatedPoisson|ZeroOneInflatedBeta)\\b"
     },
     "qiec-option-value": {
       "comment": "QIEC handler-forwarding option values.",
@@ -704,6 +716,11 @@
     },
     "numeric-literal": {
       "patterns": [
+        {
+          "comment": "An imaginary literal is a number with an i suffix.",
+          "name": "constant.numeric.imaginary.qvr",
+          "match": "(?<![\\w.])(?:\\d+\\.\\d*(?:[eE][+-]?\\d+)?|\\.\\d+(?:[eE][+-]?\\d+)?|\\d+(?:[eE][+-]?\\d+)?)i\\b"
+        },
         {
           "comment": "Floats admit trailing-dot, leading-dot, and exponent-only forms, optionally signed.",
           "name": "constant.numeric.float.qvr",

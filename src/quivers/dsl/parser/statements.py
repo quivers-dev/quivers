@@ -49,6 +49,7 @@ from quivers.dsl.ast_nodes import (
     MorphismInitFamily,
     ProgramDecl,
     ProgramParam,
+    ProgramSpec,
     ProgramStep,
     ScalarParam,
     QiecValueParameter,
@@ -176,6 +177,8 @@ def _walk_statement(t: _Tree, vid: str) -> Statement | list[Statement]:
         return _walk_bundle_decl(t, vid, line, col)
     if k == "program_decl":
         return _walk_program_decl(t, vid, line, col)
+    if k == "program_spec":
+        return _walk_program_spec(t, vid, line, col)
     if k == "contraction_decl":
         return _walk_contraction_decl(t, vid, line, col)
     if k == "define_decl":
@@ -1153,6 +1156,41 @@ def _walk_program_decl(t: _Tree, vid: str, line: int, col: int) -> ProgramDecl:
         return_vars=ret_vars,
         return_labels=ret_labels,
         docs=_decl_docs(t, vid),
+        line=line,
+        col=col,
+    )
+
+
+def _walk_program_spec(t: _Tree, vid: str, line: int, col: int) -> ProgramSpec:
+    """Walk a program specified by its header in a signature.
+
+    Parameters
+    ----------
+    t : _Tree
+        The tree.
+    vid : str
+        A ``program_spec`` vertex.
+    line, col : int
+        Its location.
+
+    Returns
+    -------
+    ProgramSpec
+        The header: the fields a ``program_decl`` header walks to, and the
+        type of the value the program returns.
+    """
+    header = _walk_program_decl(t, vid, line, col)
+    return ProgramSpec(
+        name=header.name,
+        params=header.params,
+        type_params=header.type_params,
+        binders=header.binders,
+        value_parameters=header.value_parameters,
+        domain=header.domain,
+        codomain=header.codomain,
+        result_type=_walk_qiec_type(t, _required_field(t, vid, "result")),
+        options=header.options,
+        docs=header.docs,
         line=line,
         col=col,
     )

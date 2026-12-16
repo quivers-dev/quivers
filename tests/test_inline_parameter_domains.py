@@ -10,7 +10,7 @@ import torch
 import torch.distributions as distributions
 
 from quivers.continuous.family_spec import ParamSpec
-from quivers.continuous import inline
+from quivers.continuous import inline, param_transforms
 from quivers.dsl import loads
 
 
@@ -141,3 +141,66 @@ export funnel
     torch.testing.assert_close(actual, expected, rtol=0, atol=1e-6)
     gradient = torch.autograd.grad(actual, v)[0]
     torch.testing.assert_close(gradient, -v / 9 - 4.5, rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.nan])
+def test_a_broadcast_parameter_is_checked_at_its_one_entry(bad: float) -> None:
+    """A parameter broadcast along an axis is refused for its one entry."""
+    good = torch.tensor([[1.0], [2.0]]).expand(2, 50)
+    assert param_transforms.positive_parameter(good) is good
+    bad_entry = torch.tensor([[1.0], [bad]]).expand(2, 50)
+    with pytest.raises(ValueError, match="greater than zero"):
+        param_transforms.positive_parameter(bad_entry)
+
+
+def test_a_built_distribution_checks_each_distinct_parameter_entry() -> None:
+    """Parameters are checked per distinct entry; values are still validated."""
+
+    def build(params: list[torch.Tensor]) -> distributions.Distribution:
+        return distributions.Normal(params[0], params[1])
+
+    loc = torch.zeros(3, 1).expand(3, 40)
+    built = inline._validated_build(build, [loc, torch.ones(3, 1).expand(3, 40)])
+    assert built._validate_args
+    with pytest.raises(ValueError, match="support"):
+        built.log_prob(torch.full((3, 40), math.nan))
+    with pytest.raises(ValueError, match="Expected parameter scale"):
+        inline._validated_build(
+            build, [loc, torch.tensor([[1.0], [-1.0], [1.0]]).expand(3, 40)]
+        )
+    with pytest.raises(ValueError, match="Expected parameter loc"):
+        inline._validated_build(
+            build,
+            [torch.tensor([[0.0], [math.nan], [0.0]]).expand(3, 40), torch.ones(3, 40)],
+        )
+
+
+def test_positive_normal_scale_and_nan_observation_are_rechecked_on_replay() -> None:
+    """A warmed scalar-scale observation retains its support and scale errors."""
+    source = """
+object Datum : FinSet 3
+object Out : Real 1
+program score_normal(noise : Real) : Datum -> Out
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Datum <- Normal(loc=mu, scale=noise)
+    return mu
+export score_normal
+"""
+    program = loads(source).morphism
+    run = torch.zeros(1, 1)
+    values = {
+        "mu": torch.tensor([0.5]),
+        "noise": torch.tensor([2.0]),
+        "y": torch.zeros(3),
+    }
+    expected = program.log_joint(run, values)
+    torch.testing.assert_close(program.log_joint(run, values), expected, atol=0, rtol=0)
+    values["y"][1] = math.inf
+    assert torch.isneginf(program.log_joint(run, values)).all()
+    values["y"][1] = math.nan
+    with pytest.raises(ValueError, match="support"):
+        program.log_joint(run, values)
+    values["y"].zero_()
+    values["noise"].zero_()
+    with pytest.raises(ValueError, match="greater than zero"):
+        program.log_joint(run, values)

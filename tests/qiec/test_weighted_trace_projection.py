@@ -94,7 +94,9 @@ def _observe(module, flag):
 
 
 def test_same_checked_weighted_value_and_derivative_do_not_determine_outward_address():
-    source = weighted._weighted_chain_source(2) + _OUTWARD
+    # Reserve weight for the log-weight primitive in the outward score.
+    source = weighted._weighted_chain_source(2).replace("weight(", "candidate(")
+    source += _OUTWARD
     module = Compiler(parse(source), module_name="weighted-outward").qiec_module
     assert module is not None
     algebra = weighted._algebra(module, (False, False), (True, False))

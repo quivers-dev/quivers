@@ -53,7 +53,7 @@ def test_poisson_rate_renamed_to_mu() -> None:
     )
     out = _emit(src)
     assert "pymc.Poisson(" in out
-    assert "mu=3" in out
+    assert "mu=pymc.floatX(3.0)" in out
     assert "rate=" not in out
 
 
@@ -69,7 +69,7 @@ def test_chi2_df_renamed_to_nu() -> None:
     )
     out = _emit(src)
     assert "pymc.ChiSquared(" in out
-    assert "nu=3" in out
+    assert "nu=pymc.floatX(3.0)" in out
     assert "df=" not in out
 
 
@@ -86,8 +86,8 @@ def test_kumaraswamy_concentrations_renamed_to_a_b() -> None:
     )
     out = _emit(src)
     assert "pymc.Kumaraswamy(" in out
-    assert "a=2" in out
-    assert "b=3" in out
+    assert "a=pymc.floatX(2.0)" in out
+    assert "b=pymc.floatX(3.0)" in out
     assert "concentration1" not in out
     assert "concentration0" not in out
 
@@ -119,7 +119,7 @@ def test_geometric_latent_shifted_off_by_one() -> None:
     assert 'pymc.Deterministic("t"' in out
     assert "-1" in out
     # The success probability is shared, not complemented.
-    assert "p=0.3" in out
+    assert "p=pymc.floatX(0.3)" in out
 
 
 def test_geometric_observed_shifted_off_by_one() -> None:
@@ -170,7 +170,7 @@ def test_wishart_call_site_emits_nu_and_capital_v() -> None:
         "export g"
     )
     out = _emit(src)
-    assert "nu=5" in out
+    assert "nu=pymc.floatX(5.0)" in out
     assert "V=np.array([[1,0],[0,1]])" in "".join(out.split())
     assert "scale_matrix" not in out
     assert "covariance_matrix" not in out

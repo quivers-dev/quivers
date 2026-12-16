@@ -37,15 +37,29 @@ machine, or by the override.
 from __future__ import annotations
 
 import operator
+import sys
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 
+from quivers._lazy import lazy_module
+from quivers._positions import evaluating
+from quivers._traced import GraphCache, replay_layout
 from quivers.continuous.morphisms import ContinuousMorphism
+from quivers.continuous.parameter_parts import (
+    ParameterParts,
+    PartsDensity,
+    stack_parameters,
+)
 from quivers.continuous.program_steps import Draw, Let, Observe, Score
-from quivers.continuous.programs import MonadicProgram, _evaluator
+from quivers.continuous.programs import (
+    MonadicProgram,
+    _evaluator,
+    install_evaluator,
+)
 from quivers.effects.base import RunContext, fixed_site_values
 from quivers.effects.batching import (
     BatchingObstacle,
@@ -56,8 +70,11 @@ from quivers.effects.batching import (
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
+    _observations_in_visit_order,
     _cached_kernel,
+    _check_sequence_layouts,
     _HostSteps,
+    _ParameterizedMorphism,
     _run_slice,
     _RunAxis,
     _site_carries,
@@ -66,13 +83,21 @@ from quivers.effects.interpreter import (
     check_host_data,
     host_value,
 )
-from quivers.effects.program_module import HostStep, ProgramKernel
-from quivers.qiec.builtins import COMPUTE_APPLY, RANDOM_SAMPLE, SCORE_ADD
-from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch
+from quivers.effects.program_module import INPUT_NAME, HostStep, ProgramKernel
+from quivers.effects.sites import draw_rank
+from quivers.qiec.builtins import (
+    COMPUTE_APPLY,
+    RANDOM_SAMPLE,
+    SCORE_ADD,
+    occurrence_value,
+)
+from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch, trip_count
+from quivers.qiec.tensor_kernels import literal_extent
 from quivers.qiec.terms import (
     Bind,
     Computation,
     Local,
+    Loop,
     Perform,
     Projection,
     Return,
@@ -85,6 +110,18 @@ from quivers.qiec.terms import (
 #: Folds a contribution into the accumulator's total, as the run's score
 #: accumulator folds it.
 _ADD = cast(Callable[[object, object], object], operator.add)
+
+#: Instance-level overrides of PyTorch's registered module and tensor views.
+_STATE_VIEWS = frozenset(
+    (
+        "modules",
+        "named_modules",
+        "parameters",
+        "named_parameters",
+        "buffers",
+        "named_buffers",
+    )
+)
 
 type TensorLayout = tuple[tuple[int, ...], torch.dtype, torch.device]
 """The shape, dtype, and device of one tensor."""
@@ -135,8 +172,21 @@ def joint_signature(
     Raises
     ------
     TypeError
-        If a value is not a tensor.
+        If the input or a site value is not a tensor.
     """
+    return _joint_signature(x, values, fixed_site_values() or {})
+
+
+def _joint_signature(
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    fixed: Mapping[str, torch.Tensor],
+) -> JointSignature:
+    """Describe a scoring layout using the fixed sites already read by the caller."""
+    if not isinstance(x, torch.Tensor):
+        raise TypeError(
+            f"joint_signature: program input is a {type(x).__name__}, not a tensor"
+        )
     entries: list[tuple[str, TensorLayout]] = []
     for name, value in values.items():
         if not isinstance(value, torch.Tensor):
@@ -144,7 +194,6 @@ def joint_signature(
                 f"joint_signature: {name!r} is a {type(value).__name__}, not a tensor"
             )
         entries.append((name, _layout(value)))
-    fixed = fixed_site_values() or {}
     return (
         _layout(x),
         tuple(entries),
@@ -204,6 +253,8 @@ class _Evaluation:
         "events",
         "scores",
         "total",
+        "positions",
+        "extents",
     )
 
     def __init__(
@@ -220,12 +271,20 @@ class _Evaluation:
         self.clamped = clamped
         self.fixed = fixed
         # The trace's events in order: a site's label and its density, or
-        # a let or score step and its value.
-        self.events: list[tuple[str, HostStep | None, torch.Tensor | object]] = []
+        # a let or score step and its value, each with the iteration of
+        # every enclosing loop.
+        self.events: list[
+            tuple[str, HostStep | None, torch.Tensor | object, tuple[int, ...]]
+        ] = []
         # The contributions of each score step, by the step's position.
         self.scores: dict[int, list[torch.Tensor]] = {}
         # The accumulator's running total, folded as the machine folds it.
         self.total: object = 0.0
+        # The iteration each enclosing loop is at, outermost first: a
+        # site's occurrence there, as the machine counts occurrences of a
+        # site performed once per iteration.
+        self.positions: list[int] = []
+        self.extents: list[int] = []
 
 
 class _Instruction(ABC):
@@ -291,7 +350,181 @@ class _Compute(_Instruction):
             result = state.steps.pure(step)(argument)
         slots[self.target] = _checked(result, f"host step {step.position}")
         if self.traced:
-            state.events.append(("step", step, result))
+            state.events.append(("step", step, result, tuple(state.positions)))
+
+
+class _BoundDraw:
+    """A draw's morphism at its resolved input, scored as a sampleable.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism
+        The morphism the site draws from.
+    input : torch.Tensor | ParameterParts
+        The input it is conditioned on, or the family's parameters as
+        parts when the step passes them.
+    parts : bool
+        Whether the morphism scores parameters given as parts itself;
+        otherwise parts are packed into its input.
+    """
+
+    __slots__ = ("morphism", "input", "parts")
+
+    def __init__(
+        self,
+        morphism: ContinuousMorphism,
+        input: torch.Tensor | ParameterParts,
+        parts: bool,
+    ) -> None:
+        self.morphism = morphism
+        self.input = input
+        self.parts = parts
+
+    @property
+    def draw_rank(self) -> int:
+        """The rank of one draw, as the machine's sampleable states it.
+
+        Returns
+        -------
+        int
+            The rank of one draw of the morphism.
+        """
+        return draw_rank(self.morphism)
+
+    @property
+    def rows(self) -> int:
+        """How many leading axes of a draw are its rows.
+
+        Returns
+        -------
+        int
+            One, the batch rows, which a stacked value keeps first.
+        """
+        return 1
+
+    def log_prob(self, value: torch.Tensor) -> torch.Tensor:
+        """Score a value under the morphism at the input.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The value.
+
+        Returns
+        -------
+        torch.Tensor
+            The log density per batch row.
+        """
+        given = self.input
+        if isinstance(given, torch.Tensor):
+            return self.morphism.log_prob(given, value)
+        if self.parts:
+            return cast(PartsDensity, self.morphism).log_prob_parts(given, value)
+        return self.morphism.log_prob(stack_parameters(*given), value)
+
+
+def _plain_draw(step: HostStep) -> bool:
+    """Whether a draw step's sampleable is its morphism at its input alone.
+
+    A draw builds its sampleable from the morphism at the resolved input,
+    under the parameters the ``param`` handlers answer; an observation
+    with a law, a recorded event, or weights wraps it further. Under no
+    handler but those that fix sites, the parameter handlers answer each
+    morphism's own parameters, no plate is subsampled, and observations
+    are scored, so a step with none of the wrappers is scored by the
+    morphism at its input.
+
+    Parameters
+    ----------
+    step : HostStep
+        A draw step.
+
+    Returns
+    -------
+    bool
+        Whether the step declares none of the wrappers.
+    """
+    spec = step.spec
+    if not isinstance(spec, Draw | Observe):
+        return False
+    if isinstance(spec, Observe):
+        return spec.law is None and spec.event is None and spec.weights is None
+    return True
+
+
+class _Draw(_Instruction):
+    """A plain draw step: its morphism at its resolved input.
+
+    The morphism, whether it reads parameters, and where its input comes
+    from are read once when the plan is compiled. A program whose module
+    for the step is replaced afterwards is served by the general host
+    function, as the machine serves it.
+
+    Parameters
+    ----------
+    target : int
+        The slot of the sampleable.
+    step : HostStep
+        The step.
+    reads : tuple[int, ...]
+        The slots of its environment tuple, in order.
+    """
+
+    __slots__ = ("step", "reads", "spec", "program", "morphism", "learned", "parts")
+
+    def __init__(self, target: int, step: HostStep, reads: tuple[int, ...]) -> None:
+        super().__init__(target)
+        spec = step.spec
+        assert isinstance(spec, Draw | Observe)
+        self.step = step
+        self.reads = reads
+        self.spec = spec
+        self.program = step.program
+        morphism = step.program.step_module(spec)
+        assert isinstance(morphism, ContinuousMorphism)
+        self.morphism = morphism
+        self.learned = any(True for _ in morphism.parameters())
+        self.parts = isinstance(morphism, PartsDensity)
+
+    def execute(self, state: _Evaluation) -> None:
+        """Resolve the step's input and bind the morphism at it.
+
+        Parameters
+        ----------
+        state : _Evaluation
+            The evaluation.
+        """
+        slots = state.slots
+        argument = tuple(slots[read] for read in self.reads)
+        step = self.step
+        program = self.program
+        if program.step_module(self.spec) is not self.morphism:
+            slots[self.target] = _checked(
+                state.steps.draw(step, argument, state.parameters),
+                f"host step {step.position}",
+            )
+            return
+        # The host values a family's parameters read are tensors: the
+        # kernel checks the draw's arguments statically.
+        env = cast(
+            dict[str, torch.Tensor], dict(zip(step.environment, argument, strict=True))
+        )
+        axis = state.steps.axis
+        spec = self.spec
+        inp = program._input_parts(
+            spec,
+            env[INPUT_NAME] if spec.args is None else state.steps.x,
+            env,
+            lambda name: axis.carries(program, name),
+        )
+        if self.learned:
+            assert step.site is not None
+            parameterized = _ParameterizedMorphism(
+                self.morphism, state.parameters(step.site, self.morphism)
+            )
+            slots[self.target] = _BoundDraw(parameterized, inp, False)
+            return
+        slots[self.target] = _BoundDraw(self.morphism, inp, self.parts)
 
 
 class _Sample(_Instruction):
@@ -329,8 +562,19 @@ class _Sample(_Instruction):
         EvaluationError
             If the site's sampleable has no ``log_prob``.
         """
+        index = tuple(state.positions)
         if self.label in state.fixed:
-            value = _checked(state.fixed[self.label], f"intervention {self.label!r}")
+            fixed = state.fixed[self.label]
+            if index:
+                fixed = occurrence_value(
+                    fixed,
+                    index,
+                    state.slots[self.sampleable],
+                    self.label,
+                    "intervention",
+                    extents=state.extents if index[-1] == 0 else None,
+                )
+            value = _checked(fixed, f"intervention {self.label!r}")
             state.steps.run.fixed.add(self.label)
             state.slots[self.target] = value
             state.events.append(
@@ -338,11 +582,22 @@ class _Sample(_Instruction):
                     "site",
                     None,
                     (self.label, torch.zeros((), device=state.steps.x.device)),
+                    index,
                 )
             )
             return
-        value = _checked(state.clamped[self.label], f"observation {self.label!r}")
         sampleable = state.slots[self.sampleable]
+        given = state.clamped[self.label]
+        if index:
+            given = occurrence_value(
+                given,
+                index,
+                sampleable,
+                self.label,
+                "condition",
+                extents=state.extents if index[-1] == 0 else None,
+            )
+        value = _checked(given, f"observation {self.label!r}")
         log_prob = getattr(sampleable, "log_prob", None)
         if not callable(log_prob):
             raise EvaluationError(
@@ -351,7 +606,9 @@ class _Sample(_Instruction):
         weight = log_prob(value)
         state.total = _ADD(state.total, weight)
         state.slots[self.target] = value
-        state.events.append(("site", None, (self.label, torch.as_tensor(weight))))
+        state.events.append(
+            ("site", None, (self.label, torch.as_tensor(weight)), index)
+        )
 
 
 class _ScoreAdd(_Instruction):
@@ -386,6 +643,90 @@ class _ScoreAdd(_Instruction):
         state.total = _ADD(state.total, weight)
         state.scores.setdefault(self.position, []).append(torch.as_tensor(weight))
         state.slots[self.target] = None
+
+
+class _Loop(_Instruction):
+    """A loop whose body is a compiled chain run once per iteration.
+
+    Each iteration binds the carry and the position, runs the body's
+    instructions, and takes the body's result as the next carry; the
+    loop's result is the last carry. A site the body reaches is one
+    stacked site, read at the iteration's entry of its given value, as
+    the machine reads it.
+
+    Parameters
+    ----------
+    target : int
+        The slot of the loop's result.
+    carry : int
+        The slot of the carry binder.
+    position : int
+        The slot of the position binder.
+    initial : int
+        The slot of the initial carry.
+    trips : int | tuple[int]
+        The slot of the run-time trip count, or the literal extent as a
+        one-tuple.
+    body : tuple[_Instruction, ...]
+        The body's instructions.
+    result : int
+        The slot of the body's result.
+    """
+
+    __slots__ = ("carry", "position", "initial", "trips", "body", "result")
+
+    def __init__(
+        self,
+        target: int,
+        carry: int,
+        position: int,
+        initial: int,
+        trips: int | tuple[int],
+        body: tuple[_Instruction, ...],
+        result: int,
+    ) -> None:
+        super().__init__(target)
+        self.carry = carry
+        self.position = position
+        self.initial = initial
+        self.trips = trips
+        self.body = body
+        self.result = result
+
+    def execute(self, state: _Evaluation) -> None:
+        """Run the body once per iteration and bind the last carry.
+
+        Parameters
+        ----------
+        state : _Evaluation
+            The evaluation.
+
+        Raises
+        ------
+        EvaluationError
+            If the run-time trip count is not a nonnegative integer.
+        """
+        slots = state.slots
+        if isinstance(self.trips, tuple):
+            (trips,) = self.trips
+        else:
+            trips = trip_count(slots[self.trips])
+        slots[self.carry] = slots[self.initial]
+        positions = state.positions
+        positions.append(0)
+        state.extents.append(trips)
+        body = self.body
+        # The machine's positions are integer scalars, as its loops bind them.
+        indices = torch.arange(trips, device=state.steps.x.device)
+        for iteration in range(trips):
+            positions[-1] = iteration
+            slots[self.position] = indices[iteration]
+            for instruction in body:
+                instruction.execute(state)
+            slots[self.carry] = slots[self.result]
+        positions.pop()
+        state.extents.pop()
+        slots[self.target] = slots[self.carry]
 
 
 class _Copy(_Instruction):
@@ -575,22 +916,24 @@ class _Compiler:
         """
         if isinstance(first, Return):
             return self.bind_value(binder, first.value)
+        if isinstance(first, Loop):
+            return self.loop(binder, first)
         if not isinstance(first, Perform):
-            return f"the program performs a {type(first).__name__} (a scan)"
+            return f"the program performs a {type(first).__name__}"
         request = first.request
         if request.operation == COMPUTE_APPLY and request.instance in self.steps:
             step = self.steps[request.instance]
             (environment,) = request.arguments
-            if step.scanned or not isinstance(environment, TupleValue):
-                return f"host step {step.position} runs per scan position"
+            if not isinstance(environment, TupleValue):
+                return f"host step {step.position} reads no environment tuple"
             reads = tuple(self.read(item) for item in environment.items)
             if any(read is None for read in reads):
                 return f"host step {step.position} reads a value outside the chain"
-            self.instructions.append(
-                _Compute(
-                    self.slot(binder), step, tuple(r for r in reads if r is not None)
-                )
-            )
+            slots = tuple(r for r in reads if r is not None)
+            if step.kind == "draw" and _plain_draw(step):
+                self.instructions.append(_Draw(self.slot(binder), step, slots))
+            else:
+                self.instructions.append(_Compute(self.slot(binder), step, slots))
             return None
         if (
             request.operation == RANDOM_SAMPLE
@@ -599,7 +942,7 @@ class _Compiler:
             site, sampleable = request.arguments
             source = self.read(sampleable)
             if not isinstance(site, SiteValue) or source is None:
-                return "a site is reached once per scan position"
+                return "a site's label or sampleable is not bound in the chain"
             self.labels.append(site.label)
             self.instructions.append(_Sample(self.slot(binder), site.label, source))
             return None
@@ -615,6 +958,71 @@ class _Compiler:
             self.instructions.append(_ScoreAdd(self.slot(binder), source, path[1]))
             return None
         return f"the program performs {request.operation} outside its host steps"
+
+    def loop(self, binder: Local, loop: Loop) -> str | None:
+        """Compile a loop that carries one value and collects nothing.
+
+        Parameters
+        ----------
+        binder : Local
+            The local the loop's result binds.
+        loop : Loop
+            The loop.
+
+        Returns
+        -------
+        str | None
+            ``None`` when compiled, else why it cannot be.
+        """
+        if loop.collect:
+            return "the program performs a loop that collects its results"
+        if len(loop.binders) != 2:
+            return "the program performs a loop over more than one carry"
+        initial = self.read(loop.initial)
+        if initial is None:
+            return "a loop's initial carry is not bound in the chain"
+        trips: int | tuple[int]
+        if loop.count is not None:
+            count = self.read(loop.count)
+            if count is None:
+                return "a loop's trip count is not bound in the chain"
+            trips = count
+        else:
+            assert loop.extent is not None
+            extent = literal_extent(loop.extent)
+            if extent is None:
+                return "a loop's extent is not a literal"
+            trips = (extent,)
+        carry_local, position_local = loop.binders
+        carry = self.slot(carry_local)
+        position = self.slot(position_local)
+        outer = self.instructions
+        self.instructions = []
+        try:
+            term: Computation = loop.body
+            while isinstance(term, Bind):
+                reason = self.bind(term.binder, term.first)
+                if reason is not None:
+                    return reason
+                term = term.then
+            if not isinstance(term, Return):
+                return f"a loop's body ends in a {type(term).__name__}, not a return"
+            result = self.read(term.value)
+            if result is None:
+                result_local = Local(
+                    name=f"{carry_local.name}$next", type=carry_local.type
+                )
+                reason = self.bind_value(result_local, term.value)
+                if reason is not None:
+                    return reason
+                result = self.slots[result_local]
+            body = tuple(self.instructions)
+        finally:
+            self.instructions = outer
+        self.instructions.append(
+            _Loop(self.slot(binder), carry, position, initial, trips, body, result)
+        )
+        return None
 
     def bind_value(self, binder: Local, value: Value) -> str | None:
         """Compile a bind of a value.
@@ -699,19 +1107,89 @@ class JointPlan:
         self._instructions = tuple(instructions)
         self._slots = slots
         self._signature = signature
+        self._value_names = tuple(name for name, _ in signature[1])
+        self._fixed_names = tuple(name for name, _ in signature[2])
         self._sites = sites
         self._supplied = supplied
         self._axis = axis
-        self._draws = tuple(
-            step
-            for step in kernel.steps
-            if step.kind == "draw" and step.site is not None
-        )
 
     @property
     def signature(self) -> JointSignature:
         """The layout of the input and values the plan scores."""
         return self._signature
+
+    def state(self) -> tuple[int, ...]:
+        """The identity of every module, parameter and buffer the program holds.
+
+        A traced graph of the plan holds the program's modules and tensors
+        by reference; this stamp, in the graph's key, sends a run after
+        any of them is replaced to a graph of its own.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The ids of the program's modules, then of its parameters and
+            buffers, in traversal order.
+        """
+        program = self._program
+        if type(program) is MonadicProgram and vars(program).keys().isdisjoint(
+            _STATE_VIEWS
+        ):
+            modules: dict[int, None] = {}
+            parameters: dict[int, None] = {}
+            buffers: dict[int, None] = {}
+            pending: list[torch.nn.Module | None] = [program]
+            standard_named_modules = torch.nn.Module.named_modules
+            standard_access = torch.nn.Module.__getattribute__
+            while pending:
+                module = pending.pop()
+                identity = id(module)
+                if module is None or identity in modules:
+                    continue
+                attributes = vars(module)
+                kind = type(module)
+                if (
+                    kind.named_modules is not standard_named_modules
+                    or kind.__getattribute__ is not standard_access
+                    or "named_modules" in attributes
+                ):
+                    break
+                modules[identity] = None
+                for parameter in attributes["_parameters"].values():
+                    if parameter is not None:
+                        parameters[id(parameter)] = None
+                for buffer in attributes["_buffers"].values():
+                    if buffer is not None:
+                        buffers[id(buffer)] = None
+                if children := attributes["_modules"]:
+                    pending.extend(reversed(children.values()))
+            else:
+                return (*modules, *parameters, *buffers)
+        return (
+            *(id(module) for module in program.modules()),
+            *(id(tensor) for tensor in program.parameters()),
+            *(id(tensor) for tensor in program.buffers()),
+        )
+
+    def _flat_score(self, x: torch.Tensor, *tensors: torch.Tensor) -> torch.Tensor:
+        """Score the prepared layout from its tensors in signature order.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The program input.
+        *tensors : torch.Tensor
+            The site values and host data, followed by the fixed sites.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density for each input run.
+        """
+        count = len(self._value_names)
+        values = dict(zip(self._value_names, tensors[:count], strict=True))
+        fixed = dict(zip(self._fixed_names, tensors[count:], strict=True))
+        return self.score(x, values, fixed)[1]
 
     def evaluate(
         self, x: torch.Tensor, values: Mapping[str, torch.Tensor]
@@ -757,12 +1235,51 @@ class JointPlan:
                 f"JointPlan.evaluate: {reason}; the plan reproduces the reference "
                 "machine under no handler but those that fix sites"
             )
-        fixed = fixed_site_values() or {}
+        return self.score(x, values)
+
+    def score(
+        self,
+        x: torch.Tensor,
+        values: Mapping[str, torch.Tensor],
+        fixed: Mapping[str, torch.Tensor] | None = None,
+    ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
+        """Score values the caller has checked are of the prepared layout.
+
+        `evaluate` without its checks, for a caller that has already
+        matched the layout and found no handler but those that fix sites
+        on the stack, as the compiled evaluator has.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The program input, one run.
+        values : Mapping[str, torch.Tensor]
+            A value for every site and host datum, by name, of the layout
+            prepared for.
+        fixed : Mapping[str, torch.Tensor] | None
+            The value of each site the handlers on the stack fix, or
+            ``None`` to read them from the stack.
+
+        Returns
+        -------
+        tuple[dict[str, torch.Tensor], torch.Tensor]
+            As `evaluate` returns them.
+
+        Raises
+        ------
+        Exception
+            Any error a host step or a site's density raises.
+        """
+        if fixed is None:
+            fixed = fixed_site_values() or {}
         kernel = self._kernel
-        run_sites = {
-            label: _run_slice(kernel, label, values[label], 1, 0)
-            for label in self._sites
-        }
+        run_sites = _observations_in_visit_order(
+            kernel,
+            {
+                label: _run_slice(kernel, label, values[label], 1, 0)
+                for label in self._sites
+            },
+        )
         axis = self._axis.copy()
         run = RunContext(
             kernel=kernel,
@@ -775,18 +1292,15 @@ class JointPlan:
             carries_run_axis=axis.carries,
             site_carries_run_axis=axis.site,
         )
-        store = run.parameters
-        for step in self._draws:
-            assert isinstance(step.spec, Draw | Observe)
-            morphism = step.program.step_module(step.spec)
-            assert isinstance(morphism, ContinuousMorphism)
-            for name, parameter in morphism.named_parameters():
-                store[f"{step.site}.{name}"] = parameter
 
         def parameters(
             site: str, morphism: ContinuousMorphism
         ) -> dict[str, torch.Tensor]:
-            """Read a draw's parameters from the run's store.
+            """Read a draw's parameters, as the run's parameter store holds them.
+
+            With no handler but those that fix sites, the store holds each
+            site's morphism's own parameters, so they are read from the
+            morphism when the site asks for them.
 
             Parameters
             ----------
@@ -800,6 +1314,9 @@ class JointPlan:
             dict[str, torch.Tensor]
                 Its parameters, by its own names.
             """
+            store = run.parameters
+            for name, parameter in morphism.named_parameters():
+                store[f"{site}.{name}"] = parameter
             return {
                 name: _parameter(store, f"{site}.{name}")
                 for name, _ in morphism.named_parameters()
@@ -808,7 +1325,7 @@ class JointPlan:
         slots: list[object] = [None] * self._slots
         slots[0] = x
         for index, name in enumerate(kernel.data, start=1):
-            slots[index] = values[name]
+            slots[index] = run_sites.get(name, values[name])
         state = _Evaluation(
             slots,
             _HostSteps(run, x, axis),
@@ -844,14 +1361,18 @@ class JointPlan:
             Each binding's density, shape ``(1,)``, and their sum.
         """
         densities: dict[str, torch.Tensor] = {}
-        for kind, step, payload in state.events:
+        for kind, step, payload, _index in state.events:
             if kind == "site":
                 assert isinstance(payload, tuple)
                 label, weight = payload
-                densities[label] = weight
+                # A stacked site's density sums its occurrences', in order.
+                earlier = densities.get(label)
+                densities[label] = weight if earlier is None else earlier + weight
                 continue
             assert step is not None and isinstance(step.spec, Let | Score)
-            if step.kind != "score" and isinstance(payload, tuple):
+            if step.kind != "score" and isinstance(payload, tuple | list):
+                # As `TraceHandler` records them: a let binding a product or
+                # a collection of values contributes no density.
                 continue
             assert isinstance(payload, torch.Tensor)
             if step.kind == "score":
@@ -865,11 +1386,23 @@ class JointPlan:
             else:
                 density = torch.zeros((), device=payload.device)
             densities[step.spec.name] = density
+        # A density of one entry is its own sum, and the first addend of the
+        # total is its own sum with zero: both are read as they are, which
+        # leaves every value and derivative exactly as `TraceHandler`'s sums
+        # give them.
         per_run = {
-            label: torch.stack([density.sum()]) for label, density in densities.items()
+            label: (density if density.numel() == 1 else density.sum()).reshape(1)
+            for label, density in densities.items()
         }
-        total = torch.zeros(1, device=device)
-        for density in per_run.values():
+        addends = iter(per_run.values())
+        total = next(addends, None)
+        if total is None:
+            return per_run, torch.zeros(1, device=device)
+        # The zero the sum would start from carries the default dtype.
+        promoted = torch.promote_types(torch.get_default_dtype(), total.dtype)
+        if total.dtype != promoted:
+            total = total.to(promoted)
+        for density in addends:
             total = total + density
         return per_run, total
 
@@ -941,11 +1474,16 @@ def _machine_obstacle(program: MonadicProgram) -> str | None:
     """
     if fixed_site_values() is None:
         return "handlers are on the stack"
+    return _program_obstacle(program)
+
+
+def _program_obstacle(program: MonadicProgram) -> str | None:
+    """Check the model and evaluator after checking the handler stack."""
     if not isinstance(program, MonadicProgram):
         return f"the model is a {type(program).__name__}, not a MonadicProgram"
     if _has_custom_joint(program):
         return "the program's log_joint is overridden"
-    if _evaluator() is not REFERENCE_EVALUATOR:
+    if _evaluator() is not COMPILED_EVALUATOR:
         return "another evaluator is installed"
     return None
 
@@ -1049,8 +1587,9 @@ def prepare_joint(
         The plan, or why the program at these values is scored on the
         reference machine instead: an input of more than one run, a
         value that is not a tensor, a handler on the stack that does more
-        than fix sites, a site given no value, or an entry computation that is not a straight bind
-        chain (a program with a scan).
+        than fix sites, a site given no value, or an entry computation that
+        is not a bind chain of host steps, requests, and loops of such
+        chains.
 
     Raises
     ------
@@ -1072,6 +1611,7 @@ def prepare_joint(
     sites, supplied, data = _split_observations(program, values)
     per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
+    _check_sequence_layouts(kernel, values)
     compiler = _Compiler(kernel)
     reason = compiler.compile()
     if reason is not None:
@@ -1084,12 +1624,11 @@ def prepare_joint(
         return f"the sites {missing} are given no value"
     axis = _RunAxis(program, {name: per_run_data.get(name, False) for name in data})
     for label, value in sites.items():
-        if "@" not in label:
-            axis.given(
-                program,
-                label,
-                _site_carries(kernel, label, _run_slice(kernel, label, value, 1, 0)),
-            )
+        axis.given(
+            program,
+            label,
+            _site_carries(kernel, label, _run_slice(kernel, label, value, 1, 0)),
+        )
     return JointPlan(
         program,
         kernel,
@@ -1216,5 +1755,210 @@ class JointPlans:
             return plan.evaluate(self._x, values)[1]
         return self._program.log_joint(self._x, dict(values))
 
+
+#: The most layouts of one program the compiled evaluator keeps prepared;
+#: past it the least recently scored layout is dropped.
+LAYOUTS_PER_PROGRAM = 16
+
+_PREPARED: weakref.WeakKeyDictionary[
+    MonadicProgram, dict[JointSignature, JointPlan | str]
+] = weakref.WeakKeyDictionary()
+"""The plans the compiled evaluator prepared, by program and layout, with
+the reason a layout is scored on the reference machine in place of a plan."""
+
+
+def _named_values(
+    program: MonadicProgram, intermediates: Mapping[str, torch.Tensor]
+) -> Mapping[str, torch.Tensor]:
+    """The values of a scoring call, a return label read as its variable.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    intermediates : Mapping[str, torch.Tensor]
+        The values given, by variable name or return label.
+
+    Returns
+    -------
+    Mapping[str, torch.Tensor]
+        The values, with each return variable given under its label also
+        given under its name.
+    """
+    if not program._return_labels:
+        return intermediates
+    values = None
+    for label, name in zip(program._return_labels, program._return_vars, strict=True):
+        given = intermediates if values is None else values
+        if label in given and name not in given:
+            if values is None:
+                values = dict(intermediates)
+            values[name] = values[label]
+    return intermediates if values is None else values
+
+
+def compiled_joint(
+    program: MonadicProgram, x: torch.Tensor, values: Mapping[str, torch.Tensor]
+) -> JointPlan | str:
+    """The compiled evaluator's plan for a scoring call.
+
+    Parameters
+    ----------
+    program : MonadicProgram
+        The program.
+    x : torch.Tensor
+        The program input.
+    values : Mapping[str, torch.Tensor]
+        The values given, return labels already read as their variables.
+
+    Returns
+    -------
+    JointPlan | str
+        The plan of the call's layout, prepared on first use and kept;
+        or why the call is scored on the reference machine.
+
+    Raises
+    ------
+    ValueError
+        If the values are refused as `prepare_joint` refuses them.
+    TypeError
+        If host data has the wrong element type.
+    """
+    return _scoring_plan(program, x, values, fixed_site_values())
+
+
+def _scoring_plan(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    fixed: Mapping[str, torch.Tensor] | None,
+) -> JointPlan | str:
+    """Find a plan with the same fixed sites its replay will use."""
+    if fixed is None:
+        return "handlers are on the stack"
+    reason = _program_obstacle(program)
+    if reason is not None:
+        return reason
+    try:
+        signature = _joint_signature(x, values, fixed)
+    except TypeError as error:
+        return str(error).removeprefix("joint_signature: ")
+    prepared = _PREPARED.get(program)
+    if prepared is None:
+        prepared = {}
+        _PREPARED[program] = prepared
+    plan = prepared.pop(signature, None)
+    if plan is None:
+        plan = prepare_joint(program, x, values)
+        if len(prepared) >= LAYOUTS_PER_PROGRAM:
+            del prepared[next(iter(prepared))]
+    prepared[signature] = plan
+    return plan
+
+
+class _CompiledEvaluator:
+    """The evaluator programs run through: compiled plans, else the machine.
+
+    A scoring call whose layout `prepare_joint` compiles is evaluated by
+    the layout's plan, which reproduces the reference machine's joint and
+    gradient exactly; any other call, and every forward run, runs on the
+    reference machine under the handler stack.
+    """
+
+    def sample_program(
+        self,
+        program: MonadicProgram,
+        x: torch.Tensor,
+        sample_shape: torch.Size,
+        observations: Mapping[str, torch.Tensor] | None,
+    ) -> torch.Tensor | dict[str, torch.Tensor]:
+        """Run the program forward by its layout's forward plan, or on the machine.
+
+        The forward plans live in `quivers.effects.forward_plan`, which
+        builds on this module's compiler and is reached by name, as
+        programs reach this evaluator.
+
+        Parameters
+        ----------
+        program : MonadicProgram
+            The program.
+        x : torch.Tensor
+            Program input.
+        sample_shape : torch.Size
+            Leading sample dimensions.
+        observations : Mapping[str, torch.Tensor] or None
+            Values to clamp observed variables to, and host data.
+
+        Returns
+        -------
+        torch.Tensor or dict[str, torch.Tensor]
+            The program's return value.
+        """
+        forward = sys.modules.get(_FORWARD_MODULE)
+        if forward is None or getattr(forward.__spec__, "_initializing", False):
+            return forward_plan.sample_program(program, x, sample_shape, observations)
+        return forward.sample_program(program, x, sample_shape, observations)
+
+    def log_joint(
+        self,
+        program: MonadicProgram,
+        x: torch.Tensor,
+        intermediates: Mapping[str, torch.Tensor],
+    ) -> torch.Tensor:
+        """Score the program by its layout's plan, or on the machine.
+
+        Parameters
+        ----------
+        program : MonadicProgram
+            The program.
+        x : torch.Tensor
+            Program input.
+        intermediates : Mapping[str, torch.Tensor]
+            A value for every draw, and host data.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density of each run, shape ``(B,)``.
+        """
+        values = _named_values(program, intermediates)
+        fixed = fixed_site_values()
+        if fixed is None:
+            return REFERENCE_EVALUATOR.log_joint(program, x, values)
+        plan = _scoring_plan(program, x, values, fixed)
+        if not isinstance(plan, JointPlan):
+            return REFERENCE_EVALUATOR.log_joint(program, x, values)
+        if evaluating():
+            # Values carry a position axis the graph's guards cannot read.
+            return plan.score(x, values, fixed)[1]
+        tensors = (x, *values.values(), *(fixed[name] for name in plan._fixed_names))
+        # The plan's signature already fixes the names, shapes, dtypes,
+        # and devices. Strides, gradients, and program state can vary.
+        key = (
+            torch.is_grad_enabled(),
+            torch.get_default_dtype(),
+            tuple(map(replay_layout, tensors)),
+            plan.state(),
+        )
+        return _JOINT_GRAPHS.call_flat(plan, key, plan._flat_score, tensors)
+
+
+#: The traced graph of each plan's scoring run, by layout and program state.
+_JOINT_GRAPHS = GraphCache()
+
+
+_FORWARD_MODULE = "quivers.effects.forward_plan"
+"""The module of the forward plans, which imports this one."""
+
+if TYPE_CHECKING:
+    from quivers.effects import forward_plan
+else:
+    forward_plan = lazy_module(_FORWARD_MODULE)
+
+
+#: The evaluator every program runs through once this module is imported.
+COMPILED_EVALUATOR = _CompiledEvaluator()
+
+install_evaluator(COMPILED_EVALUATOR)
 
 __all__: list[str] = []

@@ -254,7 +254,7 @@ def test_a_lockfile_renders_deterministically_and_reads_back() -> None:
 @pytest.mark.parametrize(
     ("text", "message"),
     [
-        ('lock-version = 4\nroot = "x"\n', "lock-version must be one of 1, 2, 3"),
+        ('lock-version = 5\nroot = "x"\n', "lock-version must be one of 1, 2, 3, 4"),
         ("lock-version = 1\n", "root must be a string"),
         (
             'lock-version = 1\nroot = "x"\n[[package]]\nname = "w"\nversion = "1.0.0"\n'

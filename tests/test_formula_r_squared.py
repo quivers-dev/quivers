@@ -241,8 +241,8 @@ def test_wiener_model_moments_use_unsigned_time_with_independent_first_passage_o
         },
     )
     drift = 0.6 + 0.2 * x
-    # QVR fixed numeric constants retain their compiled Float32 literal value.
-    half = float(np.float32(1.2)) / 2
+    # The recorded double-precision draws replay the boundary in Float64.
+    half = 1.2 / 2.0
     # Exit-time moments for unit Brownian diffusion from [-half, half].
     mean = 0.1 + half * np.tanh(half * drift) / drift
     variance = half * np.tanh(half * drift) / drift**3 - half**2 / (

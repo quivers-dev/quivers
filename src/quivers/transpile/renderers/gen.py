@@ -57,6 +57,8 @@ from quivers.transpile.family_meta import FAMILY_META
 from quivers.transpile.renderers._rows import scalar_parameter, visited_position
 from quivers.transpile.renderers._ranks import (
     carried_dims,
+    kernel_call_inside_an_expression,
+    kernel_value,
     name_plate_map,
     name_rank_map,
 )
@@ -129,6 +131,12 @@ from quivers.transpile.renderers._qiec import (
     render_computations_dynamic,
     qiec_helper_families_used,
 )
+from quivers.transpile.renderers._julia_runtime import (
+    DENSE,
+    graft_array_runtime,
+    graft_spectral_runtime,
+    spectral_runtime_called,
+)
 from quivers.transpile.renderers._subtree import subtree_vertices, vertex_kinds
 
 
@@ -168,6 +176,10 @@ class _GenCtx(QiecModel):
     )
     # The bodies whose native operation table a call has bound.
     operations_bound: set[str] = dx.field(
+        default_factory=set, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    # The runtime helpers the render calls whose definitions it grafts.
+    runtime_reads: set[str] = dx.field(
         default_factory=set, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     # Each previously-declared sample / observe / data-input mapped to
@@ -326,6 +338,32 @@ def _call(gx: _GenCtx, callee_vid: str, args: tuple[str, ...]) -> str:
     for a in args:
         gx.e(al, a)
     return c
+
+
+def _distribution_call(
+    gx: _GenCtx, distribution: str, args: tuple[str, ...], density_at: str | None
+) -> str:
+    """Emit a Gen distribution call or evaluate its log density.
+
+    Parameters
+    ----------
+    gx : _GenCtx
+        The render context.
+    distribution : str
+        The vertex for a Gen distribution object.
+    args : tuple[str, ...]
+        The parameter vertices in Gen's argument order.
+    density_at : str or None
+        The point to score, or None for a draw.
+
+    Returns
+    -------
+    str
+        The call's vertex.
+    """
+    if density_at is None:
+        return _call(gx, distribution, args)
+    return _call(gx, _ident(gx, "Gen.logpdf"), (distribution, density_at, *args))
 
 
 def _index_into(gx: _GenCtx, base: str, indices: tuple[str, ...]) -> str:
@@ -706,7 +744,43 @@ def _render_arg(gx: _GenCtx, arg: IRArg, *, arg_ctx: _ArgCtx) -> str:
             "qvr-gen",
             [f"arg:family_ref:{arg.name}: no inline rendering"],
         )
+    if isinstance(arg, IRArgKernel):
+        return _render_kernel(gx, arg, arg_ctx=arg_ctx)
     raise UnsupportedConstruct("qvr-gen", [f"arg:{type(arg).__name__}"])
+
+
+def _render_kernel(gx: _GenCtx, arg: IRArgKernel, *, arg_ctx: _ArgCtx) -> str:
+    """Render a kernel covariance as a call of the grafted builder.
+
+    The covariance is ``_qvr_rbf_kernel(inputs, length_scale, amplitude,
+    jitter)``, defined in [`runtime_gen.jl`][quivers.transpile.runtime_gen]
+    for a vector of one-feature locations and for a matrix with one row
+    of features per location.
+
+    Parameters
+    ----------
+    gx : _GenCtx
+        The render state.
+    arg : IRArgKernel
+        The covariance argument.
+    arg_ctx : _ArgCtx
+        The loop indices references are threaded through.
+
+    Returns
+    -------
+    str
+        The call's vertex.
+    """
+    return _call(
+        gx,
+        _ident(gx, "_qvr_rbf_kernel"),
+        (
+            _render_arg(gx, arg.inputs, arg_ctx=arg_ctx),
+            _render_arg(gx, arg.length_scale, arg_ctx=arg_ctx),
+            _render_arg(gx, arg.amplitude, arg_ctx=arg_ctx),
+            _float_lit(gx, arg.jitter),
+        ),
+    )
 
 
 def _render_arg_ref(gx: _GenCtx, ref: IRArgRef, *, arg_ctx: _ArgCtx) -> str:
@@ -726,6 +800,11 @@ def _render_arg_ref(gx: _GenCtx, ref: IRArgRef, *, arg_ctx: _ArgCtx) -> str:
     """
     base = _ident(gx, ref.name)
     decl_axes = gx.decl_axes.get(ref.name, ())
+    if not ref.indices and ref.name in gx.shapes.nested_names:
+        # A table held as nested vectors is read whole as the dense array
+        # a family takes.
+        gx.runtime_reads.add(DENSE)
+        return _call(gx, _ident(gx, DENSE), (base,))
 
     if ref.indices:
         rendered = tuple(
@@ -1126,6 +1205,37 @@ def _trace_call(
     return _macro_call_parens(gx, "trace", (dist_vid, addr))
 
 
+def _trace_density(
+    gx: _GenCtx, density: str, name: str, loop_indices: tuple[str, ...]
+) -> str:
+    """Trace a computed observation's density as a factor.
+
+    Parameters
+    ----------
+    gx : _GenCtx
+        The render context.
+    density : str
+        The call that evaluates the observation's log density.
+    name : str
+        The observed binding's name.
+    loop_indices : tuple[str, ...]
+        The plate indices that identify the observation.
+
+    Returns
+    -------
+    str
+        The factor trace's vertex.
+    """
+    factor = _call(gx, _ident(gx, "_qvr_qiec_factor"), (density,))
+    address = _gen_binary_expr(
+        gx,
+        _quote_sym(gx, _FACTOR_NAMESPACE),
+        "=>",
+        _trace_address(gx, name, loop_indices),
+    )
+    return _macro_call_parens(gx, "trace", (factor, address))
+
+
 def _macro_call_parens(gx: _GenCtx, macro_name: str, args: tuple[str, ...]) -> str:
     """`@<macro_name>(arg1, arg2, ...)` (parenthesised macro args).
 
@@ -1227,6 +1337,16 @@ class GenRenderer(RendererBase):
         ctx = RenderContext(sb=sb, morphisms={}, defines={})
         blk = gx.v("block", "body")
         gx = gx.with_(body=blk)
+        inside = kernel_call_inside_an_expression(ir)
+        if inside is not None:
+            raise UnsupportedConstruct(
+                "qvr-gen",
+                [
+                    f"let-expr:builtin:{inside}: gen computes {inside!r} whole, "
+                    f"so the call is rendered only as the whole value of a let; "
+                    f"bind it to a name and combine the name"
+                ],
+            )
         self._gx = gx
         self._module = ir.module
         self._ir = ir
@@ -1276,6 +1396,10 @@ class GenRenderer(RendererBase):
             or _probability_builtins_used(ir.body)
         ):
             _graft_runtime_gen_helper(gx, src)
+        if spectral_runtime_called(ir, self.target):
+            graft_spectral_runtime(gx.sb, lambda: gx.fresh("rs"), src)
+        if DENSE in gx.runtime_reads:
+            graft_array_runtime(gx.sb, lambda: gx.fresh("ra"), src)
         gx.e(src, mc)
         render_computations_dynamic(sb, ir, target=self.target, root=src)
         return sb.build()
@@ -1288,9 +1412,6 @@ class GenRenderer(RendererBase):
         if isinstance(node, IRDataInput):
             return
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(node)
-                return
             self._emit_sample(node, observed=False, via=None)
             return
         if isinstance(node, IRObserve):
@@ -1342,10 +1463,9 @@ class GenRenderer(RendererBase):
         batch dims, allocates `Vector{T}(undef, B)` then emits nested
         for-loops that fill the storage element-wise via `@trace`.
 
-        `observed=True` skips the per-step storage allocation (the
-        observed value is supplied externally via the function
-        signature) and drops the `name[m] = ...` LHS so the trace
-        macro emits as a bare statement.
+        An observation uses an existing binding. Model inputs are
+        constrained by the caller's choice map. Values computed inside
+        the model contribute their log densities through factors.
         """
         gx = self._gx
         # Split the site's event dims into the trailing ones the
@@ -1378,77 +1498,20 @@ class GenRenderer(RendererBase):
             own_event=own_event,
         )
 
-    def _emit_gp_block(self, node: IRSample) -> None:
-        """Emit a Gaussian-process sample as three Gen.jl statements:
-
-            __gp_mean_<name> = zeros(N)
-            __gp_cov_<name>  = _qvr_rbf_kernel(x, length_scale, jitter)
-            <name> = @trace(mvnormal(__gp_mean_<name>, __gp_cov_<name>), :<name>)
-
-        The ``_qvr_rbf_kernel`` helper lives in
-        [`runtime_gen.jl`][quivers.transpile.runtime_gen] and is
-        grafted into the emit via the existing runtime-helper graft
-        when GP appears in the IR.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                "qvr-gen",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-gen",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        gx = self._gx
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = zeros(N)
-        mean_rhs = _call(
-            gx,
-            _ident(gx, "zeros"),
-            (_integer(gx, n),),
-        )
-        gx.place(_assignment(gx, _ident(gx, mean_name), mean_rhs))
-        # __gp_cov_<name> = _qvr_rbf_kernel(x, ls, jitter)
-        cov_rhs = _call(
-            gx,
-            _ident(gx, "_qvr_rbf_kernel"),
-            (
-                _ident(gx, x),
-                _float_lit(gx, ls),
-                _float_lit(gx, jitter),
-            ),
-        )
-        gx.place(_assignment(gx, _ident(gx, cov_name), cov_rhs))
-        # <name> = @trace(mvnormal(__gp_mean_<name>, __gp_cov_<name>), :<name>)
-        mvn_call = _call(
-            gx,
-            _ident(gx, "mvnormal"),
-            (_ident(gx, mean_name), _ident(gx, cov_name)),
-        )
-        trace = _trace_call(
-            gx,
-            dist_vid=mvn_call,
-            name=node.name,
-            loop_indices=(),
-        )
-        gx.place(_assignment(gx, _ident(gx, node.name), trace))
-
     def _emit_scalar_sample(self, node: IRSample, *, observed: bool) -> None:
         gx = self._gx
+        computed = observed and node.name not in gx.inputs_by_name
         dist_vid = self._build_dist_call(
             family=node.family,
             args=node.args,
             arg_names=node.arg_names,
             event_dims=node.plate.event_dims,
             arg_ctx=_ArgCtx(),
+            density_at=_ident(gx, node.name) if computed else None,
         )
+        if computed:
+            gx.place(_trace_density(gx, dist_vid, node.name, ()))
+            return
         trace = _trace_call(gx, dist_vid=dist_vid, name=node.name, loop_indices=())
         if observed:
             gx.place(trace)
@@ -1510,24 +1573,29 @@ class GenRenderer(RendererBase):
                 str(dim.name): lv for dim, lv in zip(loop_dims, loop_names, strict=True)
             },
         )
+        computed = observed and node.name not in gx.inputs_by_name
         dist_vid = self._build_dist_call(
             family=node.family,
             args=node.args,
             arg_names=node.arg_names,
             event_dims=own_event,
             arg_ctx=arg_ctx,
+            density_at=self._build_indexed_lhs(node.name, loop_names)
+            if computed
+            else None,
         )
-        trace = _trace_call(
-            gx,
-            dist_vid=dist_vid,
-            name=node.name,
-            loop_indices=loop_names,
-        )
-        if observed:
-            inner_stmt = trace
+        if computed:
+            inner_stmt = _trace_density(gx, dist_vid, node.name, loop_names)
         else:
-            lhs = self._build_indexed_lhs(node.name, loop_names)
-            inner_stmt = _assignment(gx, lhs, trace)
+            inner_stmt = _trace_call(
+                gx,
+                dist_vid=dist_vid,
+                name=node.name,
+                loop_indices=loop_names,
+            )
+            if not observed:
+                lhs = self._build_indexed_lhs(node.name, loop_names)
+                inner_stmt = _assignment(gx, lhs, inner_stmt)
 
         current_stmts: tuple[str, ...] = (inner_stmt,)
         for dim, loop_var in zip(
@@ -1567,6 +1635,7 @@ class GenRenderer(RendererBase):
         arg_names: tuple[str, ...],
         event_dims: tuple[Dim, ...],
         arg_ctx: _ArgCtx,
+        density_at: str | None,
     ) -> str:
         """Build the distribution call vertex for one element draw.
 
@@ -1577,6 +1646,10 @@ class GenRenderer(RendererBase):
         a vector / matrix.
         """
         if family in _WRAPPER_BUILDERS:
+            if density_at is not None:
+                raise UnsupportedConstruct(
+                    "qvr-gen", [f"observe:computed-family:{family}"]
+                )
             return _build_wrapper_call(
                 self._gx,
                 family=family,
@@ -1585,7 +1658,7 @@ class GenRenderer(RendererBase):
             )
         gx = self._gx
         if family == "MixtureNormal":
-            return self._mixture_normal_call(args, arg_names, arg_ctx)
+            return self._mixture_normal_call(args, arg_names, arg_ctx, density_at)
         callee_name = _LOGIT_CALLEES.get((family, tuple(arg_names)))
         if callee_name is None:
             callee_name = _gen_target_name(family)
@@ -1611,13 +1684,16 @@ class GenRenderer(RendererBase):
         if prefix is not None:
             _, location = prefix
             arg_vids.insert(0, _number(gx, float(location)))
-        return _call(gx, _ident(gx, callee_name), tuple(arg_vids))
+        return _distribution_call(
+            gx, _ident(gx, callee_name), tuple(arg_vids), density_at
+        )
 
     def _mixture_normal_call(
         self,
         args: tuple[IRArg, ...],
         arg_names: tuple[str, ...],
         arg_ctx: _ArgCtx,
+        density_at: str | None,
     ) -> str:
         """Build `HomogeneousMixture(normal, [0, 0])(w, mu, sigma)`.
 
@@ -1645,12 +1721,13 @@ class GenRenderer(RendererBase):
             _ident(gx, _gen_target_name("MixtureNormal")),
             (_ident(gx, "normal"), dims),
         )
-        return _call(
+        return _distribution_call(
             gx,
             mixture,
             tuple(
                 _render_arg(gx, arg, arg_ctx=arg_ctx) for arg in (weights, loc, scale)
             ),
+            density_at,
         )
 
     # ------------------------------------------------------------------
@@ -1673,6 +1750,13 @@ class GenRenderer(RendererBase):
         # elementwise calls are dotted, as Julia applies `tanh` to a
         # number and not to a vector.
         one_event = bool(node.plate.event_dims) and not node.plate.batch_dims
+        if kernel_value(node.expr) is not None:
+            # A kernel's helper reads its operands whole and returns its
+            # result whole, so the binding is the call's value as it is.
+            gx.decl_axes[node.name] = node.plate.batch_dims
+            rhs = render_let_expr_julia(adapter, node.expr, shapes=shapes, dotted=False)
+            gx.place(_assignment(gx, _ident(gx, node.name), rhs))
+            return
         rhs = render_let_expr_julia(
             adapter, node.expr, shapes=shapes, dotted=reduces_axis or one_event
         )

@@ -1,0 +1,43 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.index.attestation",
+  "description": "An index account's statement about a provenance claim: that it attests to it, optionally in place of a party's endorsement, or that it disputes it. Builds give it weight only when their manifest trusts the index.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["subject", "verdict", "createdAt"],
+        "properties": {
+          "subject": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
+          "verdict": { "type": "string", "knownValues": ["attests", "disputes"] },
+          "standsFor": {
+            "type": "array",
+            "maxLength": 64,
+            "items": { "type": "string", "format": "did" },
+            "description": "Parties whose endorsement this attestation replaces."
+          },
+          "checks": {
+            "type": "array",
+            "maxLength": 8,
+            "items": { "type": "string", "knownValues": ["records", "content", "continuity"] },
+            "description": "records: the claim was checked against the records; content: every release was rebuilt and the claim checked against the computed interfaces; continuity: every lineage edge across repositories was checked to continue the history of the earlier release."
+          },
+          "checker": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The Quivers release that performed the checks."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2048,
+            "maxGraphemes": 512,
+            "knownValues": ["account-lost", "account-compromised", "review"]
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

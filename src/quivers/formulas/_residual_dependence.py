@@ -48,6 +48,7 @@ from torch.distributions import (
 from quivers._positions import anywhere, demand
 from quivers._values import ValueModel, opaque_by_value
 from quivers.continuous._observation_events import event_log_prob
+from quivers.continuous.stationary import arma_autocovariance, toeplitz_covariance
 from quivers.continuous.measure import Normalize, Restrict
 
 ResidualKind = Literal[
@@ -84,7 +85,10 @@ def stationary_arma_covariance(
     The diagonal is ``(1 + theta^2 + 2 phi theta) / (1 - phi^2)`` and lag
     ``k >= 1`` holds ``(1 + phi theta)(phi + theta) phi^(k-1) / (1 - phi^2)``,
     the parameterization of brms's ``cholesky_cor_arma1``. AR(1) and MA(1)
-    are the cases ``theta = 0`` and ``phi = 0``.
+    are the cases ``theta = 0`` and ``phi = 0``. The values come from
+    [`arma_autocovariance`][quivers.continuous.stationary.arma_autocovariance],
+    the implementation the series laws of
+    [`quivers.continuous.stationary`][quivers.continuous.stationary] use.
 
     Parameters
     ----------
@@ -104,16 +108,11 @@ def stationary_arma_covariance(
         If ``abs(phi) >= 1``, where no stationary process exists.
     """
     demand(phi.abs() < 1, lambda: ValueError("stationary ARMA requires abs(ar) < 1"))
-    positions = torch.arange(count, device=phi.device)
-    lag = (positions[:, None] - positions[None, :]).abs()
-    variance = (1 + theta.square() + 2 * phi * theta) / (1 - phi.square())
-    first = (1 + phi * theta) * (phi + theta) / (1 - phi.square())
-    powers = [torch.ones_like(phi)]
-    for _ in range(max(0, count - 2)):
-        powers.append(powers[-1] * phi)
-    decay = torch.stack(powers, dim=-1)[..., (lag - 1).clamp_min(0)]
-    covariance = first[..., None, None] * decay
-    return torch.where(lag == 0, variance[..., None, None], covariance)
+    phi, theta = torch.broadcast_tensors(phi, theta)
+    autocovariance = arma_autocovariance(
+        phi[..., None], theta[..., None], torch.ones_like(phi), count
+    )
+    return toeplitz_covariance(autocovariance, count)
 
 
 class _ARMAFilter(Transform):

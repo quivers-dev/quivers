@@ -36,7 +36,7 @@ explicitly or inferred is independent of that distinction. The
 [cross-construct parameter reference](index.md#parameter-telescopes) relates
 program inputs to constructors, effects, handlers, and family indices.
 
-The built-in value types are `Unit`, `Bool`, `Int`, `Real`, `String`, `LogWeight`,
+The built-in value types are `Unit`, `Bool`, `Int`, `Real`, [`Complex`](complex-numbers.md), `String`, `LogWeight`,
 `A[Fin d1, Fin ...]`, `Sampleable[A]`, and `Site[A]`. A
 [product type](../../guides/core.md#productset-and-coproductset) is written `A * B`. A tuple value
 is written `(a, b)`, and `pair[0]` and `pair[1]` project its components.
@@ -62,7 +62,7 @@ A constructor may be nullary or recursive. No constructor can be added after the
 the checker knows every constructor a `case` must cover. Index values are static terms, not runtime
 integers. A `Nat` literal stands for an index only where a declaration binds a `Nat`.
 
-## Natural-number extent addition
+## Natural-number extent arithmetic
 
 The built-in Nat sort admits `nat_add(a, b)` in index positions. It states
 an exact shape relation, rather than adding runtime integer values:
@@ -84,6 +84,29 @@ from exact tensor-length evidence. Coupled equations such as
 `n + m = 5` leaves them underdetermined. Conflicting, negative, and
 nonintegral solutions are refused.
 
+`nat_mul(a, b)` multiplies two Nat indices in the same positions. A size is
+held as a [polynomial](https://en.wikipedia.org/wiki/Polynomial) in its Nat
+variables, so the checker identifies sizes that differ only by commuting,
+associating, or distributing: `Fin nat_mul(n, m)` and `Fin nat_mul(m, n)` are one
+axis, and `nat_mul(nat_add(n, 1), m)` is `nat_add(m, nat_mul(m, n))`, the form
+types and messages print. A product that is not the size a position requires
+is refused as a type mismatch (`qiec-kind`):
+
+<!-- compile: qiec -->
+```qvr
+define transpose_size[n : Nat, m : Nat](
+    x : Real[Fin nat_mul(n, m)],
+) : Real[Fin nat_mul(m, n)] !{} =
+    return x
+```
+
+Binding infers a factor from tensor-length evidence once the other factors
+are known: an axis `Fin nat_mul(n, m)` of length 12 beside an axis `Fin n` of
+length 3 fixes `m` at 4. A product alone, with no other evidence, leaves its
+factors undetermined, and a length that is no multiple of the known factors is
+refused. [Product axes](finite-axes.md#product-axes) uses these sizes for the
+axis that merges two positional axes.
+
 A Nat used only in tensor shapes may specialize to zero. It does not
 introduce a finite-set object; using it in a categorical finite-object
 position retains that position's cardinality requirements. Nat addition
@@ -92,9 +115,9 @@ unconstrained Nat subtraction: cancellation may remove a constant already
 present in a checked sum, but `n - 1` requires evidence absent from a bare
 Nat binder.
 
-This uses the existing index-application grammar. In a user-defined index
-sort, a constructor named `nat_add` remains a nominal constructor; it is
-not reinterpreted as arithmetic. Program calls retain their current
+Both use the index-application grammar. In a user-defined index sort, a
+constructor named `nat_add` or `nat_mul` remains a nominal constructor; it
+is not reinterpreted as arithmetic. Program calls retain their current
 restriction to names and numeric literals as explicit static actuals;
 this addition extends checked index expressions, without changing that
 call grammar or converting indices into runtime values.
@@ -455,14 +478,17 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 
 | Form | Result |
 | --- | --- |
-| `sum`, `mean`, `prod`, `max`, `min`, `logsumexp` | collapse the last axis, so shape `(n, k)` becomes `(n,)` and a vector becomes a number |
-| `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize` | act along the last axis and keep the shape |
-| `concat(a, b, ...)` | join tensors along the last axis, whose extents add, with the leading axes equal |
-| `slice(v, start, length)` | keep `length` entries of the last axis from `start`, with both bounds integer literals |
+| `sum`, `mean`, `prod`, `max`, `min`, `logsumexp` | collapse the last axis, so shape `(n, k)` becomes `(n,)` and a vector becomes a number, or the axis `axis=k` names |
+| `softmax`, `log_softmax`, `cumsum`, `sort`, `normalize` | act along the last axis, or the one `axis=k` names, and keep the shape |
+| `median`, `quantile`, `var`, `std`, `argsort`, `topk`, `cummax`, ... | the [axis and order-statistic builtins](axes-and-order-statistics.md), along any axis |
+| `gather`, `scatter_add`, `segment_sum`, `interpolate`, `compact`, `runs` | the [indexing, segment, interpolation, and compaction builtins](axes-and-order-statistics.md#catalogue) |
+| `concat(a, b, ...)` | join tensors along the last axis, or the one `axis=k` names, whose extents add, with the other axes equal |
+| `slice(v, start, length)` | keep `length` entries of the last axis, or the one `axis=k` names, from `start`, an `Int` literal or one computed at run time and checked before any entry is read |
 | `select(c, a, b)` | `a` where the `Bool` `c` holds and `b` elsewhere, entry by entry, with both evaluated |
 | `real(c)`, `int(c)` | read a `Bool` as one or zero |
-| `matmul(a, b)` | sum the last axis of `a` against the first axis of a vector or matrix `b` |
+| `matmul(a, b)` | sum the last axis of `a` against the row axis of `b`, or its only axis for a vector |
 | `cholesky(a)` | the lower Cholesky factor of each symmetric positive-definite matrix in the last two axes of a real tensor |
+| `solve`, `inverse`, `eigh`, `svd`, `qr`, `expm`, ... | the [dense linear-algebra builtins](linear-algebra.md), batched over leading axes |
 | `layer_norm(v)`, `rms_norm(v)` | normalize each row along the last axis, with an optional real `eps` |
 
 The Torch evaluator can reduce the last axis of a dense floating-point
@@ -481,23 +507,25 @@ With bound integer index tensors of the same shape, pointwise selection
 such as `matrix[rows, columns]` can use one Torch indexing operation.
 Index checks preserve the error reported by the checked evaluator.
 
-The Torch evaluator uses a dense matrix product for compatible floating-point
-operands of `matmul`, including batched left operands. The result keeps the
-run's dtype and device, and gradients pass through both operands. Fused
-floating-point arithmetic can round differently from scalar sums of products.
-Exact rational evaluation and empty contractions use the scalar rules.
+For matrix operands of `matmul`, the leading axes form the batch and the
+last two axes are rows and columns. Batch axes align from the right and
+must have matching index sorts where both operands carry them. An operand
+with fewer batch axes is reused along the missing outer axes.
 
-For matrices stored in equally shaped batches, write
-`for i : Fin N. matmul(a[i], b[i])` to multiply the matrix pairs. The Torch
-evaluator can perform the checked comprehension as one batched product
-when it covers the full batch axes of both bound tensors.
+The Torch evaluator uses a dense matrix product for compatible real and
+complex operands of `matmul`. The result keeps the run's dtype and device,
+and gradients pass through both operands. Fused floating-point arithmetic
+can round differently from scalar sums of products. Exact rational
+evaluation and empty contractions use the scalar rules.
 
 `traverse` is computation syntax, not a pure value. The collection forms and their restrictions
 are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
 listed in the
 [let-expression guide](../../guides/dsl-programs-and-lets.md#checked-primitive-reference).
-Integer division and remainder truncate toward zero on every target. An operation with an `Int`
-and a `Real` operand converts the `Int` explicitly where the surrounding form allows it. A
+Integer division and remainder truncate toward zero on every target. The numeric types are
+ordered `Int < Real < Complex`, and an operation with operands of two of them converts the lower
+one to the higher where the surrounding form allows it; no conversion runs downward
+([Complex numbers](complex-numbers.md#promotion)). A
 comparison with a negative literal is written `x < (-1)`, because `<-` is the token of effectful
 binding.
 

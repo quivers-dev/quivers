@@ -7,6 +7,7 @@ from quivers.diagnostics import prediction_grid
 from quivers.inference import PriorDraws, posterior_expectations
 from quivers.inference.predictive import Predictive
 from quivers.modeling import Model, ModelFit, VariationalMethod
+from tests.dsl.test_scan_program_cells import STATE_SPACE, _linear, _EMISSION
 from tests.modeling.test_prediction import _fit, SOURCE
 
 
@@ -237,7 +238,6 @@ def test_generic_expectations_validate_budgets_and_sites():
 
 
 def test_scan_expectations_share_occurrence_order_and_exact_selector_precedence():
-    from tests.dsl.test_scan_program_cells import STATE_SPACE, _linear, _EMISSION
 
     bound = Model(STATE_SPACE).bind(
         {"o": torch.zeros(3, 2)}, input=torch.zeros(1, 3, 2)
@@ -265,6 +265,20 @@ def test_scan_expectations_share_occurrence_order_and_exact_selector_precedence(
     assert before["o"].shape[:3] == (1, 2, 3)
     after = fitted.log_likelihood()
     torch.testing.assert_close(before["o"], after["o"])
+
+
+def test_single_scanned_response_keeps_its_occurrence_axis():
+
+    bound = Model(STATE_SPACE).bind(
+        {"o": torch.zeros(1, 2)}, input=torch.zeros(1, 1, 2)
+    )
+    posterior = PriorDraws(samples={"s": torch.zeros(1, 2, 1, 3)}, num_samples=2)
+    fitted = ModelFit(model=bound, posterior=posterior)
+    response = fitted.posterior_epred()["o"]
+    exact = fitted.posterior_epred(sites=("o@0",))["o@0"]
+    assert response.shape == (1, 2, 1, 1, 2)
+    torch.testing.assert_close(response[:, :, 0], exact)
+    assert fitted.log_likelihood()["o"].shape[:3] == (1, 2, 1)
 
 
 def test_lexically_computed_observation_uses_underlying_conditional_law():

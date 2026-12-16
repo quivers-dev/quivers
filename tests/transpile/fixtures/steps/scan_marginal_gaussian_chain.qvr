@@ -1,0 +1,26 @@
+# Exercises a marginalized chain with Gaussian messages: the cell
+# marginalizes a real state whose transition is affine in the previous
+# one and observes the entry affinely, so `scan(cell, init=s0)` integrates
+# every state path out by the Kalman filter.
+object State : Real 2
+object Obs : Real 2
+object K : FinSet 2
+
+program cell(y_t, s_prev) : Obs * State -> State
+    let center = matmul(transition, s_prev)
+    marginalize s : State <- MultivariateNormal(loc=center, scale_tril=noise)
+        let reading = matmul(loading, s)
+        observe y_t <- MultivariateNormal(loc=reading, scale_tril=readout)
+    return s
+
+define chain = scan(cell, init=s0)
+
+program prog : Obs -> State
+    let transition : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let noise : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let loading : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let readout : K <- sample Normal(loc=0.0, scale=1.0) [over=K, iid_over=K]
+    let s0 <- sample Normal(loc=0.0, scale=1.0) [over=K]
+    let path <- apply chain [transition, noise, loading, readout, s0]
+    return s0
+export prog

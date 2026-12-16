@@ -54,6 +54,7 @@ from quivers.cli.migrations import (
     vcs_coverage_report,
 )
 from quivers.cli.migrations._grammar import HistoricalGrammarUnavailable
+from quivers.cli._derivation_migration import migrate_derivation_main
 from quivers.cli.packages import migrate_dependency_main
 
 
@@ -201,15 +202,28 @@ def main(args: argparse.Namespace) -> int:
     """
     grammar_packages = getattr(args, "grammar_packages", False)
     if grammar_packages and (
-        args.dependency or args.check or args.from_ref or args.to_ref
+        args.dependency
+        or getattr(args, "derivation", None)
+        or args.check
+        or args.from_ref
+        or args.to_ref
     ):
         print(
             "qvr migrate: --grammar-packages takes current sources and runs independently of other migrations",
             file=sys.stderr,
         )
         return 2
+    if getattr(args, "dependency", None) and getattr(args, "derivation", None):
+        print(
+            "qvr migrate: --dependency and --derivation are separate migrations; "
+            "run one, lock, then the other",
+            file=sys.stderr,
+        )
+        return 2
     if getattr(args, "dependency", None):
         return migrate_dependency_main(args)
+    if getattr(args, "derivation", None):
+        return migrate_derivation_main(args)
     # ``--check`` runs the panproto-VCS coverage check across the
     # migration chain. For each adjacent (from, to) pair, computes
     # the schema diff and reports any source rule removed at the
@@ -236,7 +250,15 @@ def main(args: argparse.Namespace) -> int:
         )
         return 2
     from_ref = args.from_ref
-    to_ref = args.to_ref or "HEAD"
+    targets: list[str] = args.to_ref or []
+    if len(targets) > 1:
+        print(
+            "qvr migrate: --to names one grammar revision; it repeats only with "
+            "--derivation, where it names target packages",
+            file=sys.stderr,
+        )
+        return 2
+    to_ref = targets[0] if targets else "HEAD"
     out_root = Path(args.output) if args.output is not None else None
 
     if out_root is not None:

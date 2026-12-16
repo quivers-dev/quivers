@@ -447,3 +447,61 @@ signature Study
           (identifier)
           (qiec_type_name
             (identifier)))))))
+
+================================================================================
+Signature with an inclusion, a nested module, a program, and a morphism
+================================================================================
+
+signature Drawing
+    include Scale with family T = Real
+    module Inner : Scale
+    program draw[n : Nat](x : Real) : Row -> Row [effects = [Sample]] returns Real[Fin Row]
+    morphism f : A -> B
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signature_decl
+    (identifier)
+    (signature_include
+      (signature_expr
+        (identifier)
+        (sharing_constraint
+          (identifier)
+          (qiec_type_name
+            (identifier)))))
+    (module_spec
+      (identifier)
+      (signature_expr
+        (identifier)))
+    (program_spec
+      (identifier)
+      (qiec_index_binder
+        (identifier)
+        (qiec_index_sort
+          (qiec_nat_sort)))
+      (qiec_value_parameter
+        (identifier)
+        (qiec_type_name
+          (identifier)))
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier))
+      (option_block
+        (option_entry
+          (identifier)
+          (option_list
+            (identifier))))
+      (qiec_type_application
+        (identifier)
+        (qiec_static_argument
+          (qiec_fin_type
+            (qiec_index_name
+              (identifier))))))
+    (morphism_decl
+      (identifier)
+      (object_atom
+        (identifier))
+      (object_atom
+        (identifier)))))

@@ -1,0 +1,115 @@
+{
+  "lexicon": 1,
+  "id": "dev.quivers.provenance.defs",
+  "description": "Definitions shared by Quivers provenance claims.",
+  "defs": {
+    "release": {
+      "type": "object",
+      "description": "A package or workspace release a claim relates, with the digest of its exports.",
+      "required": ["ref", "name", "version"],
+      "properties": {
+        "ref": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The dev.quivers.package.version or dev.quivers.workspace.release record."
+        },
+        "name": { "type": "string", "maxLength": 256 },
+        "version": { "type": "string", "maxLength": 64 },
+        "exports": { "type": "ref", "ref": "#exports" }
+      }
+    },
+    "exports": {
+      "type": "object",
+      "description": "The size and digest of a package release's exported symbols, so a reader can check coverage without building the release.",
+      "required": ["count", "digest"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "digest": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "The tagged digest provenance-exports of the sorted lines kind NUL identity NUL body NUL path, one per exported symbol."
+        }
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "description": "One exported symbol of a release, as quivers.packages.interface computes it.",
+      "required": ["release", "path", "kind", "identity", "body"],
+      "properties": {
+        "release": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the symbol's release in the claim's sources (for a source symbol) or targets (for a target symbol)."
+        },
+        "path": { "type": "string", "maxLength": 1024 },
+        "kind": { "type": "string", "maxLength": 128 },
+        "identity": { "type": "string", "maxLength": 128 },
+        "body": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "pair": {
+      "type": "object",
+      "required": ["source", "target", "relation"],
+      "properties": {
+        "source": { "type": "ref", "ref": "#symbol" },
+        "target": { "type": "ref", "ref": "#symbol" },
+        "relation": {
+          "type": "string",
+          "knownValues": ["same", "renamed", "adapted"],
+          "description": "A function of the two symbols: same (equal kind, identity, body, and local name), renamed (equal kind, identity, and body; another local name), adapted (equal kind; another identity or body)."
+        },
+        "change": {
+          "type": "string",
+          "knownValues": ["patch", "minor", "major"],
+          "description": "For adapted, the level the interface diff rules assign to the change."
+        },
+        "note": { "type": "string", "maxLength": 1024, "maxGraphemes": 256 }
+      }
+    },
+    "dropped": {
+      "type": "object",
+      "required": ["symbol", "reason"],
+      "properties": {
+        "symbol": { "type": "ref", "ref": "#symbol" },
+        "reason": { "type": "string", "maxLength": 1024, "maxGraphemes": 256 },
+        "supersededBy": {
+          "type": "array",
+          "maxLength": 64,
+          "items": { "type": "ref", "ref": "#symbol" },
+          "description": "Target symbols that take over the dropped symbol's role without being derived from it, such as a declaration of another kind. Naming them relates nothing: each must exist among the claim's targets."
+        }
+      }
+    },
+    "fileSource": {
+      "type": "object",
+      "description": "A file at a commit that target symbols were derived from, when the source is not a published release.",
+      "required": ["git", "commit", "path", "blob"],
+      "properties": {
+        "git": { "type": "string", "maxLength": 2048, "description": "The repository URL." },
+        "commit": { "type": "string", "minLength": 40, "maxLength": 40, "description": "The full commit SHA." },
+        "path": { "type": "string", "maxLength": 1024, "description": "The file's path in the repository at the commit." },
+        "blob": { "type": "string", "minLength": 40, "maxLength": 64, "description": "The git blob id of the file at the commit." },
+        "anchor": {
+          "type": "string",
+          "maxLength": 1024,
+          "maxGraphemes": 256,
+          "description": "A symbol or heading inside the file, for readers."
+        }
+      }
+    },
+    "fromFile": {
+      "type": "object",
+      "description": "A target symbol derived from a file source.",
+      "required": ["file", "target"],
+      "properties": {
+        "file": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The index of the file in the claim's fileSources."
+        },
+        "target": { "type": "ref", "ref": "#symbol" },
+        "note": { "type": "string", "maxLength": 1024, "maxGraphemes": 256 }
+      }
+    }
+  }
+}

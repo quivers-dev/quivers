@@ -89,6 +89,14 @@ _ZEROS_TRICK_MARKERS: tuple[bytes, ...] = (b"dpois", b"zeros")
 _COMPOSED_MARKERS: dict[tuple[str, str], tuple[bytes, ...]] = {
     ("stan", "mixturenormal"): (b"log_sum_exp", b"normal_lpdf", b"log(weights"),
     ("turing", "halfstudentt"): (b"truncated", b"TDist", b"0", b"Inf"),
+    # A complex normal draw is the multivariate normal draw of its real
+    # coordinates, the real parts and then the imaginary ones.
+    **{
+        (backend, "complexnormal"): (
+            FAMILY_META["MultivariateNormal"].target_names[backend].encode(),
+        )
+        for backend in _BACKENDS
+    },
 }
 
 # These renderers report a missing target mapping before family rendering.
@@ -131,7 +139,7 @@ _EXPECTED_REFUSALS: dict[tuple[str, str], str] = {
     # Shape-dependent intervals can reach storage checks before the
     # backend's unsupported-family check.
     ("gen", "generalizedpareto"): "support:_Interval: no Gen.jl storage-type rule",
-    ("stan", "generalizedpareto"): "declare:unsupported-support:_Interval",
+    ("stan", "generalizedpareto"): "family:no-stan-target:GeneralizedPareto",
     ("stan", "generalizedextremevalue"): "declare:unsupported-support:_Interval",
     # These native/reference laws currently have no external implementation.
     # Pin the named refusal even if future catalogue metadata changes.
@@ -153,7 +161,11 @@ _EXPECTED_REFUSALS: dict[tuple[str, str], str] = {
     **{
         (backend, family.lower()): f"nested-distribution-arg:{family}:"
         for backend in _BACKENDS
-        for family in ("Mixture", "Transformed", "Independent")
+        for family in ("Mixture", "Independent")
+    },
+    **{
+        (backend, "transformed"): "observe:computed:Normal:y_base"
+        for backend in ("bugs", "jags")
     },
 }
 
@@ -188,6 +200,21 @@ def test_family_backend_cell(fixture: _load.Fixture, backend: str) -> None:
             f"The cell pins an explicit capability boundary; if that "
             f"gap closed, remove this row and exercise the rendered model."
         )
+        return
+
+    if family == "Transformed":
+        output = transpile(module, target=backend)
+        if backend == "pymc":
+            assert b"pymc.CustomDist(" in output
+            assert b"_jacobian" in output
+            return
+        if backend == "stan":
+            assert b"target+=qvr_law_" in b"".join(output.split())
+            assert b"_lpdf(y[m_Obs]|" in b"".join(output.split())
+            assert b"_rng(" in output
+            return
+        assert b"y_base" in output
+        assert b"y_jacobian" in output
         return
 
     if family in _LONGHAND_FAMILIES.get(backend, frozenset()):

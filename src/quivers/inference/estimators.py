@@ -64,6 +64,7 @@ References
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Hashable
 
 import didactic.api as dx
 import torch
@@ -274,6 +275,22 @@ class GradientEstimator(ABC):
 
     fixed_draws: bool = False
     needs_detached_parameters: bool = False
+
+    def graph_state(self) -> Hashable | None:
+        """The Python state an SVI step's recorded graph depends on.
+
+        A recorded step replays the tensor operations the estimator
+        made, so it holds for another step only while the estimator's
+        Python state is unchanged. An estimator with no instance state
+        is its class.
+
+        Returns
+        -------
+        Hashable | None
+            The estimator's class when it holds no instance state;
+            ``None``, which keeps every step interpreted, otherwise.
+        """
+        return None if vars(self) else type(self)
 
     def needs_fixed_log_p(self, power: float) -> bool:
         """Whether the estimator reads `ParticleLogDensities.log_p_fixed`.

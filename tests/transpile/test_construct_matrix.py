@@ -186,11 +186,12 @@ _EXPECTED_ORTHOGONAL_RAISES: dict[tuple[str, str, str], str] = {
             "webppl",
         )
     },
-    # BUGS / JAGS dialects ship no MatrixNormal surface, so the
-    # axes/matrix_kronecker fixture trips the family-target-name
-    # check before the construct gate.
-    ("bugs", "axes", "matrix_kronecker"): "family:",
-    ("jags", "axes", "matrix_kronecker"): "family:",
+    # The MatrixNormal fixture leaves its location as a learned table
+    # indexed by the finite domain. Targets require explicit parameters.
+    **{
+        (backend, "axes", "matrix_kronecker"): "param-source:table:mn_kernel"
+        for backend in _BACKENDS
+    },
     # A grouped block whose rows fibre into its groups sums each atom's
     # rows per group before the reduction, and BUGS has no statement
     # that adds the per-group log-density to the joint.
@@ -245,13 +246,15 @@ for _backend in _BACKENDS:
         _EXPECTED_ORTHOGONAL_RAISES[(_backend, "steps", _fixture)] = (
             "scan:no-lowering:cell"
         )
-# A marginalized chain sums its states out by the forward algorithm over
-# positions that arrive with the data; no target renders that recursion,
-# so every target refuses it by its cell's name.
+# A marginalized chain sums its states out by the recursion its transition
+# family's message algebra declares (the forward algorithm, the Kalman
+# filter) over positions that arrive with the data; no target renders that
+# recursion, so every target refuses it by its cell's name.
 for _backend in _BACKENDS:
-    _EXPECTED_ORTHOGONAL_RAISES[(_backend, "steps", "scan_marginal_chain")] = (
-        "scan:marginal:no-lowering:cell"
-    )
+    for _fixture in ("scan_marginal_chain", "scan_marginal_gaussian_chain"):
+        _EXPECTED_ORTHOGONAL_RAISES[(_backend, "steps", _fixture)] = (
+            "scan:marginal:no-lowering:cell"
+        )
 # A learned function's network weights are model-internal, neither sites
 # nor data, so every target refuses a weighted function by its network;
 # latent weights are sites, but no target has a form for the network's
@@ -484,7 +487,9 @@ _EXPECTED_ORTHOGONAL_RAISES.update(
         ("jags", "steps", "sample_mvn_factor"): "family:MultivariateNormal",
         ("bugs", "steps", "sample_mvn_sampled_loc"): "arg:matrix-literal",
         ("church", "steps", "sample_mvn_sampled_loc"): "arg:matrix-literal",
-        ("jags", "steps", "sample_mvn_sampled_loc"): "family:MultivariateNormal",
+        ("jags", "steps", "sample_mvn_sampled_loc"): (
+            "family:MultivariateNormal:non-ref-covariance"
+        ),
         ("bugs", "steps", "sample_wishart_factor"): "arg:matrix-literal",
         ("jags", "steps", "sample_wishart_factor"): "arg:matrix-literal",
         ("church", "steps", "sample_wishart_factor"): "family:Wishart",
@@ -519,7 +524,9 @@ _EXPECTED_ORTHOGONAL_RAISES.update(
         ("pymc", "steps", "sample_relaxed_onehot_probs"): (
             "family:RelaxedOneHotCategorical"
         ),
-        ("stan", "steps", "sample_relaxed_onehot_probs"): "declare:simplex",
+        ("stan", "steps", "sample_relaxed_onehot_probs"): (
+            "family:no-stan-target:RelaxedOneHotCategorical"
+        ),
         ("turing", "steps", "sample_relaxed_onehot_probs"): (
             "family:RelaxedOneHotCategorical"
         ),

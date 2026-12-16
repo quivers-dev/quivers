@@ -107,6 +107,16 @@ end
 
 _qvr_qiec_string_compare(left, right) = Int(cmp(codeunits(String(left)), codeunits(String(right))))
 
+# The principal complex power, refused at zero to a non-positive real part.
+function _qvr_qiec_complex_power(base, exponent)
+    if iszero(base)
+        iszero(exponent) && return complex(1.0, 0.0)
+        real(exponent) > 0 && return complex(0.0, 0.0)
+        error("pow_complex raises zero to an exponent whose real part is not positive")
+    end
+    return base ^ exponent
+end
+
 const _qvr_qiec_primitives = Dict{String, Any}(
     "add_int" => (a, b) -> a + b,
     "sub_int" => (a, b) -> a - b,
@@ -211,6 +221,35 @@ const _qvr_qiec_primitives = Dict{String, Any}(
     "observation_weight" => a ->
         a isa Real && !(a isa Bool) && isfinite(a) && a >= 0 ? a :
         error("observation weights must be finite and nonnegative"),
+    "real_to_complex" => a -> complex(Float64(a), 0.0),
+    "complex" => (a, b) -> complex(Float64(a), Float64(b)),
+    "polar" => (r, t) -> r < 0 ? error("polar takes a nonnegative modulus") : r * cis(t),
+    "cis" => cis,
+    "re" => real,
+    "im" => imag,
+    "conj" => conj,
+    "abs_complex" => abs,
+    "arg" => angle,
+    "add_complex" => (a, b) -> a + b,
+    "sub_complex" => (a, b) -> a - b,
+    "mul_complex" => (a, b) -> a * b,
+    "div_complex" => (a, b) -> iszero(b) ? error("div_complex divides by zero") : a / b,
+    "neg_complex" => a -> -a,
+    "eq_complex" => (a, b) -> a == b,
+    "ne_complex" => (a, b) -> a != b,
+    "select_complex" => (c, a, b) -> ifelse(c, a, b),
+    "pow_complex" => _qvr_qiec_complex_power,
+    "exp_complex" => exp,
+    "log_complex" => a -> iszero(a) ? complex(-Inf, 0.0) : log(a),
+    "sqrt_complex" => sqrt,
+    "square_complex" => a -> a * a,
+    "reciprocal_complex" => a -> iszero(a) ? error("reciprocal_complex divides by zero") : 1 / a,
+    "sin_complex" => sin,
+    "cos_complex" => cos,
+    "tan_complex" => tan,
+    "sinh_complex" => sinh,
+    "cosh_complex" => cosh,
+    "tanh_complex" => tanh,
 )
 _qvr_qiec_sigmoid(value) = value >= 0.0 ? 1.0 / (1.0 + exp(-value)) : exp(value) / (1.0 + exp(value))
 _qvr_qiec_softplus(value) = max(value, 0.0) + log1p(exp(-abs(value)))
@@ -423,6 +462,60 @@ function _qvr_qiec_effect(request, static_environment)
     copy_request["handler_states"] = Any[controller["capture"]() for controller in controllers]
     return _QvrQiecEffect(copy_request, _qvr_qiec_pure)
 end
+# A loop's extent: a literal, or an index term the static arguments close.
+function _qvr_qiec_extent(extent, static_environment)
+    extent isa Integer && return extent
+    term = _qvr_qiec_specialize(extent, static_environment)
+    (term isa AbstractDict && get(term, "kind", nothing) == "index-literal") ||
+        error("QIEC loop extent is not closed by the static arguments")
+    return term["value"]
+end
+
+# A pure step at every index; the states after every step when collected.
+function _qvr_qiec_fold(extent, state, step, collect)
+    states = Any[]
+    for position in 0:(extent - 1)
+        state = step(state, position)
+        collect && push!(states, state)
+    end
+    return collect ? Tuple(states) : state
+end
+
+function _qvr_qiec_unwind(states)
+    items = Any[]
+    while states !== nothing
+        push!(items, states[1])
+        states = states[2]
+    end
+    return Tuple(reverse!(items))
+end
+
+# A computation at every index. Steps that return at once run in a host loop;
+# a step that performs an effect continues the loop from its bind, and the
+# collected states are a persistent list, so a resumption taken twice continues
+# each from its own history.
+function _qvr_qiec_loop(extent, state, step, collect, captures=Any[])
+    function run(position, state, states)
+        while position < extent
+            computation = step(state, position)
+            if !(computation isa _QvrQiecPure)
+                at = position
+                kept = states
+                return _qvr_qiec_bind(
+                    computation,
+                    following -> run(at + 1, following, collect ? (following, kept) : kept),
+                    captures,
+                )
+            end
+            state = computation.value
+            position += 1
+            collect && (states = (state, states))
+        end
+        return _qvr_qiec_pure(collect ? _qvr_qiec_unwind(states) : state)
+    end
+    return run(0, state, nothing)
+end
+
 function _qvr_qiec_bind(comp, continuation, captures=Any[])
     comp isa _QvrQiecPure && return continuation(comp.value)
     (comp isa _QvrQiecCall || comp isa _QvrQiecBind) && return _QvrQiecBind(comp, continuation, Any[captures...])
