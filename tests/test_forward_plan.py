@@ -247,6 +247,44 @@ def test_a_regression_runs_through_its_plan(
     assert not any(isinstance(entry, str) for entry in graphs.values())
 
 
+def test_a_forward_plan_specializes_for_argument_gradients(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """One prepared layout has separate graphs for the two gradient layouts.
+
+    Parameters
+    ----------
+    regression : tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]]
+        The program, its input and its host data.
+    """
+    program, x, data = regression
+    plan = compiled_forward(program, x, data)
+    assert isinstance(plan, ForwardPlan)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(21)
+        plain = program.rsample(x, observations=data)
+
+        design = data["design"].clone().requires_grad_()
+        differentiated = {"design": design}
+        assert compiled_forward(program, x, differentiated) is plan
+        torch.manual_seed(21)
+        value = program.rsample(x, observations=differentiated)
+        assert isinstance(value, torch.Tensor)
+        (gradient,) = torch.autograd.grad(value.sum(), design)
+        assert torch.isfinite(gradient).all() and bool(gradient.abs().any())
+
+        torch.manual_seed(21)
+        reference = REFERENCE_EVALUATOR.sample_program(
+            program, x, torch.Size(), differentiated
+        )
+        assert isinstance(reference, torch.Tensor)
+        (reference_gradient,) = torch.autograd.grad(reference.sum(), design)
+    assert isinstance(plain, torch.Tensor) and torch.equal(plain, value)
+    torch.testing.assert_close(value, reference, rtol=0, atol=0)
+    torch.testing.assert_close(gradient, reference_gradient, rtol=0, atol=0)
+    assert len(forward_plan._GRAPHS.entries(plan)) == 2
+
+
 def test_each_layout_of_a_plan_replays_its_own_graph(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
 ) -> None:

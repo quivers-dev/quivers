@@ -583,10 +583,12 @@ class ForwardPlan:
             *(values[name] for name in self._names),
             *(fixed[label] for label in self._fixed),
         )
+        # The prepared signature fixes these tensors' shapes, dtypes
+        # and devices. Only their gradient flags can vary within it.
         key = (
             torch.is_grad_enabled(),
             torch.get_default_dtype(),
-            _tensor_layouts(tensors),
+            tuple(tensor.requires_grad for tensor in tensors),
         )
         output, sites, _ = _GRAPHS.call_flat(self, key, self._flat, tensors)
         return output, sites
