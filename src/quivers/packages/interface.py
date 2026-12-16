@@ -82,6 +82,8 @@ DATA_ROLES: frozenset[str] = frozenset({"data", "observation", "index_map"})
 
 _HASHED_KINDS: dict[str, tuple[DeclarationKind, ...]] = {
     "computation": ("computation",),
+    "distribution": ("distribution",),
+    "bijector": ("bijector",),
     "program": ("entry", "program"),
     "family": ("family",),
     "effect": ("effect",),

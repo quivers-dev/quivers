@@ -176,6 +176,7 @@ type DeclarationKind = Literal[
     "computation",
     "entry",
     "distribution",
+    "bijector",
     "instance",
     "index-sort",
     "object",
@@ -863,6 +864,14 @@ def _declarations(module: QiecModule) -> tuple[_Declaration, ...]:
     declarations.extend(
         _Declaration(kind="distribution", name=family.name, parts=(family,))
         for family in module.distribution_families
+    )
+    declarations.extend(
+        _Declaration(kind="distribution", name=family.name, parts=(family,))
+        for family in module.declared_families
+    )
+    declarations.extend(
+        _Declaration(kind="bijector", name=bijector.name, parts=(bijector,))
+        for bijector in module.declared_bijectors
     )
     declarations.extend(
         _Declaration(kind="instance", name=instance.name, parts=(instance,))

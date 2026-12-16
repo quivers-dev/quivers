@@ -252,6 +252,12 @@ from quivers.qiec.rules import (
 )
 from quivers.qiec.families import DistributionFamily, FamilyParameter
 from quivers.qiec.family_shapes import FamilyShapeSignature
+from quivers.qiec.bijectors import BijectorContract
+from quivers.qiec.declared_families import (
+    DeclaredBijector,
+    DeclaredFamily,
+    DeclaredMember,
+)
 from quivers.qiec.effects import (
     ArgumentDef,
     ComputationType,
@@ -529,6 +535,10 @@ _NODE_CLASSES = (
     DistributionFamily,
     FamilyParameter,
     FamilyShapeSignature,
+    BijectorContract,
+    DeclaredMember,
+    DeclaredFamily,
+    DeclaredBijector,
     FixedContextualEditRequest,
     FixedGlobalContextualEditRequest,
     ComposedRelationSpec,

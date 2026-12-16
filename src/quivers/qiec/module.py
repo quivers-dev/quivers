@@ -52,6 +52,16 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.programs import ProgramEntry
 from quivers._lazy import lazy_module
+from quivers.qiec.declared_families import (
+    BIJECTOR_MEMBER_ROLES,
+    FAMILY_MEMBER_ROLES,
+    POINT_MEMBERS,
+    REQUIRED_FAMILY_MEMBERS,
+    DeclaredBijector,
+    DeclaredFamily,
+    DeclaredMember,
+    unfixed_binders,
+)
 from quivers.qiec.structures import StructureDecl, validate_structures
 from quivers.qiec.identifiers import (
     ComputationId,
@@ -97,6 +107,7 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.types import (
+    REAL,
     EffectRef,
     EffectVariable,
     FunctionType,
@@ -284,6 +295,12 @@ class QiecModule(QiecModel):
         The source route that produced the module.
     distribution_families
         Custom distribution contracts, excluding executable implementations.
+    declared_families
+        The distribution families the module declares, each implemented
+        by its member computations.
+    declared_bijectors
+        The bijectors the module declares, each implemented by its member
+        computations.
     index_sorts
         The user-defined closed index sorts.
     families
@@ -344,6 +361,12 @@ class QiecModule(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     structures: tuple[StructureDecl, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    declared_families: tuple[DeclaredFamily, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    declared_bijectors: tuple[DeclaredBijector, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     gap: str = ""
@@ -829,7 +852,10 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
         unknown.
     """
     registry = KernelRegistry(
-        distribution_families=module.distribution_families,
+        distribution_families=(
+            *module.distribution_families,
+            *(item.contract for item in module.declared_families),
+        ),
         computation_bodies={item.id: item.body for item in module.computations},
     )
     for family in module.families:
@@ -876,6 +902,206 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     return registry
 
 
+
+def _member_computation(
+    owner: str,
+    member: DeclaredMember,
+    by_id: Mapping[ComputationId, NamedComputation],
+) -> NamedComputation:
+    """The computation a declared member names.
+
+    Parameters
+    ----------
+    owner : str
+        The declaration's name, for diagnostics.
+    member : DeclaredMember
+        The member.
+    by_id : Mapping[ComputationId, NamedComputation]
+        The module's computations by identity.
+
+    Returns
+    -------
+    NamedComputation
+        The member's computation.
+
+    Raises
+    ------
+    KernelError
+        If the module has no such computation.
+    """
+    computation = by_id.get(member.computation)
+    if computation is None:
+        raise KernelError(
+            f"member {member.role!r} of {owner!r} names no computation of the module",
+            "qiec-declared-law",
+        )
+    return computation
+
+
+def _check_member_signature(
+    owner: str,
+    role: str,
+    computation: NamedComputation,
+    telescope: Telescope,
+    parameters: tuple[TypeExpr, ...],
+    result: TypeExpr,
+    random_only: bool,
+) -> None:
+    """Check that a member computation has the signature its role gives it.
+
+    Parameters
+    ----------
+    owner : str
+        The declaration's name, for diagnostics.
+    role : str
+        The member's role.
+    computation : NamedComputation
+        The member's computation.
+    telescope : Telescope
+        The declaration's telescope, which the member shares.
+    parameters : tuple[TypeExpr, ...]
+        The parameter types the role gives the member.
+    result : TypeExpr
+        The result type the role gives it.
+    random_only : bool
+        Whether the member may perform on ``random`` instances; otherwise
+        it must be pure.
+
+    Raises
+    ------
+    KernelError
+        If the telescope, a parameter, the result, or the row differs.
+    """
+    actual = tuple(local.type for local in computation.parameters)
+    wanted = ", ".join(render_static(item) for item in parameters)
+    if computation.telescope != telescope or actual != parameters:
+        raise KernelError(
+            f"member {role!r} of {owner!r} must take the declaration's binders "
+            f"and ({wanted})",
+            "qiec-declared-law",
+        )
+    if computation.type.result != result:
+        raise KernelError(
+            f"member {role!r} of {owner!r} must return {render_static(result)}, "
+            f"not {render_static(computation.type.result)}",
+            "qiec-declared-law",
+        )
+    entries = computation.type.effects.entries
+    if (computation.type.effects.tail is not None) or any(
+        not random_only or entry.effect.name != "Random" for entry in entries
+    ):
+        allowed = "only on a Random instance" if random_only else "no effects"
+        raise KernelError(
+            f"member {role!r} of {owner!r} may perform {allowed}",
+            "qiec-declared-law",
+        )
+
+
+def validate_declared_laws(module: QiecModule) -> None:
+    """Check the members of every declared family and bijector.
+
+    A family gives ``log_density`` and ``sample`` and may give the rest of
+    [`FAMILY_MEMBER_ROLES`][quivers.qiec.declared_families.FAMILY_MEMBER_ROLES];
+    a bijector gives all of
+    [`BIJECTOR_MEMBER_ROLES`][quivers.qiec.declared_families.BIJECTOR_MEMBER_ROLES].
+    Each member takes the declaration's binders and parameters, then its
+    own value, and only ``sample`` may perform, and only on ``random``.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The module.
+
+    Raises
+    ------
+    KernelError
+        If a role is unknown, repeated, or missing, a member's signature
+        differs from its role's, a binder is fixed by no shape, or two
+        declarations share a name.
+    """
+    by_id = {item.id: item for item in module.computations}
+    bijector_names = [item.name for item in module.declared_bijectors]
+    if len(set(bijector_names)) != len(bijector_names):
+        raise KernelError(
+            "declared bijectors must have distinct names", "qiec-declared-law"
+        )
+    for family in module.declared_families:
+        roles = [member.role for member in family.members]
+        unknown = sorted(set(roles) - set(FAMILY_MEMBER_ROLES))
+        missing = sorted(REQUIRED_FAMILY_MEMBERS - set(roles))
+        if unknown or missing or len(set(roles)) != len(roles):
+            raise KernelError(
+                f"distribution {family.name!r} must give log_density and sample "
+                f"once each and members among {', '.join(FAMILY_MEMBER_ROLES)}; "
+                f"unknown {unknown}, missing {missing}",
+                "qiec-declared-law",
+            )
+        unfixed = unfixed_binders(
+            family.telescope, (*family.parameter_types, family.value_type)
+        )
+        if unfixed:
+            raise KernelError(
+                f"distribution {family.name!r} binds {', '.join(unfixed)}, which "
+                "no parameter's or value's shape fixes",
+                "qiec-declared-law",
+            )
+        for member in family.members:
+            computation = _member_computation(family.name, member, by_id)
+            own: tuple[TypeExpr, ...] = (
+                (family.value_type,)
+                if member.role in POINT_MEMBERS
+                else (REAL,)
+                if member.role == "quantile"
+                else ()
+            )
+            result = REAL if member.role in POINT_MEMBERS else family.value_type
+            _check_member_signature(
+                family.name,
+                member.role,
+                computation,
+                family.telescope,
+                (*family.parameter_types, *own),
+                result,
+                member.role == "sample",
+            )
+    for bijector in module.declared_bijectors:
+        roles = [member.role for member in bijector.members]
+        if sorted(roles) != sorted(BIJECTOR_MEMBER_ROLES):
+            raise KernelError(
+                f"bijector {bijector.name!r} must give "
+                f"{', '.join(BIJECTOR_MEMBER_ROLES)} once each, not "
+                f"{', '.join(roles)}",
+                "qiec-declared-law",
+            )
+        unfixed = unfixed_binders(
+            bijector.telescope,
+            (*bijector.parameter_types, bijector.domain_type),
+        )
+        if unfixed:
+            raise KernelError(
+                f"bijector {bijector.name!r} binds {', '.join(unfixed)}, which "
+                "no parameter's or domain value's shape fixes",
+                "qiec-declared-law",
+            )
+        signatures: dict[str, tuple[TypeExpr, TypeExpr]] = {
+            "forward": (bijector.domain_type, bijector.codomain_type),
+            "inverse": (bijector.codomain_type, bijector.domain_type),
+            "log_abs_det_jacobian": (bijector.domain_type, REAL),
+        }
+        for member in bijector.members:
+            computation = _member_computation(bijector.name, member, by_id)
+            argument, result = signatures[member.role]
+            _check_member_signature(
+                bijector.name,
+                member.role,
+                computation,
+                bijector.telescope,
+                (*bijector.parameter_types, argument),
+                result,
+                False,
+            )
+
+
 def validate_module(module: QiecModule) -> KernelRegistry:
     """Recheck a whole lowered module and return its resolved registry.
 
@@ -912,11 +1138,15 @@ def validate_module(module: QiecModule) -> KernelRegistry:
     rechecked = _RECHECKED in module.__dict__
     if not rechecked:
         _validate_index_sorts(module)
-    names = [item.name for item in module.distribution_families]
+    names = [
+        *(item.name for item in module.distribution_families),
+        *(item.name for item in module.declared_families),
+    ]
     if len(set(names)) != len(names) or any(name in FAMILIES for name in names):
         raise KernelError(
             "custom distribution contracts must have distinct nonbuiltin names"
         )
+    validate_declared_laws(module)
     registry = declaration_registry(module)
     if not rechecked:
         guard_bodies: dict[ComputationId, NamedComputation] | None = None

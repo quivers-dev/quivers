@@ -41,6 +41,7 @@ _KINDS: tuple[DeclarationKind, ...] = (
     "computation",
     "entry",
     "distribution",
+    "bijector",
     "instance",
     "index-sort",
     *STRUCTURE_KINDS,

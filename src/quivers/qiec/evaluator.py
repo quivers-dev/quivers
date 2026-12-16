@@ -24,7 +24,7 @@ from __future__ import annotations
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 import weakref
-from collections import OrderedDict
+from collections import ChainMap, OrderedDict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
@@ -32,8 +32,18 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
-from quivers._positions import demand
+from quivers._positions import (
+    branch,
+    demand,
+    depends_on_enclosing,
+    depends_on_position,
+    evaluating,
+    map_position_values,
+    reject_unless,
+)
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.qiec.bijectors import bijector_entry
+from quivers.qiec.host_bijectors import HostBijector
 from quivers.qiec._models import QiecModel
 from quivers.qiec._pure_application import (
     _RecordLayouts,
@@ -137,6 +147,7 @@ from quivers.qiec.terms import (
     Reduction,
     Rowwise,
     TensorKernel,
+    BijectorValue,
     Comprehension,
     LetValue,
     Value,
@@ -153,10 +164,21 @@ from quivers.qiec.distributions import (
     RuntimeDistribution,
     distribution_backend,
 )
-from quivers.qiec.families import family
+from quivers.qiec.families import FAMILIES, family
+from quivers.qiec.declared_families import DeclaredFamily
+from quivers.qiec.declared_runtime import DeclaredFamilyBackend, declared_family_table
 from quivers.qiec.scope import Scope
+from quivers.qiec.tabulation import (
+    builds_distributions,
+    comprehension_axes,
+    has_conditional,
+    hoist_tables,
+    reads,
+    slice_selections,
+)
 from quivers.qiec.numbers import (
     NumberDomain,
+    PositionDependentControl,
     decide,
     discrete_key,
     host_index,
@@ -164,9 +186,10 @@ from quivers.qiec.numbers import (
     number_kind,
     static_shape,
 )
-from quivers.qiec.kernel_application import host_options, run_kernel
+from quivers.qiec.kernel_application import host_options, kernel_spec, run_kernel
+from quivers.qiec.kernel_functions import KernelFunction, StructureValue
 from quivers.qiec.primitives import IMPLEMENTATIONS
-from quivers.qiec.tensor_kernels import KernelAbort
+from quivers.qiec.tensor_kernels import KernelAbort, KernelOperand
 from quivers.qiec.substitution import (
     StaticSubstitution,
     instantiate_telescope,
@@ -191,6 +214,7 @@ from quivers.qiec.types import (
     TypeApplication,
     TypeExpr,
     TypeVariable,
+    UNIT,
     VariantType,
 )
 
@@ -2547,18 +2571,68 @@ def _gather(source: object, index: object) -> object:
     if isinstance(source, torch.Tensor):
         if source.dim() == 0:
             raise EvaluationError("gather selects from a scalar")
-        _require_indices(selector, int(source.shape[0]), "gather")
+        slices = int(source.shape[0])
+        _require_indices(selector, slices, "gather")
+        if depends_on_position(selector):
+            # A position the check refuses reads a slice that exists.
+            selector = selector.clamp(0, slices - 1)
         return source[selector]
     if not isinstance(source, tuple):
         raise EvaluationError("gather selects from a non-tensor runtime value")
     if selector.dim() > 0:
         return tuple(_gather(source, entry) for entry in selector.unbind(0))
+    if source and depends_on_position(selector):
+        return _gathered_entries(source, selector)
     position = host_index(selector, "gather index")
     if not 0 <= position < len(source):
         raise EvaluationError(
             f"gather index {position!r} is outside {len(source)} slices"
         )
     return source[position]
+
+
+def _gathered_entries(source: tuple[object, ...], selector: torch.Tensor) -> object:
+    """Select one of a tuple of entries by an index that varies with the position.
+
+    The entries are held field by field, each field's tensors stacked
+    along a new axis, and the index selects along it.
+
+    Parameters
+    ----------
+    source : tuple[object, ...]
+        The entries, at least one.
+    selector : torch.Tensor
+        The index, a scalar at each position.
+
+    Returns
+    -------
+    object
+        The entry at each position.
+
+    Raises
+    ------
+    PositionDependentControl
+        If the entries are not tensors of one structure, so the index
+        selects among host values.
+    EvaluationError
+        If the index is outside their range.
+    """
+    found = [_packable_entry(entry) for entry in source]
+    packed = [entry for entry in found if entry is not None]
+    if not packed or len(packed) < len(found) or any(
+        own != packed[0][1] for _, own in packed
+    ):
+        # Entries with no tensor form, or of different structure (laws of
+        # different families, say), have no field-wise form: the choice
+        # among them is a host value.
+        raise PositionDependentControl("a gather index")
+    layout = packed[0][1]
+    _require_indices(selector, len(source), "gather")
+    position = selector.clamp(0, len(source) - 1)
+    columns = zip(*(leaves for leaves, _ in packed), strict=True)
+    return _entry_of(
+        layout, iter(torch.stack(column)[position] for column in columns)
+    )
 
 
 def _transformed(value: torch.Tensor, transform: str) -> torch.Tensor:
@@ -2767,9 +2841,152 @@ def _rowwise(operator: str, value: torch.Tensor) -> torch.Tensor:
     return value / value.sum(dim=-1, keepdim=True)
 
 
+def _map_tensors(
+    value: HeldValue, replace: Callable[[torch.Tensor], torch.Tensor]
+) -> HeldValue:
+    """A machine value with every real or complex tensor it holds replaced.
+
+    Products, records, variants, constructed values and the environments
+    of closures are traversed, so the tensors a function closed over at
+    any depth are found.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value.
+    replace : Callable[[torch.Tensor], torch.Tensor]
+        The replacement of each floating tensor.
+
+    Returns
+    -------
+    HeldValue
+        The value with the replacements.
+    """
+    if isinstance(value, torch.Tensor):
+        if value.is_floating_point() or value.is_complex():
+            return replace(value)
+        return value
+    if isinstance(value, tuple):
+        return tuple(_map_tensors(item, replace) for item in value)
+    if isinstance(value, RuntimeRecord):
+        return value.rebound(
+            values=tuple(_map_tensors(item, replace) for item in value.values)
+        )
+    if isinstance(value, RuntimeVariant):
+        return value.rebound(payload=_map_tensors(value.payload, replace))
+    if isinstance(value, RuntimeConstructor):
+        return value.rebound(
+            fields=tuple(_map_tensors(item, replace) for item in value.fields)
+        )
+    if isinstance(value, RuntimeClosure):
+        return value.rebound(
+            environment={
+                local: _map_tensors(item, replace)
+                for local, item in value.environment.items()
+            }
+        )
+    return value
+
+
+class _MachineFunction(QiecModel):
+    """A function value of the machine, as a kernel's implementation calls it.
+
+    Parameters
+    ----------
+    machine
+        The machine that runs the function's body.
+    closure
+        The function value.
+    held
+        The distinct real and complex tensors the closure holds, at any
+        depth of its environment.
+    """
+
+    machine: Evaluator = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    closure: RuntimeClosure = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    @property
+    def parameters(self) -> tuple[torch.Tensor, ...]:
+        """The tensors the function reads besides its argument.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            The held tensors.
+        """
+        return self.held
+
+    def __call__(
+        self, argument: StructureValue, parameters: tuple[torch.Tensor, ...]
+    ) -> StructureValue:
+        """Run the function's body on an argument.
+
+        Parameters
+        ----------
+        argument : StructureValue
+            The argument.
+        parameters : tuple[torch.Tensor, ...]
+            Tensors read in place of the held ones.
+
+        Returns
+        -------
+        StructureValue
+            The body's result.
+
+        Raises
+        ------
+        EvaluationError
+            If the body's result is not a first-order value of numbers.
+        """
+        closure = self.closure
+        if parameters is not self.held:
+            replacement = {
+                id(old): new for old, new in zip(self.held, parameters, strict=True)
+            }
+            rebound = _map_tensors(closure, lambda tensor: replacement[id(tensor)])
+            assert isinstance(rebound, RuntimeClosure)
+            closure = rebound
+        environment = closure.bindings().bind(closure.function.parameter, argument)
+        result = self.machine._drive_computation(
+            closure.function.body, environment, [], ()
+        )
+        if not isinstance(result, torch.Tensor | tuple | RuntimeRecord):
+            raise EvaluationError(
+                f"the function {closure.function.name!r} returns a value that is "
+                "not a first-order value of numbers"
+            )
+        return result
+
+
+def machine_function(machine: Evaluator, closure: RuntimeClosure) -> KernelFunction:
+    """A closure of the machine as a kernel's function operand.
+
+    Parameters
+    ----------
+    machine : Evaluator
+        The machine.
+    closure : RuntimeClosure
+        The function value.
+
+    Returns
+    -------
+    KernelFunction
+        The function, with the closure's tensors as its parameters.
+    """
+    found: dict[int, torch.Tensor] = {}
+
+    def note(tensor: torch.Tensor) -> torch.Tensor:
+        found.setdefault(id(tensor), tensor)
+        return tensor
+
+    _map_tensors(closure, note)
+    return _MachineFunction(machine=machine, closure=closure, held=tuple(found.values()))
+
+
 def _kernel_value(
     kernel: TensorKernel,
-    operands: tuple[torch.Tensor, ...],
+    operands: tuple[KernelOperand, ...],
     numbers: NumberDomain,
 ) -> object:
     """Run a tensor kernel and hold its result as the machine holds its type.
@@ -2778,7 +2995,7 @@ def _kernel_value(
     ----------
     kernel : TensorKernel
         The application.
-    operands : tuple[torch.Tensor, ...]
+    operands : tuple[KernelOperand, ...]
         The evaluated operands.
     numbers : NumberDomain
         The run's number domain.
@@ -2856,6 +3073,434 @@ def _stacked(
         return torch.stack(tensors)
     except RuntimeError as error:
         raise EvaluationError(f"tensor entries differ in shape: {error}") from error
+
+
+def _comprehension_extent(value: Comprehension) -> int:
+    """The literal extent of a comprehension's index.
+
+    Parameters
+    ----------
+    value : Comprehension
+        The comprehension.
+
+    Returns
+    -------
+    int
+        Its extent.
+    """
+    return _extent(PlateAxis(name="comprehension", size=value.extent))
+
+
+def _element_type(result_type: TypeExpr) -> TypeExpr:
+    """The type of a comprehension's entries.
+
+    Parameters
+    ----------
+    result_type : TypeExpr
+        The comprehension's type.
+
+    Returns
+    -------
+    TypeExpr
+        The element type of a tensor type, the type itself otherwise.
+    """
+    split = tensor_shape(result_type)
+    return result_type if split is None else split[0]
+
+
+def _tabulable(type_: TypeExpr, records: _RecordLayouts, *, laws: bool) -> bool:
+    """Whether values of a type are held by tensors of one layout at every index.
+
+    Numbers, tensors of them, products, and records of such values are.
+    A law is when its backend computes in tensors. A string, a variant,
+    a family of several constructors, or a function is a host value whose
+    content, or whose shape of payload, varies with the index, so a table
+    of them is a tuple of host values, built an index at a time.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+    records : _RecordLayouts
+        The nominal records in scope, by type.
+    laws : bool
+        Whether laws are computed in tensors.
+
+    Returns
+    -------
+    bool
+        ``True`` when a table of the type's values has a tensor form.
+    """
+    if type_ == UNIT or number_kind(type_) is not None:
+        return True
+    split = tensor_shape(type_)
+    if split is not None:
+        return _tabulable(split[0], records, laws=laws)
+    if sampled_element(type_) is not None:
+        return laws
+    if isinstance(type_, RecordType):
+        return type_.row.closed and all(
+            _tabulable(field.type, records, laws=laws) for field in type_.row.fields
+        )
+    if isinstance(type_, TypeApplication):
+        if _product_application(type_):
+            return all(
+                _tabulable(cast(TypeExpr, item), records, laws=laws)
+                for item in type_.arguments
+            )
+        record = None if type_.arguments else records.get(type_.constructor)
+        if record is not None:
+            return all(
+                _tabulable(field.type, records, laws=laws) for field in record.fields
+            )
+    return False
+
+
+def _empty_table(extents: tuple[int, ...]) -> tuple[object, ...]:
+    """The nested tuples of a table of non-numeric entries with no entry.
+
+    Parameters
+    ----------
+    extents : tuple[int, ...]
+        The table's extents, one of them zero.
+
+    Returns
+    -------
+    tuple[object, ...]
+        The table.
+    """
+    if extents[0] == 0:
+        return ()
+    return tuple(_empty_table(extents[1:]) for _ in range(extents[0]))
+
+
+def _refused_entry() -> ValueError:
+    """The refusal of a table one of whose entries is refused.
+
+    Returns
+    -------
+    ValueError
+        The error a run at one position raises, which a sampler reads as
+        a position of zero density.
+    """
+    return ValueError(
+        "an entry of a comprehension is refused: a value at one of its indices "
+        "lies outside its family's support"
+    )
+
+
+class _TensorEntry(ValueModel):
+    """An entry, or a part of one, that is a tensor."""
+
+
+class _ItemsEntry(ValueModel):
+    """An entry that is a tuple of values.
+
+    Parameters
+    ----------
+    items : tuple[_EntryLayout, ...]
+        How each item is held.
+    """
+
+    items: tuple[_EntryLayout, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class _RecordEntry(ValueModel):
+    """An entry that is a constructor value.
+
+    Parameters
+    ----------
+    constructor : ConstructorId
+        The constructor.
+    static_arguments : tuple[StaticArgument, ...]
+        Its telescope instantiation.
+    result_type : TypeExpr
+        The family type the value inhabits.
+    fields : tuple[_EntryLayout, ...]
+        How each field is held.
+    """
+
+    constructor: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    static_arguments: tuple[StaticArgument, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fields: tuple[_EntryLayout, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class _ConstantEntry(ValueModel):
+    """A part of an entry that is one host scalar at every index.
+
+    Parameters
+    ----------
+    value : bool | int | float | str | None
+        The scalar.
+    """
+
+    value: bool | int | float | str | None = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class _DistributionEntry(ValueModel):
+    """An entry that is a distribution.
+
+    Parameters
+    ----------
+    backend : DistributionBackend
+        What samples and scores it.
+    numbers : NumberDomain
+        The run's numbers.
+    family : str
+        Its family.
+    batch : tuple[int, ...]
+        Its plate's batch extents.
+    event : tuple[int, ...]
+        Its plate's extended event extents.
+    ranks : tuple[tuple[str, int], ...]
+        Each parameter's own tensor rank.
+    natural : tuple[int, ...]
+        The family's own event extents.
+    arguments : tuple[tuple[str, _EntryLayout], ...]
+        Each argument's name and how it is held, in order.
+    """
+
+    backend: DistributionBackend = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    numbers: NumberDomain = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    family: str
+    batch: tuple[int, ...]
+    event: tuple[int, ...]
+    ranks: tuple[tuple[str, int], ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    natural: tuple[int, ...]
+    arguments: tuple[tuple[str, _EntryLayout], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+
+
+class _LabeledEntry(ValueModel):
+    """An entry that is a record of labeled fields.
+
+    Parameters
+    ----------
+    labels : tuple[str, ...]
+        The field labels, in canonical order.
+    fields : tuple[_EntryLayout, ...]
+        How each field is held.
+    """
+
+    labels: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fields: tuple[_EntryLayout, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+class _VariantEntry(ValueModel):
+    """An entry that is one alternative of a variant.
+
+    Parameters
+    ----------
+    label : str
+        The alternative, one at every index.
+    payload : _EntryLayout
+        How the value it carries is held.
+    """
+
+    label: str
+    payload: _EntryLayout = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+type _EntryLayout = (
+    _TensorEntry
+    | _ItemsEntry
+    | _RecordEntry
+    | _LabeledEntry
+    | _VariantEntry
+    | _ConstantEntry
+    | _DistributionEntry
+)
+"""How the tensors of an entry make the entry."""
+
+
+def _packable_entry(
+    value: object,
+) -> tuple[tuple[torch.Tensor, ...], _EntryLayout] | None:
+    """The tensors of a value and how they make it, if it is made of tensors.
+
+    Parameters
+    ----------
+    value : object
+        A machine value.
+
+    Returns
+    -------
+    tuple[tuple[torch.Tensor, ...], _EntryLayout] | None
+        Its tensors, in order, and its layout; ``None`` for a value with a
+        part that is not a tensor, a tuple, a record, a variant, a
+        constructor value, a distribution, or a host scalar.
+    """
+    if isinstance(value, torch.Tensor):
+        return (value,), _TensorEntry()
+    if value is None or isinstance(value, bool | int | float | str):
+        return (), _ConstantEntry(value=value)
+    if isinstance(value, RuntimeDistribution):
+        leaves: list[torch.Tensor] = []
+        arguments: list[tuple[str, _EntryLayout]] = []
+        for name in sorted(value.arguments):
+            packed = _packable_entry(value.arguments[name])
+            if packed is None:
+                return None
+            leaves.extend(packed[0])
+            arguments.append((name, packed[1]))
+        return tuple(leaves), _DistributionEntry(
+            backend=value.backend,
+            numbers=value.numbers,
+            family=value.family,
+            batch=value.batch,
+            event=value.event,
+            ranks=tuple(sorted(value.ranks.items())),
+            natural=value.natural,
+            arguments=tuple(arguments),
+        )
+    if isinstance(value, RuntimeVariant):
+        carried = _packable_entry(value.payload)
+        if carried is None:
+            return None
+        return carried[0], _VariantEntry(label=value.label, payload=carried[1])
+    parts: tuple[object, ...]
+    if isinstance(value, tuple):
+        parts = value
+    elif isinstance(value, RuntimeConstructor):
+        parts = value.fields
+    elif isinstance(value, RuntimeRecord):
+        parts = value.values
+    else:
+        return None
+    held: list[torch.Tensor] = []
+    layouts: list[_EntryLayout] = []
+    for part in parts:
+        packed = _packable_entry(part)
+        if packed is None:
+            return None
+        held.extend(packed[0])
+        layouts.append(packed[1])
+    if isinstance(value, RuntimeRecord):
+        return tuple(held), _LabeledEntry(labels=value.labels, fields=tuple(layouts))
+    if isinstance(value, RuntimeConstructor):
+        return tuple(held), _RecordEntry(
+            constructor=value.constructor,
+            static_arguments=value.static_arguments,
+            result_type=value.result_type,
+            fields=tuple(layouts),
+        )
+    return tuple(held), _ItemsEntry(items=tuple(layouts))
+
+
+def _packed_entry(value: object) -> tuple[tuple[torch.Tensor, ...], _EntryLayout]:
+    """The tensors of an entry of a table and how they make it.
+
+    Parameters
+    ----------
+    value : object
+        The entry.
+
+    Returns
+    -------
+    tuple[tuple[torch.Tensor, ...], _EntryLayout]
+        Its tensors, in order, and its layout.
+
+    Raises
+    ------
+    KernelFailure
+        With code ``tabulation:host-entry`` for an entry with a part, a
+        distribution or a function say, that no tensor holds.
+    """
+    packed = _packable_entry(value)
+    if packed is None:
+        raise KernelFailure(
+            "tabulation:host-entry",
+            f"a comprehension's entries hold {type(value).__name__} values, which "
+            "no tensor holds; tabulate the numbers they are built from instead",
+        )
+    return packed
+
+
+def _entry_of(layout: _EntryLayout, leaves: Iterator[torch.Tensor]) -> object:
+    """An entry from its tensors.
+
+    Parameters
+    ----------
+    layout : _EntryLayout
+        How the tensors make it.
+    leaves : Iterator[torch.Tensor]
+        Its tensors, in order; those it takes are consumed.
+
+    Returns
+    -------
+    object
+        The entry.
+    """
+    if isinstance(layout, _TensorEntry):
+        return next(leaves)
+    if isinstance(layout, _ConstantEntry):
+        return layout.value
+    if isinstance(layout, _ItemsEntry):
+        return tuple(_entry_of(item, leaves) for item in layout.items)
+    if isinstance(layout, _LabeledEntry):
+        return RuntimeRecord(
+            labels=layout.labels,
+            values=tuple(_entry_of(field, leaves) for field in layout.fields),
+        )
+    if isinstance(layout, _VariantEntry):
+        return RuntimeVariant(
+            label=layout.label, payload=_entry_of(layout.payload, leaves)
+        )
+    if isinstance(layout, _DistributionEntry):
+        return RuntimeDistribution(
+            backend=layout.backend,
+            numbers=layout.numbers,
+            family=layout.family,
+            arguments={
+                name: _entry_of(argument, leaves) for name, argument in layout.arguments
+            },
+            batch=layout.batch,
+            event=layout.event,
+            ranks=dict(layout.ranks),
+            natural=layout.natural,
+        )
+    return RuntimeConstructor(
+        constructor=layout.constructor,
+        static_arguments=layout.static_arguments,
+        fields=tuple(_entry_of(field, leaves) for field in layout.fields),
+        result_type=layout.result_type,
+    )
+
+
+def _unpacked_table(
+    leaves: tuple[torch.Tensor, ...], layout: _EntryLayout, extents: tuple[int, ...]
+) -> object:
+    """A table as the machine holds it, from the tensors of its entries.
+
+    Parameters
+    ----------
+    leaves : tuple[torch.Tensor, ...]
+        The tensors of the entries, the table's axes leading each.
+    layout : _EntryLayout
+        How the tensors of an entry make it.
+    extents : tuple[int, ...]
+        The table's extents.
+
+    Returns
+    -------
+    object
+        The tensor itself for entries that are tensors; nested tuples of
+        the entries, one level per axis, otherwise.
+    """
+    if isinstance(layout, _TensorEntry):
+        return leaves[0]
+    if not extents:
+        return _entry_of(layout, iter(leaves))
+    return tuple(
+        _unpacked_table(tuple(leaf[index] for leaf in leaves), layout, extents[1:])
+        for index in range(extents[0])
+    )
 
 
 _TABLES: weakref.WeakKeyDictionary[
@@ -2992,6 +3637,9 @@ class Evaluator:
         }
         self._handler_definitions: Mapping[HandlerId, HandlerDef] = {}
         self._native_families: frozenset[str] = frozenset()
+        self._declared_families: Mapping[str, DeclaredFamily] = (
+            {} if module is None else declared_family_table(module)
+        )
         if module is not None:
             (
                 self._computations,
@@ -3300,6 +3948,12 @@ class Evaluator:
             return self._value(value.value, environment)
         if isinstance(value, ConditionalValue):
             condition = self._value(value.condition, environment)
+            if isinstance(condition, torch.Tensor) and depends_on_position(condition):
+                if condition.dtype != torch.bool or condition.dim() != 0:
+                    raise EvaluationError("conditional value requires a scalar Boolean")
+                if depends_on_enclosing(condition):
+                    raise PositionDependentControl("a conditional value's condition")
+                return self._selected(value, condition, environment)
             try:
                 taken = decide(condition, "a conditional value's condition")
             except TypeError as error:
@@ -3355,7 +4009,8 @@ class Evaluator:
                 raise EvaluationError(
                     f"custom native family {value.name!r} requires its native executor; reference callbacks were not supplied"
                 )
-            record = family(value.name)
+            declared = self._declared_families.get(value.name)
+            record = family(value.name) if declared is None else declared.contract
             sampled = sampled_element(value.result_type)
             split = tensor_shape(sampled) if sampled is not None else None
             natural: tuple[int, ...] = ()
@@ -3368,9 +4023,27 @@ class Evaluator:
                 name: self._value(argument, environment)
                 for name, argument in value.arguments
             }
-            batch = tuple(_extent(axis) for axis in distribution_axes(value)[0])
+            batch = tuple(
+                _extent(axis)
+                for axis in distribution_axes(
+                    value,
+                    families=None
+                    if declared is None
+                    else ChainMap(
+                        {
+                            name: item.contract
+                            for name, item in self._declared_families.items()
+                        },
+                        FAMILIES,
+                    ),
+                )[0]
+            )
             return RuntimeDistribution(
-                backend=self.distributions,
+                backend=self.distributions
+                if declared is None or self._module is None
+                else DeclaredFamilyBackend(
+                    self._module, declared, self._evaluate_member, self.distributions
+                ),
                 numbers=self.numbers,
                 family=value.name,
                 arguments=arguments,
@@ -3382,6 +4055,19 @@ class Evaluator:
                     parameter.name: parameter.rank for parameter in record.parameters
                 },
                 natural=natural,
+            )
+        if isinstance(value, BijectorValue):
+            contract = bijector_entry(value.bijector).contract
+            return HostBijector(
+                name=value.bijector,
+                arguments={
+                    name: self._value(argument, environment)
+                    for name, argument in value.arguments
+                },
+                ranks={
+                    parameter.name: parameter.rank for parameter in contract.parameters
+                },
+                inverted=value.inverted,
             )
         if isinstance(value, LogMass):
             from quivers.qiec.relation_capped_path_law import CappedRelationPathLaw
@@ -3456,11 +4142,21 @@ class Evaluator:
             )
             if inputs.dim() != 1:
                 raise EvaluationError("a kernel matrix takes a vector of inputs")
-            scaled = (inputs[:, None] - inputs[None, :]) / value.length_scale
+            length_scale = torch.as_tensor(
+                self._value(value.length_scale, environment), dtype=inputs.dtype
+            )
+            amplitude = torch.as_tensor(
+                self._value(value.amplitude, environment), dtype=inputs.dtype
+            )
+            if not bool((length_scale > 0).all()) or not bool((amplitude > 0).all()):
+                raise EvaluationError(
+                    "a kernel matrix needs a positive length scale and amplitude"
+                )
+            scaled = (inputs[:, None] - inputs[None, :]) / length_scale
             jitter = value.jitter * torch.eye(
                 int(inputs.shape[0]), dtype=inputs.dtype, device=inputs.device
             )
-            return torch.exp(-0.5 * scaled**2) + jitter
+            return amplitude * amplitude * torch.exp(-0.5 * scaled * scaled) + jitter
         if isinstance(value, AffineMap):
             return _affine(value, self._value, environment)
         if isinstance(value, TableMap):
@@ -3535,26 +4231,15 @@ class Evaluator:
             return _kernel_value(
                 value,
                 tuple(
-                    _tensor_operand(self._value(argument, environment), value.kernel)
-                    for argument in value.arguments
+                    self._kernel_operand(value.kernel, spec.kind, argument, environment)
+                    for spec, argument in zip(
+                        kernel_spec(value.kernel).operands, value.arguments, strict=False
+                    )
                 ),
                 self.numbers,
             )
         if isinstance(value, Comprehension):
-            extent = _extent(PlateAxis(name="comprehension", size=value.extent))
-            return _stacked(
-                [
-                    self._value(
-                        value.body,
-                        Scope.of(environment).bind(
-                            value.binder, self.numbers.number("integer", index)
-                        ),
-                    )
-                    for index in range(extent)
-                ],
-                value.result_type,
-                self.numbers,
-            )
+            return self._tabulated(value, environment)
         if isinstance(value, IndexFold | IndexScan):
             extent = _extent(PlateAxis(name="fold", size=value.extent))
             state, index = value.binders
@@ -3796,6 +4481,51 @@ class Evaluator:
         self._filled[id(closure)] = (closure, value)
         return value
 
+    def _kernel_operand(
+        self,
+        kernel: str,
+        kind: str,
+        argument: Value,
+        environment: Mapping[Local, object],
+    ) -> KernelOperand:
+        """Evaluate one operand of a tensor kernel as its declaration reads it.
+
+        Parameters
+        ----------
+        kernel : str
+            The kernel, for diagnostics.
+        kind : str
+            The operand's kind: ``"tensor"``, ``"function"`` or
+            ``"structure"``.
+        argument : Value
+            The operand.
+        environment : Mapping[Local, object]
+            Values in scope.
+
+        Returns
+        -------
+        KernelOperand
+            A tensor, a function the implementation can call, or a
+            first-order value.
+
+        Raises
+        ------
+        EvaluationError
+            If the value is not of the operand's kind.
+        """
+        held = self._determinate(self._value(argument, environment))
+        if kind == "function":
+            if not isinstance(held, RuntimeClosure):
+                raise EvaluationError(f"{kernel} takes a function value here")
+            return machine_function(self, held)
+        if kind == "structure":
+            if not isinstance(held, torch.Tensor | tuple | RuntimeRecord):
+                raise EvaluationError(
+                    f"{kernel} takes a tensor, or a record or product of tensors, here"
+                )
+            return held
+        return _tensor_operand(held, kernel)
+
     def _head(self, held: HeldValue) -> HeldValue:
         """Resolve filled holes at the head of a value.
 
@@ -3916,6 +4646,487 @@ class Evaluator:
         if not open_holes:
             return settled
         return Indeterminate(value=settled, closures=tuple(open_holes))
+
+    def _tabulated(
+        self, value: Comprehension, environment: Mapping[Local, HeldValue]
+    ) -> object:
+        """A tensor comprehension, its body evaluated once over every index.
+
+        The comprehension and those directly nested in its body are one
+        table over the product of their index ranges (`_table`). The
+        reference machine evaluates the body an index at a time where it
+        computes in host numbers: over exact numbers, for a comprehension
+        that builds laws under the reference backend, which reads a law's
+        arguments as host numbers, and for a comprehension that holds a
+        typed hole, whose every entry is a suspension of its own. A table
+        whose entries are host values (`_tabulable`) is a tuple of them,
+        built an index at a time as well.
+
+        Parameters
+        ----------
+        value : Comprehension
+            The comprehension.
+        environment : Mapping[Local, HeldValue]
+            The values in scope.
+
+        Returns
+        -------
+        object
+            The table: a tensor when its entries are numbers, nested
+            tuples of its entries otherwise.
+
+        Raises
+        ------
+        KernelFailure
+            With code ``tabulation:host-control`` when the body reads a
+            value that varies with the index as a host value, a choice
+            among host values or a count, which no table holds.
+        """
+        if (
+            self.numbers.is_exact
+            or _contains_holes(value)
+            or (
+                not self.distributions.differentiable and builds_distributions(value)
+            )
+            or not _tabulable(
+                _element_type(value.result_type),
+                self._record_layouts(),
+                laws=self.distributions.differentiable,
+            )
+        ):
+            return self._entrywise(value, environment)
+        axes, body = comprehension_axes(value)
+        enclosed = evaluating()
+        try:
+            return self._table(
+                tuple(axis.binder for axis in axes),
+                tuple(_comprehension_extent(axis) for axis in axes),
+                body,
+                value.result_type,
+                (),
+                environment,
+            )
+        except PositionDependentControl as error:
+            if enclosed:
+                raise
+            raise KernelFailure(
+                "tabulation:host-control",
+                f"{error} varies with the index of a comprehension and is read as "
+                "a host value, which no table of entries holds",
+            ) from error
+
+    def _entrywise(
+        self, value: Comprehension, environment: Mapping[Local, HeldValue]
+    ) -> object:
+        """A comprehension evaluated an index at a time, on the reference machine.
+
+        Parameters
+        ----------
+        value : Comprehension
+            The comprehension.
+        environment : Mapping[Local, HeldValue]
+            The values in scope.
+
+        Returns
+        -------
+        object
+            The table.
+        """
+        return _stacked(
+            [
+                self._value(
+                    value.body,
+                    Scope.of(environment).bind(
+                        value.binder, self.numbers.number("integer", index)
+                    ),
+                )
+                for index in range(_comprehension_extent(value))
+            ],
+            value.result_type,
+            self.numbers,
+        )
+
+    def _table(
+        self,
+        indices: tuple[Local, ...],
+        extents: tuple[int, ...],
+        body: Value,
+        result_type: TypeExpr,
+        leading: tuple[int, ...],
+        environment: Mapping[Local, HeldValue],
+    ) -> object:
+        """The table of a body over the product of index ranges.
+
+        The comprehensions of the body that are tables of their own are
+        evaluated first (`hoist_tables`). A body that selects between two
+        values is evaluated once over the flattened product of the ranges,
+        where a selection by the index takes each arm at the indices that
+        take it (`_product_table`); every other body is mapped over one
+        range at a time, the selections of tensors by the indices read as
+        views (`_axis_table`).
+
+        Parameters
+        ----------
+        indices : tuple[Local, ...]
+            The indices, outermost first.
+        extents : tuple[int, ...]
+            Their extents.
+        body : Value
+            The entry at each index.
+        result_type : TypeExpr
+            The type of the table without its ``leading`` axes.
+        leading : tuple[int, ...]
+            The extents of the leading indices ``result_type`` omits.
+        environment : Mapping[Local, HeldValue]
+            The values in scope.
+
+        Returns
+        -------
+        object
+            The table.
+
+        Raises
+        ------
+        EvaluationError
+            If the table is empty and its numeric shape is not static.
+        """
+        if 0 in extents:
+            kind = number_kind(result_type)
+            if kind is None:
+                return _empty_table(extents)
+            shape = static_shape(result_type)
+            if shape is None:
+                raise EvaluationError("an empty tensor needs a literal shape")
+            return self.numbers.zeros((*leading, *shape), kind)
+        scope = Scope.of(environment)
+        body, tables = hoist_tables(body, indices, scope.__contains__)
+        extent_of = dict(zip(indices, extents, strict=True))
+        for hoisted in tables:
+            axes, inner = comprehension_axes(hoisted.table)
+            outer = tuple(extent_of[index] for index in hoisted.indices)
+            scope = scope.bind(
+                hoisted.local,
+                self._table(
+                    (*hoisted.indices, *(axis.binder for axis in axes)),
+                    (*outer, *(_comprehension_extent(axis) for axis in axes)),
+                    inner,
+                    hoisted.table.result_type,
+                    outer,
+                    scope,
+                ),
+            )
+        if has_conditional(body):
+            leaves, layout = self._product_table(indices, extents, body, scope)
+        else:
+            leaves, layout = self._axis_table(indices, extents, body, scope)
+        return _unpacked_table(leaves, layout, extents)
+
+    def _index_range(self, extent: int) -> torch.Tensor:
+        """The indices of a range, as the machine holds integers.
+
+        Parameters
+        ----------
+        extent : int
+            The range's extent.
+
+        Returns
+        -------
+        torch.Tensor
+            ``0, 1, ..., extent - 1``.
+        """
+        return torch.arange(
+            extent,
+            dtype=self.numbers.dtype("integer"),
+            device=self.numbers.torch_device,
+        )
+
+    def _product_table(
+        self,
+        indices: tuple[Local, ...],
+        extents: tuple[int, ...],
+        body: Value,
+        scope: Scope[Local, HeldValue],
+    ) -> tuple[tuple[torch.Tensor, ...], _EntryLayout]:
+        """A body mapped once over the flattened product of index ranges.
+
+        Parameters
+        ----------
+        indices : tuple[Local, ...]
+            The indices, outermost first.
+        extents : tuple[int, ...]
+            Their extents.
+        body : Value
+            The entry at each index.
+        scope : Scope[Local, HeldValue]
+            The values in scope.
+
+        Returns
+        -------
+        tuple[tuple[torch.Tensor, ...], _EntryLayout]
+            The tensors of the entries, the index axes leading each, and
+            how they make an entry.
+        """
+        grid = torch.cartesian_prod(
+            *(self._index_range(extent) for extent in extents)
+        ).reshape(-1, len(extents))
+        layouts: list[_EntryLayout] = []
+
+        def entry(position: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            """The tensors of the entry at one index tuple.
+
+            Parameters
+            ----------
+            position : torch.Tensor
+                One index per range, outermost first.
+
+            Returns
+            -------
+            tuple[torch.Tensor, ...]
+                The entry's tensors.
+            """
+            bound = scope
+            for column, index in enumerate(indices):
+                bound = bound.bind(index, position[column])
+            leaves, layout = _packed_entry(self._value(body, bound))
+            layouts.append(layout)
+            return leaves
+
+        values, accepted = map_position_values(entry, grid)
+        reject_unless(accepted.all(), _refused_entry)
+        return (
+            tuple(leaf.reshape(*extents, *leaf.shape[1:]) for leaf in values),
+            layouts[0],
+        )
+
+    def _axis_table(
+        self,
+        indices: tuple[Local, ...],
+        extents: tuple[int, ...],
+        body: Value,
+        scope: Scope[Local, HeldValue],
+    ) -> tuple[tuple[torch.Tensor, ...], _EntryLayout]:
+        """A body mapped over one index range at a time.
+
+        Each range is one mapping level, the next nested in it. A tensor
+        the body selects by indices (`slice_selections`) is mapped along
+        the axes they select, at their levels, so the selection is a view
+        of it and the entries are the only tensor the table allocates.
+
+        Parameters
+        ----------
+        indices : tuple[Local, ...]
+            The indices, outermost first.
+        extents : tuple[int, ...]
+            Their extents.
+        body : Value
+            The entry at each index.
+        scope : Scope[Local, HeldValue]
+            The values in scope.
+
+        Returns
+        -------
+        tuple[tuple[torch.Tensor, ...], _EntryLayout]
+            The tensors of the entries, the index axes leading each, and
+            how they make an entry.
+
+        Raises
+        ------
+        EvaluationError
+            If a selected tensor has fewer slices along an axis than the
+            index selecting it has values.
+        """
+        body, selections = slice_selections(body, indices, scope.__contains__)
+        extent_of = dict(zip(indices, extents, strict=True))
+        sources: list[torch.Tensor] = []
+        for selection in selections:
+            source = _tensor_operand(
+                self._value(selection.source, scope), "a selection"
+            )
+            if source.dim() < len(selection.indices):
+                raise EvaluationError("gather selects from a scalar")
+            for axis, index in enumerate(selection.indices):
+                slices = int(source.shape[axis])
+                if extent_of[index] > slices:
+                    raise EvaluationError(f"gather index is outside {slices} slices")
+            sources.append(source)
+        layouts: list[_EntryLayout] = []
+
+        def level(
+            depth: int,
+            bound: Scope[Local, HeldValue],
+            held: tuple[torch.Tensor, ...],
+            remaining: tuple[tuple[Local, ...], ...],
+        ) -> tuple[torch.Tensor, ...]:
+            """The tensors of the entries below one mapping level.
+
+            Parameters
+            ----------
+            depth : int
+                The number of indices already bound.
+            bound : Scope[Local, HeldValue]
+                The values in scope, those indices included.
+            held : tuple[torch.Tensor, ...]
+                Each selection's tensor, mapped along the indices bound.
+            remaining : tuple[tuple[Local, ...], ...]
+                Each selection's indices not yet bound, in order.
+
+            Returns
+            -------
+            tuple[torch.Tensor, ...]
+                The tensors, an axis for each index not yet bound leading.
+            """
+            if depth == len(indices):
+                for selection, tensor in zip(selections, held, strict=True):
+                    bound = bound.bind(selection.local, tensor)
+                leaves, layout = _packed_entry(self._value(body, bound))
+                layouts.append(layout)
+                return leaves
+            index = indices[depth]
+            extent = extents[depth]
+            mapped = tuple(
+                position
+                for position, rest in enumerate(remaining)
+                if index in rest
+            )
+            along = tuple(
+                held[position]
+                .movedim(remaining[position].index(index), 0)
+                .narrow(0, 0, extent)
+                for position in mapped
+            )
+            rest = tuple(
+                tuple(other for other in own if other != index) for own in remaining
+            )
+
+            def at(
+                position: tuple[torch.Tensor, tuple[torch.Tensor, ...]],
+            ) -> tuple[torch.Tensor, ...]:
+                """The tensors of the entries at one index of this level.
+
+                Parameters
+                ----------
+                position : tuple[torch.Tensor, tuple[torch.Tensor, ...]]
+                    The index, and the slice of each selection it maps.
+
+                Returns
+                -------
+                tuple[torch.Tensor, ...]
+                    The tensors below it.
+                """
+                number, slices = position
+                inner = list(held)
+                for slot, tensor in zip(mapped, slices, strict=True):
+                    inner[slot] = tensor
+                return level(depth + 1, bound.bind(index, number), tuple(inner), rest)
+
+            values, accepted = map_position_values(
+                at, (self._index_range(extent), along)
+            )
+            reject_unless(accepted.all(), _refused_entry)
+            return values
+
+        leaves = level(
+            0,
+            scope,
+            tuple(sources),
+            tuple(selection.indices for selection in selections),
+        )
+        return leaves, layouts[0]
+
+    def _selected(
+        self,
+        value: ConditionalValue,
+        condition: torch.Tensor,
+        environment: Mapping[Local, HeldValue],
+    ) -> object:
+        """A conditional value whose condition varies with the position.
+
+        Each arm is evaluated at the positions that take it
+        (`quivers._positions.branch`), so an arm is never evaluated, and
+        never checks or refuses, where it is not taken.
+
+        Parameters
+        ----------
+        value : ConditionalValue
+            The conditional value.
+        condition : torch.Tensor
+            Its condition, a scalar Boolean at each position.
+        environment : Mapping[Local, HeldValue]
+            The values in scope.
+
+        Returns
+        -------
+        object
+            The arm's value at each position.
+
+        Raises
+        ------
+        EvaluationError
+            If the arms give values of different structure.
+        """
+        scope = Scope.of(environment)
+        free = sorted(
+            (
+                local
+                for local in reads(value.then) | reads(value.otherwise)
+                if local in scope
+            ),
+            key=lambda local: local.name,
+        )
+        carried: list[tuple[torch.Tensor, ...]] = []
+        carried_layouts: list[_EntryLayout | None] = []
+        for local in free:
+            packed = _packable_entry(scope[local])
+            carried.append(packed[0] if packed is not None else ())
+            carried_layouts.append(packed[1] if packed is not None else None)
+        layouts: list[_EntryLayout] = []
+
+        def arm(term: Value) -> Callable[[list[tuple[torch.Tensor, ...]]], tuple[torch.Tensor, ...]]:
+            """One arm, as a function of the values it reads.
+
+            Parameters
+            ----------
+            term : Value
+                The arm.
+
+            Returns
+            -------
+            Callable
+                The arm's tensors at one position, from the tensors of
+                the values it reads there.
+            """
+
+            def run(values: list[tuple[torch.Tensor, ...]]) -> tuple[torch.Tensor, ...]:
+                """The arm at one position.
+
+                Parameters
+                ----------
+                values : list[tuple[torch.Tensor, ...]]
+                    The tensors of each value the arms read.
+
+                Returns
+                -------
+                tuple[torch.Tensor, ...]
+                    The arm's tensors.
+                """
+                bound = scope
+                for local, own, layout in zip(
+                    free, values, carried_layouts, strict=True
+                ):
+                    if layout is not None:
+                        bound = bound.bind(local, _entry_of(layout, iter(own)))
+                leaves, result = _packed_entry(self._value(term, bound))
+                layouts.append(result)
+                return leaves
+
+            return run
+
+        leaves = branch(condition, arm(value.then), arm(value.otherwise), carried)
+        if any(layout != layouts[0] for layout in layouts):
+            raise EvaluationError(
+                "the arms of a conditional value give values of different structure"
+            )
+        return _entry_of(layouts[0], iter(leaves))
 
     def _held(self, value: Value, environment: Mapping[Local, HeldValue]) -> HeldValue:
         """Evaluate a value for a position that binds it without inspecting it.
@@ -5101,6 +6312,47 @@ class Evaluator:
                     continue
                 return outcome
             raise TypeError(f"unsupported QIEC computation {type(current).__name__}")
+
+    def _evaluate_member(
+        self,
+        member: ComputationId,
+        statics: tuple[IndexLiteral, ...],
+        arguments: tuple[HeldValue, ...],
+    ) -> HeldValue:
+        """Run a pure member of a declared family inside this evaluator.
+
+        Parameters
+        ----------
+        member : ComputationId
+            The member's computation.
+        statics : tuple[IndexLiteral, ...]
+            Its static binders' extents at this use.
+        arguments : tuple[HeldValue, ...]
+            Its value arguments.
+
+        Returns
+        -------
+        HeldValue
+            What the member returns.
+
+        Raises
+        ------
+        EvaluationError
+            If the evaluator has no body for the member or the arguments
+            do not fit its parameters.
+        """
+        callee = self._computations.get(member)
+        if callee is None:
+            raise EvaluationError(f"no body for declared member {member}")
+        parameters, body = _instantiate_computation(callee, statics)
+        if len(parameters) != len(arguments):
+            raise EvaluationError(
+                f"declared member {callee.name!r} takes {len(parameters)} "
+                f"arguments, given {len(arguments)}"
+            )
+        return self._run(
+            body, Scope(zip(parameters, arguments, strict=True)), [], ()
+        )
 
     def _enter_call(
         self,

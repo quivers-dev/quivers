@@ -34,6 +34,8 @@ from quivers._family_schemas import (
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._declared_laws import declare_laws, with_declared_members
+from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.dsl._bijections import (
     BijectionError,
     BijectorLink,
@@ -182,7 +184,7 @@ from quivers.dsl.structure_terms import (
 from quivers.qiec.structures import StructureDecl
 from quivers.dsl.program_elaboration import (
     GAP_CODE,
-    LATENT_WEIGHT_HEADS,
+    LEARNED_KERNEL_FAMILIES,
     ObjectInfo,
     _ArrowOperation,
     _extent,
@@ -328,6 +330,8 @@ identifier, which names the QVR surface the elaboration reads.
 """
 
 QIEC_STATEMENT_TYPES = (
+    surface.QiecDistributionDecl,
+    surface.QiecBijectorDecl,
     surface.QiecIndexDecl,
     surface.QiecIndexMapDecl,
     surface.QiecFamilyDecl,
@@ -1587,7 +1591,7 @@ def _lower_qvr_with_companions(
     )
     module = qualify_holes(expansion.module)
     try:
-        module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+        module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
     except LatentWeightsError as error:
         raise QiecDiagnosticError(
             str(error),
@@ -1774,7 +1778,7 @@ def _checked_structure_layer(
         weight head does not expand.
     """
     try:
-        expanded = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+        expanded = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
     except LatentWeightsError as error:
         raise QiecDiagnosticError(
             str(error),
@@ -2489,7 +2493,11 @@ class _Elaborator(
 
     def __init__(self, source: QvrQiecSource) -> None:
         self.source = source
-        self.statements = source.syntax.statements
+        self.statements = with_declared_members(source.syntax.statements)
+        # the distribution families and bijectors the module declares, in
+        # source order, recorded once their members' signatures are known
+        self.declared_families: list[DeclaredFamily] = []
+        self.declared_bijectors: list[DeclaredBijector] = []
         self._enumerated_roots: dict[str, str | None] = {}
         # the generated members to declare: the ones the syntax names and
         # the ones asked for from outside it
@@ -2652,6 +2660,7 @@ class _Elaborator(
         declare_text_relation_words(self)
         declare_string_graph_words(self)
         self._declare_computation_signatures()
+        declare_laws(self)
         interpretations = declare_interpretations(self, scoped_interpretations)
         relation_routes = declare_relation_scores(self)
         self._declare_handlers()
@@ -2696,6 +2705,8 @@ class _Elaborator(
                 computations=bodies,
                 entries=tuple(self.entries),
                 structures=self.source.structures,
+                declared_families=tuple(self.declared_families),
+                declared_bijectors=tuple(self.declared_bijectors),
             )
         )
 

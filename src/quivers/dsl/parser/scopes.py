@@ -67,6 +67,8 @@ DECLARATION_POSITIONS: dict[tuple[str, str], str] = {
     ("morphism_decl", "names"): "morphism",
     ("define_decl", "name"): "define",
     ("computation_decl", "name"): "computation",
+    ("distribution_decl", "name"): "distribution",
+    ("bijector_decl", "name"): "bijector",
     ("typed_hole_decl", "name"): "computation",
     ("score_binding_decl", "name"): "computation",
     ("program_decl", "name"): "program",
@@ -600,6 +602,8 @@ of the second fields only."""
 WHOLE_SCOPES: dict[str, frozenset[str]] = {
     "notation_production": frozenset({"items"}),
     "computation_decl": frozenset({"binders", "parameters"}),
+    "distribution_decl": frozenset({"binders", "parameters"}),
+    "bijector_decl": frozenset({"binders", "parameters"}),
     "typed_hole_decl": frozenset({"binders", "parameters"}),
     "handler_decl": frozenset({"binders", "parameters"}),
     "indexed_family_decl": frozenset({"parameters", "indices"}),
@@ -1484,6 +1488,11 @@ class _Walk:
             ):
                 return False
             if edge == "locals" and above_kind == "computation_decl":
+                return False
+            if edge == "members" and above_kind in (
+                "distribution_decl",
+                "bijector_decl",
+            ):
                 return False
             current = above
         return False

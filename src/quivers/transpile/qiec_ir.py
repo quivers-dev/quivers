@@ -40,6 +40,7 @@ from quivers.qiec._pure_application import _product_application
 from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.families import FAMILIES, DistributionFamily
+from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.qiec.names import deduction_of, is_generated_by
 
@@ -2323,6 +2324,8 @@ class IRQiecModule(dx.Model):
     module: str
     source_protocol: str
     distribution_families: tuple[DistributionFamily, ...] = ()
+    declared_families: tuple[DeclaredFamily, ...] = ()
+    declared_bijectors: tuple[DeclaredBijector, ...] = ()
     index_sorts: tuple[IRQiecUserIndexSort, ...] = ()
     families: tuple[IRQiecFamilyDecl, ...] = ()
     constructors: tuple[IRQiecConstructorDecl, ...] = ()
@@ -3482,7 +3485,7 @@ _PYRO_RUNTIME = _GENERIC_RUNTIME.with_(
     features=_GENERIC_RUNTIME.features
     | {"strict-scalar-comparison", "strict-scalar-division", "complex"}
 )
-_NUMPYRO_RUNTIME = _GENERIC_RUNTIME.with_(
+_COMPLEX_RUNTIME = _GENERIC_RUNTIME.with_(
     features=_GENERIC_RUNTIME.features | {"complex"}
 )
 _STAN_STATIC = QiecTargetCapabilities(
@@ -3505,6 +3508,7 @@ _STAN_STATIC = QiecTargetCapabilities(
             "recursion",
             "let",
             "loop",
+            "complex",
         }
     )
 )
@@ -3518,8 +3522,8 @@ def capabilities_for_target(target: str) -> QiecTargetCapabilities:
 
     The eight host-language backends lower the shared core through the
     QIEC runtime ABI. Pyro additionally supports partial scalar comparison
-    and division, and Pyro and NumPyro, whose hosts have complex dtypes,
-    complex numbers.
+    and division. Pyro, NumPyro, Stan, Turing and Gen, whose hosts have
+    complex types, support complex numbers.
     Stan admits closed, monomorphic, effect-free scalar
     computations as user-defined functions: binds, shared value bindings,
     scalar primitives, conditionals, calls, and recursion. BUGS and JAGS admit only
@@ -3539,13 +3543,11 @@ def capabilities_for_target(target: str) -> QiecTargetCapabilities:
     normalized = target.removeprefix("qvr-").lower()
     if normalized == "pyro":
         return _PYRO_RUNTIME
-    if normalized == "numpyro":
-        return _NUMPYRO_RUNTIME
+    if normalized in {"numpyro", "turing", "gen"}:
+        return _COMPLEX_RUNTIME
     if normalized in {
         "pymc",
         "edward2",
-        "turing",
-        "gen",
         "webppl",
         "church",
     }:
@@ -3782,6 +3784,23 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
 
     visit(node)
     return required
+
+
+def complex_computation(computation: IRQiecNamedComputation) -> bool:
+    """Whether a computation applies a complex primitive.
+
+    Parameters
+    ----------
+    computation
+        The named computation.
+
+    Returns
+    -------
+    bool
+        True when its body needs the ``complex`` capability, so a static
+        target defines the complex helpers beside it.
+    """
+    return "complex" in _required_features(computation)
 
 
 def _primitive_feature(name: str) -> QiecFeature:
