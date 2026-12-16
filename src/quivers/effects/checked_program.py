@@ -37,7 +37,7 @@ from torch import nn
 from torch._C._functorch import is_functorch_wrapped_tensor
 
 from quivers._positions import depends_on_position, evaluating, map_positions
-from quivers._traced import GraphCache, signature
+from quivers._traced import GraphCache, tensor_layout
 from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
@@ -288,6 +288,11 @@ def _instance(module: QiecModule, effect: str) -> NamedEffectInstance | None:
 
 _SCORE_GRAPHS = GraphCache()
 """Replay of checked scores over tensors with no installed host handlers."""
+
+_ONE_PASS = WorkReport(
+    phase=Phase.EXECUTION, iterations=1, measured=(WorkField.ITERATIONS,)
+)
+"""The work of one checked machine pass."""
 
 
 class CheckedProgram(MonadicProgram):
@@ -1236,10 +1241,14 @@ class CheckedProgram(MonadicProgram):
         obstacle : str | None
             Why the runs were not one pass, or ``None``.
         """
-        self.work = WorkReport(
-            phase=Phase.EXECUTION,
-            iterations=passes,
-            measured=measuring((WorkField.ITERATIONS,)),
+        self.work = (
+            _ONE_PASS
+            if passes == 1
+            else WorkReport(
+                phase=Phase.EXECUTION,
+                iterations=passes,
+                measured=measuring((WorkField.ITERATIONS,)),
+            )
         )
         self.vectorization_obstacle = obstacle
 
@@ -1350,7 +1359,7 @@ class CheckedProgram(MonadicProgram):
         stack = _handler_stack()
         if not stack:
             given = dict(intermediates)
-            args = (x, given)
+            operands = (x, *given.values())
             if (
                 (x.ndim == 0 or x.shape[0] == 1)
                 and not self.weights
@@ -1364,11 +1373,21 @@ class CheckedProgram(MonadicProgram):
                     and value.layout == torch.strided
                     and not value.is_inference()
                     and not is_functorch_wrapped_tensor(value)
-                    for value in (x, *given.values())
+                    for value in operands
                 )
             ):
-                key = signature(args, torch.get_float32_matmul_precision())
-                scored = _SCORE_GRAPHS.call(self, key, self._score_given, args)
+                tensors = cast(tuple[torch.Tensor, ...], operands)
+                names = tuple(given)
+                key = (
+                    names,
+                    tuple(map(tensor_layout, tensors)),
+                    torch.is_grad_enabled(),
+                    torch.get_default_dtype(),
+                    torch.get_float32_matmul_precision(),
+                )
+                scored = _SCORE_GRAPHS.call_flat(
+                    self, key, partial(self._score_flat, names), tensors
+                )
                 self._report(passes=1, obstacle=None)
                 return scored
             return self._score_given(x, given)
@@ -1403,6 +1422,27 @@ class CheckedProgram(MonadicProgram):
             The joint log density of each run.
         """
         return self._calls(x, given, joint=True, apart=None)
+
+    def _score_flat(
+        self, names: tuple[str, ...], x: torch.Tensor, *values: torch.Tensor
+    ) -> torch.Tensor:
+        """Score the ordered operands of a replayable call.
+
+        Parameters
+        ----------
+        names : tuple of str
+            The data names and the labels of the given sites, in order.
+        x : torch.Tensor
+            The program input.
+        *values : torch.Tensor
+            The data and site values in the named order.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density at the given values.
+        """
+        return self._score_given(x, dict(zip(names, values, strict=True)))
 
     def __repr__(self) -> str:
         """The program's name and spaces.
