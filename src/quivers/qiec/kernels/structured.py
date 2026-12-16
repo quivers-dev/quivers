@@ -43,6 +43,7 @@ from collections.abc import Callable
 
 import torch
 
+from quivers._traced import opaque_call
 from quivers.continuous.gmrf import GaussianMarkov
 from quivers.continuous.stationary import (
     ArmaSeries,
@@ -677,14 +678,28 @@ def _matrix(kernel: str, call: KernelCall, first: int, order: int) -> SparseMatr
         If an index is outside the matrix or not a whole number.
     """
 
+    return _coordinate_matrix(
+        kernel,
+        _operand(call, first),
+        _operand(call, first + 1),
+        _real_operand(call, first + 2),
+        order,
+    )
+
+
+def _coordinate_matrix(
+    kernel: str,
+    rows: torch.Tensor,
+    cols: torch.Tensor,
+    values: torch.Tensor,
+    order: int,
+) -> SparseMatrix:
+    """Assemble and validate coordinate triples for a kernel."""
     from quivers.continuous.sparse import SparseStructureError
     from quivers.continuous import sparse as sp
 
-    values = _real_operand(call, first + 2)
     try:
-        return sp.sparse_coo(
-            _operand(call, first), _operand(call, first + 1), values, order, order
-        )
+        return sp.sparse_coo(rows, cols, values, order, order)
     except (SparseStructureError, TypeError) as error:
         raise KernelAbort("sparse:index", f"{kernel}: {error}") from error
 
@@ -778,11 +793,27 @@ def _solve(call: KernelCall) -> torch.Tensor:
         The solutions.
     """
 
+    return opaque_call(
+        _solve_coordinates,
+        _operand(call, 0),
+        _operand(call, 1),
+        _real_operand(call, 2),
+        _real_operand(call, 3),
+        bool(call.options["positive_definite"]),
+    )
+
+
+def _solve_coordinates(
+    rows: torch.Tensor,
+    cols: torch.Tensor,
+    values: torch.Tensor,
+    rhs: torch.Tensor,
+    positive: bool,
+) -> torch.Tensor:
+    """Recheck the coordinate pattern on replay and score its current values."""
     from quivers.continuous._sparse_factor import solve as sparse_solve
 
-    rhs = _real_operand(call, 3)
-    matrix = _matrix("sparse_solve", call, 0, rhs.shape[-1])
-    positive = bool(call.options["positive_definite"])
+    matrix = _coordinate_matrix("sparse_solve", rows, cols, values, rhs.shape[-1])
     return _guarded(
         "sparse_solve", lambda: sparse_solve(matrix, rhs, positive_definite=positive)
     )

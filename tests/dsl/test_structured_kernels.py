@@ -206,6 +206,24 @@ def test_kernels_agree_with_the_python_laws_on_both_machines(index):
     assert abs(compiled - given_compiled) < 1e-10
 
 
+def test_sparse_solve_replay_checks_changed_coordinates():
+    body = "    let m = sparse_solve(srows, scols, svals, x, positive_definite=true)"
+    program = loads(_HEADER.format(body=body)).morphism
+    data = {**_data(), "s": torch.tensor(_S, dtype=DTYPE), "y": _Y}
+    argument = torch.zeros(1, dtype=torch.long)
+    before = program.log_joint(argument, data)
+    torch.testing.assert_close(program.log_joint(argument, data), before)
+
+    order = torch.tensor([2, 1, 0, 3])
+    data["srows"].copy_(order[data["srows"]])
+    data["scols"].copy_(order[data["scols"]])
+    expected = torch.linalg.solve(sp.to_dense(_symmetric())[order][:, order], _X)
+    _, density = _expected(expected)
+    after = program.log_joint(argument, data)
+    assert float(after.squeeze()) == pytest.approx(density, rel=1e-12)
+    assert not torch.equal(before, after)
+
+
 @pytest.mark.parametrize(
     ("body", "match"),
     [
