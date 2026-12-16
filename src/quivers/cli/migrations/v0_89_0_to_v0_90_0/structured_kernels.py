@@ -20,6 +20,15 @@ each is a contextual keyword, and the probes below parse identically at both
 revisions. The keyword collision probe over the corpus and the fenced
 documentation blocks finds none of these words outside this release's own
 documentation.
+
+The release also registers four distribution families, ``GaussianMarkov``,
+``ArmaSeries``, ``CovarianceSeries`` and ``SarSeries``. None is a keyword: a
+family name is an identifier the compiler resolves against the family
+registry at a draw, so the grammar is unchanged. At v0.89.0 a draw from any
+of them was refused as unknown, so no released source that compiled uses
+them. The collision probe finds none of the four spellings used as a name,
+and a user definition spelled like a family resolves as it does for every
+existing family; the last two probes parse identically at both revisions.
 """
 
 from quivers.cli.migrations._features import Feature, IdentityProbe, Keyword
@@ -70,6 +79,29 @@ define use(x : Real) : Real !{} =
     let d = sparse_logdet(rows, cols, vals, order=2)
     let g = arma_autocovariance(ar, ma, 1.0, lags=3)
     return d + sum(y) + sum(g) + arma_log_density(x, obs, fst, ar, ma, 1.0)
+""",
+        ),
+        IdentityProbe(
+            name="names-spelled-like-the-structured-families",
+            source=b"""define GaussianMarkov(ArmaSeries : Real) : Real !{} =
+    let SarSeries = ArmaSeries
+    return SarSeries
+
+define CovarianceSeries(x : Real) : Real !{} =
+    let z <- GaussianMarkov(x)
+    return z
+""",
+        ),
+        IdentityProbe(
+            name="draws-from-the-structured-families",
+            source=b"""object Resp : FinSet 1
+program model(x : Real[Fin 3], obs : Bool[Fin 3]) : Resp -> Resp
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    let m = mu * x
+    observe y <- ArmaSeries(loc=m, scale=0.7, ar=[0.4], observed=obs)
+    let g <- sample GaussianMarkov(loc=m, rows=[0, 1, 2], cols=[0, 1, 2], values=[1.0, 1.0, 1.0])
+    return y
+export model
 """,
         ),
     ),
