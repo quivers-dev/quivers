@@ -20,6 +20,59 @@ from quivers.inference.guides.base import Guide, GuideDraw, _site_attribute
 from quivers.inference.registry import LatentRegistry, LatentSite
 
 
+def _packed_log_probs(
+    coordinates: Mapping[str, torch.Tensor], distributions: Mapping[str, D.Normal]
+) -> dict[str, torch.Tensor]:
+    """Score one CPU run's same-precision Normal coordinates together.
+
+    Every site's own Normal validates its value first. Splitting the
+    resulting pointwise density keeps the site's event and plate axes
+    available for the original reductions.
+
+    Parameters
+    ----------
+    coordinates : Mapping[str, torch.Tensor]
+        Unconstrained values with one leading run axis, by site.
+    distributions : Mapping[str, torch.distributions.Normal]
+        Normals already checked by their constructors, by site.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        The pointwise log densities at their site's original shapes, or an
+        empty mapping when the existing per-site path handles the inputs.
+    """
+    if len(coordinates) < 2:
+        return {}
+    values = tuple(coordinates.values())
+    normals = tuple(distributions[name] for name in coordinates)
+    device, dtype = values[0].device, values[0].dtype
+    if device.type != "cpu":
+        return {}
+    for value, normal in zip(values, normals, strict=True):
+        if (
+            type(normal) is not D.Normal
+            or normal.batch_shape.numel() != value.numel()
+            or any(
+                t.device != device or t.dtype != dtype
+                for t in (value, normal.loc, normal.scale)
+            )
+        ):
+            return {}
+    for value, normal in zip(values, normals, strict=True):
+        if normal._validate_args:
+            normal._validate_sample(value)
+    points = torch.cat([value.flatten(1) for value in values], dim=1)
+    locations = torch.cat([normal.loc.reshape(1, -1) for normal in normals], dim=1)
+    scales = torch.cat([normal.scale.reshape(1, -1) for normal in normals], dim=1)
+    scores = D.Normal(locations, scales, validate_args=False).log_prob(points)
+    split = scores.split(tuple(value.numel() for value in values), dim=1)
+    return {
+        name: score.reshape(value.shape)
+        for name, value, score in zip(coordinates, values, split, strict=True)
+    }
+
+
 class AutoNormalGuide(Guide):
     """Mean-field Normal guide with per-site constrained-support
     bijector.
@@ -407,15 +460,22 @@ class AutoNormalGuide(Guide):
         """
         runs = int(x.shape[0])
         coordinates = self._registry.unconstrain_runs(sites, runs)
+        packed = (
+            _packed_log_probs(coordinates.unconstrained, distributions)
+            if distributions is not None and runs == 1
+            else {}
+        )
         total = torch.zeros(runs, device=x.device)
         for site in self._registry.sites.values():
-            z = coordinates.unconstrained[site.name]
-            normal = (
-                D.Normal(self._loc(site.name), self._scale(site.name))
-                if distributions is None
-                else distributions[site.name]
-            )
-            log_q_z = normal.log_prob(z)
+            log_q_z = packed.get(site.name)
+            if log_q_z is None:
+                z = coordinates.unconstrained[site.name]
+                normal = (
+                    D.Normal(self._loc(site.name), self._scale(site.name))
+                    if distributions is None
+                    else distributions[site.name]
+                )
+                log_q_z = normal.log_prob(z)
             terms = log_q_z.sum(-1) + coordinates.log_abs_det[site.name]
             if site.is_plate:
                 terms = self._plate_run_totals(site, terms)
