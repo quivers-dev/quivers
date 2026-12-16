@@ -9171,13 +9171,12 @@ class _ProgramsMixin:
         if (
             record is not None
             and record.event_rank == 1
-            and record.event_sources
             and record.support in ("real", "complex")
             and not record.discrete
         ):
             # A multivariate real or complex family samples a vector over
             # its event axis: the ``[over=...]`` axis when one is written,
-            # else the extent the checked program gives its event source.
+            # else the extent the checked program gives the draw.
             width = (
                 event_size
                 if event_size is not None
@@ -9193,7 +9192,8 @@ class _ProgramsMixin:
                     f"compiled runtime can build it at: name its axis with "
                     f"``[over=K]``, annotate it (``{var_names[0]} : K <- "
                     f"{family}(...)``), or give its "
-                    f"{' or '.join(map(repr, record.event_sources))} a fixed size",
+                    f"{' or '.join(map(repr, record.event_sources or record.parameter_names))}"
+                    " a fixed size",
                     line,
                     col,
                 )

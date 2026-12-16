@@ -1,9 +1,7 @@
 # Hand-written GP fixture (function-space family).
-# The native constructor supplies its default RBF covariance.
+# A draw at eight one-feature input locations.
 object Idx : FinSet 8
-object Obs : Real 1
-morphism gp_kernel : Idx -> Obs [role=kernel] ~ GP
-program gp_fixture : Idx -> Obs
-    let f <- sample gp_kernel
+program gp_fixture(x : Real[Fin Idx]) : Idx -> Idx
+    let f <- sample GP(length_scale=1.0, amplitude=1.0, inputs=x) [over=Idx]
     return f
 export gp_fixture
