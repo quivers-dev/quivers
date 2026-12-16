@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import importlib
 import operator
+import sys
 import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -1893,7 +1894,10 @@ class _CompiledEvaluator:
         torch.Tensor or dict[str, torch.Tensor]
             The program's return value.
         """
-        forward = importlib.import_module(_FORWARD_MODULE)
+        forward = sys.modules.get(_FORWARD_MODULE)
+        if forward is None or getattr(forward.__spec__, "_initializing", False):
+            # Importlib waits for another thread's first import to finish.
+            forward = importlib.import_module(_FORWARD_MODULE)
         return forward.sample_program(program, x, sample_shape, observations)
 
     def log_joint(
