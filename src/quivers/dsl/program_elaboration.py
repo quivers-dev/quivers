@@ -10184,14 +10184,24 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             cannot carry.
         """
         signature = self.computation_signatures[step.morphism]
-        if any(isinstance(argument, DrawArgNamed) for argument in step.args):
+        # A draw with empty parentheses and a bare target both parse without
+        # value arguments. A named computation's arity determines the call.
+        given = step.args or ()
+        if any(isinstance(argument, DrawArgNamed) for argument in given):
             self._fail(
                 step,
                 f"`{step.morphism}` is a computation, which takes its arguments "
-                f"by position",
+                "by position",
                 code="qiec-program",
             )
-        arguments = tuple(_draw_value_expression(argument) for argument in step.args)
+        if len(given) != len(signature.parameters):
+            self._fail(
+                step,
+                f"call to {step.morphism!r} passes {len(given)} argument(s); "
+                f"the declaration takes {len(signature.parameters)}",
+                code="qiec-call-arity",
+            )
+        arguments = tuple(_draw_value_expression(argument) for argument in given)
         for argument in arguments:
             for name in _free_let_names(argument):
                 if (
@@ -10210,9 +10220,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         dimensions = tuple(axis.size for axis in plate.batch)
         lifted = tuple(
             self._lifted_argument(argument, parameter, dimensions, context, path)
-            for argument, parameter in zip(
-                arguments, signature.parameters, strict=False
-            )
+            for argument, parameter in zip(arguments, signature.parameters, strict=True)
         )
         if not any(lifted):
             call = self._lower_call(

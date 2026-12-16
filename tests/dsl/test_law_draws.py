@@ -215,6 +215,60 @@ def test_compiled_runtime_scores_a_law_value_as_its_family(program: str) -> None
     assert float(trace.log_joint.sum()) == pytest.approx(_expected(program), rel=1e-9)
 
 
+def test_a_nullary_law_call_scores_on_both_machines() -> None:
+    """A draw can call a computation that takes no value arguments."""
+    source = """object Row : FinSet 4
+
+define prior() : Sampleable[Real] !{} =
+    return Normal(loc=0.0, scale=1.0)
+
+program model(y : Real[Fin Row]) : Row -> Row
+    let mu <- sample prior()
+    observe y : Row <- LogNormal(loc=mu, scale=0.5)
+    return mu
+"""
+    module = lower_flat_to_qiec(
+        interpret_source(source), module_name="nullary_law", file_path="nullary_law.qvr"
+    )
+    expected = _expected("computed_law")
+    reference = run_program(module, "model", data={"y": Y}, sites={"mu": MU})
+    assert float(reference.log_joint) == pytest.approx(expected, rel=1e-12)
+    compiled = Model(source, entry="model").bind({"y": _tensor(Y)})
+    trace = compiled.trace({"mu": torch.tensor([MU], dtype=torch.float64)})
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.mark.parametrize(("target", "arity"), (("law", 0), ("law(x, 0.5, 1.0)", 3)))
+def test_a_law_call_checks_arity_before_lifting(target: str, arity: int) -> None:
+    """Report arity at the draw when it has too few or too many arguments.
+
+    Parameters
+    ----------
+    target
+        The malformed law target written at the draw.
+    arity
+        The number of value arguments at the call.
+    """
+    source = f"""object Row : FinSet 4
+
+define law(m : Real, s : Real) : Sampleable[Real] !{{}} =
+    return LogNormal(loc=m, scale=s)
+
+program model(y : Real[Fin Row], x : Real[Fin Row]) : Row -> Row
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- {target}
+    return mu
+"""
+    with pytest.raises(QiecDiagnosticError) as caught:
+        lower_flat_to_qiec(
+            interpret_source(source), module_name="bad_arity", file_path="bad_arity.qvr"
+        )
+    assert caught.value.code == "qiec-call-arity"
+    expected = f"passes {arity} argument(s); the declaration takes 2"
+    assert expected in caught.value.message
+
+
 @pytest.mark.parametrize("program", ("computed_law", "drawn_law", "lifted_law"))
 def test_prior_predictive_draws_through_a_computed_law(
     module: QiecModule, program: str
