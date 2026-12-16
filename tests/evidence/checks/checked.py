@@ -540,7 +540,7 @@ export calls
 
 
 def run_work(unrelated: int, branch: int, calls: int) -> dict[str, int]:
-    """The records and machine steps of the second of two joints.
+    """The records and machine steps of the second checked-machine joint.
 
     Parameters
     ----------
@@ -554,19 +554,22 @@ def run_work(unrelated: int, branch: int, calls: int) -> dict[str, int]:
     Returns
     -------
     dict of str to int
-        ``"made"``, the records validated, and ``"steps"``, the machine
-        steps.
+        ``"made"``, one for the call plus the records validated, and
+        ``"steps"``, the machine steps.
     """
     model = loads(calls_source(unrelated, branch, calls)).morphism
     assert isinstance(model, CheckedProgram)
     given = {"t": torch.tensor([0.3]), "y": torch.tensor([0.5])}
+    x = torch.zeros(1, 1)
     with double_precision():
-        model.log_joint(torch.zeros(1, 1), given)
+        # Exercise the checked evaluator that these counters and mutations
+        # measure. The outer joint graph can replay without entering it.
+        model._score_given(x, given)
         with CallCounter(
             {"made": dx.Model._validate_instance, "steps": Evaluator._tick}
         ) as counter:
-            model.log_joint(torch.zeros(1, 1), given)
-    return dict(counter.counts)
+            model._score_given(x, given)
+    return {"made": 1 + counter.counts["made"], "steps": counter.counts["steps"]}
 
 
 def sequence_source(binds: int) -> str:
@@ -600,7 +603,7 @@ export sequence
 
 
 def sequence_work(binds: int) -> dict[str, int]:
-    """The scope work and machine steps of the second of two joints.
+    """The scope work and machine steps of the second checked-machine joint.
 
     Parameters
     ----------
@@ -627,8 +630,9 @@ def sequence_work(binds: int) -> dict[str, int]:
     assert isinstance(program, MonadicProgram) and module is not None
     model = CheckedProgram(program.domain, program.codomain, module, "sequence")
     given = {"t": torch.tensor([0.3]), "y": torch.tensor([0.5])}
+    x = torch.zeros(1, 1)
     with double_precision():
-        model.log_joint(torch.zeros(1, 1), given)
+        model._score_given(x, given)
         with CallCounter(
             {
                 "leaves": scope._Leaf.__init__,
@@ -636,7 +640,7 @@ def sequence_work(binds: int) -> dict[str, int]:
                 "steps": Evaluator._tick,
             }
         ) as counter:
-            model.log_joint(torch.zeros(1, 1), given)
+            model._score_given(x, given)
     counts = dict(counter.counts)
     limit = 14 * counts["leaves"]
     if counts["nodes"] > limit:

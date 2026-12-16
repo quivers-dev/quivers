@@ -171,7 +171,7 @@ def joint_signature(
     Raises
     ------
     TypeError
-        If a value is not a tensor.
+        If the input or a site value is not a tensor.
     """
     return _joint_signature(x, values, fixed_site_values() or {})
 
@@ -182,6 +182,10 @@ def _joint_signature(
     fixed: Mapping[str, torch.Tensor],
 ) -> JointSignature:
     """Describe a scoring layout using the fixed sites already read by the caller."""
+    if not isinstance(x, torch.Tensor):
+        raise TypeError(
+            f"joint_signature: program input is a {type(x).__name__}, not a tensor"
+        )
     entries: list[tuple[str, TensorLayout]] = []
     for name, value in values.items():
         if not isinstance(value, torch.Tensor):
