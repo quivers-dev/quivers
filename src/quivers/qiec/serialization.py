@@ -250,6 +250,11 @@ from quivers.qiec.rules import (
     RulePresentation,
     SideCondition,
 )
+from quivers.qiec.chain_messages import (
+    FiniteMessages,
+    GaussianMessages,
+    GaussianSpread,
+)
 from quivers.qiec.families import DistributionFamily, FamilyParameter
 from quivers.qiec.family_shapes import FamilyShapeSignature
 from quivers.qiec.bijectors import BijectorContract
@@ -534,6 +539,9 @@ _ENUM_CLASSES = (
 _NODE_CLASSES = (
     DistributionFamily,
     FamilyParameter,
+    FiniteMessages,
+    GaussianMessages,
+    GaussianSpread,
     FamilyShapeSignature,
     BijectorContract,
     DeclaredMember,
