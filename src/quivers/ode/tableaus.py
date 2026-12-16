@@ -53,10 +53,7 @@ type Matrix = tuple[Row, ...]
 class TableauError(ValueError):
     """A tableau is malformed: wrong shapes, or not explicit where it must be.
 
-    Parameters
-    ----------
-    message : str
-        What is wrong.
+    It is raised with one argument, a message saying what is wrong.
     """
 
 

@@ -234,6 +234,7 @@ nav:
         - Tensors indexed by finite types: reference/qvr/finite-axes.md
         - Finite collection expressions: reference/qvr/collection-expressions.qvr.md
         - Dense linear algebra: reference/qvr/linear-algebra.md
+        - Differential equations: reference/qvr/differential-equations.md
         - Complex numbers: reference/qvr/complex-numbers.md
         - Fourier transforms: reference/qvr/fourier-transforms.md
         - Convolution and filtering: reference/qvr/convolution-and-filtering.md
@@ -397,6 +398,7 @@ nav:
     - Overview: api/index.md
     - Standard library:
       - Overview: reference/stdlib/index.md
+      - std.basis: reference/stdlib/basis.qvr.md
       - std.clusters: reference/stdlib/clusters.qvr.md
       - std.data: reference/stdlib/data.qvr.md
       - std.fn: reference/stdlib/fn.qvr.md
@@ -404,6 +406,7 @@ nav:
       - std.learning: reference/stdlib/learning.qvr.md
       - std.math: reference/stdlib/math.qvr.md
       - std.ode: reference/stdlib/ode.qvr.md
+      - std.quadrature: reference/stdlib/quadrature.qvr.md
       - std.sde: reference/stdlib/sde.qvr.md
       - std.resampling: reference/stdlib/resampling.qvr.md
       - std.semiring: reference/stdlib/semiring.qvr.md
@@ -425,6 +428,7 @@ nav:
       - Laws: api/core/laws.md
       - Spanning trees: api/core/spanning.md
       - Signal processing: api/core/signal.md
+      - Differential equations: api/core/ode.md
       - Carriers: api/core/carriers.md
       - Morphisms: api/core/morphisms.md
       - Relation engine: api/core/relation-engine.md
@@ -548,6 +552,7 @@ nav:
       - Composite lets: api/dsl/composite_lets.md
       - Step resolution: api/dsl/step_resolution.md
       - Draw arguments: api/dsl/draw_args.md
+      - Learned kernel heads: api/dsl/kernel_heads.md
       - Sequence functions: api/dsl/sequence_functions.md
       - Pure builtins: api/dsl/pure_builtins.md
       - QIEC lowering: api/dsl/qiec_lowering.md
@@ -729,6 +734,7 @@ nav:
       - Primitives: api/qiec/primitives.md
       - Tensor kernels: api/qiec/tensor_kernels.md
       - Axis kernels: api/qiec/axis_kernels.md
+      - Kernel function operands: api/qiec/kernel_functions.md
       - Numbers: api/qiec/numbers.md
       - Scopes: api/qiec/scope.md
       - Distributions: api/qiec/distributions.md

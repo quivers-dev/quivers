@@ -328,7 +328,9 @@ targets run it in a loop of the host language, with an extent that is a static b
 static arguments; Stan renders a scalar state as a local updated in a `for` loop. BUGS and JAGS lack
 the capability `loop`, and a program's own statements, which have no loop form, state a loop one
 step at a time. The differential equation integrators of [`std.ode`](../stdlib/ode.qvr.md) and
-[`std.sde`](../stdlib/sde.qvr.md) are scans.
+[`std.sde`](../stdlib/sde.qvr.md) are not scans but the builtin kernels `odeint` and `sdeint`
+([Differential equations](differential-equations.md)), whose steps run inside one kernel
+call.
 
 ## Filtering at a capacity
 
