@@ -451,3 +451,26 @@ def test_independent_zero_preserves_vector_events_samples_and_batch_selection():
 def test_independent_requires_a_nonnegative_integer_within_the_batch_rank(invalid):
     with pytest.raises((TypeError, ValueError)):
         Independent(torch.distributions.Normal(torch.zeros(2, 3), 1.0), invalid)
+
+
+@pytest.mark.parametrize("lower", [False, True, torch.tensor([False, True, True])])
+@pytest.mark.parametrize("upper", [False, True, torch.tensor([True, False, True])])
+def test_restrict_admits_exactly_its_closed_endpoints(
+    lower: bool | torch.Tensor, upper: bool | torch.Tensor
+) -> None:
+    """An endpoint belongs to the interval exactly where its policy closes it."""
+    base = torch.distributions.Normal(torch.zeros(3), torch.ones(3))
+    restricted = Restrict(
+        base,
+        low=torch.tensor(0.0),
+        high=torch.tensor(1.0),
+        lower_closed=lower,
+        upper_closed=upper,
+    )
+    draws = torch.tensor([[-1.0, 0.0, 0.5], [1.0, 2.0, float("nan")]]).reshape(2, 1, 3)
+    closed_low = torch.as_tensor(lower).expand(3)
+    closed_high = torch.as_tensor(upper).expand(3)
+    expected = ((draws > 0.0) | ((draws == 0.0) & closed_low)) & (
+        (draws < 1.0) | ((draws == 1.0) & closed_high)
+    )
+    assert torch.equal(restricted._inside(draws), expected)
