@@ -34,6 +34,7 @@ from quivers.program import Program
 from quivers.qiec.distributions import _family_log_prob
 from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.families import GAUSSIAN_PROCESS_JITTER
+from quivers.core._util import EPS as EPS_TRANSFORM
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.trace_types import SampleSite
 from quivers.qiec.entries import HostValue
@@ -1465,6 +1466,59 @@ def test_a_gp_with_a_negative_length_scale_is_refused_on_both_machines():
                 "f": torch.tensor([[0.3, 0.8, -0.4]], dtype=torch.float64),
             },
         )
+
+
+def test_a_gp_morphism_scores_its_learned_law_on_both_machines():
+    program = loads("""
+object Loc : Real 2
+object Vals : Real 3
+morphism g : Loc -> Vals [role=kernel] ~ GP
+program model(x : Real[Fin 3, Fin 2]) : Vals -> Vals
+    let f <- sample g(x)
+    return f
+export model
+""")
+    inputs = [[0.0, 1.0], [0.5, -0.2], [1.5, 0.4]]
+    values = [0.3, 0.8, -0.4]
+    raw = {"length_scale": -0.25, "amplitude": 0.75}
+    morphism = _monadic(program)
+    learned = dict(morphism.named_parameters())
+    with torch.no_grad():
+        for name, value in raw.items():
+            (parameter,) = (
+                tensor
+                for path, tensor in learned.items()
+                if path.endswith(f"param_{name}")
+            )
+            parameter.fill_(value)
+
+    def positive(value: float) -> str:
+        return mp.nstr(mp.log1p(mp.exp(mp.mpf(value))) + mp.mpf(EPS_TRANSFORM), 40)
+
+    exact = _gp_log_density(
+        positive(raw["length_scale"]), positive(raw["amplitude"]), inputs, values
+    )
+    reference = float(
+        program.run(
+            "model",
+            (0.0, 0.0, 0.0),
+            data={
+                "x": _host(inputs),
+                "g_param_length_scale": raw["length_scale"],
+                "g_param_amplitude": raw["amplitude"],
+            },
+            sites={"f": _host(values)},
+        ).log_joint
+    )
+    assert abs(reference - exact) <= _tolerance(exact), (reference, exact)
+    compiled = morphism.log_joint(
+        torch.zeros(1, 3, dtype=torch.float64),
+        {
+            "x": torch.tensor(inputs, dtype=torch.float64),
+            "f": torch.tensor([values], dtype=torch.float64),
+        },
+    )
+    assert abs(float(compiled.squeeze()) - exact) <= _tolerance(exact)
 
 
 def test_reference_gp_and_lkj_factor_densities_match_fifty_digits():
