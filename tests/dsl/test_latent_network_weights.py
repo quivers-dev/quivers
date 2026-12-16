@@ -283,7 +283,7 @@ def test_latent_networks_in_a_scan_cell_are_drawn_once_per_run() -> None:
         ("[weights=latent, prior_scale=-1.0] ~ Normal", "positive number"),
         ("[param_source=attention, weights=latent] ~ Normal", "'attention' source"),
         (
-            "[weights=latent] ~ Horseshoe",
+            "[weights=latent] ~ Binomial",
             "a family whose parameters a network supplies",
         ),
     ],

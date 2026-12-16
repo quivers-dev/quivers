@@ -220,20 +220,21 @@ def _joints(family: str, verb: str) -> tuple[float, float, float, int]:
     program = loads(_source(family, width, verb))
     program.morphism.double()
     linear = _linear(program)
-    x = torch.tensor([INPUT], dtype=torch.float64)
+    x = torch.tensor(INPUT[None, :], dtype=torch.float64)
     y = torch.tensor([point], dtype=torch.float64)
     compiled = float(program.morphism.log_joint(x, {"y": y})[0])
     weight = linear.weight.detach().double().numpy()
     bias = linear.bias.detach().double().numpy()
-    run = program.run(
-        "model",
-        data={
-            "u": tuple(INPUT),
-            "k_param_weight": tuple(tuple(row) for row in weight),
-            "k_param_bias": tuple(bias),
-        },
-        sites={"y": tuple(point)},
-    )
+    data: dict[str, tuple[float, ...] | tuple[tuple[float, ...], ...]] = {
+        "u": tuple(float(value) for value in INPUT),
+        "k_param_weight": tuple(tuple(float(v) for v in row) for row in weight),
+        "k_param_bias": tuple(float(value) for value in bias),
+    }
+    # A sampled site is given as a site; an observation is an input.
+    sites = {"y": tuple(point)} if verb == "sample" else {}
+    if verb == "observe":
+        data["y"] = tuple(point)
+    run = program.run("model", data=data, sites=sites)
     raw = weight @ INPUT + bias
     return compiled, float(run.log_joint), oracle(raw, np.array(point)), weight.shape[0]
 
