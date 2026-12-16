@@ -16,6 +16,7 @@ from torch import Tensor
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints
 
+from quivers._aten_graph import recording_aten
 from quivers._positions import reject_unless
 from quivers.continuous.bijectors import (
     AffineBijector,
@@ -158,13 +159,18 @@ def _broadcast_of(value: Tensor, checked: Tensor) -> bool:
         True when the value reads the checked tensor's entries and no
         others: the same storage, offset and dtype, its shape a broadcast
         of the checked shape, and its strides those of the checked tensor
-        expanded to it. Under a functorch transform only the tensor
-        itself qualifies.
+        expanded to it. Under a functorch transform or when recording
+        physical ATen calls, only the tensor itself qualifies.
     """
     if value is checked:
         return True
-    # A tensor under a functorch transform has no storage to compare.
-    if is_functorch_wrapped_tensor(value) or is_functorch_wrapped_tensor(checked):
+    # Physical graphs cannot replay a data-pointer comparison. In that
+    # mode validate the distribution's actual parameter on the tape.
+    if (
+        is_functorch_wrapped_tensor(value)
+        or is_functorch_wrapped_tensor(checked)
+        or recording_aten()
+    ):
         return False
     if value.dtype != checked.dtype or value.device != checked.device:
         return False

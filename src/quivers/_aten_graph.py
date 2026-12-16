@@ -52,12 +52,13 @@ from __future__ import annotations
 import math
 import weakref
 from collections.abc import Callable, Hashable, Mapping, Sequence
+from threading import Lock
 from typing import Protocol, cast, runtime_checkable
 
 import torch
 import torch.utils._pytree as pytree
 from torch._ops import OpOverload, OpOverloadPacket
-from torch.overrides import TorchFunctionMode
+from torch.overrides import TorchFunctionMode, _get_current_function_mode_stack
 from torch.utils._python_dispatch import TorchDispatchMode
 
 type Scalar = bool | int | float
@@ -312,6 +313,13 @@ class _Sources(TorchFunctionMode):
                 "outside the operations a graph replays"
             )
         return func(*args, **(kwargs or {}))
+
+
+def recording_aten() -> bool:
+    """Whether the current call is recording a physical ATen graph."""
+    return any(
+        isinstance(mode, _Sources) for mode in _get_current_function_mode_stack()
+    )
 
 
 class _Recording:
@@ -1637,7 +1645,10 @@ class AtenGraphs:
 
 
 _EPOCH = [0]
-"""How many parameters, buffers and submodules have been assigned to modules."""
+"""How many parameter, buffer and submodule assignments the hooks have seen."""
+
+_REGISTRATION_LOCK = Lock()
+_REGISTRATION_HOOKS_INSTALLED = False
 
 
 def _registered(
@@ -1658,9 +1669,17 @@ def _registered(
     _EPOCH[0] += 1
 
 
-torch.nn.modules.module.register_module_parameter_registration_hook(_registered)
-torch.nn.modules.module.register_module_buffer_registration_hook(_registered)
-torch.nn.modules.module.register_module_module_registration_hook(_registered)
+def _observe_registrations() -> None:
+    """Install the registration hooks when a consumer first needs a stamp."""
+    global _REGISTRATION_HOOKS_INSTALLED
+    with _REGISTRATION_LOCK:
+        if _REGISTRATION_HOOKS_INSTALLED:
+            return
+        module = torch.nn.modules.module
+        module.register_module_parameter_registration_hook(_registered)
+        module.register_module_buffer_registration_hook(_registered)
+        module.register_module_module_registration_hook(_registered)
+        _REGISTRATION_HOOKS_INSTALLED = True
 
 
 def registration_epoch() -> int:
@@ -1675,8 +1694,9 @@ def registration_epoch() -> int:
     -------
     int
         The number of parameter, buffer and submodule assignments made to
-        any module so far.
+        any module since the hooks were installed.
     """
+    _observe_registrations()
     return _EPOCH[0]
 
 
@@ -1738,6 +1758,7 @@ class ModuleStamp:
     """
 
     def __init__(self, module: torch.nn.Module) -> None:
+        _observe_registrations()
         self.module = module
         self.epoch = -1
         self.identities: tuple[int, ...] = ()
