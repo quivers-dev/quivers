@@ -1068,7 +1068,9 @@ class JointPlan:
                 densities[label] = weight
                 continue
             assert step is not None and isinstance(step.spec, Let | Score)
-            if step.kind != "score" and isinstance(payload, tuple):
+            if step.kind != "score" and isinstance(payload, tuple | list):
+                # As `TraceHandler` records them: a let binding a product or
+                # a collection of values contributes no density.
                 continue
             assert isinstance(payload, torch.Tensor)
             if step.kind == "score":
