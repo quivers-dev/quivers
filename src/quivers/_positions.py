@@ -2029,12 +2029,27 @@ def _draw_normal_in_place(normal: Normal, sample_shape: torch.Size) -> torch.Ten
     torch.Tensor
         The stock draw with its original stream, operand order, and dtype.
     """
+    scale = normal.scale
+    strides = scale.stride()
+    unit = False
+    if (
+        scale.dtype in (torch.float32, torch.float64)
+        and not torch._C._get_tracing_state()
+        and not torch.compiler.is_compiling()
+        and scale.numel() >= 4096
+        and 0 in strides
+    ):
+        # Check only the entries the broadcast reads. A recorded branch guards
+        # their value on replay, before committing draws from the generator.
+        compact = scale[tuple(0 if stride == 0 else slice(None) for stride in strides)]
+        unit = compact.numel() <= 256 and bool((compact == 1).all())
     noise = _standard_normal(
         normal._extended_shape(sample_shape),
         dtype=normal.loc.dtype,
         device=normal.loc.device,
     )
-    noise.mul_(normal.scale)
+    if not unit:
+        noise.mul_(scale)
     return torch.add(normal.loc, noise, out=noise)
 
 

@@ -39,6 +39,7 @@ from quivers._positions import (
     reject_unless,
     rejects_position,
 )
+from quivers._traced import GraphCache
 from quivers.continuous.inline import _normal_builder, _validated_build
 
 
@@ -84,6 +85,34 @@ def test_stock_normal_factory_preserves_draw_layout_and_gradient(
     actual_grads = torch.autograd.grad(actual.sum(), (loc, scale))
     expected_grads = torch.autograd.grad(expected.sum(), (loc, scale))
     torch.testing.assert_close(actual_grads, expected_grads, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_mapped_normal_replay_guards_broadcast_unit_scale(dtype: torch.dtype) -> None:
+    locations = torch.linspace(-0.5, 0.5, 64, dtype=dtype).unsqueeze(-1)
+    scale = torch.ones(100, dtype=dtype)
+    cache = GraphCache()
+
+    def draw(loc: torch.Tensor, width: torch.Tensor) -> torch.Tensor:
+        return _positions.map_runs(
+            lambda row: Normal(row, width, validate_args=False).rsample(), loc
+        )
+
+    with torch.no_grad(), torch.random.fork_rng(devices=[]):
+        draw(locations, scale)
+        for index, final_width in enumerate((1.0, 0.75, 1.0, 1.25, 1.0)):
+            scale[-1] = final_width
+            seed = 805 + index
+            torch.manual_seed(seed)
+            expected = Normal(locations, scale, validate_args=False).rsample()
+            expected_state = torch.get_rng_state()
+            torch.manual_seed(seed)
+            actual = cache.call_flat(draw, (), draw, (locations, scale), physical=True)
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            assert torch.equal(torch.get_rng_state(), expected_state)
+            graphs = cache._graphs[draw][()]
+            assert isinstance(graphs, list)
+            assert len(graphs) == min(index + 1, 2)
 
 
 @pytest.mark.parametrize("check", [demand, reject_unless])
