@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -52,8 +54,38 @@ std::tuple<Tensor, Tensor> window_indices(
     const auto* start = static_cast<const double*>(starts.const_data_ptr());
     const auto* stop = static_cast<const double*>(stops.const_data_ptr());
     const auto* at = static_cast<const double*>(queries.const_data_ptr());
+    const auto sorted_finite = [](const double* data, Index size) {
+        for (Index index = 0; index < size; ++index) {
+            if (!std::isfinite(data[index]) || (index && data[index] < data[index - 1])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const bool ordered = !held && std::isfinite(scale) && scale > 0
+        && std::isfinite(low) && std::isfinite(high) && low <= high
+        && sorted_finite(start, events) && sorted_finite(at, count);
     Index active = 0;
+    Index first = 0;
+    Index end = 0;
     for (Index query = 0; query < count; ++query) {
+        if (ordered) {
+            // With both coordinates ordered and positive scale, the two
+            // rounded lag boundaries advance through the original event rows.
+            while (first < events && lag(at[query], start[first], scale) > high) {
+                ++first;
+            }
+            end = std::max(end, first);
+            while (end < events && lag(at[query], start[end], scale) >= low) {
+                ++end;
+            }
+            for (Index event = first; event < end; ++event) {
+                rows[active] = query;
+                columns[active] = event;
+                ++active;
+            }
+            continue;
+        }
         for (Index event = 0; event < events; ++event) {
             const double upper = lag(at[query], start[event], scale);
             const bool supported = held

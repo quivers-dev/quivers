@@ -104,7 +104,10 @@ def test_window_propagates_failure_from_an_active_lag() -> None:
 
 
 @pytest.mark.parametrize("held", [False, True])
-def test_native_window_support_matches_stock_torch(held: bool) -> None:
+@pytest.mark.parametrize(
+    "geometry", ["ordered", "unsorted-events", "unsorted-queries", "nonfinite"]
+)
+def test_native_window_support_matches_stock_torch(held: bool, geometry: str) -> None:
     starts = torch.arange(64, dtype=torch.float64) * 0.125
     stops = starts + 0.25
     stops[::5] = starts[::5] - 0.125
@@ -116,7 +119,13 @@ def test_native_window_support_matches_stock_torch(held: bool) -> None:
         queries[2::3], torch.full_like(queries[2::3], -torch.inf)
     )
     queries[0] = -0.0
-    queries[-1] = float("nan")
+    if geometry == "unsorted-events":
+        starts[::3] = starts[::3].flip(0)
+    elif geometry == "unsorted-queries":
+        queries = queries.flip(0)
+    elif geometry == "nonfinite":
+        starts[-1] = torch.inf
+        queries[-1] = torch.nan
     scale, low, high = 0.75, 0.0, 0.1875
     upper = (queries[:, None] - starts[None, :]) * scale
     lower = (queries[:, None] - stops[None, :]) * scale
