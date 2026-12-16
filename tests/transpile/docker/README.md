@@ -33,7 +33,7 @@ cache hit; first build takes 5–20 minutes depending on bandwidth
 | `panproto-test-pyro` | pyro | pyro-ppl + torch |
 | `panproto-test-pymc` | pymc | pymc + pytensor |
 | `panproto-test-edward2` | edward2 | tensorflow_probability.edward2 |
-| `panproto-test-julia` | turing, gen | julia + Turing.jl + Gen.jl |
+| `panproto-test-julia` | turing, gen | julia + Turing.jl + Gen.jl + FFTW.jl |
 | `panproto-test-node` | webppl | node + webppl CLI |
 | `panproto-test-jags` | jags | jags + pyjags |
 | `panproto-test-bugs` | bugs | jags + pyjags (BUGS-syntax) |

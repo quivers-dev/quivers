@@ -89,6 +89,14 @@ _ZEROS_TRICK_MARKERS: tuple[bytes, ...] = (b"dpois", b"zeros")
 _COMPOSED_MARKERS: dict[tuple[str, str], tuple[bytes, ...]] = {
     ("stan", "mixturenormal"): (b"log_sum_exp", b"normal_lpdf", b"log(weights"),
     ("turing", "halfstudentt"): (b"truncated", b"TDist", b"0", b"Inf"),
+    # A complex normal draw is the multivariate normal draw of its real
+    # coordinates, the real parts and then the imaginary ones.
+    **{
+        (backend, "complexnormal"): (
+            FAMILY_META["MultivariateNormal"].target_names[backend].encode(),
+        )
+        for backend in _BACKENDS
+    },
 }
 
 # These renderers report a missing target mapping before family rendering.

@@ -22,7 +22,16 @@ define spiral(r : Real[Fin 4], t : Real[Fin 4]) : Complex !{} =
 | `abs(z)` | `Complex -> Real` | the modulus $\lvert z \rvert$ |
 | `arg(z)` | `Complex -> Real` | the principal argument, in $(-\pi, \pi]$ |
 
-Each builtin applies entrywise to tensors, so `complex(x, y)` with `x, y : Real[Fin 3]` is a `Complex[Fin 3]`. The imaginary unit is `complex(0.0, 1.0)`. `polar` refuses a negative modulus at run time.
+Each builtin applies entrywise to tensors, so `complex(x, y)` with `x, y : Real[Fin 3]` is a `Complex[Fin 3]`. `polar` refuses a negative modulus at run time.
+
+A number written with an `i` suffix is an imaginary literal: `1i` is the imaginary unit, and `2.5i`, `.5e1i` and `1e-3i` are $2.5 i$, $5 i$ and $0.001 i$. The suffix follows the digits with no space, so `3 * i` still multiplies by a variable named `i`.
+
+```qvr
+define rotate(x : Real) : Complex !{} =
+    return (2.5i * x + 1) * 3i
+```
+
+A call of one of these builtins (or of any pure builtin) inside a draw's arguments is a value, not a nested distribution, wherever the parameter takes a value: `ComplexNormal(loc=[complex(0.0, s), 1i], ...)` passes a complex vector.
 
 ## Promotion
 
@@ -101,6 +110,18 @@ export spectral
 
 The torch classes are [`ComplexNormal`][quivers.continuous.families.ComplexNormal] and [`ComplexWishart`][quivers.continuous.families.ComplexWishart].
 
+## Complex latents
+
+A complex draw that is not observed is a latent like any other, and samplers and optimizers move it in unconstrained real coordinates: a complex vector in its real parts followed by its imaginary parts, and a Hermitian positive-definite $p \times p$ matrix $W = L L^*$ in the $p$ logarithms of the diagonal of its [Cholesky factor](https://en.wikipedia.org/wiki/Cholesky_decomposition) $L$ followed by the real and then the imaginary parts of its strict lower triangle. The density of the matrix coordinates carries the volume factor of that map, $\log \lvert J \rvert = p \log 2 + \sum_{k=1}^{p} (2(p - k) + 2) \log L_{kk}$, so the posterior over $W$ is the one the family's density states.
+
+## Values at the command line
+
+`qvr run` reads a complex input, and writes a complex result, as a JSON object with real parts `"re"` and `"im"`: `{"re": 1.5, "im": -2.0}`. A tensor is a nested list of such objects.
+
 ## Transpilation
 
-No transpile target declares complex numbers, so a module that computes with `Complex` values, or draws from a complex family, is refused for every target with a capability refusal that names the construct.
+Pyro, NumPyro, Stan, Turing and Gen carry complex values: Pyro and NumPyro through torch's and JAX's complex dtypes, Stan through its `complex`, `complex_vector` and `complex_matrix` types, and Turing and Gen through Julia's `Complex`. A module that computes with `Complex` values renders on each of them, and a complex computation keeps the reference machine's refusals (division by zero, a negative modulus, zero to a power whose real part is not positive). The Fourier transforms and their frequencies (`dft`, `idft`, `rdft`, `irdft`, `dft_frequencies`, `rdft_frequencies`) render on Pyro and NumPyro through `torch.fft` and `jax.numpy.fft`, on Stan through helpers over its `fft` and `inv_fft`, and on Turing and Gen through helpers over [FFTW.jl](https://github.com/JuliaMath/FFTW.jl)'s `fft` and `bfft`. The Stan and Julia helpers take one vector, so those targets transform a vector, not a batch of rows. A Turing or Gen program loads FFTW only when it calls a transform, and a transform of automatic-differentiation numbers, which FFTW does not plan, is the product with the transform's matrix, whose derivative is the transform itself.
+
+PyMC, Edward2, WebPPL, Church, JAGS and BUGS have no complex numbers, so the transpiler writes each complex value as the pair of its real and imaginary parts before any of them renders the module. Complex arithmetic becomes the real formulas over the parts; `abs` and `arg` become the modulus and a half-angle arctangent that keeps the principal branch; `exp`, `log`, `sqrt`, powers and the trigonometric and hyperbolic functions become their real and imaginary parts; and each Fourier transform, a real-linear map, becomes the real matrices it applies to the parts, computed from the transform itself at the program's extents, so a transform of length $n$ is $O(n^2)$ arithmetic on these targets. The pairs compute what the runtime computes, up to the rounding of the real formulas, and keep its refusals: a quotient by zero, a negative modulus and zero to a power whose real part is not positive each reach a real quotient by zero. PyMC takes a complex input as an array whose leading axis holds its real parts and then its imaginary parts. BUGS and JAGS lift no elementwise arithmetic over a vector inside a `let`, so they refuse the transforms' real form.
+
+Every target draws `ComplexNormal` through the [multivariate normal](https://en.wikipedia.org/wiki/Multivariate_normal_distribution) of its coordinates: a draw of $z \in \mathbb{C}^n$ becomes a draw, at the same site, of $x = (\operatorname{Re} z, \operatorname{Im} z) \in \mathbb{R}^{2n}$ with mean $(\operatorname{Re} \mu, \operatorname{Im} \mu)$ and the covariance $\Sigma$ [above](#complex-distribution-families) (with $C = 0$ for the circular law), and $z$ is read off $x$. Both densities are stated against Lebesgue measure on the same parts, so they are equal, and the target's site holds the coordinates samplers move a complex latent in. `ComplexWishart` has no real family whose draws are its coordinates, so every target refuses it, as every target refuses the filters, convolutions, the analytic signal, `resample_poly` and the tapers, which have no host function of the same meaning. A refusal names the construct and the reason.

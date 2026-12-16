@@ -1179,6 +1179,16 @@ def _emit_index(ctx: _LetEnv, expr: LetExprIndex) -> str:
     When `expr.array` produces an `indexed_variable` instead, the
     helper raises rather than silently rewriting the access path.
     """
+    if isinstance(expr.array, LetExprList) and expr.indices:
+        # An entry of a list literal at a constant subscript (a factor
+        # cell's, once its binders are substituted) is that entry.
+        position = _constant_subscript(expr.indices[0])
+        if position is not None and 0 <= position < len(expr.array.items):
+            entry = expr.array.items[position]
+            rest = expr.indices[1:]
+            return _render(
+                ctx, LetExprIndex(array=entry, indices=rest) if rest else entry
+            )
     if not isinstance(expr.array, LetExprVar):
         raise UnsupportedConstruct(
             f"qvr-{_target(ctx)}-helper",
@@ -1253,6 +1263,42 @@ def _reads_program_value(ctx: _LetEnv, idx: LetExprNode) -> bool:
     return isinstance(idx, LetExprVar) and idx.name in ctx.decl_plates
 
 
+def _constant_subscript(idx: LetExprNode) -> int | None:
+    """A subscript's value when it is an integer constant, in QVR's origin.
+
+    Integer-literal arithmetic is evaluated, and so is a pointwise
+    `max` / `min` of two such literals (a clamped factor binder,
+    `max(t - 1, 0)` once `t` is substituted).
+
+    Parameters
+    ----------
+    idx : LetExprNode
+        The subscript.
+
+    Returns
+    -------
+    int | None
+        The zero-based value, or ``None`` when the subscript reads a name.
+    """
+    idx = fold_integers(idx)
+    if (
+        isinstance(idx, LetExprCall)
+        and idx.func in ("max", "min")
+        and len(idx.args) == 2
+    ):
+        values = [_constant_subscript(arg) for arg in idx.args]
+        if values[0] is None or values[1] is None:
+            return None
+        return (
+            max(values[0], values[1])
+            if idx.func == "max"
+            else min(values[0], values[1])
+        )
+    if isinstance(idx, LetExprLiteral) and float(idx.value).is_integer():
+        return int(idx.value)
+    return None
+
+
 def _index_slot(ctx: _LetEnv, idx: LetExprNode) -> LetExprNode:
     """One index-list child, rebased to the target's origin.
 
@@ -1271,25 +1317,10 @@ def _index_slot(ctx: _LetEnv, idx: LetExprNode) -> LetExprNode:
     with no way to tell which operand carries the origin, so it raises
     rather than emitting an unadjusted expression.
     """
+    constant = _constant_subscript(idx)
+    if constant is not None:
+        return LetExprLiteral(value=float(constant + 1), integral=True)
     idx = fold_integers(idx)
-    if (
-        isinstance(idx, LetExprCall)
-        and idx.func in ("max", "min")
-        and len(idx.args) == 2
-    ):
-        # A pointwise `max` / `min` of integer literals (a clamped
-        # factor binder, `max(t - 1, 0)` once `t` is substituted) is a
-        # literal subscript too.
-        values = [
-            int(bound.value)
-            for bound in (fold_integers(arg) for arg in idx.args)
-            if isinstance(bound, LetExprLiteral) and float(bound.value).is_integer()
-        ]
-        if len(values) == 2:
-            chosen = max(values) if idx.func == "max" else min(values)
-            return LetExprLiteral(value=float(chosen + 1), integral=True)
-    if isinstance(idx, LetExprLiteral):
-        return LetExprLiteral(value=float(int(idx.value) + 1), integral=True)
     if _reads_program_value(ctx, idx):
         return LetExprBinOp(
             op="+", left=idx, right=LetExprLiteral(value=1.0, integral=True)

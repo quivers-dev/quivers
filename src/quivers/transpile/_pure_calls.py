@@ -117,6 +117,7 @@ from quivers.qiec.terms import (
     WithTraceAddresses,
 )
 from quivers.qiec.types import (
+    COMPLEX,
     INT,
     REAL,
     UNIT,
@@ -276,6 +277,13 @@ _BOOL_CONVERSIONS: dict[str, tuple[LetExprLiteral, LetExprLiteral]] = {
         LetExprLiteral(value=1.0, integral=True),
         LetExprLiteral(value=0.0, integral=True),
     ),
+}
+
+#: The conversions up the numeric tower whose builtin reads every part:
+#: a real as a complex number is ``complex`` of it and a zero imaginary
+#: part, which each target spells at the builtin's full arity.
+_TOWER_CONVERSIONS: dict[str, tuple[str, tuple[LetExprLiteral, ...]]] = {
+    "real_to_complex": ("complex", (LetExprLiteral(value=0.0),)),
 }
 
 #: Targets whose arithmetic keeps two integers integral: Stan's `/`
@@ -614,14 +622,21 @@ class _LetFloater:
         -------
         tuple[tuple[LetBinding, ...], Value]
             One binding per hoisted binding, holding the comprehension of
-            its value over the axis, and the comprehension whose body
-            reads each at the index.
+            its value over the axis where the value reads the index and
+            the value itself where it does not, and the comprehension
+            whose body reads each stacked one at the index.
         """
         index = Var(local=value.binder)
         stacked: dict[Local, Value] = {}
         lifted: list[LetBinding] = []
         for binding in hoisted:
             _, bound = self.value(binding.value, stacked)
+            if value.binder.name not in free_local_names(bound):
+                # A binding that reads neither the index nor a binding
+                # stacked over it is the same at every index, so it is
+                # hoisted as it stands.
+                lifted.append(LetBinding(binder=binding.binder, value=bound))
+                continue
             element = binding.binder.type
             split = tensor_shape(element)
             tensor = (
@@ -1174,6 +1189,18 @@ def _expression(
                     zero,
                 ),
             )
+        if value.name in _TOWER_CONVERSIONS:
+            builtin, rest = _TOWER_CONVERSIONS[value.name]
+            return spell_builtin(
+                target,
+                builtin,
+                (
+                    _expression(
+                        value.arguments[0], cards, target, program, families=families
+                    ),
+                    *rest,
+                ),
+            )
         builtin = PRIMITIVE_BUILTINS.get(value.name)
         if builtin is not None:
             return spell_builtin(
@@ -1259,6 +1286,7 @@ def _expression(
                 operands,
                 dict(options),
                 tuple(_tensor_rank(argument) for argument in value.arguments),
+                tuple(_holds_complex(argument) for argument in value.arguments),
             )
         return LetExprCall(
             func=value.kernel,
@@ -2022,6 +2050,28 @@ def _tensor_rank(value: Value) -> int | None:
         return 0
     shape = tensor_shape(stated)
     return None if shape is None else len(shape[1])
+
+
+def _holds_complex(value: Value) -> bool:
+    """Whether a value's stated type holds complex numbers.
+
+    Parameters
+    ----------
+    value : Value
+        A kernel operand.
+
+    Returns
+    -------
+    bool
+        True for a complex number or a tensor of them.
+    """
+    stated = annotated_type(value)
+    if stated == COMPLEX:
+        return True
+    if isinstance(stated, TypeApplication) and stated.constructor == TENSOR_CONSTRUCTOR:
+        # The tensor constructor's first argument is the element type.
+        return stated.arguments[0] == COMPLEX
+    return False
 
 
 def _is_static(value: Value) -> bool:

@@ -1,9 +1,12 @@
-"""Every transpile target refuses complex numbers and the spectral kernels.
+"""Every target refuses the complex constructs it has no form for.
 
-No target declares the ``complex`` QIEC capability or a spelling of a
-spectral kernel or a complex family, so a module using any of them is
-refused with an error that names the construct, never rendered with the
-imaginary parts dropped.
+Pyro, NumPyro, Stan, Turing and Gen carry complex values; every other
+target computes them as pairs of reals (see `test_complex_pairs`), and
+every target draws a complex normal vector through the multivariate
+normal of its coordinates (see `test_complex_laws`). A complex Wishart
+matrix has no real family it is drawn through, so every target refuses
+``ComplexWishart``, naming it, as it refuses any kernel without a host
+function of the same meaning.
 """
 
 from __future__ import annotations
@@ -15,35 +18,30 @@ from quivers.transpile import UnsupportedConstruct
 from quivers.transpile._entry import transpile
 
 _TARGETS = (
-    "stan",
     "pyro",
     "numpyro",
-    "pymc",
+    "stan",
     "turing",
-    "edward2",
     "gen",
+    "pymc",
+    "edward2",
     "jags",
     "bugs",
     "church",
     "webppl",
 )
 
-_COMPUTATION = """define f(x : Real) : Real !{} =
-    let z = complex(x, x)
-    return re(z * z)
-"""
-
 _FAMILY = """object Dim : FinSet 2
 object One : FinSet 1
-program p(mu : Real[Fin Dim]) : One -> One
-    let z <- sample ComplexNormal(loc=mu, covariance_matrix=[[2.0, 0.5], [0.5, 1.0]]) [over=Dim]
-    return z
+program p(scale : Complex[Fin Dim, Fin Dim]) : One -> One
+    let w <- sample ComplexWishart(df=4.5, covariance_matrix=scale) [over=[Dim, Dim]]
+    return w
 export p
 """
 
-_SPECTRAL = """object One : FinSet 1
+_FILTER = """object One : FinSet 1
 program p(x : Real[Fin 8]) : One -> One
-    let m = sum(abs(rdft(x)))
+    let m = sum(convolve(x, [0.25, 0.5, 0.25]))
     observe y <- Normal(loc=m, scale=1.0)
     return y
 export p
@@ -51,16 +49,16 @@ export p
 
 
 @pytest.mark.parametrize("target", _TARGETS)
-@pytest.mark.parametrize(
-    ("source", "construct"),
-    [
-        (_COMPUTATION, "complex"),
-        (_FAMILY, "ComplexNormal"),
-        (_SPECTRAL, "rdft"),
-    ],
-)
-def test_targets_refuse_complex_constructs(
-    target: str, source: str, construct: str
-) -> None:
-    with pytest.raises(UnsupportedConstruct, match=construct):
-        transpile(parse(source), target=target)
+def test_every_target_refuses_the_complex_wishart_family_by_name(target: str) -> None:
+    with pytest.raises(UnsupportedConstruct) as refused:
+        transpile(parse(_FAMILY), target=target)
+    kinds = refused.value.kinds
+    assert any(
+        kind.startswith("family:") and "ComplexWishart" in kind for kind in kinds
+    ), kinds
+
+
+@pytest.mark.parametrize("target", _TARGETS)
+def test_every_target_refuses_a_kernel_it_has_no_function_for(target: str) -> None:
+    with pytest.raises(UnsupportedConstruct, match="convolve"):
+        transpile(parse(_FILTER), target=target)

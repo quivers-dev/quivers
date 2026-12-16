@@ -413,9 +413,17 @@ def _eager_part(
     Returns
     -------
     torch.Tensor, complex or float
-        The result, a tensor exactly when the operand is one.
+        The result, a tensor exactly when the operand is one. A real
+        operand is the complex number with a zero imaginary part.
     """
     if isinstance(value, torch.Tensor):
+        if not value.is_complex():
+            real = (
+                value
+                if value.is_floating_point()
+                else value.to(torch.get_default_dtype())
+            )
+            value = torch.complex(real, torch.zeros_like(real))
         return tensor(value)
     return host(complex(value))
 

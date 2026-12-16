@@ -1456,17 +1456,17 @@ _JULIA_COMPLEX: dict[str, BuiltinSpelling] = {
     "conj": _native("conj"),
     "arg": _native("angle"),
 }
-_NO_COMPLEX = "the renderer carries no complex values"
-_PYMC.update(
-    _refuse(
-        "PyTensor's gradients do not pass through complex values, and PyMC's "
-        "samplers differentiate the log density",
-        *COMPLEX_BUILTINS,
-    )
+#: A target without complex numbers reads every complex value as the pair
+#: of its parts (`quivers.qiec.complex_pairs`), so the complex builtins
+#: reach it written out in real arithmetic. PyMC is one: PyTensor's
+#: gradients do not pass through complex values, and its samplers
+#: differentiate the log density.
+_REAL_PAIRS = Elaborated(
+    reason="real arithmetic on the real and imaginary parts, each complex value "
+    "a pair of reals"
 )
-_BUGS.update(_refuse("the BUGS language has no complex numbers", *COMPLEX_BUILTINS))
-for _table in (_EDWARD2, _WEBPPL, _CHURCH):
-    _table.update(_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS))
+for _table in (_PYMC, _BUGS, _EDWARD2, _WEBPPL, _CHURCH):
+    _table.update(dict.fromkeys(COMPLEX_BUILTINS, _REAL_PAIRS))
 
 
 #: How every target meets each builtin the elaboration writes out.
@@ -1679,6 +1679,7 @@ def spell_kernel(
     operands: tuple[LetExprNode, ...],
     options: Mapping[str, LetExprNode],
     ranks: tuple[int | None, ...],
+    complex_operands: tuple[bool, ...] = (),
 ) -> LetExprCall:
     """A tensor kernel's call as the target's native function reads it.
 
@@ -1704,6 +1705,10 @@ def spell_kernel(
         The rank of each given operand, in declared order, or ``None``
         where the operand states no type; a spelling whose function takes
         no batch axes reads them.
+    complex_operands : tuple[bool, ...]
+        Whether each given operand holds complex numbers, in declared
+        order; a spelling whose function takes real operands only reads
+        them.
 
     Returns
     -------
@@ -1714,11 +1719,23 @@ def spell_kernel(
     Raises
     ------
     UnsupportedConstruct
-        If the target cannot express the kernel, or its function takes no
-        batch axes and an operand has them.
+        If the target cannot express the kernel, its function takes no
+        batch axes and an operand has them, or its function takes real
+        operands only and an operand is complex.
     """
     spelling = kernel_native(target, func)
     require_kernel_ranks(target, func, spelling, ranks)
+    if spelling.real_operands:
+        names = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
+        for name, is_complex in zip(names, complex_operands, strict=False):
+            if is_complex:
+                raise _refused(
+                    target,
+                    func,
+                    f"{'.'.join(spelling.path)} takes real tables, as the "
+                    f"library computes {func!r} on real matrices only, and the "
+                    f"call passes {name} as a Complex tensor",
+                )
     keywords = dict(spelling.keywords)
     declared = tuple(operand.name for operand in TENSOR_KERNELS[func].operands)
     positional: list[LetExprNode] = []

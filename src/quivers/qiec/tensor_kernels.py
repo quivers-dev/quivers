@@ -281,6 +281,9 @@ class KernelNative(KernelSpelling):
         For a record result on a target whose calls have one result, the
         function computing each declared output, in declared output
         order; each takes the call's operands and positional options.
+    real_operands
+        Whether the function takes real operands only, so a call passing a
+        complex one is refused.
     kind
         The discriminator; always ``"native"``.
     """
@@ -311,6 +314,7 @@ class KernelNative(KernelSpelling):
     fields: tuple[tuple[str, ...], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    real_operands: bool = False
     kind: Literal["native"] = "native"
 
 
@@ -404,6 +408,13 @@ class TensorKernelSpec(QiecModel):
         positive-definite matrix, integer labels) or that has a required
         option declares one, so a check of every kernel calls each on its
         domain.
+    linear
+        Whether the kernel has one operand and, for fixed options, its
+        value is a real-linear map of that operand along the axis the
+        kernel acts on, the same map at every position of the other
+        axes. A target without complex numbers computes such a kernel as
+        real matrices, built from the declared extents, applied to the
+        real and imaginary parts.
     """
 
     name: str
@@ -433,6 +444,7 @@ class TensorKernelSpec(QiecModel):
     example: KernelExample | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    linear: bool = False
 
     @property
     def arities(self) -> frozenset[int]:

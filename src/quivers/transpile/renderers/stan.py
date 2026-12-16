@@ -244,6 +244,33 @@ _STAN_PARAMETERIZED_NAMES: dict[tuple[str, str], str] = {
 }
 
 
+def _stan_family_name(family: str) -> str:
+    """The Stan name of a QVR family.
+
+    Parameters
+    ----------
+    family : str
+        The family's QVR name.
+
+    Returns
+    -------
+    str
+        Its Stan name, before any parameterization suffix.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If quivers does not know the family, or Stan has no form for it.
+    """
+    meta = FAMILY_META.get(family)
+    if meta is None:
+        raise UnsupportedConstruct("qvr-stan", [f"family:unknown:{family}"])
+    stan_name = meta.target_names.get("stan")
+    if stan_name is None:
+        raise UnsupportedConstruct("qvr-stan", [f"family:no-stan-target:{family}"])
+    return stan_name
+
+
 def _stan_parameterized_name(
     family: str, arg_names: tuple[str, ...], default: str
 ) -> str:
@@ -1524,19 +1551,8 @@ class StanRenderer(RendererBase):
         del observed  # The sample emission shape does not differ.
         del constraint  # The constraint shaped the declaration; the
         # log-density suffix comes from the Stan family name.
-        # Resolve the per-target family name.
-        meta = FAMILY_META.get(family)
-        if meta is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:unknown:{family}"],
-            )
-        stan_name = meta.target_names.get("stan")
-        if stan_name is None:
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"family:no-stan-target:{family}"],
-            )
+        stan_name = _stan_family_name(family)
+        meta = FAMILY_META[family]
         if family == "MixtureNormal":
             return self._emit_mixture_normal(
                 ctx, name=name, args=args, arg_names=arg_names, plate=plate
@@ -3660,6 +3676,9 @@ class StanRenderer(RendererBase):
                         f"marginalized rather than sampled"
                     ],
                 )
+            # The family is read before the support is declared, so a
+            # family Stan has no form for is refused as that family.
+            _stan_family_name(node.family)
             self.declare(
                 ctx,
                 node.name,
@@ -3679,6 +3698,7 @@ class StanRenderer(RendererBase):
             )
             return
         if isinstance(node, IRObserve):
+            _stan_family_name(node.family)
             self.declare(
                 ctx,
                 node.name,

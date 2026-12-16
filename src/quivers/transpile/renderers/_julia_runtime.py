@@ -1,10 +1,13 @@
-"""The Julia spectral runtime, grafted where a plan calls one of its helpers.
+"""Julia runtimes, grafted where a rendered program calls one of their helpers.
 
 [`runtime_julia_spectral.jl`][quivers.transpile.runtime_julia_spectral]
 defines the helpers the Turing and Gen spellings of the spectral kernels
 call, over FFTW. It loads FFTW, so a renderer grafts it only onto a
 program that calls one of the helpers it defines: a program without a
 transform does not need the package.
+[`runtime_julia_arrays.jl`][quivers.transpile.runtime_julia_arrays]
+defines `qvr_dense`, which a renderer calls where a family takes a table
+the program holds as nested vectors whole.
 """
 
 from __future__ import annotations
@@ -24,6 +27,9 @@ from quivers.transpile.renderers._subtree import subtree_vertices, vertex_kinds
 
 _SPECTRAL_RUNTIME_PATH = (
     pathlib.Path(__file__).resolve().parent.parent / "runtime_julia_spectral.jl"
+)
+_ARRAY_RUNTIME_PATH = (
+    pathlib.Path(__file__).resolve().parent.parent / "runtime_julia_arrays.jl"
 )
 
 #: A top-level definition of a helper the spellings call, in either of
@@ -71,13 +77,59 @@ def _parse_runtime(path: pathlib.Path) -> tuple[panproto.Schema, tuple[str, ...]
     return schema, tuple(child for _, child in sorted(starts))
 
 
-_SPECTRAL_SCHEMA, _SPECTRAL_TOP_LEVEL = _parse_runtime(_SPECTRAL_RUNTIME_PATH)
-_SPECTRAL_SUBTREE = subtree_vertices(_SPECTRAL_SCHEMA, _SPECTRAL_TOP_LEVEL)
+class _Runtime:
+    """A parsed Julia runtime file, ready to graft.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The file.
+    """
+
+    def __init__(self, path: pathlib.Path) -> None:
+        self.schema, self.top_level = _parse_runtime(path)
+        self.subtree = subtree_vertices(self.schema, self.top_level)
+        self.helpers: frozenset[str] = frozenset(_DEFINITION.findall(path.read_text()))
+
+    def graft(
+        self, sb: panproto.SchemaBuilder, fresh: Callable[[], str], source_vid: str
+    ) -> None:
+        """Graft the runtime's statements into a render.
+
+        Parameters
+        ----------
+        sb : panproto.SchemaBuilder
+            The render's schema builder.
+        fresh : Callable[[], str]
+            A source of vertex identifiers distinct within the render.
+        source_vid : str
+            The render's ``source_file`` vertex, which takes each top-level
+            statement as a child, in source order.
+        """
+        kinds = vertex_kinds(self.schema)
+        renamed: dict[str, str] = {}
+        for old in self.subtree:
+            new = fresh()
+            renamed[old] = new
+            sb.vertex(new, kinds[old])
+            for constraint in self.schema.constraints_for(old):
+                sb.constraint(new, constraint.sort, constraint.value)
+        for edge in self.schema.edges:
+            if edge.src in renamed and edge.tgt in renamed:
+                sb.edge(renamed[edge.src], renamed[edge.tgt], edge.kind)
+        for child in self.top_level:
+            sb.edge(source_vid, renamed[child], "child_of")
+
+
+_SPECTRAL = _Runtime(_SPECTRAL_RUNTIME_PATH)
+_ARRAYS = _Runtime(_ARRAY_RUNTIME_PATH)
 
 #: The helpers the spectral runtime defines.
-SPECTRAL_HELPERS: frozenset[str] = frozenset(
-    _DEFINITION.findall(_SPECTRAL_RUNTIME_PATH.read_text())
-)
+SPECTRAL_HELPERS: frozenset[str] = _SPECTRAL.helpers
+
+#: The helper that reads nested vectors as a dense array.
+DENSE: str = "qvr_dense"
+assert DENSE in _ARRAYS.helpers
 
 
 def spectral_runtime_called(ir: IRProgram, target: str) -> bool:
@@ -115,22 +167,32 @@ def graft_spectral_runtime(
     fresh : Callable[[], str]
         A source of vertex identifiers distinct within the render.
     source_vid : str
-        The render's ``source_file`` vertex, which takes each top-level
-        statement as a child, in source order.
+        The render's ``source_file`` vertex.
     """
-    kinds = vertex_kinds(_SPECTRAL_SCHEMA)
-    renamed: dict[str, str] = {}
-    for old in _SPECTRAL_SUBTREE:
-        new = fresh()
-        renamed[old] = new
-        sb.vertex(new, kinds[old])
-        for constraint in _SPECTRAL_SCHEMA.constraints_for(old):
-            sb.constraint(new, constraint.sort, constraint.value)
-    for edge in _SPECTRAL_SCHEMA.edges:
-        if edge.src in renamed and edge.tgt in renamed:
-            sb.edge(renamed[edge.src], renamed[edge.tgt], edge.kind)
-    for child in _SPECTRAL_TOP_LEVEL:
-        sb.edge(source_vid, renamed[child], "child_of")
+    _SPECTRAL.graft(sb, fresh, source_vid)
 
 
-__all__ = ["SPECTRAL_HELPERS", "graft_spectral_runtime", "spectral_runtime_called"]
+def graft_array_runtime(
+    sb: panproto.SchemaBuilder, fresh: Callable[[], str], source_vid: str
+) -> None:
+    """Graft the definition of `qvr_dense` above a program's model.
+
+    Parameters
+    ----------
+    sb : panproto.SchemaBuilder
+        The render's schema builder.
+    fresh : Callable[[], str]
+        A source of vertex identifiers distinct within the render.
+    source_vid : str
+        The render's ``source_file`` vertex.
+    """
+    _ARRAYS.graft(sb, fresh, source_vid)
+
+
+__all__ = [
+    "DENSE",
+    "SPECTRAL_HELPERS",
+    "graft_array_runtime",
+    "graft_spectral_runtime",
+    "spectral_runtime_called",
+]

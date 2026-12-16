@@ -111,6 +111,30 @@ _TERNARY: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
 }
 
 
+#: Each complex-number builtin, applied so its program value is real: QVR
+#: source with ``{x}`` the varying argument, and that value in ``torch``.
+#: Each application names no other complex builtin, so a target that
+#: refuses complex numbers names the builtin applied.
+_COMPLEX: dict[str, tuple[str, Callable[[torch.Tensor], torch.Tensor]]] = {
+    "arg": ("arg({x} - 2.0)", lambda x: torch.angle(x - 2.0)),
+    "cis": (
+        "abs(cis({x}) + 1.0)",
+        lambda x: torch.abs(torch.polar(torch.ones_like(x), x) + 1.0),
+    ),
+    "complex": (
+        "abs(complex({x}, 0.5))",
+        lambda x: torch.abs(torch.complex(x, torch.full_like(x, 0.5))),
+    ),
+    "conj": ("abs(conj({x}) - 0.25)", lambda x: torch.abs(x - 0.25)),
+    "im": ("im({x}) + {x}", lambda x: x),
+    "polar": (
+        "abs(polar({x}, 0.5) + 1.0)",
+        lambda x: torch.abs(torch.polar(x, torch.full_like(x, 0.5)) + 1.0),
+    ),
+    "re": ("re({x})", lambda x: x),
+}
+
+
 def _scipy(
     function: Callable[[np.ndarray], np.ndarray],
 ) -> Callable[[torch.Tensor], torch.Tensor]:
@@ -250,6 +274,8 @@ def _call_source(name: str, argument: str) -> str:
         return f"{name}({arguments})"
     if name in _TERNARY:
         return f"{name}({argument} > {_THRESHOLD}, {argument}, 1.0 - ({argument}))"
+    if name in _COMPLEX:
+        return _COMPLEX[name][0].format(x=argument)
     return (
         f"{name}({argument}, {_EXPONENT})" if name in _BINARY else f"{name}({argument})"
     )
@@ -397,6 +423,8 @@ def _apply(name: str, argument: torch.Tensor) -> torch.Tensor:
         return _BINARY[name](argument, torch.tensor(_EXPONENT, dtype=torch.float64))
     if name in _TERNARY:
         return _TERNARY[name](argument)
+    if name in _COMPLEX:
+        return _COMPLEX[name][1](argument)
     return _UNARY[name](argument)
 
 
@@ -477,7 +505,10 @@ def test_every_target_settles_every_surface_builtin() -> None:
         }
     }
     assert set(MATH_BUILTINS) == surface
-    assert set(_UNARY) | set(_BINARY) | set(_TERNARY) | set(_SPECIAL) == surface
+    assert (
+        set(_UNARY) | set(_BINARY) | set(_TERNARY) | set(_SPECIAL) | set(_COMPLEX)
+        == surface
+    )
     assert set(BUILTIN_SPELLINGS) == set(_TARGETS)
     elaborated = {
         name for name, spec in BUILTIN_REGISTRY.items() if spec.qiec_form == "shape"

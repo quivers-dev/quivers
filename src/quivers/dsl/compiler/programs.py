@@ -1583,6 +1583,24 @@ def _builtin_applied(
     return _builtin_call
 
 
+def _integral(value: torch.Tensor | float) -> bool:
+    """Whether an operand is a tensor of integers or truth values.
+
+    Parameters
+    ----------
+    value : torch.Tensor | float
+        The operand.
+
+    Returns
+    -------
+    bool
+        ``True`` for a tensor neither real nor complex.
+    """
+    return isinstance(value, torch.Tensor) and not (
+        value.is_floating_point() or value.is_complex()
+    )
+
+
 def _divide(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Tensor:
     """Divide, truncating toward zero when both operands are integral.
 
@@ -1594,11 +1612,10 @@ def _divide(left: torch.Tensor | float, right: torch.Tensor | float) -> torch.Te
     Returns
     -------
     torch.Tensor
-        The quotient: exact for real operands, truncated for integers.
+        The quotient: exact for real and complex operands, truncated for
+        integers.
     """
-    if (isinstance(left, torch.Tensor) and not left.is_floating_point()) and (
-        isinstance(right, torch.Tensor) and not right.is_floating_point()
-    ):
+    if _integral(left) and _integral(right):
         return torch.div(left, right, rounding_mode="trunc")
     return cast("torch.Tensor", left / right)
 

@@ -945,6 +945,11 @@ def render_let_expr_python(
             return v
         v = ctx.v(ctx.fresh("lit"), "float")
         ctx.literal(v, str(expr.value))
+        if ctx.target == "pymc":
+            # PyTensor makes a Python float the narrowest float holding it
+            # exactly, so `log(0.5)` would be computed in single precision;
+            # the literal is taken at PyMC's working precision instead.
+            return call(ctx, attribute(ctx, ("pymc", "floatX")), positional=(v,))
         return v
     if isinstance(expr, LetExprImaginary):
         # Python's imaginary literal: a finite float with a ``j`` suffix.
@@ -1019,7 +1024,9 @@ def render_let_expr_python(
                 raise UnsupportedConstruct(
                     f"qvr-{ctx.target}", ["let-expr:not:unknown-array-host"]
                 )
-            operand = _render_python_operand(ctx, expr.operand, index_slot=index_slot)
+            # The negation is a call, whose argument list delimits the
+            # operand, so the operand needs no grouping of its own.
+            operand = render_let_expr_python(ctx, expr.operand, index_slot=index_slot)
             if ctx.target == "pyro":
                 operand = call(
                     ctx, attribute(ctx, ("torch", "as_tensor")), positional=(operand,)
@@ -1236,6 +1243,18 @@ def render_let_expr_python(
             rendered = render_let_expr_python(ctx, item)
             if stack is not None and stack[1] is not None:
                 rendered = call(ctx, attribute(ctx, stack[1]), positional=(rendered,))
+            elif (
+                ctx.target == "pymc"
+                and isinstance(item, LetExprLiteral)
+                and not item.integral
+            ):
+                # PyTensor makes a Python float the narrowest float that
+                # holds it exactly, so a stack of such literals would be
+                # single precision; each is taken at PyMC's working
+                # precision instead.
+                rendered = call(
+                    ctx, attribute(ctx, ("pymc", "floatX")), positional=(rendered,)
+                )
             ctx.e(lst, rendered, "child_of")
         if stack is None or not expr.items:
             return lst

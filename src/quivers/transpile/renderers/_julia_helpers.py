@@ -1522,7 +1522,9 @@ def nested_tower_names(ir: IRProgram) -> frozenset[str]:
     `matrix_expression` separates its columns with whitespace alone
     and a synthesised schema carries no interstitial text to place it;
     a one-binder factor whose entry is a list literal nests the same
-    way. A subscript into such a name thus reads one axis at a time.
+    way, as does a list of list literals. A subscript into such a name
+    thus reads one axis at a time, and a family that takes one whole
+    reads it through `qvr_dense`.
     """
     out: set[str] = set()
     _walk_for_towers(ir.body, out)
@@ -1530,11 +1532,12 @@ def nested_tower_names(ir: IRProgram) -> frozenset[str]:
 
 
 def _walk_for_towers(body: tuple[IRNode, ...], out: set[str]) -> None:
-    """Collect factor bindings an emit nests over an IR body.
+    """Collect the bindings an emit nests over an IR body.
 
-    A factor over several binders nests one level per binder, and a
-    factor whose entry is a list literal (a row per binder value, as
-    `concat` and `slice` of a table elaborate) nests the list inside.
+    A factor over several binders nests one level per binder, a factor
+    whose entry is a list literal (a row per binder value, as `concat`
+    and `slice` of a table elaborate) nests the list inside, and a list
+    of list literals nests one level per list.
     """
     for node in body:
         if isinstance(node, IRDeterministic) and isinstance(node.expr, LetExprFactor):
@@ -1542,6 +1545,14 @@ def _walk_for_towers(body: tuple[IRNode, ...], out: set[str]) -> None:
                 len(node.expr.binders) > 1 or isinstance(node.expr.body, LetExprList)
             ):
                 out.add(node.name)
+        elif (
+            isinstance(node, IRDeterministic)
+            and isinstance(node.expr, LetExprList)
+            and node.expr.items
+            and all(isinstance(item, LetExprList) for item in node.expr.items)
+        ):
+            # A list of lists is a vector of vectors too.
+            out.add(node.name)
         elif isinstance(node, IRMarginalize):
             _walk_for_towers(node.scope, out)
 
