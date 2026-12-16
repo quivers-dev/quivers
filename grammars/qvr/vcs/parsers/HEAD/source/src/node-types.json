@@ -87,6 +87,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -239,6 +243,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -367,6 +375,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -492,6 +504,90 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "bijector_decl",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_telescope",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "members": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "computation_decl",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_value_parameter",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_function_type",
             "named": true
           }
         ]
@@ -1130,6 +1226,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -2104,6 +2204,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -2358,6 +2462,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -2484,6 +2592,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -2607,6 +2719,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -3260,6 +3376,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -3792,6 +3912,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -4124,6 +4248,130 @@
           {
             "type": "FinSet",
             "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "distribution_decl",
+    "named": true,
+    "fields": {
+      "binders": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_static_telescope",
+            "named": true
+          }
+        ]
+      },
+      "docs": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "doc_comment_group",
+            "named": true
+          }
+        ]
+      },
+      "members": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "computation_decl",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "options": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "option_block",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "qiec_implicit_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_module_parameter",
+            "named": true
+          },
+          {
+            "type": "qiec_value_parameter",
+            "named": true
+          }
+        ]
+      },
+      "result": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qiec_effectful_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_fin_type",
+            "named": true
+          },
+          {
+            "type": "qiec_function_type",
+            "named": true
+          },
+          {
+            "type": "qiec_product_type",
+            "named": true
+          },
+          {
+            "type": "qiec_record_type",
+            "named": true
+          },
+          {
+            "type": "qiec_tensor_type",
+            "named": true
+          },
+          {
+            "type": "qiec_type_application",
+            "named": true
+          },
+          {
+            "type": "qiec_type_hole",
+            "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
+          },
+          {
+            "type": "qiec_type_paren",
+            "named": true
+          },
+          {
+            "type": "qiec_variant_type",
+            "named": true
           }
         ]
       }
@@ -4552,6 +4800,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -4691,6 +4943,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -4850,6 +5106,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -4996,6 +5256,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -5109,6 +5373,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -5265,6 +5533,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -5868,6 +6140,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -6012,6 +6288,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -6139,6 +6419,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -6420,6 +6704,10 @@
         "required": true,
         "types": [
           {
+            "type": "bijector_decl",
+            "named": true
+          },
+          {
             "type": "bundle_decl",
             "named": true
           },
@@ -6461,6 +6749,10 @@
           },
           {
             "type": "define_decl",
+            "named": true
+          },
+          {
+            "type": "distribution_decl",
             "named": true
           },
           {
@@ -8035,6 +8327,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -8211,6 +8507,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -8329,6 +8629,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -8469,6 +8773,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -8621,6 +8929,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -8822,6 +9134,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -9014,6 +9330,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -9184,6 +9504,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -9307,6 +9631,10 @@
         },
         {
           "type": "let_hole",
+          "named": true
+        },
+        {
+          "type": "let_imaginary",
           "named": true
         },
         {
@@ -9454,6 +9782,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -9570,6 +9902,10 @@
           "named": true
         },
         {
+          "type": "let_imaginary",
+          "named": true
+        },
+        {
           "type": "let_index",
           "named": true
         },
@@ -9682,6 +10018,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -9801,6 +10141,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -9910,6 +10254,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -10049,6 +10397,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -10172,6 +10524,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -10308,6 +10664,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -10468,6 +10828,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -10581,6 +10945,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -10703,6 +11071,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -10944,6 +11316,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -11263,6 +11639,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -11847,6 +12227,10 @@
         "required": false,
         "types": [
           {
+            "type": "bijector_decl",
+            "named": true
+          },
+          {
             "type": "bundle_decl",
             "named": true
           },
@@ -11892,6 +12276,10 @@
           },
           {
             "type": "deriving_decl",
+            "named": true
+          },
+          {
+            "type": "distribution_decl",
             "named": true
           },
           {
@@ -15221,6 +15609,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -15565,6 +15957,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -15761,6 +16157,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -15944,6 +16344,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -16349,6 +16753,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -16524,6 +16932,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -16971,6 +17383,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -17412,6 +17828,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -18581,6 +19001,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -18820,6 +19244,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -18927,6 +19355,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -19077,6 +19509,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -19206,6 +19642,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -20070,6 +20510,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -22199,6 +22643,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -22524,6 +22972,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -22926,6 +23378,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -23385,6 +23841,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -23763,6 +24223,10 @@
             "named": true
           },
           {
+            "type": "bijector_decl",
+            "named": true
+          },
+          {
             "type": "bundle_decl",
             "named": true
           },
@@ -23808,6 +24272,10 @@
           },
           {
             "type": "deriving_decl",
+            "named": true
+          },
+          {
+            "type": "distribution_decl",
             "named": true
           },
           {
@@ -24188,6 +24656,10 @@
       "required": false,
       "types": [
         {
+          "type": "bijector_decl",
+          "named": true
+        },
+        {
           "type": "bundle_decl",
           "named": true
         },
@@ -24233,6 +24705,10 @@
         },
         {
           "type": "deriving_decl",
+          "named": true
+        },
+        {
+          "type": "distribution_decl",
           "named": true
         },
         {
@@ -24499,6 +24975,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -24722,6 +25202,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -25441,6 +25925,10 @@
             "named": true
           },
           {
+            "type": "let_imaginary",
+            "named": true
+          },
+          {
             "type": "let_index",
             "named": true
           },
@@ -25548,6 +26036,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -25674,6 +26166,10 @@
           },
           {
             "type": "let_hole",
+            "named": true
+          },
+          {
+            "type": "let_imaginary",
             "named": true
           },
           {
@@ -27183,6 +27679,10 @@
     "named": false
   },
   {
+    "type": "bijector",
+    "named": false
+  },
+  {
     "type": "binary",
     "named": false
   },
@@ -27329,6 +27829,10 @@
   },
   {
     "type": "dim",
+    "named": false
+  },
+  {
+    "type": "distribution",
     "named": false
   },
   {
@@ -27586,6 +28090,10 @@
   {
     "type": "let",
     "named": false
+  },
+  {
+    "type": "let_imaginary",
+    "named": true
   },
   {
     "type": "let_unit",

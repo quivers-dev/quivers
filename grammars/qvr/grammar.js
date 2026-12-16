@@ -188,6 +188,8 @@ module.exports = grammar({
       $.scoped_operation_decl,
       $.handler_decl,
       $.computation_decl,
+      $.distribution_decl,
+      $.bijector_decl,
       $.record_decl,
       $.pattern_synonym_decl,
       $.interpretation_decl,
@@ -642,6 +644,48 @@ module.exports = grammar({
         repeat1(choice(field('locals', $.computation_decl), $._newline)),
         $._dedent,
       )),
+    ),
+
+    /* ``distribution AR[n : Nat](phi : Real, sigma : Real) [sigma=positive] : Real[Fin n]``
+     * declares a distribution family. The options give the support and
+     * each parameter's constraint; the indented ``define`` members give
+     * its density, sampler, and optional tails, quantile, and moments, and
+     * see the family's parameters. The word ``distribution`` is a keyword
+     * only where a declaration can start. */
+    distribution_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'distribution',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      $._qiec_value_parameters,
+      optional(field('options', $.option_block)),
+      ':',
+      field('result', $._qiec_type_expr),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('members', $.computation_decl), $._newline)),
+      $._dedent,
+    ),
+
+    /* ``bijector Shift(loc : Real) [domain=real] : Real -> Real`` declares
+     * a bijector; its type is the function type from its domain to its
+     * codomain, and its ``define`` members give ``forward``, ``inverse``,
+     * and ``log_abs_det_jacobian``. The word ``bijector`` is a keyword
+     * only where a declaration can start, so draw arguments named
+     * ``bijector`` stay names. */
+    bijector_decl: $ => seq(
+      optional(field('docs', $.doc_comment_group)),
+      'bijector',
+      field('name', $.identifier),
+      optional(field('binders', $.qiec_static_telescope)),
+      $._qiec_value_parameters,
+      optional(field('options', $.option_block)),
+      ':',
+      field('type', $.qiec_function_type),
+      $._newline,
+      $._indent,
+      repeat1(choice(field('members', $.computation_decl), $._newline)),
+      $._dedent,
     ),
 
     /* ``record WorldModel {facts : Facts, prior : Real}`` names a record
@@ -4322,6 +4366,7 @@ module.exports = grammar({
       $.let_symbol,
       $.let_var,
       $.let_literal,
+      $.let_imaginary,
       $.quotation,
     ),
 
@@ -4468,6 +4513,9 @@ module.exports = grammar({
     let_paren: $ => seq('(', $._let_arith, ')'),
     let_var: $ => $.identifier,
     let_literal: $ => $._numeric_literal,
+    /* ``2.5i`` is the imaginary number $2.5 i$, of type ``Complex``; the
+     * magnitude takes every spelling a float or an integer takes. */
+    let_imaginary: _ => token(/([0-9]+\.[0-9]*([eE][+-]?[0-9]+)?|\.[0-9]+([eE][+-]?[0-9]+)?|[0-9]+([eE][+-]?[0-9]+)?)i/),
 
     let_call: $ => prec(1, seq(
       field('func', $.identifier),
