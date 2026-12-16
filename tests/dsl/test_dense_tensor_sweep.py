@@ -59,10 +59,21 @@ export define select_entries(x : Real[Fin 4, Fin 5, Fin 2], r : Int[Fin 2, Fin 3
     torch.testing.assert_close(gradient, reference)
 
 
-def test_pointwise_gather_preserves_the_first_invalid_position():
+@pytest.mark.parametrize(
+    ("rows", "columns", "extent"),
+    [
+        ([0, 4], [5, 0], 5),
+        ([4, 0], [5, 0], 4),
+        ([4, 0], [0, 5], 4),
+    ],
+    ids=["column-first", "row-and-column-tie", "row-first"],
+)
+def test_pointwise_gather_preserves_the_first_invalid_position(rows, columns, extent):
     program = loads("""
 export define select_entries(x : Real[Fin 4, Fin 5], r : Int[Fin 2], c : Int[Fin 2]) : Real[Fin 2] !{} =
     return x[r,c]
 """)
-    with pytest.raises(ExecutionFailure, match="gather index is outside 5 slices"):
-        program.run("select_entries", torch.zeros(4, 5), [0, 4], [5, 0])
+    with pytest.raises(
+        ExecutionFailure, match=f"gather index is outside {extent} slices"
+    ):
+        program.run("select_entries", torch.zeros(4, 5), rows, columns)

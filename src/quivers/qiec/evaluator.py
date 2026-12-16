@@ -4319,6 +4319,8 @@ class Evaluator:
                     _require_indices(columns, matrix.shape[1], "gather")
                     return matrix.gather(1, columns.unsqueeze(1)).squeeze(1)
                 gathered = dense_pointwise_gather(value, environment)
+                if isinstance(gathered, int):
+                    raise EvaluationError(f"gather index is outside {gathered} slices")
                 if gathered is not None:
                     return gathered
                 row_reduction = dense_axis_reduction(value)

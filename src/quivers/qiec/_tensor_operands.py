@@ -335,7 +335,7 @@ def _pointwise_operands(
 
 def dense_pointwise_gather(
     term: Comprehension, environment: Mapping[Local, object]
-) -> torch.Tensor | None:
+) -> torch.Tensor | int | None:
     """Select entries with one dense indexing operation when possible.
 
     Parameters
@@ -347,8 +347,9 @@ def dense_pointwise_gather(
 
     Returns
     -------
-    torch.Tensor or None
-        The selected values, or None to preserve scalar bounds diagnostics.
+    torch.Tensor or int or None
+        The selected values, the extent of the axis that fails at the
+        first invalid position, or None for the ordinary evaluator.
     """
     operands = _pointwise_operands(term)
     if operands is None:
@@ -358,6 +359,7 @@ def dense_pointwise_gather(
     if tensor is None:
         return None
     indices = []
+    first_invalid: tuple[int, int] | None = None
     for width, selector in zip(shape, selectors, strict=False):
         if isinstance(selector, int):
             extent = positions[selector]
@@ -375,10 +377,16 @@ def dense_pointwise_gather(
             or index.device != tensor.device
             or tuple(index.shape) != positions
             or depends_on_position(index)
-            or not bool(((0 <= index) & (index < width)).all())
         ):
             return None
+        valid = (0 <= index) & (index < width)
+        if not bool(valid.all()):
+            position = int((~valid).reshape(-1).nonzero()[0, 0])
+            if first_invalid is None or position < first_invalid[0]:
+                first_invalid = position, width
         indices.append(index)
+    if first_invalid is not None:
+        return first_invalid[1]
     try:
         return tensor[tuple(indices)]
     except NotImplementedError:
