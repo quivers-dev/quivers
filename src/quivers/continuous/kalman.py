@@ -687,6 +687,8 @@ def filter_fixed(
     then [`update`][quivers.continuous.kalman.update] at every position, with
     every observation scored at weight one, written as one loop whose
     transposes and identities are formed once rather than at every step.
+    With homogeneous dense CPU operands, the linear operations fuse their
+    matrix products and additions.
 
     Parameters
     ----------
@@ -726,18 +728,61 @@ def filter_fixed(
         )
         for values, loading, level, spread in observations
     ]
+    operands = (
+        mean,
+        covariance,
+        transition,
+        offset,
+        noise,
+        *(
+            value
+            for values, loading, _, level, spread, _ in terms
+            for value in (values, loading, level, spread)
+        ),
+    )
+    fused = (
+        mean.device.type == "cpu"
+        and mean.dtype in (torch.float32, torch.float64)
+        and not torch.is_autocast_enabled("cpu")
+        and mean.ndim == offset.ndim == 1
+        and covariance.ndim == transition.ndim == noise.ndim == 2
+        and all(
+            values.ndim == loading.ndim == spread.ndim == 2 and level.ndim == 1
+            for values, loading, _, level, spread, _ in terms
+        )
+        and all(
+            value.device == mean.device
+            and value.dtype == mean.dtype
+            and value.layout == torch.strided
+            for value in operands
+        )
+    )
     total = torch.zeros((), dtype=mean.dtype, device=mean.device)
     for position in positions:
-        mean = transition @ mean + offset
-        covariance = transition @ covariance @ transposed + noise
+        if fused:
+            mean = torch.addmv(offset, transition, mean)
+            covariance = torch.addmm(noise, transition @ covariance, transposed)
+        else:
+            mean = transition @ mean + offset
+            covariance = transition @ covariance @ transposed + noise
         for values, loading, loading_t, level, spread, constant in terms:
             loaded = loading @ covariance
+            innovation = (
+                torch.addmm(spread, loaded, loading_t)
+                if fused
+                else loaded @ loading_t + spread
+            )
             factor = _cholesky(
-                loaded @ loading_t + spread,
+                innovation,
                 "kalman_update",
                 "the innovation covariance H P H^T + R",
             )
-            residual = values[position] - loading @ mean - level
+            reading = values[position]
+            residual = (
+                torch.addmv(reading, loading, mean, alpha=-1) - level
+                if fused
+                else reading - loading @ mean - level
+            )
             whitened = torch.linalg.solve_triangular(
                 factor, residual.unsqueeze(-1), upper=False
             )
@@ -748,11 +793,20 @@ def filter_fixed(
                 - constant
             )
             gain = torch.cholesky_solve(loaded, factor).transpose(-1, -2)
-            mean = mean + gain @ residual
-            complement = identity - gain @ loading
-            covariance = complement @ covariance @ complement.transpose(
-                -1, -2
-            ) + gain @ spread @ gain.transpose(-1, -2)
+            if fused:
+                mean = torch.addmv(mean, gain, residual)
+                complement = torch.addmm(identity, gain, loading, alpha=-1)
+                covariance = torch.addmm(
+                    gain @ spread @ gain.transpose(-1, -2),
+                    complement @ covariance,
+                    complement.transpose(-1, -2),
+                )
+            else:
+                mean = mean + gain @ residual
+                complement = identity - gain @ loading
+                covariance = complement @ covariance @ complement.transpose(
+                    -1, -2
+                ) + gain @ spread @ gain.transpose(-1, -2)
             covariance = 0.5 * (covariance + covariance.transpose(-1, -2))
     return total
 

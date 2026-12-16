@@ -249,6 +249,7 @@ def _check(
         inputs=_inputs(width, steps),
         sizes=f"{width}-dimensional state, {OBSERVED}-dimensional observations, {steps} steps, float64",
         tolerance=_VALUES,
+        varying=_MATRICES,
         differentiate=differentiate,
         gradient_tolerance=_GRADIENTS if differentiate else None,
         min_pairs=5,
