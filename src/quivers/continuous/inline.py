@@ -50,6 +50,7 @@ from quivers._positions import (
     rsample_distribution,
 )
 from quivers.core.objects import ProductSet, Unit
+from quivers.continuous._closed_densities import normal_log_density
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
 from quivers.continuous._closed_probability import (
@@ -559,6 +560,12 @@ class FixedDistribution(ContinuousMorphism):
         else:
             lp = dist.log_prob(value)
         if not explicit and lp.dim() > 1:
+            if (
+                type(dist) is D.Normal
+                and type(lp) is torch.Tensor
+                and lp.shape[-1] == 1
+            ):
+                return lp.squeeze(-1)
             return lp.sum(dim=-1)
         return lp
 
@@ -1382,7 +1389,26 @@ class MixedInlineDistribution(ContinuousMorphism):
             if defer_observation:
                 dist._validate_args = False
             try:
-                closed = closed_log_prob(dist, y_in)
+                if (
+                    self._dist_builder is _normal_builder
+                    and type(dist) is D.Normal
+                    and all(
+                        type(param) is torch.Tensor
+                        and param.layout == torch.strided
+                        and all(
+                            size <= 1 or stride != 0
+                            for size, stride in zip(
+                                param.shape, param.stride(), strict=True
+                            )
+                        )
+                        for param in params
+                    )
+                ):
+                    # The builder keeps both input tensors and broadcasts them
+                    # for validation. The density can read the original inputs.
+                    closed = normal_log_density(dist, y_in, *params)
+                else:
+                    closed = closed_log_prob(dist, y_in)
             finally:
                 if defer_observation:
                     dist._validate_args = True

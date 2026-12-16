@@ -87,6 +87,13 @@ from quivers.qiec.types import IndexTerm, TypeExpr
 from quivers.qiec.programs import ProgramEntry
 
 
+def _first_run(value: torch.Tensor) -> torch.Tensor:
+    """Read a run's first row, using a view to remove a singleton axis."""
+    if type(value) is torch.Tensor and value.ndim and value.shape[0] == 1:
+        return value.squeeze(0)
+    return value[0]
+
+
 def _lookup_arg(
     env: Mapping[str, torch.Tensor],
     arg: StepArgument,
@@ -125,13 +132,13 @@ def _lookup_arg(
         tensor = env[arg.name]
         carried = carries is not None and carries(arg.name)
         if carried:
-            tensor = tensor[0]
+            tensor = _first_run(tensor)
         for ix in arg.indices:
             if ix not in env:
                 raise KeyError(ix)
             index = env[ix]
             if carries is not None and carries(ix):
-                index = index[0]
+                index = _first_run(index)
                 carried = True
             tensor = tensor[index]
         return tensor.unsqueeze(0) if carried else tensor
@@ -888,8 +895,8 @@ class MonadicProgram(ContinuousMorphism):
             parts = [
                 part
                 if not _arg_carries(arg, carries)
-                or (width is not None and part[0].numel() == width)
-                else part[0]
+                or (width is not None and _first_run(part).numel() == width)
+                else _first_run(part)
                 for part, arg, width in zip(parts, spec.args, widths, strict=True)
             ]
             carries = None
@@ -926,7 +933,9 @@ class MonadicProgram(ContinuousMorphism):
                     # A vector parameter is read at one run's layout:
                     # the run axis a value carries is not a row of it.
                     parts = [
-                        part[0] if rank >= 1 and _arg_carries(arg, carries) else part
+                        _first_run(part)
+                        if rank >= 1 and _arg_carries(arg, carries)
+                        else part
                         for part, rank, arg in zip(
                             parts, var_ranks, spec.args, strict=True
                         )

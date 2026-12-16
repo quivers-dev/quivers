@@ -1291,7 +1291,7 @@ def _without_run_axis(name: str, value: RunValue) -> RunValue:
         raise RuntimeError(
             f"binding {name!r} carries the run axis but has shape {tuple(value.shape)}"
         )
-    return value[0]
+    return value.squeeze(0) if type(value) is torch.Tensor else value[0]
 
 
 class _HostSteps:
