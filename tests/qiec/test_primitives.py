@@ -96,7 +96,8 @@ def test_every_primitive_has_an_implementation_and_a_stable_identity() -> None:
     assert len(identities) == len(PRIMITIVES)
     assert primitive("add_int").id == PrimitiveId.derive("builtin", "add_int")
     with pytest.raises(KeyError):
-        primitive("add_complex")
+        # The complex numbers have no order, so the registry has no comparison of them.
+        primitive("lt_complex")
 
 
 @pytest.mark.parametrize(
@@ -203,7 +204,7 @@ def test_primitive_applications_are_checked_against_the_registry() -> None:
         infer_value(
             PrimitiveApplication(
                 primitive=signature.id,
-                name="add_complex",
+                name="lt_complex",
                 arguments=(),
                 result_type=INT,
                 origin=ORIGIN,
