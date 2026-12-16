@@ -147,6 +147,27 @@ def test_finite_discrete_support_is_checked_before_casting_indices(name, law, va
     assert ReferenceBackend().family_log_prob(name, args, value) == -math.inf
 
 
+def test_bernoulli_retains_logit_mass_and_gradients_at_the_tails() -> None:
+    """Likely outcomes keep their tiny scores and slopes at finite logits."""
+    logits = torch.tensor([-30.0, 30.0], dtype=torch.float32, requires_grad=True)
+    outcome = torch.tensor([0, 1])
+    score = ClosedBernoulli(logits=logits).log_prob(outcome)
+    (gradient,) = torch.autograd.grad(score.sum(), logits)
+
+    odds = math.exp(-30.0)
+    slope = odds / (1.0 + odds)
+    torch.testing.assert_close(
+        score, torch.full_like(logits, -math.log1p(odds)), atol=0, rtol=1e-6
+    )
+    torch.testing.assert_close(
+        gradient, logits.new_tensor([-slope, slope]), atol=0, rtol=1e-6
+    )
+
+    limits = ClosedBernoulli(logits=logits.new_tensor([-math.inf, math.inf]))
+    torch.testing.assert_close(limits.log_prob(outcome), logits.new_zeros(2))
+    assert torch.isneginf(limits.log_prob(1 - outcome)).all()
+
+
 @pytest.mark.parametrize(
     "cls,kwargs,oracle",
     [

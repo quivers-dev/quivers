@@ -4877,7 +4877,8 @@ _register_family(
     FamilySpec(
         name="Bernoulli",
         dist_class=ClosedBernoulli,
-        log_density=distribution_log_density(ClosedBernoulli, ("probs",)),
+        # The instance keeps authored logits even when their
+        # probabilities round to an endpoint.
         # A success probability of zero or one is the point mass at
         # failure or success.
         params=(
