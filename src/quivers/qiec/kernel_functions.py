@@ -573,7 +573,74 @@ class PythonFunction(QiecModel):
         return self.body(argument, parameters)
 
 
+class CapturingFunction(QiecModel):
+    """A function of one argument that names the tensors it captures.
+
+    The compiled runtime builds a lambda as one, so that a kernel taking
+    it as a function operand reads the captured tensors as its explicit
+    parameters: a gradient reaches them, and a traced graph reads them as
+    inputs rather than as constants.
+
+    Parameters
+    ----------
+    body
+        The function of the captured tensors and the argument.
+    held
+        The captured tensors' current values.
+    """
+
+    body: Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue] = (
+        dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    )
+    held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+    def __call__(self, argument: StructureValue) -> StructureValue:
+        """Apply the function at its captured tensors.
+
+        Parameters
+        ----------
+        argument : StructureValue
+            The argument.
+
+        Returns
+        -------
+        StructureValue
+            The result.
+        """
+        return self.body(self.held, argument)
+
+    def kernel_function(self) -> KernelFunction:
+        """The function as a kernel calls it, its captured tensors explicit.
+
+        Returns
+        -------
+        KernelFunction
+            The function of the argument and the captured tensors.
+        """
+        return PythonFunction(body=self._applied, held=self.held)
+
+    def _applied(
+        self, argument: StructureValue, parameters: tuple[torch.Tensor, ...]
+    ) -> StructureValue:
+        """Apply the function at given values of its captured tensors.
+
+        Parameters
+        ----------
+        argument : StructureValue
+            The argument.
+        parameters : tuple[torch.Tensor, ...]
+            The captured tensors' values to read.
+
+        Returns
+        -------
+        StructureValue
+            The result.
+        """
+        return self.body(parameters, argument)
+
+
 __all__ = [
+    "CapturingFunction",
     "FlatField",
     "KernelFunction",
     "PythonFunction",

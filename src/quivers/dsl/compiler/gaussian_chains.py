@@ -129,9 +129,6 @@ class GaussianChainProgram(dx.Model):
     observation_varies : bool
         Whether an observation's location, spread, or weight reads
         anything that varies by position.
-    read_responses : frozenset[str]
-        The observed names a let, location, spread, or weight of the cell
-        reads, whose sequences the chain cannot draw by its states alone.
     """
 
     cell: str
@@ -157,7 +154,6 @@ class GaussianChainProgram(dx.Model):
     reverse: bool
     transition_varies: bool
     observation_varies: bool
-    read_responses: frozenset[str] = frozenset()
 
 
 class _Coefficients(dx.Model):
@@ -459,19 +455,9 @@ def draw_response(
 
     Raises
     ------
-    ChainLawRefused
-        ``scan:marginal:draw:<cell>`` when a value of the cell reads the
-        response, so that its sequence is not drawn by the states alone.
     ValueError
         If a bound observed sequence does not have one value per position.
     """
-    if response in program.read_responses:
-        raise ChainLawRefused(
-            f"scan:marginal:draw:{program.cell}",
-            f"the cell {program.cell!r} reads {response!r} other than by "
-            f"observing it, so its sequence is not a draw given the states; "
-            f"give {response!r} as data",
-        )
     bound = [name for name in program.observed if name != response and name in outer]
     run = _run(program, outer, bound)
     env, entries, sequences, like = run.env, run.entries, run.sequences, run.like

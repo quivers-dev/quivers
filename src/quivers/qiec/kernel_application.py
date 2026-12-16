@@ -18,7 +18,11 @@ import torch
 from quivers._traced import opaque_call
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.kinds import NAT
-from quivers.qiec.kernel_functions import KernelFunction, StructureValue
+from quivers.qiec.kernel_functions import (
+    CapturingFunction,
+    KernelFunction,
+    StructureValue,
+)
 from quivers.qiec.tensor_kernels import (
     HostOption,
     KernelCall,
@@ -446,7 +450,11 @@ def bound_kernel(
 
     def call(*operands: HostOperand) -> KernelResult:
         padded = tuple(
-            _as_operand(operand) if kind == "tensor" else operand
+            _as_operand(operand)
+            if kind == "tensor"
+            else _as_function(operand)
+            if kind == "function"
+            else operand
             for operand, kind in zip(operands, kinds, strict=False)
         )
         if len(padded) < width:
@@ -530,6 +538,35 @@ def eager_kernel(name: str) -> Callable[..., KernelResult]:
     call.__name__ = name
     call.__doc__ = spec.summary
     return call
+
+
+def _as_function(operand: HostOperand) -> KernelOperand:
+    """A function operand as a kernel calls it.
+
+    Parameters
+    ----------
+    operand : HostOperand
+        The operand as the runtime holds it, at a function operand: a
+        function naming the tensors it captures, or a kernel function.
+
+    Returns
+    -------
+    KernelOperand
+        The kernel function.
+
+    Raises
+    ------
+    TypeError
+        If the operand is a function that does not name what it captures.
+    """
+    if isinstance(operand, CapturingFunction):
+        return operand.kernel_function()
+    if isinstance(operand, torch.Tensor | tuple) or not hasattr(operand, "parameters"):
+        raise TypeError(
+            f"a function operand is a function naming the tensors it captures, "
+            f"not a {type(operand).__name__}"
+        )
+    return operand
 
 
 def _as_operand(operand: HostOperand) -> torch.Tensor:

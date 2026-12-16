@@ -61,6 +61,7 @@ from quivers.dsl.let_expr_traversal import (
     walk_let_expr,
 )
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY, OPTION_BUILTINS
+from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.canonical import (
     LOG_WEIGHT,
@@ -109,6 +110,7 @@ from quivers.transpile._pure_calls import (
     CallNotLowered,
     Callees,
     _expression,
+    _kernel_bodies,
     _LetFloater,
     _held,
     computation_value,
@@ -1387,6 +1389,14 @@ def _folds(expr: LetExprNode) -> bool:
 _LOOP_CALLS: frozenset[str] = frozenset({"fold", "scan"})
 
 
+_FUNCTION_KERNELS = frozenset(
+    name
+    for name, spec in TENSOR_KERNELS.items()
+    if any(operand.kind == "function" for operand in spec.operands)
+)
+"""The kernels that take a function operand."""
+
+
 def _applies_kernel_options(expr: LetExprNode) -> bool:
     """Whether an expression calls a builtin with static options.
 
@@ -1401,17 +1411,22 @@ def _applies_kernel_options(expr: LetExprNode) -> bool:
     expr : LetExprNode
         The expression.
 
+    A kernel taking a function operand is lowered from its checked form
+    too, where the operand is the lambda the kernel runs.
+
     Returns
     -------
     bool
         Whether a builtin that takes options is called with a named
-        argument, or ``slice`` with a start that is not a literal.
+        argument, ``slice`` with a start that is not a literal, or a kernel
+        that takes a function operand.
     """
     return any(
         isinstance(node, LetExprCall)
-        and node.func in OPTION_BUILTINS
+        and (node.func in OPTION_BUILTINS or node.func in _FUNCTION_KERNELS)
         and (
-            any(node.arg_names)
+            node.func in _FUNCTION_KERNELS
+            or any(node.arg_names)
             or (
                 node.func == "slice"
                 and len(node.args) == 3
@@ -1584,13 +1599,16 @@ class CallLowering:
         self.computations = Callees(discharge_module(module), module)
         self.entries = {item.name: item for item in module.entries}
         entry = self.entries.get(program)
-        self.checked_body: Computation | None = next(
+        self.owner: NamedComputation | None = next(
             (
-                item.body
+                item
                 for item in module.computations
                 if entry is not None and item.id == entry.computation
             ),
             None,
+        )
+        self.checked_body: Computation | None = (
+            self.owner.body if self.owner is not None else None
         )
         self.refusal: CompileError | None = None
         self.site_plates: dict[str, PlateShape] = {}
@@ -1698,10 +1716,32 @@ class CallLowering:
                         step.line,
                         step.col,
                     )
+                value = replace_locals(binding[1].value, self.sampleables)
+                if self.owner is not None:
+                    try:
+                        value = _kernel_bodies(
+                            value,
+                            {},
+                            self.owner,
+                            self.computations,
+                            (self.owner.name,),
+                        )
+                    except CallNotLowered as error:
+                        if self.refusal is None:
+                            self.refusal = CompileError(
+                                f"program {self.program!r} cannot be fit on the "
+                                f"compiled runtime: `let {step.name}` "
+                                f"{error.reason}. The program still runs on the "
+                                f"reference machine",
+                                step.line,
+                                step.col,
+                            )
+                        out.append(step)
+                        continue
                 out.append(
                     step.with_(
                         value=_expression(
-                            replace_locals(binding[1].value, self.sampleables),
+                            value,
                             self.cards,
                             RUNTIME_TARGET,
                             self.program,
