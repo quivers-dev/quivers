@@ -27,11 +27,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from functools import cache
+from typing import TYPE_CHECKING, cast
 
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._positions import demand, evaluating
-from quivers._traced import checked_factorization, known_lower_cholesky
+from quivers._traced import checked_factorization, known_lower_cholesky, opaque_call
 from quivers.qiec.tensor_kernels import (
     KernelCall,
     KernelExample,
@@ -55,6 +58,11 @@ from quivers.qiec.tensor_kernels import (
 )
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import INT, REAL, IndexTerm, TypeExpr, render_static
+
+if TYPE_CHECKING:
+    from quivers.special import _native_library
+else:
+    _native_library = lazy_module("quivers.special._native_library")
 
 _FAMILY = "linalg"
 
@@ -913,6 +921,27 @@ def _factored(
     )
 
 
+type _NativeFinite = Callable[[torch.Tensor], bool]
+
+
+@cache
+def _native_finite() -> _NativeFinite | None:
+    """Locate the shipped binary64 finiteness predicate.
+
+    Returns
+    -------
+    callable or None
+        The CPU predicate when the installed native library provides it.
+    """
+    try:
+        return cast(
+            _NativeFinite,
+            _native_library.native_operator("quivers_linalg", "all_finite"),
+        )
+    except AttributeError, ImportError, OSError, RuntimeError:
+        return None
+
+
 def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     """Require a result to be finite.
 
@@ -945,6 +974,23 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
         transposed = values.transpose(-2, -1)
         if transposed.is_contiguous():
             values = transposed
+    if (
+        type(values) is torch.Tensor
+        and values.device.type == "cpu"
+        and values.layout == torch.strided
+        and values.dtype == torch.float64
+        and values.numel() >= 16_384
+        and values.is_contiguous()
+        and not values.is_neg()
+        and not torch.is_grad_enabled()
+        and not torch._C._are_functorch_transforms_active()
+        and torch.autograd.forward_ad._current_level < 0
+    ):
+        native = _native_finite()
+        if native is not None:
+            if not opaque_call(native, values):
+                raise SingularSystem(kernel, detail)
+            return result
     real = torch.view_as_real(values) if values.is_complex() else values
     least, greatest = torch.aminmax(real)
     _require((least > -math.inf) & (greatest < math.inf), kernel, detail)

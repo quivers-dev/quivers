@@ -214,11 +214,12 @@ def test_a_singular_system_aborts_the_run_on_both_machines():
 
 
 @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -float("inf")])
-def test_triangular_solve_checks_column_major_results_on_replay(invalid):
-    source = """
-object Resp : FinSet 2
+@pytest.mark.parametrize("extent", [2, 128])
+def test_triangular_solve_checks_column_major_results_on_replay(invalid, extent):
+    source = f"""
+object Resp : FinSet {extent}
 
-program model(a : Real[Fin 2, Fin 2], b : Real[Fin 2, Fin 2]) : Resp -> Resp
+program model(a : Real[Fin {extent}, Fin {extent}], b : Real[Fin {extent}, Fin {extent}]) : Resp -> Resp
     let solved = triangular_solve(a, transpose(b), lower=true)
     let m = sum(solved * solved)
     observe y : Resp <- Normal(loc=m, scale=1.0)
@@ -228,9 +229,11 @@ export model
 """
     program = _compiled(loads(source))
     run = torch.zeros(1, dtype=torch.long)
-    lower = torch.eye(2, dtype=torch.float64)
-    rhs = torch.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=torch.float64)
-    observed = torch.zeros(2, dtype=torch.float64)
+    lower = torch.eye(extent, dtype=torch.float64)
+    rhs = torch.arange(1, extent * extent + 1, dtype=torch.float64).reshape(
+        extent, extent
+    )
+    observed = torch.zeros(extent, dtype=torch.float64)
     values = {"a": lower, "b": rhs, "y": observed}
     solved = torch.linalg.solve_triangular(lower, rhs.T, upper=False)
     assert solved.T.is_contiguous() and not solved.is_contiguous()
@@ -247,7 +250,7 @@ export model
         rhs[-1, -1] = invalid
         with pytest.raises(SingularSystem, match="triangular_solve"):
             program.log_joint(run, values)
-        rhs[-1, -1] = 4.0
+        rhs[-1, -1] = extent * extent
         torch.testing.assert_close(program.log_joint(run, values), expected)
 
 
