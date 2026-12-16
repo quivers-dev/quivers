@@ -11,6 +11,7 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import MonadicProgram
+from quivers.effects.checked_program import CheckedProgram
 from quivers.effects.interpreter import run_repeated
 from quivers.effects.observation_scoring import observation_scoring
 from quivers.effects.trace_handler import TraceHandler
@@ -196,9 +197,15 @@ def prior_draws(
             ),
             torch.no_grad(),
         ):
-            # Every draw is an independent run; the runs are made at once.
             with TraceHandler() as handler:
-                run_repeated(projected, input, count, data, by_run=True)
+                if isinstance(projected, CheckedProgram):
+                    # Checked programs execute their own computation rather
+                    # than the native step interpreter. Put the independent
+                    # draws on its run axis so the handler merges the trace.
+                    batch = input.expand(count, *input.shape[1:])
+                    projected.rsample(batch, observations=data)
+                else:
+                    run_repeated(projected, input, count, data, by_run=True)
             samples = {
                 name: value.unsqueeze(0)
                 for name, value in _trace_latent_values(
