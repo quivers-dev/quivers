@@ -273,6 +273,14 @@ class KernelNative(KernelSpelling):
         For a named option passed by position, the integer the target's
         function reads for each of its values, as a target with no string
         values reads a choice.
+    numeric
+        Options passed by position as numbers, for a target whose function
+        reads them so: a string as the number it names (``"inf"`` as
+        infinity), a Boolean as one or zero.
+    fields
+        For a record result on a target whose calls have one result, the
+        function computing each declared output, in declared output
+        order; each takes the call's operands and positional options.
     kind
         The discriminator; always ``"native"``.
     """
@@ -297,6 +305,10 @@ class KernelNative(KernelSpelling):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     codes: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    numeric: tuple[str, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    fields: tuple[tuple[str, ...], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     kind: Literal["native"] = "native"

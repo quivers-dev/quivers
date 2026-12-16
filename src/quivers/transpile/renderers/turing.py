@@ -48,12 +48,12 @@ from quivers.dsl.ast_nodes import (
     Module,
     ProgramDecl,
 )
-from quivers.dsl.ast_nodes.let_expressions import LetExprCall, LetExprNode
+from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile._builtin_spellings import _probability_builtins_used
-from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile.renderers._ranks import (
     kernel_call_inside_an_expression,
+    kernel_value,
     tensor_kernels_called,
 )
 
@@ -135,6 +135,10 @@ from quivers.transpile.renderers._qiec import (
     emit_call_julia,
     render_computations_dynamic,
     qiec_helper_families_used,
+)
+from quivers.transpile.renderers._julia_runtime import (
+    graft_spectral_runtime,
+    spectral_runtime_called,
 )
 from quivers.transpile.renderers._subtree import subtree_vertices, vertex_kinds
 
@@ -578,8 +582,8 @@ class TuringRenderer(RendererBase):
                 "qvr-turing",
                 [
                     f"let-expr:builtin:{inside}: turing computes {inside!r} whole, "
-                    f"so the call is rendered only as the whole value of a let; "
-                    f"bind it to a name and combine the name"
+                    f"as the whole value of a binding, and the call reads a name "
+                    f"its expression binds, so it has no binding of its own"
                 ],
             )
         for node in ir.body:
@@ -603,6 +607,8 @@ class TuringRenderer(RendererBase):
             or tensor_kernels_called(ir)
         ):
             _graft_runtime_turing_helper(sb, counter, source)
+        if spectral_runtime_called(ir, self.target):
+            graft_spectral_runtime(sb, lambda: _fresh_runtime_id(counter), source)
         sb.edge(source, macro, "child_of")
         render_computations_dynamic(sb, ir, target=self.target, root=source)
         return sb.build()
@@ -612,9 +618,6 @@ class TuringRenderer(RendererBase):
     def _dispatch(self, ctx: _TuringCtx, node: IRNode) -> None:
         """Route one IR body node to the right Turing.jl emission."""
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             self.sample(
                 ctx,
                 node.name,
@@ -689,91 +692,6 @@ class TuringRenderer(RendererBase):
             bind_argument=bind_argument,
             place=lambda statement: sb.edge(ctx.body, statement, "child_of"),
         )
-
-    def _emit_gp_block(
-        self,
-        ctx: _TuringCtx,
-        node: IRSample,
-    ) -> None:
-        """Emit a Gaussian-process sample as a triple of Julia
-        statements inside the ``@model`` body:
-
-            __gp_mean_f = zeros(N)
-            __gp_cov_f  = _qvr_rbf_kernel(x, length_scale, jitter)
-            f ~ MvNormal(__gp_mean_f, __gp_cov_f)
-
-        The ``_qvr_rbf_kernel`` helper is defined in
-        [`runtime_turing.jl`][quivers.transpile.runtime_turing] and
-        is grafted onto the emit when GP is in the IR (handled by
-        the existing
-        `_graft_runtime_turing_helper`
-        path with GP added to the helper-family set).
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                "qvr-turing",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-turing",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        sb, counter = ctx.sb, ctx.counter
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = zeros(N)
-        mean_lhs = _identifier(sb, counter, mean_name)
-        mean_rhs = _call(
-            sb,
-            counter,
-            _identifier(sb, counter, "zeros"),
-            (_integer(sb, counter, n),),
-        )
-        sb.edge(
-            ctx.body,
-            _assignment(sb, counter, mean_lhs, mean_rhs),
-            "child_of",
-        )
-        # __gp_cov_<name> = _qvr_rbf_kernel(x, ls, jitter)
-        cov_lhs = _identifier(sb, counter, cov_name)
-        cov_rhs = _call(
-            sb,
-            counter,
-            _identifier(sb, counter, "_qvr_rbf_kernel"),
-            (
-                _identifier(sb, counter, x),
-                _float(sb, counter, ls),
-                _float(sb, counter, jitter),
-            ),
-        )
-        sb.edge(
-            ctx.body,
-            _assignment(sb, counter, cov_lhs, cov_rhs),
-            "child_of",
-        )
-        # f ~ MvNormal(__gp_mean_f, __gp_cov_f)
-        f_lhs = _identifier(sb, counter, node.name)
-        mvn_rhs = _call(
-            sb,
-            counter,
-            _identifier(sb, counter, "MvNormal"),
-            (
-                _identifier(sb, counter, mean_name),
-                _identifier(sb, counter, cov_name),
-            ),
-        )
-        sb.edge(
-            ctx.body,
-            _tilde(sb, counter, f_lhs, mvn_rhs),
-            "child_of",
-        )
-        ctx.sample_plates[node.name] = node.plate
 
     # ----- declare: Turing.jl has no separate declaration block -----
 
@@ -1836,7 +1754,7 @@ class TuringRenderer(RendererBase):
         # elementwise calls are dotted, as Julia applies `tanh` to a
         # number and not to a vector.
         one_event = bool(node.plate.event_dims) and not node.plate.batch_dims
-        if isinstance(node.expr, LetExprCall) and node.expr.func in TENSOR_KERNELS:
+        if kernel_value(node.expr) is not None:
             # A kernel's helper reads its operands whole and returns its
             # result whole, so the binding is the call's value as it is.
             rhs = render_let_expr_julia(shim, node.expr, shapes=shapes, dotted=False)
@@ -2617,7 +2535,51 @@ def _arg_to_julia(
         )
     if isinstance(arg, IRArgFamilyRef):
         return _family_ref_to_julia(ctx, arg)
+    if isinstance(arg, IRArgKernel):
+        return _kernel_to_julia(ctx, arg)
     raise UnsupportedConstruct("qvr-turing", [f"arg:{type(arg).__name__}"])
+
+
+def _kernel_to_julia(ctx: _TuringCtx, arg: IRArgKernel) -> str:
+    """Render a kernel covariance as a call of the grafted builder.
+
+    The covariance is ``_qvr_rbf_kernel(inputs, length_scale, amplitude,
+    jitter)``, defined in
+    [`runtime_turing.jl`][quivers.transpile.runtime_turing] for a vector
+    of one-feature locations and for a matrix with one row of features
+    per location.
+
+    Parameters
+    ----------
+    ctx : _TuringCtx
+        The render state.
+    arg : IRArgKernel
+        The covariance argument.
+
+    Returns
+    -------
+    str
+        The call's vertex.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the kernel is not the squared-exponential one.
+    """
+    if arg.kernel != "rbf":
+        raise UnsupportedConstruct("qvr-turing", [f"arg:kernel:{arg.kernel}"])
+    sb, counter = ctx.sb, ctx.counter
+    return _call(
+        sb,
+        counter,
+        _identifier(sb, counter, "_qvr_rbf_kernel"),
+        (
+            _arg_to_julia(ctx, arg.inputs),
+            _arg_to_julia(ctx, arg.length_scale),
+            _arg_to_julia(ctx, arg.amplitude),
+            _float(sb, counter, arg.jitter),
+        ),
+    )
 
 
 def _ref_to_julia(ctx: _TuringCtx, ref: IRArgRef, *, via: str | None) -> str:
@@ -3312,6 +3274,23 @@ def _ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
     return False
 
 
+def _fresh_runtime_id(counter: list[int]) -> str:
+    """A grafted vertex's identifier, distinct within the render.
+
+    Parameters
+    ----------
+    counter : list[int]
+        The render's identifier counter, advanced by one.
+
+    Returns
+    -------
+    str
+        The identifier.
+    """
+    counter[0] += 1
+    return f"rt{counter[0]}"
+
+
 def _graft_runtime_turing_helper(
     sb: panproto.SchemaBuilder, counter: list[int], source_vid: str
 ) -> None:
@@ -3330,8 +3309,7 @@ def _graft_runtime_turing_helper(
     kinds = vertex_kinds(src_schema)
 
     for old in subtree:
-        counter[0] += 1
-        new = f"rt{counter[0]}"
+        new = _fresh_runtime_id(counter)
         id_map[old] = new
         sb.vertex(new, kinds[old])
         for cstr in src_schema.constraints_for(old):

@@ -57,7 +57,7 @@ from __future__ import annotations
 
 from quivers.transpile.renderers._ranks import factor_axis_name
 
-from quivers.transpile.renderers._ranks import let_event_rank
+from quivers.transpile.renderers._ranks import let_event_rank, record_kernel_field
 
 from typing import Protocol, runtime_checkable
 
@@ -66,6 +66,7 @@ from quivers.dsl.ast_nodes import (
     LetExprBinOp,
     LetExprCall,
     LetExprFactor,
+    LetExprImaginary,
     LetExprIndex,
     LetExprLambda,
     LetExprList,
@@ -79,7 +80,7 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.let_expressions import LetFactorBinder, LetFactorCase
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
-from quivers.transpile._builtin_spellings import native_path
+from quivers.transpile._builtin_spellings import kernel_field_path, native_path
 from quivers.transpile.ir import (
     IRArg,
     LetAffineSource,
@@ -378,7 +379,7 @@ def infer_array_rank(ctx: _JlShapeView, expr: LetExprNode) -> int:
     tell a value that already spans its plate from a scalar the plate
     replicates.
     """
-    if isinstance(expr, (LetExprLiteral, LetExprString)):
+    if isinstance(expr, (LetExprLiteral, LetExprImaginary, LetExprString)):
         return 0
     if isinstance(expr, LetExprVar):
         return ctx.name_array_rank.get(expr.name, 0)
@@ -425,6 +426,13 @@ def _render(ctx: _JlState, expr: LetExprNode) -> tuple[str, str]:
     parents can populate ``chose-alt-child-kinds`` accurately."""
     if isinstance(expr, LetExprLiteral):
         return _emit_literal(ctx, expr.value, integral=expr.integral)
+    if isinstance(expr, LetExprImaginary):
+        # ``complex(0.0, v)``: the value of Julia's ``v * im``.
+        return _emit_call(
+            ctx,
+            "complex",
+            (LetExprLiteral(value=0.0), LetExprLiteral(value=expr.value)),
+        )
     if isinstance(expr, LetExprString):
         return _emit_string(ctx, expr.value)
     if isinstance(expr, LetExprVar):
@@ -436,6 +444,19 @@ def _render(ctx: _JlState, expr: LetExprNode) -> tuple[str, str]:
     if isinstance(expr, LetExprCall):
         return _emit_call(ctx, expr.func, expr.args)
     if isinstance(expr, LetExprIndex):
+        field = record_kernel_field(expr)
+        if field is not None:
+            # A field of a record kernel is computed by its own function.
+            call, position = field
+            callee_vid, callee_kind = _emit_identifier(
+                ctx, ".".join(kernel_field_path(ctx.target, call.func, position))
+            )
+            al_vid = _emit_argument_list(ctx, tuple(_render(ctx, a) for a in call.args))
+            vid = ctx.v(ctx.fresh("ce"), "call_expression")
+            ctx.constraint(vid, "chose-alt-child-kinds", f"{callee_kind} argument_list")
+            ctx.e(vid, callee_vid, "child_of")
+            ctx.e(vid, al_vid, "child_of")
+            return vid, "call_expression"
         return _emit_index(ctx, expr)
     if isinstance(expr, LetExprList):
         return _emit_vector(ctx, tuple(_render(ctx, item) for item in expr.items))
@@ -510,21 +531,30 @@ def _emit_literal(
 
 
 def _emit_string(ctx: _JlState, text: str) -> tuple[str, str]:
-    """Emit a `string_literal` whose single `content` child carries
-    the unescaped text body.
+    """Emit a double-quoted `string_literal` as one token.
 
-    The Julia tree-sitter grammar models a double-quoted string as
-    `string_literal -> '"' content '"'`; the fingerprint
-    ``'" "'`` selects the double-quoted alternative and the
-    `content` vertex's `literal-value` slot holds the text body.
+    The literal is written whole, quotes included, so the emitter lays
+    out no separator between the quotes and the text; a backslash, a
+    double quote and a dollar sign, which Julia would read as an escape,
+    the literal's end and an interpolation, are escaped.
+
+    Parameters
+    ----------
+    ctx : _JlState
+        The render's state.
+    text : str
+        The string's value.
+
+    Returns
+    -------
+    tuple[str, str]
+        The vertex and its kind, ``string_literal``.
     """
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+    token = f'"{escaped}"'
     vid = ctx.v(ctx.fresh("sl"), "string_literal")
-    ctx.constraint(vid, "chose-alt-fingerprint", '" "')
-    ctx.constraint(vid, "chose-alt-child-kinds", "content")
-    content = ctx.v(ctx.fresh("sc"), "content")
-    ctx.lit(content, text)
-    ctx.constraint(content, "chose-alt-fingerprint", text)
-    ctx.e(vid, content, "child_of")
+    ctx.lit(vid, token)
+    ctx.constraint(vid, "chose-alt-fingerprint", token)
     return vid, "string_literal"
 
 

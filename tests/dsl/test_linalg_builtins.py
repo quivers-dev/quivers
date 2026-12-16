@@ -15,6 +15,7 @@ from types import ModuleType
 import numpy as np
 import pymc
 import pyro
+from pytensor.tensor import TensorVariable
 import pytest
 import scipy.linalg
 import torch
@@ -29,6 +30,19 @@ from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelNative, KernelRefused, SingularSystem
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
+from quivers.transpile.plan import _record_fields
+from quivers.qiec.terms import Local, TensorKernel, Var
+from quivers.qiec.canonical import tensor_type
+from quivers.qiec.kinds import NAT
+from quivers.qiec.types import (
+    REAL,
+    IndexLiteral,
+    RecordType,
+    RowField,
+    TypeExpr,
+    TypeRow,
+    product_type,
+)
 from tests.transpile._tools import require_tool
 
 _PROGRAM = """
@@ -278,10 +292,19 @@ def test_each_target_renders_a_declared_spelling_or_refuses_by_declaration(
     spelling = spec.spelling(target)
     if isinstance(spelling, KernelNative) and (
         target in KEYWORD_CALL_TARGETS
-        or not (spelling.keywords or spelling.constants or spec.outputs)
+        or not (
+            spelling.keywords
+            or spelling.constants
+            or len(spelling.fields) != len(spec.outputs)
+        )
     ):
         rendered = _rendered(transpile(module, target=target))
-        assert ".".join(spelling.path) in rendered
+        if target in KEYWORD_CALL_TARGETS or not spec.outputs:
+            assert ".".join(spelling.path) in rendered
+        else:
+            # A field of a record is computed by its own function, and the
+            # mean reads one field.
+            assert any(".".join(path) + "(" in rendered for path in spelling.fields)
         if spelling.import_path:
             assert ".".join(spelling.import_path) in rendered
         return
@@ -504,11 +527,25 @@ def _julia_literal(value: torch.Tensor) -> str:
     return "[" + "; ".join(" ".join(repr(float(x)) for x in row) for row in rows) + "]"
 
 
+def _field(
+    name: str,
+    position: int,
+    *operands: torch.Tensor,
+    **options: bool | int | float | str,
+) -> torch.Tensor:
+    """One field, in label order, of a record kernel's eager result."""
+    result = eager_kernel(name)(*operands, **options)
+    assert isinstance(result, tuple)
+    field = result[position]
+    assert isinstance(field, torch.Tensor)
+    return field
+
+
 def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
     # The helpers Turing grafts, run under Julia's LinearAlgebra on a general
     # matrix, a symmetric positive-definite one whose upper triangle holds
     # noise (each helper of a self-adjoint operand reads the lower), a
-    # rank-deficient one, and a table held as rows.
+    # rank-deficient one, a tall one, and a table held as rows.
     torch.manual_seed(1)
     general = torch.randn(4, 4, dtype=torch.float64)
     root = torch.randn(4, 4, dtype=torch.float64)
@@ -519,6 +556,8 @@ def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
     v = torch.randn(4, dtype=torch.float64)
     b = torch.randn(4, 2, dtype=torch.float64)
     w = torch.randn(5, dtype=torch.float64)
+    tall = torch.randn(5, 3, dtype=torch.float64)
+    factor = torch.linalg.cholesky(spd)
     cases = {
         "qvr_transpose(g)": eager_kernel("transpose")(general),
         "qvr_adjoint(g)": eager_kernel("adjoint")(general),
@@ -542,6 +581,48 @@ def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
         "qvr_logm_spd(n)": eager_kernel("logm_spd")(noisy),
         "qvr_sqrtm_spd(n)": eager_kernel("sqrtm_spd")(noisy),
         "qvr_powm_spd(n, 0.3)": eager_kernel("powm_spd")(noisy, 0.3),
+        "qvr_triangular_solve(n, b, 1, 0)": eager_kernel("triangular_solve")(
+            noisy, b, lower=True
+        ),
+        "qvr_triangular_solve(n, v, 0, 1)": eager_kernel("triangular_solve")(
+            noisy, v, lower=False, unit_diagonal=True
+        ),
+        "qvr_cholesky_solve(f, b, 1)": eager_kernel("cholesky_solve")(factor, b),
+        "qvr_cholesky_solve(permutedims(f), v, 0)": eager_kernel("cholesky_solve")(
+            factor.T.contiguous(), v, lower=False
+        ),
+        "qvr_matrix_power(g, 3)": eager_kernel("matrix_power")(general, n=3),
+        "qvr_matrix_power(g, -2)": eager_kernel("matrix_power")(general, n=-2),
+        'qvr_qr_q(t, "reduced")': _field("qr", 0, tall),
+        'qvr_qr_r(t, "reduced")': _field("qr", 1, tall),
+        'qvr_qr_q(t, "complete")': _field("qr", 0, tall, mode="complete"),
+        'qvr_qr_r(t, "complete")': _field("qr", 1, tall, mode="complete"),
+        # Singular vectors are fixed only up to sign, so the factors are
+        # checked through the matrix they reconstruct.
+        "qvr_svd_s(r, 0)": _field("svd", 0, deficient),
+        "qvr_svd_u(t, 0) * Diagonal(qvr_svd_s(t, 0)) * qvr_svd_v(t, 0)'": tall,
+        "qvr_svd_u(t, 1)' * qvr_svd_u(t, 1)": torch.eye(5, dtype=torch.float64),
+        "qvr_slogdet_sign(g)": _field("slogdet", 1, general),
+        "qvr_slogdet_logabs(g)": _field("slogdet", 0, general),
+        "qvr_eigh_values(n)": _field("eigh", 0, noisy),
+        "qvr_pinv(r, 1e-10, 0)": eager_kernel("pinv")(deficient, rtol=1e-10),
+        "qvr_pinv(n, 1e-10, 1)": eager_kernel("pinv")(
+            noisy, rtol=1e-10, hermitian=True
+        ),
+        "qvr_vector_norm(v, 2.0)": eager_kernel("vector_norm")(v),
+        "qvr_vector_norm(v, -Inf)": eager_kernel("vector_norm")(v, ord="-inf"),
+        "qvr_vector_norm(v, 0.5)": eager_kernel("vector_norm")(v, ord="0.5"),
+        "qvr_vector_norm(v, 0.0)": eager_kernel("vector_norm")(v, ord="0"),
+        **{
+            f'qvr_matrix_norm(t, "{order}")': eager_kernel("matrix_norm")(
+                tall, ord=order
+            )
+            for order in _ORDERS
+        },
+        **{
+            f'qvr_cond(g, "{order}")': eager_kernel("cond")(general, ord=order)
+            for order in _ORDERS
+        },
     }
     source = _RUNTIME_TURING.read_text()
     helpers = source[source.index("# The dense linear-algebra builtins") :]
@@ -556,6 +637,8 @@ def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
             f"v = {_julia_literal(v)}",
             f"b = {_julia_literal(b)}",
             f"w = {_julia_literal(w)}",
+            f"t = {_julia_literal(tall)}",
+            f"f = {_julia_literal(factor)}",
             "flat(x::Number) = [Float64(x)]",
             "flat(x::AbstractVector) = Float64.(x)",
             "flat(x::AbstractMatrix) = Float64.(vec(permutedims(x)))",
@@ -577,30 +660,253 @@ def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
         torch.testing.assert_close(got, want, rtol=1e-10, atol=1e-10, msg=call)
 
 
+def _pymc_minus_reference(
+    source: str, replaced: dict[str, Callable[..., TensorVariable]] | None = None
+) -> float:
+    """The PyMC log joint of a program less the reference machine's.
+
+    PyMC's normal density differs from Torch's by a few parts in 1e9 per
+    observation, independently of the mean, so a kernel is checked by
+    comparing this difference with the same difference for a program whose
+    mean calls no kernel. ``replaced`` substitutes runtime helpers after the
+    module is executed, to prove the comparison rejects a wrong one.
+    """
+    namespace: dict[
+        str, Callable[..., pymc.Model] | Callable[..., TensorVariable] | ModuleType
+    ] = {
+        "pymc": pymc,
+        "np": np,
+    }
+    exec(_rendered(transpile(parse(source), target="pymc")), namespace)
+    namespace.update(replaced or {})
+    build = namespace["build_model"]
+    assert callable(build)
+    model = build(y=_Y.numpy(), left=_A.numpy(), v=_B.numpy())
+    joint = float(model.compile_logp(jacobian=False)({"scale_log__": np.log(_S)}))
+    reference = loads(source).run(
+        "model",
+        _host(_A),
+        _host(_B),
+        data={"y": _host(_Y)},
+        sites={"scale": _S},
+        seed=0,
+    )
+    assert reference.log_joint is not None
+    return joint - float(reference.log_joint)
+
+
+_COMPOSED = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let covariance = scale * scale * left
+    {body}
+    observe y : Resp <- Normal(loc=m, scale=0.5)
+    return y
+
+export model
+"""
+
+_ORDERS = ("fro", "nuc", "1", "-1", "2", "-2", "inf", "-inf")
+
+#: Programs calling the kernels PyMC computes by composing PyTensor functions
+#: in its runtime file, each inside an expression.
+_COMPOSED_BODIES = {
+    "control": "let m = scale * v",
+    "adjoint_outer": "let m = matmul(adjoint(covariance), v) + matmul(outer(v, v), v)",
+    "logdet_rank": (
+        "let m = logdet_pd(covariance) * v + real(matrix_rank(covariance, 1e-10)) * v"
+    ),
+    "cholesky_solve": (
+        "let m = cholesky_solve(cholesky(covariance), v)"
+        " + cholesky_solve(transpose(cholesky(covariance)), v, lower=false)"
+    ),
+    "svd": (
+        "let f = svd(covariance)\n"
+        "    let m = f.s + matmul(f.u, matmul(diag(f.s), matmul(transpose(f.v), v)))"
+    ),
+    "svd_full": "let m = svd(covariance, full=true).s",
+    "pinv": (
+        "let m = matmul(pinv(covariance, 1e-10), v)"
+        " + matmul(pinv(covariance, 1e-10, hermitian=true), v)"
+    ),
+    "lstsq": "let m = lstsq(covariance, v, 1e-10)",
+    "spectral": (
+        "let m = matmul(logm_spd(covariance), v) + matmul(sqrtm_spd(covariance), v)"
+        " + matmul(powm_spd(covariance, scale), v)"
+    ),
+    "vector_norm": "let m = "
+    + " + ".join(
+        f'vector_norm(v, ord="{order}") * v'
+        for order in ("2", "inf", "-inf", "0.5", "0")
+    ),
+    "matrix_norm": "let m = "
+    + " + ".join(f'matrix_norm(covariance, ord="{order}") * v' for order in _ORDERS),
+    "cond": "let m = "
+    + " + ".join(f'cond(covariance, ord="{order}") * v' for order in _ORDERS),
+    "nested": (
+        "let m = scale * solve(covariance, v) + diagonal(inverse(covariance))"
+        " + trace(transpose(covariance)) * v"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(set(_COMPOSED_BODIES) - {"control"}))
+def test_the_composed_pymc_kernels_score_as_the_reference_machine(name):
+    # The control's difference is subtracted, so what remains is the
+    # kernels' own disagreement: the matrices have condition numbers below
+    # 1e1 and the joints are sums of a few dozen terms near 1e1, so 1e-11
+    # is several hundred units in the last place.
+    control = _pymc_minus_reference(
+        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
+    )
+    difference = _pymc_minus_reference(
+        _COMPOSED.replace("{body}", _COMPOSED_BODIES[name])
+    )
+    assert abs(difference - control) < 1e-11
+
+
+def test_the_comparison_rejects_a_helper_computing_another_norm():
+    # The same comparison with the matrix-norm helper replaced by one that
+    # returns the Frobenius norm whatever the order.
+    control = _pymc_minus_reference(
+        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
+    )
+    difference = _pymc_minus_reference(
+        _COMPOSED.replace("{body}", _COMPOSED_BODIES["matrix_norm"]),
+        replaced={
+            "_qvr_linalg_matrix_norm": lambda a, ord="fro": pymc.pytensorf.pt.sqrt(
+                pymc.pytensorf.pt.sum(a**2, axis=(-2, -1))
+            )
+        },
+    )
+    assert abs(difference - control) > 1e-3
+
+
+#: Every kernel called inside an expression, as a square table over one axis
+#: computed from the sampled scale, so each call is bound to a name first.
+_LIFTED = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let covariance = scale * scale * left
+    let e = eigh(covariance)
+    let d = slogdet(covariance)
+    let f = svd(covariance)
+    let q = qr(covariance, mode="complete")
+    let records = e.values + diagonal(e.vectors) + d.sign * d.logabs * v + f.s + diagonal(f.u) + diagonal(f.v) + diagonal(q.q) + diagonal(q.r)
+    let solves = triangular_solve(cholesky(covariance), v, lower=true) + triangular_solve(transpose(covariance), v, lower=false, unit_diagonal=true) + cholesky_solve(cholesky(covariance), v) + lstsq(covariance, v, 1e-10) + solve(covariance, v)
+    let powers = diagonal(matrix_power(covariance, n=3)) + diagonal(matrix_power(covariance, n=-1)) + diagonal(pinv(covariance, 1e-10, hermitian=true)) + diagonal(powm_spd(covariance, 0.5)) + diagonal(logm_spd(covariance)) + diagonal(sqrtm_spd(covariance)) + diagonal(expm(covariance))
+    let numbers = (vector_norm(v, ord="inf") + matrix_norm(covariance, ord="nuc") + cond(covariance, ord="-2") + logdet_pd(covariance) + det(covariance) + trace(adjoint(covariance)) + real(matrix_rank(covariance, 1e-10))) * v
+    let shapes = diagonal(outer(v, v)) + diagonal(diag(v)) + diagonal(inverse(covariance)) + eigvalsh(covariance) + svdvals(covariance) + trace(kron(covariance, covariance)) * v
+    let mu = records + solves + powers + numbers + shapes
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+"""
+
+
+def test_stan_binds_each_kernel_call_to_a_name_and_typechecks(tmp_path):
+    rendered = _rendered(transpile(parse(_LIFTED), target="stan"))
+    # A kernel call inside an expression is the whole value of a binding
+    # the plan names after the binding it serves, and a record kernel's
+    # fields are computed by functions of their own.
+    for binding in (
+        "solves_cholesky = qvr_cholesky(covariance)",
+        "solves_triangular_solve_2 = qvr_triangular_solve(solves_cholesky_2,v,1,0)",
+        "numbers_matrix_norm = qvr_matrix_norm(covariance,2)",
+        "numbers_vector_norm = qvr_vector_norm(v,positive_infinity())",
+        "e_values = qvr_eigh_values(covariance)",
+        "q_r = qvr_qr_r(covariance,2)",
+        "d_logabs = qvr_slogdet_logabs(covariance)",
+    ):
+        assert binding.replace(" ", "") in rendered.replace(" ", ""), binding
+    path = tmp_path / "model.stan"
+    path.write_text(rendered)
+    result = subprocess.run(
+        [require_tool("stanc"), "--info", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_turing_binds_each_kernel_call_to_a_name_and_parses_as_julia():
+    rendered = _rendered(transpile(parse(_LIFTED), target="turing"))
+    compact = rendered.replace(" ", "")
+    for binding in (
+        "solves_cholesky=qvr_cholesky(covariance)",
+        "e_vectors=qvr_eigh_vectors(covariance)",
+        'q_q=qvr_qr_q(covariance,"complete")',
+        "f_v=qvr_svd_v(covariance,0)",
+    ):
+        assert binding in compact, binding
+    assert "@. qvr_" not in rendered
+    result = subprocess.run(
+        [
+            require_tool("julia"),
+            "--startup-file=no",
+            "--quiet",
+            "-e",
+            "let src=read(stdin,String), pos=1; while pos<=ncodeunits(src); "
+            "expr,pos=Meta.parse(src,pos;raise=true); expr===nothing && break; end; end",
+        ],
+        input=rendered.encode(),
+        capture_output=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_stan_loops_over_a_square_table_with_a_counter_per_axis(tmp_path):
+    source = _TRANSPILED.replace("{expr}", "covariance[0]").replace("{use}", "r * v")
+    rendered = _rendered(transpile(parse(source), target="stan"))
+    compact = rendered.replace(" ", "")
+    assert "for(m_Resp_2in1:3)" in compact
+    assert "covariance[m_Resp,m_Resp_2]=(scale*scale)*left[m_Resp,m_Resp_2]" in compact
+    path = tmp_path / "model.stan"
+    path.write_text(rendered)
+    result = subprocess.run(
+        [require_tool("stanc"), "--info", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("target", ["stan", "turing"])
-def test_a_kernel_call_inside_an_elementwise_expression_is_refused(target):
+def test_a_kernel_call_inside_an_elementwise_expression_is_bound_first(target):
     source = _TRANSPILED.replace("{expr}", "det(left) * v").replace("{use}", "r")
-    with pytest.raises(UnsupportedConstruct) as refusal:
-        transpile(parse(source), target=target)
-    assert any(
-        f"{target} computes 'det' whole, so the call is rendered only as the "
-        f"whole value of a let" in kind
-        for kind in refusal.value.kinds
-    ), refusal.value.kinds
+    compact = _rendered(transpile(parse(source), target=target)).replace(" ", "")
+    assert "r_det=qvr_det(left)" in compact
 
 
 @pytest.mark.parametrize("target", ["stan", "turing", "pymc"])
-def test_a_kernel_result_passed_to_an_unbatched_function_is_refused(target):
+def test_a_kernel_result_passed_to_an_unbatched_function_is_bound_first(target):
     source = _TRANSPILED.replace("{expr}", "trace(transpose(left))").replace(
         "{use}", "r * v"
     )
-    with pytest.raises(UnsupportedConstruct) as refusal:
-        transpile(parse(source), target=target)
-    assert any(
-        "and the call passes the result of 'transpose', whose rank it does not "
-        "state" in kind
-        for kind in refusal.value.kinds
-    ), refusal.value.kinds
+    compact = _rendered(transpile(parse(source), target=target)).replace(" ", "")
+    assert "r_transpose=" in compact
+
+
+def test_the_lifted_calls_score_on_pymc_as_the_reference_machine():
+    # The two programs whose calls Stan and Turing bind to names first,
+    # executed where the calls stay in place and where they are bound.
+    control = _pymc_minus_reference(
+        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
+    )
+    for body in (
+        "let m = det(covariance) * v",
+        "let m = trace(transpose(covariance)) * v",
+    ):
+        difference = _pymc_minus_reference(_COMPOSED.replace("{body}", body))
+        assert abs(difference - control) < 1e-11, body
 
 
 @pytest.mark.parametrize("target", ["stan", "turing"])
@@ -624,3 +930,60 @@ export model
         "passes one of rank 3" in kind
         for kind in refusal.value.kinds
     ), refusal.value.kinds
+
+
+def _eigh_application(result_type: TypeExpr) -> TensorKernel:
+    """An application of `eigh` to a 3 by 3 matrix, typed as given."""
+    square = tensor_type(
+        REAL, (IndexLiteral(value=3, sort=NAT), IndexLiteral(value=3, sort=NAT))
+    )
+    return TensorKernel(
+        kernel="eigh",
+        arguments=(Var(local=Local(name="a", type=square)),),
+        options=(),
+        result_type=result_type,
+    )
+
+
+def test_a_record_result_reads_its_fields_from_a_record_or_a_product():
+    # A checked module types a record kernel's result as a record, and a
+    # first-order module as the product of its fields in label order; both
+    # give the fields' labels and types.
+    values = tensor_type(REAL, (IndexLiteral(value=3, sort=NAT),))
+    vectors = tensor_type(
+        REAL, (IndexLiteral(value=3, sort=NAT), IndexLiteral(value=3, sort=NAT))
+    )
+    record = RecordType(
+        row=TypeRow(
+            fields=(
+                RowField(label="vectors", type=vectors),
+                RowField(label="values", type=values),
+            )
+        )
+    )
+    expected = (("values", values), ("vectors", vectors))
+    assert _record_fields(_eigh_application(record)) == expected
+    assert _record_fields(_eigh_application(product_type(values, vectors))) == expected
+    with pytest.raises(TypeError, match="eigh returns the record"):
+        _record_fields(_eigh_application(product_type(values, values, values)))
+    with pytest.raises(TypeError, match="eigh returns the record"):
+        _record_fields(_eigh_application(values))
+
+
+@pytest.mark.parametrize("target", ["stan", "turing", "pymc", "pyro"])
+def test_a_kernel_call_as_a_family_argument_is_bound_first(target):
+    source = _COMPOSED.replace("{body}", "let m = v").replace(
+        "loc=m", "loc=solve(covariance, v)"
+    )
+    compact = _rendered(transpile(parse(source), target=target)).replace(" ", "")
+    assert "y_loc=" in compact
+
+
+def test_a_kernel_family_argument_scores_on_pymc_as_the_reference_machine():
+    control = _pymc_minus_reference(
+        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
+    )
+    source = _COMPOSED.replace("{body}", "let m = v").replace(
+        "loc=m", "loc=solve(covariance, v)"
+    )
+    assert abs(_pymc_minus_reference(source) - control) < 1e-11

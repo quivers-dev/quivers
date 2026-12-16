@@ -1438,7 +1438,7 @@ _NUMPYRO.update(
 _STAN.update(
     {
         "complex": _native("to_complex"),
-        "polar": _native("polar"),
+        "polar": _native("qvr_polar"),
         "cis": _COMPLEX_FORMS["cis"],
         "re": _native("get_real"),
         "im": _native("get_imag"),
@@ -1446,8 +1446,26 @@ _STAN.update(
         "arg": _native("arg"),
     }
 )
+#: Julia's own complex functions; ``polar`` is ``r`` times ``cis``.
+_JULIA_COMPLEX: dict[str, BuiltinSpelling] = {
+    "complex": _native("complex"),
+    "polar": _form(_op("*", _X, _call("cis", _Y))),
+    "cis": _native("cis"),
+    "re": _native("real"),
+    "im": _native("imag"),
+    "conj": _native("conj"),
+    "arg": _native("angle"),
+}
 _NO_COMPLEX = "the renderer carries no complex values"
-for _table in (_PYMC, _EDWARD2, _WEBPPL, _CHURCH, _BUGS):
+_PYMC.update(
+    _refuse(
+        "PyTensor's gradients do not pass through complex values, and PyMC's "
+        "samplers differentiate the log density",
+        *COMPLEX_BUILTINS,
+    )
+)
+_BUGS.update(_refuse("the BUGS language has no complex numbers", *COMPLEX_BUILTINS))
+for _table in (_EDWARD2, _WEBPPL, _CHURCH):
     _table.update(_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS))
 
 
@@ -1485,11 +1503,8 @@ BUILTIN_SPELLINGS: Mapping[str, Mapping[str, BuiltinSpelling]] = {
         "pymc": _PYMC,
         "edward2": _EDWARD2,
         "stan": _STAN,
-        "turing": {
-            **_julia("Turing"),
-            **_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS),
-        },
-        "gen": {**_julia("Gen"), **_refuse(_NO_COMPLEX, *COMPLEX_BUILTINS)},
+        "turing": {**_julia("Turing"), **_JULIA_COMPLEX},
+        "gen": {**_julia("Gen"), **_JULIA_COMPLEX},
         "webppl": _WEBPPL,
         "church": _CHURCH,
         "bugs": _BUGS,
@@ -1578,7 +1593,9 @@ def kernel_native(target: str, func: str) -> KernelNative:
         raise _refused(target, func, spelling.reason)
     assert isinstance(spelling, KernelNative)
     if target not in KEYWORD_CALL_TARGETS and (
-        spelling.keywords or spelling.constants or kernel.outputs
+        spelling.keywords
+        or spelling.constants
+        or (kernel.outputs and len(spelling.fields) != len(kernel.outputs))
     ):
         raise _refused(
             target,
@@ -1723,6 +1740,15 @@ def spell_kernel(
                     f"{sorted(codes[name])}",
                 )
             value = LetExprLiteral(value=codes[name][value.value], integral=True)
+        elif name in spelling.numeric:
+            if isinstance(value, LetExprBool):
+                value = LetExprLiteral(value=int(value.value), integral=True)
+            elif isinstance(value, LetExprString):
+                value = LetExprLiteral(value=float(value.value))
+            elif not isinstance(value, LetExprLiteral):
+                raise _refused(
+                    target, func, f"{'.'.join(spelling.path)} reads {name} as a number"
+                )
         positional.append(value)
     for name, value in options.items():
         if name not in keywords:
@@ -1740,6 +1766,35 @@ def spell_kernel(
         args=(*positional, *(value for _, value in named)),
         arg_names=(*("",) * len(positional), *(keyword for keyword, _ in named)),
     )
+
+
+def kernel_field_path(target: str, func: str, position: int) -> tuple[str, ...]:
+    """The function computing one field of a record kernel on a target.
+
+    Parameters
+    ----------
+    target : str
+        A transpile target whose calls have one result.
+    func : str
+        The record kernel.
+    position : int
+        The field's position in label order, as the checked record orders
+        its fields.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The dotted path of the spelling's function for that field.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target cannot express the kernel.
+    """
+    kernel = TENSOR_KERNELS[func]
+    spelling = kernel_native(target, func)
+    label = sorted(kernel.outputs)[position]
+    return spelling.fields[kernel.outputs.index(label)]
 
 
 def kernel_result_order(target: str, func: str) -> tuple[int, ...]:
@@ -1925,6 +1980,7 @@ __all__ = [
     "Refusal",
     "builtin_spelling",
     "kernel_native",
+    "kernel_field_path",
     "kernel_result_order",
     "spell_kernel",
     "native_import",

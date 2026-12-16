@@ -25,9 +25,12 @@ from quivers.transpile._pipeline import (
     parser_registry,
     target_protocol,
 )
-from quivers.transpile.renderers._ranks import name_rank_map
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelNative
+from quivers.transpile.renderers._ranks import name_rank_map, tensor_kernels_called
 from quivers.transpile.renderers._python_helpers import (
     MarginalizeBody,
+    folds_natively,
     PyCtx,
     arg_expr,
     assignment,
@@ -46,7 +49,6 @@ from quivers.transpile.renderers._python_helpers import (
     number_literal,
     python_binary_op as _python_binary_op,
     python_list,
-    python_method_call as _python_method_call,
     python_paren as _python_paren,
     python_unary_minus as _python_unary_minus,
     render_deterministic_python,
@@ -100,6 +102,18 @@ from quivers.transpile.renderers._qiec import (
     render_computations_dynamic,
 )
 from quivers.transpile.renderers._subtree import subtree_vertices, vertex_kinds
+from quivers.transpile.renderers._gp_python import ArrayLibrary, rbf_covariance
+
+
+#: The `pymc.math` functions a kernel covariance is spelled with.
+_PYMC_ARRAYS = ArrayLibrary(
+    convert=("pymc", "math", "as_tensor"),
+    reshape=("pymc", "math", "reshape"),
+    total=("pymc", "math", "sum"),
+    axis_keyword="axis",
+    exp=("pymc", "math", "exp"),
+    eye=("pymc", "math", "eye"),
+)
 
 
 class PyMCRenderer(RendererBase):
@@ -231,7 +245,12 @@ class PyMCRenderer(RendererBase):
             or _ir_uses_logit_helper(ir.body)
             or qiec_helper_families_used(ir, self.target)
         )
-        if family_helpers or _probability_builtins_used(ir.body, include_boolean=True):
+        if (
+            family_helpers
+            or _probability_builtins_used(ir.body, include_boolean=True)
+            or folds_natively(ir.body)
+            or _runtime_kernels_called(ir)
+        ):
             _graft_runtime_pymc_helpers(py, probability_only=not family_helpers)
 
         # Trailing `return model` inside the function body (outside
@@ -357,9 +376,6 @@ class PyMCRenderer(RendererBase):
             # `function_def`. No additional emit inside the with-body.
             return
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             self._emit_sample(ctx, node, observed_name=None)
             return
         if isinstance(node, IRObserve):
@@ -448,141 +464,6 @@ class PyMCRenderer(RendererBase):
         return ""
 
     # ----- sample / observe -----
-
-    def _emit_gp_block(
-        self,
-        ctx: _PyMCCtx,
-        node: IRSample,
-    ) -> None:
-        """Emit a Gaussian-process sample as a triple of PyMC
-        statements inside the with-block:
-
-            __gp_mean_<name> = pt.zeros(N)
-            __gp_cov_<name>  = pt.exp(-0.5 * (diff)*(diff) / (ls*ls))
-                                + jitter * pt.eye(N)
-            <name> = pymc.MvNormal("<name>", mu=__gp_mean_<name>,
-                                    cov=__gp_cov_<name>)
-
-        PyMC's `pt` namespace is PyTensor (the array backend
-        sym-differentiable layer); `pt.exp`, `pt.eye`, `pt.zeros`
-        and `pt.reshape` are the canonical math primitives. Parens
-        wrap the diff and squared-length-scale subexpressions so the
-        Python pretty-printer keeps precedence intact around the
-        nested binary_operator children.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                self.target,
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                self.target,
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        py = ctx.py
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = pt.zeros(N)
-        mean_rhs = call(
-            py,
-            attribute(py, ("pt", "zeros")),
-            positional=(number_literal(py, n),),
-        )
-        py.e(
-            ctx.with_body,
-            assignment(py, lhs_name=mean_name, rhs=mean_rhs),
-            "child_of",
-        )
-        # __gp_cov_<name> = pt.exp(...) + jitter * pt.eye(N)
-        # x_col = pt.reshape(x, (-1, 1)), x_row = pt.reshape(x, (1, -1))
-        # PyTensor accepts `x.reshape((-1, 1))` syntax.
-        x_col = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (
-                _python_unary_minus(py, number_literal(py, 1)),
-                number_literal(py, 1),
-            ),
-        )
-        x_row = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (
-                number_literal(py, 1),
-                _python_unary_minus(py, number_literal(py, 1)),
-            ),
-        )
-        diff = _python_paren(
-            py,
-            _python_binary_op(py, "-", x_col, x_row),
-        )
-        diff_sq = _python_paren(
-            py,
-            _python_binary_op(py, "*", diff, diff),
-        )
-        ls_sq = _python_paren(
-            py,
-            _python_binary_op(
-                py,
-                "*",
-                number_literal(py, ls),
-                number_literal(py, ls),
-            ),
-        )
-        quotient = _python_binary_op(py, "/", diff_sq, ls_sq)
-        neg_half = _python_unary_minus(py, number_literal(py, 0.5))
-        exponent = _python_binary_op(py, "*", neg_half, quotient)
-        kernel_call = call(
-            py,
-            attribute(py, ("pt", "exp")),
-            positional=(exponent,),
-        )
-        eye_call = call(
-            py,
-            attribute(py, ("pt", "eye")),
-            positional=(number_literal(py, n),),
-        )
-        jitter_term = _python_binary_op(
-            py,
-            "*",
-            number_literal(py, jitter),
-            eye_call,
-        )
-        cov_rhs = _python_binary_op(
-            py,
-            "+",
-            kernel_call,
-            jitter_term,
-        )
-        py.e(
-            ctx.with_body,
-            assignment(py, lhs_name=cov_name, rhs=cov_rhs),
-            "child_of",
-        )
-        # <name> = pymc.MvNormal("<name>", mu=__gp_mean_<name>,
-        #                         cov=__gp_cov_<name>)
-        mvn_call = call(
-            py,
-            attribute(py, ("pymc", "MvNormal")),
-            positional=(string_literal(py, node.name),),
-            keyword=(
-                ("mu", identifier(py, mean_name)),
-                ("cov", identifier(py, cov_name)),
-            ),
-        )
-        py.e(
-            ctx.with_body,
-            assignment(py, lhs_name=node.name, rhs=mvn_call),
-            "child_of",
-        )
 
     def _emit_sample(
         self,
@@ -1381,6 +1262,14 @@ class PyMCRenderer(RendererBase):
             return self._render_family_ref(ctx, arg)
         if isinstance(arg, IRArgTransform):
             return self._render_transform(ctx, arg)
+        if isinstance(arg, IRArgKernel):
+            return rbf_covariance(
+                ctx.py,
+                _PYMC_ARRAYS,
+                arg,
+                lambda item: self._render_arg(ctx, item),
+                self.target,
+            )
         raise UnsupportedConstruct(self.target, [f"arg:{type(arg).__name__}"])
 
     def _render_ref(self, ctx: _PyMCCtx, ref: IRArgRef) -> str:
@@ -1829,6 +1718,28 @@ def _ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
     return False
 
 
+def _runtime_kernels_called(ir: IRProgram) -> bool:
+    """Whether a plan calls a kernel PyMC computes by a runtime helper.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan.
+
+    Returns
+    -------
+    bool
+        True when a called kernel's PyMC spelling is a function of
+        [`runtime_pymc.py`][quivers.transpile.runtime_pymc] rather than of
+        PyMC or PyTensor.
+    """
+    return any(
+        isinstance(spelling := TENSOR_KERNELS[name].spelling("pymc"), KernelNative)
+        and len(spelling.path) == 1
+        for name in tensor_kernels_called(ir)
+    )
+
+
 def _graft_runtime_pymc_helpers(py: PyCtx, *, probability_only: bool = False) -> None:
     """Graft every top-level `function_definition` subtree from
     [`runtime_pymc.py`][quivers.transpile.runtime_pymc] into the
@@ -1853,6 +1764,8 @@ def _graft_runtime_pymc_helpers(py: PyCtx, *, probability_only: bool = False) ->
                         "_qvr_interval_upper",
                         "_qvr_select",
                         "_qvr_bool_not",
+                        "_qvr_index_fold",
+                        "_qvr_linalg_",
                     )
                 )
                 for edge in src_schema.edges

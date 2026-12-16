@@ -2083,6 +2083,16 @@ class _ProgramWalk:
                 f"qvr-{self.planner.target}",
                 [f"param-source:table:{morphism}"],
             )
+        if isinstance(value, TensorKernel):
+            # A kernel reads its operands whole and its result is read
+            # whole, so an argument that applies one is bound to a name of
+            # its own, which the family reads.
+            local = Local(
+                name=self.floater.fresh(f"{site}_{head}"), type=value.result_type
+            )
+            self.local_types[local.name] = local.type
+            self.head_nodes.extend(self._deterministic(local, value))
+            return IRArgRef(name=local.name, indices=())
         if isinstance(value, DistributionValue):
             raise UnsupportedConstruct(
                 "qvr-lower",

@@ -529,8 +529,8 @@ def _iter_nodes(body: tuple[IRNode, ...]) -> list[IRNode]:
     return out
 
 
-def _is_kernel_call(expression: LetExprNode) -> bool:
-    """Whether an expression is a call of a tensor kernel.
+def record_kernel_field(expression: LetExprNode) -> tuple[LetExprCall, int] | None:
+    """Read an expression as one field of a record kernel's application.
 
     Parameters
     ----------
@@ -539,10 +539,43 @@ def _is_kernel_call(expression: LetExprNode) -> bool:
 
     Returns
     -------
-    bool
-        Whether it calls a tensor kernel.
+    tuple[LetExprCall, int] | None
+        The kernel call and the field's position in label order, when the
+        expression subscripts a record kernel's call by a literal position;
+        ``None`` otherwise.
     """
-    return isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS
+    if not isinstance(expression, LetExprIndex) or len(expression.indices) != 1:
+        return None
+    call, (position,) = expression.array, expression.indices
+    if (
+        isinstance(call, LetExprCall)
+        and call.func in TENSOR_KERNELS
+        and TENSOR_KERNELS[call.func].outputs
+        and isinstance(position, LetExprLiteral)
+        and isinstance(position.value, int)
+    ):
+        return call, position.value
+    return None
+
+
+def kernel_value(expression: LetExprNode) -> LetExprCall | None:
+    """The kernel call an expression computes whole, if it is one.
+
+    Parameters
+    ----------
+    expression : LetExprNode
+        A binding's right-hand side.
+
+    Returns
+    -------
+    LetExprCall | None
+        The call, when the expression is a kernel call or one field of a
+        record kernel's call; ``None`` otherwise.
+    """
+    if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
+        return expression
+    field = record_kernel_field(expression)
+    return None if field is None else field[0]
 
 
 def kernel_call_inside_an_expression(ir: IRProgram) -> str | None:
@@ -550,9 +583,9 @@ def kernel_call_inside_an_expression(ir: IRProgram) -> str | None:
 
     A target that renders an elementwise expression one entry at a time,
     or by broadcasting its calls, would apply a kernel to each entry of
-    its operands, where the kernel reads them whole; such a target renders
-    a kernel call only as the whole value of a binding, or as an operand
-    of such a call.
+    its operands, where the kernel reads them whole; the plan binds each
+    kernel application to a name of its own on such a target, except one
+    that reads a name its enclosing expression binds, which this finds.
 
     Parameters
     ----------
@@ -566,20 +599,16 @@ def kernel_call_inside_an_expression(ir: IRProgram) -> str | None:
     """
     pending: list[LetExprNode] = []
     for node in _iter_nodes(ir.body):
-        if isinstance(node, IRDeterministic) and _is_kernel_call(node.expr):
-            whole: list[LetExprNode] = [node.expr]
-            while whole:
-                call = whole.pop()
-                assert isinstance(call, LetExprCall)
-                for argument in call.args:
-                    (whole if _is_kernel_call(argument) else pending).append(argument)
-        elif isinstance(node, IRDeterministic | IRScore):
-            pending.append(node.expr)
+        if isinstance(node, IRDeterministic | IRScore):
+            whole = (
+                kernel_value(node.expr) if isinstance(node, IRDeterministic) else None
+            )
+            pending.extend(whole.args if whole is not None else (node.expr,))
     while pending:
         expression = pending.pop()
         if isinstance(expression, IRQiecValueExpr):
             continue
-        if isinstance(expression, LetExprCall) and _is_kernel_call(expression):
+        if isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS:
             return expression.func
         pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
     return None
@@ -644,8 +673,8 @@ def refuse_unbatched_kernel_calls(ir: IRProgram, target: str) -> None:
                     (
                         argument.func
                         for argument in expression.args
-                        if _is_kernel_call(argument)
-                        and isinstance(argument, LetExprCall)
+                        if isinstance(argument, LetExprCall)
+                        and argument.func in TENSOR_KERNELS
                     ),
                     None,
                 )
@@ -678,9 +707,11 @@ __all__ = [
     "classify_bindings",
     "factor_axis_name",
     "kernel_call_inside_an_expression",
+    "kernel_value",
     "let_event_rank",
     "let_expr_rank",
     "name_rank_map",
+    "record_kernel_field",
     "reduces_last_of_several_axes",
     "refuse_unbatched_kernel_calls",
     "several_axis_reductions",

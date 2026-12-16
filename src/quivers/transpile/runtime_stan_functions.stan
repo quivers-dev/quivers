@@ -222,10 +222,16 @@ functions {
   // each converts its operands to Stan's matrix and vector types, applies
   // the library function, and converts the result back. A self-adjoint
   // operand is read from its lower triangle, as the builtin reads it.
+  // Options arrive by position after the operands: a Boolean as 1 or 0,
+  // a named choice as its code.
   matrix qvr_lower_symmetric(array[,] real a) {
     return symmetrize_from_lower_tri(to_matrix(a));
   }
   array[,] real qvr_transpose(array[,] real a) {
+    return to_array_2d(to_matrix(a)');
+  }
+  // A real entry is its own conjugate.
+  array[,] real qvr_adjoint(array[,] real a) {
     return to_array_2d(to_matrix(a)');
   }
   array[,] real qvr_diag(array[] real v) {
@@ -239,6 +245,72 @@ functions {
   }
   array[,] real qvr_outer(array[] real u, array[] real v) {
     return to_array_2d(to_vector(u) * to_row_vector(v));
+  }
+  // The structural builtins on complex tables, entry by entry.
+  array[,] complex qvr_transpose(array[,] complex a) {
+    array[size(a[1]), size(a)] complex out;
+    for (i in 1:size(a)) {
+      for (j in 1:size(a[1])) {
+        out[j, i] = a[i, j];
+      }
+    }
+    return out;
+  }
+  array[,] complex qvr_adjoint(array[,] complex a) {
+    array[size(a[1]), size(a)] complex out;
+    for (i in 1:size(a)) {
+      for (j in 1:size(a[1])) {
+        out[j, i] = conj(a[i, j]);
+      }
+    }
+    return out;
+  }
+  array[,] complex qvr_diag(array[] complex v) {
+    array[size(v), size(v)] complex out = rep_array(to_complex(0, 0), size(v), size(v));
+    for (k in 1:size(v)) {
+      out[k, k] = v[k];
+    }
+    return out;
+  }
+  array[] complex qvr_diagonal(array[,] complex a) {
+    array[min(size(a), size(a[1]))] complex out;
+    for (k in 1:size(out)) {
+      out[k] = a[k, k];
+    }
+    return out;
+  }
+  complex qvr_trace(array[,] complex a) {
+    complex total = to_complex(0, 0);
+    for (k in 1:min(size(a), size(a[1]))) {
+      total += a[k, k];
+    }
+    return total;
+  }
+  array[,] complex qvr_outer(array[] complex u, array[] complex v) {
+    array[size(u), size(v)] complex out;
+    for (i in 1:size(u)) {
+      for (j in 1:size(v)) {
+        out[i, j] = u[i] * v[j];
+      }
+    }
+    return out;
+  }
+  array[,] complex qvr_kron(array[,] complex a, array[,] complex b) {
+    int m = size(a);
+    int n = size(a[1]);
+    int p = size(b);
+    int q = size(b[1]);
+    array[m * p, n * q] complex out;
+    for (i in 1:m) {
+      for (j in 1:n) {
+        for (k in 1:p) {
+          for (l in 1:q) {
+            out[(i - 1) * p + k, (j - 1) * q + l] = a[i, j] * b[k, l];
+          }
+        }
+      }
+    }
+    return out;
   }
   array[,] real qvr_kron(array[,] real a, array[,] real b) {
     int m = size(a);
@@ -266,6 +338,52 @@ functions {
   array[,] real qvr_solve(array[,] real a, array[,] real b) {
     return to_array_2d(mdivide_left(to_matrix(a), to_matrix(b)));
   }
+  // The triangle a triangular solve reads, as the lower triangle Stan's
+  // triangular divisions read: the matrix itself for a lower factor, its
+  // transpose for an upper one, with ones on the diagonal for a unit one.
+  matrix qvr_triangle(array[,] real a, int is_lower, int is_unit) {
+    matrix[size(a), size(a)] t = to_matrix(a);
+    if (!is_lower) {
+      t = t';
+    }
+    if (is_unit) {
+      for (k in 1:size(a)) {
+        t[k, k] = 1;
+      }
+    }
+    return t;
+  }
+  // a x = b with the lower triangle t of a, or with t the transpose of an
+  // upper triangle, where x' = b' inv(t).
+  matrix qvr_triangle_solve(matrix t, int is_lower, matrix b) {
+    if (is_lower) {
+      return mdivide_left_tri_low(t, b);
+    }
+    return mdivide_right_tri_low(b', t)';
+  }
+  array[] real qvr_triangular_solve(
+      array[,] real a, array[] real b, int is_lower, int is_unit) {
+    return to_array_1d(qvr_triangle_solve(
+        qvr_triangle(a, is_lower, is_unit), is_lower, to_matrix(to_vector(b))));
+  }
+  array[,] real qvr_triangular_solve(
+      array[,] real a, array[,] real b, int is_lower, int is_unit) {
+    return to_array_2d(qvr_triangle_solve(
+        qvr_triangle(a, is_lower, is_unit), is_lower, to_matrix(b)));
+  }
+  // (l l') x = b from the factor l, or l the transpose of an upper factor:
+  // l y = b, then l' x = y as x' = y' inv(l).
+  matrix qvr_factor_solve(array[,] real factor, int is_lower, matrix b) {
+    matrix[size(factor), size(factor)] l = qvr_triangle(factor, is_lower, 0);
+    return mdivide_right_tri_low(mdivide_left_tri_low(l, b)', l)';
+  }
+  array[] real qvr_cholesky_solve(array[,] real factor, array[] real b, int is_lower) {
+    return to_array_1d(qvr_factor_solve(factor, is_lower, to_matrix(to_vector(b))));
+  }
+  array[,] real qvr_cholesky_solve(
+      array[,] real factor, array[,] real b, int is_lower) {
+    return to_array_2d(qvr_factor_solve(factor, is_lower, to_matrix(b)));
+  }
   array[,] real qvr_inverse(array[,] real a) {
     return to_array_2d(inverse(to_matrix(a)));
   }
@@ -278,8 +396,165 @@ functions {
   array[] real qvr_eigvalsh(array[,] real a) {
     return to_array_1d(eigenvalues_sym(qvr_lower_symmetric(a)));
   }
+  array[] real qvr_eigh_values(array[,] real a) {
+    return to_array_1d(eigenvalues_sym(qvr_lower_symmetric(a)));
+  }
+  array[,] real qvr_eigh_vectors(array[,] real a) {
+    return to_array_2d(eigenvectors_sym(qvr_lower_symmetric(a)));
+  }
   array[] real qvr_svdvals(array[,] real a) {
     return to_array_1d(singular_values(to_matrix(a)));
+  }
+  // Householder QR as LAPACK's geqrf computes it: each column's reflection
+  // maps it to beta e1 with beta = -sign(alpha) |x|, and a column already
+  // zero below the diagonal is left unreflected, so the factors match the
+  // runtime's signs. Returns the reflected matrix: r in its upper
+  // triangle and, below the diagonal, each reflection's vector after its
+  // leading 1; qvr_householder_tau gives each reflection's scale.
+  matrix qvr_householder(matrix a) {
+    int m = rows(a);
+    int n = cols(a);
+    matrix[m, n] r = a;
+    for (k in 1:min(m, n)) {
+      real alpha = r[k, k];
+      real below = k < m ? norm2(r[(k + 1):m, k]) : 0;
+      if (below == 0) {
+        continue;
+      }
+      real beta = -(alpha >= 0 ? 1 : -1) * hypot(alpha, below);
+      vector[m - k + 1] v;
+      v[1] = 1;
+      if (k < m) {
+        v[2:(m - k + 1)] = r[(k + 1):m, k] / (alpha - beta);
+      }
+      if (k < n) {
+        r[k:m, (k + 1):n] -= ((beta - alpha) / beta) * v * (v' * r[k:m, (k + 1):n]);
+      }
+      r[k, k] = beta;
+      if (k < m) {
+        r[(k + 1):m, k] = v[2:(m - k + 1)];
+      }
+    }
+    return r;
+  }
+  vector qvr_householder_tau(matrix a) {
+    int m = rows(a);
+    int n = cols(a);
+    vector[min(m, n)] tau = rep_vector(0, min(m, n));
+    matrix[m, n] r = a;
+    for (k in 1:min(m, n)) {
+      real alpha = r[k, k];
+      real below = k < m ? norm2(r[(k + 1):m, k]) : 0;
+      if (below == 0) {
+        continue;
+      }
+      real beta = -(alpha >= 0 ? 1 : -1) * hypot(alpha, below);
+      vector[m - k + 1] v;
+      v[1] = 1;
+      if (k < m) {
+        v[2:(m - k + 1)] = r[(k + 1):m, k] / (alpha - beta);
+      }
+      tau[k] = (beta - alpha) / beta;
+      if (k < n) {
+        r[k:m, (k + 1):n] -= tau[k] * v * (v' * r[k:m, (k + 1):n]);
+      }
+    }
+    return tau;
+  }
+  // The product of a QR factorization's reflections, all its m columns.
+  matrix qvr_householder_q(matrix a) {
+    int m = rows(a);
+    int n = cols(a);
+    matrix[m, n] r = qvr_householder(a);
+    vector[min(m, n)] tau = qvr_householder_tau(a);
+    matrix[m, m] q = identity_matrix(m);
+    for (j in 1:min(m, n)) {
+      int k = min(m, n) - j + 1;
+      if (tau[k] != 0) {
+        vector[m - k + 1] v;
+        v[1] = 1;
+        if (k < m) {
+          v[2:(m - k + 1)] = r[(k + 1):m, k];
+        }
+        q[k:m, k:m] -= tau[k] * v * (v' * q[k:m, k:m]);
+      }
+    }
+    return q;
+  }
+  array[,] real qvr_qr_q(array[,] real a, int mode) {
+    matrix[size(a), size(a)] q = qvr_householder_q(to_matrix(a));
+    int k = min(size(a), size(a[1]));
+    if (mode == 2) {
+      return to_array_2d(q);
+    }
+    matrix[size(a), k] leading = q[:, 1:k];
+    return to_array_2d(leading);
+  }
+  array[,] real qvr_qr_r(array[,] real a, int mode) {
+    int m = size(a);
+    int n = size(a[1]);
+    int k = min(m, n);
+    matrix[m, n] r = qvr_householder(to_matrix(a));
+    for (j in 1:n) {
+      for (i in (j + 1):m) {
+        r[i, j] = 0;
+      }
+    }
+    if (mode == 2) {
+      return to_array_2d(r);
+    }
+    // The leading rows as a matrix of their own: to_array_2d reads its
+    // argument's storage, which a block of rows does not lay out whole.
+    matrix[k, n] top = r[1:k, :];
+    return to_array_2d(top);
+  }
+  // The sign and log magnitude of the determinant through the QR
+  // factorization: each reflection has determinant -1 and r's diagonal
+  // carries the rest, with no product that can overflow.
+  real qvr_slogdet_sign(array[,] real a) {
+    matrix[size(a), size(a)] m = to_matrix(a);
+    matrix[size(a), size(a)] r = qvr_householder(m);
+    vector[size(a)] tau = qvr_householder_tau(m);
+    real sign = 1;
+    for (k in 1:size(a)) {
+      sign *= r[k, k] > 0 ? 1 : (r[k, k] < 0 ? -1 : 0);
+      if (tau[k] != 0) {
+        sign = -sign;
+      }
+    }
+    return sign;
+  }
+  real qvr_slogdet_logabs(array[,] real a) {
+    matrix[size(a), size(a)] r = qvr_householder(to_matrix(a));
+    return sum(log(abs(diagonal(r))));
+  }
+  // An orthonormal basis of the whole space whose leading columns are the
+  // orthonormal columns of u: u, then the trailing columns of the full
+  // Q of u's QR factorization, which span u's orthogonal complement.
+  matrix qvr_completed(matrix u) {
+    int m = rows(u);
+    int k = cols(u);
+    if (k == m) {
+      return u;
+    }
+    return append_col(u, qvr_householder_q(u)[:, (k + 1):m]);
+  }
+  array[,] real qvr_svd_u(array[,] real a, int full) {
+    matrix[size(a), min(size(a), size(a[1]))] u = svd_U(to_matrix(a));
+    if (full) {
+      return to_array_2d(qvr_completed(u));
+    }
+    return to_array_2d(u);
+  }
+  array[] real qvr_svd_s(array[,] real a, int full) {
+    return to_array_1d(singular_values(to_matrix(a)));
+  }
+  array[,] real qvr_svd_v(array[,] real a, int full) {
+    matrix[size(a[1]), min(size(a), size(a[1]))] v = svd_V(to_matrix(a));
+    if (full) {
+      return to_array_2d(qvr_completed(v));
+    }
+    return to_array_2d(v);
   }
   // The pseudo-inverse keeps the singular values above rtol times the
   // largest, and inverts them.
@@ -292,6 +567,12 @@ functions {
       }
     }
     return svd_V(a) * diag_pre_multiply(kept, svd_U(a)');
+  }
+  array[,] real qvr_pinv(array[,] real a, real rtol, int hermitian) {
+    if (hermitian) {
+      return to_array_2d(qvr_pseudo_inverse(qvr_lower_symmetric(a), rtol));
+    }
+    return to_array_2d(qvr_pseudo_inverse(to_matrix(a), rtol));
   }
   array[] real qvr_lstsq(array[,] real a, array[] real b, real rtol) {
     return to_array_1d(qvr_pseudo_inverse(to_matrix(a), rtol) * to_vector(b));
@@ -308,6 +589,14 @@ functions {
       }
     }
     return rank;
+  }
+  // A negative power is the power of the inverse.
+  array[,] real qvr_matrix_power(array[,] real a, int n) {
+    matrix[size(a), size(a)] m = to_matrix(a);
+    if (n >= 0) {
+      return to_array_2d(matrix_power(m, n));
+    }
+    return to_array_2d(matrix_power(inverse(m), -n));
   }
   array[,] real qvr_expm(array[,] real a) {
     return to_array_2d(matrix_exp(to_matrix(a)));
@@ -329,5 +618,181 @@ functions {
   array[,] real qvr_powm_spd(array[,] real a, real p) {
     matrix[size(a), size(a)] m = qvr_lower_symmetric(a);
     return to_array_2d(qvr_spectral(m, pow(eigenvalues_sym(m), p)));
+  }
+  // The norm of order p: the largest or smallest magnitude for an
+  // infinite order, the count of nonzero entries for order zero, and
+  // (sum |v|^p)^(1/p) otherwise.
+  real qvr_vector_norm(array[] real v, real p) {
+    vector[size(v)] x = abs(to_vector(v));
+    if (is_inf(p)) {
+      return p > 0 ? max(x) : min(x);
+    }
+    if (p == 0) {
+      real count = 0;
+      for (k in 1:size(v)) {
+        count += x[k] != 0;
+      }
+      return count;
+    }
+    return pow(sum(pow(x, p)), 1 / p);
+  }
+  // A matrix norm by the code of its order: 1 fro, 2 nuc, 3 and 4 the
+  // largest and smallest column sum of magnitudes, 5 and 6 the largest and
+  // smallest singular value, 7 and 8 the largest and smallest row sum.
+  real qvr_norm_of(matrix a, int order) {
+    if (order == 1) {
+      return sqrt(sum(square(a)));
+    }
+    if (order == 2) {
+      return sum(singular_values(a));
+    }
+    if (order == 3 || order == 4) {
+      row_vector[cols(a)] sums = rep_row_vector(1, rows(a)) * abs(a);
+      return order == 3 ? max(sums) : min(sums);
+    }
+    if (order == 5 || order == 6) {
+      vector[min(rows(a), cols(a))] s = singular_values(a);
+      return order == 5 ? s[1] : s[num_elements(s)];
+    }
+    vector[rows(a)] rows_sums = abs(a) * rep_vector(1, cols(a));
+    return order == 7 ? max(rows_sums) : min(rows_sums);
+  }
+  real qvr_matrix_norm(array[,] real a, int order) {
+    return qvr_norm_of(to_matrix(a), order);
+  }
+  // The condition number: the ratio of extreme singular values for the
+  // orders 2 and -2, and otherwise the norm of the matrix times the norm
+  // of its inverse.
+  real qvr_cond(array[,] real a, int order) {
+    matrix[size(a), size(a[1])] m = to_matrix(a);
+    if (order == 5 || order == 6) {
+      vector[min(rows(m), cols(m))] s = singular_values(m);
+      real ratio = s[1] / s[num_elements(s)];
+      return order == 5 ? ratio : 1 / ratio;
+    }
+    return qvr_norm_of(m, order) * qvr_norm_of(inverse(m), order);
+  }
+
+  // The partial complex operations, rejected where the reference
+  // machine refuses them.
+  complex qvr_div_complex(complex a, complex b) {
+    if (b == to_complex(0, 0)) reject("div_complex divides by zero");
+    return a / b;
+  }
+  complex qvr_pow_complex(complex base, complex exponent) {
+    if (base == to_complex(0, 0)) {
+      if (exponent == to_complex(0, 0)) return to_complex(1, 0);
+      if (get_real(exponent) > 0) return to_complex(0, 0);
+      reject("pow_complex raises zero to an exponent whose real part is not positive");
+    }
+    return pow(base, exponent);
+  }
+  complex qvr_polar(real modulus, real angle) {
+    if (modulus < 0) reject("polar takes a nonnegative modulus");
+    return to_complex(modulus * cos(angle), modulus * sin(angle));
+  }
+  array[] complex qvr_polar(array[] real modulus, array[] real angle) {
+    array[size(modulus)] complex out;
+    for (k in 1:size(modulus)) {
+      out[k] = qvr_polar(modulus[k], angle[k]);
+    }
+    return out;
+  }
+
+  // Discrete Fourier transforms of one signal. ``n`` is the transform
+  // length, the signal zero-padded or cut to it, and ``norm`` is 0, 1 or 2
+  // for the backward, ortho or forward normalization.
+  complex_vector qvr_fit_length(array[] complex x, int n) {
+    complex_vector[n] out;
+    for (k in 1:n) {
+      out[k] = k <= size(x) ? x[k] : to_complex(0, 0);
+    }
+    return out;
+  }
+  complex_vector qvr_fit_length(array[] real x, int n) {
+    complex_vector[n] out;
+    for (k in 1:n) {
+      out[k] = to_complex(k <= size(x) ? x[k] : 0, 0);
+    }
+    return out;
+  }
+  real qvr_dft_scale(int n, int norm, int inverse) {
+    if (norm == 1) return inv_sqrt(n);
+    if ((norm == 0) == (inverse == 1)) return inv(n);
+    return 1;
+  }
+  array[] complex qvr_complex_array(complex_vector v) {
+    array[num_elements(v)] complex out;
+    for (k in 1:num_elements(v)) {
+      out[k] = v[k];
+    }
+    return out;
+  }
+  array[] complex qvr_dft(array[] complex x, int n, int norm) {
+    return qvr_complex_array(fft(qvr_fit_length(x, n)) * qvr_dft_scale(n, norm, 0));
+  }
+  array[] complex qvr_dft(array[] real x, int n, int norm) {
+    return qvr_complex_array(fft(qvr_fit_length(x, n)) * qvr_dft_scale(n, norm, 0));
+  }
+  array[] complex qvr_idft(array[] complex x, int n, int norm) {
+    return qvr_complex_array(inv_fft(qvr_fit_length(x, n)) * (n * qvr_dft_scale(n, norm, 1)));
+  }
+  array[] complex qvr_idft(array[] real x, int n, int norm) {
+    return qvr_complex_array(inv_fft(qvr_fit_length(x, n)) * (n * qvr_dft_scale(n, norm, 1)));
+  }
+  array[] complex qvr_rdft(array[] real x, int n, int norm) {
+    array[n] complex full = qvr_dft(x, n, norm);
+    return full[1:(n %/% 2 + 1)];
+  }
+  array[] real qvr_irdft(array[] complex x, int n, int norm) {
+    // The Hermitian extension of the half spectrum; the real part of its
+    // inverse reads the zero and Nyquist bins' real parts, as irfft does.
+    complex_vector[n] full;
+    for (k in 1:n) {
+      full[k] = k <= n %/% 2 + 1 ? x[k] : conj(x[n - k + 2]);
+    }
+    complex_vector[n] inverse = inv_fft(full) * (n * qvr_dft_scale(n, norm, 1));
+    array[n] real out;
+    for (k in 1:n) {
+      out[k] = get_real(inverse[k]);
+    }
+    return out;
+  }
+  array[] real qvr_dft_frequencies(int n, real spacing) {
+    array[n] real out;
+    for (k in 1:n) {
+      out[k] = (k - 1 < (n + 1) %/% 2 ? k - 1 : k - 1 - n) / (n * spacing);
+    }
+    return out;
+  }
+  array[] real qvr_rdft_frequencies(int n, real spacing) {
+    array[n %/% 2 + 1] real out;
+    for (k in 1:(n %/% 2 + 1)) {
+      out[k] = (k - 1) / (n * spacing);
+    }
+    return out;
+  }
+  // The input locations of a Gaussian process in the form
+  // gp_exp_quad_cov reads: one real per location, or one vector of
+  // features per location.
+  array[] real qvr_gp_locations(vector x) {
+    return to_array_1d(x);
+  }
+  array[] real qvr_gp_locations(array[] real x) {
+    return x;
+  }
+  array[] vector qvr_gp_locations(matrix x) {
+    array[rows(x)] vector[cols(x)] out;
+    for (i in 1:rows(x)) {
+      out[i] = x[i]';
+    }
+    return out;
+  }
+  array[] vector qvr_gp_locations(array[,] real x) {
+    array[size(x)] vector[size(x) == 0 ? 0 : size(x[1])] out;
+    for (i in 1:size(x)) {
+      out[i] = to_vector(x[i]);
+    }
+    return out;
   }
 }

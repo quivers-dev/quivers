@@ -81,7 +81,12 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile.lower import free_vars_in_let
-from quivers.transpile._builtin_spellings import _probability_builtins_used
+from quivers.transpile._builtin_spellings import (
+    BUILTIN_SPELLINGS,
+    NativeCall,
+    _probability_builtins_used,
+)
+from quivers.transpile.qiec_ir import complex_computation
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.transpile._stan_measures import STAN_INTERVAL_HELPERS
 from quivers.dsl.let_expr_traversal import let_expr_children
@@ -142,6 +147,7 @@ from quivers.transpile.ir import (
 )
 from quivers.transpile.renderers._base import (
     BlockKind,
+    loop_counter_names,
     RendererBase,
     SchemaFragment,
     RenderContext,
@@ -159,6 +165,7 @@ from quivers.transpile.renderers._qiec import (
 from quivers.transpile.renderers._one_based import counter_value, is_class_code_family
 from quivers.transpile.renderers._ranks import (
     kernel_call_inside_an_expression,
+    kernel_value,
     let_expr_rank,
     name_rank_map,
     several_axis_reductions,
@@ -520,8 +527,8 @@ class StanRenderer(RendererBase):
                 "qvr-stan",
                 [
                     f"let-expr:builtin:{inside}: stan computes {inside!r} whole, "
-                    f"so the call is rendered only as the whole value of a let; "
-                    f"bind it to a name and combine the name"
+                    f"as the whole value of a binding, and the call reads a name "
+                    f"its expression binds, so it has no binding of its own"
                 ],
             )
         # Program root.
@@ -541,6 +548,7 @@ class StanRenderer(RendererBase):
             any(_ir_uses_family(ir.body, f) for f in _STAN_RUNTIME_HELPER_FAMILIES)
             or _probability_builtins_used(ir.body)
             or _calls_runtime_helpers(ir.body)
+            or any(complex_computation(item) for item in carried)
         ):
             _graft_runtime_stan_helper(
                 ctx.sb, self, self._ensure_block(ctx, "function_body")
@@ -1735,12 +1743,6 @@ class StanRenderer(RendererBase):
         family's `support`, dispatched by `is_real_positive` in
         `declare`.
 
-        GP families carry an `IRArgNumber(0.0)` mean and an
-        `IRArgKernel(...)` covariance; Stan's `multi_normal` expects
-        a vector mean of size `N`, so the scalar zero is wrapped in
-        `IRArgBroadcast` whose `target_shape` is the kernel's grid
-        size.
-
         `Weibull(scale, concentration)` (torch's positional order)
         maps to Stan's `weibull(alpha, sigma)` which is shape-first
         (`alpha` = concentration, `sigma` = scale); the two positional
@@ -1748,16 +1750,6 @@ class StanRenderer(RendererBase):
         """
         if family == "Weibull" and len(args) == 2:
             return (args[1], args[0])
-        if family == "GP" and len(args) == 2:
-            mean_arg, kernel_arg = args
-            if isinstance(mean_arg, IRArgNumber) and isinstance(
-                kernel_arg, IRArgKernel
-            ):
-                broadcast_mean = IRArgBroadcast(
-                    value=mean_arg,
-                    target_shape=(kernel_arg.grid_size,),
-                )
-                return (broadcast_mean, kernel_arg)
         if family in _PREPEND_ZERO:
             return (IRArgNumber(value=0.0), *args)
         pos = _INSERT_ZERO_AT.get(family)
@@ -2590,11 +2582,11 @@ class StanRenderer(RendererBase):
         """Generate per-observe loop-variable names. Distinct from
         the outer marginalize group's loop names to keep nesting
         unambiguous."""
-        return tuple(f"n_{dim.name}" for dim in batch_dims)
+        return loop_counter_names("n", batch_dims)
 
     def _marginalize_loop_names(self, batch_dims: tuple[Dim, ...]) -> tuple[str, ...]:
         """Generate group-loop names for the outer marginalize."""
-        return tuple(f"g_{dim.name}" for dim in batch_dims)
+        return loop_counter_names("g", batch_dims)
 
     def _build_lpdf_call(
         self,
@@ -3277,74 +3269,61 @@ class StanRenderer(RendererBase):
         ctx: RenderContext,
         arg: IRArgKernel,
     ) -> SchemaFragment:
-        """Emit ``gp_exp_quad_cov(x, 1.0, length_scale) +
-        diag_matrix(rep_vector(jitter, N))`` for an
+        """Emit the covariance of an
         [`IRArgKernel`][quivers.transpile.ir.IRArgKernel].
 
-        Stan's built-in ``gp_exp_quad_cov(x, alpha, rho)`` returns the
-        N-by-N squared-exponential covariance matrix; the diagonal
-        jitter ensures positive-definiteness under the Cholesky
-        decomposition `multi_normal` performs internally.
+        The expression is ``gp_exp_quad_cov(qvr_gp_locations(x),
+        amplitude, length_scale) + diag_matrix(rep_vector(jitter, N))``.
+        Stan's ``gp_exp_quad_cov(x, alpha, rho)`` is the squared-exponential
+        covariance ``alpha^2 exp(-|x_i - x_j|^2 / (2 rho^2))`` over an array
+        of reals or of feature vectors; the runtime helper
+        ``qvr_gp_locations`` reads a vector, a real array, a matrix or a
+        two-dimensional real array of locations as that array. The
+        hyperparameters render as ordinary arguments, so a literal, a
+        datum and a parameter all fill them.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the kernel is not the squared-exponential one.
         """
         if arg.kernel != "rbf":
             raise UnsupportedConstruct(
                 "qvr-stan",
-                [f"arg:kernel:{arg.kernel}: only rbf is implemented"],
+                [f"arg:kernel:{arg.kernel}"],
             )
-        # gp_exp_quad_cov(x, alpha=1.0, length_scale)
-        kernel_fn = self._fresh(ctx, "gpfn")
-        ctx.sb.vertex(kernel_fn, "function_expression")
-        kernel_id = self._fresh(ctx, "gpfid")
-        ctx.sb.vertex(kernel_id, "identifier")
-        ctx.sb.constraint(kernel_id, "literal-value", "gp_exp_quad_cov")
-        ctx.sb.edge(kernel_fn, kernel_id, "name")
-        kernel_args = self._fresh(ctx, "gpal")
-        ctx.sb.vertex(kernel_args, "argument_list")
-        x_ref = self._variable_expression(ctx, arg.x_name)
-        ctx.sb.edge(kernel_args, x_ref, "child_of")
-        # amplitude = 1.0
-        alpha = self._fresh(ctx, "gpal_a")
-        ctx.sb.vertex(alpha, "real_literal")
-        ctx.sb.constraint(alpha, "literal-value", "1.0")
-        ctx.sb.edge(kernel_args, alpha, "child_of")
-        # length_scale literal
-        ls = self._fresh(ctx, "gpal_l")
-        ctx.sb.vertex(ls, "real_literal")
-        ctx.sb.constraint(ls, "literal-value", repr(arg.length_scale))
-        ctx.sb.edge(kernel_args, ls, "child_of")
-        ctx.sb.edge(kernel_fn, kernel_args, "child_of")
-        # diag_matrix(rep_vector(jitter, N))
-        diag_fn = self._fresh(ctx, "djfn")
-        ctx.sb.vertex(diag_fn, "function_expression")
-        diag_id = self._fresh(ctx, "djfid")
-        ctx.sb.vertex(diag_id, "identifier")
-        ctx.sb.constraint(diag_id, "literal-value", "diag_matrix")
-        ctx.sb.edge(diag_fn, diag_id, "name")
-        diag_args = self._fresh(ctx, "djal")
-        ctx.sb.vertex(diag_args, "argument_list")
-        rep_fn = self._fresh(ctx, "rvfn")
-        ctx.sb.vertex(rep_fn, "function_expression")
-        rep_id = self._fresh(ctx, "rvfid")
-        ctx.sb.vertex(rep_id, "identifier")
-        ctx.sb.constraint(rep_id, "literal-value", "rep_vector")
-        ctx.sb.edge(rep_fn, rep_id, "name")
-        rep_args = self._fresh(ctx, "rval")
-        ctx.sb.vertex(rep_args, "argument_list")
-        jit = self._fresh(ctx, "jit")
-        ctx.sb.vertex(jit, "real_literal")
-        ctx.sb.constraint(jit, "literal-value", repr(arg.jitter))
-        ctx.sb.edge(rep_args, jit, "child_of")
-        ctx.sb.edge(rep_args, self._int_literal(ctx, arg.grid_size), "child_of")
-        ctx.sb.edge(rep_fn, rep_args, "child_of")
-        ctx.sb.edge(diag_args, rep_fn, "child_of")
-        ctx.sb.edge(diag_fn, diag_args, "child_of")
-        # Sum: gp_exp_quad_cov(...) + diag_matrix(rep_vector(...))
-        sum_v = self._fresh(ctx, "ksum")
-        ctx.sb.vertex(sum_v, "infix_op_expression")
-        ctx.sb.constraint(sum_v, "chose-alt-fingerprint", "+")
-        ctx.sb.edge(sum_v, kernel_fn, "child_of")
-        ctx.sb.edge(sum_v, diag_fn, "child_of")
-        return sum_v
+        locations = self._stan_call(
+            ctx, "qvr_gp_locations", (self._render_arg(ctx, arg.inputs),)
+        )
+        covariance = self._stan_call(
+            ctx,
+            "gp_exp_quad_cov",
+            (
+                locations,
+                self._render_arg(ctx, arg.amplitude),
+                self._render_arg(ctx, arg.length_scale),
+            ),
+        )
+        jitter = self._fresh(ctx, "jit")
+        ctx.sb.vertex(jitter, "real_literal")
+        ctx.sb.constraint(jitter, "literal-value", repr(arg.jitter))
+        diagonal = self._stan_call(
+            ctx,
+            "diag_matrix",
+            (
+                self._stan_call(
+                    ctx,
+                    "rep_vector",
+                    (jitter, self._int_literal(ctx, arg.grid_size)),
+                ),
+            ),
+        )
+        total = self._fresh(ctx, "ksum")
+        ctx.sb.vertex(total, "infix_op_expression")
+        ctx.sb.constraint(total, "chose-alt-fingerprint", "+")
+        ctx.sb.edge(total, covariance, "child_of")
+        ctx.sb.edge(total, diagonal, "child_of")
+        return total
 
     def _render_number(self, ctx: RenderContext, value: float) -> str:
         if math.isinf(value):
@@ -4528,6 +4507,7 @@ _STAN_RUNTIME_HELPER_FAMILIES: frozenset[str] = frozenset(
         "LogitNormal",
         "LogGamma",
         "LogitBeta",
+        "GP",
     }
 )
 
@@ -4589,7 +4569,8 @@ def _kernel_call(expression: LetExprNode) -> bool:
     """Whether an expression is a call of a tensor kernel.
 
     A kernel's Stan helper takes its operands whole and returns its result
-    whole, so such a call is a binding's whole array, as a tensor literal is.
+    whole, so such a call, or one field of a record kernel's call, is a
+    binding's whole array, as a tensor literal is.
 
     Parameters
     ----------
@@ -4601,14 +4582,23 @@ def _kernel_call(expression: LetExprNode) -> bool:
     bool
         Whether it calls a tensor kernel.
     """
-    return isinstance(expression, LetExprCall) and expression.func in TENSOR_KERNELS
+    return kernel_value(expression) is not None
 
 
 #: The builtins the runtime helper defines a function for: the scalar
 #: interval queries, and the tensor kernels Stan spells by a helper that
 #: converts the program's arrays to its matrix and vector types.
-_RUNTIME_HELPER_CALLS: frozenset[str] = STAN_INTERVAL_HELPERS | frozenset(
-    name for name, kernel in TENSOR_KERNELS.items() if "stan" in kernel.spellings
+_RUNTIME_HELPER_CALLS: frozenset[str] = (
+    STAN_INTERVAL_HELPERS
+    | frozenset(
+        name for name, kernel in TENSOR_KERNELS.items() if "stan" in kernel.spellings
+    )
+    | frozenset(
+        # The builtins Stan spells with a helper of its own.
+        name
+        for name, spelling in BUILTIN_SPELLINGS["stan"].items()
+        if isinstance(spelling, NativeCall) and spelling.path[0].startswith("qvr_")
+    )
 )
 
 
