@@ -33,7 +33,8 @@ from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.numbers import NumberDomain
-from quivers.qiec.types import IndexLiteral
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.types import BOOL, INT, IndexLiteral
 from quivers._values import HeldValue
 
 _SUPPORTS: Mapping[str, constraints.Constraint] = {
@@ -73,6 +74,41 @@ def declared_support(family: DeclaredFamily) -> constraints.Constraint:
         )
     rank = family.contract.event_rank
     return constraints.independent(support, rank) if rank else support
+
+
+def _carried(family: DeclaredFamily, value: torch.Tensor) -> torch.Tensor:
+    """Points in the dtype of the family's value type.
+
+    Torch holds a discrete law's values as floats; a declared member takes
+    them as the integers or booleans its value type names.
+
+    Parameters
+    ----------
+    family : DeclaredFamily
+        The declaration.
+    value : torch.Tensor
+        The points.
+
+    Returns
+    -------
+    torch.Tensor
+        The points as integers for an ``Int`` value, booleans for a
+        ``Bool`` value, and unchanged otherwise.
+
+    Raises
+    ------
+    ValueError
+        If an integer or boolean point is not integral.
+    """
+    shape = tensor_shape(family.value_type)
+    element = family.value_type if shape is None else shape[0]
+    if element not in (INT, BOOL) or not value.is_floating_point():
+        return value
+    if not bool((value == value.round()).all()):
+        raise ValueError(
+            f"distribution {family.name!r} takes integral points, not {value}"
+        )
+    return value.to(torch.int64 if element == INT else torch.bool)
 
 
 class DeclaredTorchDistribution(Distribution):
@@ -235,7 +271,9 @@ class DeclaredTorchDistribution(Distribution):
         event = len(self.event_shape)
         outer = value.shape[: value.ndim - event]
         law = self._law(torch.Size(outer))
-        return self._backend.log_prob(law, value, keep_batch=True).reshape(outer)
+        return self._backend.log_prob(
+            law, _carried(self.family, value), keep_batch=True
+        ).reshape(outer)
 
     def has_member(self, role: str) -> bool:
         """Whether the declaration gives a member.
@@ -280,7 +318,8 @@ class DeclaredTorchDistribution(Distribution):
             )
         outer = value.shape[: value.ndim - rank]
         law = self._law(torch.Size(outer))
-        return self._backend.point_member(role, law, value).reshape(outer)
+        point = value if role == "quantile" else _carried(self.family, value)
+        return self._backend.point_member(role, law, point).reshape(outer)
 
     def log_cdf(self, value: torch.Tensor) -> torch.Tensor:
         """The declared log distribution function.

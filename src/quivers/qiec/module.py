@@ -52,9 +52,11 @@ from quivers.qiec.effects import (
 )
 from quivers.qiec.programs import ProgramEntry
 from quivers._lazy import lazy_module
+from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.declared_families import (
     BIJECTOR_MEMBER_ROLES,
     FAMILY_MEMBER_ROLES,
+    MOMENT_MEMBERS,
     POINT_MEMBERS,
     REQUIRED_FAMILY_MEMBERS,
     DeclaredBijector,
@@ -938,6 +940,27 @@ def _member_computation(
     return computation
 
 
+def _moment_type(value_type: TypeExpr) -> TypeExpr:
+    """The type of a moment of a law over a value type.
+
+    A moment is real wherever the value has an entry: an integer-valued
+    law has a real mean.
+
+    Parameters
+    ----------
+    value_type : TypeExpr
+        The law's value type.
+
+    Returns
+    -------
+    TypeExpr
+        ``Real`` for a scalar value, otherwise a real tensor of the value's
+        shape.
+    """
+    shape = tensor_shape(value_type)
+    return REAL if shape is None else tensor_type(REAL, shape[1])
+
+
 def _check_member_signature(
     owner: str,
     role: str,
@@ -1054,7 +1077,13 @@ def validate_declared_laws(module: QiecModule) -> None:
                 if member.role == "quantile"
                 else ()
             )
-            result = REAL if member.role in POINT_MEMBERS else family.value_type
+            result = (
+                REAL
+                if member.role in POINT_MEMBERS
+                else _moment_type(family.value_type)
+                if member.role in MOMENT_MEMBERS
+                else family.value_type
+            )
             _check_member_signature(
                 family.name,
                 member.role,

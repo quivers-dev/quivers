@@ -82,6 +82,9 @@ BIJECTOR_MEMBER_ROLES: tuple[BijectorMemberRole, ...] = (
 POINT_MEMBERS: frozenset[str] = frozenset({"log_density", "log_cdf", "log_ccdf"})
 """The family members taking the point scored after the parameters."""
 
+MOMENT_MEMBERS: frozenset[str] = frozenset({"mean", "variance"})
+"""The family members giving a moment, real wherever the value has an entry."""
+
 
 class DeclaredMember(QiecModel):
     """One member of a declared family or bijector.
