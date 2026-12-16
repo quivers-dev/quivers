@@ -1363,7 +1363,29 @@ class MixedInlineDistribution(ContinuousMorphism):
             lp = dist.log_prob_normalized(y_in)
         else:
             # A declared closed form reads each parameter at its own shape.
-            closed = closed_log_prob(dist, y_in)
+            # For this Normal formula a NaN observation makes its score NaN.
+            # The score reduction can also discharge the real support check.
+            defer_observation = (
+                type(dist) is D.Normal
+                and dist._validate_args
+                and type(y_in) is torch.Tensor
+                and y_in.dtype in (torch.float32, torch.float64)
+                and y_in.device.type == "cpu"
+                and y_in.layout == torch.strided
+                and not depends_on_position(y_in)
+                and not is_functorch_wrapped_tensor(y_in)
+                and parameter_domains.broadcast_shape(
+                    tuple(y_in.shape), tuple(dist.batch_shape)
+                )
+                is not None
+            )
+            if defer_observation:
+                dist._validate_args = False
+            try:
+                closed = closed_log_prob(dist, y_in)
+            finally:
+                if defer_observation:
+                    dist._validate_args = True
             lp = dist.log_prob(y_in) if closed is None else closed
             deferred = deferred_checks(dist) if dist._validate_args else ()
             # A NaN parameter entry makes the density NaN wherever it is
@@ -1372,12 +1394,14 @@ class MixedInlineDistribution(ContinuousMorphism):
             # when it reads no entry, or when it cannot be read on the host.
             # isnan has no gradient. Keeping the sum attached lets a
             # traced joint share it with its final site reduction.
-            if deferred and (
+            if (defer_observation or deferred) and (
                 lp.numel() == 0
                 or depends_on_position(lp)
                 or is_functorch_wrapped_tensor(lp)
                 or bool(torch.isnan(lp.sum()))
             ):
+                if defer_observation:
+                    dist._validate_sample(y_in)
                 _check_deferred(dist, deferred)
         # Scalar parameters read one value per coordinate make the
         # coordinates independent draws of one value: their densities
@@ -4662,7 +4686,8 @@ def make_inline_distribution(
         ),
         event_fills=_event_fills(args, fam_event_ranks, value_extents),
         compact_scalar_score=(
-            families is not None and families._broadcasts_density(family)
+            dist_builder is _normal_builder
+            or (families is not None and families._broadcasts_density(family))
         ),
     )
     return (morph, tuple(var_name_order) if var_name_order else None)

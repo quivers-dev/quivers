@@ -173,3 +173,34 @@ def test_a_built_distribution_checks_each_distinct_parameter_entry() -> None:
             build,
             [torch.tensor([[0.0], [math.nan], [0.0]]).expand(3, 40), torch.ones(3, 40)],
         )
+
+
+def test_positive_normal_scale_and_nan_observation_are_rechecked_on_replay() -> None:
+    """A warmed scalar-scale observation retains its support and scale errors."""
+    source = """
+object Datum : FinSet 3
+object Out : Real 1
+program score_normal(noise : Real) : Datum -> Out
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Datum <- Normal(loc=mu, scale=noise)
+    return mu
+export score_normal
+"""
+    program = loads(source).morphism
+    run = torch.zeros(1, 1)
+    values = {
+        "mu": torch.tensor([0.5]),
+        "noise": torch.tensor([2.0]),
+        "y": torch.zeros(3),
+    }
+    expected = program.log_joint(run, values)
+    torch.testing.assert_close(program.log_joint(run, values), expected, atol=0, rtol=0)
+    values["y"][1] = math.inf
+    assert torch.isneginf(program.log_joint(run, values)).all()
+    values["y"][1] = math.nan
+    with pytest.raises(ValueError, match="support"):
+        program.log_joint(run, values)
+    values["y"].zero_()
+    values["noise"].zero_()
+    with pytest.raises(ValueError, match="greater than zero"):
+        program.log_joint(run, values)
