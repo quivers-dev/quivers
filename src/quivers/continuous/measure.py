@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 
 import torch
 from torch import Tensor
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints, biject_to, transform_to
 from torch.distributions.distribution import Distribution
 from torch.distributions.transforms import Transform, SigmoidTransform
@@ -2719,7 +2720,19 @@ def _positive_folded_draw(
         If an active entry still rounds to zero after the redraw budget.
     """
     result = initial.abs()
-    if int(result.count_nonzero()) == result.numel():
+    size = result.numel()
+    if (
+        size == 1
+        and type(result) is Tensor
+        and result.layout == torch.strided
+        and not is_functorch_wrapped_tensor(result)
+    ):
+        # Compare before extracting a scalar so replay guards the zero test
+        # and accepts any nonzero draw.
+        complete = bool(result != 0)
+    else:
+        complete = int(result.count_nonzero()) == size
+    if complete:
         return result
     missing = (result == 0) & active
     for _ in range(_REJECTION_ROUNDS):

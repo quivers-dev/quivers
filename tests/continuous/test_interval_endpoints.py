@@ -52,14 +52,15 @@ def test_nested_restriction_intersects_bounds_and_endpoint_flags():
     assert second.log_prob(torch.tensor(3.0)).isneginf()
 
 
+@pytest.mark.parametrize("shape", [torch.Size(), torch.Size([1]), torch.Size([4])])
 @pytest.mark.parametrize("rounded_zero", [False, True])
 def test_folded_normal_redraws_only_rounded_zero_entries(
-    rounded_zero: bool, monkeypatch: pytest.MonkeyPatch
+    shape: torch.Size, rounded_zero: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stock stream is preserved unless a required value rounds to zero."""
     normal = Normal(torch.tensor(0.0, dtype=torch.float32), 1.0)
     half = Restrict(normal, 0, None)
-    shape = torch.Size([4])
+    index = shape.numel() // 2
     stock_rsample = Normal.rsample
     calls = 0
 
@@ -68,14 +69,14 @@ def test_folded_normal_redraws_only_rounded_zero_entries(
         result = stock_rsample(base, sample_shape)
         calls += 1
         if rounded_zero and calls == 1:
-            result[1] = -0.0
+            result.reshape(-1)[index] = -0.0
         return result
 
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(2027)
         expected = normal.rsample(shape).abs()
         if rounded_zero:
-            expected[1] = normal.rsample(shape).abs()[1]
+            expected.reshape(-1)[index] = normal.rsample(shape).abs().reshape(-1)[index]
         state = torch.get_rng_state()
         torch.manual_seed(2027)
         monkeypatch.setattr(Normal, "rsample", draw)
