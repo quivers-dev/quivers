@@ -989,15 +989,15 @@ def _scalar(value: float, like: torch.Tensor) -> torch.Tensor:
     return torch.tensor(value, dtype=like.dtype, device=like.device)
 
 
-def _check_finite(state: torch.Tensor, time: float) -> None:
+def _check_finite(state: torch.Tensor, time: torch.Tensor) -> None:
     """Abort when a fixed step produced a value that is not finite.
 
     Parameters
     ----------
     state : torch.Tensor
         The state after the step.
-    time : float
-        The time it is at.
+    time : torch.Tensor
+        The time it is at, read only if validation fails.
 
     Raises
     ------
@@ -1005,8 +1005,9 @@ def _check_finite(state: torch.Tensor, time: float) -> None:
         With code ``ode:non-finite``.
     """
     if not bool(torch.isfinite(state.detach()).all()):
+        moment = float(time.detach())
         raise IntegrationAbort(
-            "ode:non-finite", f"the solution is not finite at t = {time:g}"
+            "ode:non-finite", f"the solution is not finite at t = {moment:g}"
         )
 
 
@@ -1061,9 +1062,13 @@ def integrate_fixed(
     states = [initial]
     state = initial
     slope: torch.Tensor | None = None
-    for index in range(times.shape[0] - 1):
-        start = times[index]
-        step = (times[index + 1] - start) / substeps
+    boundaries = times.unbind()
+    widths = times.diff()
+    if substeps != 1:
+        widths = widths / substeps
+    for start, stop, step in zip(
+        boundaries[:-1], boundaries[1:], widths.unbind(), strict=True
+    ):
         for sub in range(substeps):
             time = start + sub * step if sub else start
             if isinstance(tableau, ExplicitTableau):
@@ -1076,7 +1081,7 @@ def integrate_fixed(
                 state = rosenbrock_step(
                     field, tableau, time, state, step, parameters, linear
                 ).state
-        _check_finite(state, float(times[index + 1].detach()))
+        _check_finite(state, stop)
         states.append(state)
     return torch.stack(states, dim=-2)
 

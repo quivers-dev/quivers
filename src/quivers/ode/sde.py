@@ -885,13 +885,21 @@ def sdeint(
     sign = 0
     if method.calculus != scheme.native:
         sign = 1 if method.calculus == "stratonovich" else -1
-    native = _Drift(drift=drift, diffusion=diffusion, sign=sign, noise=method.noise)
+    native: Coefficient = (
+        _Drift(drift=drift, diffusion=diffusion, sign=sign, noise=method.noise)
+        if sign
+        else drift
+    )
     states = [initial]
     state = initial
     position = 0
-    for index in range(times.shape[0] - 1):
-        start = times[index]
-        step = (times[index + 1] - start) / method.substeps
+    boundaries = times.unbind()
+    widths = times.diff()
+    if method.substeps != 1:
+        widths = widths / method.substeps
+    for start, stop, step in zip(
+        boundaries[:-1], boundaries[1:], widths.unbind(), strict=True
+    ):
         for sub in range(method.substeps):
             time = start + sub * step if sub else start
             state = _step(
@@ -908,7 +916,7 @@ def sdeint(
         if not bool(torch.isfinite(state.detach()).all()):
             raise IntegrationAbort(
                 "ode:non-finite",
-                f"the path is not finite at t = {float(times[index + 1].detach()):g}",
+                f"the path is not finite at t = {float(stop.detach()):g}",
             )
         states.append(state)
     return torch.stack(states, dim=-2)

@@ -177,6 +177,8 @@ class StructureLayout(QiecModel):
             raise ValueError(
                 f"a value of shapes {shapes} does not have the layout {self.shapes}"
             )
+        if self.is_tensor and len(shapes[0]) == 1:
+            return leaves[0]
         return _joined(leaves)
 
     def rebuild(self, flat: torch.Tensor) -> StructureValue:
@@ -192,6 +194,9 @@ class StructureLayout(QiecModel):
         StructureValue
             A value with the template's containers.
         """
+        if self.is_tensor:
+            shape = self.shapes[0]
+            return flat if tuple(flat.shape) == shape else flat.reshape(shape)
         pieces = iter(self._split(flat))
         return _rebuilt(self.template, pieces)
 
