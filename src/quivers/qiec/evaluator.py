@@ -3074,10 +3074,10 @@ def _kernel_value(
     Raises
     ------
     KernelFailure
-        If the run is exact, which no kernel's floating implementation
-        computes, or the kernel has no value for its input.
+        If an exact run uses a floating-only kernel, or the kernel has no
+        value for its input.
     """
-    if numbers.is_exact:
+    if numbers.is_exact and not kernel_spec(kernel.kernel).exact:
         raise KernelFailure(
             f"kernel:{kernel.kernel}:exact",
             f"{kernel.kernel} computes in floating point and has no exact "

@@ -48,7 +48,9 @@ from quivers.qiec.tensor_kernels import (
 )
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.types import (
+    BOOL,
     COMPLEX,
+    INT,
     REAL,
     AxisExtent,
     IndexLiteral,
@@ -652,6 +654,42 @@ def _coefficients(
     ]
 
 
+def _segmented_fir_rule(typing: KernelTyping) -> TypeExpr:
+    """Require a shared real tap vector and Boolean starts on the time axis.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The signal, coefficient, reset and optional active count types.
+
+    Returns
+    -------
+    TypeExpr
+        The signal's real tensor type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the tap, start or active count type does not fit the filter.
+    """
+    name = "segmented_fir"
+    _, axes, position = _signal(name, typing, 0, real=True)
+    taps, tap_axes = split_tensor(name, "taps", typing.operands[1])
+    _number(name, "taps", taps, real=True)
+    if len(tap_axes) != 1:
+        raise KernelTypeError("signal:segmented_fir:taps", "the taps must be a vector")
+    starts, start_axes = split_tensor(name, "starts", typing.operands[2])
+    if starts != BOOL or start_axes != (axes[position],):
+        raise KernelTypeError(
+            "signal:segmented_fir:starts", "the starts must be Boolean on the time axis"
+        )
+    if typing.operands[3] not in (None, INT):
+        raise KernelTypeError(
+            "signal:segmented_fir:count", "the count must be an Int scalar"
+        )
+    return tensor(REAL, axes)
+
+
 def _lfilter_rule(typing: KernelTyping) -> TypeExpr:
     """``lfilter(b, a, x, zi)``: the signal's shape.
 
@@ -1230,6 +1268,29 @@ def _correlate(call: KernelCall) -> torch.Tensor:
     )
 
 
+def _segmented_fir(call: KernelCall) -> torch.Tensor:
+    """Filter each segment from rest along the checked time axis.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The signal, coefficients, resets and options.
+
+    Returns
+    -------
+    torch.Tensor
+        The filter's output, laid out like the signal.
+    """
+    return S.segmented_fir(
+        _operand(call, 0),
+        _operand(call, 1),
+        _operand(call, 2),
+        cast("torch.Tensor | None", call.operands[3]),
+        axis=_int(call, "axis"),
+        transpose=bool(call.options["transpose"]),
+    )
+
+
 def _lfilter(call: KernelCall) -> torch.Tensor:
     """Apply `quivers.core.signal` for the ``lfilter`` kernel.
 
@@ -1586,6 +1647,7 @@ def _kernel(
     gradient: str = "",
     example: KernelExample | None = None,
     linear: bool = False,
+    exact: bool = False,
 ) -> TensorKernelSpec:
     """Declare one spectral kernel.
 
@@ -1610,6 +1672,8 @@ def _kernel(
     linear : bool
         Whether the value is a real-linear map of the one operand along
         the axis the kernel acts on.
+    exact : bool
+        Whether the implementation supports exact rational arithmetic.
 
     Returns
     -------
@@ -1629,6 +1693,7 @@ def _kernel(
         spellings=_SPELLINGS.get(name, {}),
         example=example,
         linear=linear,
+        exact=exact,
     )
 
 
@@ -1723,6 +1788,28 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _convolution_rule("correlate"),
         _correlate,
         signal=0,
+    ),
+    _kernel(
+        "segmented_fir",
+        "a finite impulse response starting at rest in each marked segment",
+        (
+            _X,
+            OperandSpec(name="taps"),
+            OperandSpec(name="starts"),
+            OperandSpec(name="count", optional=True),
+        ),
+        (_AXIS, OptionSpec(name="transpose", kind="bool", default=False)),
+        _segmented_fir_rule,
+        _segmented_fir,
+        signal=0,
+        exact=True,
+        example=KernelExample(
+            operands=(
+                torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64),
+                torch.tensor([1.0, 0.5], dtype=torch.float64),
+                torch.tensor([False, False, True]),
+            ),
+        ),
     ),
     _kernel(
         "lfilter",

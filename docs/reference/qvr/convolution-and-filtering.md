@@ -1,6 +1,6 @@
 # Convolution and filtering
 
-QVR's filtering builtins convolve and correlate tensors along an axis, run [linear time-invariant](https://en.wikipedia.org/wiki/Linear_time-invariant_system) filters given by a rational transfer function or by second-order sections, filter with zero phase, resample by a rational factor, and build the classical data tapers. Like the [Fourier transforms](fourier-transforms.md), each is a tensor kernel ([`TensorKernelSpec`][quivers.qiec.tensor_kernels.TensorKernelSpec]) with one batched implementation in [`quivers.core.signal`][quivers.core.signal] that the reference machine and the compiled runtime share, and each agrees with the SciPy function of the same name.
+QVR's filtering builtins convolve and correlate tensors along an axis, run [linear time-invariant](https://en.wikipedia.org/wiki/Linear_time-invariant_system) filters given by a rational transfer function or by second-order sections, filter with zero phase, resample by a rational factor, and build the classical data tapers. Like the [Fourier transforms](fourier-transforms.md), each is a tensor kernel ([`TensorKernelSpec`][quivers.qiec.tensor_kernels.TensorKernelSpec]) with one batched implementation in [`quivers.core.signal`][quivers.core.signal] that the reference machine and the compiled runtime share, and the standard filters agree with the corresponding SciPy functions.
 
 <!-- compile: qiec -->
 ```qvr
@@ -93,16 +93,15 @@ The result matches SciPy's `savgol_filter(x, 5, 2, mode="constant")`, which exte
 
 ## Worked example: restarting a filter at segment boundaries
 
-A recording made of several segments should not carry a filter's memory across a boundary. With a Boolean mask `first` that marks the first sample of each segment, a moving average restarts by reading a zero, as `lfilter` does before its first sample, wherever the mask is set:
+`segmented_fir(x, taps, first)` applies one real tap vector to every channel of `x`. The Boolean vector `first` marks segment starts along `axis` (the last axis by default). Each segment starts at rest, including the segment at index zero. An optional fourth argument `count` limits filtering to a prefix of the tap vector.
 
 <!-- compile: qiec -->
 ```qvr
 define restarted(x : Real[Fin 3], first : Bool[Fin 3]) : Real[Fin 3] !{} =
-    let previous = [0.0, x[0], x[1]]
-    return for t : Fin 3. 0.5 * x[t] + 0.5 * select(first[t], 0.0, previous[t])
+    return segmented_fir(x, [0.5, 0.5], first)
 ```
 
-On $x = (2, 4, 6)$, `lfilter([0.5, 0.5], [1.0], x)` is $(1, 3, 5)$; with `first` set at positions 0 and 2, `restarted` is $(1, 3, 3)$.
+On $x = (2, 4, 6)$ with a segment boundary at index 2, `restarted` returns $(1, 3, 3)$. Setting `transpose=true` applies the transpose within each segment. Applying this transpose to the causal response computes the forward-then-backward FIR with both passes starting at rest.
 
 ## Worked example: rational resampling
 

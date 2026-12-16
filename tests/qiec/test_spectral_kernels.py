@@ -409,6 +409,7 @@ def test_every_spectral_kernel_belongs_to_the_spectral_catalogue():
         "analytic",
         "convolve",
         "correlate",
+        "segmented_fir",
         "lfilter",
         "lfilter_zi",
         "filtfilt",
@@ -428,3 +429,43 @@ def _program(source: str) -> MonadicProgram:
     program = loads(source).morphism
     assert isinstance(program, MonadicProgram)
     return program
+
+
+def test_segmented_fir_builtin_runs_in_a_compiled_consumer():
+    code = """
+object Input : FinSet 1
+object Samples : Real 4
+
+program monitored(x : Real[Fin 4], b : Real[Fin 2], starts : Bool[Fin 4]) : Input -> Samples
+    let forward = segmented_fir(x, b, starts)
+    let result = segmented_fir(forward, b, starts, transpose=true)
+    return result
+
+export monitored
+"""
+    from quivers.effects.forward_plan import ForwardPlan, compiled_forward
+
+    model = loads(code).morphism
+    assert isinstance(model, MonadicProgram)
+    run = torch.zeros((1, 1), dtype=torch.float64)
+    data = {
+        "x": torch.tensor([1.0, 2.0, 5.0, 8.0], dtype=run.dtype),
+        "b": torch.tensor([1.0, 0.5], dtype=run.dtype),
+        "starts": torch.tensor([False, False, True, False]),
+    }
+    assert isinstance(compiled_forward(model, run, data), ForwardPlan)
+    actual = model.rsample(run, observations=data)
+    assert isinstance(actual, torch.Tensor)
+    expected = torch.tensor([2.25, 2.5, 10.25, 10.5], dtype=run.dtype)
+    torch.testing.assert_close(
+        actual.reshape_as(expected), expected, rtol=0.0, atol=0.0
+    )
+    for _ in range(3):
+        model.rsample(run, observations=data)
+    data["starts"][2] = False
+    updated = model.rsample(run, observations=data)
+    assert isinstance(updated, torch.Tensor)
+    expected = torch.tensor([2.25, 5.5, 11.25, 10.5], dtype=run.dtype)
+    torch.testing.assert_close(
+        updated.reshape_as(expected), expected, rtol=0.0, atol=0.0
+    )

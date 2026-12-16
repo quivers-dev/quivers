@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from functools import cache
 from typing import TYPE_CHECKING, Literal, cast
 
 import torch
@@ -48,6 +49,7 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from quivers._lazy import lazy_module
 from quivers._positions import demand, lift
 from quivers._traced import opaque_call
+from quivers.core.exact import RationalTensor
 
 if TYPE_CHECKING:
     import numpy as np
@@ -1455,7 +1457,20 @@ def _filter_positions(
     count, length = rows.shape[-2:]
 
     def folded(item: torch.Tensor, width: int) -> torch.Tensor:
-        """``(P, R, width)`` rows of an operand, flattened to ``(P R, width)``."""
+        """Broadcast an operand over positions and flatten the position and row axes.
+
+        Parameters
+        ----------
+        item : torch.Tensor
+            Rows of shared or position-specific filter operands.
+        width : int
+            The extent of the final axis of ``item``.
+
+        Returns
+        -------
+        torch.Tensor
+            The operand's rows with shape ``(positions * count, width)``.
+        """
         if item.dim() == 2:
             item = item.unsqueeze(0)
         return item.expand(positions, count, width).reshape(positions * count, width)
@@ -1570,6 +1585,248 @@ def _filter_last(
     )
     out = _recursive_filter(b_rows, a_rows, rows, states)
     return out.reshape(*batch, length)
+
+
+type _NativeFIR = Callable[
+    [torch.Tensor, torch.Tensor, torch.Tensor, int, bool], torch.Tensor
+]
+
+
+@cache
+def _native_fir_operator() -> _NativeFIR | None:
+    """Locate the shipped CPU FIR operator.
+
+    Returns
+    -------
+    _NativeFIR or None
+        The stable-ABI operator when the native library provides it.
+    """
+    try:
+        from quivers.special._native_library import native_operator
+
+        return cast(_NativeFIR, native_operator("quivers_signal", "segmented_fir"))
+    except AttributeError, ImportError, OSError, RuntimeError:
+        return None
+
+
+def _run_native_fir(
+    x: torch.Tensor,
+    taps: torch.Tensor,
+    starts: torch.Tensor,
+    count: torch.Tensor | None,
+    transpose: bool,
+) -> torch.Tensor:
+    """Run the opaque CPU filter on contiguous rows and an active tap count.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        Real CPU samples, time last.
+    taps : torch.Tensor
+        The shared real coefficients.
+    starts : torch.Tensor
+        True at segment starts.
+    count : torch.Tensor or None
+        The number of active coefficients, when given.
+    transpose : bool
+        Whether to run the filter in reverse time within each segment.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples, shaped as ``x``.
+    """
+    operation = _native_fir_operator()
+    assert operation is not None
+    length = taps.numel() if count is None else int(count.item())
+    return operation(
+        x.contiguous(), taps.contiguous(), starts.contiguous(), length, transpose
+    )
+
+
+def _fir_product(
+    values: torch.Tensor, taps: torch.Tensor, active: torch.Tensor
+) -> torch.Tensor:
+    """Mask both operands before multiplying, so omitted taps cannot add NaNs.
+
+    Parameters
+    ----------
+    values : torch.Tensor
+        The signal samples for the current positions and taps.
+    taps : torch.Tensor
+        The matching coefficients, broadcast over the samples.
+    active : torch.Tensor
+        True where a tap stays within the current segment and tap count.
+
+    Returns
+    -------
+    torch.Tensor
+        The within-segment products, zero at omitted taps.
+    """
+    return torch.where(active, taps, 0.0) * torch.where(active, values, 0.0)
+
+
+def _segmented_fir_last(
+    x: torch.Tensor,
+    taps: torch.Tensor,
+    first: torch.Tensor,
+    count: torch.Tensor | None,
+) -> torch.Tensor:
+    """Filter the last axis, accumulating in increasing tap order.
+
+    Parameters
+    ----------
+    x : torch.Tensor
+        The samples, with time last.
+    taps : torch.Tensor
+        The coefficients in tap order.
+    first : torch.Tensor
+        The segment start mask along time.
+    count : torch.Tensor or None
+        The number of active coefficients when the tap vector is padded.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered values in the input layout.
+    """
+    length = x.shape[-1]
+    width = min(length, taps.numel())
+    total = torch.zeros_like(x)
+    if width == 0:
+        return total
+    positions = torch.arange(length, device=x.device)
+    last = torch.where(first, positions, 0).cummax(dim=0).values
+    if x.numel() * width <= UNFOLDED_CONVOLUTION_LIMIT and not isinstance(
+        x, RationalTensor
+    ):
+        lags = torch.arange(width, device=x.device)
+        previous = positions[:, None] - lags
+        active = previous >= last[:, None]
+        if count is not None:
+            active = active & (lags < count)
+        indices = previous.clamp_min(0).reshape(-1)
+        values = x.index_select(-1, indices).reshape(*x.shape, width)
+        products = _fir_product(values, taps[:width], active)
+        for term, mask in zip(products.unbind(-1), active.unbind(-1), strict=True):
+            total = torch.where(mask, total + term, total)
+        return total
+    # The fallback needs only one signal-sized product at a time. Rational
+    # arithmetic uses this path and keeps each original addition explicit.
+    for lag, tap in enumerate(taps[:width].unbind()):
+        previous = positions - lag
+        active = previous >= last
+        if count is not None:
+            active = active & (lag < count)
+        values = x.index_select(-1, previous.clamp_min(0))
+        total = torch.where(active, total + _fir_product(values, tap, active), total)
+    return total
+
+
+def segmented_fir(
+    signal: torch.Tensor,
+    taps: torch.Tensor,
+    starts: torch.Tensor,
+    count: torch.Tensor | None = None,
+    *,
+    axis: int = -1,
+    transpose: bool = False,
+) -> torch.Tensor:
+    r"""Apply a causal FIR filter that starts at rest in each segment.
+
+    If :math:`s(t)` is the start of the segment containing :math:`t`, the
+    output at :math:`t` is :math:`\sum_{j=0}^{t-s(t)} b_j x_{t-j}`,
+    with the sum limited by the number of coefficients. The transpose
+    applies the same law in reverse time. Autodiff with respect to the
+    signal gives that transpose, and with respect to the coefficients
+    gives correlations over the same within-segment pairs.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        The real samples.
+    taps : torch.Tensor
+        The real coefficient vector, shared over all other axes.
+    starts : torch.Tensor
+        A Boolean vector marking segment starts. The first sample is
+        always a start regardless of its marker.
+    count : torch.Tensor or None
+        An optional integer scalar giving the length of the active prefix
+        of ``taps``. The default uses every coefficient.
+    axis : int
+        The time axis of ``signal``.
+    transpose : bool
+        Apply the transposed map of the filter within each segment.
+
+    Returns
+    -------
+    torch.Tensor
+        The filtered samples, in the shape of ``signal``.
+
+    Raises
+    ------
+    SignalError
+        If the axis, operands or active coefficient count do not align.
+    """
+    position = _axis(signal, axis)
+    if (
+        taps.dim() != 1
+        or not taps.is_floating_point()
+        or not signal.is_floating_point()
+    ):
+        raise SignalError(
+            "segmented FIR takes real samples and a real coefficient vector"
+        )
+    if starts.dtype != torch.bool or starts.shape != (signal.shape[position],):
+        raise SignalError("segment starts must be a Boolean vector on the time axis")
+    if starts.device != signal.device or taps.device != signal.device:
+        raise SignalError(
+            "the samples, coefficients and segment starts need one device"
+        )
+    if count is not None:
+        if count.dim() or count.dtype != torch.int64 or count.device != signal.device:
+            raise SignalError(
+                "the active coefficient count must be an integer scalar on the signal device"
+            )
+        demand(
+            (count >= 0) & (count <= taps.numel()),
+            lambda: SignalError("the active coefficient count must fit the tap vector"),
+        )
+    dtype = _dtype_of(signal, taps)
+    x = signal.to(dtype)
+    time_last = position == x.dim() - 1
+    if not time_last:
+        x = x.movedim(position, -1)
+    coefficients = taps.to(dtype)
+    operands = (
+        (x, coefficients, starts) if count is None else (x, coefficients, starts, count)
+    )
+    if (
+        x.device.type == "cpu"
+        and dtype == torch.float64
+        and not (
+            torch.is_grad_enabled() and (x.requires_grad or coefficients.requires_grad)
+        )
+        and all(
+            type(value) is torch.Tensor
+            and value.layout == torch.strided
+            and not value.is_neg()
+            and not is_functorch_wrapped_tensor(value)
+            for value in operands
+        )
+        and torch.autograd.forward_ad.unpack_dual(x).tangent is None
+        and torch.autograd.forward_ad.unpack_dual(coefficients).tangent is None
+        and _native_fir_operator() is not None
+    ):
+        filtered = opaque_call(
+            _run_native_fir, x, coefficients, starts, count, transpose
+        )
+    elif transpose:
+        starts = torch.cat((starts[:1], starts[1:].flip(0)))
+        filtered = _segmented_fir_last(x.flip(-1), coefficients, starts, count).flip(-1)
+    else:
+        filtered = _segmented_fir_last(x, coefficients, starts, count)
+    return filtered if time_last else filtered.movedim(-1, position)
 
 
 def lfilter(
@@ -2203,6 +2460,7 @@ __all__ = [
     "irdft",
     "kaiser",
     "lfilter",
+    "segmented_fir",
     "lfilter_zi",
     "rdft",
     "rdft_frequencies",

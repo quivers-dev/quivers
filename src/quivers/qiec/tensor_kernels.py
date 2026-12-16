@@ -408,6 +408,8 @@ class TensorKernelSpec(QiecModel):
         positive-definite matrix, integer labels) or that has a required
         option declares one, so a check of every kernel calls each on its
         domain.
+    exact
+        Whether the implementation accepts exact rational operands.
     linear
         Whether the kernel has one operand and, for fixed options, its
         value is a real-linear map of that operand along the axis the
@@ -445,6 +447,7 @@ class TensorKernelSpec(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     linear: bool = False
+    exact: bool = False
 
     @property
     def arities(self) -> frozenset[int]:

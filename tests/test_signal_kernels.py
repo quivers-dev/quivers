@@ -416,3 +416,80 @@ def test_transform_and_analytic_gradients(norm: S.Norm):
 def test_signal_kernels_refuse_arguments_outside_their_domain(call):
     with pytest.raises(S.SignalError):
         call()
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+@pytest.mark.parametrize("workspace_limit", [0, 1 << 20])
+def test_segmented_fir_values_and_gradients_on_strided_channels(
+    monkeypatch, transpose, workspace_limit
+):
+    monkeypatch.setattr(S, "UNFOLDED_CONVOLUTION_LIMIT", workspace_limit)
+    x = torch.arange(12, dtype=torch.float64).view(3, 4).T.requires_grad_()
+    b = torch.tensor([0.5, 0.25, -0.75], dtype=x.dtype, requires_grad=True)
+    starts = torch.tensor([False, False, True, False])
+    zero = b.new_zeros(())
+    matrix = torch.stack(
+        [
+            torch.stack(row)
+            for row in (
+                (b[0], zero, zero, zero),
+                (b[1], b[0], zero, zero),
+                (zero, zero, b[0], zero),
+                (zero, zero, b[1], b[0]),
+            )
+        ]
+    )
+    expected = (matrix.T if transpose else matrix) @ x
+    observed = S.segmented_fir(x, b, starts, axis=0, transpose=transpose)
+    explicit = S.segmented_fir(
+        x,
+        b,
+        starts | torch.tensor([True, False, False, False]),
+        axis=0,
+        transpose=transpose,
+    )
+    torch.testing.assert_close(observed, expected, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(explicit, observed, rtol=0.0, atol=0.0)
+    seed = torch.arange(observed.numel(), dtype=x.dtype).view(observed.shape)
+    actual_gradient = torch.autograd.grad(observed, (x, b), seed)
+    expected_gradient = torch.autograd.grad(expected, (x, b), seed)
+    torch.testing.assert_close(actual_gradient, expected_gradient, rtol=0.0, atol=0.0)
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_segmented_fir_preserves_tap_order_and_ignores_padded_nonfinite_taps(
+    monkeypatch, native
+):
+    if not native:
+        monkeypatch.setattr(S, "_native_fir_operator", lambda: None)
+    x = torch.tensor([1e308, 1e308, -1e308, -1e308], dtype=torch.float64)
+    b = torch.ones(4, dtype=x.dtype)
+    starts = torch.tensor([True, False, False, False])
+    expected = torch.tensor([1e308, float("inf"), 1e308, float("-inf")], dtype=x.dtype)
+    torch.testing.assert_close(
+        S.segmented_fir(x, b, starts), expected, rtol=0.0, atol=0.0
+    )
+
+    x = torch.tensor([float("inf"), 1.0, 3.0, 7.0], dtype=torch.float64)
+    b = torch.tensor([1.0, 2.0, float("nan")], dtype=x.dtype)
+    starts = torch.tensor([False, False, True, False])
+    result = S.segmented_fir(x, b, starts, torch.tensor(2))
+    expected = torch.tensor([float("inf"), float("inf"), 3.0, 13.0], dtype=x.dtype)
+    torch.testing.assert_close(result, expected, rtol=0.0, atol=0.0)
+
+
+def test_segmented_fir_keeps_forward_ad_with_the_native_backend_available():
+    x = torch.tensor([1.0, 2.0, 5.0, 8.0], dtype=torch.float64)
+    b = torch.tensor([1.0, 0.5], dtype=x.dtype)
+    first = torch.tensor([False, False, True, False])
+    with torch.no_grad(), torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(x, torch.ones_like(x))
+        result = S.segmented_fir(dual, b, first)
+        primal, tangent = torch.autograd.forward_ad.unpack_dual(result)
+    assert tangent is not None
+    torch.testing.assert_close(
+        primal, torch.tensor([1.0, 2.5, 5.0, 10.5], dtype=x.dtype), rtol=0.0, atol=0.0
+    )
+    torch.testing.assert_close(
+        tangent, torch.tensor([1.0, 1.5, 1.0, 1.5], dtype=x.dtype), rtol=0.0, atol=0.0
+    )
