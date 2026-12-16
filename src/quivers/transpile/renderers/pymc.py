@@ -1333,7 +1333,6 @@ class PyMCRenderer(RendererBase):
                 _PYMC_ARRAYS,
                 arg,
                 lambda item: self._render_arg(ctx, item),
-                self.target,
             )
         raise UnsupportedConstruct(self.target, [f"arg:{type(arg).__name__}"])
 

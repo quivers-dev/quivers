@@ -19,7 +19,6 @@ from collections.abc import Callable
 
 import didactic.api as dx
 
-from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.ir import IRArg, IRArgKernel
 from quivers.transpile.renderers._python_helpers import (
     PyCtx,
@@ -32,9 +31,6 @@ from quivers.transpile.renderers._python_helpers import (
     python_unary_minus,
     shape_tuple,
 )
-
-#: The kernels the expression below spells.
-RENDERED_KERNELS: frozenset[str] = frozenset({"rbf"})
 
 
 class ArrayLibrary(dx.Model):
@@ -138,7 +134,6 @@ def rbf_covariance(
     library: ArrayLibrary,
     kernel: IRArgKernel,
     render: Callable[[IRArg], str],
-    backend: str,
 ) -> str:
     """The covariance expression of a kernel argument.
 
@@ -153,21 +148,12 @@ def rbf_covariance(
     render : Callable[[IRArg], str]
         The target's argument renderer, which renders the length
         scale, the amplitude and the inputs.
-    backend : str
-        The backend key refusals are reported under.
 
     Returns
     -------
     str
         The expression vertex of the ``points x points`` covariance.
-
-    Raises
-    ------
-    UnsupportedConstruct
-        If the kernel is not one the expression spells.
     """
-    if kernel.kernel not in RENDERED_KERNELS:
-        raise UnsupportedConstruct(backend, [f"arg:kernel:{kernel.kernel}"])
     points, features = kernel.grid_size, kernel.features
     difference = python_binary_op(
         py,
@@ -208,4 +194,4 @@ def rbf_covariance(
     return python_paren(py, python_binary_op(py, "+", scaled, jitter))
 
 
-__all__ = ["ArrayLibrary", "RENDERED_KERNELS", "rbf_covariance"]
+__all__ = ["ArrayLibrary", "rbf_covariance"]

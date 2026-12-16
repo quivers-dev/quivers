@@ -38,9 +38,6 @@ from quivers.transpile.ir import (
 )
 from quivers.transpile.renderers._bugs_helpers import irarg_letexpr
 
-#: The kernels the relation below spells.
-RENDERED_KERNELS: frozenset[str] = frozenset({"rbf"})
-
 #: The axis names of the covariance relation's two loops; the renderers
 #: name a loop over an axis ``a`` ``m_a``.
 _ROW_AXIS = "i"
@@ -113,12 +110,9 @@ def kernel_relation(name: str, kernel: IRArgKernel, backend: str) -> IRDetermini
     Raises
     ------
     UnsupportedConstruct
-        If the kernel is not the squared-exponential one, or the inputs
-        are not a named array: a loop reads its locations by subscript,
-        and these languages subscript only a name.
+        If the inputs lack a name the renderer can subscript to read
+        each location in the covariance loop.
     """
-    if kernel.kernel not in RENDERED_KERNELS:
-        raise UnsupportedConstruct(f"qvr-{backend}", [f"arg:kernel:{kernel.kernel}"])
     inputs = kernel.inputs
     if not isinstance(inputs, IRArgRef) or inputs.indices:
         raise UnsupportedConstruct(
@@ -221,4 +215,4 @@ def bind_kernels(
     return tuple(bound)
 
 
-__all__ = ["RENDERED_KERNELS", "bind_kernels", "kernel_relation"]
+__all__ = ["bind_kernels", "kernel_relation"]

@@ -95,7 +95,7 @@ _COVARIANCE_TEXT: dict[str, tuple[str, ...]] = {
         f"/((ell)**2))+{_JITTER}*torch.eye(5)",
     ),
     "pymc": (
-        "((1.3)**2)*pymc.math.exp(-0.5*pymc.math.sum((pymc.math.reshape("
+        "((pymc.floatX(1.3))**2)*pymc.math.exp(-0.5*pymc.math.sum((pymc.math.reshape("
         "pymc.math.as_tensor(x),(5,1,2,))-pymc.math.reshape(pymc.math.as_tensor(x),"
         f"(1,5,2,)))**2,axis=-1)/((ell)**2))+{_JITTER}*pymc.math.eye(5)",
     ),
@@ -199,7 +199,6 @@ def test_the_plan_builds_the_kernel_from_the_draws_arguments() -> None:
     ir = _prepare_target(parse(_FEATURES), "numpyro")
     kernel = _kernel(ir)
     assert kernel == IRArgKernel(
-        kernel="rbf",
         length_scale=IRArgRef(name="ell"),
         amplitude=IRArgNumber(value=1.3),
         inputs=IRArgRef(name="x"),
@@ -438,21 +437,6 @@ def test_bugs_refuses_the_gp_without_a_declared_inverse(
 
 #: Each target's render of a plan whose kernel is not the
 #: squared-exponential one; every renderer refuses it by name.
-_TARGETS = (
-    "numpyro",
-    "pyro",
-    "pymc",
-    "edward2",
-    "stan",
-    "turing",
-    "gen",
-    "webppl",
-    "church",
-    "jags",
-    "bugs",
-)
-
-
 def _with_kernel(
     ir: IRProgram, kernel: Callable[[IRArgKernel], IRArgKernel]
 ) -> IRProgram:
@@ -469,14 +453,6 @@ def _with_kernel(
         for node in ir.body
     )
     return ir.with_(body=body)
-
-
-@pytest.mark.parametrize("target", _TARGETS)
-def test_every_target_refuses_a_kernel_it_does_not_spell(target: str) -> None:
-    ir = _prepare_target(parse(_FEATURES), target)
-    mutant = _with_kernel(ir, lambda arg: arg.with_(kernel="matern"))
-    with pytest.raises(UnsupportedConstruct, match="matern"):
-        _emit_target(mutant, target)
 
 
 @pytest.mark.parametrize("target", ["bugs", "jags"])

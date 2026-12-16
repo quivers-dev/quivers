@@ -770,14 +770,7 @@ def _render_kernel(gx: _GenCtx, arg: IRArgKernel, *, arg_ctx: _ArgCtx) -> str:
     -------
     str
         The call's vertex.
-
-    Raises
-    ------
-    UnsupportedConstruct
-        If the kernel is not the squared-exponential one.
     """
-    if arg.kernel != "rbf":
-        raise UnsupportedConstruct("qvr-gen", [f"arg:kernel:{arg.kernel}"])
     return _call(
         gx,
         _ident(gx, "_qvr_rbf_kernel"),

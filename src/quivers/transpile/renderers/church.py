@@ -1385,14 +1385,7 @@ class ChurchRenderer(RendererBase):
         -------
         SchemaFragment
             The call's form.
-
-        Raises
-        ------
-        UnsupportedConstruct
-            If the kernel is not the squared-exponential one.
         """
-        if arg.kernel != "rbf":
-            raise UnsupportedConstruct(_TARGET, [f"arg:kernel:{arg.kernel}"])
         return _list(
             ctx,
             (

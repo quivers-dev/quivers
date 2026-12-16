@@ -1034,7 +1034,8 @@ program model(x : Real[Fin K]) : K -> K
 
 A `~ GP` morphism from a real object of $D$ features to one of $N$ coordinates is
 the same law with a learned length scale and amplitude; a draw through it reads its
-conditioning value as the $N$ locations.
+conditioning value as the $N$ locations. To use another covariance kernel, pass its
+matrix as `covariance_matrix` to `MultivariateNormal`.
 
 ### ConditionalHorseshoe
 

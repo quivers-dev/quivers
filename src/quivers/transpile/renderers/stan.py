@@ -3297,17 +3297,7 @@ class StanRenderer(RendererBase):
         two-dimensional real array of locations as that array. The
         hyperparameters render as ordinary arguments, so a literal, a
         datum and a parameter all fill them.
-
-        Raises
-        ------
-        UnsupportedConstruct
-            If the kernel is not the squared-exponential one.
         """
-        if arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-stan",
-                [f"arg:kernel:{arg.kernel}"],
-            )
         locations = self._stan_call(
             ctx, "qvr_gp_locations", (self._render_arg(ctx, arg.inputs),)
         )

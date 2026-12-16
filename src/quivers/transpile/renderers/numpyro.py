@@ -1712,7 +1712,6 @@ class NumPyroRenderer(RendererBase):
                 _JAX_ARRAYS,
                 arg,
                 lambda item: self._render_arg(ctx, item),
-                "qvr-numpyro",
             )
         raise UnsupportedConstruct(
             "qvr-numpyro",

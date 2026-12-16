@@ -2155,14 +2155,7 @@ class WebPPLRenderer(RendererBase):
         -------
         SchemaFragment
             The call's vertex.
-
-        Raises
-        ------
-        UnsupportedConstruct
-            If the kernel is not the squared-exponential one.
         """
-        if arg.kernel != "rbf":
-            raise UnsupportedConstruct("qvr-webppl", [f"arg:kernel:{arg.kernel}"])
         return self._call(
             ctx,
             self._ident(ctx, "_qvr_rbf_kernel"),

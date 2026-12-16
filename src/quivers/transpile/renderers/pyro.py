@@ -1208,7 +1208,6 @@ class PyroRenderer(RendererBase):
                 _TORCH_ARRAYS,
                 arg,
                 lambda item: self._arg_to_vid(pctx, item),
-                f"qvr-{_TARGET}",
             )
         raise UnsupportedConstruct(
             f"qvr-{_TARGET}",

@@ -2671,14 +2671,7 @@ def _kernel_to_julia(ctx: _TuringCtx, arg: IRArgKernel) -> str:
     -------
     str
         The call's vertex.
-
-    Raises
-    ------
-    UnsupportedConstruct
-        If the kernel is not the squared-exponential one.
     """
-    if arg.kernel != "rbf":
-        raise UnsupportedConstruct("qvr-turing", [f"arg:kernel:{arg.kernel}"])
     sb, counter = ctx.sb, ctx.counter
     return _call(
         sb,

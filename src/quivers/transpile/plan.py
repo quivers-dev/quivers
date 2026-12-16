@@ -3021,7 +3021,6 @@ class _ProgramWalk:
         grid_size = cast(int, extents[0])
         features = cast(int, extents[1]) if len(extents) == 2 else 1
         return IRArgKernel(
-            kernel=kernel,
             length_scale=self._arg(length_scale, site, "length_scale", plate, morphism),
             amplitude=self._arg(amplitude, site, "amplitude", plate, morphism),
             inputs=self._arg(inputs, site, "inputs", plate, morphism),
@@ -4221,7 +4220,9 @@ def _target_core(module: QiecModule, target: str) -> QiecModule:
         ) from error
     return closed_kernel_literals(
         _real_pairs(constructed, target),
-        lambda kernel: isinstance(TENSOR_KERNELS[kernel].spelling(target), KernelNative),
+        lambda kernel: isinstance(
+            TENSOR_KERNELS[kernel].spelling(target), KernelNative
+        ),
     )
 
 

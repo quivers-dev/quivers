@@ -1517,7 +1517,6 @@ class Edward2Renderer(RendererBase):
                     input_specs=input_specs,
                     bindings=bindings,
                 ),
-                _BACKEND_KEY,
             )
         raise UnsupportedConstruct(_BACKEND_KEY, [f"arg:{type(arg).__name__}"])
 

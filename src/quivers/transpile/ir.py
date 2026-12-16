@@ -903,7 +903,7 @@ class IRArgFamilyRef(IRArg):
 
 
 class IRArgKernel(IRArg):
-    """A Gaussian-process kernel-covariance argument.
+    """A squared-exponential Gaussian-process covariance argument.
 
     The covariance over ``grid_size`` input locations, each a row of
     ``features`` coordinates, is
@@ -911,8 +911,7 @@ class IRArgKernel(IRArg):
     ``amplitude^2 * exp(-0.5 * sum_d (x[i, d] - x[j, d])^2 / length_scale^2)
     + jitter * I``
 
-    for the ``"rbf"`` kernel, the one kernel the lowering emits. The
-    hyperparameters and the inputs are ordinary arguments, so a
+    The hyperparameters and the inputs are ordinary arguments, so a
     literal, a data input and a drawn binding all render through the
     renderer's argument renderer. ``inputs`` is a ``(grid_size,
     features)`` matrix, or a ``grid_size`` vector when ``features`` is
@@ -922,8 +921,6 @@ class IRArgKernel(IRArg):
 
     Parameters
     ----------
-    kernel : str
-        The kernel's name; ``"rbf"`` is the squared-exponential kernel.
     length_scale : IRArg
         The positive length scale.
     amplitude : IRArg
@@ -939,7 +936,6 @@ class IRArgKernel(IRArg):
         The diagonal added for numerical positive definiteness.
     """
 
-    kernel: str
     length_scale: IRArg
     amplitude: IRArg
     inputs: IRArg
