@@ -1899,14 +1899,17 @@ class Loop(QiecModel):
     result is the next state. The loop returns the final state, or, when
     ``collect`` holds, the states after each step along a new leading
     axis. The extent is an index term, so the term's size does not
-    depend on it.
+    depend on it. A loop over an axis whose extent is known only when
+    the loop runs, as a sequence's length is, gives its trip count as an
+    ``Int`` value in ``count`` instead, and returns its final state.
 
     Parameters
     ----------
     binders
         The state local and the ``Int`` index local, in that order.
     extent
-        The axis's extent, an index term of the nat sort.
+        The axis's extent, an index term of the nat sort, or ``None``
+        when ``count`` gives the trip count.
     initial
         The first state, outside the binders' scope.
     body
@@ -1914,21 +1917,26 @@ class Loop(QiecModel):
         scope.
     collect
         Whether the loop returns every state after a step rather than
-        the last one.
+        the last one; only a loop of index-term extent collects.
     result_type
         The state's type, or, when ``collect`` holds, ``T[Fin extent]``
         for the state's type ``T`` (the tensor with ``extent`` prepended
         when ``T`` is itself a tensor).
+    count
+        The trip count, an ``Int`` value computed when the loop runs,
+        outside the binders' scope, or ``None`` when ``extent`` gives it;
+        exactly one of the two is set.
     tag
         The serialization discriminator; always ``"loop"``.
     """
 
     binders: tuple[Local, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    extent: IndexTerm = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    extent: IndexTerm | None = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     initial: Value = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     body: Computation = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     collect: bool
     result_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    count: Value | None = dx.field(default=None, opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["loop"] = "loop"
 
 

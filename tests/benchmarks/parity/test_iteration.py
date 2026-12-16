@@ -287,7 +287,7 @@ object One : FinSet 1
 
 define system(a : Real[Fin {DIMENSION}, Fin {DIMENSION}], b : Real[Fin {DIMENSION}], ts : Real[Fin {steps}], x0 : Real[Fin {DIMENSION}]) : Real[Fin {steps}, Fin {DIMENSION}] !{{}} =
     let field <- O.linear_field[{DIMENSION}](a, b)
-    let xs <- O.rk4[{DIMENSION}, {steps}](field, {STEP_SIZE}, x0, ts)
+    let xs <- O.rk4[{DIMENSION}, {steps}](field, x0, ts)
     return xs
 
 program linear(a : Real[Fin {DIMENSION}, Fin {DIMENSION}], b : Real[Fin {DIMENSION}], ts : Real[Fin Step], x0 : Real[Fin {DIMENSION}]) : One -> One
@@ -362,8 +362,8 @@ def _ode_reference(inputs: Inputs) -> torch.Tensor:
     b = inputs["b"]
     state = inputs["x0"]
     half = 0.5 * STEP_SIZE
-    path = []
-    for _ in range(int(inputs["ts"].shape[0])):
+    path = [state]
+    for _ in range(int(inputs["ts"].shape[0]) - 1):
         k1 = a @ state + b
         k2 = a @ (state + half * k1) + b
         k3 = a @ (state + half * k2) + b

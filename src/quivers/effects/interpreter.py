@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 import weakref
 from collections.abc import Callable, Mapping
-from typing import TypeIs
+from typing import TypeIs, cast
 
 import torch
 
@@ -76,9 +76,7 @@ from quivers.effects.program_module import (
     derived_bindings,
     once_sites,
     program_kernel,
-    reversed_scan_sites,
     scanned_sites,
-    site_label,
 )
 from quivers.effects.sites import TorchSampleable
 from quivers.effects.subsample import site_plates, subsampled_rows
@@ -645,13 +643,12 @@ def _split_observations(
 ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """Split observations into site values and host data.
 
-    A site a scan reaches once per position takes its value at the
-    ``n``-th occurrence under ``"<label>@<n>"``, of shape ``(batch,
-    ...)``; or, for every position at once, under ``"<label>"``, with
-    the positions on the axis after the batch, ``(batch, seq_len,
-    ...)``, entry ``[:, t]`` being the value at input position ``t``:
-    the ``t``-th occurrence, or for a site a reversed scan reaches,
-    which visits the last position first, the ``(seq_len - 1 - t)``-th.
+    A site a scan reaches once per position is one stacked site: its
+    value, under ``"<label>"``, lays its occurrences out on the axis after
+    the batch, ``(batch, seq_len, ...)``, entry ``[:, n]`` being the
+    ``n``-th occurrence in the order the scan visits the positions (for
+    a reversed scan, which visits the last position first, entry
+    ``[:, 0]`` is the value at the last position).
 
     Parameters
     ----------
@@ -671,10 +668,10 @@ def _split_observations(
     Raises
     ------
     ValueError
-        If an observation names one variable of a destructuring draw,
-        gives a scanned site's value both for every position and for
-        one, lays a scanned site's values out with no position axis, or
-        names a binding a scan or a call computes.
+        If an observation names one variable of a destructuring draw or
+        one occurrence of a scanned site, lays a scanned site's values out
+        with no position axis, or names a binding a scan or a call
+        computes.
     """
     declared: dict[str, str] = {}
     computed: set[str] = set()
@@ -685,12 +682,10 @@ def _split_observations(
         for name in label.split(","):
             declared[name] = label
     scanned = scanned_sites(program)
-    backward = reversed_scan_sites(program)
-    derived, per_position = derived_bindings(program)
+    derived, _ = derived_bindings(program)
     sites: dict[str, torch.Tensor] = {}
     supplied: dict[str, torch.Tensor] = {}
     data: dict[str, torch.Tensor] = {}
-    stacked: dict[str, torch.Tensor] = {}
     for name, value in observations.items():
         base, at, occurrence = name.rpartition("@")
         if name in computed:
@@ -702,16 +697,14 @@ def _split_observations(
                     f"position, so its values are laid out (batch, seq_len, "
                     f"...); got shape {tuple(value.shape)}"
                 )
-            # A reversed scan reaches its last position first, so the
-            # value at input position ``t`` is the occurrence that many
-            # from the end.
-            length = int(value.shape[1])
-            for index, entry in enumerate(value.unbind(1)):
-                occurrence = length - 1 - index if name in backward else index
-                stacked[site_label(name, occurrence)] = entry
-        elif at and occurrence.isdigit() and base in scanned:
             sites[name] = value
-        elif name in derived or (at and occurrence.isdigit() and base in per_position):
+        elif at and occurrence.isdigit() and base in scanned:
+            raise ValueError(
+                f"{name!r} names one occurrence of {base!r}, a site reached once "
+                f"per scan position, which is one stacked site: give every "
+                f"occurrence at once under {base!r}, laid out (batch, seq_len, ...)"
+            )
+        elif name in derived:
             raise ValueError(
                 f"{name!r} is computed by a scan or a call from the sites it "
                 f"reaches, so it cannot be supplied; supply those sites instead"
@@ -727,13 +720,6 @@ def _split_observations(
                     f"observation {name!r} names one variable of the destructuring "
                     f"draw {label!r}; observe the draw as a whole"
                 )
-    for address, value in stacked.items():
-        if address in sites:
-            raise ValueError(
-                f"site {address!r} is given both on its own and in the sequence "
-                f"of every position's values; give it once"
-            )
-        sites[address] = value
     return sites, supplied, data
 
 
@@ -818,8 +804,7 @@ def _check_sequence_layouts(
                 f"{label!r} names a site reached once per scan position, so a "
                 f"value under that name is the sequence of every position's "
                 f"value, laid out (batch, seq_len{layout}); got shape "
-                f"{tuple(value.shape)}. Give one position's value as "
-                f"{label + '@<n>'!r}"
+                f"{tuple(value.shape)}"
             )
 
 
@@ -831,19 +816,15 @@ def _site_morphism(kernel: ProgramKernel, address: str) -> ContinuousMorphism | 
     kernel : ProgramKernel
         The program's encoding.
     address : str
-        A site's label, or ``"<label>@<n>"`` for an occurrence of a site
-        a scan reaches once per position.
+        A site's label; a site a scan reaches once per position is one
+        stacked site under its label.
 
     Returns
     -------
     ContinuousMorphism | None
         The morphism, or ``None`` for a label no sample request uses.
     """
-    morphism = kernel.site_morphisms.get(address)
-    if morphism is not None:
-        return morphism
-    label = address.rpartition("@")[0]
-    return kernel.site_morphisms.get(label) if label in kernel.scanned else None
+    return kernel.site_morphisms.get(address)
 
 
 def _canonical(
@@ -1253,6 +1234,36 @@ def _with_run_axis(value: RunValue) -> RunValue:
     )
 
 
+def _without_run_axis(name: str, value: RunValue) -> RunValue:
+    """Drop the leading run axis `_with_run_axis` gave a value.
+
+    Parameters
+    ----------
+    name : str
+        The binding holding the value, for the error.
+    value : RunValue
+        A tensor, or a tuple of tensors, each leading with the run axis.
+
+    Returns
+    -------
+    RunValue
+        The value with that axis removed from every tensor.
+
+    Raises
+    ------
+    RuntimeError
+        If a tensor does not lead with an axis of length one.
+    """
+    if isinstance(value, tuple):
+        return tuple(_without_run_axis(name, item) for item in value)
+    if value.dim() == 0 or int(value.shape[0]) != 1:
+        raise RuntimeError(
+            f"binding {name!r} carries the run axis but has shape "
+            f"{tuple(value.shape)}"
+        )
+    return value[0]
+
+
 class _HostSteps:
     """The host functions serving one program's ``Compute`` instances.
 
@@ -1314,15 +1325,10 @@ class _HostSteps:
         stripped: dict[str, torch.Tensor] = {}
         carried = False
         for name, value in env.items():
-            if isinstance(value, torch.Tensor) and self.axis.carries(
+            if isinstance(value, torch.Tensor | tuple) and self.axis.carries(
                 step.program, name
             ):
-                if value.dim() == 0 or int(value.shape[0]) != 1:
-                    raise RuntimeError(
-                        f"binding {name!r} carries the run axis but has shape "
-                        f"{tuple(value.shape)}"
-                    )
-                stripped[name] = value[0]
+                stripped[name] = cast(torch.Tensor, _without_run_axis(name, value))
                 carried = True
             else:
                 stripped[name] = value
@@ -1356,6 +1362,7 @@ class _HostSteps:
                 step,
                 argument,
                 lambda site, morphism: self._parameters(site, morphism, context),
+                () if context.request is None else context.request.iterations,
             )
         pure = self.pure(step)
         return lambda argument, _context: pure(argument)
@@ -1395,8 +1402,6 @@ class _HostSteps:
             return lambda argument: self._score(step, argument)
         if step.kind == "pack":
             return lambda argument: self._pack(step, _host(argument))
-        if step.kind == "site":
-            return lambda _argument: self._site(step)
         if step.kind == "scan_length":
             return lambda argument: self._scan_length(step, _host(argument))
         if step.kind == "scan_initial":
@@ -1465,6 +1470,7 @@ class _HostSteps:
         step: HostStep,
         argument: object,
         parameters: Callable[[str, ContinuousMorphism], dict[str, torch.Tensor]],
+        iterations: tuple[tuple[int, int], ...] = (),
     ) -> object:
         """Build the sampleable of a draw step.
 
@@ -1478,6 +1484,10 @@ class _HostSteps:
             Reads the parameters of the morphism drawing at a site, by
             the morphism's own names: on the reference machine, through
             the ``param`` instance.
+        iterations : tuple[tuple[int, int], ...]
+            The loops the step runs in, as the request serving it carries
+            them, which place an observation bound by an earlier step of
+            a scan's step program among the site's occurrences.
 
         Returns
         -------
@@ -1500,12 +1510,12 @@ class _HostSteps:
         inp = resolved if parts is None else stack_parameters(*parts)
         assert step.site is not None
         if isinstance(spec, Observe) and len(spec.names) == 1 and spec.names[0] in env:
-            address = (
-                site_label(step.site, self.run.occurrences.get(step.site, 0))
-                if step.scanned
-                else step.site
-            )
-            if address not in self._given_observations:
+            address: str | tuple[str, tuple[int, ...]] = step.site
+            if iterations:
+                index = self.run.occurrences.at(step.site, iterations, "observation")
+                assert isinstance(index, tuple)
+                address = (step.site, index)
+            if step.site not in self._given_observations:
                 value = env[spec.names[0]]
                 carries = self.axis.carries(step.program, spec.names[0])
                 if _plated(morphism) and carries:
@@ -1797,14 +1807,12 @@ class _HostSteps:
         Returns
         -------
         RunConditions
-            The run's conditions at the step, a site a scan reaches once
-            per position read at the position the run is at.
+            The run's conditions at the step; a site a scan reaches once
+            per position is one stacked site, fixed at every position or
+            at none.
         """
-        if not step.scanned:
-            return self.run.conditions()
-        return self.run.conditions(
-            lambda name: site_label(name, self.run.occurrences.get(name, 0) - 1)
-        )
+        del step
+        return self.run.conditions()
 
     def _pack(self, step: HostStep, argument: HostValue) -> torch.Tensor:
         """Assemble a called program's input from its parameters.
@@ -1826,27 +1834,6 @@ class _HostSteps:
         params = step.program._params
         assert params is not None
         return step.program._stack_tensors([env[name] for name in params])
-
-    def _site(self, step: HostStep) -> str:
-        """Address the next occurrence of a site reached once per position.
-
-        Parameters
-        ----------
-        step : HostStep
-            The step, naming the site's label.
-
-        Returns
-        -------
-        str
-            ``"<label>@<n>"``, ``n`` counting the run's earlier
-            occurrences of the label from zero.
-        """
-        assert step.site is not None
-        occurrence = self.run.occurrences.get(step.site, 0)
-        self.run.occurrences[step.site] = occurrence + 1
-        address = site_label(step.site, occurrence)
-        self.run.reached.add(address)
-        return address
 
     def _scan_length(self, step: HostStep, argument: HostValue) -> int:
         """The number of positions a scan runs over.
@@ -3415,17 +3402,6 @@ def _run_once(
         )
     finally:
         active.extend(entered)
-    unreached = sorted(
-        address
-        for address in sites
-        if address.rpartition("@")[0] in kernel.scanned and address not in run.reached
-    )
-    if unreached:
-        raise ValueError(
-            f"the run never reached {', '.join(repr(item) for item in unreached)}: "
-            f"a scan reaches its sites once per position of its sequence, and "
-            f"the sequence has fewer positions than the values given"
-        )
     for handler in finishers:
         handler.finish(run, output)
     if program._return_is_single:

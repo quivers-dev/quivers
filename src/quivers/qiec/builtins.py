@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from enum import Enum
 from math import isfinite
 import operator
-from typing import cast
+from typing import Protocol, cast, runtime_checkable
 
 import didactic.api as dx
 import torch
@@ -1528,6 +1528,309 @@ class MissingSiteValue(InvalidHandlerError, KeyError):
         return f"missing observation for site {self.site!r}"
 
 
+class SiteOccurrences:
+    """Where each request of a site falls among the site's occurrences.
+
+    A site performed inside traversals or loops is one stacked site, with
+    one occurrence axis per enclosing traversal or loop, outermost first.
+    Along each axis its occurrences are counted in order: the iterations
+    of that level, within one occurrence at the enclosing levels, in
+    which the site is performed. A site performed outside every
+    traversal and loop but reached more than once, as a recursion
+    reaches the sites of its body, has no axis to stack along; each of
+    its occurrences is counted from zero instead.
+    """
+
+    def __init__(self) -> None:
+        self._plain: dict[object, int] = {}
+        self._levels: dict[
+            tuple[object, tuple[int, ...]], tuple[tuple[int, int], int]
+        ] = {}
+
+    def at(
+        self, site: object, iterations: tuple[tuple[int, int], ...], handler: str
+    ) -> int | tuple[int, ...]:
+        """The occurrence a request of a site is.
+
+        Parameters
+        ----------
+        site : object
+            The site.
+        iterations : tuple[tuple[int, int], ...]
+            The traversals and loops the request was performed in, as
+            `RuntimeRequest.iterations` gives them.
+        handler : str
+            The handler, for the diagnostic.
+
+        Returns
+        -------
+        int | tuple[int, ...]
+            The stacked site's index, one entry per enclosing traversal
+            or loop, for a request performed in one; otherwise how many
+            times the run reached the site before.
+
+        Raises
+        ------
+        InvalidHandlerError
+            If a stacked site is performed twice in one iteration of its
+            innermost traversal or loop, where both would take one index.
+        """
+        if not iterations:
+            occurrence = self._plain.get(site, 0)
+            self._plain[site] = occurrence + 1
+            return occurrence
+        index: list[int] = []
+        innermost = len(iterations) - 1
+        for level, iteration in enumerate(iterations):
+            key = (site, tuple(index))
+            last = self._levels.get(key)
+            if last is None:
+                count = 0
+            elif last[0] == iteration:
+                if level == innermost:
+                    raise InvalidHandlerError(
+                        f"{handler} {site!r}: the site is performed twice in "
+                        f"one iteration of a traversal or loop, so two of its "
+                        f"occurrences would take one index of its stacked value"
+                    )
+                count = last[1]
+            else:
+                count = last[1] + 1
+            self._levels[key] = (iteration, count)
+            index.append(count)
+        return tuple(index)
+
+    def extent(self, site: object) -> int | None:
+        """How many occurrences a stacked site had along its outermost axis.
+
+        Parameters
+        ----------
+        site : object
+            The site.
+
+        Returns
+        -------
+        int | None
+            The count, or ``None`` when the site was not performed inside
+            a traversal or loop.
+        """
+        last = self._levels.get((site, ()))
+        return None if last is None else last[1] + 1
+
+
+def _outer_entries(value: object, levels: int, sampleable: object) -> int | None:
+    """How many occurrences a stacked value gives along its outermost axis.
+
+    Parameters
+    ----------
+    value : object
+        The stacked value.
+    levels : int
+        The number of the site's occurrence axes.
+    sampleable : object
+        The site's sampleable, stating the rank of one draw.
+
+    Returns
+    -------
+    int | None
+        The length of the outermost occurrence axis, or ``None`` when the
+        value's layout does not state it.
+    """
+    layout = _site_layout(sampleable)
+    if isinstance(value, torch.Tensor) and layout is not None:
+        rank, rows = layout
+        leading = value.dim() - rank - levels
+        return int(value.shape[leading + rows]) if leading >= 0 else None
+    if isinstance(value, Sequence):
+        return len(value)
+    return None
+
+
+@runtime_checkable
+class RankedSampleable(Protocol):
+    """A sampleable that states the layout of one draw from it."""
+
+    @property
+    def draw_rank(self) -> int:
+        """The rank of one draw.
+
+        Returns
+        -------
+        int
+            The number of axes of one draw's value.
+        """
+        ...
+
+    @property
+    def rows(self) -> int:
+        """How many of a draw's leading axes are rows a stacked value keeps first.
+
+        Returns
+        -------
+        int
+            The number of leading axes of a draw that a stacked site's
+            value keeps before its occurrence axes.
+        """
+        ...
+
+
+def _site_layout(sampleable: object) -> tuple[int, int] | None:
+    """The rank of one draw of a site and the rows it keeps first.
+
+    Parameters
+    ----------
+    sampleable : object
+        The site's sampleable.
+
+    Returns
+    -------
+    tuple[int, int] | None
+        The rank of one draw and how many of its leading axes a stacked
+        value keeps before its occurrence axes, or ``None`` for a
+        sampleable that does not state them.
+    """
+    if isinstance(sampleable, RankedSampleable):
+        return sampleable.draw_rank, sampleable.rows
+    rank = _site_rank(sampleable)
+    return None if rank is None else (rank, 0)
+
+
+def _site_rank(sampleable: object) -> int | None:
+    """The rank of one draw of a site, when its sampleable states it.
+
+    Parameters
+    ----------
+    sampleable : object
+        The site's sampleable.
+
+    Returns
+    -------
+    int | None
+        The rank of the plate's axes and the family's own, or ``None``
+        for a sampleable that does not state them.
+    """
+    if isinstance(sampleable, RuntimeDistribution):
+        return len(sampleable.batch) + len(sampleable.event) + len(sampleable.natural)
+    return None
+
+
+def occurrence_value(
+    value: object,
+    index: tuple[int, ...],
+    sampleable: object,
+    site: object,
+    handler: str,
+) -> object:
+    """One occurrence's entry of a stacked site's value.
+
+    A stacked tensor has one axis per enclosing traversal or loop, right
+    before the axes of one draw, or after a draw's rows when its
+    sampleable keeps them first; axes before them (a run axis) are kept.
+    A value with no tensor layout is indexed level by level.
+
+    Parameters
+    ----------
+    value : object
+        The stacked value.
+    index : tuple[int, ...]
+        The occurrence's index, one entry per level.
+    sampleable : object
+        The site's sampleable, stating the rank of one draw.
+    site : object
+        The site, for the diagnostic.
+    handler : str
+        The handler, for the diagnostic.
+
+    Returns
+    -------
+    object
+        The occurrence's value.
+
+    Raises
+    ------
+    InvalidHandlerError
+        If the value has fewer axes than the site's occurrence axes and
+        one draw need, or fewer entries along an axis than the run reaches.
+    """
+    layout = _site_layout(sampleable)
+    if isinstance(value, torch.Tensor) and layout is not None:
+        rank, rows = layout
+        leading = value.dim() - rank - len(index)
+        if leading < 0:
+            raise InvalidHandlerError(
+                f"{handler} {site!r}: the site is performed inside "
+                f"{len(index)} traversal or loop level(s), so its value stacks "
+                f"one axis per level before the {rank} axes of one draw; got "
+                f"shape {tuple(value.shape)}"
+            )
+        first = leading + rows
+        for level, position in enumerate(index):
+            entries = int(value.shape[first + level])
+            if position >= entries:
+                raise InvalidHandlerError(
+                    f"{handler} {site!r}: the run reaches occurrence {position} "
+                    f"along axis {first + level}, beyond the value's "
+                    f"{entries} entries there"
+                )
+        return value[(*(slice(None),) * first, *index)]
+    entry = value
+    for position in index:
+        if not isinstance(entry, Sequence | torch.Tensor) or position >= len(entry):
+            raise InvalidHandlerError(
+                f"{handler} {site!r}: the value gives no occurrence {position}"
+            )
+        entry = entry[position]
+    return entry
+
+
+def _given(
+    site: object,
+    occurrence: int | tuple[int, ...],
+    values: Mapping[object, object],
+    sampleable: object,
+    handler: str,
+) -> tuple[object, object] | None:
+    """The key and value given for one occurrence of a site.
+
+    Parameters
+    ----------
+    site : object
+        The site.
+    occurrence : int | tuple[int, ...]
+        The occurrence, as `SiteOccurrences.at` gives it.
+    values : Mapping[object, object]
+        The values given, by key.
+    sampleable : object
+        The site's sampleable.
+    handler : str
+        The handler, for the diagnostic.
+
+    Returns
+    -------
+    tuple[object, object] | None
+        The key the value is given under and the occurrence's value, or
+        ``None`` when none is given. A value keyed by the site and the
+        occurrence's index together is that occurrence's alone, and is
+        read before the site's stacked value.
+
+    Raises
+    ------
+    InvalidHandlerError
+        As `_occurrence_key` and `occurrence_value` do.
+    """
+    if isinstance(occurrence, int):
+        key = _occurrence_key(site, occurrence, values, handler)
+        return None if key is None else (key, values[key])
+    own = (site, occurrence)
+    if own in values:
+        # A value a run computes for one occurrence, as an observation
+        # bound by an earlier step of a loop's body is.
+        return own, values[own]
+    if site not in values:
+        return None
+    return site, occurrence_value(values[site], occurrence, sampleable, site, handler)
+
+
 def _occurrence_key(
     site: object,
     occurrence: int,
@@ -1536,9 +1839,11 @@ def _occurrence_key(
 ) -> object | None:
     """The key a value for one occurrence of a site is given under.
 
-    A site reached more than once, as a recurrence or a recursion reaches
-    the sites of its body, takes the value keyed ``"<site>@<n>"`` at its
-    ``n``-th occurrence, counted from zero. A value keyed by the site alone
+    A site reached more than once outside every traversal and loop, as a
+    recursion reaches the sites of its body, takes the value keyed
+    ``"<site>@<n>"`` at its ``n``-th occurrence, counted from zero; a
+    site performed inside a traversal or loop is stacked instead (see
+    `SiteOccurrences`). A value keyed by the site alone
     is for a site reached once; given for a site reached more than once, it
     is refused rather than used at every occurrence.
 
@@ -1669,7 +1974,8 @@ def condition_handler(
             declaration do not share it.
         """
         seen: set[object] = set()
-        occurrences: dict[object, int] = {}
+        occurrences = SiteOccurrences()
+        given_extents: dict[object, int | None] = {}
 
         def sample(
             request: RuntimeRequest,
@@ -1703,19 +2009,25 @@ def condition_handler(
                 If the observed value does not inhabit the site's type.
             """
             site, sampleable = _site_and_sampleable(request, definition.name)
-            occurrence = occurrences.get(site, 0)
-            occurrences[site] = occurrence + 1
-            key = _occurrence_key(site, occurrence, observations, "observation")
-            if key is None:
+            occurrence = occurrences.at(site, request.iterations, "observation")
+            given = _given(site, occurrence, observations, sampleable, "observation")
+            if given is None:
                 given_outside = (
-                    _occurrence_key(site, occurrence, outer, "observation") is not None
+                    _given(site, occurrence, outer, sampleable, "observation")
+                    is not None
                 )
                 if missing is MissingValuePolicy.ERROR and not given_outside:
                     raise MissingSiteValue(
-                        site if occurrence == 0 else f"{site}@{occurrence}"
+                        site
+                        if occurrence == 0 or not isinstance(occurrence, int)
+                        else f"{site}@{occurrence}"
                     )
                 return Forward()
-            value = observations[key]
+            key, value = given
+            if isinstance(occurrence, tuple) and key == site:
+                given_extents[site] = _outer_entries(
+                    observations[site], len(occurrence), sampleable
+                )
             if at_run is not None:
                 value = at_run(value, sampleable)
             _require(
@@ -1761,11 +2073,21 @@ def condition_handler(
                 If observations were supplied for sites the computation never
                 sampled. Reported rather than ignored, since an unused
                 observation usually means a site was renamed.
+            InvalidHandlerError
+                If a stacked site's value gives more occurrences along its
+                outermost axis than the run reached.
             """
             if extra is ExtraValuePolicy.ERROR:
                 extras = set(observations) - seen
                 if extras:
                     raise UnusedObservationsError(tuple(sorted(extras, key=repr)))
+            for site, entries in given_extents.items():
+                reached = occurrences.extent(site)
+                if entries is not None and reached is not None and entries != reached:
+                    raise InvalidHandlerError(
+                        f"observation {site!r} gives {entries} occurrences along "
+                        f"its outermost axis, and the run reached {reached}"
+                    )
             return value
 
         return RuntimeHandler(
@@ -1899,7 +2221,7 @@ def replay_handler(
             declaration do not share it.
         """
         seen: set[object] = set()
-        occurrences: dict[object, int] = {}
+        occurrences = SiteOccurrences()
 
         def sample(
             request: RuntimeRequest,
@@ -1934,12 +2256,11 @@ def replay_handler(
                 If the recorded value does not inhabit the site's type.
             """
             site, sampleable = _site_and_sampleable(request, definition.name)
-            occurrence = occurrences.get(site, 0)
-            occurrences[site] = occurrence + 1
-            site_key = _occurrence_key(site, occurrence, values, "replay")
-            if site_key is None:
+            occurrence = occurrences.at(site, request.iterations, "replay")
+            given = _given(site, occurrence, values, sampleable, "replay")
+            if given is None:
                 return Forward()
-            value = values[site_key]
+            site_key, value = given
             if at_run is not None:
                 value = at_run(value, sampleable)
             if host_numbers is not None:
@@ -2036,6 +2357,9 @@ class TraceEvent(QiecModel):
         The value produced for the request.
     mode
         How the value was produced, such as ``"forwarded"``.
+    iterations
+        The traversals and loops the request was performed in, as
+        `RuntimeRequest.iterations` gives them.
     """
 
     address: tuple[str, tuple[tuple[str, str | int], ...], tuple[int, ...]] = dx.field(
@@ -2046,6 +2370,9 @@ class TraceEvent(QiecModel):
     arguments: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     result: HeldValue = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     mode: str
+    iterations: tuple[tuple[int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class TraceRecorder(QiecModel):
@@ -2087,6 +2414,7 @@ class TraceRecorder(QiecModel):
                 arguments=request.arguments,
                 result=result,
                 mode=mode,
+                iterations=request.iterations,
             )
         )
         return result
@@ -3476,7 +3804,7 @@ def intervene_handler(
         RuntimeHandler
             A handler counting its own occurrences of each site.
         """
-        occurrences: dict[object, int] = {}
+        occurrences = SiteOccurrences()
 
         def sample(
             request: RuntimeRequest,
@@ -3510,12 +3838,11 @@ def intervene_handler(
                 If the value does not inhabit the site's type.
             """
             site, sampleable = _site_and_sampleable(request, definition.name)
-            occurrence = occurrences.get(site, 0)
-            occurrences[site] = occurrence + 1
-            key = _occurrence_key(site, occurrence, values, "intervention")
-            if key is None:
+            occurrence = occurrences.at(site, request.iterations, "intervention")
+            given = _given(site, occurrence, values, sampleable, "intervention")
+            if given is None:
                 return Forward()
-            value = values[key]
+            key, value = given
             if at_run is not None:
                 value = at_run(value, sampleable)
             _require(
@@ -3944,6 +4271,7 @@ __all__ = [
     "RANDOM",
     "RANDOM_EFFECT",
     "RANDOM_SAMPLE",
+    "RankedSampleable",
     "ReplayPolicy",
     "SCORE",
     "SCORE_ADD",
@@ -3955,6 +4283,8 @@ __all__ = [
     "STATE_PUT",
     "ScoreAccumulator",
     "StateCell",
+    "SiteOccurrences",
+    "occurrence_value",
     "TraceEvent",
     "TraceRecorder",
     "WEIGHT",

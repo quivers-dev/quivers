@@ -12,6 +12,9 @@ its accumulated `Trace`.
 
 from __future__ import annotations
 
+import itertools
+from typing import cast
+
 import torch
 
 from quivers.continuous.program_steps import Let, Score
@@ -28,6 +31,7 @@ from quivers.qiec.builtins import (
     COMPUTE_APPLY,
     RANDOM,
     RANDOM_SAMPLE,
+    SiteOccurrences,
     TraceEvent,
     TraceRecorder,
     trace_handler,
@@ -68,6 +72,86 @@ def _occurrences(drawn: list[SampleSite]) -> list[SampleSite]:
     return named
 
 
+def stacked_occurrences(
+    name: str,
+    indices: list[tuple[int, ...]],
+    values: list[object],
+    leads: bool,
+) -> object:
+    """Lay the occurrences of a stacked site or binding out by their indices.
+
+    Parameters
+    ----------
+    name : str
+        The site or binding, for the diagnostic.
+    indices : list[tuple[int, ...]]
+        Each occurrence's index, one entry per enclosing traversal or loop.
+    values : list[object]
+        Each occurrence's value, in the same order.
+    leads : bool
+        Whether each value leads with the run axis, which the stacked
+        value keeps first.
+
+    Returns
+    -------
+    object
+        A tensor with one occurrence axis per level, after the run axis
+        when the values lead with one, for tensor values; nested lists,
+        one level per occurrence axis, otherwise.
+
+    Raises
+    ------
+    ValueError
+        If the occurrences do not fill a rectangular layout, as when an
+        inner loop's trip count differs between iterations of an outer
+        one.
+    """
+    extents = tuple(
+        max(index[level] for index in indices) + 1 for level in range(len(indices[0]))
+    )
+    ordered = sorted(zip(indices, values, strict=True), key=lambda item: item[0])
+    if [index for index, _ in ordered] != list(
+        itertools.product(*(range(extent) for extent in extents))
+    ):
+        raise ValueError(
+            f"{name!r} occurs a different number of times in different "
+            f"iterations of an enclosing traversal or loop, so its occurrences "
+            f"have no rectangular layout"
+        )
+    laid = [value for _, value in ordered]
+    if not all(isinstance(value, torch.Tensor) for value in laid):
+        return _nested(laid, extents)
+    tensors = [cast(torch.Tensor, value) for value in laid]
+    axis = 1 if leads else 0
+    flat = torch.stack(tensors, dim=axis)
+    shape = tuple(flat.shape)
+    return flat.reshape((*shape[:axis], *extents, *shape[axis + 1 :]))
+
+
+def _nested(values: list[object], extents: tuple[int, ...]) -> list[object]:
+    """Lay values out in nested lists, one level per extent.
+
+    Parameters
+    ----------
+    values : list[object]
+        The values, in row-major order of ``extents``.
+    extents : tuple[int, ...]
+        The extent of each level, outermost first.
+
+    Returns
+    -------
+    list[object]
+        The values nested level by level.
+    """
+    if len(extents) == 1:
+        return list(values)
+    width = len(values) // extents[0]
+    return [
+        _nested(values[row * width : (row + 1) * width], extents[1:])
+        for row in range(extents[0])
+    ]
+
+
 class TraceHandler(EffectHandler):
     """Record every site visited during a program's execution.
 
@@ -87,7 +171,6 @@ class TraceHandler(EffectHandler):
         self.trace: Trace = Trace()
         self._recorder = TraceRecorder()
         self._steps: dict[object, HostStep] = {}
-        self._occurrences: dict[object, int] = {}
         self._run_sites: list[dict[str, SampleSite]] = []
         self._run_axes: dict[str, bool] = {}
         # The runs a mapped call made at once, whose sites the trace holds
@@ -113,7 +196,6 @@ class TraceHandler(EffectHandler):
         """
         kernel = run.kernel
         self._recorder = TraceRecorder()
-        self._occurrences = {}
         installations = [
             Installation(
                 instance=kernel.random,
@@ -165,31 +247,132 @@ class TraceHandler(EffectHandler):
         """
         del output
         events = self._recorder.events
-        drawn = [
-            self._record_site(run, event)
-            for event in events
-            if event.operation == RANDOM_SAMPLE
-        ]
+        draws = [event for event in events if event.operation == RANDOM_SAMPLE]
+        recorded = [self._record_site(run, event) for event in draws]
+        drawn, stacked = self._stack_occurrences(run, draws, recorded)
         for score in self._program_scores(run):
             drawn.append(score)
             self._run_axes[score.name] = False
         named = iter(zip(drawn, _occurrences(drawn), strict=True))
         sites: dict[str, SampleSite] = {}
         # The joint adds site densities in trace order. Keep each host
-        # score at its recorded position relative to the draws.
-        for event in events:
-            if event.operation == RANDOM_SAMPLE:
-                recorded, site = next(named)
-                self._run_axes[site.name] = self._run_axes[recorded.name]
+        # score at its recorded position relative to the draws; a stacked
+        # site takes the position of its first occurrence.
+        steps = SiteOccurrences()
+        pending: dict[str, list[tuple[tuple[int, ...], SampleSite]]] = {}
+        for position, event in enumerate(events):
+            if event.operation != RANDOM_SAMPLE:
+                self._record_step(run, event, sites, steps, pending)
+            elif position in stacked:
+                site = stacked[position]
                 sites[site.name] = site
-            else:
-                self._record_step(run, event, sites)
-        for recorded, site in named:
-            self._run_axes[site.name] = self._run_axes[recorded.name]
+            elif not event.iterations:
+                original, site = next(named)
+                self._run_axes[site.name] = self._run_axes[original.name]
+                sites[site.name] = site
+        for original, site in named:
+            self._run_axes[site.name] = self._run_axes[original.name]
             sites[site.name] = site
+        for name, group in pending.items():
+            first = group[0][1]
+            sites[name] = SampleSite(
+                name=name,
+                morphism=None,
+                value=stacked_occurrences(
+                    name,
+                    [index for index, _ in group],
+                    [site.value for _, site in group],
+                    self._run_axes[name],
+                ),
+                log_prob=sum(
+                    (site.log_prob for _, site in group[1:]), start=first.log_prob
+                ),
+                is_deterministic=True,
+                address=first.address,
+                units=tuple(item for _, site in group for item in site.units),
+            )
         self._run_sites.append(sites)
         if run.run_index == run.runs - 1:
             self._merge_runs()
+
+    def _stack_occurrences(
+        self,
+        run: RunContext,
+        draws: list[TraceEvent],
+        recorded: list[SampleSite],
+    ) -> tuple[list[SampleSite], dict[int, SampleSite]]:
+        """Stack the occurrences of each site performed in a traversal or loop.
+
+        A site performed inside traversals or loops is one site whose value
+        stacks its occurrences, one axis per enclosing traversal or loop
+        (see `SiteOccurrences`), after the run axis when the site's value
+        leads with one; its density is the sum of every occurrence's.
+
+        Parameters
+        ----------
+        run : RunContext
+            The run, with every contribution the accumulator received.
+        draws : list[TraceEvent]
+            The run's sample events, in order.
+        recorded : list[SampleSite]
+            The site each event records, in the same order.
+
+        Returns
+        -------
+        tuple[list[SampleSite], dict[int, SampleSite]]
+            The sites performed outside every traversal and loop, in
+            order, and each stacked site keyed by the position, among all
+            the run's events, of its first occurrence.
+
+        Raises
+        ------
+        ValueError
+            If a stacked site's occurrences do not fill a rectangular
+            layout, as when an inner loop's trip count differs between
+            iterations of an outer one.
+        """
+        occurrences = SiteOccurrences()
+        plain: list[SampleSite] = []
+        groups: dict[str, list[tuple[tuple[int, ...], TraceEvent, SampleSite]]] = {}
+        for event, site in zip(draws, recorded, strict=True):
+            if not event.iterations:
+                plain.append(site)
+                continue
+            index = occurrences.at(site.name, event.iterations, "trace")
+            assert isinstance(index, tuple)
+            groups.setdefault(site.name, []).append((index, event, site))
+        first_position = {
+            id(event): position for position, event in enumerate(self._recorder.events)
+        }
+        stacked: dict[int, SampleSite] = {}
+        for name, group in groups.items():
+            sites = [site for _, _, site in group]
+            first = sites[0]
+            value = stacked_occurrences(
+                name,
+                [index for index, _, _ in group],
+                [site.value for site in sites],
+                self._run_axes[name],
+            )
+            addresses = {event.address for _, event, _ in group}
+            weights = [
+                item.weight for item in run.contributions if item.key in addresses
+            ]
+            log_prob = first.log_prob if not weights else weights[0]
+            for weight in weights[1:]:
+                log_prob = log_prob + weight
+            stacked[first_position[id(group[0][1])]] = SampleSite(
+                name=name,
+                morphism=first.morphism,
+                value=value,
+                log_prob=log_prob,
+                is_observed=any(site.is_observed for site in sites),
+                is_deterministic=all(site.is_deterministic for site in sites),
+                sampleable=None,
+                address=first.address,
+                metadata=dict(first.metadata),
+            )
+        return plain, stacked
 
     @property
     def run_axes(self) -> dict[str, bool]:
@@ -475,9 +658,18 @@ class TraceHandler(EffectHandler):
         )
 
     def _record_step(
-        self, run: RunContext, event: TraceEvent, sites: dict[str, SampleSite]
+        self,
+        run: RunContext,
+        event: TraceEvent,
+        sites: dict[str, SampleSite],
+        steps: SiteOccurrences,
+        pending: dict[str, list[tuple[tuple[int, ...], SampleSite]]],
     ) -> None:
         """Record one let or score step from its trace event.
+
+        A binding a loop's body makes once per iteration is one stacked
+        binding, as the loop's sites are: its occurrences are gathered in
+        ``pending`` and stacked once the run's events are read.
 
         Parameters
         ----------
@@ -487,18 +679,19 @@ class TraceHandler(EffectHandler):
             The recorded request and answer.
         sites : dict[str, SampleSite]
             The run's sites, which the binding joins.
+        steps : SiteOccurrences
+            Where each binding made in a loop falls among its occurrences.
+        pending : dict[str, list[tuple[tuple[int, ...], SampleSite]]]
+            The occurrences of each binding made in a loop, by name.
         """
         step = self._steps[event.instance]
         assert isinstance(step.spec, Let | Score)
         name = step.spec.name
-        suffix = ""
-        if step.scanned:
-            # A binding a scan's step makes once per position is
-            # recorded per occurrence, as its sites are.
-            occurrence = self._occurrences.get(event.instance, 0)
-            self._occurrences[event.instance] = occurrence + 1
-            suffix = f"@{occurrence}"
-            name = f"{name}{suffix}"
+        index: tuple[int, ...] = ()
+        if event.iterations:
+            occurrence = steps.at(name, event.iterations, "trace")
+            assert isinstance(occurrence, tuple)
+            index = occurrence
         value = event.result
         if step.kind != "score" and isinstance(value, tuple | list):
             # A let binding a tuple holds a product of values, and one
@@ -513,15 +706,24 @@ class TraceHandler(EffectHandler):
         else:
             log_prob = torch.zeros((), device=value.device)
         self._run_axes[name] = run.carries_run_axis(step.program, step.spec.name)
-        sites[name] = SampleSite(
+        site = SampleSite(
             name=name,
             morphism=None,
             value=value,
             log_prob=log_prob,
             is_deterministic=True,
             address=event.address,
-            units=self._step_units(run, step, event, suffix),
+            units=self._step_units(
+                run, step, event, "".join(f"[{position}]" for position in index)
+            ),
         )
+        if not index:
+            sites[name] = site
+            return
+        if name not in pending:
+            # The stacked binding keeps the place of its first occurrence.
+            sites[name] = site
+        pending.setdefault(name, []).append((index, site))
 
     @staticmethod
     def _step_units(
@@ -539,7 +741,8 @@ class TraceHandler(EffectHandler):
             The host part's recorded request, whose argument is the
             environment the step read.
         occurrence : str
-            The suffix of the step's occurrence under a scan.
+            The index of the step's occurrence in a loop, ``"[<n>]"`` per
+            level, or empty outside every loop.
 
         Returns
         -------
@@ -558,9 +761,7 @@ class TraceHandler(EffectHandler):
                 value[0] if run.carries_run_axis(step.program, name) else value
             )
         factorization = spec.units
-        conditions = run.conditions(
-            (lambda name: f"{name}{occurrence}") if occurrence else None
-        )
+        conditions = run.conditions()
         if not conditions.unconditioned and factorization.under is not None:
             factorization = factorization.under(conditions)
         return (
@@ -629,4 +830,4 @@ class TraceHandler(EffectHandler):
         return total
 
 
-__all__ = ["TraceHandler"]
+__all__ = ["TraceHandler", "stacked_occurrences"]

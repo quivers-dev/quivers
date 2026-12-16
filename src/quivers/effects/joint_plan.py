@@ -81,12 +81,20 @@ from quivers.effects.interpreter import (
     host_value,
 )
 from quivers.effects.program_module import INPUT_NAME, HostStep, ProgramKernel
-from quivers.qiec.builtins import COMPUTE_APPLY, RANDOM_SAMPLE, SCORE_ADD
-from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch
+from quivers.effects.sites import draw_rank
+from quivers.qiec.builtins import (
+    COMPUTE_APPLY,
+    RANDOM_SAMPLE,
+    SCORE_ADD,
+    occurrence_value,
+)
+from quivers.qiec.evaluator import EvaluationError, RuntimeTypeMismatch, trip_count
+from quivers.qiec.tensor_kernels import literal_extent
 from quivers.qiec.terms import (
     Bind,
     Computation,
     Local,
+    Loop,
     Perform,
     Projection,
     Return,
@@ -218,6 +226,7 @@ class _Evaluation:
         "events",
         "scores",
         "total",
+        "positions",
     )
 
     def __init__(
@@ -234,12 +243,19 @@ class _Evaluation:
         self.clamped = clamped
         self.fixed = fixed
         # The trace's events in order: a site's label and its density, or
-        # a let or score step and its value.
-        self.events: list[tuple[str, HostStep | None, torch.Tensor | object]] = []
+        # a let or score step and its value, each with the iteration of
+        # every enclosing loop.
+        self.events: list[
+            tuple[str, HostStep | None, torch.Tensor | object, tuple[int, ...]]
+        ] = []
         # The contributions of each score step, by the step's position.
         self.scores: dict[int, list[torch.Tensor]] = {}
         # The accumulator's running total, folded as the machine folds it.
         self.total: object = 0.0
+        # The iteration each enclosing loop is at, outermost first: a
+        # site's occurrence there, as the machine counts occurrences of a
+        # site performed once per iteration.
+        self.positions: list[int] = []
 
 
 class _Instruction(ABC):
@@ -305,7 +321,7 @@ class _Compute(_Instruction):
             result = state.steps.pure(step)(argument)
         slots[self.target] = _checked(result, f"host step {step.position}")
         if self.traced:
-            state.events.append(("step", step, result))
+            state.events.append(("step", step, result, tuple(state.positions)))
 
 
 class _BoundDraw:
@@ -334,6 +350,28 @@ class _BoundDraw:
         self.morphism = morphism
         self.input = input
         self.parts = parts
+
+    @property
+    def draw_rank(self) -> int:
+        """The rank of one draw, as the machine's sampleable states it.
+
+        Returns
+        -------
+        int
+            The rank of one draw of the morphism.
+        """
+        return draw_rank(self.morphism)
+
+    @property
+    def rows(self) -> int:
+        """How many leading axes of a draw are its rows.
+
+        Returns
+        -------
+        int
+            One, the batch rows, which a stacked value keeps first.
+        """
+        return 1
 
     def log_prob(self, value: torch.Tensor) -> torch.Tensor:
         """Score a value under the morphism at the input.
@@ -495,8 +533,18 @@ class _Sample(_Instruction):
         EvaluationError
             If the site's sampleable has no ``log_prob``.
         """
+        index = tuple(state.positions)
         if self.label in state.fixed:
-            value = _checked(state.fixed[self.label], f"intervention {self.label!r}")
+            fixed = state.fixed[self.label]
+            if index:
+                fixed = occurrence_value(
+                    fixed,
+                    index,
+                    state.slots[self.sampleable],
+                    self.label,
+                    "intervention",
+                )
+            value = _checked(fixed, f"intervention {self.label!r}")
             state.steps.run.fixed.add(self.label)
             state.slots[self.target] = value
             state.events.append(
@@ -504,11 +552,15 @@ class _Sample(_Instruction):
                     "site",
                     None,
                     (self.label, torch.zeros((), device=state.steps.x.device)),
+                    index,
                 )
             )
             return
-        value = _checked(state.clamped[self.label], f"observation {self.label!r}")
         sampleable = state.slots[self.sampleable]
+        given = state.clamped[self.label]
+        if index:
+            given = occurrence_value(given, index, sampleable, self.label, "condition")
+        value = _checked(given, f"observation {self.label!r}")
         log_prob = getattr(sampleable, "log_prob", None)
         if not callable(log_prob):
             raise EvaluationError(
@@ -517,7 +569,9 @@ class _Sample(_Instruction):
         weight = log_prob(value)
         state.total = _ADD(state.total, weight)
         state.slots[self.target] = value
-        state.events.append(("site", None, (self.label, torch.as_tensor(weight))))
+        state.events.append(
+            ("site", None, (self.label, torch.as_tensor(weight)), index)
+        )
 
 
 class _ScoreAdd(_Instruction):
@@ -552,6 +606,88 @@ class _ScoreAdd(_Instruction):
         state.total = _ADD(state.total, weight)
         state.scores.setdefault(self.position, []).append(torch.as_tensor(weight))
         state.slots[self.target] = None
+
+
+class _Loop(_Instruction):
+    """A loop whose body is a compiled chain run once per iteration.
+
+    Each iteration binds the carry and the position, runs the body's
+    instructions, and takes the body's result as the next carry; the
+    loop's result is the last carry. A site the body reaches is one
+    stacked site, read at the iteration's entry of its given value, as
+    the machine reads it.
+
+    Parameters
+    ----------
+    target : int
+        The slot of the loop's result.
+    carry : int
+        The slot of the carry binder.
+    position : int
+        The slot of the position binder.
+    initial : int
+        The slot of the initial carry.
+    trips : int | tuple[int]
+        The slot of the run-time trip count, or the literal extent as a
+        one-tuple.
+    body : tuple[_Instruction, ...]
+        The body's instructions.
+    result : int
+        The slot of the body's result.
+    """
+
+    __slots__ = ("carry", "position", "initial", "trips", "body", "result")
+
+    def __init__(
+        self,
+        target: int,
+        carry: int,
+        position: int,
+        initial: int,
+        trips: int | tuple[int],
+        body: tuple[_Instruction, ...],
+        result: int,
+    ) -> None:
+        super().__init__(target)
+        self.carry = carry
+        self.position = position
+        self.initial = initial
+        self.trips = trips
+        self.body = body
+        self.result = result
+
+    def execute(self, state: _Evaluation) -> None:
+        """Run the body once per iteration and bind the last carry.
+
+        Parameters
+        ----------
+        state : _Evaluation
+            The evaluation.
+
+        Raises
+        ------
+        EvaluationError
+            If the run-time trip count is not a nonnegative integer.
+        """
+        slots = state.slots
+        if isinstance(self.trips, tuple):
+            (trips,) = self.trips
+        else:
+            trips = trip_count(slots[self.trips])
+        slots[self.carry] = slots[self.initial]
+        positions = state.positions
+        positions.append(0)
+        body = self.body
+        # The machine's positions are integer scalars, as its loops bind them.
+        indices = torch.arange(trips, device=state.steps.x.device)
+        for iteration in range(trips):
+            positions[-1] = iteration
+            slots[self.position] = indices[iteration]
+            for instruction in body:
+                instruction.execute(state)
+            slots[self.carry] = slots[self.result]
+        positions.pop()
+        slots[self.target] = slots[self.carry]
 
 
 class _Copy(_Instruction):
@@ -741,14 +877,16 @@ class _Compiler:
         """
         if isinstance(first, Return):
             return self.bind_value(binder, first.value)
+        if isinstance(first, Loop):
+            return self.loop(binder, first)
         if not isinstance(first, Perform):
-            return f"the program performs a {type(first).__name__} (a scan)"
+            return f"the program performs a {type(first).__name__}"
         request = first.request
         if request.operation == COMPUTE_APPLY and request.instance in self.steps:
             step = self.steps[request.instance]
             (environment,) = request.arguments
-            if step.scanned or not isinstance(environment, TupleValue):
-                return f"host step {step.position} runs per scan position"
+            if not isinstance(environment, TupleValue):
+                return f"host step {step.position} reads no environment tuple"
             reads = tuple(self.read(item) for item in environment.items)
             if any(read is None for read in reads):
                 return f"host step {step.position} reads a value outside the chain"
@@ -765,7 +903,7 @@ class _Compiler:
             site, sampleable = request.arguments
             source = self.read(sampleable)
             if not isinstance(site, SiteValue) or source is None:
-                return "a site is reached once per scan position"
+                return "a site's label or sampleable is not bound in the chain"
             self.labels.append(site.label)
             self.instructions.append(_Sample(self.slot(binder), site.label, source))
             return None
@@ -781,6 +919,69 @@ class _Compiler:
             self.instructions.append(_ScoreAdd(self.slot(binder), source, path[1]))
             return None
         return f"the program performs {request.operation} outside its host steps"
+
+    def loop(self, binder: Local, loop: Loop) -> str | None:
+        """Compile a loop that carries one value and collects nothing.
+
+        Parameters
+        ----------
+        binder : Local
+            The local the loop's result binds.
+        loop : Loop
+            The loop.
+
+        Returns
+        -------
+        str | None
+            ``None`` when compiled, else why it cannot be.
+        """
+        if loop.collect:
+            return "the program performs a loop that collects its results"
+        if len(loop.binders) != 2:
+            return "the program performs a loop over more than one carry"
+        initial = self.read(loop.initial)
+        if initial is None:
+            return "a loop's initial carry is not bound in the chain"
+        trips: int | tuple[int]
+        if loop.count is not None:
+            count = self.read(loop.count)
+            if count is None:
+                return "a loop's trip count is not bound in the chain"
+            trips = count
+        else:
+            assert loop.extent is not None
+            extent = literal_extent(loop.extent)
+            if extent is None:
+                return "a loop's extent is not a literal"
+            trips = (extent,)
+        carry_local, position_local = loop.binders
+        carry = self.slot(carry_local)
+        position = self.slot(position_local)
+        outer = self.instructions
+        self.instructions = []
+        try:
+            term: Computation = loop.body
+            while isinstance(term, Bind):
+                reason = self.bind(term.binder, term.first)
+                if reason is not None:
+                    return reason
+                term = term.then
+            if not isinstance(term, Return):
+                return f"a loop's body ends in a {type(term).__name__}, not a return"
+            result = self.read(term.value)
+            if result is None:
+                result_local = Local(name=f"{carry_local.name}$next", type=carry_local.type)
+                reason = self.bind_value(result_local, term.value)
+                if reason is not None:
+                    return reason
+                result = self.slots[result_local]
+            body = tuple(self.instructions)
+        finally:
+            self.instructions = outer
+        self.instructions.append(
+            _Loop(self.slot(binder), carry, position, initial, trips, body, result)
+        )
+        return None
 
     def bind_value(self, binder: Local, value: Value) -> str | None:
         """Compile a bind of a value.
@@ -1061,11 +1262,13 @@ class JointPlan:
             Each binding's density, shape ``(1,)``, and their sum.
         """
         densities: dict[str, torch.Tensor] = {}
-        for kind, step, payload in state.events:
+        for kind, step, payload, _index in state.events:
             if kind == "site":
                 assert isinstance(payload, tuple)
                 label, weight = payload
-                densities[label] = weight
+                # A stacked site's density sums its occurrences', in order.
+                earlier = densities.get(label)
+                densities[label] = weight if earlier is None else earlier + weight
                 continue
             assert step is not None and isinstance(step.spec, Let | Score)
             if step.kind != "score" and isinstance(payload, tuple | list):
@@ -1280,8 +1483,9 @@ def prepare_joint(
         The plan, or why the program at these values is scored on the
         reference machine instead: an input of more than one run, a
         value that is not a tensor, a handler on the stack that does more
-        than fix sites, a site given no value, or an entry computation that is not a straight bind
-        chain (a program with a scan).
+        than fix sites, a site given no value, or an entry computation that
+        is not a bind chain of host steps, requests, and loops of such
+        chains.
 
     Raises
     ------
@@ -1315,12 +1519,11 @@ def prepare_joint(
         return f"the sites {missing} are given no value"
     axis = _RunAxis(program, {name: per_run_data.get(name, False) for name in data})
     for label, value in sites.items():
-        if "@" not in label:
-            axis.given(
-                program,
-                label,
-                _site_carries(kernel, label, _run_slice(kernel, label, value, 1, 0)),
-            )
+        axis.given(
+            program,
+            label,
+            _site_carries(kernel, label, _run_slice(kernel, label, value, 1, 0)),
+        )
     return JointPlan(
         program,
         kernel,

@@ -1385,11 +1385,16 @@ def substitute_computation(
             binders=tuple(
                 substitute_local(binder, substitution) for binder in computation.binders
             ),
-            extent=substitute_index(computation.extent, substitution),
+            extent=None
+            if computation.extent is None
+            else substitute_index(computation.extent, substitution),
             initial=substitute_value(computation.initial, substitution),
             body=substitute_computation(computation.body, substitution),
             collect=computation.collect,
             result_type=substitute_type(computation.result_type, substitution),
+            count=None
+            if computation.count is None
+            else substitute_value(computation.count, substitution),
         )
     raise TypeError(f"unknown computation term {computation!r}")
 

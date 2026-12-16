@@ -17,7 +17,25 @@ import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.morphisms import ContinuousMorphism, MarginalizedFactor
+from quivers.continuous.spaces import ContinuousSpace
 from quivers.continuous.parameter_parts import ParameterParts, PartsDensity
+
+
+def draw_rank(morphism: ContinuousMorphism) -> int:
+    """The rank of one draw from a morphism: its batch rows, then its codomain.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism
+        The morphism drawn from.
+
+    Returns
+    -------
+    int
+        Two for a continuous codomain, one draw of ``dim`` entries per
+        row; one for a finite one, an index per row.
+    """
+    return 2 if isinstance(morphism.codomain, ContinuousSpace) else 1
 
 
 class TorchSampleable(ValueModel):
@@ -107,6 +125,30 @@ class TorchSampleable(ValueModel):
             raise TypeError("sampleable input must be a torch.Tensor")
         if not isinstance(self.raw_morphism, ContinuousMorphism):
             raise TypeError("the raw sampleable morphism must be a ContinuousMorphism")
+
+    @property
+    def draw_rank(self) -> int:
+        """The rank of one draw: its batch rows, then the codomain's axis.
+
+        Returns
+        -------
+        int
+            Two for a continuous codomain, one draw of ``dim`` entries per
+            row; one for a finite one, an index per row.
+        """
+        return draw_rank(self.morphism)
+
+    @property
+    def rows(self) -> int:
+        """How many leading axes of a draw are its rows.
+
+        Returns
+        -------
+        int
+            One: a draw's leading axis holds one value per batch row, and
+            a stacked site's value keeps it before its occurrence axes.
+        """
+        return 1
 
     def rsample(self) -> torch.Tensor:
         """Draw a reparameterised sample.
@@ -210,4 +252,4 @@ class TorchSampleable(ValueModel):
         return self.raw_morphism.log_prob(self.input, value)
 
 
-__all__ = ["TorchSampleable"]
+__all__ = ["TorchSampleable", "draw_rank"]

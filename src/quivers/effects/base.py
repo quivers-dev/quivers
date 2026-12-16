@@ -38,6 +38,7 @@ from typing import Self
 import didactic.api as dx
 import torch
 
+from quivers.qiec.builtins import SiteOccurrences
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 
@@ -270,16 +271,15 @@ class RunContext(QiecModel):
         The learned parameters of the program's morphisms by qualified
         name, as the parameter store answers them.
     observations
-        The run's observations at declared sites, by site label. A checked
-        finite law may observe a typed structured value.
+        The run's observations at declared sites, by site label, and an
+        observation a loop's body binds by its label and its occurrence's
+        index. A checked finite law may observe a typed structured value.
     supplied
         Values standing in for let bindings, by name, which their steps
         read rather than compute.
     occurrences
-        How many times the run has reached each site a scan reaches once
-        per position, by label.
-    reached
-        The addresses ``"<label>@<n>"`` of the occurrences reached.
+        Where each observation a loop's body binds falls among its site's
+        occurrences, counted as the handlers count them.
     run_index
         The position of this run among the runs of one call: an input of
         ``B`` rows runs the program once per row, ``0`` to ``B - 1``.
@@ -328,17 +328,15 @@ class RunContext(QiecModel):
     parameters: dict[str, torch.Tensor] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    observations: dict[str, torch.Tensor | RuntimeConstructor | str | None] = dx.field(
-        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
+    observations: dict[
+        str | tuple[str, tuple[int, ...]],
+        torch.Tensor | RuntimeConstructor | str | None,
+    ] = dx.field(default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY)
     supplied: dict[str, torch.Tensor] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    occurrences: dict[str, int] = dx.field(
-        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
-    reached: set[str] = dx.field(
-        default_factory=set, opaque=True, extras=OPAQUE_BY_IDENTITY
+    occurrences: SiteOccurrences = dx.field(
+        default_factory=SiteOccurrences, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     run_index: int = 0
     runs: int = 1
@@ -386,16 +384,8 @@ class RunContext(QiecModel):
         assert isinstance(label, str)
         self.fixed.add(label)
 
-    def conditions(
-        self, occurrence: Callable[[str], str] | None = None
-    ) -> RunConditions:
+    def conditions(self) -> RunConditions:
         """What the run does to the factors of a score.
-
-        Parameters
-        ----------
-        occurrence : Callable[[str], str] or None
-            From a site's label to the address a step of a scan reads it
-            at; ``None`` for a step outside any scan.
 
         Returns
         -------
@@ -403,14 +393,7 @@ class RunContext(QiecModel):
             The responses fixed, by the names a step reads them under, and
             the subsets of the subsampled plates.
         """
-        if occurrence is None:
-            fixed = frozenset(self.fixed)
-        else:
-            bases = {label.rpartition("@")[0] for label in self.fixed}
-            fixed = frozenset(
-                name for name in bases if name and occurrence(name) in self.fixed
-            )
-        return RunConditions(fixed=fixed, subsets=dict(self.subsamples))
+        return RunConditions(fixed=frozenset(self.fixed), subsets=dict(self.subsamples))
 
     def key_of(self, request: RuntimeRequest) -> SiteKey:
         """The address of the site a request belongs to.

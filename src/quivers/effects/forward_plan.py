@@ -75,6 +75,8 @@ from quivers.effects.joint_plan import (
     joint_signature,
 )
 from quivers.effects.sites import TorchSampleable
+from quivers.effects.trace_handler import stacked_occurrences
+from quivers.qiec.builtins import occurrence_value
 from quivers.qiec.evaluator import EvaluationError
 from quivers.effects.program_module import ProgramKernel
 from quivers.qiec.terms import (
@@ -134,7 +136,7 @@ class _ForwardEvaluation(_Evaluation):
         machine's draw handler scores it.
     """
 
-    __slots__ = ("sites", "densities", "score_draws")
+    __slots__ = ("sites", "densities", "score_draws", "occurrences")
 
     def __init__(
         self,
@@ -152,6 +154,9 @@ class _ForwardEvaluation(_Evaluation):
         # The log density of each given site's value, by label.
         self.densities: dict[str, torch.Tensor] = {}
         self.score_draws = score_draws
+        # Each occurrence of a site a loop's body reaches, by label: the
+        # iteration of every enclosing loop and the value taken there.
+        self.occurrences: dict[str, list[tuple[tuple[int, ...], torch.Tensor]]] = {}
 
 
 def _drawn(sampleable: object) -> torch.Tensor:
@@ -224,14 +229,24 @@ class _ForwardSample(_Instruction):
         """
         assert isinstance(state, _ForwardEvaluation)
         label = self.label
+        # Inside a loop the site is one stacked site, whose given value is
+        # read at this iteration's entry.
+        index = tuple(state.positions)
         if label in state.fixed:
-            value = _checked(state.fixed[label], f"intervention {label!r}")
+            fixed = state.fixed[label]
+            if index:
+                fixed = occurrence_value(
+                    fixed, index, state.slots[self.sampleable], label, "intervention"
+                )
+            value = _checked(fixed, f"intervention {label!r}")
             state.steps.run.fixed.add(label)
             assert isinstance(value, torch.Tensor)
         elif label in state.steps.run.observations:
             given = state.steps.run.observations[label]
-            value = _checked(given, f"observation {label!r}")
             sampleable = state.slots[self.sampleable]
+            if index:
+                given = occurrence_value(given, index, sampleable, label, "condition")
+            value = _checked(given, f"observation {label!r}")
             log_prob = getattr(sampleable, "log_prob", None)
             if not callable(log_prob):
                 raise EvaluationError(
@@ -241,7 +256,9 @@ class _ForwardSample(_Instruction):
             # refuses one outside the family's support.
             density = log_prob(value)
             assert isinstance(density, torch.Tensor)
-            state.densities[label] = density
+            # A stacked site's density sums its occurrences', in order.
+            earlier = state.densities.get(label)
+            state.densities[label] = density if earlier is None else earlier + density
             assert isinstance(value, torch.Tensor)
         else:
             sampleable = state.slots[self.sampleable]
@@ -250,8 +267,14 @@ class _ForwardSample(_Instruction):
                 # The machine's draw handler scores every draw, which
                 # refuses a draw its family's density does not accept.
                 cast(TorchSampleable | _BoundDraw, sampleable).log_prob(value)
-        state.sites[label] = value
         state.slots[self.target] = value
+        if index:
+            if label not in state.occurrences:
+                # The stacked site keeps the place of its first occurrence.
+                state.sites[label] = value
+            state.occurrences.setdefault(label, []).append((index, value))
+            return
+        state.sites[label] = value
 
 
 class _ForwardCompiler(_Compiler):
@@ -493,8 +516,9 @@ class ForwardPlan:
         self._fixed = tuple(label for label, _ in signature[2])
         self._checked = False
         self._ran_axis = axis
-        # The names of the let bindings among a run's sites.
-        self._bindings: set[str] = set()
+        # The let bindings among a run's sites, each with the program
+        # that binds it.
+        self._bindings: dict[str, MonadicProgram] = {}
         self._mapped_checked: set[tuple[bool, ...]] = set()
 
     @property
@@ -732,7 +756,7 @@ class ForwardPlan:
             return value
 
         carried = {
-            label: axis.carries(program, label)
+            label: axis.carries(self._bindings[label], label)
             if label in self._bindings
             else axis.site(label)
             for label in sites
@@ -828,6 +852,7 @@ class ForwardPlan:
             raises.
         """
         kernel = self._kernel
+        program = self._program
         run_sites = {
             label: _run_slice(kernel, label, values[label], 1, 0)
             for label in self._sites
@@ -893,8 +918,10 @@ class ForwardPlan:
         )
         for instruction in self._instructions:
             instruction.execute(state)
-        # The let bindings a trace records as deterministic sites.
-        for kind, step, result in state.events:
+        # The let bindings a trace records as deterministic sites; one a
+        # loop's body binds is stacked over its occurrences, as a site is.
+        lets: dict[str, list[tuple[tuple[int, ...], torch.Tensor]]] = {}
+        for kind, step, result, index in state.events:
             if (
                 kind == "step"
                 and step is not None
@@ -902,10 +929,37 @@ class ForwardPlan:
                 and step.spec is not None
                 and isinstance(result, torch.Tensor)
             ):
-                state.sites[step.spec.name] = result
-                self._bindings.add(step.spec.name)
+                name = step.spec.name
+                self._bindings[name] = step.program
+                if not index:
+                    state.sites[name] = result
+                    continue
+                if name not in lets:
+                    state.sites[name] = result
+                lets.setdefault(name, []).append((index, result))
+        for name, group in lets.items():
+            state.sites[name] = cast(
+                torch.Tensor,
+                stacked_occurrences(
+                    name,
+                    [index for index, _ in group],
+                    [value for _, value in group],
+                    axis.carries(self._bindings[name], name),
+                ),
+            )
+        for label, group in state.occurrences.items():
+            # A draw leads with its rows, which the stacked value keeps
+            # first.
+            state.sites[label] = cast(
+                torch.Tensor,
+                stacked_occurrences(
+                    label,
+                    [index for index, _ in group],
+                    [value for _, value in group],
+                    True,
+                ),
+            )
         output = _read_result(self._compiler, self._result, slots)
-        program = self._program
         if program._return_is_single:
             assert isinstance(output, torch.Tensor)
             return output, state.sites, state.densities
@@ -943,8 +997,8 @@ def prepare_forward(
         The plan, or why the program at these values runs on the
         reference machine instead: an input of more than one run, a
         value that is not a tensor, a handler on the stack that does more
-        than fix sites, a site given at an occurrence of a scan, or an
-        entry computation that is not a straight bind chain.
+        than fix sites, or an entry computation that is not a bind chain
+        of host steps, requests, and loops of such chains.
 
     Raises
     ------
@@ -964,8 +1018,6 @@ def prepare_forward(
     if reason is not None:
         return reason
     sites, supplied, data = _split_observations(program, values)
-    if any("@" in label for label in sites):
-        return "a value is given at an occurrence of a scanned site"
     per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     compiler = _ForwardCompiler(kernel)

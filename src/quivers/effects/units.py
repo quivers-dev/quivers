@@ -35,8 +35,9 @@ class SiteUnits(ValueModel):
     environment : dict[str, torch.Tensor]
         The run's values the factorization reads.
     occurrence : str
-        The suffix of the site's occurrence, ``"@<n>"`` for a score a scan
-        reaches once per position, else empty.
+        The index of the score's occurrence, ``"[<n>]"`` per enclosing
+        loop, for a score a loop's body makes once per iteration, else
+        empty.
     """
 
     factorization: UnitFactorization = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
