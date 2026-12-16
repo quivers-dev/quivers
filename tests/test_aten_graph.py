@@ -137,6 +137,32 @@ def test_a_branch_on_data_is_guarded() -> None:
     assert graph.run([torch.full((3,), -2.0)]) is None
 
 
+def test_dynamic_index_shape_is_guarded_before_using_the_recorded_view() -> None:
+    generator = torch.Generator().manual_seed(13)
+
+    def function(mask: torch.Tensor, values: torch.Tensor) -> tuple[torch.Tensor]:
+        noise = torch.rand(values.shape, generator=generator)
+        indices = mask.nonzero().flatten()
+        return ((values + noise).index_select(0, indices),)
+
+    mask = torch.tensor([True, False, True, False])
+    values = torch.arange(4.0)
+    graph, _ = record_graph(function, (mask, values))
+    changed = torch.tensor([True, True, True, False])
+    state = generator.get_state()
+    assert graph.run((changed, values)) is None
+    assert torch.equal(generator.get_state(), state)
+
+    same_size = torch.tensor([False, True, False, True])
+    actual = graph.run((same_size, values))
+    final_state = generator.get_state()
+    assert actual is not None
+    generator.set_state(state)
+    expected = function(same_size, values)
+    torch.testing.assert_close(actual[0], expected[0], atol=0, rtol=0)
+    assert torch.equal(generator.get_state(), final_state)
+
+
 def test_boolean_guards_can_read_different_singleton_shapes() -> None:
     def function(position: torch.Tensor) -> tuple[torch.Tensor]:
         first = bool(position[:1] > 0)

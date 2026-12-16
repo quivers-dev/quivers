@@ -26,6 +26,8 @@ function's tensor inputs:
    when the graph was recorded. When one differs the function would have
    taken another path, so the call runs the function itself, which takes
    that path, raises the error it raises, or returns what it returns.
+   A data-dependent output shape is checked before any operation can
+   use the sizes recorded for that output.
 3. **Draws.** A random draw is replayed at every call with its generator
    (the default one when the function used it), in the order the function
    draws, so a replay consumes the generator as the function does and draws
@@ -706,8 +708,8 @@ class AtenGraph:
 
     Parameters
     ----------
-    code : Callable[..., tuple[torch.Tensor, ...]]
-        The generated straight-line function.
+    code : Callable[..., tuple[torch.Tensor, ...] | None]
+        The straight-line function, which can exit on a changed output shape.
     live : tuple[torch.Tensor, ...]
         Tensors the generated function reads by reference on every call
         (those that require a gradient), after the inputs.
@@ -733,7 +735,7 @@ class AtenGraph:
 
     def __init__(
         self,
-        code: Callable[..., tuple[torch.Tensor, ...]],
+        code: Callable[..., tuple[torch.Tensor, ...] | None],
         live: tuple[torch.Tensor, ...],
         held: tuple[tuple[torch.Tensor, int], ...],
         outputs: int,
@@ -1073,20 +1075,22 @@ class _Line:
 
     Parameters
     ----------
-    target : str
-        The name it binds.
+    target : str or None
+        The name it binds, if any.
     code : str
         Its text.
     uses : set[str]
         The names it reads.
     effect : bool
         Whether it must run when nothing reads its target: an in-place
-        update, or a draw that advances a generator.
+        update, a draw, or a check that can end the replay.
     """
 
     __slots__ = ("target", "code", "uses", "effect")
 
-    def __init__(self, target: str, code: str, uses: set[str], effect: bool) -> None:
+    def __init__(
+        self, target: str | None, code: str, uses: set[str], effect: bool
+    ) -> None:
         self.target = target
         self.code = code
         self.uses = uses
@@ -1197,6 +1201,33 @@ def _same_value(
     if isinstance(chosen, torch.Tensor) and _layout_of(chosen) == _layout_of(result):
         return chosen
     return None
+
+
+_ADVANCED_INDEX = frozenset({_aten("index", "Tensor"), _aten("index", "Tensor_out")})
+
+
+def _dynamic_shape(call: _Call) -> bool:
+    """Whether the recorded call can change shape with its operands' values.
+
+    Parameters
+    ----------
+    call : _Call
+        The operation and its recorded arguments.
+
+    Returns
+    -------
+    bool
+        Whether to check the result shape before replaying its uses.
+    """
+    if call.func in _ADVANCED_INDEX:
+        # Integer indices fix the result shape. A mask's number of true
+        # entries determines one of its extents.
+        indices = call.args[1] if len(call.args) > 1 else call.kwargs["indices"]
+        return any(
+            index.dtype in (torch.bool, torch.uint8)
+            for index in _tensors(cast(Argument, indices))
+        )
+    return torch.Tag.dynamic_output_shape in call.func.tags
 
 
 def _generate(
@@ -1438,6 +1469,17 @@ def _generate(
                 all(free(item) for item in _tensors(result)),
             )
 
+        if _dynamic_shape(call):
+            comparisons = [
+                f"{names[id(item)]}.shape != {tuple(item.shape)!r}"
+                for item in _tensors(result)
+            ]
+            if comparisons:
+                condition = " or ".join(comparisons)
+                lines.append(
+                    _Line(None, f"if {condition}: return None", {target}, True)
+                )
+
     uses = set()
     outputs = [text(tensor) for tensor in results]
     flags = [guard for guard in guards if isinstance(guard.value, bool)]
@@ -1468,11 +1510,11 @@ def _generate(
             kept.append(f"    {line.code}")
             live_names |= line.uses
     kept.reverse()
-    operations = sum(1 for line in kept if not line.startswith("    g ="))
+    operations = sum(1 for line in kept if not line.startswith(("    g =", "    if ")))
     kept.append(f"    return ({''.join(f'{item}, ' for item in returned)})")
     source = f"def graph({', '.join(parameters)}):\n" + "\n".join(kept) + "\n"
     exec(compile(source, "<aten graph>", "exec"), namespace)
-    code = cast(Callable[..., tuple[torch.Tensor, ...]], namespace["graph"])
+    code = cast(Callable[..., tuple[torch.Tensor, ...] | None], namespace["graph"])
     graph = AtenGraph(
         code,
         live,
