@@ -343,9 +343,10 @@ def test_van_der_pol_with_large_stiffness() -> None:
     np.testing.assert_allclose(result[:, 0], reference[:, 0], atol=1e-5)
 
 
-def test_times_gradient_of_a_fixed_step_solution() -> None:
+@pytest.mark.parametrize("substeps", [1, 4])
+def test_times_gradient_of_a_fixed_step_solution(substeps: int) -> None:
     times = torch.tensor([0.0, 0.7, 1.9, 3.0], requires_grad=True)
-    method = Method(tableau=tableau_named("rk4"), adaptive=False, substeps=4)
+    method = Method(tableau=tableau_named("rk4"), adaptive=False, substeps=substeps)
     initial = torch.from_numpy(_INITIAL)
     (gradient,) = torch.autograd.grad(
         integrate(_field, initial, times, _PARAMETERS, method).sum(), times
