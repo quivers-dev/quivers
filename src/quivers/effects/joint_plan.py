@@ -173,6 +173,15 @@ def joint_signature(
     TypeError
         If a value is not a tensor.
     """
+    return _joint_signature(x, values, fixed_site_values() or {})
+
+
+def _joint_signature(
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    fixed: Mapping[str, torch.Tensor],
+) -> JointSignature:
+    """Describe a scoring layout using the fixed sites already read by the caller."""
     entries: list[tuple[str, TensorLayout]] = []
     for name, value in values.items():
         if not isinstance(value, torch.Tensor):
@@ -180,7 +189,6 @@ def joint_signature(
                 f"joint_signature: {name!r} is a {type(value).__name__}, not a tensor"
             )
         entries.append((name, _layout(value)))
-    fixed = fixed_site_values() or {}
     return (
         _layout(x),
         tuple(entries),
@@ -1454,6 +1462,11 @@ def _machine_obstacle(program: MonadicProgram) -> str | None:
     """
     if fixed_site_values() is None:
         return "handlers are on the stack"
+    return _program_obstacle(program)
+
+
+def _program_obstacle(program: MonadicProgram) -> str | None:
+    """Check the model and evaluator after checking the handler stack."""
     if not isinstance(program, MonadicProgram):
         return f"the model is a {type(program).__name__}, not a MonadicProgram"
     if _has_custom_joint(program):
@@ -1799,13 +1812,25 @@ def compiled_joint(
     TypeError
         If host data has the wrong element type.
     """
-    reason = _machine_obstacle(program)
+    return _scoring_plan(program, x, values, fixed_site_values())
+
+
+def _scoring_plan(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    values: Mapping[str, torch.Tensor],
+    fixed: Mapping[str, torch.Tensor] | None,
+) -> JointPlan | str:
+    """Find a plan with the same fixed sites its replay will use."""
+    if fixed is None:
+        return "handlers are on the stack"
+    reason = _program_obstacle(program)
     if reason is not None:
         return reason
-    for name, value in values.items():
-        if not isinstance(value, torch.Tensor):
-            return f"{name!r} is a {type(value).__name__}, not a tensor"
-    signature = joint_signature(x, values)
+    try:
+        signature = _joint_signature(x, values, fixed)
+    except TypeError as error:
+        return str(error).removeprefix("joint_signature: ")
     prepared = _PREPARED.get(program)
     if prepared is None:
         prepared = {}
@@ -1883,10 +1908,12 @@ class _CompiledEvaluator:
             The joint log density of each run, shape ``(B,)``.
         """
         values = _named_values(program, intermediates)
-        plan = compiled_joint(program, x, values)
+        fixed = fixed_site_values()
+        if fixed is None:
+            return REFERENCE_EVALUATOR.log_joint(program, x, values)
+        plan = _scoring_plan(program, x, values, fixed)
         if not isinstance(plan, JointPlan):
             return REFERENCE_EVALUATOR.log_joint(program, x, values)
-        fixed = fixed_site_values() or {}
         if evaluating():
             # Values carry a position axis the graph's guards cannot read.
             return plan.score(x, values, fixed)[1]
