@@ -174,7 +174,22 @@ def normalize_options(
 def _arity_error(
     spec: TensorKernelSpec, arities: frozenset[int], actual: int
 ) -> KernelTypeError:
-    """The diagnostic for an operand count outside the kernel's arities."""
+    """The diagnostic for an operand count outside the kernel's arities.
+
+    Parameters
+    ----------
+    spec : TensorKernelSpec
+        The kernel's declaration.
+    arities : frozenset[int]
+        The operand counts the declaration admits.
+    actual : int
+        The operand count at the call.
+
+    Returns
+    -------
+    KernelTypeError
+        The arity diagnostic naming the kernel and its operand slots.
+    """
     counts = " or ".join(str(count) for count in sorted(arities))
     names = ", ".join(operand.name for operand in spec.operands)
     return KernelTypeError(
@@ -453,11 +468,43 @@ def bound_kernel(
     order = tuple(declared.index(label) for label in sorted(declared))
 
     def apply(*padded: KernelOperand | None) -> KernelOutput:
+        """Run the implementation with the bound options.
+
+        Parameters
+        ----------
+        *padded : KernelOperand | None
+            The operands in declared order, with ``None`` in omitted slots.
+
+        Returns
+        -------
+        KernelOutput
+            The implementation's result in its output order.
+        """
         return implementation(template.rebound(operands=padded))
 
     kinds = tuple(operand.kind for operand in spec.operands)
 
     def call(*operands: HostOperand) -> KernelResult:
+        """Apply the bound kernel to host operands.
+
+        Parameters
+        ----------
+        *operands : HostOperand
+            The operands in declared order, excluding omitted optional slots.
+
+        Returns
+        -------
+        KernelResult
+            The kernel's result, with record fields in label order.
+
+        Raises
+        ------
+        KernelTypeError
+            If the declaration does not admit the operand count.
+        ValueError
+            If the implementation returns a different number of outputs than
+            the kernel declares.
+        """
         count = len(operands)
         if count not in arities:
             raise _arity_error(spec, arities, count)
@@ -521,6 +568,27 @@ def eager_kernel(name: str) -> Callable[..., KernelResult]:
     bindings: dict[tuple[tuple[str, HostOption], ...], Callable[..., KernelResult]] = {}
 
     def call(*operands: HostOperand, **given: HostOperand | str) -> KernelResult:
+        """Apply a kernel with the options written at the call.
+
+        Parameters
+        ----------
+        *operands : HostOperand
+            The operands passed by position.
+        **given : HostOperand | str
+            The remaining operands in declared order and options by name.
+
+        Returns
+        -------
+        KernelResult
+            The bound kernel's result.
+
+        Raises
+        ------
+        TypeError
+            If a named operand is a string or an option is a tensor.
+        KernelTypeError
+            If the kernel refuses the option set or operand count.
+        """
         positional: list[HostOperand] = list(operands)
         if given:
             for operand_name in operand_names[len(operands) :]:
