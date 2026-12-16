@@ -553,7 +553,14 @@ Recording keeps the meaning of the eager run as follows:
 - **Exact identities read their operand.** Subtracting a positive zero, and multiplying or
   dividing by one, return the other operand exactly, negative zero and NaN included, so the
   replay reads the operand instead, unless a later update writes either. Adding zero is kept:
-  `-0.0 + 0.0` is `+0.0`.
+  `-0.0 + 0.0` is `+0.0`. A view, reshape, expansion, or permutation to the operand's own shape,
+  strides, and offset is an identity too, and graphs of the operations beneath transforms drop
+  these identities in the same way.
+- **Repeated calls are made once.** A call without effects that the run makes again on the same
+  values reads the first result. An update of memory the run did not make, or a change of autograd
+  state, ends the sharing for every call; an update of memory the run made ends it for the calls
+  that read that memory. Returned results are never shared, so the replay returns distinct
+  tensors wherever the run did.
 - **Settled checks are not repeated.** A constraint check whose answer the recorded calls already
   imply, such as the lower-triangular check of a Cholesky factor that the factorization produced,
   is recorded as settled rather than replayed.
@@ -633,7 +640,10 @@ A run of a checked program may reach different sites from one run to the next: a
 depth a draw decides reaches each site of its body once per level. A trace names a label reached
 once by itself and the occurrences of a label reached more than once `"<label>@<n>"`, in the order
 the run reaches them, as a replay addresses them; a score the program adds itself is the
-deterministic site `"score:<path>"`. The latent registry of such a program is read from a run
+deterministic site `"score:<path>"`. A site performed inside a loop is not numbered. An effectful
+`fold` or `scan` runs its step as a QIEC `Loop`, and a site the step performs is one stacked site,
+whose value has one leading occurrence axis per enclosing loop after the run axis, in the order the
+iterations run; a `let` or `score` the step binds is recorded the same way. The latent registry of such a program is read from a run
 (`LatentRegistry.from_trace`), and a run given values for a set of sites must reach exactly those:
 reaching another raises `MissingSiteValue`, and leaving one unreached is refused by the
 conditioning handler, so a sampler never scores a different set of sites without saying so.
@@ -978,11 +988,16 @@ is refused, since its occurrences would not number the positions.
 The compiled runtime compiles the same expansion for every scan, whatever its cell. The scanning
 program's `let h = scan(<step>, xs)` becomes a [`Scan`][quivers.continuous.Scan] step over the
 compiled step program, whose call of the cell becomes a [`Call`][quivers.continuous.Call] step. The
-program's encoding runs a scan as a recursive helper computation and a call as the callee's steps
-in a nested frame of the caller. A cell's input labels thus read the bindings the apply step names, and its sites
-are requests of the same run. A site inside a scan carries the address `"<site>@<n>"`, which a
-Python step computes from the run's occurrence count. Handlers, traces, and conditioning see the
-keys that the reference machine replays, and the two paths score one trajectory identically.
+program's encoding runs a scan as an inline QIEC `Loop` whose `count`, the sequence length, is read
+at run time, and a call as the callee's steps in a nested frame of the caller. A cell's input labels
+thus read the bindings the apply step names, and its sites are requests of the same run. A site
+inside a scan is one stacked site under its bare label, whose value has the shape
+`(batch, T, *event)`: the occurrence axis follows the run axis and is laid out in the order the
+loop visits the positions, so entry `[:, 0]` of a reversed scan's site is its draw at the last
+position. A value keyed `"<site>@<n>"` for such a site is refused. The compiled joint compiles the
+loop body once and runs it once per iteration, so one kernel serves every sequence length, and the
+reference machine's cost is linear in the trip count. Handlers, traces, and conditioning see the
+stacked site, and the encoding and the checked elaboration score one trajectory identically.
 
 No transpile target has a lowering that keeps the measure of a scan, since the sequence axis is not
 an object the module declares. The boundary refuses the scan with `scan:no-lowering:<cell>`.

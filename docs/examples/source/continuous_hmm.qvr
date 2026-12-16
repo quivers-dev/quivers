@@ -13,8 +13,8 @@
 #   s_t  ~ Normal(A s_{t-1} + a, diag exp(B s_{t-1} + b))
 #   o_t  ~ Normal(C s_t + c, diag exp(D s_t + d))
 #
-# The weights are point estimates; the states s@0, s@1, ... are the
-# latent sites, one per position.
+# The weights are point estimates; the states are one latent site s,
+# stacked over the positions.
 
 object Tick : Real 1
 object State : Real 2

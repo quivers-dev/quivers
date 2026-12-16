@@ -264,7 +264,7 @@ for runs, length in [(1, 1), (1, 5), (1, 9), (1, 12), (2, 7)]:
 
 ### Causality
 
-The mask is checked on the compiled runtime directly. Changing the tokens after position 4 of an eight-token sequence must leave the logits at positions 0 through 4 bit-for-bit unchanged, and must change the logits at positions 5 through 7. The logits at position `t` are recorded at the site `logits@t`.
+The mask is checked on the compiled runtime directly. Changing the tokens after position 4 of an eight-token sequence must leave the logits at positions 0 through 4 bit-for-bit unchanged, and must change the logits at positions 5 through 7. The logits are recorded at the stacked site `logits`, and entry `[:, t]` holds the logits at position `t`.
 
 ```python
 scramble(model, seed=2)
@@ -274,7 +274,7 @@ later[0, 5:] = torch.tensor([2, 2, 2])
 targets = torch.zeros_like(tokens)
 a = trace(model, onehot(tokens), observations={"next_token": targets})
 b = trace(model, onehot(later), observations={"next_token": targets})
-unchanged = [torch.equal(a.sites[f"logits@{t}"].value, b.sites[f"logits@{t}"].value) for t in range(8)]
+unchanged = [torch.equal(a.sites["logits"].value[:, t], b.sites["logits"].value[:, t]) for t in range(8)]
 print("logits unchanged by a change after position 4:", unchanged)
 assert all(unchanged[:5]) and not any(unchanged[5:])
 ```
@@ -310,7 +310,7 @@ def held_out_nll(model, data):
         recorded = trace(model, onehot(tokens), observations={"next_token": targets})
     total = 0.0
     for t in range(2, tokens.shape[1]):
-        logits = recorded.sites[f"logits@{t}"].value
+        logits = recorded.sites["logits"].value[:, t]
         total -= float(D.Categorical(logits=logits).log_prob(targets[:, t]).sum())
     return total / (tokens.shape[0] * (tokens.shape[1] - 2))
 

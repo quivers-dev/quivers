@@ -18,7 +18,8 @@ of hidden states either as a positional tensor or as a `{state_key: tensor}` dic
 `ScanMorphism` is the scan as a standalone morphism. Inside a
 [`MonadicProgram`][quivers.continuous.MonadicProgram], the compiler binds
 every scan with a [`Scan`][quivers.continuous.Scan] step instead, whose
-step's sites are sites of the program addressed `"<label>@<n>"`. A
+step's sites are sites of the program, each one stacked site under its
+label whose value has the shape `(batch, T, ...)`. A
 stochastic morphism cell draws at the scan's binding, and a program cell's
 sites keep their own labels. A program refuses a draw from a
 `ScanMorphism`.

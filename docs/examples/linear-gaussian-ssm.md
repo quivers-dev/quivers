@@ -63,7 +63,7 @@ o_t &= C s_t + c + r\, f_t, & f_t &\sim \mathcal{N}(0, I),
 \end{aligned}
 $$
 
-with half-Normal priors on the scales $q$ and $r$. The transition reads the concatenation $[u_t; s_{t-1}]$, so the learned weight of `transition` is the block matrix $[B\ A]$ and its bias is $b$. The weight and bias of `emission` are $C$ and $c$. Each input row is one run: a sequence of drivers, with the state path drawn at the sites `s@0`, `s@1`, and so on, and the observations `o` scored at every position.
+with half-Normal priors on the scales $q$ and $r$. The transition reads the concatenation $[u_t; s_{t-1}]$, so the learned weight of `transition` is the block matrix $[B\ A]$ and its bias is $b$. The weight and bias of `emission` are $C$ and $c$. Each input row is one run: a sequence of drivers, with the state path drawn at the stacked site `s`, of shape `(runs, T, 2)`, and the observations `o` scored at every position. The checked module that [`Program.run`][quivers.program.Program.run] replays addresses the state at position $t$ as `s@t`.
 
 The process noise is isotropic, $Q = q^2 I$, and so is the observation noise, $R = r^2 I$. With $A$, $B$, $b$, $C$, $c$, $q$, and $r$ fixed, the state path's posterior given the observations is Gaussian, and the smoother gives its means exactly. That is the check below: the program's posterior, sampled by [NUTS](../guides/inference-mcmc.md) (No-U-Turn Sampler), against the smoother.
 
@@ -168,7 +168,7 @@ given = {
     "q": torch.tensor([[Q]]),
     "r": torch.tensor([[R]]),
     "o": o.float()[None],
-    **{f"s@{t}": s[t].float()[None] for t in range(LENGTH)},
+    "s": s.float()[None],
 }
 got = float(model.log_joint(u.float()[None], given).detach()[0])
 expected = oracle(Q, R, u, s, o)
@@ -225,8 +225,8 @@ means, variances = smoother(u, o, A)
 wrong_means, _ = smoother(u, o, A.T)
 worst, rejected = 0.0, 0
 for t in range(LENGTH):
-    draws = result.samples[f"s@{t}"].reshape(-1, 2).double()
-    effective = result.ess[f"s@{t}"].reshape(-1).double()
+    draws = result.samples["s"][..., t, :].reshape(-1, 2).double()
+    effective = result.ess["s"][..., t, :].reshape(-1).double()
     for k in range(2):
         tolerance = 4.0 * math.sqrt(float(variances[t, k])) / math.sqrt(float(effective[k]))
         deviation = abs(float(draws[:, k].mean()) - float(means[t, k]))

@@ -979,8 +979,8 @@ with an `init=` label of its own.
 ### Cells
 
 A cell that is a stochastic morphism, `morphism cell : A * H -> H ~ Normal`, draws the next state at
-every position, at a site named by the scan's binding: `hidden@0`, `hidden@1`, and so on. The log
-joint is the log density of the whole trajectory,
+every position, at one site named by the scan's binding, `hidden`, stacked over the positions. The
+log joint is the log density of the whole trajectory,
 $\sum_t \log p(h_t \mid x_t, h_{t-1})$. A cell that is a deterministic morphism contributes no site.
 A cell may also be a program, whose steps run once per position under three rules.
 
@@ -992,12 +992,14 @@ A cell may also be a program, whose steps run once per position under three rule
    applying program cannot bind such a data input afterwards. A name the cell binds itself is local
    to the cell and is not visible after the scan. Gradients flow through the bindings the cell
    reads.
-2. **Sites.** Every site the step reaches is reached once per position. The $n$-th occurrence of a
-   site labeled `s` has the address `"s@n"`, counted from zero over the run, so for a single scan
-   $n$ is the $n$-th position the scan visits: position $n$ from the left, and position $T - 1 - n$
-   for a reversed scan over $T$ positions. A trace records `s@0`, `s@1`, and so on, and a replay, a
-   clamp, or a joint density addresses the sites by these keys. A `let` or `score` in a program cell
-   appears in a trace as `name@n`, and each position's `score` joins the log joint. The labels the
+2. **Sites.** Every site the step reaches is reached once per position, and is one stacked site
+   under its label. Its value has the shape `(batch, T, ...)`: the occurrence axis follows the batch
+   axis and lays the occurrences out in the order the scan visits the positions, so entry `[:, n]`
+   is position $n$ from the left, and position $T - 1 - n$ for a reversed scan over $T$ positions. A
+   trace records `s` at that shape, and a replay, a clamp, or a joint density addresses the site by
+   its bare label; a value keyed `"s@n"` for a scanned site is refused. A `let` or `score` in a
+   program cell appears in a trace as one stacked entry `name` of the same layout, and each
+   position's `score` joins the log joint. The labels the
    expansion makes derive from the binding the source writes. A morphism cell's draw is the binding
    itself, the chain's elements before the scan draw at `"<binding>$x_in"` (and
    `"<binding>$x_in_chain_<k>"` for a longer prefix), and a scan inside a longer chain or a branch
@@ -1010,20 +1012,19 @@ A cell may also be a program, whose steps run once per position under three rule
    program takes the whole sequence as its observation input `y`, with the position axis first: the
    checked elaboration types it `A[Fin <input>_extent, Fin ...]` when one position's value is
    `A[...]`. The compiled runtime takes a batch of sequences with the position axis after the batch
-   axis, `(batch, seq_len, ...)`. Entry `[:, t]` is the observation at position $t$, scored at site
-   `y@t`, or at `y@(T - 1 - t)` in a reversed scan, which reaches position $t$ that many visits
-   after its first. A single occurrence may instead be given as `y@n`, of shape `(batch, ...)`.
-   Giving a position twice, a value past the end of the sequence, or a value for the scan's final
-   state is refused, and the scanning program cannot also bind `y`.
+   axis, `(batch, seq_len, ...)`. Entry `[:, t]` is the observation at position $t$, in a reversed
+   scan as well, which reaches position $t$ after $T - 1 - t$ other visits. Giving a single
+   occurrence as `y@n`, a sequence shorter than the scan, or a value for the scan's final state is
+   refused, and the scanning program cannot also bind `y`.
 
-For a site reached once per position, the compiled runtime accepts `s@t` for a single
-position or `s` for the full sequence. A full sequence must have shape
+A value for a site reached once per position is the full sequence under `s`, of shape
 `(batch, seq_len, ...)`, as declared by an `additional_latents` entry of
 [`bayesian_lift_parameters`][quivers.inference.lifts.bayesian_lift_parameters].
 Passing only the final state under `s` raises a shape error.
 
-The reference machine replays one sequence at a time. If the site is reached more
-than once, identify each occurrence by `s@n`.
+[`Program.run`][quivers.program.Program.run] replays the checked module one sequence at a time,
+where the scan is a recursive helper computation. It identifies the $n$-th occurrence of a scanned
+site by `s@n`.
 
 The log joint is the sum over positions of every site's log density, every observation's log
 likelihood, and every score. For a state space model whose cell draws $s$ and observes $o$, it is
@@ -1052,8 +1053,9 @@ program ssm : Driver -> State
 export ssm
 ```
 
-`ssm.log_joint(u, {"s@0": ..., "s@1": ..., "o": o})` scores a driver sequence `u` of shape
-`(batch, T, 2)` with $T$ latent states and the observations `o` of shape `(batch, T, 2)`.
+`ssm.log_joint(u, {"s": s, "o": o})` scores a driver sequence `u` of shape `(batch, T, 2)` with
+the $T$ latent states `s` of shape `(batch, T, 3)` and the observations `o` of shape
+`(batch, T, 2)`.
 
 A program composes with another through `let y <- program p(x)`, or runs at every position as the cell
 of `scan(p)`. A program used in `>>`, `repeat`, `stack`, `fan`, or `@` is refused on both runtimes,
@@ -1135,8 +1137,8 @@ $$
 \Bigr],
 $$
 
-where $f_t$ is the forward state at site `f@t`, $g_t$ the backward state at site `g@(T-1-t)`, and
-$s_t$ the tag state at site `s@t`. The program returns the tag states in input order.
+where $f_t$ is the forward state at entry `[:, t]` of the stacked site `f`, $g_t$ the backward state
+at entry `[:, T-1-t]` of `g`, and $s_t$ the tag state at entry `[:, t]` of `s`. The program returns the tag states in input order.
 
 Every transpile target refuses a scan with `scan:no-lowering:<cell>`, because the open extent of the
 sequence is not a declared object. A scan with `outputs=all` or `reverse=true` is refused under the

@@ -815,12 +815,12 @@ so $h_t$ is the state after reading $x_t$.
 - **Cells.** A cell may be a parametric kernel (`morphism cell : A * H -> H ~ Normal`),
   a [learned function](#function) (`[role=function]`, a deterministic recurrence with
   no site), or a program (`program cell(x, h) : A * H -> H`). Inside a program a scan's
-  step runs once per position. A kernel cell is drawn at the scan's binding, with sites
-  `h@0`, `h@1`, ..., for `let h <- sample scan(cell)`. A name a program cell reads
+  step runs once per position. A kernel cell is drawn at the scan's binding, one site
+  `h` of shape `(batch, T, ...)` for `let h <- sample scan(cell)`. A name a program cell reads
   without binding it is an input label, which the apply step binds to a name of its
   program, `apply run_all [W = weights]`, or by the pun `[W]` to the name spelled
-  like it. The cell's sites are addressed `s@0`, `s@1`, ..., and an `observe` in the
-  cell scores one observation per position. The
+  like it. Each site `s` of the cell is one site stacked over the positions, and an
+  `observe` in the cell scores one observation per position. The
   [scans reference](../reference/qvr/probabilistic-programs.md#scans) states the rules,
   including [input labels](../reference/qvr/probabilistic-programs.md#input-labels).
 
@@ -878,9 +878,9 @@ export tag_sequence
 
 At position $t$ the tag cell reads the forward state after $x_0, \dots, x_t$ and the
 backward state after $x_{T-1}, \dots, x_t$. The two sequences pair by input position,
-so a reversed scan's states need no reindexing. Sites are numbered in the order the
-run reaches them, so the reversed scan's occurrence `@0` is its draw at the last
-position.
+so a reversed scan's states need no reindexing. A site stacks its occurrences in the
+order the run reaches them, so entry `[:, 0]` of a reversed scan's site is its draw at
+the last position.
 
 **Marginalized chains.** A program cell whose state is a finite latent variable that
 it marginalizes and returns is one step of a discrete Markov chain, and

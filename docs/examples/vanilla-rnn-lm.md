@@ -64,7 +64,7 @@ where $y_t$ is the token that follows position $t$. Because $x_t$ is one-hot, th
 - `morphism cell ... [role=function, output=tanh]` is the recurrence: an affine map of the concatenated input and previous state, followed by `tanh`. `role=function` makes it a deterministic function with point-estimated weights rather than a random [kernel](https://en.wikipedia.org/wiki/Markov_kernel), so it has no [sample site](../guides/inference-foundations.md#trace-and-sample-sites).
 - `morphism lm_head ... [role=function]` is the affine readout to logits.
 - `program rnn_step` is one position: it updates the state, observes the next token under `Categorical(logits=logits)`, and returns the new state.
-- `define run_all = scan(rnn_step)` runs the step along the sequence from a zero initial state. The observation `next_token` is scored at every position, at the sites `next_token@0`, `next_token@1`, and so on.
+- `define run_all = scan(rnn_step)` runs the step along the sequence from a zero initial state. The observation `next_token` is scored at every position, at the one site `next_token` stacked over the positions.
 - `program rnn_lm` is the exported program: one draw from the scan, which is deterministic apart from its observations.
 
 ## Try it

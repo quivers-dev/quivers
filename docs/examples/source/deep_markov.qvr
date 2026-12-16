@@ -14,8 +14,8 @@
 #   s_t  ~ Normal(m_T(u_t, s_{t-1}), diag exp(l_T(u_t, s_{t-1})))
 #   o_t  ~ Normal(m_E(s_t), diag exp(l_E(s_t)))
 #
-# The network weights are point estimates; the states s@0, s@1, ...
-# are the latent sites, one per position.
+# The network weights are point estimates; the states are one latent
+# site s, stacked over the positions.
 #
 # Reference: [Krishnan, Shalit, and Sontag 2017](https://doi.org/10.1609/aaai.v31i1.10779).
 
