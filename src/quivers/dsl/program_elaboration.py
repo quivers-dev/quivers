@@ -9986,6 +9986,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             or name in self._program_morphisms
             or name in self._program_lets
             or name in self._program_declarations
+            or name in self._structural_components
         ):
             return False
         return scope.reads(name) is not None or name in self.computation_signatures
