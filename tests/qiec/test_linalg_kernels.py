@@ -180,6 +180,48 @@ def test_solves_agree_with_scipy():
     _close(_kernel("cholesky")(spd), scipy.linalg.cholesky(_np(spd), lower=True))
 
 
+@pytest.mark.parametrize("upper", [False, True])
+def test_large_cpu_cholesky_solve_borrows_the_factor_without_gradients(
+    monkeypatch: pytest.MonkeyPatch, upper: bool
+) -> None:
+    factor = torch.linalg.cholesky(_spd(128))
+    if upper:
+        factor = factor.mT
+    rhs = _matrix(128, 3, seed=3)
+    expected = torch.cholesky_solve(rhs, factor, upper=upper)
+    expected_vector = torch.cholesky_solve(rhs[:, :1], factor, upper=upper)[:, 0]
+    calls = []
+    triangular = torch.linalg.solve_triangular
+
+    def record(a, b, **options):
+        calls.append((a.untyped_storage().data_ptr(), options["upper"]))
+        return triangular(a, b, **options)
+
+    monkeypatch.setattr(torch.linalg, "solve_triangular", record)
+    solve = _kernel("cholesky_solve")
+    with torch.no_grad():
+        torch.testing.assert_close(solve(factor, rhs, lower=not upper), expected)
+        torch.testing.assert_close(
+            solve(factor, rhs[:, 0], lower=not upper), expected_vector
+        )
+        pointer = factor.untyped_storage().data_ptr()
+        assert calls == [(pointer, False), (pointer, True)] * 2
+        failed = rhs.clone()
+        failed[0, 0] = torch.inf
+        with pytest.raises(SingularSystem, match="the factor is singular"):
+            solve(factor, failed, lower=not upper)
+    calls.clear()
+    with torch.enable_grad():
+        variable = rhs.clone().requires_grad_()
+        actual = solve(factor, variable, lower=not upper)
+        expected = torch.cholesky_solve(variable, factor, upper=upper)
+        assert calls == []
+        torch.testing.assert_close(
+            torch.autograd.grad(actual.sum(), variable),
+            torch.autograd.grad(expected.sum(), variable),
+        )
+
+
 def test_determinants_agree_with_numpy():
     a = _general(4)
     flipped = a.flip(0)

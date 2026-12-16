@@ -1175,6 +1175,25 @@ def _cholesky_solve(call: KernelCall) -> torch.Tensor:
         torch.Tensor
             The solutions for the matrices represented by the factors.
         """
+        if (
+            type(a) is torch.Tensor
+            and type(b) is torch.Tensor
+            and a.device.type == "cpu"
+            and a.dtype == torch.float64
+            and a.layout == b.layout == torch.strided
+            and a.ndim == b.ndim == 2
+            and a.shape[-1] >= 128
+            and not torch.is_grad_enabled()
+            and not torch._C._are_functorch_transforms_active()
+            and torch.autograd.forward_ad._current_level < 0
+        ):
+            transpose = a.mT
+            if a.is_contiguous() or transpose.is_contiguous():
+                # POTRS applies these two substitutions after copying the
+                # factor. The triangular solves can borrow either layout.
+                first, second = (transpose, a) if upper else (a, transpose)
+                middle = torch.linalg.solve_triangular(first, b, upper=False)
+                return torch.linalg.solve_triangular(second, middle, upper=True)
         return torch.cholesky_solve(b, a, upper=upper)
 
     return _finite(
