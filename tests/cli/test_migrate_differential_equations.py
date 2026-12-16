@@ -54,9 +54,7 @@ def test_locals_named_like_the_builtins_keep_their_values() -> None:
 
 
 def test_the_builtin_calls_integrate() -> None:
-    source = (
-        _PROBES["integrator-calls"].source.decode() + "export path\nexport noisy\n"
-    )
+    source = _PROBES["integrator-calls"].source.decode() + "export path\nexport noisy\n"
     module = loads(source)
     x0 = torch.tensor([1.0], dtype=torch.float64)
     ts = torch.tensor([0.0, 0.5, 1.0], dtype=torch.float64)

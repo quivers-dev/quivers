@@ -984,7 +984,9 @@ class _Compiler:
                 return f"a loop's body ends in a {type(term).__name__}, not a return"
             result = self.read(term.value)
             if result is None:
-                result_local = Local(name=f"{carry_local.name}$next", type=carry_local.type)
+                result_local = Local(
+                    name=f"{carry_local.name}$next", type=carry_local.type
+                )
                 reason = self.bind_value(result_local, term.value)
                 if reason is not None:
                     return reason

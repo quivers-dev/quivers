@@ -9192,7 +9192,9 @@ class _ProgramsMixin:
         if (
             record is not None
             and checked_event
-            and any(parameter.constraint == "bijection" for parameter in record.parameters)
+            and any(
+                parameter.constraint == "bijection" for parameter in record.parameters
+            )
         ):
             # A pushforward lives where its bijection maps: the image
             # shape the checked program gives the draw.
@@ -10119,9 +10121,7 @@ class _ProgramsMixin:
                 def _function(env: dict) -> CapturingFunction:
                     return CapturingFunction(
                         body=_compiled_function,
-                        held=tuple(
-                            cast(torch.Tensor, read(env)) for read in captured
-                        ),
+                        held=tuple(cast(torch.Tensor, read(env)) for read in captured),
                     )
 
                 return _function

@@ -146,7 +146,8 @@ export density
             previous = value
         z = torch.stack(eps) / 0.9
         return (
-            -(0.5 * z * z).sum() - length * (math.log(0.9) + 0.5 * math.log(2 * math.pi))
+            -(0.5 * z * z).sum()
+            - length * (math.log(0.9) + 0.5 * math.log(2 * math.pi))
         ).reshape(1)
 
     run = torch.zeros(1, 1)

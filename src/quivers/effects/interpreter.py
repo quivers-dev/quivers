@@ -1289,8 +1289,7 @@ def _without_run_axis(name: str, value: RunValue) -> RunValue:
         return tuple(_without_run_axis(name, item) for item in value)
     if value.dim() == 0 or int(value.shape[0]) != 1:
         raise RuntimeError(
-            f"binding {name!r} carries the run axis but has shape "
-            f"{tuple(value.shape)}"
+            f"binding {name!r} carries the run axis but has shape {tuple(value.shape)}"
         )
     return value[0]
 

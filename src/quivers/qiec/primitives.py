@@ -1576,38 +1576,95 @@ _COMPLEX_ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     _signature("cis", (REAL,), COMPLEX, "complex", _cis, total=True),
     _signature("re", (COMPLEX,), REAL, "complex", _real_part, total=True),
     _signature("im", (COMPLEX,), REAL, "complex", _imaginary_part, total=True),
-    _signature("conj", (COMPLEX,), COMPLEX, "complex", _total(torch.conj_physical), total=True),
-    _signature("abs_complex", (COMPLEX,), REAL, "complex", _total(torch.abs), total=True),
+    _signature(
+        "conj", (COMPLEX,), COMPLEX, "complex", _total(torch.conj_physical), total=True
+    ),
+    _signature(
+        "abs_complex", (COMPLEX,), REAL, "complex", _total(torch.abs), total=True
+    ),
     _signature("arg", (COMPLEX,), REAL, "complex", _total(torch.angle), total=True),
     _signature(
-        "add_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _total(torch.add), total=True
+        "add_complex",
+        (COMPLEX, COMPLEX),
+        COMPLEX,
+        "complex",
+        _total(torch.add),
+        total=True,
     ),
     _signature(
-        "sub_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _total(torch.sub), total=True
+        "sub_complex",
+        (COMPLEX, COMPLEX),
+        COMPLEX,
+        "complex",
+        _total(torch.sub),
+        total=True,
     ),
     _signature(
-        "mul_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _total(torch.mul), total=True
+        "mul_complex",
+        (COMPLEX, COMPLEX),
+        COMPLEX,
+        "complex",
+        _total(torch.mul),
+        total=True,
     ),
-    _signature("div_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _complex_quotient),
-    _signature("neg_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.neg), total=True),
-    _signature("eq_complex", (COMPLEX, COMPLEX), BOOL, "complex", _total(torch.eq), total=True),
-    _signature("ne_complex", (COMPLEX, COMPLEX), BOOL, "complex", _total(torch.ne), total=True),
+    _signature(
+        "div_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _complex_quotient
+    ),
+    _signature(
+        "neg_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.neg), total=True
+    ),
+    _signature(
+        "eq_complex", (COMPLEX, COMPLEX), BOOL, "complex", _total(torch.eq), total=True
+    ),
+    _signature(
+        "ne_complex", (COMPLEX, COMPLEX), BOOL, "complex", _total(torch.ne), total=True
+    ),
     _signature("pow_complex", (COMPLEX, COMPLEX), COMPLEX, "complex", _complex_power),
-    _signature("exp_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.exp), total=True),
-    _signature("log_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.log), total=True),
-    _signature("sqrt_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sqrt), total=True),
     _signature(
-        "square_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.square), total=True
+        "exp_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.exp), total=True
     ),
-    _signature("reciprocal_complex", (COMPLEX,), COMPLEX, "complex", _complex_reciprocal),
-    _signature("sin_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sin), total=True),
-    _signature("cos_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.cos), total=True),
-    _signature("tan_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.tan), total=True),
-    _signature("sinh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sinh), total=True),
-    _signature("cosh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.cosh), total=True),
-    _signature("tanh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.tanh), total=True),
     _signature(
-        "select_complex", (BOOL, COMPLEX, COMPLEX), COMPLEX, "complex", _select, total=True
+        "log_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.log), total=True
+    ),
+    _signature(
+        "sqrt_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sqrt), total=True
+    ),
+    _signature(
+        "square_complex",
+        (COMPLEX,),
+        COMPLEX,
+        "complex",
+        _total(torch.square),
+        total=True,
+    ),
+    _signature(
+        "reciprocal_complex", (COMPLEX,), COMPLEX, "complex", _complex_reciprocal
+    ),
+    _signature(
+        "sin_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sin), total=True
+    ),
+    _signature(
+        "cos_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.cos), total=True
+    ),
+    _signature(
+        "tan_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.tan), total=True
+    ),
+    _signature(
+        "sinh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.sinh), total=True
+    ),
+    _signature(
+        "cosh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.cosh), total=True
+    ),
+    _signature(
+        "tanh_complex", (COMPLEX,), COMPLEX, "complex", _total(torch.tanh), total=True
+    ),
+    _signature(
+        "select_complex",
+        (BOOL, COMPLEX, COMPLEX),
+        COMPLEX,
+        "complex",
+        _select,
+        total=True,
     ),
 )
 """The primitives of the complex field and its maps to and from the reals.
@@ -1616,6 +1673,7 @@ Ordering comparisons, ``min`` and ``max`` have no complex entry: ℂ has no
 ordering compatible with its field operations, so ``z < w`` at ``Complex``
 is refused at lowering rather than given an arbitrary meaning.
 """
+
 
 def _host_tensor(
     function: Callable[[torch.Tensor], torch.Tensor],

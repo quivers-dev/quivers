@@ -132,9 +132,7 @@ class DeclaredFamily(QiecModel):
         opaque=True, extras=OPAQUE_BY_VALUE
     )
     value_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    members: tuple[DeclaredMember, ...] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    members: tuple[DeclaredMember, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["declared_family"] = "declared_family"
 
@@ -198,9 +196,7 @@ class DeclaredBijector(QiecModel):
     )
     domain_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     codomain_type: TypeExpr = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    members: tuple[DeclaredMember, ...] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
-    )
+    members: tuple[DeclaredMember, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     origin: SourceOrigin = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     tag: Literal["declared_bijector"] = "declared_bijector"
 

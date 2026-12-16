@@ -613,6 +613,7 @@ NUMERIC_PROMOTIONS: Mapping[tuple[TypeExpr, TypeExpr], tuple[str, ...]] = {
     (INT, COMPLEX): ("int_to_real", "real_to_complex"),
 }
 
+
 def promoted_overload(
     overloads: Mapping[tuple[TypeExpr, ...], str], types: tuple[TypeExpr, ...]
 ) -> str | None:
@@ -1024,11 +1025,15 @@ KERNEL_BUILTINS: frozenset[str] = frozenset(_KERNEL_BUILTINS)
 #: The builtins that take named arguments: every tensor kernel, the
 #: builtins whose call with an ``axis`` is a kernel, ``concat`` and
 #: ``slice`` with an ``axis``, and ``filter`` with a ``capacity``.
-OPTION_BUILTINS: frozenset[str] = KERNEL_BUILTINS | frozenset(AXIS_FORMS) | {
-    "concat",
-    "slice",
-    "filter",
-}
+OPTION_BUILTINS: frozenset[str] = (
+    KERNEL_BUILTINS
+    | frozenset(AXIS_FORMS)
+    | {
+        "concat",
+        "slice",
+        "filter",
+    }
+)
 
 #: The builtin each call primitive reads back as.
 PRIMITIVE_BUILTINS: Mapping[str, str] = {

@@ -383,9 +383,9 @@ def test_sampling_reproduces_the_autocovariance():
         torch.cov(student.T), 5.0 / 3.0 * full, rtol=0, atol=0.05
     )
     # The Student radius scales the white noise with the rest of the segment.
-    noisy = ArmaSeries(
-        _z(n), _t(0.7), ar=ar, ma=ma, white=_t(0.8), df=_t(5.0)
-    ).sample((60000,))
+    noisy = ArmaSeries(_z(n), _t(0.7), ar=ar, ma=ma, white=_t(0.8), df=_t(5.0)).sample(
+        (60000,)
+    )
     torch.testing.assert_close(
         torch.cov(noisy.T),
         5.0 / 3.0 * (full + 0.64 * torch.eye(n, dtype=DTYPE)),

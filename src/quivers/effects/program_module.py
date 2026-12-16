@@ -654,8 +654,6 @@ def scanned_sites(program: MonadicProgram) -> frozenset[str]:
     return frozenset(found)
 
 
-
-
 def _reached_sites(program: MonadicProgram) -> frozenset[str]:
     """The labels of every site a program reaches.
 
@@ -763,8 +761,6 @@ def derived_bindings(program: MonadicProgram) -> tuple[frozenset[str], frozenset
             assert isinstance(spec.step, MonadicProgram)
             per_position |= _bindings(spec.step)
     return frozenset(once), frozenset(per_position)
-
-
 
 
 class _Builder:

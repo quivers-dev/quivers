@@ -440,7 +440,9 @@ def test_empty_partial_independent_arrays_keep_batch_axes_and_zero_gradients(
     location = torch.tensor([0.1, -0.2, 0.3], dtype=torch.float64, requires_grad=True)
     family = FixedDistribution(
         Euclidean(name="event", dim=3),
-        lambda batch, device, dtype: Independent(torch.distributions.Normal(location, 0.8), 1),
+        lambda batch, device, dtype: Independent(
+            torch.distributions.Normal(location, 0.8), 1
+        ),
     )
     observation = VectorisedObserve(
         family,

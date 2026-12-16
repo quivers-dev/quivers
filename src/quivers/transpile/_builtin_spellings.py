@@ -1385,7 +1385,15 @@ def _probability_builtins_used(
 
 
 #: The builtins that make and take apart complex numbers.
-COMPLEX_BUILTINS: tuple[str, ...] = ("arg", "cis", "complex", "conj", "im", "polar", "re")
+COMPLEX_BUILTINS: tuple[str, ...] = (
+    "arg",
+    "cis",
+    "complex",
+    "conj",
+    "im",
+    "polar",
+    "re",
+)
 
 _IMAGINARY_UNIT = LetExprImaginary(value=1.0)
 

@@ -108,9 +108,7 @@ def _mixture_target_model() -> MonadicProgram:
     locs = torch.tensor(_TARGET_LOCS).reshape(1, 2, 1)
     scales = torch.tensor(_TARGET_SCALES).reshape(1, 2, 1)
 
-    def builder(
-        batch: int, device: torch.device, dtype: torch.dtype
-    ) -> D.Distribution:
+    def builder(batch: int, device: torch.device, dtype: torch.dtype) -> D.Distribution:
         del device, dtype
         return D.MixtureSameFamily(
             D.Categorical(probs=weights.expand(batch, 2)),

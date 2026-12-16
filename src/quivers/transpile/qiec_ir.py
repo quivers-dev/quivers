@@ -4328,9 +4328,7 @@ def _dpp_bodies(module: QiecModule) -> tuple[StableId, ...]:
 
 def _traverse_bodies(module: QiecModule) -> tuple[StableId, ...]:
     """Find traversals over a symbolic extent in computations and handlers."""
-    return _native_term_bodies(
-        module, lambda node: isinstance(node, tm.Traverse)
-    )
+    return _native_term_bodies(module, lambda node: isinstance(node, tm.Traverse))
 
 
 def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:

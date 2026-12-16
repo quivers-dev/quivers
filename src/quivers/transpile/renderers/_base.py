@@ -87,7 +87,6 @@ emits nothing of its own.
 _SIMPLEX_CONSTRAINT: type[Constraint] = type(simplex)
 
 
-
 def loop_counter_names(prefix: str, dims: Sequence[Dim]) -> tuple[str, ...]:
     """Name one loop counter per occurrence of an axis.
 
@@ -115,6 +114,7 @@ def loop_counter_names(prefix: str, dims: Sequence[Dim]) -> tuple[str, ...]:
         suffix = "" if seen[dim.name] == 1 else f"_{seen[dim.name]}"
         names.append(f"{prefix}_{dim.name}{suffix}")
     return tuple(names)
+
 
 class RenderContext:
     """The mutable state of one `render` call.

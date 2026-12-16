@@ -320,8 +320,10 @@ def _qvr_linalg_pinv(a, rtol, hermitian=False):
     a = _qvr_linalg_lower_symmetric(a) if hermitian else pt.as_tensor(a)
     u, s, vh = pt.linalg.svd(a, full_matrices=False, compute_uv=True)
     inverse = pt.switch(_qvr_linalg_kept(s, rtol), 1.0 / s, 0.0)
-    return pt.conj(_qvr_linalg_transposed(vh)) * inverse[..., None, :] @ pt.conj(
-        _qvr_linalg_transposed(u)
+    return (
+        pt.conj(_qvr_linalg_transposed(vh))
+        * inverse[..., None, :]
+        @ pt.conj(_qvr_linalg_transposed(u))
     )
 
 

@@ -63,9 +63,7 @@ def _binop(op: str, left, right) -> LetExprBinOp:
     return LetExprBinOp(op=op, left=left, right=right)
 
 
-def _option_literal(
-    kernel: str, option: str, value: KernelOptionValue
-) -> LetExprNode:
+def _option_literal(kernel: str, option: str, value: KernelOptionValue) -> LetExprNode:
     """A source literal of a kernel option's value, at the sort it declares."""
     (spec,) = (o for o in TENSOR_KERNELS[kernel].options if o.name == option)
     if spec.kind in ("int", "index"):
@@ -141,7 +139,9 @@ class TestBuiltinPrimitives:
             args=(_var("x"), LetExprLiteral(value=2.0)),
             arg_names=("", "n"),
         )
-        with pytest.raises(KernelTypeError, match="option .n. takes a int value, not 2.0"):
+        with pytest.raises(
+            KernelTypeError, match="option .n. takes a int value, not 2.0"
+        ):
             _compile(call)({"x": torch.eye(3, dtype=torch.float64)})
 
     @pytest.mark.parametrize(

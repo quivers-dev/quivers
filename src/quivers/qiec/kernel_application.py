@@ -597,7 +597,9 @@ def _as_operand(operand: HostOperand) -> torch.Tensor:
         return torch.tensor(operand, dtype=torch.float64)
     if isinstance(operand, bool | int):
         return torch.as_tensor(operand)
-    raise TypeError(f"a tensor operand takes a tensor or a number, not a {type(operand).__name__}")
+    raise TypeError(
+        f"a tensor operand takes a tensor or a number, not a {type(operand).__name__}"
+    )
 
 
 def _literal_extent(term: IndexTerm) -> int:

@@ -17,7 +17,6 @@ from quivers.qiec.terms import (
 )
 
 
-
 NATIVE_EVENT_PREFIX = "__native_event_"
 """The name prefix of the event axes a family's own value contributes."""
 
@@ -37,6 +36,7 @@ def native_event_rank(plate: PlateShape) -> int:
         rather than independent axes the program states.
     """
     return sum(axis.name.startswith(NATIVE_EVENT_PREFIX) for axis in plate.event)
+
 
 def distribution_axes(
     value: Value,
