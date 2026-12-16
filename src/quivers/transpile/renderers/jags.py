@@ -1388,8 +1388,8 @@ class JAGSRenderer(RendererBase):
         Raises
         ------
         UnsupportedConstruct
-            If the site names no mean, or neither a precision nor a
-            covariance.
+            If the site names no mean, names neither a precision nor a
+            covariance, or passes a literal to ``dmnorm.vcov``'s matrix slot.
         """
         if target_name != "dmnorm":
             return target_name, args, arg_names
@@ -1408,7 +1408,17 @@ class JAGSRenderer(RendererBase):
             ("covariance_matrix", "dmnorm.vcov"),
         ):
             if scale in by_name:
-                return spelling, (by_name["loc"], by_name[scale]), ("loc", scale)
+                matrix = by_name[scale]
+                if scale == "covariance_matrix" and isinstance(matrix, IRArgMatrix):
+                    raise UnsupportedConstruct(
+                        f"qvr-{_BACKEND}",
+                        [
+                            f"family:{family}:non-ref-covariance: "
+                            "`dmnorm.vcov` reads an array reference in its covariance slot, "
+                            "so declare the covariance as a named matrix input"
+                        ],
+                    )
+                return spelling, (by_name["loc"], matrix), ("loc", scale)
         raise UnsupportedConstruct(
             f"qvr-{_BACKEND}",
             [
