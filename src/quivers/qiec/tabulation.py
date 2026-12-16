@@ -43,10 +43,13 @@ from quivers.qiec.terms import (
     Lambda,
     LetBinding,
     LetValue,
+    LiteralValue,
     Local,
+    PrimitiveApplication,
     Value,
     Var,
 )
+from quivers.qiec.types import REAL
 
 __all__ = [
     "HoistedTable",
@@ -57,11 +60,42 @@ __all__ = [
     "hoist_tables",
     "reads",
     "slice_selections",
+    "total_real_arithmetic",
 ]
 
 
 _DEFERRED = (Lambda, IndexFold, IndexScan, Comprehension)
 """The terms whose parts may not be evaluated when the term is."""
+
+
+_TOTAL_REAL_ARITHMETIC = frozenset({"add_real", "sub_real", "mul_real", "neg_real"})
+
+
+def total_real_arithmetic(term: Value, indices: frozenset[Local]) -> bool:
+    """Whether scalar arithmetic can read broadcast views of its operands.
+
+    Parameters
+    ----------
+    term : Value
+        A table's body after rewriting direct selections to names.
+    indices : frozenset[Local]
+        The table's own indices, which this arithmetic does not read.
+
+    Returns
+    -------
+    bool
+        Whether the body is total, pointwise real arithmetic over names
+        and literals.
+    """
+    if isinstance(term, Var):
+        return term.local not in indices and term.local.type == REAL
+    if isinstance(term, LiteralValue):
+        return term.type == REAL
+    return (
+        isinstance(term, PrimitiveApplication)
+        and term.name in _TOTAL_REAL_ARITHMETIC
+        and all(total_real_arithmetic(argument, indices) for argument in term.arguments)
+    )
 
 
 class HoistedTable(ValueModel):

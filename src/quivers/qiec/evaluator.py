@@ -170,12 +170,14 @@ from quivers.qiec.declared_families import DeclaredFamily
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend, declared_family_table
 from quivers.qiec.scope import Scope
 from quivers.qiec.tabulation import (
+    SlicedSelection,
     builds_distributions,
     comprehension_axes,
     has_conditional,
     hoist_tables,
     reads,
     slice_selections,
+    total_real_arithmetic,
 )
 from quivers.qiec.numbers import (
     NumberDomain,
@@ -3137,6 +3139,46 @@ def _stacked(
         raise EvaluationError(f"tensor entries differ in shape: {error}") from error
 
 
+def _broadcast_selection(
+    selection: SlicedSelection,
+    source: torch.Tensor,
+    indices: tuple[Local, ...],
+    extents: tuple[int, ...],
+) -> torch.Tensor:
+    """Align a checked selection with the table's broadcast axes.
+
+    Parameters
+    ----------
+    selection : SlicedSelection
+        The direct selection and the indices that read it.
+    source : torch.Tensor
+        The selection's tensor, with checked leading extents.
+    indices, extents : tuple
+        The table's binders and their extents, in output order.
+
+    Returns
+    -------
+    torch.Tensor
+        The selected axes in table order, with singleton axes for unused
+        binders and the entry's own axes last.
+    """
+    axes = tuple(indices.index(index) for index in selection.indices)
+    for dim, axis in enumerate(axes):
+        if source.shape[dim] != extents[axis]:
+            source = source.narrow(dim, 0, extents[axis])
+    order = (
+        *sorted(range(len(axes)), key=axes.__getitem__),
+        *range(len(axes), source.ndim),
+    )
+    if order != tuple(range(source.ndim)):
+        source = source.permute(order)
+    shape = (
+        *(extent if axis in axes else 1 for axis, extent in enumerate(extents)),
+        *source.shape[len(axes) :],
+    )
+    return source if tuple(source.shape) == shape else source.reshape(shape)
+
+
 def _comprehension_extent(value: Comprehension) -> int:
     """The literal extent of a comprehension's index.
 
@@ -4970,12 +5012,14 @@ class Evaluator:
         body: Value,
         scope: Scope[Local, HeldValue],
     ) -> tuple[tuple[torch.Tensor, ...], _EntryLayout]:
-        """A body mapped over one index range at a time.
+        """A body evaluated along the independent index ranges.
 
         Each range is one mapping level, the next nested in it. A tensor
         the body selects by indices (`slice_selections`) is mapped along
         the axes they select, at their levels, so the selection is a view
         of it and the entries are the only tensor the table allocates.
+        Pointwise arithmetic and direct reductions can act on these views
+        across the whole table.
 
         Parameters
         ----------
@@ -5014,6 +5058,30 @@ class Evaluator:
                 if extent_of[index] > slices:
                     raise EvaluationError(f"gather index is outside {slices} slices")
             sources.append(source)
+        result: torch.Tensor | None = None
+        if (
+            sources
+            and isinstance(body, PrimitiveApplication)
+            and total_real_arithmetic(body, frozenset(indices))
+        ):
+            for selection, source in zip(selections, sources, strict=True):
+                aligned = _broadcast_selection(selection, source, indices, extents)
+                scope = scope.bind(selection.local, aligned)
+            result = _tensor_operand(self._value(body, scope), "a table")
+        elif (
+            isinstance(body, Reduction)
+            and body.operator != "projective_tree_partition"
+            and isinstance(body.value, Var)
+            and len(selections) == 1
+            and body.value.local == selections[0].local
+            and sources[0].ndim > len(selections[0].indices)
+        ):
+            aligned = _broadcast_selection(selections[0], sources[0], indices, extents)
+            rows = aligned.flatten(start_dim=len(indices))
+            result = _reduce(body.operator, rows, self.numbers, dim=-1)
+        if result is not None:
+            table = result if tuple(result.shape) == extents else result.expand(extents)
+            return _packed_entry(table)
         layouts: list[_EntryLayout] = []
 
         def level(
