@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-16
+
 ### Added
 
 - `GP(length_scale, amplitude, inputs)` draws a Gaussian process at named input locations on both machines and every transpile target: `inputs` is a `Real[Fin N, Fin D]` tensor of locations over the draw's event axis, or a `Real[Fin N]` vector read as one feature per location, and the law is the zero-mean normal with covariance `amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))` plus `GAUSSIAN_PROCESS_JITTER` on the diagonal. The length scale and amplitude are any positive values, drawn ones included. A `~ GP` morphism maps locations, one row of its domain's real features each, to the same law with a learned length scale and amplitude, `<m>_param_length_scale` and `<m>_param_amplitude` on the reference machine. `ConditionalGaussianProcess` is that squared-exponential law and takes no `kernel` or `jitter` argument. `qvr migrate` refuses a `~ GP` morphism over a finite domain and names the inline draw to write.

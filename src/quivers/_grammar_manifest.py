@@ -198,6 +198,12 @@ GRAMMAR_ASSETS: dict[str, GrammarAsset] = {
         parser_c_sha256="99a3bdd7008dd3cdf1a403dbaf23c9a8a792ada594dc5edb7acba4c64d0a5840",
         compiled_inputs_sha256="0799562439fbcecf70e3614b524e24ecff2a15269f89c28b783a47653bef1599",
     ),
+    "v0.90.0": GrammarAsset(
+        grammar_json_sha256="20a2f4323b9db9b0f7b2dce90dabc9f2f8e4a78517749a5f2a0daad3cb0f9ab0",
+        node_types_sha256="469d56ba250cec72bfb22727bde019581428b4797a353917278beb3da2c4fc6d",
+        parser_c_sha256="36923421d0057cd2d4fbac25bac3b300acb112bf08f7d18974786732a51297b2",
+        compiled_inputs_sha256="b53f8cee0e2706399a2a6f77a8c802b3c898f62fad055d24d1050e73d9c842f7",
+    ),
     "HEAD": GrammarAsset(
         grammar_json_sha256="20a2f4323b9db9b0f7b2dce90dabc9f2f8e4a78517749a5f2a0daad3cb0f9ab0",
         node_types_sha256="469d56ba250cec72bfb22727bde019581428b4797a353917278beb3da2c4fc6d",
@@ -254,6 +260,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "v0.87.0": "v0.86.0",
     "v0.88.0": "v0.86.0",
     "v0.89.0": "v0.86.0",
+    "v0.90.0": "v0.90.0",
     "HEAD": "HEAD",
 }
 
@@ -305,6 +312,7 @@ SCHEMA_COMMITS: dict[str, str] = {
     "v0.87.0": "41c5832ce8c1d41314d28895c9f01b577ea060f0e71d3ca41e2a07977bdaa4df",
     "v0.88.0": "41c5832ce8c1d41314d28895c9f01b577ea060f0e71d3ca41e2a07977bdaa4df",
     "v0.89.0": "41c5832ce8c1d41314d28895c9f01b577ea060f0e71d3ca41e2a07977bdaa4df",
+    "v0.90.0": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
     "HEAD": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
 }
 

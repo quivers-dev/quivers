@@ -415,13 +415,14 @@ def test_data_dependency_hop_remains_a_registered_release_edge() -> None:
 
 def test_core_hop_follows_the_identity_registry_release() -> None:
     release = (working_release.SOURCE_REVISION, working_release.TARGET_REVISION)
-    assert CHAIN[-7:] == (
+    assert CHAIN[-8:] == (
         "v0.84.0",
         "v0.85.0",
         "v0.86.0",
         "v0.87.0",
         "v0.88.0",
         "v0.89.0",
+        "v0.90.0",
         "HEAD",
     )
     assert release == ("v0.85.0", "v0.86.0")
@@ -432,7 +433,8 @@ def test_core_hop_follows_the_identity_registry_release() -> None:
     assert ("v0.86.0", "v0.87.0") in IDENTITY_PAIRS
     assert ("v0.87.0", "v0.88.0") in IDENTITY_PAIRS
     assert ("v0.88.0", "v0.89.0") in IDENTITY_PAIRS
-    assert ("v0.89.0", "HEAD") not in IDENTITY_PAIRS
+    assert ("v0.89.0", "v0.90.0") not in IDENTITY_PAIRS
+    assert ("v0.90.0", "HEAD") in IDENTITY_PAIRS
 
 
 def test_positive_support_preserves_released_names_and_adds_a_recipe() -> None:
@@ -869,9 +871,9 @@ def test_open_release_preserves_a_program_cell_scan() -> None:
     assert open_hop.migrate(probe.source) == probe.source
 
 
-def test_open_release_hop_targets_the_working_grammar() -> None:
+def test_release_hop_targets_the_frozen_grammar() -> None:
     open_release = (open_hop.SOURCE_REVISION, open_hop.TARGET_REVISION)
-    assert open_release == ("v0.89.0", "HEAD")
+    assert open_release == ("v0.89.0", "v0.90.0")
     assert MIGRATORS[open_release] is open_hop.migrate
     assert COVERAGE[open_release] == open_hop.SOURCE_RULE_COVERAGE
     assert open_release not in IDENTITY_PAIRS
