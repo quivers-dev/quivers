@@ -551,6 +551,7 @@ class MonadicProgram(ContinuousMorphism):
         # downstream inference / dispatch code.
         self.effect_set: frozenset[str] | None = effect_set
         self.host_data_types: dict[str, TypeExpr] = {}
+        self._observed_host_inputs: frozenset[str] = frozenset()
         self.input_contract: ProgramEntry | None = None
         self.host_index_bounds: dict[str, tuple[IndexTerm, ...]] = {}
         self.host_data_shared: frozenset[str] = frozenset()

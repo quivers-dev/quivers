@@ -663,7 +663,8 @@ def _split_observations(
         The values at declared sites, keyed by site address; the values
         standing in for let bindings, by name, which their steps read
         rather than compute; and the remaining entries, which are host
-        data the program's steps read by name.
+        data the program's steps read by name. An observed input also
+        appears as host data when a step reads it before it is observed.
 
     Raises
     ------
@@ -715,6 +716,8 @@ def _split_observations(
                 data[name] = value
             elif label == name:
                 sites[name] = value
+                if name in program._observed_host_inputs:
+                    data[name] = value
             else:
                 raise ValueError(
                     f"observation {name!r} names one variable of the destructuring "
@@ -3443,7 +3446,11 @@ def _run_once(
     arguments = [
         x,
         *(
-            _compiled_datum(program, name, data[name], per_run_data.get(name, False))
+            sites[name]
+            if name in sites
+            else _compiled_datum(
+                program, name, data[name], per_run_data.get(name, False)
+            )
             for name in kernel.data
         ),
     ]

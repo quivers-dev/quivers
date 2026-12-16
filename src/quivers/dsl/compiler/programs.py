@@ -1286,6 +1286,45 @@ def _under(
     return under
 
 
+def _reads_response(step: Step, response: str) -> bool:
+    """Whether a step reads a response as a value.
+
+    Parameters
+    ----------
+    step : Step
+        The native program step.
+    response : str
+        The name whose references to check.
+
+    Returns
+    -------
+    bool
+        Whether the arguments or the step's computation read the response.
+    """
+    if isinstance(step, Draw | Observe):
+        if response in _arg_names(step.args or ()):
+            return True
+        if isinstance(step, Observe):
+            return (
+                response in _arg_names((step.weights,))
+                or step.event is not None
+                and response in step.event.names()
+                or step.law is not None
+                and response in (step.law.reads or ())
+            )
+    elif isinstance(step, Let):
+        if isinstance(step.value, str):
+            return step.value == response
+        return callable(step.value) and response in (reads_of(step.value) or ())
+    elif isinstance(step, Score):
+        return response in (reads_of(step.score) or ())
+    elif isinstance(step, Call):
+        return response in step.args
+    elif isinstance(step, Scan):
+        return response in (step.source, step.initial_from, *step.bindings.values())
+    return False
+
+
 def _draws_response(steps: Sequence[Step], response: str) -> bool:
     """Whether a run draws a marginalized response it is given no value for.
 
@@ -1304,27 +1343,11 @@ def _draws_response(steps: Sequence[Step], response: str) -> bool:
     bool
         Whether the observation is a site of its own.
     """
-    for step in steps:
-        if isinstance(step, Draw | Observe):
-            if response in step.names or response in _arg_names(step.args or ()):
-                return False
-            if isinstance(step, Observe) and response in (
-                step.weights,
-                *(step.event.names() if step.event is not None else ()),
-            ):
-                return False
-        elif isinstance(step, Let):
-            if isinstance(step.value, str):
-                if step.value == response:
-                    return False
-            elif callable(step.value) and response in (reads_of(step.value) or ()):
-                return False
-        elif isinstance(step, Score):
-            if response in (reads_of(step.score) or ()):
-                return False
-        elif isinstance(step, Call) and response in step.args:
-            return False
-    return True
+    return not any(
+        (isinstance(step, Draw | Observe) and response in step.names)
+        or _reads_response(step, response)
+        for step in steps
+    )
 
 
 # Value carried by a let-binding at compile time.  The let
@@ -6029,6 +6052,19 @@ class _ProgramsMixin:
                 or frozenset(self._infer_effects(expanded_draws) | scan_effects)
             ),
         )
+        declared = {parameter.name for parameter in decl.value_parameters}
+        if declared:
+            prog._observed_host_inputs = frozenset(
+                name
+                for position, step in enumerate(steps)
+                if isinstance(step, Observe)
+                for name in step.names
+                if name in declared
+                and (
+                    _reads_response(step, name)
+                    or not _draws_response(steps[:position], name)
+                )
+            )
         # A learned function a let or score calls is evaluated through
         # the let globals, not drawn as a step, so the program holds it
         # as a submodule for its weights to reach the optimizer.

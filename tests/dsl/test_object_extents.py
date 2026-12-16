@@ -16,6 +16,7 @@ import torch.distributions as D
 from quivers.dsl import parse
 from quivers.dsl.compiler import Compiler
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.effects.joint_plan import JointPlan, compiled_joint
 from quivers.modeling import Model
 from quivers.qiec.entries import HostValue, invoke_entry
 
@@ -91,13 +92,30 @@ def test_a_program_calls_a_define_over_its_open_object() -> None:
     )
     y = torch.tensor([0.5, 1.0, 1.5, 2.0])
     a = torch.tensor([0.25])
-    joint = Model(source).bind({"y": y}).trace({"a": a}).log_joint
+    bound = Model(source).bind({"y": y})
+    trace = bound.trace({"a": a})
+    assert trace.sites["y"].is_observed
     expected = (
         D.Normal(0.0, 1.0).log_prob(a)
         + a * y.sum()
         + D.Normal(a, 1.0).log_prob(y).sum()
     )
-    torch.testing.assert_close(joint, expected)
+    torch.testing.assert_close(trace.log_joint, expected)
+    program = bound.require_tensor_program()
+    given = {"a": a, "y": y}
+    assert isinstance(compiled_joint(program, bound.input, given), JointPlan)
+    torch.testing.assert_close(program.log_joint(bound.input, given), expected)
+
+    responses = torch.stack((y, -y))
+    latents = torch.stack((a, -a))
+    inputs = bound.input.expand(2, -1)
+    mapped = program.log_joint(inputs, {"a": latents, "y": responses})
+    expected_mapped = (
+        D.Normal(0.0, 1.0).log_prob(latents[:, 0])
+        + latents[:, 0] * responses.sum(-1)
+        + D.Normal(latents, 1.0).log_prob(responses).sum(-1)
+    )
+    torch.testing.assert_close(mapped, expected_mapped)
 
 
 @pytest.mark.parametrize(

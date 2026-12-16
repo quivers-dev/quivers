@@ -1325,7 +1325,7 @@ class JointPlan:
         slots: list[object] = [None] * self._slots
         slots[0] = x
         for index, name in enumerate(kernel.data, start=1):
-            slots[index] = values[name]
+            slots[index] = run_sites.get(name, values[name])
         state = _Evaluation(
             slots,
             _HostSteps(run, x, axis),
