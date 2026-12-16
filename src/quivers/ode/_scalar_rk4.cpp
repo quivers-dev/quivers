@@ -278,6 +278,71 @@ std::optional<double> small_error_ratio(
     }
     return std::sqrt(squares / static_cast<double>(count));
 }
+
+std::optional<Tensor> weighted_update(
+    const std::optional<Tensor>& base, const Tensor& scale,
+    HeaderOnlyArrayRef<Tensor> stages, HeaderOnlyArrayRef<double> weights
+) {
+    const auto compatible = [](const Tensor& value) {
+        return value.is_cpu() && value.layout() == torch::headeronly::Layout::Strided
+            && contiguous_double(value);
+    };
+    if (stages.empty() || stages.size() > 8 || weights.size() < stages.size()
+        || scale.dim() != 0 || !compatible(scale)) {
+        return std::nullopt;
+    }
+    const auto& pattern = stages[0];
+    if (!compatible(pattern)) {
+        return std::nullopt;
+    }
+    const auto shape = pattern.sizes();
+    const auto count = pattern.numel();
+    const auto matches = [&](const Tensor& value) {
+        if (!compatible(value)) {
+            return false;
+        }
+        const auto sizes = value.sizes();
+        return std::equal(shape.begin(), shape.end(), sizes.begin(), sizes.end());
+    };
+    if ((count != 1 && count != 2) || (base && !matches(*base))) {
+        return std::nullopt;
+    }
+
+    std::array<const double*, 8> data;
+    std::array<double, 8> active_weights;
+    size_t active = 0;
+    for (size_t stage = 0; stage < stages.size(); ++stage) {
+        if (weights[stage] == 0.0) {
+            continue;
+        }
+        if (stage != 0 && !matches(stages[stage])) {
+            return std::nullopt;
+        }
+        active_weights[active] = weights[stage];
+        data[active++] = stages[stage].const_data_ptr<double>();
+    }
+    if (active < 3) {
+        return std::nullopt;
+    }
+
+    const auto* start = base ? base->const_data_ptr<double>() : nullptr;
+    const double step = *scale.const_data_ptr<double>();
+    auto output = torch::stable::new_empty(pattern, shape);
+    auto* target = output.mutable_data_ptr<double>();
+    for (int64_t index = 0; index < count; ++index) {
+        // Follow the tensor solver's left-associated sum and skip unit products.
+        double total = active_weights[0] == 1.0
+            ? data[0][index] : data[0][index] * active_weights[0];
+        for (size_t stage = 1; stage < active; ++stage) {
+            const double term = active_weights[stage] == 1.0
+                ? data[stage][index] : data[stage][index] * active_weights[stage];
+            total += term;
+        }
+        const double scaled = total * step;
+        target[index] = start ? start[index] + scaled : scaled;
+    }
+    return output;
+}
 }  // namespace
 
 STABLE_TORCH_LIBRARY(quivers_ode, library) {
@@ -285,6 +350,7 @@ STABLE_TORCH_LIBRARY(quivers_ode, library) {
     library.def("scalar_rk4_adjoint(Tensor slopes, Tensor gradient) -> Tensor");
     library.def("finite_state(Tensor state) -> bool?");
     library.def("small_error_ratio(Tensor before, Tensor after, Tensor error, float rtol, float atol) -> float?");
+    library.def("weighted_update(Tensor? base, Tensor scale, Tensor[] stages, float[] weights) -> Tensor?");
 }
 
 STABLE_TORCH_LIBRARY_IMPL(quivers_ode, CPU, library) {
@@ -292,4 +358,8 @@ STABLE_TORCH_LIBRARY_IMPL(quivers_ode, CPU, library) {
     library.impl("scalar_rk4_adjoint", TORCH_BOX(&scalar_rk4_adjoint));
     library.impl("finite_state", TORCH_BOX(&finite_state));
     library.impl("small_error_ratio", TORCH_BOX(&small_error_ratio));
+}
+
+STABLE_TORCH_LIBRARY_IMPL(quivers_ode, CompositeExplicitAutograd, library) {
+    library.impl("weighted_update", TORCH_BOX(&weighted_update));
 }

@@ -529,6 +529,20 @@ def test_native_adaptive_checks_preserve_trajectory_and_derivatives(
 ) -> None:
     native = solver_runtime.small_error_ratio_cpu()
     calls: list[float | None] = []
+    weighted_update = solver_runtime.weighted_update_cpu()
+    combinations: list[bool] = []
+
+    def update(
+        base: torch.Tensor | None,
+        scale: torch.Tensor,
+        stages: list[torch.Tensor],
+        weights: tuple[float, ...],
+    ) -> torch.Tensor | None:
+        result = weighted_update(base, scale, stages, weights)
+        combinations.append(result is not None)
+        return result
+
+    monkeypatch.setattr(solver_runtime, "weighted_update_cpu", lambda: update)
 
     def error_ratio(
         before: torch.Tensor,
@@ -555,8 +569,17 @@ def test_native_adaptive_checks_preserve_trajectory_and_derivatives(
     method = Method(tableau=EXPLICIT_TABLEAUS["dopri5"], control=StepControl(rtol=1e-9))
     actual = integrate(field, initial, times, (rate,), method)
     assert calls and all(ratio is not None for ratio in calls)
+    assert not combinations
+    with torch.no_grad():
+        forward = integrate(field, initial, times, (rate,), method)
+    assert combinations and all(combinations)
+
     monkeypatch.setattr(solver_runtime, "native_modes", lambda: False)
     expected = integrate(field, initial, times, (rate,), method)
+    with torch.no_grad():
+        torch.testing.assert_close(
+            forward, integrate(field, initial, times, (rate,), method), rtol=0, atol=0
+        )
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     operands = (initial, times, rate)
     torch.testing.assert_close(
@@ -565,3 +588,53 @@ def test_native_adaptive_checks_preserve_trajectory_and_derivatives(
         rtol=0,
         atol=0,
     )
+
+
+@pytest.mark.parametrize(
+    "variant", ["strided", "float32", "negative-view", "unused-sparse", "nonfinite"]
+)
+def test_adaptive_stage_combination_preserves_tensor_semantics(variant: str) -> None:
+    stage = torch.arange(4, dtype=torch.float64)
+    if variant == "strided":
+        stage = stage[::2]
+    elif variant == "float32":
+        stage = stage[:2].float()
+    elif variant == "negative-view":
+        stage = torch._neg_view(stage[:2])
+    elif variant == "nonfinite":
+        stage = torch.tensor([math.inf, -math.inf], dtype=torch.float64)
+    else:
+        stage = stage[:2]
+    stages = [stage, -stage, stage]
+    weights = (1.0, 0.5, -1.0)
+    if variant == "unused-sparse":
+        stages.insert(0, stage.to_sparse())
+        weights = (0.0, *weights)
+    step = torch.tensor(-0.1, dtype=stage.dtype)
+    with torch.no_grad():
+        actual = solver_runtime._combine_small(stage, step, weights, stages)
+        expected = solver_runtime._combine(stage, step, weights, stages)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
+
+
+def test_adaptive_native_stages_preserve_nonfinite_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def field(
+        time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
+    ) -> torch.Tensor:
+        return torch.full_like(state, math.nan)
+
+    initial = torch.ones(2, dtype=torch.float64)
+    times = torch.tensor([0.0, 1.0], dtype=torch.float64)
+    method = Method(
+        tableau=EXPLICIT_TABLEAUS["dopri5"],
+        control=StepControl(first_step=0.25, max_steps=3),
+    )
+    with torch.no_grad():
+        with pytest.raises(IntegrationAbort, match="3 steps reached t = 0") as native:
+            integrate(field, initial, times, (), method)
+        monkeypatch.setattr(solver_runtime, "native_modes", lambda: False)
+        with pytest.raises(IntegrationAbort, match="3 steps reached t = 0") as tensor:
+            integrate(field, initial, times, (), method)
+    assert native.value.code == tensor.value.code == "ode:max-steps"

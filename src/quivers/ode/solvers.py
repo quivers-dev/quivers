@@ -45,6 +45,7 @@ from quivers.ode._native import (
     native_modes,
     ordinary_binary64,
     small_error_ratio_cpu,
+    weighted_update_cpu,
 )
 from quivers.ode.tableaus import (
     EXPLICIT_TABLEAUS,
@@ -321,6 +322,52 @@ def _combine(
     return scaled if base is None else base + scaled
 
 
+type _Combine = Callable[
+    [torch.Tensor | None, torch.Tensor, tuple[float, ...], list[torch.Tensor]],
+    torch.Tensor,
+]
+"""An ordered combination of explicit Runge–Kutta stages."""
+
+
+def _combine_small(
+    base: torch.Tensor | None,
+    scale: torch.Tensor,
+    weights: tuple[float, ...],
+    stages: list[torch.Tensor],
+) -> torch.Tensor:
+    """Combine a small adaptive step's stages outside autograd.
+
+    Parameters
+    ----------
+    base
+        The term added after scaling, when present.
+    scale
+        The step width.
+    weights
+        A coefficient per stage.
+    stages
+        The evaluated Runge–Kutta stages.
+
+    Returns
+    -------
+    torch.Tensor
+        The original ordered combination, using Torch for other operands.
+    """
+    if (
+        len(stages) >= 3
+        and not torch.is_grad_enabled()
+        and all(
+            type(value) is torch.Tensor and not value.is_nested and not value.is_neg()
+            for value in (base, scale, *stages)
+            if value is not None
+        )
+    ):
+        combined = weighted_update_cpu()(base, scale, stages, weights)
+        if combined is not None:
+            return combined
+    return _combine(base, scale, weights, stages)
+
+
 class ExplicitStep(ValueModel):
     """One step of an explicit method.
 
@@ -380,18 +427,59 @@ def explicit_step(
     ExplicitStep
         The new state, the stages and the error estimate.
     """
+    return _explicit_step(
+        field, tableau, time, state, step, parameters, first, _combine
+    )
+
+
+def _explicit_step(
+    field: Field,
+    tableau: ExplicitTableau,
+    time: torch.Tensor,
+    state: torch.Tensor,
+    step: torch.Tensor,
+    parameters: Parameters,
+    first: torch.Tensor | None,
+    combine: _Combine,
+) -> ExplicitStep:
+    """Take one explicit step with the selected stage combination.
+
+    Parameters
+    ----------
+    field
+        The vector field.
+    tableau
+        The method.
+    time
+        The step's start.
+    state
+        The state at the start.
+    step
+        The signed step width.
+    parameters
+        The field's parameters.
+    first
+        The field at the start when it is already known.
+    combine
+        The ordered weighted combination of stages.
+
+    Returns
+    -------
+    ExplicitStep
+        The new state, the stages and the error estimate.
+    """
     stages = [field(time, state, parameters) if first is None else first]
     solution: torch.Tensor | None = None
     last = tableau.stages - 1
     fsal = tableau.last_stage_is_solution
     for index in range(1, tableau.stages):
-        inner = _combine(state, step, tableau.a[index], stages)
+        inner = combine(state, step, tableau.a[index], stages)
         if index == last and fsal:
             solution = inner
         stages.append(field(time + tableau.c[index] * step, inner, parameters))
     if solution is None:
-        solution = _combine(state, step, tableau.b, stages)
-    error = _combine(None, step, tableau.error, stages) if tableau.error else None
+        solution = combine(state, step, tableau.b, stages)
+    error = combine(None, step, tableau.error, stages) if tableau.error else None
     return ExplicitStep(
         state=solution,
         stages=tuple(stages),
@@ -1338,6 +1426,11 @@ def integrate_adaptive(
         if initial.numel() in (1, 2) and ordinary_binary64(initial) and native_modes()
         else None
     )
+    combine = (
+        _combine_small
+        if small_error_ratio is not None and not torch.is_grad_enabled()
+        else _combine
+    )
     host_times = [float(value) for value in times.detach()]
     end = host_times[-1]
     time = host_times[0]
@@ -1358,6 +1451,7 @@ def integrate_adaptive(
             direction,
             abs(end - time),
         )
+    first_time, last_time = times[0], times[-1]
     following = 1
     attempts = 0
     while following < count:
@@ -1381,11 +1475,11 @@ def integrate_adaptive(
         # ends at the last requested time, as tensors: the solution then
         # differentiates with respect to the requested times exactly as the
         # discrete scheme depends on them, with the step sizes fixed.
-        moment = times[0] + (time - host_times[0])
-        step = times[-1] - moment if last else _scalar(direction * magnitude, initial)
+        moment = first_time + (time - host_times[0])
+        step = last_time - moment if last else _scalar(direction * magnitude, initial)
         if isinstance(tableau, ExplicitTableau):
-            explicit = explicit_step(
-                field, tableau, moment, state, step, parameters, slope
+            explicit = _explicit_step(
+                field, tableau, moment, state, step, parameters, slope, combine
             )
             estimate = explicit.error
             if estimate is None:

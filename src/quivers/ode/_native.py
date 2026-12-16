@@ -69,6 +69,12 @@ type SmallErrorRatio = Callable[
 ]
 """A CPU scaled RMS error, or ``None`` for an unsupported operand."""
 
+type WeightedUpdate = Callable[
+    [torch.Tensor | None, torch.Tensor, list[torch.Tensor], tuple[float, ...]],
+    torch.Tensor | None,
+]
+"""An ordered CPU stage combination, or ``None`` for unsupported operands."""
+
 
 @cache
 def finite_state_cpu() -> FiniteState:
@@ -98,4 +104,20 @@ def small_error_ratio_cpu() -> SmallErrorRatio:
     return cast(
         SmallErrorRatio,
         _native_library.native_operator("quivers_ode", "small_error_ratio"),
+    )
+
+
+@cache
+def weighted_update_cpu() -> WeightedUpdate:
+    """Return the CPU stage update for small binary64 states.
+
+    Returns
+    -------
+    WeightedUpdate
+        The same weighted combination as the tensor solver, or ``None``
+        when the operands cannot use the native combination.
+    """
+    return cast(
+        WeightedUpdate,
+        _native_library.native_operator("quivers_ode", "weighted_update"),
     )
