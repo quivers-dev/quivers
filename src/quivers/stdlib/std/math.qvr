@@ -82,7 +82,7 @@ export define finite(x : Real) : Bool !{} =
 #! example "no overflow near the largest number" [numbers=float64]:
 #!     expect log_add(x=1e308, y=1e308) == 1e308 within 0.0
 export define log_add(x : Real, y : Real) : Real !{} =
-    return select(x == y, x + 0.6931471805599453, max(x, y) + log1pexp(-abs(x - y)))
+    return select(x == y, x + 0.6931471805599453, max(x, y) + softplus(-abs(x - y)))
 
 #! `log(sum(exp(xs)))`: the logarithm of a sum of numbers given by their
 #! logarithms, negative infinity for the empty list.
