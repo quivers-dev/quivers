@@ -31,6 +31,7 @@ from torch.distributions import constraints as _constraints
 from quivers.continuous.chain_draws import (
     ChainLawRefused,
     GaussianSequence,
+    _finite_evidence,
     finite_path,
 )
 from quivers.continuous.deterministic import (
@@ -6684,16 +6685,10 @@ class _ProgramsMixin:
             if response != cell.entry:
                 observed.append(response)
         reads |= body_reads
-        # Which of the cell's values vary with the position (they read
-        # the entry or an observation) and which with the previous state.
-        by_position: set[str] = {cell.entry, *observed}
-        by_previous: set[str] = {cell.previous}
+        by_previous = {cell.previous}
         for name, _ in prefix:
-            if prefix_reads[name] & by_position:
-                by_position.add(name)
             if prefix_reads[name] & by_previous:
                 by_previous.add(name)
-        transition_varies = bool(set(_arg_names(transition_args)) & by_position)
         emission_reads_previous = bool(body_reads & by_previous)
         local_names = {cell.entry, cell.previous, cell.latent, "_x_input"}
         local_names |= {name for name, _ in prefix}
@@ -6758,48 +6753,49 @@ class _ProgramsMixin:
                 sequences[name] = values
             start = env[init_name].reshape(count)
             log_filter = torch.log(start) - torch.log(start.sum())
-            total = torch.zeros((), dtype=log_filter.dtype, device=log_filter.device)
-            order = range(length - 1, -1, -1) if positions_reversed else range(length)
-            fixed_transition: torch.Tensor | None = None
-            for position in order:
+
+            def log_link(values: tuple[torch.Tensor, ...]) -> torch.Tensor:
+                """Evaluate the finite-state factors at one position.
+
+                Parameters
+                ----------
+                values : tuple of torch.Tensor
+                    The entry followed by observations in their declared order.
+
+                Returns
+                -------
+                torch.Tensor
+                    The log weights, indexed by previous and next state.
+                """
                 here = dict(env)
-                here[cell.entry] = entries[position]
-                for name, values in sequences.items():
-                    here[name] = values[position]
+                here[cell.entry] = values[0]
+                here.update(zip(sequences, values[1:], strict=True))
+                rows: list[torch.Tensor] = []
                 previous_envs: list[dict[str, torch.Tensor]] = []
-                log_rows: list[torch.Tensor] = []
                 for previous in states:
                     row_env = dict(here)
                     row_env[cell.previous] = previous
                     for name, fn in prefix:
                         row_env[name] = fn(row_env)
                     previous_envs.append(row_env)
-                    if fixed_transition is None:
-                        weights = _lookup_arg(row_env, transition_arg).reshape(count)
-                        log_rows.append(
-                            torch.log_softmax(weights, dim=-1)
-                            if parameterization == "logits"
-                            else torch.log(weights) - torch.log(weights.sum())
-                        )
-                if fixed_transition is None:
-                    log_transition = torch.stack(log_rows)
-                    if not transition_varies:
-                        fixed_transition = log_transition
-                else:
-                    log_transition = fixed_transition
-                if emission_reads_previous:
-                    weights_at = torch.stack(
-                        [_log_emissions(row_env) for row_env in previous_envs]
+                    weights = _lookup_arg(row_env, transition_arg).reshape(count)
+                    rows.append(
+                        torch.log_softmax(weights, dim=-1)
+                        if parameterization == "logits"
+                        else torch.log(weights) - torch.log(weights.sum())
                     )
-                else:
-                    weights_at = _log_emissions(previous_envs[0]).unsqueeze(0)
-                table = torch.logsumexp(
-                    log_filter.unsqueeze(-1) + log_transition + weights_at, dim=0
+                emission_envs = (
+                    previous_envs if emission_reads_previous else previous_envs[:1]
                 )
-                evidence = torch.logsumexp(table, dim=0)
-                total = total + evidence
-                log_filter = table - evidence
-            return total.reshape(1)
+                emissions_at = torch.stack(
+                    [_log_emissions(row) for row in emission_envs]
+                )
+                return torch.stack(rows) + emissions_at
+
+            data = (entries, *sequences.values())
+            if positions_reversed:
+                data = tuple(value.flip((0,)) for value in data)
+            return _finite_evidence(log_filter, data, log_link).reshape(1)
 
         def _draw_finite(outer: dict[str, torch.Tensor], response: str) -> torch.Tensor:
             """One draw of ``response`` at every position, given what is bound.

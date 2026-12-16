@@ -22,11 +22,12 @@ filtered state given the next one [@carter1994gibbs; @fruhwirth1994data].
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import torch
 from torch.distributions import constraints
 
+from quivers._positions import map_position_values, reject_unless
 from quivers.continuous.morphisms import AnySpace, ContinuousMorphism
 
 
@@ -234,6 +235,82 @@ def categorical_draw(logits: torch.Tensor) -> torch.Tensor:
     tiny = torch.finfo(logits.dtype).tiny
     gumbel = -torch.log(-torch.log(uniform.clamp_min(tiny)))
     return torch.argmax(logits + gumbel, dim=-1)
+
+
+def _finite_evidence(
+    log_filter: torch.Tensor,
+    positions: tuple[torch.Tensor, ...],
+    log_link: Callable[[tuple[torch.Tensor, ...]], torch.Tensor],
+) -> torch.Tensor:
+    """Sum a finite chain's log evidence in visit order.
+
+    Adjacent factors compose by summing out their shared state. Groups of
+    small state spaces compose these factors in a tree. For wider state
+    spaces the normalized forward update avoids the extra state axis of
+    the product. Factor evaluation is mapped in bounded groups in both
+    cases. An enclosing mapped likelihood retains one verdict per run.
+
+    Parameters
+    ----------
+    log_filter : torch.Tensor
+        The normalized log weights of the initial states.
+    positions : tuple[torch.Tensor, ...]
+        One leading sequence axis in visit order on each input to a link.
+    log_link : Callable
+        The log weights from every previous state to every next state at
+        one position, including the observation weights.
+
+    Returns
+    -------
+    torch.Tensor
+        The scalar log marginal probability of the observations.
+
+    Raises
+    ------
+    ValueError
+        If the link's domain checks refuse an input in a single chain.
+    """
+    states = log_filter.numel()
+    length = len(positions[0])
+    matrix_bytes = log_filter.element_size() * states**2
+    workspace = 8 * 1024**2
+    matrices = max(1, workspace // matrix_bytes)
+    products = matrices // states
+    use_tree = products >= states and (
+        not torch.is_grad_enabled() or length <= products * 8
+    )
+    block = products if use_tree else matrices
+    total = log_filter.new_zeros(())
+    for start in range(0, length, block):
+        data = tuple(values[start : start + block] for values in positions)
+        links, valid = map_position_values(log_link, data)
+
+        def refused_position() -> Exception:
+            """Locate the first refusal and read its original diagnostic.
+
+            Returns
+            -------
+            Exception
+                A domain error if the link returned without its diagnostic.
+            """
+            first = int(torch.nonzero(~valid)[0, 0])
+            log_link(tuple(values[first] for values in data))
+            return ValueError(f"invalid chain weights at position {start + first}")
+
+        reject_unless(valid, refused_position)
+        if use_tree:
+            while len(links) > 1:
+                paired = len(links) // 2 * 2
+                left = links[:paired:2].unsqueeze(-1)
+                right = links[1:paired:2].unsqueeze(-3)
+                weights = torch.logsumexp(left + right, dim=-2)
+                links = torch.cat((weights, links[paired:]), dim=0)
+        for link in links.unbind(0):
+            table = torch.logsumexp(log_filter.unsqueeze(-1) + link, dim=0)
+            evidence = torch.logsumexp(table, dim=0)
+            total = total + evidence
+            log_filter = table - evidence
+    return total
 
 
 def finite_path(
