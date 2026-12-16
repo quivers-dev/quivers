@@ -1792,12 +1792,8 @@ class _Eraser:
                 )
             return TypeApplication(constructor=closures.family.type_constructor)
         if isinstance(type_, TypeApplication):
-            arguments = tuple(
-                self.type(cast(TypeExpr, argument))
-                if isinstance(argument, _TYPES)
-                else argument
-                for argument in type_.arguments
-            )
+            # An abstract extent in a shape may itself contain a row type.
+            arguments = self.term(type_.arguments)
             if arguments == type_.arguments:
                 return type_
             return type_.with_(arguments=arguments)
