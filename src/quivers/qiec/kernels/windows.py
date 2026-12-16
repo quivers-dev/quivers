@@ -465,4 +465,4 @@ KERNELS = (
 )
 """Checked window reductions."""
 
-__all__ = ["KERNELS"]
+__all__: list[str] = []
