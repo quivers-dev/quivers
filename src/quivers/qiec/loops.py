@@ -63,12 +63,14 @@ from quivers.qiec.terms import (
     Gather,
     IndexFold,
     IndexScan,
+    Lambda,
     LetValue,
     LiteralValue,
     Local,
     PrimitiveApplication,
     Projection,
     Reduction,
+    Return,
     Rowwise,
     TensorKernel,
     TensorValue,
@@ -80,9 +82,13 @@ from quivers.qiec.types import BOOL, INT, REAL, IndexLiteral, TypeExpr
 
 __all__ = [
     "CompiledLoop",
+    "CompiledValue",
     "LoopRefused",
     "compile_loop",
+    "compile_value",
     "compiled_loop_text",
+    "compiled_type",
+    "compiled_value_text",
     "loop_free_names",
 ]
 
@@ -608,17 +614,20 @@ def _real(value: Literal_) -> torch.Tensor:
 
 
 class _Compiler:
-    """Translates one loop's terms into the source of its run function.
+    """Translates one loop's or value's terms into the source of its function.
 
     Parameters
     ----------
-    loop : Loop
-        The loop.
+    loop : Loop | None
+        The loop, or ``None`` for a value, which has no state and no index.
     """
 
-    def __init__(self, loop: Loop) -> None:
+    def __init__(self, loop: Loop | None) -> None:
         self.loop = loop
-        self.state, self.index = loop.binders
+        self.state: Local | None = None
+        self.index: Local | None = None
+        if loop is not None:
+            self.state, self.index = loop.binders
         self.namespace: dict[str, object] = {
             "torch": torch,
             "_check_rows": _check_rows,
@@ -1647,6 +1656,41 @@ class _Compiler:
 
     # -- the run function ------------------------------------------------------
 
+    def compile_value(
+        self, parameter: Local | None, body: Value
+    ) -> tuple[str, tuple[str, ...]]:
+        """The source of a value's function and the free locals it takes.
+
+        Parameters
+        ----------
+        parameter : Local | None
+            The parameter of a function value, which the function takes
+            first, or ``None`` for a value of its free locals alone.
+        body : Value
+            The value.
+
+        Returns
+        -------
+        tuple[str, tuple[str, ...]]
+            The source of ``run(p, a0, a1, ...)``, or ``run(a0, a1, ...)``
+            without a parameter, and the names of the locals its arguments
+            ``a0, a1, ...`` hold.
+        """
+        lines: list[str] = []
+        env: dict[Local, _Code] = {}
+        if parameter is not None:
+            env[parameter] = _Code("p", _STATEFUL, rank=_rank(parameter.type))
+        code = self.value(body, _Context(lines, False, env))
+        result = self.operand(code) if code.literal is not None else code.text
+        lines.append(f"return {result}")
+        arguments = [f"a{position}" for position in range(len(self.free_order))]
+        if parameter is not None:
+            arguments.insert(0, "p")
+        source = f"def run({', '.join(arguments)}):\n" + "\n".join(
+            f"    {line}" for line in lines
+        )
+        return source, tuple(self.free_order)
+
     def compile(self) -> tuple[str, tuple[str, ...]]:
         """The source of the run function and the free locals it takes.
 
@@ -1655,8 +1699,15 @@ class _Compiler:
         tuple[str, tuple[str, ...]]
             The source of ``run(extent, a0, a1, ...)`` and the names of the
             locals its arguments ``a0, a1, ...`` hold.
+
+        Raises
+        ------
+        LoopRefused
+            If the compiler was given no loop.
         """
         loop = self.loop
+        if loop is None or self.state is None or self.index is None:
+            raise LoopRefused("a value has no loop to compile")
         start: list[str] = []
         initial = self.value(loop.initial, _Context(start, False, {}))
         body: list[str] = []
@@ -1732,6 +1783,8 @@ class _Compiler:
             step is not a map of an associative family
             (`recurrence_kind`) or inspects values on the host.
         """
+        if self.loop is None or self.state is None:
+            return []
         kind = recurrence_kind(self.loop.body, self.state)
         if kind is None or any(_HOST_LINE.search(line) for line in body):
             return []
@@ -2014,3 +2067,134 @@ def loop_free_names(loop: Loop) -> tuple[str, ...]:
         As `compile_loop` does.
     """
     return compile_loop(loop).free
+
+
+def compiled_type(type_: TypeExpr) -> bool:
+    """Whether a compiled value holds values of a type as tensors.
+
+    Numbers, tensors of numbers, and products of such values are; a
+    record, a variant, a law, a function, or text is a host value, which
+    the compiled runtime holds an entry at a time.
+
+    Parameters
+    ----------
+    type_ : TypeExpr
+        The type.
+
+    Returns
+    -------
+    bool
+        Whether a compiled value or function computes values of the type.
+    """
+    return _rank(type_) is not None or _is_product(type_)
+
+
+class CompiledValue:
+    """A pure value, or a pure function, compiled to torch calls.
+
+    Parameters
+    ----------
+    run : Callable[..., object]
+        ``run(*free)`` for a value, ``run(argument, *free)`` for a
+        function.
+    free : tuple[str, ...]
+        The names of the locals it reads from outside, in the order
+        ``run`` takes them.
+    source : str
+        The generated source, for inspection.
+    """
+
+    __slots__ = ("run", "free", "source")
+
+    def __init__(
+        self, run: Callable[..., object], free: tuple[str, ...], source: str
+    ) -> None:
+        self.run = run
+        self.free = free
+        self.source = source
+
+
+def compile_value(term: Value) -> CompiledValue:
+    """Compile a pure value or function value to a Python function of torch calls.
+
+    A comprehension is batched over its axis and a sum of products over an
+    axis is a contraction, as in a compiled loop's step.
+
+    Parameters
+    ----------
+    term : Value
+        The value, or a ``Lambda`` whose body returns one.
+
+    Returns
+    -------
+    CompiledValue
+        The compiled value.
+
+    Raises
+    ------
+    LoopRefused
+        If the term has a construct the compiler has no form for.
+    """
+    return _compiled_value(dumps(term))
+
+
+def compiled_value_text(text: str) -> CompiledValue:
+    """Compile a value from its serialized term, once per text.
+
+    Parameters
+    ----------
+    text : str
+        The value as `quivers.qiec.serialization.dumps` writes it.
+
+    Returns
+    -------
+    CompiledValue
+        The compiled value.
+
+    Raises
+    ------
+    LoopRefused
+        As `compile_value` does.
+    """
+    return _compiled_value(text)
+
+
+@lru_cache(maxsize=512)
+def _compiled_value(text: str) -> CompiledValue:
+    """Compile a serialized value, cached by its text.
+
+    Parameters
+    ----------
+    text : str
+        The serialized value.
+
+    Returns
+    -------
+    CompiledValue
+        The compiled value.
+
+    Raises
+    ------
+    LoopRefused
+        As `compile_value` does.
+    """
+    term = loads(text)
+    parameter: Local | None = None
+    body: object = term
+    if isinstance(term, Lambda):
+        if not isinstance(term.body, Return):
+            raise LoopRefused("a compiled function's body returns a value")
+        parameter, body = term.parameter, term.body.value
+    if not isinstance(body, QiecModel):
+        raise LoopRefused("the compiled value was given a term that is not a value")
+    compiler = _Compiler(None)
+    try:
+        source, free = compiler.compile_value(parameter, cast(Value, body))
+    except _NotBatchable as error:
+        raise LoopRefused(
+            "a compiled value batches a term it has no form for"
+        ) from error
+    namespace = dict(compiler.namespace)
+    exec(compile(source, "<compiled value>", "exec"), namespace)  # noqa: S102
+    run = cast(Callable[..., object], namespace["run"])
+    return CompiledValue(run, free, source)
