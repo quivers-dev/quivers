@@ -1051,11 +1051,12 @@ def _solve(call: KernelCall) -> torch.Tensor:
         """
         return _factored(torch.linalg.solve_ex, "solve", "the matrix is singular", a, b)
 
-    return _finite(
-        "solve",
-        _with_rhs(matrix, rhs, solve),
-        "the matrix is singular to working precision",
+    solution = (
+        solve(matrix, rhs)
+        if matrix.ndim == 2 and rhs.ndim == 1
+        else _with_rhs(matrix, rhs, solve)
     )
+    return _finite("solve", solution, "the matrix is singular to working precision")
 
 
 def _nonzero_diagonal(kernel: str, factor: torch.Tensor) -> None:
