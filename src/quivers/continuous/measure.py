@@ -1041,7 +1041,12 @@ class Restrict(Measure):
             inside = inside.all(
                 tuple(range(inside.ndim - len(self.event_shape), inside.ndim))
             )
-        return safe_log_prob(self.base, point, active=inside)
+        return safe_log_prob(
+            self.base,
+            point,
+            active=inside,
+            active_implies_real=self.low is not None or self.high is not None,
+        )
 
     def sample(self, sample_shape: torch.Size = torch.Size()) -> Tensor:
         """Draw from the restricted, renormalised measure.

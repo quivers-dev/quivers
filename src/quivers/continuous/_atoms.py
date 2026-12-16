@@ -19,6 +19,7 @@ from torch.distributions import (
 
 from quivers._positions import demand, evaluating
 from quivers._traced import recorded_true
+from quivers.continuous._closed_densities import _cauchy, _normal
 
 
 def _family_metadata(distribution):
@@ -326,7 +327,11 @@ def log_atom_mass(distribution: Distribution, value: Tensor) -> Tensor:
 
 
 def safe_log_prob(
-    distribution: Distribution, value: Tensor, *, active: Tensor | None = None
+    distribution: Distribution,
+    value: Tensor,
+    *,
+    active: Tensor | None = None,
+    active_implies_real: bool = False,
 ) -> Tensor:
     """Mask unsupported observations before invoking native validation.
 
@@ -339,6 +344,9 @@ def safe_log_prob(
     active : Tensor or None
         Boolean scalar-score mask. Inactive observations are substituted before
         native scoring, avoiding invalid density gradients at atom boundaries.
+    active_implies_real : bool
+        The active mask came from comparing the observations to at least
+        one interval bound, so its true entries also pass real support.
 
     Returns
     -------
@@ -353,9 +361,16 @@ def safe_log_prob(
     from quivers.continuous._censored import _interior_point
 
     point = _point(distribution, value, reject_nan=False)
-    valid = cast(constraints.Constraint, distribution.support).check(point)
-    if active is not None:
-        valid = valid & active
+    if (
+        active is not None
+        and active_implies_real
+        and type(distribution) in (Normal, Cauchy)
+    ):
+        valid = active
+    else:
+        valid = cast(constraints.Constraint, distribution.support).check(point)
+        if active is not None:
+            valid = valid & active
     if isinstance(distribution, Independent):
         dimensions = distribution.reinterpreted_batch_ndims
         if dimensions == 0:
@@ -374,6 +389,19 @@ def safe_log_prob(
         and not evaluating()
         and recorded_true(valid)
     ):
+        # The guard already checked the real support. Equal batch and
+        # observation shapes also satisfy the stock sample shape check.
+        if (
+            type(point) is Tensor
+            and (
+                not distribution.batch_shape or distribution.batch_shape == point.shape
+            )
+            and vars(distribution).keys().isdisjoint(("log_prob", "_validate_sample"))
+        ):
+            if isinstance(distribution, Normal):
+                return _normal(point, distribution.loc, distribution.scale)
+            if isinstance(distribution, Cauchy):
+                return _cauchy(point, distribution.loc, distribution.scale)
         return distribution.log_prob(point)
     safe = _interior_point(distribution, point)
     point_valid = valid.reshape(valid.shape + (1,) * len(distribution.event_shape))
