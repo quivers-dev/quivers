@@ -16,7 +16,9 @@ import re
 import time
 import weakref
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -129,8 +131,9 @@ def test_a_slow_case_fails_naming_both_medians_the_ratio_and_its_interval() -> N
     assert timing.estimate.lower > PARITY and timing.ratio > 3.0
 
 
-def test_disagreeing_values_fail_before_any_timing() -> None:
-    recorder = ParityRecorder()
+@pytest.mark.parametrize("release_090", [False, True])
+def test_disagreeing_values_fail_before_any_timing(release_090: bool) -> None:
+    recorder = ParityRecorder(release_090=release_090)
     with pytest.raises(AssertionError, match="harness_values: values disagree"):
         recorder.check(
             "harness_values",
@@ -144,7 +147,8 @@ def test_disagreeing_values_fail_before_any_timing() -> None:
     assert recorder.results == []
 
 
-def test_disagreeing_gradients_fail() -> None:
+@pytest.mark.parametrize("release_090", [False, True])
+def test_disagreeing_gradients_fail(release_090: bool) -> None:
     def squared(inputs: Inputs) -> torch.Tensor:
         return 2.0 * inputs["x"] + (inputs["x"] - inputs["x"].detach()) ** 2
 
@@ -152,7 +156,7 @@ def test_disagreeing_gradients_fail() -> None:
         return 2.0 * inputs["x"] + 1e-6 * (inputs["x"] - inputs["x"].detach())
 
     with pytest.raises(AssertionError, match="gradients with respect to x disagree"):
-        ParityRecorder().check(
+        ParityRecorder(release_090=release_090).check(
             "harness_gradients",
             qvr=shifted,
             reference=squared,
@@ -163,6 +167,40 @@ def test_disagreeing_gradients_fail() -> None:
             gradient_tolerance=Tolerance(rtol=0.0, atol=1e-9),
             min_pairs=5,
         )
+
+
+@pytest.mark.parametrize(
+    "release_090,upper,defer",
+    [(False, 1.18, False), (True, 1.18, True), (True, 1.25, True), (True, 1.26, False)],
+)
+def test_release_ceiling_keeps_the_reported_timing_verdict(
+    monkeypatch: pytest.MonkeyPatch, release_090: bool, upper: float, defer: bool
+) -> None:
+    estimate = harness.RatioEstimate(
+        ratio=1.15, lower=1.12, upper=upper, verdict="fail", pairs=5
+    )
+
+    measured = ([1.15] * 5, [1.0] * 5, 1, estimate)
+    monkeypatch.setattr(harness, "time_pair", Mock(return_value=measured))
+    recorder = ParityRecorder(release_090=release_090)
+    compute = _sleeping(0)
+
+    with nullcontext() if defer else pytest.raises(ParityFailure):
+        recorder.check(
+            "harness_release",
+            qvr=compute,
+            reference=compute,
+            inputs=_inputs(),
+            varying=(),
+            sizes="three entries",
+            tolerance=EXACT,
+            min_pairs=5,
+        )
+    (result,) = recorder.results
+    (timing,) = result.timings
+    assert timing.estimate == estimate
+    assert not timing.passed
+    assert recorder.followups == ([("harness_release", timing)] if defer else [])
 
 
 def test_a_seed_makes_random_computations_agree_without_reseeding_the_timing(

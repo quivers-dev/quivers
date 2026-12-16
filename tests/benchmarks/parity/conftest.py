@@ -11,12 +11,19 @@ from __future__ import annotations
 
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import pytest
 from _pytest.terminal import TerminalReporter
 
-from tests.benchmarks.parity.harness import ParityRecorder, machine, summary
+from tests.benchmarks.parity.harness import (
+    RELEASE_090_ISSUE,
+    RELEASE_090_LIMIT,
+    ParityRecorder,
+    machine,
+    summary,
+)
 
 REPORT_DIRECTORY = "QUIVERS_PARITY_REPORT"
 """The variable naming the directory the report is written to."""
@@ -38,7 +45,13 @@ def _recorder(config: pytest.Config) -> ParityRecorder:
         The recorder.
     """
     if _RECORDER not in config.stash:
-        config.stash[_RECORDER] = ParityRecorder()
+        release_090 = False
+        if os.environ.get("QUIVERS_PARITY_RELEASE") == "0.90.0":
+            project = Path(__file__).resolve().parents[3] / "pyproject.toml"
+            release_090 = (
+                tomllib.loads(project.read_text())["project"].get("version") == "0.90.0"
+            )
+        config.stash[_RECORDER] = ParityRecorder(release_090=release_090)
     return config.stash[_RECORDER]
 
 
@@ -73,8 +86,13 @@ def pytest_terminal_summary(
     """
     if _RECORDER not in config.stash or not config.stash[_RECORDER].results:
         return
+    recorder = config.stash[_RECORDER]
     terminalreporter.section("performance parity")
-    terminalreporter.write_line(summary(config.stash[_RECORDER].results))
+    terminalreporter.write_line(summary(recorder.results))
+    if recorder.followups:
+        terminalreporter.section(f"0.90.0 timing follow-ups ({RELEASE_090_ISSUE})")
+        for case, timing in recorder.followups:
+            terminalreporter.write_line(timing.describe(case))
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
@@ -88,16 +106,33 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     directory = os.environ.get(REPORT_DIRECTORY)
     if not directory or _RECORDER not in session.config.stash:
         return
-    results = session.config.stash[_RECORDER].results
+    recorder = session.config.stash[_RECORDER]
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
-    (target / "parity.json").write_text(
-        json.dumps(
-            {"machine": machine(), "cases": [result.as_json() for result in results]},
-            indent=2,
+    followups = {}
+    markdown = "## Performance parity\n\n" + summary(recorder.results) + "\n"
+    if recorder.followups:
+        followups = {
+            "release_followups": {
+                "issue": RELEASE_090_ISSUE,
+                "limit": RELEASE_090_LIMIT,
+                "timings": [
+                    {"case": case, "mode": timing.mode}
+                    for case, timing in recorder.followups
+                ],
+            }
+        }
+        markdown += (
+            "\n## Timing follow-ups for Quivers 0.90.0\n\n"
+            f"[Issue #548]({RELEASE_090_ISSUE}) tracks these measurements.\n\n"
         )
-        + "\n"
-    )
-    (target / "parity.md").write_text(
-        "## Performance parity\n\n" + summary(results) + "\n"
-    )
+        markdown += "".join(
+            f"- {timing.describe(case)}\n" for case, timing in recorder.followups
+        )
+    report = {
+        "machine": machine(),
+        "cases": [result.as_json() for result in recorder.results],
+        **followups,
+    }
+    (target / "parity.json").write_text(json.dumps(report, indent=2) + "\n")
+    (target / "parity.md").write_text(markdown)

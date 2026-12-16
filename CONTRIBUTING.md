@@ -85,6 +85,14 @@ another down.
 
 ### Performance parity
 
+The uniform timing target is 1.05×. The Quivers 0.90.0 CI jobs
+also record timings above the target as follow-ups when the upper bound of
+their 99.9% confidence interval is at most 1.25×. Each report retains the
+verdict at 1.05× and identifies the timings deferred for release. A timing
+interval above the release ceiling, a value or gradient disagreement, or
+a missing check still blocks release. Local runs use the 1.05× target.
+[Quivers #548](https://github.com/quivers-dev/quivers/issues/548)
+
 Tests marked `perf` time a QVR program against the same computation written
 directly in PyTorch or SciPy, as a competent user writes it (vectorized calls,
 `torch.distributions` with `validate_args=False`, a hand-written loop only

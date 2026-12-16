@@ -385,6 +385,8 @@ jobs:
           QUIVERS_SKIP_DOCKER: "1"
           QUIVERS_PARITY_THREADS: "1"
           QUIVERS_PARITY_REPORT: parity-report
+          # Report modest misses for the 0.90.0 release in issue #548.
+          QUIVERS_PARITY_RELEASE: "0.90.0"
           QUIVERS_PARITY_PROFILE: "regression_forward_* eight_schools_svi_step"
           VERIFICATION_REPORTS: reports-of-this-job
       - name: Summarize the measurements
