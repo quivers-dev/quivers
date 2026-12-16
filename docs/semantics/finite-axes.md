@@ -82,6 +82,35 @@ for an `Int`). Elaboration produces the kernel's existing terms:
 Each form denotes the function it builds: the entry of `for w : T. e` at position $i$ is $e$ with
 $w := e_T(i)$, and `(for w : T. e)[a]` is $e$ with $w := a$.
 
+The machine computes that function on whole tensors. A comprehension and those directly nested in
+it form one table over the product of their ranges, and its body runs once, mapped over the indices
+by [`torch.func.vmap`][torch.func.vmap]. Two rewrites shape the mapped body, and both are exact
+because the body is pure.
+
+1. A comprehension inside the body that reads only enclosing indices and values in scope is a table
+   of its own, over the enclosing indices it reads and its own indices. It is evaluated first, and
+   the body selects its entry. A `let` of the body that it reads is substituted into it first.
+   A comprehension under a function, a fold, or a conditional arm is not hoisted, because that part
+   need not run at every index.
+2. A selection `x[i, j]` of a tensor in scope by distinct indices becomes the slice of `x` that the
+   mapping selects, which is a view. `for k, c, n. x[c, n] * tapers[k, n]` thus allocates its
+   $K \times C \times N$ entries and nothing else.
+
+A body that selects between two values is mapped once over the flattened product of the ranges. A
+conditional whose condition varies with the index evaluates each arm only at the indices that take
+it, so an arm never checks, refuses, or contributes a gradient where it is not selected. A check the
+body makes holds at every index, as it would at one index. A nested table's checks are also checks
+of the enclosing table's indices. Entries whose type is numbers, tensors, products, records, or
+(under a tensor backend) laws are held as their tensors, stacked field by field. Other entry types
+are host values whose content or payload shape varies with the index: strings, variants, families
+of several constructors, functions, and laws under the reference backend. A table of them is a
+tuple of host values, built one index at a time. The body is also evaluated one index at a time
+over exact numbers, for a comprehension that builds laws under the reference backend (which reads
+their arguments as host numbers), and for a comprehension holding a typed hole (each entry is a
+separate suspension). In every other case, a value with no tensor form fails with
+`tabulation:host-entry`, and a value varying with the index that is read as a host value fails with
+`tabulation:host-control`.
+
 ## 4. The first-order boundary
 
 The reference machine runs the checked module, whose types carry axis names. The compiled runtime
