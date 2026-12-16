@@ -218,8 +218,8 @@ jobs:
     name: Test (${{ matrix.job.name }})
     needs: plan
     runs-on: ubuntu-latest
-    # Cold runs of the library and migration shards can exceed an hour.
-    timeout-minutes: 90
+    # Cold library and migration shards need time to finish and publish reports.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
