@@ -269,6 +269,7 @@ _AXIS_REDUCING_CALLS: dict[str, str] = {
     "prod": "prod",
     "max": "maximum",
     "min": "minimum",
+    "logsumexp": "logsumexp",
 }
 
 
@@ -329,7 +330,7 @@ def let_expr_has_axis_reduction(ctx: _JlShapeView, expr: LetExprNode) -> bool:
         if (
             expr.func in _AXIS_REDUCING_CALLS
             and len(expr.args) == 1
-            and infer_array_rank(ctx, expr.args[0]) >= 1
+            and (expr.func == "logsumexp" or infer_array_rank(ctx, expr.args[0]) >= 1)
         ):
             # Under `@.` a reduction of a vector, a list literal
             # included, would reduce each entry alone.
@@ -747,11 +748,17 @@ def _emit_call(
         return _emit_tower_row_reduction(ctx, func, args[0])
     if _reduces_named_axis(ctx, func, args):
         return _emit_axis_reduction(ctx, func, args[0], infer_array_rank(ctx, args[0]))
-    if func in _AXIS_REDUCING_CALLS and len(args) == 1 and ctx.dotted:
+    if (
+        func in _AXIS_REDUCING_CALLS
+        and len(args) == 1
+        and (ctx.dotted or func == "logsumexp")
+    ):
         # A reduction of a vector reduces it whole; broadcasting the
         # call would apply it to each entry and reduce nothing.
         rendered_argument = _render(ctx, args[0])
-        callee_vid, _callee_kind = _emit_identifier(ctx, _AXIS_REDUCING_CALLS[func])
+        callee_vid, _callee_kind = _emit_identifier(
+            ctx, _reduction_name(ctx.target, func)
+        )
         al_vid = _emit_argument_list(ctx, (rendered_argument,))
         vid = ctx.v(ctx.fresh("ce"), "call_expression")
         ctx.constraint(vid, "chose-alt-child-kinds", "identifier argument_list")
@@ -895,10 +902,34 @@ def _reduces_named_axis(
         and len(args) == 1
         and not _is_tower(ctx, args[0])
         and (
-            let_event_rank(args[0], ctx.name_event_rank) > 0
-            or infer_array_rank(ctx, args[0]) >= 2
+            infer_array_rank(ctx, args[0]) >= 2
+            or (
+                func != "logsumexp" and let_event_rank(args[0], ctx.name_event_rank) > 0
+            )
         )
     )
+
+
+def _reduction_name(target: str, func: str) -> str:
+    """Resolve a reduction in the target's Julia namespace.
+
+    Parameters
+    ----------
+    target : str
+        The Julia renderer.
+    func : str
+        The QVR reduction primitive.
+
+    Returns
+    -------
+    str
+        The qualified StatsFuns function for log-sum-exp or the Julia
+        name of another built-in reduction.
+    """
+    if func == "logsumexp":
+        package = {"turing": "Turing", "gen": "Gen"}[target]
+        return f"{package}.Distributions.StatsFuns.logsumexp"
+    return _AXIS_REDUCING_CALLS[func]
 
 
 def _emit_tower_row_reduction(
@@ -940,7 +971,7 @@ def _emit_tower_row_reduction(
             ],
         )
     rendered = _render(ctx, arg)
-    callee_vid, _callee_kind = _emit_identifier(ctx, _AXIS_REDUCING_CALLS[func])
+    callee_vid, _callee_kind = _emit_identifier(ctx, _reduction_name(ctx.target, func))
     al_vid = _emit_argument_list(ctx, (rendered,))
     vid = ctx.v(ctx.fresh("ce"), "broadcast_call_expression")
     ctx.constraint(vid, "chose-alt-child-kinds", "identifier argument_list")
@@ -979,7 +1010,7 @@ def _emit_axis_reduction(
     tuple[str, str]
         The reduction's vertex and kind.
     """
-    julia_func = _AXIS_REDUCING_CALLS[func]
+    julia_func = _reduction_name(ctx.target, func)
     outer = ctx.dotted
     ctx.dotted = True
     rendered = _render(ctx, arg)
