@@ -38,6 +38,7 @@ from quivers.continuous.bijectors import Bijector
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.param_transforms import (
     TRANSFORM_TO_BIJECTOR,
+    broadcast_shape,
     closed_interval_clamp,
     resolve_inline_clamp,
     resolve_transform,
@@ -73,6 +74,10 @@ _RAW_TRANSFORMS: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
 
 
 type ParamKind = Literal["scalar", "vector", "integer"]
+
+type LogDensity = Callable[..., torch.Tensor]
+"""A closed-form log density, ``(dist, value, *params) -> Tensor``, see
+`FamilySpec.log_density`."""
 """Per-parameter shape contract on the inline call side.
 
 * ``"scalar"`` — broadcasts across the codomain's last axis
@@ -375,6 +380,37 @@ class FamilySpec(ValueModel):
     map lays them out, when they are not ``params`` read in order; see
     `learned_heads`."""
 
+    log_density: LogDensity | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    """The family's log density in closed form, ``(dist, value, *params) -> Tensor``.
+
+    It scores ``value`` for the distribution ``dist`` reading every
+    parameter at its own shape, in `params` order, so a term of a
+    parameter alone (a normalizer, ``log(scale)``) is computed once per
+    distinct parameter entry and only the terms that meet the value
+    broadcast. It applies the operations `dist_class.log_prob` applies,
+    its validation of the points included, in the same order, so it gives
+    the same values and refusals. ``None`` scores through `dist_class`.
+
+    Every family whose `dist_class` can be rebuilt exactly from the
+    parameters it stores declares one, so that each such family is scored
+    by the same route: written out, or as the class's own ``log_prob`` at
+    the parameters' shapes (`distribution_log_density`). A family is left
+    without one only when rebuilding is not exact (a constructor that
+    renormalizes what it stores), when its class is shared with other laws
+    (``TransformedDistribution``), or when its constructor takes more than
+    its parameters."""
+
+    nan_propagating: frozenset[str] = frozenset()
+    """The parameters whose NaN entry makes `log_density` NaN at every point
+    that entry meets, whatever the point.
+
+    A check of such a parameter that refuses only NaN, the ``real``
+    constraint, can then be read from the density instead: no NaN in the
+    density means none in the parameter. A parameter the density can mask,
+    as a ``where`` on the point does, is not listed."""
+
     @dx.model_validator()
     def _validate_runtime_fields(self) -> None:
         """Require distribution classes, parameter records, and runtime builders.
@@ -473,13 +509,168 @@ FAMILY_REGISTRY: dict[str, FamilySpec] = {}
 """Every registered family specification, keyed by its DSL name."""
 
 
+_CLOSED_DENSITIES: dict[type, FamilySpec] = {}
+"""The family declaring each distribution class's closed-form log density."""
+
+
 def register_family(spec: FamilySpec) -> FamilySpec:
-    """Register a `FamilySpec` under its name; idempotent on
-    re-registration of the same name to support hot-reload during
-    development.
+    """Register a `FamilySpec` under its name.
+
+    Re-registering a name replaces its specification. A declared
+    `FamilySpec.log_density` becomes the log density of every
+    distribution of the family's `dist_class`, whichever family built it.
+
+    Parameters
+    ----------
+    spec : FamilySpec
+        The specification.
+
+    Returns
+    -------
+    FamilySpec
+        The same specification.
+
+    Raises
+    ------
+    ValueError
+        If another family declares a different log density for the same
+        distribution class.
     """
+    if spec.log_density is not None:
+        declared = _CLOSED_DENSITIES.get(spec.dist_class)
+        if (
+            declared is not None
+            and declared.name != spec.name
+            and declared.log_density is not spec.log_density
+        ):
+            raise ValueError(
+                f"families {declared.name!r} and {spec.name!r} declare different "
+                f"log densities for {spec.dist_class.__name__}"
+            )
+        _CLOSED_DENSITIES[spec.dist_class] = spec
     FAMILY_REGISTRY[spec.name] = spec
     return spec
+
+
+def deferred_checks(dist: D.Distribution) -> tuple[str, ...]:
+    """The parameter checks of a distribution its closed-form density answers.
+
+    A parameter in its family's `FamilySpec.nan_propagating` whose
+    constraint is ``real`` fails its check exactly when an entry is NaN,
+    and then the declared density is NaN wherever that entry is read.
+
+    Parameters
+    ----------
+    dist : D.Distribution
+        The distribution.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names, among ``dist.arg_constraints``, whose checks a NaN-free
+        density over at least one point discharges; empty when no family
+        declares a closed form for the distribution's class.
+    """
+    spec = _CLOSED_DENSITIES.get(type(dist))
+    if spec is None:
+        return ()
+    return tuple(
+        name
+        for name in spec.param_names
+        if name in spec.nan_propagating
+        and dist.arg_constraints.get(name) is _constraints.real
+    )
+
+
+def _batch_entries(value: torch.Tensor, rank: int) -> torch.Tensor:
+    """A parameter's distinct entries along the batch axes it is broadcast on.
+
+    A distribution holds each parameter as its batch axes followed by the
+    parameter's own event axes. An event axis is read whole even when it
+    repeats one entry, since the density reduces over it; a batch axis of
+    stride zero repeats one entry and is kept at one index.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The parameter as the distribution holds it.
+    rank : int
+        The number of the distribution's batch axes.
+
+    Returns
+    -------
+    torch.Tensor
+        A view keeping one index of each broadcast batch axis.
+    """
+    batch = min(value.dim(), rank)
+    if not any(
+        stride == 0 and size > 1
+        for size, stride in zip(
+            value.shape[:batch], value.stride()[:batch], strict=True
+        )
+    ):
+        return value
+    return value[
+        tuple(
+            slice(0, 1) if axis < batch and stride == 0 and size > 1 else slice(None)
+            for axis, (size, stride) in enumerate(
+                zip(value.shape, value.stride(), strict=True)
+            )
+        )
+    ]
+
+
+def closed_log_prob(dist: D.Distribution, value: torch.Tensor) -> torch.Tensor | None:
+    """Score a value by its distribution's declared closed-form log density.
+
+    The distribution holds its parameters broadcast to its batch; each is
+    read here at the distinct entries of its batch axes
+    (`_batch_entries`), so the terms of the parameters alone are computed
+    once per distinct entry. The value is validated as the distribution's
+    ``log_prob`` validates it, and the result is broadcast to the shape
+    ``log_prob`` returns. Every entry is
+    the value ``log_prob`` gives (`FamilySpec.log_density`).
+
+    Parameters
+    ----------
+    dist : D.Distribution
+        The distribution.
+    value : torch.Tensor
+        The points.
+
+    Returns
+    -------
+    torch.Tensor | None
+        The log density, or ``None`` when no family declares one for the
+        distribution's class.
+
+    Raises
+    ------
+    ValueError
+        If the distribution validates its values and a point is outside
+        its support, as its ``log_prob`` raises.
+    RuntimeError
+        If the value does not broadcast against the distribution, as
+        ``log_prob`` raises.
+    """
+    spec = _CLOSED_DENSITIES.get(type(dist))
+    if spec is None or spec.log_density is None:
+        return None
+    rank = len(dist.batch_shape)
+    params = [_batch_entries(getattr(dist, name), rank) for name in spec.param_names]
+    density = spec.log_density(dist, value, *params)
+    # One density per event: the value's batch axes against the
+    # distribution's.
+    events = len(dist.event_shape)
+    shape = broadcast_shape(
+        tuple(value.shape[: value.dim() - events]), tuple(dist.batch_shape)
+    )
+    if shape is None:
+        raise RuntimeError(
+            f"a value of shape {tuple(value.shape)} does not broadcast against "
+            f"a distribution of batch shape {tuple(dist.batch_shape)}"
+        )
+    return density if tuple(density.shape) == shape else density.expand(shape)
 
 
 def get_family_spec(name: str) -> FamilySpec | None:

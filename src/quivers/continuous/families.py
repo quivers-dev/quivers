@@ -36,6 +36,20 @@ import torch.nn.functional as F
 import torch.distributions as D
 from torch.distributions import constraints as _constraints
 
+from quivers.continuous._closed_densities import (
+    distribution_log_density,
+    cauchy_log_density,
+    chi2_log_density,
+    exponential_log_density,
+    gamma_log_density,
+    gumbel_log_density,
+    half_cauchy_log_density,
+    half_normal_log_density,
+    laplace_log_density,
+    normal_log_density,
+    student_t_log_density,
+    uniform_log_density,
+)
 from quivers.continuous._com_poisson import COMPoisson
 from quivers.continuous._bernstein_hazard import BernsteinHazard
 from quivers.continuous._gaussian_process import GaussianProcess
@@ -114,6 +128,7 @@ from quivers.continuous.bijectors import Bijector
 from quivers.continuous.family_spec import (
     FamilySpec,
     KernelHead,
+    LogDensity,
     ParamSpec,
     register_family as _register_family,
 )
@@ -401,6 +416,8 @@ def _make_family(
     support: _constraints.Constraint | None = None,
     discrete: bool | None = None,
     inline_bounds: dict[str, tuple[float, float]] | None = None,
+    log_density: LogDensity | None = None,
+    nan_propagating: frozenset[str] = frozenset(),
 ) -> type:
     """Generate a named conditional distribution class.
 
@@ -434,6 +451,13 @@ def _make_family(
         The closed interval accepted for each named inline parameter,
         including any boundary value admitted by its family. See
         [`ParamSpec`][quivers.continuous.family_spec.ParamSpec].
+    log_density : LogDensity, optional
+        The family's closed-form log density, see
+        [`FamilySpec.log_density`][quivers.continuous.family_spec.FamilySpec].
+    nan_propagating : frozenset[str], optional
+        The parameters whose NaN entry makes `log_density` NaN at every
+        point, see
+        [`FamilySpec.nan_propagating`][quivers.continuous.family_spec.FamilySpec].
 
     Returns
     -------
@@ -508,6 +532,8 @@ def _make_family(
             output_kind="independent",
             docstring=doc,
             conditional_class_override=_Cls,
+            log_density=log_density,
+            nan_propagating=nan_propagating,
         )
     )
     return _Cls
@@ -1146,14 +1172,20 @@ class ConditionalDirichletMultinomial(_ConditionalCountVector):
     _distribution_class = DirichletMultinomial
 
 
-for _name, _distribution, _conditional, _parameter, _transform in (
-    ("Multinomial", Multinomial, ConditionalMultinomial, "probs", "id"),
+for _name, _distribution, _conditional, _parameter, _transform, _density in (
+    # The multinomial's constructor renormalizes the probabilities it
+    # stores, so it cannot be rebuilt from them exactly: it keeps its own
+    # log_prob.
+    ("Multinomial", Multinomial, ConditionalMultinomial, "probs", "id", None),
     (
         "DirichletMultinomial",
         DirichletMultinomial,
         ConditionalDirichletMultinomial,
         "concentration",
         "softplus_shifted",
+        distribution_log_density(
+            DirichletMultinomial, ("total_count", "concentration")
+        ),
     ),
 ):
     _register_family(
@@ -1168,6 +1200,7 @@ for _name, _distribution, _conditional, _parameter, _transform in (
             discrete=True,
             output_kind="vector",
             conditional_class_override=_conditional,
+            log_density=_density,
         )
     )
 
@@ -1183,6 +1216,8 @@ ConditionalCauchy = _make_family(
     D.Cauchy,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional Cauchy(loc(x), scale(x)). Heavy-tailed, no finite moments.",
+    log_density=cauchy_log_density,
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional Cauchy(loc(x), scale(x)). Heavy-tailed, no finite moments."""
 
@@ -1191,6 +1226,8 @@ ConditionalLaplace = _make_family(
     D.Laplace,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional Laplace(loc(x), scale(x)). Sharp peak, heavier tails than normal.",
+    log_density=laplace_log_density,
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional Laplace(loc(x), scale(x)). Sharp peak, heavier tails than normal."""
 
@@ -1201,6 +1238,7 @@ ConditionalCOMPoisson = _make_family(
     "Conditional Conway--Maxwell--Poisson rate and dispersion.",
     discrete=True,
     inline_bounds={"rate": (0.0, math.inf)},
+    log_density=distribution_log_density(COMPoisson, ("rate", "dispersion")),
 )
 """Conditional COM-Poisson count law."""
 
@@ -1216,6 +1254,7 @@ ConditionalWiener = _make_family(
     "Conditional joint signed Wiener reaction times and boundary decisions.",
     discrete=False,
     inline_bounds={"ndt": (0.0, math.inf)},
+    log_density=distribution_log_density(Wiener, ("boundary", "ndt", "bias", "drift")),
 )
 """Conditional Wiener joint signed response-time law."""
 
@@ -1225,6 +1264,7 @@ ConditionalDiscreteWeibull = _make_family(
     [("probs", "sigmoid"), ("concentration", "softplus")],
     "Conditional discrete Weibull survival probability and positive power.",
     discrete=True,
+    log_density=distribution_log_density(DiscreteWeibull, ("probs", "concentration")),
 )
 """Conditional discrete Weibull count law."""
 
@@ -1239,6 +1279,10 @@ ConditionalZeroInflatedAsymmetricLaplace = _make_family(
     ],
     "Conditional structural zero and asymmetric Laplace quantile response.",
     discrete=False,
+    log_density=distribution_log_density(
+        ZeroInflatedAsymmetricLaplace, ("zero_prob", "loc", "scale", "quantile")
+    ),
+    nan_propagating=frozenset({"zero_prob"}),
 )
 """Conditional zero atom and asymmetric Laplace continuous component."""
 
@@ -1247,6 +1291,10 @@ ConditionalAsymmetricLaplace = _make_family(
     AsymmetricLaplace,
     [("loc", "id"), ("scale", "softplus"), ("quantile", "sigmoid")],
     "Conditional asymmetric Laplace with input-driven location, scale, and quantile.",
+    log_density=distribution_log_density(
+        AsymmetricLaplace, ("loc", "scale", "quantile")
+    ),
+    nan_propagating=frozenset({"loc", "scale", "quantile"}),
 )
 """Conditional quantile regression distribution with three input-driven parameters."""
 
@@ -1255,6 +1303,8 @@ ConditionalExGaussian = _make_family(
     ExGaussian,
     [("loc", "id"), ("scale", "softplus"), ("rate", "softplus")],
     "Conditional exponentially modified Gaussian with location, Normal scale, and Exponential rate.",
+    log_density=distribution_log_density(ExGaussian, ("loc", "scale", "rate")),
+    nan_propagating=frozenset({"loc", "scale", "rate"}),
 )
 """Conditional sum of a Normal and an independent Exponential variable."""
 
@@ -1265,6 +1315,7 @@ ConditionalExtendedBeta = _make_family(
     "Conditional censored extended Beta with mean, precision, and extension heads.",
     discrete=False,
     inline_bounds={"kappa": (0.0, math.inf)},
+    log_density=distribution_log_density(ExtendedBeta, ("mu", "phi", "kappa")),
 )
 """Conditional extended-Beta component parameters with endpoint censoring atoms."""
 
@@ -1273,6 +1324,7 @@ ConditionalInverseGaussian = _make_family(
     InverseGaussian,
     [("mu", "softplus"), ("shape", "softplus")],
     "Conditional inverse Gaussian with input-driven mean and shape.",
+    log_density=distribution_log_density(InverseGaussian, ("mu", "shape")),
 )
 """Conditional inverse Gaussian with implicit reparameterized sampling."""
 
@@ -1282,6 +1334,9 @@ ConditionalHurdleGamma = _make_family(
     [("zero_prob", "sigmoid"), ("concentration", "softplus"), ("rate", "softplus")],
     "Conditional structural zero probability and Gamma shape/rate response.",
     discrete=False,
+    log_density=distribution_log_density(
+        HurdleGamma, ("zero_prob", "concentration", "rate")
+    ),
 )
 """Conditional zero atom combined with a positive Gamma component."""
 
@@ -1291,6 +1346,9 @@ ConditionalHurdleLogNormal = _make_family(
     [("zero_prob", "sigmoid"), ("loc", "id"), ("scale", "softplus")],
     "Conditional structural zero probability and LogNormal log-location/log-scale response.",
     discrete=False,
+    log_density=distribution_log_density(
+        HurdleLogNormal, ("zero_prob", "loc", "scale")
+    ),
 )
 """Conditional zero atom combined with a positive LogNormal component."""
 
@@ -1299,6 +1357,8 @@ ConditionalSkewNormal = _make_family(
     SkewNormal,
     [("loc", "id"), ("scale", "softplus"), ("skewness", "id")],
     "Conditional SkewNormal response distribution.",
+    log_density=distribution_log_density(SkewNormal, ("loc", "scale", "skewness")),
+    nan_propagating=frozenset({"loc", "scale", "skewness"}),
 )
 """Conditional skew-normal with learned location, positive scale, and real skewness."""
 
@@ -1309,6 +1369,7 @@ ConditionalShiftedLogNormal = _make_family(
     "Conditional ShiftedLogNormal response distribution.",
     support=_constraints.real,
     inline_bounds={"shift": (0.0, math.inf)},
+    log_density=distribution_log_density(ShiftedLogNormal, ("loc", "scale", "shift")),
 )
 """Conditional lognormal component with a learned nonnegative additive shift."""
 
@@ -1317,6 +1378,7 @@ ConditionalFrechet = _make_family(
     Frechet,
     [("scale", "softplus"), ("concentration", "softplus")],
     "Conditional Frechet response distribution.",
+    log_density=distribution_log_density(Frechet, ("scale", "concentration")),
 )
 """Conditional Fréchet with learned positive scale and concentration."""
 
@@ -1326,6 +1388,9 @@ ConditionalGeneralizedExtremeValue = _make_family(
     [("loc", "id"), ("scale", "softplus"), ("concentration", "id")],
     "Conditional GeneralizedExtremeValue response distribution.",
     support=_constraints.real,
+    log_density=distribution_log_density(
+        GeneralizedExtremeValue, ("loc", "scale", "concentration")
+    ),
 )
 """Conditional generalized extreme value with learned location, scale, and tail index."""
 
@@ -1334,6 +1399,8 @@ ConditionalGumbel = _make_family(
     D.Gumbel,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional Gumbel(loc(x), scale(x)). Extreme value distribution (type I).",
+    log_density=gumbel_log_density,
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional Gumbel(loc(x), scale(x)). Extreme value distribution (type I)."""
 
@@ -1342,6 +1409,8 @@ ConditionalLogNormal = _make_family(
     D.LogNormal,
     [("loc", "id"), ("scale", "softplus")],
     "Conditional LogNormal(loc(x), scale(x)). Positive-valued, right-skewed.",
+    log_density=distribution_log_density(D.LogNormal, ("loc", "scale")),
+    nan_propagating=frozenset({"loc", "scale"}),
 )
 """Conditional LogNormal(loc(x), scale(x)). Positive-valued, right-skewed."""
 
@@ -1350,6 +1419,8 @@ ConditionalStudentT = _make_family(
     D.StudentT,
     [("df", "softplus_shifted"), ("loc", "id"), ("scale", "softplus")],
     "Conditional StudentT(df(x), loc(x), scale(x)). Heavy-tailed with learnable df.",
+    log_density=student_t_log_density,
+    nan_propagating=frozenset({"df", "loc", "scale"}),
 )
 """Conditional StudentT(df(x), loc(x), scale(x)). Heavy-tailed with learnable df."""
 
@@ -1360,6 +1431,8 @@ ConditionalExponential = _make_family(
     D.Exponential,
     [("rate", "softplus")],
     "Conditional Exponential(rate(x)). Memoryless, positive-valued.",
+    log_density=exponential_log_density,
+    nan_propagating=frozenset({"rate"}),
 )
 """Conditional Exponential(rate(x)). Memoryless, positive-valued."""
 
@@ -1368,6 +1441,8 @@ ConditionalGamma = _make_family(
     D.Gamma,
     [("concentration", "softplus_shifted"), ("rate", "softplus")],
     "Conditional Gamma(concentration(x), rate(x)). Positive-valued, flexible shape.",
+    log_density=gamma_log_density,
+    nan_propagating=frozenset({"concentration", "rate"}),
 )
 """Conditional Gamma(concentration(x), rate(x)). Positive-valued, flexible shape."""
 
@@ -1376,6 +1451,8 @@ ConditionalChi2 = _make_family(
     D.Chi2,
     [("df", "softplus_shifted")],
     "Conditional Chi2(df(x)). Positive-valued, sum of squared normals.",
+    log_density=chi2_log_density,
+    nan_propagating=frozenset({"df"}),
 )
 """Conditional Chi2(df(x)). Positive-valued, sum of squared normals."""
 
@@ -1384,6 +1461,7 @@ ConditionalHalfCauchy = _make_family(
     D.HalfCauchy,
     [("scale", "softplus")],
     "Conditional HalfCauchy(scale(x)). Heavy-tailed positive prior.",
+    log_density=half_cauchy_log_density,
 )
 """Conditional HalfCauchy(scale(x)). Heavy-tailed positive prior."""
 
@@ -1392,6 +1470,7 @@ ConditionalHalfNormal = _make_family(
     D.HalfNormal,
     [("scale", "softplus")],
     "Conditional HalfNormal(scale(x)). Folded normal, positive-valued.",
+    log_density=half_normal_log_density,
 )
 """Conditional HalfNormal(scale(x)). Folded normal, positive-valued."""
 
@@ -1400,6 +1479,8 @@ ConditionalInverseGamma = _make_family(
     D.InverseGamma,
     [("concentration", "softplus_shifted"), ("rate", "softplus")],
     "Conditional InverseGamma(concentration(x), rate(x)). Conjugate prior for normal variance.",
+    log_density=distribution_log_density(D.InverseGamma, ("concentration", "rate")),
+    nan_propagating=frozenset({"concentration", "rate"}),
 )
 """Conditional InverseGamma(concentration(x), rate(x)). Conjugate prior for normal variance."""
 
@@ -1408,6 +1489,8 @@ ConditionalWeibull = _make_family(
     D.Weibull,
     [("scale", "softplus"), ("concentration", "softplus")],
     "Conditional Weibull(scale(x), concentration(x)). Survival analysis, reliability.",
+    log_density=distribution_log_density(D.Weibull, ("scale", "concentration")),
+    nan_propagating=frozenset({"scale", "concentration"}),
 )
 """Conditional Weibull(scale(x), concentration(x)). Survival analysis, reliability."""
 
@@ -1416,6 +1499,8 @@ ConditionalPareto = _make_family(
     D.Pareto,
     [("scale", "softplus"), ("alpha", "softplus")],
     "Conditional Pareto(scale(x), alpha(x)). Power-law tail.",
+    log_density=distribution_log_density(D.Pareto, ("scale", "alpha")),
+    nan_propagating=frozenset({"scale", "alpha"}),
 )
 """Conditional Pareto(scale(x), alpha(x)). Power-law tail."""
 
@@ -1432,6 +1517,8 @@ ConditionalLogGamma = _make_family(
     [("concentration", "softplus"), ("rate", "softplus")],
     "Conditional LogGamma(concentration(x), rate(x)). The log of a Gamma "
     "variable, scored and sampled on the real line.",
+    log_density=distribution_log_density(LogGamma, ("concentration", "rate")),
+    nan_propagating=frozenset({"concentration", "rate"}),
 )
 """Conditional LogGamma(concentration(x), rate(x)). The log of a Gamma variable, scored and sampled on the real line."""
 
@@ -1441,6 +1528,10 @@ ConditionalLogitBeta = _make_family(
     [("concentration1", "softplus"), ("concentration0", "softplus")],
     "Conditional LogitBeta(a(x), b(x)). The logit of a Beta variable, scored "
     "and sampled on the real line.",
+    log_density=distribution_log_density(
+        LogitBeta, ("concentration1", "concentration0")
+    ),
+    nan_propagating=frozenset({"concentration1", "concentration0"}),
 )
 """Conditional LogitBeta(a(x), b(x)). The logit of a Beta variable, scored and sampled on the real line."""
 
@@ -1451,6 +1542,10 @@ ConditionalKumaraswamy = _make_family(
     D.Kumaraswamy,
     [("concentration1", "softplus_shifted"), ("concentration0", "softplus_shifted")],
     "Conditional Kumaraswamy(a(x), b(x)). Beta-like on (0,1), closed-form CDF.",
+    log_density=distribution_log_density(
+        D.Kumaraswamy, ("concentration1", "concentration0")
+    ),
+    nan_propagating=frozenset({"concentration1", "concentration0"}),
 )
 """Conditional Kumaraswamy(a(x), b(x)). Beta-like on (0,1), closed-form CDF."""
 
@@ -1577,6 +1672,8 @@ ConditionalContinuousBernoulli = _make_family(
     _LogSpaceContinuousBernoulli,
     [("logits", "id")],
     "Conditional ContinuousBernoulli(logits(x)). Continuous relaxation of Bernoulli.",
+    log_density=distribution_log_density(_LogSpaceContinuousBernoulli, ("logits",)),
+    nan_propagating=frozenset({"logits"}),
 )
 """Conditional ContinuousBernoulli(logits(x)). Continuous relaxation of Bernoulli."""
 
@@ -1587,6 +1684,7 @@ ConditionalFisherSnedecor = _make_family(
     D.FisherSnedecor,
     [("df1", "softplus_shifted"), ("df2", "softplus_shifted")],
     "Conditional FisherSnedecor(df1(x), df2(x)). F-distribution, ratio of chi-squared.",
+    log_density=distribution_log_density(D.FisherSnedecor, ("df1", "df2")),
 )
 """Conditional FisherSnedecor(df1(x), df2(x)). F-distribution, ratio of chi-squared."""
 
@@ -1599,6 +1697,7 @@ ConditionalPoisson = _make_family(
     "Conditional Poisson(rate(x)). Discrete, non-negative integer counts.",
     # A rate of zero is the point mass at zero.
     inline_bounds={"rate": (0.0, math.inf)},
+    log_density=distribution_log_density(ClosedPoisson, ("rate",)),
 )
 """Conditional Poisson(rate(x)). Discrete, non-negative integer counts."""
 
@@ -1616,6 +1715,9 @@ ConditionalZeroInflatedNegativeBinomial = _make_family(
         "total_count": (0.0, math.inf),
         "probs": (0.0, 1.0),
     },
+    log_density=distribution_log_density(
+        ZeroInflatedNegativeBinomial, ("zero_prob", "total_count", "probs")
+    ),
 )
 """Conditional zero-inflated negative binomial with three parameter heads."""
 
@@ -1629,6 +1731,9 @@ ConditionalHurdleNegativeBinomial = _make_family(
     ],
     "Conditional structural zeros plus a normalized positive negative binomial.",
     inline_bounds={"zero_prob": (0.0, 1.0), "probs": (0.0, 1.0)},
+    log_density=distribution_log_density(
+        HurdleNegativeBinomial, ("zero_prob", "total_count", "probs")
+    ),
 )
 """Conditional hurdle negative binomial with an efficiently sampled positive count."""
 
@@ -1821,6 +1926,10 @@ for _count_name, _count_class, _conditional_count, _extra_heads in (
             output_kind="independent",
             docstring="Structural zero atom plus a finite-trial count component.",
             conditional_class_override=_conditional_count,
+            log_density=distribution_log_density(
+                _count_class,
+                ("zero_prob", "total_count", *(name for name, _ in _extra_heads)),
+            ),
         )
     )
 
@@ -1833,6 +1942,7 @@ ConditionalGeometric = _make_family(
     # A success probability of one is the point mass at zero failures.
     # Zero is refused by the proper native law.
     inline_bounds={"probs": (0.0, 1.0)},
+    log_density=distribution_log_density(ClosedGeometric, ("probs",)),
 )
 """Conditional Geometric(probs(x)). Number of failures before first success."""
 
@@ -1846,6 +1956,9 @@ ConditionalNegativeBinomial = _make_family(
     # point mass at zero; a success probability of one is no
     # distribution, so the distribution validates that open endpoint.
     inline_bounds={"total_count": (0.0, math.inf), "probs": (0.0, 1.0)},
+    log_density=distribution_log_density(
+        ClosedNegativeBinomial, ("total_count", "probs")
+    ),
 )
 """Conditional NegativeBinomial(total_count(x), probs(x)). Discrete, over-dispersed count distribution."""
 
@@ -1862,6 +1975,8 @@ ConditionalVonMises = _make_family(
     "Conditional VonMises(loc(x), concentration(x)). "
     "Circular analogue of the Normal distribution.",
     discrete=False,
+    log_density=distribution_log_density(VonMises, ("loc", "concentration")),
+    nan_propagating=frozenset({"loc", "concentration"}),
 )
 """Conditional VonMises(loc(x), concentration(x)). Circular analogue of the Normal distribution."""
 
@@ -2478,7 +2593,9 @@ class ConditionalComplexNormal(ContinuousMorphism):
         raw = self.param_source(x)
         d = self._d
         loc = torch.complex(raw[..., :d], raw[..., d : 2 * d])
-        return ComplexNormal(loc, scale_tril=_complex_lower_factor(raw[..., 2 * d :], d))
+        return ComplexNormal(
+            loc, scale_tril=_complex_lower_factor(raw[..., 2 * d :], d)
+        )
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """The log density of ``y`` given ``x``.
@@ -4358,6 +4475,8 @@ _register_family(
         output_kind="independent",
         docstring="Conditional Normal(loc(x), scale(x)).",
         conditional_class_override=ConditionalNormal,
+        log_density=normal_log_density,
+        nan_propagating=frozenset({"loc", "scale"}),
         kernel_heads=(
             KernelHead(parameter="loc"),
             KernelHead(parameter="scale", transform="exp_floor"),
@@ -4388,6 +4507,10 @@ _register_family(
     FamilySpec(
         name="Beta",
         dist_class=D.Beta,
+        log_density=distribution_log_density(
+            D.Beta, ("concentration1", "concentration0")
+        ),
+        nan_propagating=frozenset({"concentration1", "concentration0"}),
         params=(
             ParamSpec(name="concentration1", transform="softplus_shifted"),
             ParamSpec(name="concentration0", transform="softplus_shifted"),
@@ -4418,6 +4541,8 @@ _register_family(
     FamilySpec(
         name="Dirichlet",
         dist_class=D.Dirichlet,
+        log_density=distribution_log_density(D.Dirichlet, ("concentration",)),
+        nan_propagating=frozenset({"concentration"}),
         params=(
             ParamSpec(
                 name="concentration", transform="softplus_shifted", kind="vector"
@@ -4434,6 +4559,8 @@ _register_family(
     FamilySpec(
         name="GroupLaplace",
         dist_class=GroupLaplace,
+        log_density=distribution_log_density(GroupLaplace, ("loc", "scale")),
+        nan_propagating=frozenset({"loc", "scale"}),
         params=(
             ParamSpec(name="loc", transform="id", kind="vector"),
             ParamSpec(name="scale", transform="softplus"),
@@ -4534,6 +4661,10 @@ _register_family(
     FamilySpec(
         name="MatrixNormal",
         dist_class=MatrixNormal,
+        log_density=distribution_log_density(
+            MatrixNormal, ("loc", "row_covariance", "col_covariance")
+        ),
+        nan_propagating=frozenset({"loc"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="row_covariance", transform="id"),
@@ -4563,6 +4694,8 @@ _register_family(
         output_kind="independent",
         docstring="Conditional Uniform(low(x), high(x)).",
         conditional_class_override=ConditionalUniform,
+        log_density=uniform_log_density,
+        nan_propagating=frozenset({"low", "high"}),
     )
 )
 
@@ -4570,6 +4703,10 @@ _register_family(
     FamilySpec(
         name="MultivariateNormal",
         dist_class=D.MultivariateNormal,
+        log_density=distribution_log_density(
+            D.MultivariateNormal, ("loc", "scale_tril")
+        ),
+        nan_propagating=frozenset({"loc", "scale_tril"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
@@ -4589,6 +4726,10 @@ _register_family(
     FamilySpec(
         name="MultivariateStudentT",
         dist_class=MultivariateStudentT,
+        log_density=distribution_log_density(
+            MultivariateStudentT, ("df", "loc", "scale_tril")
+        ),
+        nan_propagating=frozenset({"df", "loc", "scale_tril"}),
         params=(
             ParamSpec(name="df", transform="softplus"),
             ParamSpec(name="loc", transform="id"),
@@ -4609,6 +4750,9 @@ _register_family(
     FamilySpec(
         name="AdditiveLogRatioNormal",
         dist_class=AdditiveLogRatioNormal,
+        log_density=distribution_log_density(
+            AdditiveLogRatioNormal, ("loc", "scale_tril")
+        ),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale_tril", transform="id"),
@@ -4627,6 +4771,10 @@ _register_family(
     FamilySpec(
         name="LowRankMVN",
         dist_class=D.LowRankMultivariateNormal,
+        log_density=distribution_log_density(
+            D.LowRankMultivariateNormal, ("loc", "cov_factor", "cov_diag")
+        ),
+        nan_propagating=frozenset({"loc"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="cov_factor", transform="id"),
@@ -4648,6 +4796,10 @@ _register_family(
     FamilySpec(
         name="RelaxedBernoulli",
         dist_class=D.RelaxedBernoulli,
+        log_density=distribution_log_density(
+            D.RelaxedBernoulli, ("temperature", "logits")
+        ),
+        nan_propagating=frozenset({"temperature"}),
         params=(
             ParamSpec(name="temperature", transform="softplus"),
             ParamSpec(name="logits", transform="id"),
@@ -4678,6 +4830,8 @@ _register_family(
     FamilySpec(
         name="Wishart",
         dist_class=D.Wishart,
+        log_density=distribution_log_density(D.Wishart, ("df", "scale_tril")),
+        nan_propagating=frozenset({"scale_tril"}),
         params=(
             ParamSpec(name="df", transform="softplus_shifted"),
             ParamSpec(name="scale_tril", transform="id"),
@@ -4723,6 +4877,7 @@ _register_family(
     FamilySpec(
         name="Bernoulli",
         dist_class=ClosedBernoulli,
+        log_density=distribution_log_density(ClosedBernoulli, ("probs",)),
         # A success probability of zero or one is the point mass at
         # failure or success.
         params=(
@@ -4755,6 +4910,7 @@ _register_family(
     FamilySpec(
         name="Binomial",
         dist_class=ClosedBinomial,
+        log_density=distribution_log_density(ClosedBinomial, ("total_count", "probs")),
         # Zero trials, or a success probability of zero or one, is a
         # point mass.
         params=(
@@ -4779,6 +4935,8 @@ _register_family(
     FamilySpec(
         name="LogisticNormal",
         dist_class=D.LogisticNormal,
+        log_density=distribution_log_density(D.LogisticNormal, ("loc", "scale")),
+        nan_propagating=frozenset({"loc", "scale"}),
         params=(
             ParamSpec(name="loc", transform="id"),
             ParamSpec(name="scale", transform="softplus"),
@@ -4844,6 +5002,8 @@ _register_family(
     FamilySpec(
         name="Horseshoe",
         dist_class=Horseshoe,
+        log_density=distribution_log_density(Horseshoe, ("scale",)),
+        nan_propagating=frozenset({"scale"}),
         params=(ParamSpec(name="scale", transform="softplus"),),
         support=_constraints.real,
         output_kind="vector",
@@ -4867,6 +5027,10 @@ if _HAS_GPD:
             output_kind="independent",
             docstring="Conditional GeneralizedPareto(loc(x), scale(x), concentration(x)).",
             conditional_class_override=ConditionalGeneralizedPareto,  # type: ignore[name-defined]
+            log_density=distribution_log_density(
+                _GPD,  # type: ignore[name-defined]
+                ("loc", "scale", "concentration"),
+            ),
         )
     )
 # ---------------------------------------------------------------------------

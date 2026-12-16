@@ -7,10 +7,13 @@ These validators are callables and have no inverse or Jacobian API.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import torch
 from torch import Tensor
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints
 
 from quivers._positions import reject_unless
@@ -69,6 +72,137 @@ def distinct_entries(value: Tensor) -> Tensor:
     ]
 
 
+_CHECKED: ContextVar[list[tuple[Tensor, constraints.Constraint]] | None] = ContextVar(
+    "checked_parameters", default=None
+)
+"""The parameters checked while `recorded_checks` is open, with their
+constraints."""
+
+
+@contextmanager
+def recorded_checks() -> Iterator[list[tuple[Tensor, constraints.Constraint]]]:
+    """Record the parameters `positive_parameter` and `_validate_parameter`
+    check while the context is open.
+
+    Yields
+    ------
+    list[tuple[Tensor, constraints.Constraint]]
+        Each checked tensor with the constraint it was checked against,
+        filled as the checks run.
+    """
+    checked: list[tuple[Tensor, constraints.Constraint]] = []
+    token = _CHECKED.set(checked)
+    try:
+        yield checked
+    finally:
+        _CHECKED.reset(token)
+
+
+def _record(value: Tensor, constraint: constraints.Constraint) -> None:
+    """Note a checked parameter when `recorded_checks` is open.
+
+    Parameters
+    ----------
+    value : Tensor
+        The parameter.
+    constraint : constraints.Constraint
+        The constraint it was checked against.
+    """
+    checked = _CHECKED.get()
+    if checked is not None:
+        checked.append((value, constraint))
+
+
+def broadcast_shape(*shapes: tuple[int, ...]) -> tuple[int, ...] | None:
+    """The shape several shapes broadcast to, computed in Python.
+
+    ``torch.broadcast_shapes`` goes through torch's symbolic shape
+    machinery, 40 to 200 microseconds a call; this is the same rule on
+    plain integers.
+
+    Parameters
+    ----------
+    *shapes : tuple[int, ...]
+        The shapes.
+
+    Returns
+    -------
+    tuple[int, ...] | None
+        The broadcast shape, or ``None`` when they do not broadcast.
+    """
+    rank = max((len(shape) for shape in shapes), default=0)
+    result = [1] * rank
+    for shape in shapes:
+        offset = rank - len(shape)
+        for axis, size in enumerate(shape):
+            current = result[offset + axis]
+            if size == current or size == 1:
+                continue
+            if current != 1:
+                return None
+            result[offset + axis] = size
+    return tuple(result)
+
+
+def _broadcast_of(value: Tensor, checked: Tensor) -> bool:
+    """Whether a value is a checked tensor or a broadcast view of it.
+
+    Parameters
+    ----------
+    value, checked : Tensor
+        The value and the checked tensor.
+
+    Returns
+    -------
+    bool
+        True when the value reads the checked tensor's entries and no
+        others: the same storage, offset and dtype, its shape a broadcast
+        of the checked shape, and its strides those of the checked tensor
+        expanded to it. Under a functorch transform only the tensor
+        itself qualifies.
+    """
+    if value is checked:
+        return True
+    # A tensor under a functorch transform has no storage to compare.
+    if is_functorch_wrapped_tensor(value) or is_functorch_wrapped_tensor(checked):
+        return False
+    if value.dtype != checked.dtype or value.device != checked.device:
+        return False
+    if value.data_ptr() != checked.data_ptr():
+        return False
+    if broadcast_shape(tuple(checked.shape), tuple(value.shape)) != tuple(value.shape):
+        return False
+    return value.stride() == checked.expand(value.shape).stride()
+
+
+def covered(
+    value: Tensor,
+    constraint: constraints.Constraint,
+    checked: list[tuple[Tensor, constraints.Constraint]],
+) -> bool:
+    """Whether a recorded check already holds a value to a constraint.
+
+    Parameters
+    ----------
+    value : Tensor
+        The value.
+    constraint : constraints.Constraint
+        The constraint it must satisfy.
+    checked : list[tuple[Tensor, constraints.Constraint]]
+        The checks `recorded_checks` recorded.
+
+    Returns
+    -------
+    bool
+        True when a check against the same constraint object read the
+        value's entries (`_broadcast_of`).
+    """
+    return any(
+        recorded is constraint and _broadcast_of(value, tensor)
+        for tensor, recorded in checked
+    )
+
+
 def positive_parameter(value: Tensor) -> Tensor:
     """Preserve a positive parameter, refusing a value outside its domain.
 
@@ -91,6 +225,7 @@ def positive_parameter(value: Tensor) -> Tensor:
         distinct_entries(value) > 0,
         lambda: ValueError("an inline positive parameter must be greater than zero"),
     )
+    _record(value, constraints.positive)
     return value
 
 
@@ -125,6 +260,7 @@ def _validate_parameter(
             description or f"inline parameter must satisfy {constraint}"
         ),
     )
+    _record(value, constraint)
     return value
 
 
