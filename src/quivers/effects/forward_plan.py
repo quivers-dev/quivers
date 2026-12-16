@@ -71,8 +71,10 @@ from quivers.effects.joint_plan import (
     _Draw,
     _Evaluation,
     _Instruction,
+    _joint_signature,
     _machine_obstacle,
     _parameter,
+    _program_obstacle,
     _Sample,
     joint_signature,
 )
@@ -637,15 +639,15 @@ class ForwardPlan:
             Any other error a host step, a draw, or a given value's
             density raises.
         """
-        fixed = fixed_site_values() or {}
+        fixed = (fixed_site_values() or {}) if self._fixed else {}
         runs = int(x.shape[0])
         tensors = (
             x,
             *(values[name] for name in self._names),
             *(fixed[label] for label in self._fixed),
         )
-        layout = tuple(per_run.get(name, False) for name in self._names) + tuple(
-            per_run.get(label, False) for label in self._fixed
+        layout = tuple(
+            per_run.get(name, False) for name in (*self._names, *self._fixed)
         )
 
         def mapped(
@@ -1256,28 +1258,32 @@ def _mapped_layout(
     tuple[ForwardPlan, dict[str, bool]] or str
         The one-run plan and the names given per run, or a refusal.
     """
+    plain = type(x) is torch.Tensor
     for name, value in values.items():
-        if not isinstance(value, torch.Tensor):
-            return f"{name!r} is a {type(value).__name__}, not a tensor"
-    reason = _machine_obstacle(program)
+        if type(value) is not torch.Tensor:
+            if not isinstance(value, torch.Tensor):
+                return f"{name!r} is a {type(value).__name__}, not a tensor"
+            plain = False
+    handlers = _handler_stack()
+    reason = _machine_obstacle(program) if handlers else _program_obstacle(program)
     if reason is not None:
         return reason
     contract = program.input_contract
     if (
         evaluating()
-        or _handler_stack()
+        or handlers
         or program.host_index_bounds
         or (
             contract is not None
             and any(p.constraint == "nonnegative" for p in contract.parameters)
         )
-        or any(type(v) is not torch.Tensor for v in (x, *values.values()))
+        or not plain
     ):
         # Host data with value-dependent guards still pass those guards
         # on each call. Tensor subclasses can customize the host checks.
         return _prepare_mapped_layout(program, x, values)
     signature = (
-        joint_signature(x, values),
+        _joint_signature(x, values, {}),
         tuple(program.host_data_types.get(name) for name in values),
         program.host_data_shared,
     )
