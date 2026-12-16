@@ -50,7 +50,7 @@ from typing import Literal, cast
 import torch
 
 from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
-from quivers.qiec._affine_field import affine_field_locals
+from quivers.qiec._affine_field import affine_field_locals, bounded_diagonal_field
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kernel_application import bound_kernel
@@ -2613,9 +2613,11 @@ class CompiledValue:
     affine_parameters : tuple[int, int] or None
         The capture positions of an affine field's matrix and offset,
         when both are identified in the checked function body.
+    diagonal_affine : bool
+        Whether the field body admits bounded diagonal-affine evaluation.
     """
 
-    __slots__ = ("run", "free", "source", "affine_parameters")
+    __slots__ = ("run", "free", "source", "affine_parameters", "diagonal_affine")
 
     def __init__(
         self,
@@ -2623,11 +2625,13 @@ class CompiledValue:
         free: tuple[str, ...],
         source: str,
         affine_parameters: tuple[int, int] | None = None,
+        diagonal_affine: bool = False,
     ) -> None:
         self.run = run
         self.free = free
         self.source = source
         self.affine_parameters = affine_parameters
+        self.diagonal_affine = diagonal_affine
 
 
 def compile_value(term: Value) -> CompiledValue:
@@ -2717,4 +2721,7 @@ def _compiled_value(text: str) -> CompiledValue:
     positions = None
     if affine is not None and all(name in free for name in affine):
         positions = (free.index(affine[0]), free.index(affine[1]))
-    return CompiledValue(run, free, source, positions)
+    diagonal_affine = parameter is not None and bounded_diagonal_field(
+        cast(Value, body), parameter
+    )
+    return CompiledValue(run, free, source, positions, diagonal_affine)

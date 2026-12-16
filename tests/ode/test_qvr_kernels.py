@@ -25,6 +25,7 @@ from quivers.ode.solvers import Method, integrate, tableau_named
 from quivers.qiec import QiecModule, invoke_entry
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.kernels import ode as ode_kernel
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 _SOURCE = """
@@ -351,3 +352,81 @@ def test_every_target_refuses_an_integration(target: str) -> None:
     with pytest.raises(UnsupportedConstruct) as refusal:
         transpile(parse(_TRANSPILED), target=target)
     assert any("odeint" in kind for kind in refusal.value.kinds), refusal.value.kinds
+
+
+@pytest.mark.parametrize("rate", [0.8, -0.25])
+def test_compiled_diagonal_euler_scan_preserves_path_gradients(
+    rate: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = """
+object Step : FinSet 24
+object Time : FinSet 25
+object Coordinate : FinSet 3
+object One : FinSet 1
+
+define paths(theta : Real, sigma : Real, x0 : Real[Fin 3], ts : Real[Fin 25], z : Real[Fin 24, Fin 3]) : Real[Fin 25, Fin 3] !{} =
+    return sdeint(drift, diffusion, x0, ts, z)
+where
+    define drift(t : Real, x : Real[Fin 3]) : Real[Fin 3] !{} =
+        return theta * (1.0 - x)
+    define diffusion(t : Real, x : Real[Fin 3]) : Real[Fin 3] !{} =
+        return 0.0 * x + sigma
+
+program score(theta : Real, sigma : Real, x0 : Real[Fin Coordinate], ts : Real[Fin Time], z : Real[Fin Step, Fin Coordinate]) : One -> One
+    let path <- paths(theta, sigma, x0, ts, z)
+    let final = path[24]
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Coordinate <- Normal(loc=final, scale=0.5)
+    return w
+
+export score
+"""
+    program = loads(source).morphism
+    assert isinstance(program, MonadicProgram)
+    scan = ode_kernel.affine_euler
+    decisions = []
+
+    def observe_scan(*args, **kwargs):
+        rows = scan(*args, **kwargs)
+        decisions.append(rows is not None)
+        return rows
+
+    monkeypatch.setattr(ode_kernel, "affine_euler", observe_scan)
+    generator = torch.Generator().manual_seed(57)
+    theta = torch.tensor(rate, dtype=torch.float64, requires_grad=True)
+    sigma = torch.tensor(0.3, dtype=torch.float64, requires_grad=True)
+    initial = torch.tensor([0.4, -0.7, 1.2], dtype=torch.float64, requires_grad=True)
+    times = torch.linspace(0, 1.1, 25, dtype=torch.float64).square().requires_grad_()
+    noises = torch.randn(
+        24, 3, generator=generator, dtype=torch.float64, requires_grad=True
+    )
+    w = torch.tensor(0.1, dtype=torch.float64)
+    y = torch.tensor([0.2, 0.8, -0.5], dtype=torch.float64)
+    actual = program.log_joint(
+        torch.zeros(1, 1, dtype=torch.float64),
+        {
+            "theta": theta,
+            "sigma": sigma,
+            "x0": initial,
+            "ts": times,
+            "z": noises,
+            "w": w,
+            "y": y,
+        },
+    ).squeeze()
+    assert decisions and all(used == (rate > 0) for used in decisions)
+
+    state = initial
+    for width, noise in zip(times.diff(), noises, strict=True):
+        state = state + width * theta * (1 - state) + width.sqrt() * sigma * noise
+    expected = (
+        Normal(w.new_zeros(()), 1.0).log_prob(w) + Normal(state, 0.5).log_prob(y).sum()
+    )
+    parameters = (theta, sigma, initial, times, noises)
+    torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, parameters),
+        torch.autograd.grad(expected, parameters),
+        rtol=1e-11,
+        atol=1e-11,
+    )

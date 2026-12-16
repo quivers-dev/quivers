@@ -45,6 +45,7 @@ from quivers.qiec.kernel_functions import (
     output_layout,
 )
 from quivers.qiec.kernels._affine_ode import affine_rk4
+from quivers.qiec.kernels._affine_sde import affine_euler
 from quivers.qiec.recurrences import scan_pays
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.tensor_kernels import (
@@ -697,6 +698,27 @@ def _sde(call: KernelCall) -> KernelOutput:
     spread_layout = output_layout(diffusion, times[0], layout, flat)
     drift_field = FlatField(function=drift, layout=layout, output=layout)
     spread_field = FlatField(function=diffusion, layout=layout, output=spread_layout)
+    direct_euler = (
+        flat.device.type == "cpu"
+        and noise == "diagonal"
+        and options["scheme"] == "euler_maruyama"
+        and options["calculus"] == "ito"
+        and options["substeps"] == 1
+    )
+    drift_call: Field = drift_field
+    spread_call: Field = spread_field
+    if direct_euler:
+        drift_call = drift_field.direct_tensor_field() or drift_field
+        spread_call = spread_field.direct_tensor_field() or spread_field
+    use_scan = (
+        direct_euler
+        and isinstance(drift, PythonFunction)
+        and isinstance(diffusion, PythonFunction)
+        and drift.diagonal_affine
+        and diffusion.diagonal_affine
+        and drift_call is not drift_field
+        and spread_call is not spread_field
+    )
     motions = innovations.shape[-1]
     drift_count = len(drift.parameters)
 
@@ -719,7 +741,7 @@ def _sde(call: KernelCall) -> KernelOutput:
         torch.Tensor
             The instantaneous change of the flattened state.
         """
-        return drift_field(time, state, parameters[:drift_count])
+        return drift_call(time, state, parameters[:drift_count])
 
     def spread_of(
         time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
@@ -740,7 +762,7 @@ def _sde(call: KernelCall) -> KernelOutput:
         torch.Tensor
             The diagonal coefficients or the matrix from noise coordinates to state coordinates.
         """
-        value = spread_field(time, state, parameters[drift_count:])
+        value = spread_call(time, state, parameters[drift_count:])
         if noise == "diagonal":
             return value
         return value.reshape(motions, layout.size)
@@ -777,6 +799,10 @@ def _sde(call: KernelCall) -> KernelOutput:
         torch.Tensor
             The state trajectory at the requested times.
         """
+        if use_scan:
+            rows = affine_euler(drift_of, spread_of, start, at, normals, held)
+            if rows is not None:
+                return rows
         return integrate_sde(
             drift_of, spread_of, start, at, normals, tuple(held), method
         )
