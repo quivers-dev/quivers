@@ -13,7 +13,7 @@ the machine refuses.
 from __future__ import annotations
 
 import pathlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import pytest
 import torch
@@ -247,8 +247,10 @@ def test_a_regression_runs_through_its_plan(
     assert not any(isinstance(entry, str) for entry in graphs.values())
 
 
+@pytest.mark.parametrize("sample_shape", [torch.Size(), torch.Size([3])])
 def test_a_forward_plan_specializes_for_argument_gradients(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+    sample_shape: torch.Size,
 ) -> None:
     """One prepared layout has separate graphs for the two gradient layouts.
 
@@ -256,26 +258,28 @@ def test_a_forward_plan_specializes_for_argument_gradients(
     ----------
     regression : tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]]
         The program, its input and its host data.
+    sample_shape : torch.Size
+        The shape of the draw, either one call or several mapped calls.
     """
     program, x, data = regression
     plan = compiled_forward(program, x, data)
     assert isinstance(plan, ForwardPlan)
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(21)
-        plain = program.rsample(x, observations=data)
+        plain = program.rsample(x, sample_shape, observations=data)
 
         design = data["design"].clone().requires_grad_()
         differentiated = {"design": design}
         assert compiled_forward(program, x, differentiated) is plan
         torch.manual_seed(21)
-        value = program.rsample(x, observations=differentiated)
+        value = program.rsample(x, sample_shape, observations=differentiated)
         assert isinstance(value, torch.Tensor)
         (gradient,) = torch.autograd.grad(value.sum(), design)
         assert torch.isfinite(gradient).all() and bool(gradient.abs().any())
 
         torch.manual_seed(21)
         reference = REFERENCE_EVALUATOR.sample_program(
-            program, x, torch.Size(), differentiated
+            program, x, sample_shape, differentiated
         )
         assert isinstance(reference, torch.Tensor)
         (reference_gradient,) = torch.autograd.grad(reference.sum(), design)
@@ -287,20 +291,33 @@ def test_a_forward_plan_specializes_for_argument_gradients(
 
 def test_each_layout_of_a_plan_replays_its_own_graph(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Runs of one plan at two run counts record and replay two graphs."""
+    """Two run counts share a prepared layout and replay on changed data."""
     program, x, data = regression
     plan = compiled_forward(program, x, data)
     assert isinstance(plan, ForwardPlan)
-    for count in (3, 5, 3, 5):
+    calls = 0
+    original = forward_plan._prepare_mapped_layout
+
+    def counted(
+        model: MonadicProgram, rows: torch.Tensor, values: Mapping[str, torch.Tensor]
+    ) -> tuple[ForwardPlan, dict[str, bool]] | str:
+        nonlocal calls
+        calls += 1
+        return original(model, rows, values)
+
+    monkeypatch.setattr(forward_plan, "_prepare_mapped_layout", counted)
+    for count, multiplier in ((3, 1.0), (5, 1.0), (3, -2.0), (5, 3.0)):
+        given = {"design": data["design"] * multiplier}
         shape = torch.Size([count])
         expected = _runs(
-            lambda: REFERENCE_EVALUATOR.sample_program(program, x, shape, data),
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, shape, given),
             count,
             2,
         )
         actual = _runs(
-            lambda: program.rsample(x, sample_shape=shape, observations=data),
+            lambda: program.rsample(x, sample_shape=shape, observations=given),
             count,
             2,
         )
@@ -308,8 +325,29 @@ def test_each_layout_of_a_plan_replays_its_own_graph(
         assert not isinstance(actual, Exception)
         assert all(_same(a, b) for a, b in zip(expected, actual, strict=True))
     graphs = forward_plan._GRAPHS.entries(plan)
+    assert calls == 1
     assert len(graphs) == 2
     assert not any(isinstance(entry, str) for entry in graphs.values())
+
+
+def test_a_mapped_plan_rechecks_external_indices() -> None:
+    """Values at a warm layout still pass the external index check."""
+    program = _program("""
+object One : FinSet 1
+program lookup(table : Real[Fin 3], i : Int) : One -> One
+    let loc = table[i]
+    observe y : One <- Normal(loc=loc, scale=1.0)
+    return y
+export lookup
+""")
+    assert "i" in program.host_index_bounds
+    run = _input(program)
+    shape = torch.Size([3])
+    data = {"table": torch.tensor([6.0, 8.0, 9.0]), "i": torch.tensor(2)}
+    assert isinstance(program.rsample(run, shape, observations=data), torch.Tensor)
+    data["i"].fill_(3)
+    with pytest.raises(ValueError, match=r"index datum 'i' must contain indices"):
+        program.rsample(run, shape, observations=data)
 
 
 def test_given_values_clamp_and_score_as_the_machine_does(
