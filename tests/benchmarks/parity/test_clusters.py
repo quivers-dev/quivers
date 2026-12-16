@@ -5,9 +5,9 @@ at 1000 random sign flips of 20 subjects' difference waves over 64 channels
 and 500 times. At each flip the statistic forms the t-value of every
 (time, channel) node, keeps the nodes above a threshold, labels the
 connected components of the kept nodes over a spatiotemporal adjacency
-(each channel joined to four neighbours, each time to the next), and gives
-each kept node its cluster's summed t-value; the null keeps the largest
-cluster mass of each flip. This is the cluster-based permutation test of
+(each channel joined to four neighbours, each time to the next), sums the
+t-values of each cluster, and keeps the largest cluster mass of the flip,
+the null of the family-wise cluster test. This is the cluster-based permutation test of
 Maris and Oostenveld (2007), [doi:10.1016/j.jneumeth.2007.03.024](https://doi.org/10.1016/j.jneumeth.2007.03.024).
 
 The reference is the computation as MNE-Python's
@@ -110,7 +110,7 @@ def _source(edges: int) -> str:
     Returns
     -------
     str
-        The module: a statistic computing every node's cluster mass, and an
+        The module: a statistic computing the largest cluster mass, and an
         experiment whose null flips the subjects' signs. The statistic
         forms the flipped mean as a product with the signs and the variance
         from the sum of squares, which a flip leaves unchanged.
@@ -123,12 +123,12 @@ open std.clusters
 export define keep(x : Real[Fin {SUBJECTS}, Fin {NODES}], source : Int[Fin {edges}], target : Int[Fin {edges}]) : Real !{{}} =
     return x[0, 0] * 0.0
 
-export define masses[n : Nat, d : Nat, e : Nat](x : Real[Fin n, Fin d], s : Real[Fin n], threshold : Real, source : Int[Fin e], target : Int[Fin e]) : Real[Fin d] !{{}} =
+export define masses[n : Nat, d : Nat, e : Nat](x : Real[Fin n, Fin d], s : Real[Fin n], threshold : Real, source : Int[Fin e], target : Int[Fin e]) : Real !{{}} =
     let count = real(length(s))
     let m = matmul(s, x) / count
     let v = (sum(square(x), axis=0) - count * square(m)) / (count - 1.0)
     let t = m / sqrt(v / count)
-    let c <- node_cluster_mass[d, e](t, threshold, source, target)
+    let c <- max_cluster_mass[d, e](t, threshold, source, target)
     return c
 
 experiment clustered
