@@ -2834,7 +2834,8 @@ def _reduce(
         except ValueError as error:
             raise EvaluationError(str(error)) from error
     if dim is None:
-        value = value.reshape(-1)
+        if value.ndim != 1:
+            value = value.reshape(-1)
         dim = 0
     if operator == "sum":
         return value.sum(dim)
@@ -5077,7 +5078,11 @@ class Evaluator:
             and sources[0].ndim > len(selections[0].indices)
         ):
             aligned = _broadcast_selection(selections[0], sources[0], indices, extents)
-            rows = aligned.flatten(start_dim=len(indices))
+            rows = (
+                aligned
+                if aligned.ndim == len(indices) + 1
+                else aligned.flatten(start_dim=len(indices))
+            )
             result = _reduce(body.operator, rows, self.numbers, dim=-1)
         if result is not None:
             table = result if tuple(result.shape) == extents else result.expand(extents)
