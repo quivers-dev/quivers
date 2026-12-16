@@ -44,6 +44,15 @@ def _svi(*arguments, **keywords):
     return fit(*arguments, data=frame(), method="svi", num_steps=1, seed=0, **keywords)
 
 
+def _gaussian_prior(intercept: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    """Score the Gaussian program's priors at the precision of their coordinates."""
+    normal = torch.distributions.Normal(
+        intercept.new_zeros(()), intercept.new_tensor(5.0)
+    )
+    half_normal = torch.distributions.HalfNormal(scale.new_tensor(1.0))
+    return normal.log_prob(intercept) + half_normal.log_prob(scale)
+
+
 def _values(names, seed: int) -> dict[str, torch.Tensor]:
     generator = torch.Generator().manual_seed(seed)
     return {
@@ -376,9 +385,7 @@ def test_the_program_observation_takes_known_errors(estimate_sigma: bool) -> Non
     combined = torch.hypot(error, values["sigma"])
     scale = combined if estimate_sigma else error
     scores = torch.distributions.Normal(values["intercept"], scale).log_prob(y)
-    prior = torch.distributions.Normal(0.0, 5.0).log_prob(
-        values["intercept"]
-    ) + torch.distributions.HalfNormal(1.0).log_prob(values["sigma"])
+    prior = _gaussian_prior(values["intercept"], values["sigma"])
     actual = log_joint(run(fitted, values))
     assert actual == pytest.approx(float(prior + scores.sum()), rel=1e-10)
     wrong_scale = error if estimate_sigma else combined
@@ -403,9 +410,7 @@ def test_a_program_fixed_residual_covariance_scores_the_rows_together() -> None:
     scale = torch.tensor(0.75, dtype=torch.float64)
     values = {"intercept": mean, "spread": scale}
     y = torch.tensor(rows["y"].to_numpy())
-    prior = torch.distributions.Normal(0.0, 5.0).log_prob(
-        mean
-    ) + torch.distributions.HalfNormal(1.0).log_prob(scale)
+    prior = _gaussian_prior(mean, scale)
     multivariate = torch.distributions.MultivariateNormal(
         mean.expand(len(rows)),
         covariance_matrix=scale.square() * torch.tensor(covariance),
@@ -452,9 +457,7 @@ def test_the_program_observation_composes_weights_and_recorded_events() -> None:
         )
         - (upper - lower).log()
     )
-    prior = torch.distributions.Normal(0.0, 5.0).log_prob(
-        values["intercept"]
-    ) + torch.distributions.HalfNormal(1.0).log_prob(values["sigma"])
+    prior = _gaussian_prior(values["intercept"], values["sigma"])
     actual = log_joint(run(fitted, values))
     assert actual == pytest.approx(float(prior + (scores * weight).sum()), rel=1e-7)
     assert abs(actual - float(prior + scores.sum())) > 1e-3
