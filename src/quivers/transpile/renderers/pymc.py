@@ -472,7 +472,30 @@ class PyMCRenderer(RendererBase):
         observed_name: str | None,
     ) -> None:
         """Build `<name> = pymc.<Family>("<name>", **args, dims=(...),
-        observed=<observed>)` and append to the with-body block."""
+        observed=<observed>)` and append to the with-body block.
+
+        PyMC observes only data, so an observation of a value the model
+        computes is the potential `pymc.Potential("<name>",
+        pymc.math.sum(pymc.logp(pymc.<Family>.dist(**args), <value>)))`.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the family has no PyMC spelling, or a computed value is
+            observed under a family PyMC spells through a helper with no
+            unregistered form.
+        """
+        computed = observed_name is not None and observed_name not in {
+            item.name for item in ctx.ir.inputs
+        }
+        if computed and (
+            node.family in {"Geometric", "LKJCholesky"}
+            or node.family in _PYMC_RUNTIME_HELPER_FAMILIES
+            or (node.family, tuple(node.arg_names)) in _PYMC_LOGIT_HELPERS
+        ):
+            raise UnsupportedConstruct(
+                self.target, [f"observe:computed:{node.family}:{node.name}"]
+            )
         if node.family == "Geometric":
             self._emit_geometric(ctx, node, observed_name=observed_name)
             return
@@ -542,6 +565,38 @@ class PyMCRenderer(RendererBase):
             if arg_name in _PYMC_FACTOR_SCALE_ARGS.get(node.family, frozenset()):
                 rendered, renamed = self._scale_from_factor(ctx, arg_to_emit, rendered)
             keyword.append((renamed, rendered))
+
+        if computed:
+            assert observed_name is not None
+            unregistered = call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", dist_class, "dist")),
+                positional=(),
+                keyword=tuple(keyword),
+            )
+            density = call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", "math", "sum")),
+                positional=(
+                    call(
+                        ctx.py,
+                        attribute(ctx.py, ("pymc", "logp")),
+                        positional=(unregistered, identifier(ctx.py, observed_name)),
+                        keyword=(),
+                    ),
+                ),
+                keyword=(),
+            )
+            potential = call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", "Potential")),
+                positional=(positional[0], density),
+                keyword=(),
+            )
+            statement = ctx.py.v(ctx.py.fresh("es"), "expression_statement")
+            ctx.py.e(statement, potential, "child_of")
+            ctx.py.e(ctx.with_body, statement, "child_of")
+            return
 
         # `dims=(<batch+event names>,)`.
         dims_tuple = self._dims_tuple(ctx.py, node.plate)
@@ -1249,7 +1304,17 @@ class PyMCRenderer(RendererBase):
 
     def _render_arg(self, ctx: _PyMCCtx, arg: IRArg) -> str:
         if isinstance(arg, IRArgNumber):
-            return number_literal(ctx.py, arg.value)
+            if isinstance(arg.value, int):
+                return number_literal(ctx.py, arg.value)
+            # PyTensor makes a Python float the narrowest float holding it
+            # exactly, so `0.5` would be single precision and a density's
+            # `log(sigma)` computed in single precision; the number is
+            # taken at PyMC's working precision instead.
+            return call(
+                ctx.py,
+                attribute(ctx.py, ("pymc", "floatX")),
+                positional=(float_literal(ctx.py, arg.value),),
+            )
         if isinstance(arg, IRArgRef):
             return self._render_ref(ctx, arg)
         if isinstance(arg, IRArgBroadcast):
@@ -1272,6 +1337,28 @@ class PyMCRenderer(RendererBase):
             )
         raise UnsupportedConstruct(self.target, [f"arg:{type(arg).__name__}"])
 
+    def _render_element(self, ctx: _PyMCCtx, arg: IRArg) -> str:
+        """Render one entry of an array literal.
+
+        NumPy builds the array at double precision from Python floats, so
+        a number is its plain literal here.
+
+        Parameters
+        ----------
+        ctx : _PyMCCtx
+            The render state.
+        arg : IRArg
+            The entry.
+
+        Returns
+        -------
+        str
+            The entry's vertex.
+        """
+        if isinstance(arg, IRArgNumber):
+            return number_literal(ctx.py, arg.value)
+        return self._render_arg(ctx, arg)
+
     def _render_ref(self, ctx: _PyMCCtx, ref: IRArgRef) -> str:
         """Emit `name` or `name[i0][i1]...` as a subscript chain."""
         current = identifier(ctx.py, ref.name)
@@ -1286,7 +1373,7 @@ class PyMCRenderer(RendererBase):
         """Render a list literal arg as `np.array([e0, e1, ...])`."""
         list_v = ctx.py.v(ctx.py.fresh("list"), "list")
         for e in lst.elements:
-            ctx.py.e(list_v, self._render_arg(ctx, e), "child_of")
+            ctx.py.e(list_v, self._render_element(ctx, e), "child_of")
         return call(
             ctx.py,
             attribute(ctx.py, ("np", "array")),
@@ -1299,7 +1386,7 @@ class PyMCRenderer(RendererBase):
         for row in mat.rows:
             inner = ctx.py.v(ctx.py.fresh("list"), "list")
             for e in row.elements:
-                ctx.py.e(inner, self._render_arg(ctx, e), "child_of")
+                ctx.py.e(inner, self._render_element(ctx, e), "child_of")
             ctx.py.e(outer, inner, "child_of")
         return call(
             ctx.py,
