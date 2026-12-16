@@ -1391,6 +1391,35 @@ def _frequency_spelling(*path: str) -> KernelNative:
     return KernelNative(path=path, keywords=(("n", "n"), ("spacing", "d")))
 
 
+def _julia_helper(
+    name: str, positional: tuple[str, ...], ranks: tuple[tuple[int, ...], ...]
+) -> dict[str, KernelSpelling]:
+    """The Turing and Gen spellings of a kernel as a Julia helper.
+
+    Parameters
+    ----------
+    name : str
+        The kernel, which names the helper ``qvr_<name>`` of
+        ``runtime_julia_spectral.jl``; the transforms call FFTW.
+    positional : tuple[str, ...]
+        The options the helper takes after the operands, a named choice
+        as its name.
+    ranks : tuple[tuple[int, ...], ...]
+        The ranks each operand may have.
+
+    Returns
+    -------
+    dict[str, KernelSpelling]
+        The two spellings.
+    """
+    spelling = KernelNative(
+        path=(f"qvr_{name}",),
+        ranks=ranks,
+        positional=positional,
+    )
+    return {"turing": spelling, "gen": spelling}
+
+
 #: The integer each normalization is passed to Stan's helpers as.
 _NORM_CODES = (("backward", 0), ("ortho", 1), ("forward", 2))
 
@@ -1420,8 +1449,9 @@ def _stan_transform(helper: str) -> KernelNative:
 
 #: The spectral kernels a target computes exactly with a function of its
 #: own: torch's and JAX's ``fft`` modules hold every transform and its
-#: frequencies with the kernels' options and batching, and Stan's helpers
-#: wrap its ``fft`` and ``inv_fft`` of one vector. The filters,
+#: frequencies with the kernels' options and batching, Stan's helpers
+#: wrap its ``fft`` and ``inv_fft`` of one vector, and the Julia helpers
+#: FFTW's ``fft`` and ``bfft`` of one vector. The filters,
 #: convolutions, the analytic signal, resampling and the tapers have no
 #: batched host function with the same meaning, so every target refuses
 #: them, as it refuses every spectral kernel absent here.
@@ -1430,6 +1460,7 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "pyro": _transform_spelling("torch", "fft", host, axis="dim"),
         "numpyro": _transform_spelling("jnp", "fft", host, axis="axis"),
         "stan": _stan_transform(f"qvr_{name}"),
+        **_julia_helper(name, ("n", "norm"), ((1,),)),
     }
     for name, host in (
         ("dft", "fft"),
@@ -1442,6 +1473,7 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "pyro": _frequency_spelling("torch", "fft", host),
         "numpyro": _frequency_spelling("jnp", "fft", host),
         "stan": KernelNative(path=(f"qvr_{name}",), positional=("n", "spacing")),
+        **_julia_helper(name, ("n", "spacing"), ()),
     }
     for name, host in (
         ("dft_frequencies", "fftfreq"),
@@ -1461,6 +1493,7 @@ def _kernel(
     signal: int | None = None,
     gradient: str = "",
     example: KernelExample | None = None,
+    linear: bool = False,
 ) -> TensorKernelSpec:
     """Declare one spectral kernel.
 
@@ -1482,6 +1515,9 @@ def _kernel(
         Where the derivative is undefined.
     example : KernelExample | None
         A call the kernel computes, for a kernel with a required option.
+    linear : bool
+        Whether the value is a real-linear map of the one operand along
+        the axis the kernel acts on.
 
     Returns
     -------
@@ -1500,6 +1536,7 @@ def _kernel(
         canonical=None if signal is None else _canonical(signal, name),
         spellings=_SPELLINGS.get(name, {}),
         example=example,
+        linear=linear,
     )
 
 
@@ -1512,6 +1549,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _transform_rule("dft"),
         _dft,
         signal=0,
+        linear=True,
     ),
     _kernel(
         "idft",
@@ -1521,6 +1559,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _transform_rule("idft"),
         _idft,
         signal=0,
+        linear=True,
     ),
     _kernel(
         "rdft",
@@ -1530,6 +1569,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _rdft_rule,
         _rdft,
         signal=0,
+        linear=True,
     ),
     _kernel(
         "irdft",
@@ -1539,6 +1579,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _irdft_rule,
         _irdft,
         signal=0,
+        linear=True,
         gradient="the imaginary parts of the zero and Nyquist coefficients "
         "do not enter the result, so their gradient is zero",
         example=KernelExample(
@@ -1571,6 +1612,7 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         _analytic_rule,
         _analytic,
         signal=0,
+        linear=True,
     ),
     _kernel(
         "convolve",

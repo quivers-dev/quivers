@@ -84,16 +84,18 @@ def _likelihood(inputs: Inputs, mean: torch.Tensor) -> torch.Tensor:
 
 
 def test_multitaper_csd(parity: ParityRecorder) -> None:
-    slices = "\n".join(
-        f"    let y{k} = slice(rdft(x * outer(ones, tapers[{k}])), "
-        f"{BAND_START}, {BAND_WIDTH})"
-        for k in range(TAPERS)
-    )
-    products = " + ".join(f"matmul(y{k}, adjoint(y{k}))" for k in range(TAPERS))
+    # The tapered channels are one tabulation over (taper, sensor, sample),
+    # whose lowering broadcasts the taper over the sensors without building
+    # a (sensor, sample) taper matrix per taper.
+    products = " + ".join(f"p[{k}]" for k in range(TAPERS))
     qvr = _density(
-        f"{slices}\n    let csd = {products}\n    let m = sum(abs(csd))",
-        "x : Real[Fin Sensor, Fin Sample], tapers : Real[Fin Taper, Fin Sample], "
-        "ones : Real[Fin Sensor]",
+        "    let tapered = for k : Fin Taper, c : Fin Sensor, n : Fin Sample. "
+        "x[c, n] * tapers[k, n]\n"
+        f"    let y = slice(rdft(tapered), {BAND_START}, {BAND_WIDTH})\n"
+        "    let p = matmul(y, adjoint(y))\n"
+        f"    let csd = {products}\n"
+        "    let m = sum(abs(csd))",
+        "x : Real[Fin Sensor, Fin Sample], tapers : Real[Fin Taper, Fin Sample]",
         "Sensor",
         f"object Sensor : FinSet {SENSORS}\nobject Sample : FinSet {SAMPLES}\n"
         f"object Taper : FinSet {TAPERS}",
@@ -105,7 +107,6 @@ def test_multitaper_csd(parity: ParityRecorder) -> None:
     inputs = {
         "x": torch.randn(SENSORS, SAMPLES, generator=generator, dtype=torch.float64),
         "tapers": tapers,
-        "ones": torch.ones(SENSORS, dtype=torch.float64),
         "s": torch.tensor(40.0, dtype=torch.float64),
         "w": torch.randn(SENSORS, generator=generator, dtype=torch.float64),
     }
@@ -165,6 +166,7 @@ def test_iir_band_pass(parity: ParityRecorder) -> None:
         inputs=inputs,
         sizes=f"{CHANNELS} channels, {SAMPLES} samples, order 8, float64",
         tolerance=_VALUES,
+        varying=("x",),
     )
 
 
