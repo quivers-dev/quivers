@@ -4557,10 +4557,33 @@ class _LogSumPair(torch.autograd.Function):
         inputs : tuple of torch.Tensor
             The operands.
         output : torch.Tensor
-            The sum, unused.
+            The sum used by the forward derivative.
         """
-        del output
         ctx.save_for_backward(*inputs)
+        ctx.save_for_forward(*inputs, output)
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx,
+        da: torch.Tensor,
+        db: torch.Tensor,
+    ) -> torch.Tensor:
+        """Push a direction through the binary log-sum.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding the operands and the sum.
+        da, db : torch.Tensor
+            The directions in the two operands.
+
+        Returns
+        -------
+        torch.Tensor
+            The direction weighted by the two normalized probabilities.
+        """
+        a, b, total = ctx.saved_tensors  # type: ignore[attr-defined]
+        return da * torch.exp(a - total) + db * torch.exp(b - total)
 
     @staticmethod
     def backward(  # type: ignore[override]
@@ -4637,7 +4660,36 @@ class _LogSumReduce(torch.autograd.Function):
         """
         t, axes = inputs
         ctx.save_for_backward(t, output)
+        ctx.save_for_forward(t, output)
         ctx.axes = axes  # type: ignore[attr-defined]
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx,
+        dt: torch.Tensor,
+        _daxes: None,
+    ) -> torch.Tensor:
+        """Reduce the direction of the terms by their normalized probabilities.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding terms, sum and axes.
+        dt : torch.Tensor
+            The direction in the terms.
+        _daxes : None
+            The axes have no derivative.
+
+        Returns
+        -------
+        torch.Tensor
+            The weighted direction of the sum, zero on impossible groups.
+        """
+        t, total = ctx.saved_tensors  # type: ignore[attr-defined]
+        axes: tuple[int, ...] = ctx.axes  # type: ignore[attr-defined]
+        kept = [1 if axis in axes else size for axis, size in enumerate(t.shape)]
+        safe = torch.where(torch.isneginf(total), 0.0, total).reshape(kept)
+        return (dt * torch.exp(t - safe)).sum(dim=axes)
 
     @staticmethod
     def backward(  # type: ignore[override]
