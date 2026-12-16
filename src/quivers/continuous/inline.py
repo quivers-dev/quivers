@@ -1369,11 +1369,13 @@ class MixedInlineDistribution(ContinuousMorphism):
             # read, so a density with no NaN discharges the deferred
             # checks; they run, refusing as before, only when it has one,
             # when it reads no entry, or when it cannot be read on the host.
+            # isnan has no gradient. Keeping the sum attached lets a
+            # traced joint share it with its final site reduction.
             if deferred and (
                 lp.numel() == 0
                 or depends_on_position(lp)
                 or is_functorch_wrapped_tensor(lp)
-                or bool(torch.isnan(lp.detach().sum()))
+                or bool(torch.isnan(lp.sum()))
             ):
                 _check_deferred(dist, deferred)
         # Scalar parameters read one value per coordinate make the
