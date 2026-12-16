@@ -23,6 +23,7 @@ import torch.distributions as D
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.effects.forward_plan import ForwardPlan, compiled_forward
 from quivers.inference import trace
 from quivers.qiec.entries import HostValue
 from quivers.qiec.execution import ExecutionFailure
@@ -700,3 +701,29 @@ def test_a_local_function_named_like_a_builtin_is_applied(name: str) -> None:
     )
     value = torch.as_tensor(loads(source).run("f", (1.0, -2.0, 3.0)).value)
     torch.testing.assert_close(value, torch.tensor([2.0, -4.0, 6.0], dtype=value.dtype))
+
+
+def test_pairwise_slope_medians_reaches_the_compiled_axis_kernel() -> None:
+    source = """
+object One : FinSet 1
+object Rows : Real 4
+program slopes(x : Real[Fin 4], y : Real[Fin 4]) : One -> Rows
+    let result = pairwise_slope_medians(x, y)
+    return result
+export slopes
+"""
+    model = loads(source).morphism
+    assert isinstance(model, MonadicProgram)
+    domain = torch.zeros((1, 1), dtype=torch.float64)
+    data = {
+        "x": torch.tensor([0.0, 0.0, 1.0, 2.0], dtype=domain.dtype),
+        "y": torch.tensor([1.0, 8.0, 3.0, 5.0], dtype=domain.dtype),
+    }
+    with torch.no_grad():
+        assert isinstance(compiled_forward(model, domain, data), ForwardPlan)
+        result = model.rsample(domain, observations=data)
+        assert isinstance(result, torch.Tensor)
+        expected = torch.tensor([2.0, -3.25, 2.0, 2.0], dtype=domain.dtype)
+        torch.testing.assert_close(
+            result.reshape_as(expected), expected, rtol=0.0, atol=0.0
+        )

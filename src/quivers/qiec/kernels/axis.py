@@ -991,6 +991,50 @@ def _glu(call: KernelCall) -> KernelOutput:
 # ---------------------------------------------------------------------------
 
 
+def _slope_medians_rule(typing: KernelTyping) -> TypeExpr:
+    """Require two aligned real coordinate vectors.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The two coordinate types.
+
+    Returns
+    -------
+    TypeExpr
+        The real vector of within-row slope medians.
+
+    Raises
+    ------
+    KernelTypeError
+        If the arguments are not equally shaped real vectors.
+    """
+    x, axes = split_tensor("pairwise_slope_medians", "x", typing.operands[0])
+    y, other = split_tensor("pairwise_slope_medians", "y", typing.operands[1])
+    if x != REAL or y != REAL or len(axes) != 1 or axes != other:
+        raise KernelTypeError(
+            "slope-medians:coordinates",
+            "slope medians require equally shaped real vectors",
+        )
+    return tensor(REAL, axes)
+
+
+def _slope_medians(call: KernelCall) -> KernelOutput:
+    """Compute the pairwise slope medians of two coordinate vectors.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The checked coordinates.
+
+    Returns
+    -------
+    KernelOutput
+        The median slope through each of the points.
+    """
+    return K._pairwise_slope_medians(_operand(call, 0), _operand(call, 1))
+
+
 def _quantile_rule(typing: KernelTyping) -> TypeExpr:
     """``Real[..., A, ...]`` at a ``Real`` level, or ``Real[Fin m]`` levels.
 
@@ -1645,6 +1689,19 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         rule=_glu_rule,
         implementation=_glu,
         canonical=_canonical_axis("glu"),
+    ),
+    TensorKernelSpec(
+        name="pairwise_slope_medians",
+        family=_FAMILY,
+        summary="the median slope from each point to points with distinct source coordinates",
+        operands=(OperandSpec(name="x"), OperandSpec(name="y")),
+        rule=_slope_medians_rule,
+        implementation=_slope_medians,
+        exact=True,
+        gradient="nonunique at coincident source coordinates or ties at selected ranks",
+        example=KernelExample(
+            operands=(torch.tensor([0.0, 1.0, 2.0]), torch.tensor([1.0, 3.0, 7.0])),
+        ),
     ),
     TensorKernelSpec(
         name="quantile",

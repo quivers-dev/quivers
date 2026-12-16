@@ -3,10 +3,9 @@
 Each kernel acts along one axis of a tensor, given as a negative ``dim``
 counted from the last axis, so that leading axes a caller adds (a batch
 of positions under [`torch.func.vmap`][torch.func.vmap], a plate) never
-shift it. Every kernel is written with PyTorch operations that carry
-reverse-mode derivatives and batching rules, makes no data-dependent
-shape, and never reads a tensor entry on the host: a check of the data
-is stated through the positions module's `demand`, which raises
+shift it. The tensor implementations carry reverse-mode derivatives and
+batching rules, and selected CPU calls use a native implementation. A check
+of the data goes through the positions module's `demand`, which raises
 over many positions as over one. A failed check raises
 [`TensorKernelAbort`][quivers.qiec.axis_kernels.TensorKernelAbort] with a
 stable code.
@@ -18,17 +17,26 @@ compiled runtime, and the Python transpile targets call.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import cache
 from itertools import product
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import torch
 import torch.nn.functional as F
+from torch._C._functorch import is_functorch_wrapped_tensor
 
+from quivers._lazy import lazy_module
 from quivers._positions import demand, depends_on_position
 from quivers._traced import opaque_call
 from quivers.core.algebras import LOG_PROB
+from quivers.core.exact import RationalTensor
 from quivers.qiec.tensor_kernels import KernelAbort
+
+if TYPE_CHECKING:
+    from quivers.special import _native_library
+else:
+    _native_library = lazy_module("quivers.special._native_library")
 
 type AxisReduction = Literal["sum", "mean", "prod", "max", "min", "logsumexp", "median"]
 """The reductions of one axis to one number per remaining entry."""
@@ -305,6 +313,137 @@ def _interpolated_order_statistics(
     if level.dim() == 0:
         return result.squeeze(-1)
     return result.movedim(-1, position)
+
+
+type _NativeSlopeMedians = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+
+
+@cache
+def _native_slope_medians() -> _NativeSlopeMedians | None:
+    """Locate the native repeated-median slope operator.
+
+    Returns
+    -------
+    callable or None
+        The stable-ABI operator when the installed library provides it.
+    """
+    try:
+        return cast(
+            _NativeSlopeMedians,
+            _native_library.native_operator("quivers_axis", "slope_medians"),
+        )
+    except AttributeError, ImportError, OSError, RuntimeError:
+        return None
+
+
+def _slope_medians_exact(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """Select each exact median from the slopes to distinct readings.
+
+    Parameters
+    ----------
+    x, y : torch.Tensor
+        The exact rational coordinates.
+
+    Returns
+    -------
+    torch.Tensor
+        Each row's median as an exact rational.
+    """
+    medians = []
+    for i in range(x.numel()):
+        valid = (x != x[i]).nonzero().squeeze(-1)
+        width = x.index_select(0, valid) - x[i]
+        height = y.index_select(0, valid) - y[i]
+        values = torch.sort(height / width).values
+        mid = values.numel() // 2
+        medians.append((values[(values.numel() - 1) // 2] + values[mid]) / 2)
+    return torch.stack(medians)
+
+
+def _pairwise_slope_medians(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """The median slope through each point and one with a distinct coordinate.
+
+    Parameters
+    ----------
+    x, y : torch.Tensor
+        Equally shaped real vectors of finite coordinates. At least two
+        distinct source readings are required.
+
+    Returns
+    -------
+    torch.Tensor
+        A vector of the row medians, averaging the middle two slopes when
+        the row has an even number of slopes. The differentiable path sorts
+        the valid slopes with the same order-statistic policy as the axis
+        operations. Ties in selected ranks can have a nonunique derivative.
+
+    Raises
+    ------
+    TensorKernelAbort
+        With ``slope-medians:coordinates`` for invalid coordinate tensors,
+        or ``slope-medians:distinct`` for fewer than two distinct readings.
+    """
+    if (
+        x.ndim != 1
+        or x.shape != y.shape
+        or x.device != y.device
+        or not x.is_floating_point()
+        or x.dtype != y.dtype
+    ):
+        raise TensorKernelAbort(
+            "slope-medians:coordinates", "expected aligned real vectors"
+        )
+    if x.numel() < 2:
+        raise TensorKernelAbort(
+            "slope-medians:distinct",
+            "at least two distinct source readings are required",
+        )
+    demand(
+        ((x - x == 0.0) & (y - y == 0.0)).all(),
+        lambda: TensorKernelAbort(
+            "slope-medians:coordinates", "coordinate readings must be finite"
+        ),
+    )
+    demand(
+        (x[1:] != x[0]).any(),
+        lambda: TensorKernelAbort(
+            "slope-medians:distinct",
+            "at least two distinct source readings are required",
+        ),
+    )
+    if isinstance(x, RationalTensor):
+        return _slope_medians_exact(x, y)
+    if (
+        x.device.type == "cpu"
+        and x.dtype == torch.float64
+        and not (torch.is_grad_enabled() and (x.requires_grad or y.requires_grad))
+        and all(
+            type(value) is torch.Tensor
+            and value.layout == torch.strided
+            and not value.is_neg()
+            and not is_functorch_wrapped_tensor(value)
+            and torch.autograd.forward_ad.unpack_dual(value).tangent is None
+            for value in (x, y)
+        )
+    ):
+        native = _native_slope_medians()
+        if native is not None:
+            return opaque_call(native, x.contiguous(), y.contiguous())
+
+    block = max(1, min(128, (1 << 17) // x.numel()))
+    medians = []
+    for start in range(0, x.numel(), block):
+        width = x[None, :] - x[start : start + block, None]
+        height = y[None, :] - y[start : start + block, None]
+        distinct = width != 0.0
+        values = height / torch.where(distinct, width, 1.0)
+        ordered = torch.sort(torch.where(distinct, values, float("inf")), dim=-1).values
+        # A position's failed distinctness check can be deferred until the
+        # mapped evaluation ends. Keep the eager gather in range meanwhile.
+        count = distinct.sum(-1, keepdim=True).clamp_min(1)
+        positions = (count - 1 + torch.arange(2, device=x.device)) // 2
+        medians.append((0.5 * ordered.gather(-1, positions)).sum(-1))
+    return torch.cat(medians)
 
 
 class _CumulativeSum(torch.autograd.Function):

@@ -72,6 +72,8 @@ A `Real` level removes the axis; a level vector `Real[Fin m]` replaces it with t
 
 `topk(x, k=c, axis=a, largest=true)` keeps the $c$ largest entries, from the largest, or with `largest=false` the $c$ smallest, from the smallest. It returns the record `{indices, values}`, whose axis $a$ has extent $c$; ties keep the order of their positions. The count `k` is a static option at most the axis's extent, refused with `kernel:topk:k` otherwise.
 
+`pairwise_slope_medians(x, y)` takes aligned real vectors of finite coordinates. At position $i$ it takes the median of $(y_j - y_i)/(x_j - x_i)$ over all $j$ with $x_j \ne x_i$. It averages the two central slopes when there are an even number. Fewer than two distinct source readings produce `slope-medians:distinct`. The tensor path differentiates through the selected slopes, with nonunique derivatives at coincident source readings or ties at the selected ranks.
+
 ### Indexing and segments
 
 | Builtin | Type | Value |

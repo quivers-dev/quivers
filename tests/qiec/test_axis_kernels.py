@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from quivers._positions import map_positions
+from quivers.core.exact import RationalTensor
 from quivers.qiec import axis_kernels as K
 
 #: Absolute tolerance for float64 agreement with NumPy and SciPy.
@@ -545,3 +547,99 @@ def test_repeated_median_fixture():
     intercept = K.reduce_axis("median", y - slope * x, -1)
     assert slope.item() == 1.0
     assert intercept.item() == 0.0
+
+
+def _sorted_slope_medians(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """The original clock calculation with one full sorted row per point."""
+    width = x[None, :] - x[:, None]
+    rise = y[None, :] - y[:, None]
+    valid = width != 0.0
+    slopes = torch.where(valid, rise / torch.where(valid, width, 1.0), float("inf"))
+    order = slopes.sort(dim=-1).values
+    ranks = (valid.sum(-1, keepdim=True) - 1 + torch.arange(2)) // 2
+    return (0.5 * order.gather(-1, ranks)).sum(-1)
+
+
+def test_slope_medians_native_and_tensor_fallback_keep_the_original_ranks(monkeypatch):
+    x = torch.tensor([0.0, -0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
+    y = torch.tensor([1.0, 9.0, 3.0, 5.0, 7.0], dtype=x.dtype)
+    reference = _sorted_slope_medians(x, y)
+    native = K._native_slope_medians()
+    calls = []
+    if native is not None:
+
+        def recording(source, target):
+            calls.append(True)
+            return native(source, target)
+
+        monkeypatch.setattr(K, "_native_slope_medians", lambda: recording)
+        torch.testing.assert_close(
+            K._pairwise_slope_medians(x, y), reference, rtol=0.0, atol=0.0
+        )
+        assert calls == [True]
+    monkeypatch.setattr(K, "_native_slope_medians", lambda: None)
+    torch.testing.assert_close(
+        K._pairwise_slope_medians(x, y), reference, rtol=0.0, atol=0.0
+    )
+    torch.testing.assert_close(
+        K._pairwise_slope_medians(x.float(), y.float()),
+        _sorted_slope_medians(x.float(), y.float()),
+        rtol=0.0,
+        atol=0.0,
+    )
+
+
+@pytest.mark.parametrize("values", ["signed-zero", "overflow"])
+def test_slope_median_selection_preserves_ieee_rounding(values):
+    limit = torch.finfo(torch.float64).max
+    if values == "overflow":
+        x = torch.tensor([-limit, 0.0, 4.0, limit], dtype=torch.float64)
+        y = torch.tensor([limit, 0.0, 4.0, -limit], dtype=x.dtype)
+    else:
+        x = torch.arange(4, dtype=torch.float64)
+        y = torch.tensor([0.0, 0.0, -0.0, -0.0], dtype=x.dtype)
+    result = K._pairwise_slope_medians(x, y)
+    expected = _sorted_slope_medians(x, y)
+    torch.testing.assert_close(result, expected, rtol=0.0, atol=0.0, equal_nan=True)
+    valid = ~expected.isnan()
+    assert torch.equal(torch.signbit(result[valid]), torch.signbit(expected[valid]))
+
+
+def test_slope_medians_keep_the_tensor_adjoint_at_ties():
+    x = torch.tensor([0.0, 1.0, 2.0, 3.0, 4.0], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([1.0, 3.0, 5.0, 7.0, 9.0], dtype=x.dtype, requires_grad=True)
+    seed = torch.tensor([-1.0, 2.0, 0.5, -3.0, 1.0], dtype=x.dtype)
+    value = K._pairwise_slope_medians(x, y)
+    reference = _sorted_slope_medians(x, y)
+    torch.testing.assert_close(value, reference, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(
+        torch.autograd.grad(value, (x, y), seed),
+        torch.autograd.grad(reference, (x, y), seed),
+        rtol=0.0,
+        atol=0.0,
+    )
+
+
+def test_slope_medians_keep_exact_rows_and_refuse_degenerate_coordinates():
+    x = RationalTensor([0, 1, 2])
+    y = RationalTensor([0, 0, 4])
+    exact = K._pairwise_slope_medians(x, y)
+    assert isinstance(exact, RationalTensor)
+    assert exact.entries.tolist() == [Fraction(1), Fraction(2), Fraction(3)]
+    for degenerate in (torch.zeros(0), torch.zeros(1), torch.zeros(3)):
+        with pytest.raises(K.TensorKernelAbort, match="distinct") as error:
+            K._pairwise_slope_medians(degenerate, degenerate)
+        assert error.value.code == "slope-medians:distinct"
+    with pytest.raises(K.TensorKernelAbort, match="finite") as error:
+        K._pairwise_slope_medians(
+            torch.tensor([0.0, float("inf")]), torch.tensor([1.0, 2.0])
+        )
+    assert error.value.code == "slope-medians:coordinates"
+
+
+def test_slope_median_degenerate_mapped_rows_keep_their_diagnostic():
+    source = torch.tensor([[0.0, 0.0, 1.0], [2.0, 2.0, 2.0]])
+    target = torch.tensor([1.0, 2.0, 3.0])
+    with pytest.raises(K.TensorKernelAbort) as error:
+        map_positions(lambda x: K._pairwise_slope_medians(x, target), source)
+    assert error.value.code == "slope-medians:distinct"
