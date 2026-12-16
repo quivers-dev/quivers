@@ -833,18 +833,19 @@ class RendererBase(abc.ABC):
         else:
             weight_args = node.args
             weight_arg_names = node.arg_names
-        return tuple(
-            IRMarginalAtom(
-                value=IRArgNumber(value=float(k)),
-                weight_family=support.weight_family,
-                weight_args=weight_args,
-                weight_arg_names=weight_arg_names,
-                scope=substitute_latent(
-                    node.scope, node.latent, IRArgNumber(value=float(k))
-                ),
+        atoms: list[IRMarginalAtom] = []
+        for k in range(size):
+            value = IRArgNumber(value=k if support.atoms == "class_index" else float(k))
+            atoms.append(
+                IRMarginalAtom(
+                    value=value,
+                    weight_family=support.weight_family,
+                    weight_args=weight_args,
+                    weight_arg_names=weight_arg_names,
+                    scope=substitute_latent(node.scope, node.latent, value),
+                )
             )
-            for k in range(size)
-        )
+        return tuple(atoms)
 
     def _marginal_weight_arg(self, node: IRMarginalize, arg_name: str) -> IRArg:
         """Return the probability argument the atom weights read."""
@@ -1050,7 +1051,13 @@ def _substitute_latent_arg(arg: IRArg, latent: str, value: IRArgNumber) -> IRArg
 def _substitute_latent_expr(expr: IRExpr, latent: str, value: IRArgNumber) -> IRExpr:
     """Specialize a marginal atom through the canonical expression traversal."""
     replaced = substitute_let_expr(
-        expr, {latent: LetExprLiteral(value=value.value)}, extension=AFFINE_EXPRESSION
+        expr,
+        {
+            latent: LetExprLiteral(
+                value=value.value, integral=isinstance(value.value, int)
+            )
+        },
+        extension=AFFINE_EXPRESSION,
     )
 
     def simplify(node: LetExprNode) -> LetExprNode:

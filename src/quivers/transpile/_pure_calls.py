@@ -300,10 +300,10 @@ _INTEGRAL_ARITHMETIC_TARGETS: frozenset[str] = frozenset(
 #: On them a conversion to real reads back as an explicit `real(x)`.
 _STRICT_DTYPE_TARGETS: frozenset[str] = frozenset({"edward2"})
 
-#: Integer division and remainder, which truncate toward zero. A target
-#: whose `/` and `%` on two integers do so reads them as the operators;
-#: every other target reads them as these calls, which each renderer
-#: spells with its own truncating division and remainder.
+#: Integer division and remainder truncate toward zero. Stan and the
+#: compiled runtime know the operand types when evaluating their operators.
+#: Other renderers receive explicit calls to preserve the selected semantics.
+_TRUNCATING_OPERATORS: frozenset[str] = frozenset({"stan", RUNTIME_TARGET})
 _TRUNCATING_CALLS: dict[str, str] = {"div_int": "quot", "mod_int": "rem"}
 
 #: Unary primitives the expression language writes as operators.
@@ -1150,7 +1150,7 @@ def _expression(
                 value.arguments[0], cards, target, program, families=families
             )
         truncating = _TRUNCATING_CALLS.get(value.name)
-        if truncating is not None and target not in _INTEGRAL_ARITHMETIC_TARGETS:
+        if truncating is not None and target not in _TRUNCATING_OPERATORS:
             return LetExprCall(
                 func=truncating,
                 args=tuple(
