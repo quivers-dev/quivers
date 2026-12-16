@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import builtins
 import sys
+import weakref
 from types import FrameType
 
 import pytest
@@ -456,6 +457,29 @@ def test_opaque_calls_replay_whole() -> None:
     (graph,) = cache.entries(owner).values()
     assert isinstance(graph, TracedGraph)
     assert graph.calls <= 3
+
+
+def test_opaque_provenance_keeps_only_live_intermediates() -> None:
+    """Dead temporaries are released, and a live alias still refuses replay."""
+    escaped: list[torch.Tensor] = []
+
+    def inside(value: torch.Tensor) -> torch.Tensor:
+        temporary = value * 3
+        reference = weakref.ref(temporary)
+        del temporary
+        assert reference() is None
+        escaped.append((value * 2).view_as(value))
+        return value + 1
+
+    def outer(value: torch.Tensor) -> torch.Tensor:
+        result = opaque_call(inside, value)
+        return result + escaped.pop()
+
+    value = torch.tensor([3.0])
+    actual, reason = trace(outer, (value,))
+    torch.testing.assert_close(actual, torch.tensor([10.0]))
+    assert isinstance(reason, str)
+    assert "outside the recorded calls" in reason
 
 
 def test_unread_draws_still_draw() -> None:

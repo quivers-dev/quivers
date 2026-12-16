@@ -420,6 +420,10 @@ class _Recorder(TorchFunctionMode):
         self.truths: list[tuple[str, bool, bool]] = []
         self.read_at: dict[str, int] = {}
         self.produced: dict[int, torch.Tensor] = {}
+        # Only live tensors can escape an opaque call into a recorded call.
+        self.opaque_produced: weakref.WeakValueDictionary[int, torch.Tensor] = (
+            weakref.WeakValueDictionary()
+        )
         self.opaque = 0
         self.dynamic = False
         self.refusal: str | None = None
@@ -496,7 +500,7 @@ class _Recorder(TorchFunctionMode):
                     "the run maps a function over positions (torch.func), whose "
                     "batched tensors a graph of torch calls cannot replay"
                 )
-            if id(value) in self.produced:
+            if id(value) in self.produced or id(value) in self.opaque_produced:
                 raise TraceRefused(
                     "a tensor made by an operation outside the recorded calls is "
                     "used by a later call"
@@ -1178,9 +1182,10 @@ class _Provenance(TorchDispatchMode):
             recorder.dynamic = True
         if torch.Tag.nondeterministic_seeded in func.tags:
             recorder.seeded = True
+        produced = recorder.opaque_produced if recorder.opaque else recorder.produced
         for leaf in pytree.tree_leaves(result):
             if isinstance(leaf, torch.Tensor):
-                recorder.produced[id(leaf)] = leaf
+                produced[id(leaf)] = leaf
         return result
 
 
