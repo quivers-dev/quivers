@@ -66,7 +66,7 @@ $I(\\omega) = |\\sum_t y_t e^{-i\\omega t}|^2 / (2\\pi n)$.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 import math
 from abc import abstractmethod
 from collections.abc import Callable
@@ -735,18 +735,25 @@ class _SeriesLaw(Distribution):
         """
 
         n = self.length
+        if self.batch_shape.numel() == 1:
+            observed = self.observed.reshape(n).cpu().numpy()
+            first = self.first.reshape(n).cpu().numpy()
+            return ((observed, np.cumsum(first) - 1, np.arange(1)),)
         rows = (
             torch.cat([self.observed, self.first], -1).reshape(-1, 2 * n).cpu().numpy()
         )
-        distinct, member = np.unique(rows, axis=0, return_inverse=True)
-        member = member.reshape(-1)
+        # Use one unstructured byte key per row. NumPy's axis-wise unique
+        # otherwise builds a structured dtype with one field per sample.
+        packed = np.packbits(rows, axis=-1)
+        keys = packed.view(np.dtype((np.void, packed.shape[-1]))).reshape(-1)
+        _, distinct, member = np.unique(keys, return_index=True, return_inverse=True)
         return tuple(
             (
-                distinct[group, :n],
-                np.cumsum(distinct[group, n:]) - 1,
+                rows[row, :n],
+                np.cumsum(rows[row, n:]) - 1,
                 np.flatnonzero(member == group),
             )
-            for group in range(len(distinct))
+            for group, row in enumerate(distinct)
         )
 
     @property
@@ -1002,6 +1009,46 @@ class _SeriesLaw(Distribution):
 # ---------------------------------------------------------------------------
 
 
+def _low_order_ar_terms(
+    value: Tensor, ar: Tensor, scale: Tensor
+) -> tuple[Tensor, Tensor]:
+    """Score one fully observed AR(1) or AR(2) segment by shifted slices.
+
+    Parameters
+    ----------
+    value
+        Series with its time axis last, broadcasting over the parameters.
+    ar
+        Stationary AR coefficients with one or two trailing entries.
+    scale
+        Innovation standard deviations.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor]
+        Covariance log determinant and quadratic, with one segment last.
+    """
+    n, order = value.shape[-1], ar.shape[-1]
+    head = min(n, order)
+    gamma = arma_autocovariance(ar, ar[..., :0], scale, head)
+    index = torch.arange(head, device=value.device)
+    factor = torch.linalg.cholesky(gamma[..., (index[:, None] - index).abs()])
+    whitened = torch.linalg.solve_triangular(
+        factor, value[..., :head, None], upper=False
+    )[..., 0]
+    quadratic = whitened.square().sum(-1)
+    log_det = 2.0 * torch.diagonal(factor, dim1=-2, dim2=-1).log().sum(-1)
+    if n > order:
+        prediction = value[..., order - 1 : -1] * ar[..., 0, None]
+        if order == 2:
+            prediction = prediction + value[..., :-2] * ar[..., 1, None]
+        variance = scale.square()
+        innovation = value[..., order:] - prediction
+        quadratic = quadratic + (innovation.square() / variance[..., None]).sum(-1)
+        log_det = log_det + (n - order) * variance.log()
+    return log_det.expand_as(quadratic).unsqueeze(-1), quadratic.unsqueeze(-1)
+
+
 def _autoregressive_terms(
     value: Tensor, ar: Tensor, scale: Tensor, segment: np.ndarray
 ) -> tuple[Tensor, Tensor]:
@@ -1027,6 +1074,13 @@ def _autoregressive_terms(
     p = ar.shape[-1]
     n, device = segment.size, value.device
     segment_count = int(segment[-1]) + 1
+    if (
+        segment_count == 1
+        and p in (1, 2)
+        and value.dtype == ar.dtype == scale.dtype
+        and value.dtype in (torch.float32, torch.float64)
+    ):
+        return _low_order_ar_terms(value, ar, scale)
     starts = np.flatnonzero(np.r_[True, np.diff(segment) != 0])
     position = np.arange(n) - starts[segment]
     lengths = np.diff(np.r_[starts, n])
@@ -1259,6 +1313,59 @@ class ArmaSeries(_SeriesLaw):
             ``(..., lags)``.
         """
         return arma_autocovariance(self.ar, self.ma, self.scale, lags)
+
+    def log_prob(self, value: Tensor) -> Tensor:
+        """Score a series, using a tensor-only path for low-order Gaussian AR.
+
+        Parameters
+        ----------
+        value
+            Series with the law's time axis last.
+
+        Returns
+        -------
+        torch.Tensor
+            Log densities, with minus infinity for invalid coefficients.
+        """
+        arguments = self._arguments
+        loc, scale, ar = (arguments.get(name) for name in ("loc", "scale", "ar"))
+        if not (
+            type(self) is ArmaSeries
+            and isinstance(loc, Tensor)
+            and isinstance(scale, Tensor)
+            and isinstance(ar, Tensor)
+            and loc.ndim > 0
+            and value.ndim > 0
+            and loc.shape[-1] == value.shape[-1] == self.length
+            and ar.ndim > 0
+            and ar.shape[-1] in (1, 2)
+            and value.dtype == loc.dtype == scale.dtype == ar.dtype
+            and value.dtype in (torch.float32, torch.float64)
+            and all(
+                arguments[name] is None
+                for name in ("ma", "white", "df", "observed", "first")
+            )
+        ):
+            return super().log_prob(value)
+
+        # Read the live constructor operands just as the host-law path
+        # does, including its validation after mutation.
+        law = ArmaSeries(
+            loc,
+            scale,
+            ar=ar,
+            validate_args=cast(bool | None, arguments["validate_args"]),
+        )
+        residual = value - law.loc
+        valid = law._valid
+        log_det, quadratic = _low_order_ar_terms(
+            residual,
+            torch.where(valid[..., None], law.ar, 0.0),
+            torch.where(valid, law.scale, 1.0),
+        )
+        count = residual.new_full((), law.length)
+        score = segment_log_density(count, log_det, quadratic, None)
+        return torch.where(valid, score, -math.inf)
 
     def _parameters(self) -> _Parameters:
         """AR, MA, scale, validity and white noise.

@@ -202,6 +202,77 @@ def test_ar_of_order_one_equals_the_ar1_formula():
     )
 
 
+def test_low_order_ar_scores_live_batched_parameters_and_gradients() -> None:
+    n = 9
+    loc = torch.linspace(-0.3, 0.3, n, dtype=DTYPE, requires_grad=True)
+    scale = _t([0.7, 1.2]).requires_grad_()
+    ar = _t([[0.6, -0.2], [0.4, 0.1]]).requires_grad_()
+    values = torch.linspace(-0.4, 0.8, 6 * n, dtype=DTYPE).reshape(3, 2, n)
+    law = ArmaSeries(loc, scale, ar=ar, validate_args=True)
+
+    gamma = arma_autocovariance(ar, ar[..., :0], scale, n)
+    index = torch.arange(n)
+    covariance = gamma[..., (index[:, None] - index).abs()]
+    expected = torch.distributions.MultivariateNormal(
+        loc, covariance_matrix=covariance
+    ).log_prob(values)
+    actual = law.log_prob(values)
+    torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
+    parameters = (loc, scale, ar)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), parameters),
+        torch.autograd.grad(expected.sum(), parameters),
+        rtol=1e-11,
+        atol=1e-11,
+    )
+    with torch.no_grad():
+        ar[0, 0] = 1.8
+        with pytest.raises(ValueError, match="stationary"):
+            law.log_prob(values)
+        ar[0, 0] = 0.45
+        fallback = ArmaSeries(
+            loc, scale, ar=ar, observed=torch.ones(n, dtype=torch.bool)
+        )
+        torch.testing.assert_close(
+            law.log_prob(values), fallback.log_prob(values), rtol=0, atol=0
+        )
+
+
+def test_long_mask_rows_keep_batch_groups_without_structured_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    n = 100_000
+    observed = torch.ones(4, n, dtype=torch.bool)
+    first = torch.zeros_like(observed)
+    observed[[0, 2], n - 7] = False
+    first[[1, 3], n - 5] = True
+    ar = _t([0.4])
+    law = ArmaSeries(_z(n), _t(1.0), ar=ar, observed=observed, first=first)
+    single = ArmaSeries(_z(n), _t(1.0), ar=ar, observed=observed[0])
+    original = np.unique
+    calls = []
+
+    def unique(rows, **options):
+        assert rows.shape == (4,) and rows.dtype.kind == "V"
+        calls.append(rows.size)
+        return original(rows, **options)
+
+    monkeypatch.setattr(np, "unique", unique)
+    ((mask, segment, member),) = single._patterns
+    assert not calls
+    np.testing.assert_array_equal(mask, observed[0].numpy())
+    np.testing.assert_array_equal(segment, np.zeros(n, dtype=np.int64))
+    np.testing.assert_array_equal(member, [0])
+
+    a, b = law._patterns
+    assert calls == [4]
+    np.testing.assert_array_equal(a[0], observed[0].numpy())
+    np.testing.assert_array_equal(a[2], [0, 2])
+    np.testing.assert_array_equal(b[0], observed[1].numpy())
+    np.testing.assert_array_equal(b[1], np.arange(n) >= n - 5)
+    np.testing.assert_array_equal(b[2], [1, 3])
+
+
 @pytest.mark.parametrize("white", [None, 0.3])
 def test_student_with_huge_degrees_of_freedom_is_gaussian(white):
     torch.manual_seed(4)
