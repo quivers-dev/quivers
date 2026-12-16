@@ -12,7 +12,7 @@ higher derivatives on the input device.
 from __future__ import annotations
 
 import math
-from typing import Literal
+from typing import Literal, cast
 
 import torch
 
@@ -156,6 +156,19 @@ def _floating(*arguments: torch.Tensor | float) -> tuple[torch.Tensor, ...]:
         The broadcast tensors, of the promoted floating dtype (the default
         dtype when no argument is a floating tensor).
     """
+    first = arguments[0]
+    if (
+        type(first) is torch.Tensor
+        and first.is_floating_point()
+        and all(
+            type(argument) is torch.Tensor
+            and argument.shape == first.shape
+            and argument.dtype == first.dtype
+            and argument.device == first.device
+            for argument in arguments[1:]
+        )
+    ):
+        return cast("tuple[torch.Tensor, ...]", arguments)
     tensors = [
         argument
         if isinstance(argument, torch.Tensor)

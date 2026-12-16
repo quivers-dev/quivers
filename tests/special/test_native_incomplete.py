@@ -47,6 +47,31 @@ def test_beta_replay_uses_both_orientations() -> None:
     torch.testing.assert_close(slope, torch.ones_like(x), rtol=2e-15, atol=0)
 
 
+@pytest.mark.parametrize("shape_dtype", [torch.float32, torch.float64])
+def test_beta_cpu_preserves_promotion_and_point_gradient(
+    shape_dtype: torch.dtype,
+) -> None:
+    """Broadcasted shapes promote the value without promoting the leaf gradient.
+
+    Parameters
+    ----------
+    shape_dtype : torch.dtype
+        The dtype of the shared second shape argument.
+    """
+    x = torch.tensor(
+        [[0.125, 0.375], [0.625, 0.875]], dtype=torch.float32, requires_grad=True
+    )
+    a = torch.ones_like(x)
+    b = torch.full((1, 2), 2.0, dtype=shape_dtype)
+
+    result = special.betainc(a, b, x)
+    (slope,) = torch.autograd.grad(result.sum(), x)
+
+    point = x.detach().to(shape_dtype)
+    torch.testing.assert_close(result, 1 - (1 - point).square(), rtol=2e-15, atol=0)
+    torch.testing.assert_close(slope, 2 * (1 - x.detach()), rtol=0, atol=0)
+
+
 def test_dispatch_operators_capture_with_torch_compile() -> None:
     """Fake tensors give both native ops the same output metadata as eager mode."""
 

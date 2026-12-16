@@ -318,14 +318,19 @@ def make_derivative_function(
             and arguments[0].device.type == "cpu"
             and (indices == (zero,) or indices == (zero, point))
         ):
+            # The native op runs in the custom forward or with no
+            # differentiable inputs. The custom backward handles its outputs.
             dtype = arguments[0].dtype
-            arguments64 = tuple(
-                argument.detach().to(torch.float64) for argument in arguments
+            arguments64 = (
+                arguments
+                if dtype == torch.float64
+                else tuple(argument.to(torch.float64) for argument in arguments)
             )
             result, slope = native_cpu(arguments64, len(indices) == 2)
-            if slope is None:
-                return (result.to(dtype),)
-            return result.to(dtype), slope.to(dtype)
+            results = (result,) if slope is None else (result, slope)
+            if dtype != torch.float64:
+                return tuple(value.to(dtype) for value in results)
+            return results
         return evaluate_derivatives(kernel, boundary, indices, arguments, value, closed)
 
     def derivative(
