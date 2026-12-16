@@ -2899,7 +2899,20 @@ def _rowwise(operator: str, value: torch.Tensor) -> torch.Tensor:
 def _kernel_free_locals(
     function: Lambda, group: tuple[RecursiveBinding, ...]
 ) -> frozenset[Local]:
-    """Read the captures of a function and the recursive group it can call."""
+    """Read the captures of a function and the recursive group it can call.
+
+    Parameters
+    ----------
+    function : Lambda
+        The callback's checked lambda.
+    group : tuple of RecursiveBinding
+        The recursive bindings available in the callback's environment.
+
+    Returns
+    -------
+    frozenset of Local
+        The free locals of the callback and those bindings.
+    """
     return frozenset(free_locals((function, *group)))
 
 

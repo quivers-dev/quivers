@@ -30,7 +30,27 @@ _WINDOW_INDICES = native_operator("quivers_axis", "window_indices")
 
 
 def _axis(typing: KernelTyping, name: str, position: int) -> IndexTerm:
-    """Read the only axis of a real vector operand."""
+    """Read the only axis of a real vector operand.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The checked types of the call's operands.
+    name : str
+        The operand name used in a diagnostic.
+    position : int
+        The operand's position in the call.
+
+    Returns
+    -------
+    IndexTerm
+        The axis of the real vector.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand is not a one-axis real tensor.
+    """
     element, axes = split_tensor(_NAME, name, typing.operands[position])
     if element != REAL or len(axes) != 1:
         raise KernelTypeError(
@@ -40,7 +60,18 @@ def _axis(typing: KernelTyping, name: str, position: int) -> IndexTerm:
 
 
 def _callback_type(typing: KernelTyping) -> FunctionType:
-    """The type of a pure basis or its antiderivative at a scalar lag."""
+    """Find the callback type from the accumulator width.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The checked types of the call's operands.
+
+    Returns
+    -------
+    FunctionType
+        The type of a pure basis or its antiderivative at a scalar lag.
+    """
     width = _axis(typing, "initial", 8)
     return FunctionType(
         parameter=REAL,
@@ -50,7 +81,24 @@ def _callback_type(typing: KernelTyping) -> FunctionType:
 
 
 def _rule(typing: KernelTyping) -> TypeExpr:
-    """Require aligned event columns and return a row per query."""
+    """Require aligned event columns and return a row per query.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The checked types of the call's operands.
+
+    Returns
+    -------
+    TypeExpr
+        A real tensor with one basis-width row per query.
+
+    Raises
+    ------
+    KernelTypeError
+        If the event axes disagree, a bound or the mode has a different
+        type, or the basis has a different input, output, or effect row.
+    """
     event = _axis(typing, "starts", 0)
     stop = _axis(typing, "stops", 1)
     weight = _axis(typing, "weights", 2)
@@ -79,7 +127,31 @@ def _window_indices(
     high: torch.Tensor,
     held: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Select supported query and event positions in query-major order."""
+    """Select supported query and event positions in query-major order.
+
+    Parameters
+    ----------
+    starts : torch.Tensor
+        Event start times.
+    stops : torch.Tensor
+        Event stop times in held mode.
+    queries : torch.Tensor
+        The times at which to evaluate the basis.
+    scale : torch.Tensor
+        The multiplier that converts elapsed coordinates to lags.
+    low : torch.Tensor
+        The lower support bound in lag units.
+    high : torch.Tensor
+        The upper support bound in lag units.
+    held : bool
+        Whether to select intervals with positive overlap. Point mode
+        selects lags at either bound as well as between them.
+
+    Returns
+    -------
+    tuple of torch.Tensor
+        Parallel query and event indices.
+    """
     operands = (starts, stops, queries, scale, low, high)
     if starts.numel() * queries.numel() >= 2048 and all(
         type(x) is torch.Tensor
@@ -116,10 +188,52 @@ def _basis_rows(
     lags: torch.Tensor,
     parameters: tuple[torch.Tensor, ...],
 ) -> torch.Tensor:
-    """Evaluate active lags together, with scalar checks in their original order."""
+    """Evaluate active lags together, with scalar checks in their original order.
+
+    Parameters
+    ----------
+    function : KernelFunction
+        The pure basis or its antiderivative.
+    lags : torch.Tensor
+        The supported lags, in reduction order.
+    parameters : tuple of torch.Tensor
+        The current values of the callback's captured tensor parameters.
+
+    Returns
+    -------
+    torch.Tensor
+        One basis row per lag.
+    """
 
     def mapped(active: torch.Tensor, *held: torch.Tensor) -> torch.Tensor:
+        """Evaluate one basis row per lag, preserving scalar refusal order.
+
+        Parameters
+        ----------
+        active : torch.Tensor
+            The lags at which to call the basis.
+        *held : torch.Tensor
+            The captured values passed to the basis.
+
+        Returns
+        -------
+        torch.Tensor
+            The rows in lag order.
+        """
+
         def at(lag: torch.Tensor) -> torch.Tensor:
+            """Evaluate the basis once with its captured values.
+
+            Parameters
+            ----------
+            lag : torch.Tensor
+                The scalar lag.
+
+            Returns
+            -------
+            torch.Tensor
+                The basis row.
+            """
             return cast(torch.Tensor, function(lag, held))
 
         try:
@@ -158,7 +272,28 @@ def _accumulate(
     event: torch.Tensor,
     events: int,
 ) -> torch.Tensor:
-    """Fold event contributions without reordering additions within a query."""
+    """Fold event contributions without reordering additions within a query.
+
+    Parameters
+    ----------
+    initial : torch.Tensor
+        The initial accumulator row at each query.
+    rows : torch.Tensor
+        The basis rows for the active pairs.
+    weights : torch.Tensor
+        The amplitude of each active pair's event.
+    query : torch.Tensor
+        The destination query index of each pair.
+    event : torch.Tensor
+        The event index of each pair.
+    events : int
+        The number of events before selecting pairs.
+
+    Returns
+    -------
+    torch.Tensor
+        The accumulated basis rows at each query.
+    """
     queries, width = initial.shape
     if initial.device.type == "cpu" and initial.dtype in (torch.float32, torch.float64):
         # The rank-one CPU index_add visits updates in source order. Flatten
@@ -196,7 +331,44 @@ def _apply_window(
     function: KernelFunction,
     parameters: tuple[torch.Tensor, ...],
 ) -> torch.Tensor:
-    """Select and gather active lags, apply the basis, and fold in event order."""
+    """Select and gather active lags, apply the basis, and fold in event order.
+
+    Parameters
+    ----------
+    starts : torch.Tensor
+        Event start times.
+    stops : torch.Tensor
+        Event stop times in held mode.
+    weights : torch.Tensor
+        The amplitude of each event.
+    queries : torch.Tensor
+        The times at which to evaluate the basis.
+    scale : torch.Tensor
+        The multiplier that converts elapsed coordinates to lags.
+    low : torch.Tensor
+        The lower support bound in lag units.
+    high : torch.Tensor
+        The upper support bound in lag units.
+    held : torch.Tensor
+        A Boolean scalar choosing integration over held intervals.
+    initial : torch.Tensor
+        The accumulator row each query starts with.
+    function : KernelFunction
+        The pure basis in point mode or its antiderivative in held mode.
+    parameters : tuple of torch.Tensor
+        The current values of the callback's captured tensor parameters.
+
+    Returns
+    -------
+    torch.Tensor
+        One accumulated basis row per query.
+
+    Raises
+    ------
+    PositionDependentControl
+        If an operand that controls the active set or the callback is
+        mapped over positions.
+    """
     if any(
         depends_on_position(value)
         for value in (
@@ -241,7 +413,18 @@ def _apply_window(
 
 
 def _execute(call: KernelCall) -> torch.Tensor:
-    """Record the fixed-output reduction with its live callback captures."""
+    """Record the fixed-output reduction with its live callback captures.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The checked window operands and callback.
+
+    Returns
+    -------
+    torch.Tensor
+        The accumulated basis rows.
+    """
     function = cast(KernelFunction, call.operands[-1])
     return opaque_call(
         _apply_window, *call.operands[:-1], function, function.parameters
