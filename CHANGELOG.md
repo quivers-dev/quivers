@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-16
+
 ### Added
 
 - `GP(length_scale, amplitude, inputs)` draws a Gaussian process at named input locations on both machines and every transpile target: `inputs` is a `Real[Fin N, Fin D]` tensor of locations over the draw's event axis, or a `Real[Fin N]` vector read as one feature per location, and the law is the zero-mean normal with covariance `amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))` plus `GAUSSIAN_PROCESS_JITTER` on the diagonal. The length scale and amplitude are any positive values, drawn ones included. A `~ GP` morphism maps locations, one row of its domain's real features each, to the same law with a learned length scale and amplitude, `<m>_param_length_scale` and `<m>_param_amplitude` on the reference machine. `ConditionalGaussianProcess` is that squared-exponential law and takes no `kernel` or `jitter` argument. `qvr migrate` refuses a `~ GP` morphism over a finite domain and names the inline draw to write.
@@ -89,6 +91,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- Calls through an import alias resolve to the imported computation when a local value shares the module root name.
 - A computation defined in the module takes precedence over a builtin of the same name in [computation calls](../reference/qvr/computations.md#calls-and-row-propagation), including direct operands. A pure expression reads its result through a computation binding.
 - `MixtureNormal` and `Mixture` share one component index among their weights, locations, scales, and components, so a number for `loc` or `scale` is the constant vector over the components the weights fix, and parameters over different numbers of components are refused when the module is checked.
 - The compiled runtime builds literal family parameters at the precision of the scored value when it is Float64. This keeps, for instance, the log normalizer of `HalfNormal(scale=1.0)` at Float64 precision, where casting `log 2` to Float32 would shift it by approximately `1.9e-9`. Other literal priors can differ by up to `1e-7` under that cast. Literal list parameters are read at the same working precision.
