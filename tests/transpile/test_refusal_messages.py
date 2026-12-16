@@ -126,6 +126,12 @@ FORWARDING_SITES: dict[tuple[str, str], str] = {
         "an elaboration gap's leading kind, a StepResolutionError kind or "
         "one of the elaboration's own gap kinds"
     ),
+    ("transpile/plan.py", "_target_core"): (
+        "ComplexLawError kinds from QIEC family laws and their event extents"
+    ),
+    ("transpile/plan.py", "_real_pairs"): (
+        "ComplexPairError kinds from QIEC's complex-to-real transformation"
+    ),
     ("transpile/plan.py", "_refuse_holes"): (
         "one `hole:<name>` kind from each typed hole in the checked module"
     ),

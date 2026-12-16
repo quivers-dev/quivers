@@ -1648,7 +1648,7 @@ class GenRenderer(RendererBase):
         if family in _WRAPPER_BUILDERS:
             if density_at is not None:
                 raise UnsupportedConstruct(
-                    "qvr-gen", [f"observe:computed:{family}:no Gen.jl density builder"]
+                    "qvr-gen", [f"observe:computed-family:{family}"]
                 )
             return _build_wrapper_call(
                 self._gx,

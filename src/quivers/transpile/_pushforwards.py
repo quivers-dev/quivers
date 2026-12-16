@@ -389,7 +389,8 @@ def _inlined(
     floater: _LetFloater,
     callees: Callees,
     target: str,
-    refusal: str,
+    bijector: str,
+    role: str,
 ) -> Value:
     """A pure member's body at arguments, its bindings substituted in.
 
@@ -405,8 +406,10 @@ def _inlined(
         The module's computations.
     target : str
         The target, for diagnostics.
-    refusal : str
-        The refusal kind when the body is not a chain of pure bindings.
+    bijector : str
+        The bijector whose member is being inlined.
+    role : str
+        The member's role in the bijector contract.
 
     Returns
     -------
@@ -420,7 +423,9 @@ def _inlined(
     """
     found = pure_call_bindings(member, arguments, REAL, floater, callees)
     if found is None:
-        raise UnsupportedConstruct(f"qvr-{target}", [refusal])
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"pushforward:bijector-member:{bijector}:{role}"]
+        )
     hoisted, result = found
     replacements: dict[Local, Value] = {}
     for binding in hoisted:
@@ -484,7 +489,8 @@ def link_maps(
                 floater,
                 callees,
                 target,
-                f"pushforward:bijector-member:{link.bijector}:{role}",
+                link.bijector,
+                role,
             )
 
         forward, inverse = member("forward"), member("inverse")

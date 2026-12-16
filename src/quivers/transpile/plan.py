@@ -3202,9 +3202,7 @@ class _ProgramWalk:
         if len(extents) not in (1, 2) or None in extents:
             raise UnsupportedConstruct(
                 f"qvr-{self.planner.target}",
-                [
-                    f"kernel:{kernel}:inputs:{site}: the input locations need a static shape"
-                ],
+                [f"kernel:{kernel}:input-shape:{site}"],
             )
         grid_size = cast(int, extents[0])
         features = cast(int, extents[1]) if len(extents) == 2 else 1
@@ -4403,9 +4401,8 @@ def _target_core(module: QiecModule, target: str) -> QiecModule:
     try:
         constructed = real_constructions(module)
     except ComplexLawError as error:
-        raise UnsupportedConstruct(
-            f"qvr-{target}", [f"{error.kind}: {error.reason}"]
-        ) from error
+        kinds = [f"{error.kind}: {error.reason}"]
+        raise UnsupportedConstruct(f"qvr-{target}", kinds) from error
     return closed_kernel_literals(
         _real_pairs(constructed, target),
         lambda kernel: isinstance(
@@ -4441,9 +4438,8 @@ def _real_pairs(module: QiecModule, target: str) -> QiecModule:
     try:
         return real_pairs(module)
     except ComplexPairError as error:
-        raise UnsupportedConstruct(
-            f"qvr-{target}", [f"{error.kind}: {error.reason}"]
-        ) from error
+        kinds = [f"{error.kind}: {error.reason}"]
+        raise UnsupportedConstruct(f"qvr-{target}", kinds) from error
 
 
 def _select_outcome_scope(

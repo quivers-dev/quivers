@@ -1773,6 +1773,14 @@ def _render_observe_kind(backend: str, tail: str, explained: bool) -> str:
             "and a target statement observes one. Split it into one "
             "`observe` per variable."
         )
+    if tail.startswith("computed-family:"):
+        family = tail.removeprefix("computed-family:")
+        return (
+            f"{_cannot(backend, 'score a value the model computes')} under "
+            f"`{family}`: its target implementation provides a draw but exposes "
+            "no log density for the model to add directly. Observe a data input "
+            "under this family, or use a target with a density for computed inputs."
+        )
     if tail.startswith("computed:"):
         family, _, name = tail.removeprefix("computed:").partition(":")
         return (
@@ -2369,6 +2377,17 @@ def _render_head(
         return _render_object_expr_kind(backend, tail, explained)
     if head == "object-bounds":
         return _render_object_bounds_kind(backend, tail, explained)
+    if head == "kernel":
+        kernel, _, shape_failure = tail.partition(":")
+        reason, _, site = shape_failure.partition(":")
+        if reason == "input-shape" and site:
+            return (
+                f"the `{kernel}` kernel at `{site}` needs a vector of input "
+                "locations or a matrix of location features with each extent "
+                "known when the program is checked. Declare the extents of "
+                "the input axes before applying the kernel."
+            )
+        raise UnregisteredRefusalKind(structured)
     if head == "class-index":
         return _render_class_index_kind(backend, tail, explained)
     if head == "sample":
