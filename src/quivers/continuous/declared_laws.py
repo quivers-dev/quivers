@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import random
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 import torch
 from torch.distributions import Distribution, constraints
 from torch._C._functorch import is_functorch_wrapped_tensor
 
+from quivers._lazy import lazy_module
 from quivers._positions import evaluating
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.qiec.declared_families import DeclaredFamily, solve_binders, type_rank
@@ -50,6 +52,11 @@ from quivers.qiec.terms import (
 )
 from quivers.qiec.types import BOOL, INT, REAL, IndexLiteral
 from quivers._values import HeldValue
+
+if TYPE_CHECKING:
+    import scipy.special as _scipy_special
+else:
+    _scipy_special = lazy_module("scipy.special")
 
 _SUPPORTS: Mapping[str, constraints.Constraint] = {
     "real": constraints.real,
@@ -732,9 +739,7 @@ class DeclaredTorchDistribution(Distribution):
             The log mass over the batch.
         """
 
-        from scipy.special import roots_legendre
-
-        t, w = roots_legendre(INTERVAL_NODES)
+        t, w = _scipy_special.roots_legendre(INTERVAL_NODES)
         u = torch.as_tensor(0.5 * (t + 1.0), dtype=lower.dtype, device=lower.device)
         weights = torch.as_tensor(0.5 * w, dtype=lower.dtype, device=lower.device)
         shape = (INTERVAL_NODES, *([1] * lower.ndim))

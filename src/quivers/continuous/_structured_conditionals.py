@@ -20,15 +20,16 @@ emit from the codomain's ordered coordinates:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from abc import abstractmethod
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor
 from torch.distributions import Distribution, constraints
 
+from quivers._lazy import lazy_module
 from quivers.continuous.gmrf import GaussianMarkov
 from quivers.continuous.morphisms import AnySpace, ContinuousMorphism
 from quivers.continuous.param_source import ParamSource, _make_source
@@ -43,6 +44,11 @@ from quivers.core._util import EPS
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from quivers.continuous import sparse as sp
+else:
+    np = lazy_module("numpy")
+    sp = lazy_module("quivers.continuous.sparse")
 
 
 class _ConditionalStructured(ContinuousMorphism):
@@ -183,8 +189,6 @@ def _chain_pattern(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         coordinate pairs stacked as rows ``(n - 1,)`` and columns ``(n - 1,)``.
     """
 
-    import numpy as np
-
     diagonal = np.arange(n)
     lower = np.arange(1, n)
     return diagonal, lower, lower - 1
@@ -216,7 +220,6 @@ class ConditionalGaussianMarkov(_ConditionalStructured):
         param_source: ParamSource | None = None,
         param_source_option: str | None = None,
     ) -> None:
-        import numpy as np
 
         n = int(codomain.dim)
         super().__init__(
@@ -401,8 +404,6 @@ class ConditionalSarSeries(_ConditionalStructured):
         param_source: ParamSource | None = None,
         param_source_option: str | None = None,
     ) -> None:
-        import numpy as np
-        from quivers.continuous import sparse as sp
 
         n = int(codomain.dim)
         if n < 2:

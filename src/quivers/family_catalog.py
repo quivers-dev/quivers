@@ -4,11 +4,12 @@ from collections.abc import Callable, Iterator, Mapping
 from copy import copy
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Never, Protocol, SupportsIndex, runtime_checkable
+from typing import TYPE_CHECKING, Never, Protocol, SupportsIndex, runtime_checkable
 
 import torch
 from torch.distributions import Distribution, constraints
 
+from quivers._lazy import lazy_module
 from quivers.qiec.bijectors import BijectorEntry, find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.family_shapes import match_family_shapes
@@ -16,6 +17,11 @@ from quivers.qiec.kinds import NAT
 from quivers.qiec.types import IndexLiteral
 from quivers.continuous.family_spec import FamilySpec, build_torch_distribution
 from quivers.continuous.param_transforms import _validate_parameter
+
+if TYPE_CHECKING:
+    from quivers.continuous import declared_laws as _declared_laws
+else:
+    _declared_laws = lazy_module("quivers.continuous.declared_laws")
 
 type DistributionFactory = Callable[[Mapping[str, torch.Tensor]], Distribution]
 """Build one native law from checked, named natural-scale parameters."""
@@ -187,11 +193,9 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
 
     def _broadcasts_density(self, name: str) -> bool:
         """Whether a declared scalar density scores compact parameters."""
-        from quivers.continuous.declared_laws import DeclaredLawFactory
-
         implementation = self._implementations.get(name)
         return (
-            isinstance(implementation, DeclaredLawFactory)
+            isinstance(implementation, _declared_laws.DeclaredLawFactory)
             and implementation.broadcasts_density
         )
 
