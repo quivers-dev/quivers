@@ -4004,8 +4004,12 @@ class ConditionalGaussianProcess(ContinuousMorphism):
                 "ConditionalGaussianProcess: input must have shape "
                 f"(..., N, D) with N={self._n}; got tensor of shape {tuple(x.shape)}"
             )
+        # The transform runs at the locations' precision, so a float64 run
+        # reads the raw values without a float32 rounding of the softplus.
         return GaussianProcess(
-            self.length_scale.to(x.dtype), self.amplitude.to(x.dtype), x
+            self._transform.forward(self.param_length_scale.to(x.dtype)),
+            self._transform.forward(self.param_amplitude.to(x.dtype)),
+            x,
         )
 
     def log_prob(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
