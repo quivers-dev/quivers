@@ -24,6 +24,7 @@ from torch.utils import _pytree as pytree
 from torch.utils._python_dispatch import TorchDispatchMode
 
 import quivers.qiec.evaluator as evaluator_module
+from quivers._traced import TracedGraph, trace
 from quivers.continuous.programs import MonadicProgram
 from quivers.core import signal
 from quivers.core.exact import RationalTensor
@@ -42,6 +43,7 @@ from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
+    FieldProjection,
     Gather,
     LetBinding,
     LetValue,
@@ -163,6 +165,69 @@ _DATA = torch.linspace(0.3, 2.2, 20, dtype=torch.float64).reshape(4, 5)
 def test_a_conditional_on_the_index_takes_each_arm_where_selected() -> None:
     table = _run(_lower_triangle(), x=_DATA)
     torch.testing.assert_close(table, torch.tril(_DATA, -1), rtol=0.0, atol=0.0)
+
+
+def test_pointwise_comparisons_replay_record_fields_and_indices() -> None:
+    """A native table reads current data, its indices, and a record bound."""
+    bound = Local(
+        name="bound",
+        type=RecordType(row=TypeRow(fields=(RowField(label="low", type=REAL),))),
+    )
+    low = FieldProjection(record=Var(local=bound), label="low", result_type=REAL)
+    above = _apply(
+        "ge_real",
+        _select(Var(local=_X), Var(local=_C), Var(local=_N)),
+        low,
+        result=BOOL,
+    )
+    diagonal = _apply("ge_int", Var(local=_N), Var(local=_C), result=BOOL)
+    accepted = _apply("and", above, diagonal, result=BOOL)
+    selected = _apply(
+        "select_int",
+        accepted,
+        Var(local=_N),
+        LiteralValue(value=5, type=INT),
+        result=INT,
+    )
+    rows = _for(
+        _C,
+        4,
+        _for(_N, 5, selected, _tensor(5, element=INT)),
+        _tensor(4, 5, element=INT),
+    )
+
+    def run(data: torch.Tensor, minimum: torch.Tensor) -> torch.Tensor:
+        """Build the selected index table from the inputs.
+
+        Parameters
+        ----------
+        data : torch.Tensor
+            The values, on the row and column axes.
+        minimum : torch.Tensor
+            The lower bound, held in the record.
+
+        Returns
+        -------
+        torch.Tensor
+            The column index, or five where the row is outside the bounds.
+        """
+        machine = Evaluator(RuntimeAttachments(numbers=NumberDomain(real="float64")))
+        record = RuntimeRecord(labels=("low",), values=(minimum,))
+        value = machine.evaluate(Return(value=rows), {_X: data, bound: record})
+        assert isinstance(value, torch.Tensor)
+        return value
+
+    data = _DATA.clone()
+    minimum = torch.tensor(0.6, dtype=data.dtype)
+    _, graph = trace(run, (data, minimum))
+    assert isinstance(graph, TracedGraph), graph
+    data[1, 2] = torch.nan
+    data[3, 4] = torch.inf
+    fresh = torch.tensor(1.1, dtype=data.dtype)
+    columns = torch.arange(5)
+    valid = (data >= fresh) & (columns >= torch.arange(4).unsqueeze(1))
+    expected = torch.where(valid, columns, 5)
+    torch.testing.assert_close(graph.replay((data, fresh)), expected)
 
 
 def test_an_unselected_arm_neither_raises_nor_poisons_the_gradient() -> None:

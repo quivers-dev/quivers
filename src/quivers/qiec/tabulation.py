@@ -33,10 +33,12 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.qiec.elimination import free_locals, nodes, substitute_locals
 from quivers.qiec.numbers import number_kind
+from quivers.qiec.primitives import PRIMITIVES
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
     DistributionValue,
+    FieldProjection,
     Gather,
     IndexFold,
     IndexScan,
@@ -49,7 +51,7 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.types import REAL
+from quivers.qiec.types import BOOL, INT, REAL
 
 __all__: list[str] = []
 
@@ -58,33 +60,51 @@ _DEFERRED = (Lambda, IndexFold, IndexScan, Comprehension)
 """The terms whose parts may not be evaluated when the term is."""
 
 
-_TOTAL_REAL_ARITHMETIC = frozenset({"add_real", "sub_real", "mul_real", "neg_real"})
+_SCALAR_FIELDS = frozenset((REAL, INT, BOOL))
+_POINTWISE_CAPABILITIES = frozenset(
+    ("arithmetic", "comparison", "boolean", "conversion")
+)
 
 
-def total_real_arithmetic(term: Value, indices: frozenset[Local]) -> bool:
-    """Whether scalar arithmetic can read broadcast views of its operands.
+def total_pointwise_scalar(term: Value, indices: frozenset[Local]) -> bool:
+    """Whether a scalar expression reads broadcast views of its operands.
 
     Parameters
     ----------
     term : Value
         A table's body after rewriting direct selections to names.
     indices : frozenset[Local]
-        The table's own indices, which this arithmetic does not read.
+        The table's indices, available as broadcast integer arrays.
 
     Returns
     -------
     bool
-        Whether the body is total, pointwise real arithmetic over names
-        and literals.
+        Whether the body is total pointwise arithmetic or logic over
+        scalar names, literals, and the table's own indices.
     """
     if isinstance(term, Var):
-        return term.local not in indices and term.local.type == REAL
+        return term.local in indices or term.local.type in _SCALAR_FIELDS
     if isinstance(term, LiteralValue):
-        return term.type == REAL
+        return term.type in _SCALAR_FIELDS
+    if isinstance(term, FieldProjection):
+        record = term.record
+        while isinstance(record, FieldProjection):
+            record = record.record
+        return (
+            term.result_type in _SCALAR_FIELDS
+            and isinstance(record, Var)
+            and record.local not in indices
+        )
+    if not isinstance(term, PrimitiveApplication):
+        return False
+    signature = PRIMITIVES.get(term.name)
     return (
-        isinstance(term, PrimitiveApplication)
-        and term.name in _TOTAL_REAL_ARITHMETIC
-        and all(total_real_arithmetic(argument, indices) for argument in term.arguments)
+        signature is not None
+        and signature.total
+        and signature.capability in _POINTWISE_CAPABILITIES
+        and signature.result in _SCALAR_FIELDS
+        and all(parameter in _SCALAR_FIELDS for parameter in signature.parameters)
+        and all(total_pointwise_scalar(arg, indices) for arg in term.arguments)
     )
 
 

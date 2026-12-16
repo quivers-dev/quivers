@@ -178,7 +178,7 @@ from quivers.qiec.tabulation import (
     hoist_tables,
     reads,
     slice_selections,
-    total_real_arithmetic,
+    total_pointwise_scalar,
 )
 from quivers.qiec.numbers import (
     NumberDomain,
@@ -5070,11 +5070,16 @@ class Evaluator:
                     raise EvaluationError(f"gather index is outside {slices} slices")
             sources.append(source)
         result: torch.Tensor | None = None
-        if (
-            sources
-            and isinstance(body, PrimitiveApplication)
-            and total_real_arithmetic(body, frozenset(indices))
-        ):
+        if isinstance(
+            body, PrimitiveApplication | LiteralValue | Var
+        ) and total_pointwise_scalar(body, frozenset(indices)):
+            inputs = reads(body)
+            for axis, (index, extent) in enumerate(zip(indices, extents, strict=True)):
+                if index in inputs:
+                    shape = tuple(
+                        extent if i == axis else 1 for i in range(len(indices))
+                    )
+                    scope = scope.bind(index, self._index_range(extent).reshape(shape))
             for selection, source in zip(selections, sources, strict=True):
                 aligned = _broadcast_selection(selection, source, indices, extents)
                 scope = scope.bind(selection.local, aligned)
