@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import hashlib
 from collections import OrderedDict
+from dataclasses import dataclass
+from threading import RLock
 
 import didactic.api as dx
 import numpy as np
@@ -499,9 +501,13 @@ def _scipy_matrix(
         The matrix, with sorted indices and no duplicate entries.
     """
     order, indices, indptr = _column_structure(pattern)
-    return scipy_sparse.csc_matrix(
+    matrix = scipy_sparse.csc_matrix(
         (values[order], indices, indptr), shape=pattern.shape, copy=False
     )
+    # The checked pattern is unique in row-major order. The stable column
+    # permutation retains sorted row indices within every column.
+    matrix.has_canonical_format = True
+    return matrix
 
 
 def _symmetric_lu(pattern: SparsePattern, values: np.ndarray) -> scipy_linalg.SuperLU:
@@ -534,11 +540,17 @@ def _symmetric_lu(pattern: SparsePattern, values: np.ndarray) -> scipy_linalg.Su
         )
     if not np.all(np.isfinite(values)):
         raise NotPositiveDefinite("sparse matrix has non-finite entries")
-    matrix = _scipy_matrix(pattern, values)
+    return _positive_factor(_scipy_matrix(pattern, values), "MMD_AT_PLUS_A")
+
+
+def _positive_factor(
+    matrix: scipy_sparse.csc_matrix, ordering: Literal["MMD_AT_PLUS_A", "NATURAL"]
+) -> scipy_linalg.SuperLU:
+    """Factor a finite SPD candidate and check the actual numeric pivots."""
     try:
         lu = scipy_linalg.splu(
             matrix,
-            permc_spec="MMD_AT_PLUS_A",
+            permc_spec=ordering,
             diag_pivot_thresh=0.0,
             options={"SymmetricMode": True},
         )
@@ -656,6 +668,84 @@ class _Solver(Protocol):
             Solutions.
         """
         ...
+
+
+@dataclass(frozen=True)
+class _SparseSolveOrdering:
+    """A symmetric ordering of one checked coordinate pattern in CSC form."""
+
+    pattern: SparsePattern
+    permutation: np.ndarray
+    inverse: np.ndarray
+    order: np.ndarray
+    indices: np.ndarray
+    indptr: np.ndarray
+
+    @classmethod
+    def from_pattern(cls, pattern: SparsePattern) -> _SparseSolveOrdering:
+        """Order the pattern using an identity with the same stored coordinates."""
+        rows, columns = np.asarray(pattern.rows), np.asarray(pattern.cols)
+        diagonal = (rows == columns).astype(np.float64)
+        # Explicit zero off-diagonal entries still participate in symbolic
+        # ordering. The identity makes the order independent of any caller's
+        # values and lets failed numeric solves share the same symbolic plan.
+        factor = _positive_factor(_scipy_matrix(pattern, diagonal), "MMD_AT_PLUS_A")
+        permutation = factor.perm_c.copy()
+        inverse = np.argsort(permutation)
+        rows = permutation[rows]
+        columns = permutation[columns]
+        order = np.lexsort((rows, columns))
+        indptr = np.empty(pattern.n_cols + 1, dtype=rows.dtype)
+        indptr[0] = 0
+        np.cumsum(np.bincount(columns, minlength=pattern.n_cols), out=indptr[1:])
+        return cls(pattern, permutation, inverse, order, rows[order], indptr)
+
+    def factor(self, values: np.ndarray) -> _PermutedSparseSolve:
+        """Factor fresh coordinate values in the symbolic ordering."""
+        matrix = scipy_sparse.csc_matrix(
+            (values[self.order], self.indices, self.indptr),
+            shape=self.pattern.shape,
+            copy=False,
+        )
+        matrix.has_canonical_format = True
+        return _PermutedSparseSolve(
+            _positive_factor(matrix, "NATURAL"), self.permutation, self.inverse
+        )
+
+
+@dataclass(frozen=True)
+class _PermutedSparseSolve:
+    """A numeric factor whose right-hand sides and results use the input order."""
+
+    factor: scipy_linalg.SuperLU
+    permutation: np.ndarray
+    inverse: np.ndarray
+
+    def solve(self, rhs: np.ndarray, trans: Literal["N", "T"] = "N") -> np.ndarray:
+        """Solve the original system or its transpose."""
+        return self.factor.solve(rhs[self.inverse], trans=trans)[self.permutation]
+
+
+_SOLVE_ORDERINGS: OrderedDict[int, _SparseSolveOrdering] = OrderedDict()
+_SOLVE_ORDERINGS_LOCK = RLock()
+
+
+def _symmetric_solve_factor(pattern: SparsePattern, values: np.ndarray) -> _Solver:
+    """Reuse the symbolic ordering while factoring each numeric matrix anew."""
+    if not np.all(np.isfinite(values)):
+        raise NotPositiveDefinite("sparse matrix has non-finite entries")
+    key = id(pattern)
+    with _SOLVE_ORDERINGS_LOCK:
+        ordering = _SOLVE_ORDERINGS.get(key)
+        if ordering is not None:
+            _SOLVE_ORDERINGS.move_to_end(key)
+    if ordering is None:
+        ordering = _SparseSolveOrdering.from_pattern(pattern)
+        with _SOLVE_ORDERINGS_LOCK:
+            _SOLVE_ORDERINGS[key] = ordering
+            if len(_SOLVE_ORDERINGS) > _COLUMN_CACHE_SIZE:
+                _SOLVE_ORDERINGS.popitem(last=False)
+    return ordering.factor(values)
 
 
 class _LogDetState(Protocol):
@@ -787,7 +877,7 @@ class _SparseSolve(torch.autograd.Function):
             if positive_definite:
                 # A solve and its adjoint need the factorization alone, not
                 # the lower factor that selected inversion reads.
-                factor = _symmetric_lu(pattern, row)
+                factor = _symmetric_solve_factor(pattern, row)
                 solutions[member] = factor.solve(np.ascontiguousarray(right[member]))
             else:
                 factor = _general_lu(pattern, row)

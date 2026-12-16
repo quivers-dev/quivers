@@ -295,6 +295,24 @@ def test_solves_and_gradients_match_dense(positive_definite):
     torch.testing.assert_close(vector, reference.detach()[:, 0], rtol=1e-11, atol=1e-12)
 
 
+def test_symmetric_solve_reuses_ordering_at_changed_values():
+    matrix = _random_spd(30, 0.15, 15)
+    direction = torch.arange(1, 31, dtype=DTYPE) / 30
+    initial = solve(matrix, direction, positive_definite=True)
+    repeated = solve(matrix, direction, positive_definite=True)
+    assert torch.equal(initial, repeated)
+
+    scaled = matrix.with_values(1.25 * matrix.values)
+    actual = solve(scaled, direction, positive_definite=True)
+    expected = torch.linalg.solve(sp.to_dense(scaled), direction)
+    torch.testing.assert_close(actual, expected, rtol=1e-11, atol=1e-12)
+    assert not torch.equal(actual, initial)
+
+    indefinite = matrix.with_values(-matrix.values)
+    with pytest.raises(NotPositiveDefinite, match="nonpositive pivot"):
+        solve(indefinite, direction, positive_definite=True)
+
+
 def test_general_solve_refuses_singular():
     singular = sp.sparse_coo(
         np.array([0, 0, 1, 1]), np.array([0, 1, 0, 1]), torch.ones(4, dtype=DTYPE), 2, 2
