@@ -59,6 +59,7 @@ import statistics
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Literal
 
@@ -824,6 +825,59 @@ def _seeded(seed: int | None) -> Iterator[None]:
     yield
 
 
+def _profile_forward(
+    case: str,
+    qvr: Computation,
+    reference: Computation,
+    inputs: Inputs,
+    varying: Sequence[str],
+) -> None:
+    """Record warm CPU operators outside the timed repeats of a failed case.
+
+    Parameters
+    ----------
+    case : str
+        The case's name. ``QUIVERS_PARITY_PROFILE`` selects names by glob.
+    qvr, reference : Computation
+        The same computations as in the failed forward timing.
+    inputs : Inputs
+        The inputs for the two computations.
+    varying : Sequence[str]
+        Which inputs are fresh at each call.
+    """
+    pattern = os.environ.get("QUIVERS_PARITY_PROFILE")
+    directory = os.environ.get("QUIVERS_PARITY_REPORT")
+    if not pattern or not directory or not fnmatchcase(case, pattern):
+        return
+
+    lines = []
+    try:
+        with pinned_threads(THREADS), torch.no_grad():
+            for label, computation in (("QVR", qvr), ("Reference", reference)):
+                cycle = _Cycle(computation, _input_sets(inputs, varying, ()), varying)
+                for _ in range(WARMUP):
+                    cycle.prepare()
+                    cycle()
+                with torch.profiler.profile(
+                    activities=[torch.profiler.ProfilerActivity.CPU],
+                    record_shapes=True,
+                ) as profiler:
+                    for _ in range(3):
+                        cycle.prepare()
+                        cycle()
+                lines.append(label)
+                lines.append(
+                    profiler.key_averages(group_by_input_shape=True).table(
+                        sort_by="self_cpu_time_total", row_limit=20
+                    )
+                )
+    except Exception as error:
+        lines.append(f"Profiling failed: {error}")
+    target = Path(directory)
+    target.mkdir(parents=True, exist_ok=True)
+    (target / f"{case}-forward-profile.txt").write_text("\n".join(lines) + "\n")
+
+
 class ParityRecorder:
     """Check parity cases and keep their results for the session's report.
 
@@ -1012,6 +1066,8 @@ class ParityRecorder:
             timing.describe(case) for timing in result.timings if not timing.passed
         ]
         if failures:
+            if not result.timings[0].passed:
+                _profile_forward(case, qvr, reference, inputs, varying)
             raise ParityFailure(
                 "QVR is slower than its reference beyond measurement noise:\n"
                 + "\n".join(failures)
