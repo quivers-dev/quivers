@@ -503,7 +503,9 @@ class DeclaredTorchDistribution(Distribution):
             # The mapped member reports which check failed on the plate.
             return None
         assert isinstance(score, torch.Tensor)
-        return score.expand(value.shape).unsqueeze(-1).sum(-1)
+        # The mapped scalar law reduces a final one-entry channel. Adding
+        # positive zero preserves its zero sign and gives a fresh result.
+        return score.expand(value.shape) + 0.0
 
     def has_member(self, role: str) -> bool:
         """Whether the declaration gives a member.
