@@ -52,9 +52,9 @@ from quivers.transpile.ir import (
     Plate,
 )
 
-#: The let builtins that collapse their argument's last axis.
+#: Let calls that collapse their argument's last axis.
 LAST_AXIS_REDUCTIONS: frozenset[str] = frozenset(
-    {"sum", "mean", "prod", "max", "min", "logsumexp"}
+    {"sum", "mean", "prod", "max", "min", "logsumexp", "_qvr_logsumexp_last"}
 )
 
 

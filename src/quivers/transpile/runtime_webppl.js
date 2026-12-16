@@ -265,12 +265,15 @@ var _qvr_logsumexp = function(terms) {
       }, terms.length));
     }, terms[0].length);
   }
-  var m = reduce(function(v, acc) { return v > acc ? v : acc; },
+  var m = reduce(function(v, acc) { return Math.max(v, acc); },
                  -Infinity, terms);
-  if (m === -Infinity) { return -Infinity; }
+  if (m === -Infinity || m === Infinity) { return m; }
   return m + Math.log(sum(map(function(t) {
     return Math.exp(t - m);
   }, terms)));
+};
+var _qvr_logsumexp_last = function(x) {
+  return _qvr_reduce_last(function(row) { return _qvr_logsumexp(row); }, x);
 };
 var _qvr_poisson_score = function(params, value) {
   // log Poisson pmf, defined at the boundary rate 0. WebPPL's

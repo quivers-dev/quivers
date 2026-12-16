@@ -2601,7 +2601,12 @@ _LAST_AXIS_REDUCERS: dict[str, str] = {
     "prod": "_qvr_prod_last",
     "max": "_qvr_max_last",
     "min": "_qvr_min_last",
+    "logsumexp": "_qvr_logsumexp_last",
 }
+
+
+#: Reducers the WebPPL globals do not provide.
+_RUNTIME_REDUCERS = frozenset({"mean", "logsumexp"})
 
 
 def _js_event_rank(expr: LetExprNode, ranks: Mapping[str, int]) -> int:
@@ -2688,9 +2693,7 @@ def _reduce_last_axis(
             and len(expr.args) == 1
             and (
                 _needs_last_axis(expr.args[0], ranks, full_ranks)
-                # WebPPL has no global `mean`; the helper reduces a vector
-                # whole as it reduces each row of a table.
-                or expr.func == "mean"
+                or expr.func in _RUNTIME_REDUCERS
             )
         ):
             helper = _LAST_AXIS_REDUCERS.get(expr.func)
@@ -2772,12 +2775,17 @@ def _ir_has_affine_map(body: tuple[IRNode, ...]) -> bool:
 def _ir_reduces_event_axis(
     body: tuple[IRNode, ...], ranks: dict[str, int], full_ranks: dict[str, int]
 ) -> bool:
-    """True iff any deterministic / score body reduces an event axis,
-    so the emit references a `_qvr_<f>_last` runtime helper."""
+    """Whether a rendered expression uses a last-axis runtime helper."""
     for node in body:
         if isinstance(node, (IRDeterministic, IRScore)):
             if _let_expr_reduces_event_axis(node.expr, ranks, full_ranks):
                 return True
+        elif isinstance(node, IRCall) and any(
+            isinstance(argument, LetExprNode)
+            and _let_expr_reduces_event_axis(argument, ranks, full_ranks)
+            for argument in node.arguments
+        ):
+            return True
         elif isinstance(node, IRMarginalize):
             if _ir_reduces_event_axis(node.scope, ranks, full_ranks):
                 return True
@@ -2795,9 +2803,7 @@ def _let_expr_reduces_event_axis(
             and len(expr.args) == 1
             and (
                 _needs_last_axis(expr.args[0], ranks, full_ranks)
-                # WebPPL has no global `mean`; the helper reduces a vector
-                # whole as it reduces each row of a table.
-                or expr.func == "mean"
+                or expr.func in _RUNTIME_REDUCERS
             )
         ):
             return True
