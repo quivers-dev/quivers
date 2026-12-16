@@ -454,7 +454,9 @@ def with_statement(
 #: inferred event rank, the emit routes to the target's array-aware
 #: aggregator (mapped in ``LET_CALL_SYMBOLS``) and appends the
 #: reduction-axis keyword. A scalar argument keeps the Python builtin.
-_AXIS_REDUCING_CALLS: frozenset[str] = frozenset({"sum", "mean", "prod", "max", "min"})
+_AXIS_REDUCING_CALLS: frozenset[str] = frozenset(
+    {"sum", "mean", "prod", "max", "min", "logsumexp"}
+)
 
 # Shape-preserving primitives whose semantics fixes the trailing event axis.
 _TRAILING_AXIS_CALLS: frozenset[str] = frozenset({"softmax"})
