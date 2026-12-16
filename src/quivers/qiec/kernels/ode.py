@@ -31,6 +31,7 @@ from collections.abc import Callable, Mapping
 import torch
 
 from quivers._traced import opaque_call
+from quivers.ode._native import native_modes, ordinary_binary64
 from quivers.ode._pointwise_euler import EulerFields, pointwise_euler
 from quivers.ode._scalar_rk4 import scalar_rk4
 from quivers.ode.adjoint import odeint as integrate_ode
@@ -523,9 +524,28 @@ def _ode(call: KernelCall) -> KernelOutput:
                 rows = affine_rk4(start, at, matrix, offset)
                 if rows is not None:
                     return rows
-        if shaped:
+        group_weights = (
+            direct_cpu_rk4
+            and layout.is_tensor
+            and 1 < start.numel() <= 32
+            and torch.is_grad_enabled()
+            and any(tensor.requires_grad for tensor in (start, at, *held))
+            and all(
+                ordinary_binary64(tensor) and tensor.is_contiguous()
+                for tensor in (start, at, *held)
+            )
+            and native_modes()
+        )
+        if shaped or group_weights:
             check_times(at)
-            return _integrate_rk4(field, start, at, held, stack_dim=0)
+            return _integrate_rk4(
+                field,
+                start,
+                at,
+                held,
+                stack_dim=0 if shaped else -2,
+                group_weights=group_weights,
+            )
         return integrate_ode(field, start, at, held, method)
 
     start = flat.reshape(layout.shapes[0]) if shaped else flat

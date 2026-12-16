@@ -23,6 +23,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.ode import SCHEMES, StochasticMethod, sdeint
 from quivers.ode.delays import DelayedField
 from quivers.ode.solvers import (
+    Field,
     Method,
     Parameters,
     integrate,
@@ -34,6 +35,7 @@ from quivers.qiec import QiecModule, invoke_entry
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.kernel_functions import FlatField
+from quivers.qiec.kernels import ode as ode_kernels
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 _SOURCE = """
@@ -376,6 +378,29 @@ where
     assert checked is not None
     field_call = FlatField.__call__
     shapes: list[torch.Size] = []
+    integrator = ode_kernels._integrate_rk4
+    grouped: list[bool] = []
+
+    def observed_integrator(
+        field: Field,
+        initial: torch.Tensor,
+        times: torch.Tensor,
+        parameters: Parameters,
+        *,
+        stack_dim: int = -2,
+        group_weights: bool = False,
+    ) -> torch.Tensor:
+        grouped.append(group_weights)
+        return integrator(
+            field,
+            initial,
+            times,
+            parameters,
+            stack_dim=stack_dim,
+            group_weights=group_weights,
+        )
+
+    monkeypatch.setattr(ode_kernels, "_integrate_rk4", observed_integrator)
 
     def checked_field(
         field: FlatField,
@@ -395,9 +420,8 @@ where
 
     rate = torch.tensor(0.6, dtype=torch.float64, requires_grad=True)
     times = torch.tensor([0.5, 0.2, 0.0, -0.1], dtype=torch.float64, requires_grad=True)
-    initial = (
-        torch.arange(6, dtype=torch.float64).reshape(3, 2).T / 16
-    ).requires_grad_()
+    strided_initial = torch.arange(6, dtype=torch.float64).reshape(3, 2).T / 16
+    initial = strided_initial.contiguous().requires_grad_()
     _, graph = trace(path, (rate, times, initial))
     assert isinstance(graph, TracedGraph), graph
     rate = (rate.detach() + 0.1).requires_grad_()
@@ -406,6 +430,7 @@ where
     actual = graph.replay(arguments)
     assert isinstance(actual, torch.Tensor)
     assert shapes and all(shape == (2, 3) for shape in shapes)
+    assert grouped[-1] is True
 
     def field(
         time: torch.Tensor, state: torch.Tensor, parameters: Parameters
@@ -416,9 +441,44 @@ where
         4, 2, 3
     )
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    actual_gradient = torch.autograd.grad(
+        actual.square().sum(), arguments, create_graph=True
+    )
+    expected_gradient = torch.autograd.grad(
+        expected.square().sum(), arguments, create_graph=True
+    )
     torch.testing.assert_close(
-        torch.autograd.grad(actual.square().sum(), arguments),
-        torch.autograd.grad(expected.square().sum(), arguments),
+        actual_gradient, expected_gradient, rtol=1e-13, atol=1e-13
+    )
+    torch.testing.assert_close(
+        torch.autograd.grad(
+            torch.stack([value.sum() for value in actual_gradient]).sum(), arguments
+        ),
+        torch.autograd.grad(
+            torch.stack([value.sum() for value in expected_gradient]).sum(), arguments
+        ),
+        rtol=1e-13,
+        atol=1e-13,
+    )
+
+    with torch.no_grad():
+        forward = path(rate, times, initial)
+    assert grouped[-1] is False
+    torch.testing.assert_close(forward, expected, rtol=0, atol=0)
+
+    strided_times = torch.stack((times, times), dim=1)[:, 0]
+    assert not strided_times.is_contiguous()
+    strided_initial.requires_grad_()
+    strided_arguments = (rate, strided_times, strided_initial)
+    strided = path(*strided_arguments)
+    assert grouped[-1] is False
+    strided_expected = integrate_fixed(
+        field, strided_initial.reshape(-1), strided_times, (rate,), RK4
+    ).reshape(4, 2, 3)
+    torch.testing.assert_close(strided, strided_expected, rtol=0, atol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(strided.square().sum(), strided_arguments),
+        torch.autograd.grad(strided_expected.square().sum(), strided_arguments),
         rtol=1e-13,
         atol=1e-13,
     )

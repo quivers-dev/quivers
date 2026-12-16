@@ -1054,6 +1054,7 @@ def _integrate_rk4(
     parameters: Parameters,
     *,
     stack_dim: int = -2,
+    group_weights: bool = False,
 ) -> torch.Tensor:
     """Integrate classical RK4 with one step per validated interval.
 
@@ -1069,6 +1070,8 @@ def _integrate_rk4(
         The field's captured parameters.
     stack_dim : int
         The axis that indexes the requested times in the result.
+    group_weights : bool
+        Multiply the four stages by their coefficients in one Torch call.
 
     Returns
     -------
@@ -1101,7 +1104,11 @@ def _integrate_rk4(
         k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
         k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
         k4 = field(endpoint, state + k3 * step, parameters)
-        state = state + (k1 * b1 + k2 * b2 + k3 * b3 + k4 * b4) * step
+        if group_weights:
+            w1, w2, w3, w4 = torch._foreach_mul((k1, k2, k3, k4), RK4.b)
+        else:
+            w1, w2, w3, w4 = k1 * b1, k2 * b2, k3 * b3, k4 * b4
+        state = state + (w1 + w2 + w3 + w4) * step
         if (
             finite is None
             or type(state) is not torch.Tensor
