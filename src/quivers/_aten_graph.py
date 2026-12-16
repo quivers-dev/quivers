@@ -514,7 +514,7 @@ class _Guard:
     Parameters
     ----------
     tensor : torch.Tensor
-        The zero-dimensional tensor read, as recorded.
+        The one-element tensor read, as recorded.
     value : Scalar
         What the read returned.
     """
@@ -1435,12 +1435,13 @@ def _generate(
     combined = False
     if flags:
         combined = True
-        terms = [
-            text(guard.tensor)
-            if guard.value
-            else f"VF.logical_not({text(guard.tensor)})"
-            for guard in flags
-        ]
+        shape = tuple(flags[0].tensor.shape)
+        terms = []
+        for guard in flags:
+            term = text(guard.tensor)
+            if guard.tensor.shape != shape:
+                term = f"{term}.reshape({shape!r})"
+            terms.append(term if guard.value else f"VF.logical_not({term})")
         namespace["VF"] = torch._C._VariableFunctions
         if len(terms) == 1:
             flag = f"g = {terms[0]}"

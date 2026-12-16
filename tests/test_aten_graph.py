@@ -137,6 +137,22 @@ def test_a_branch_on_data_is_guarded() -> None:
     assert graph.run([torch.full((3,), -2.0)]) is None
 
 
+def test_boolean_guards_can_read_different_singleton_shapes() -> None:
+    def function(position: torch.Tensor) -> tuple[torch.Tensor]:
+        first = bool(position[:1] > 0)
+        second = bool(position[1] > 0)
+        third = bool(position[2:].unsqueeze(0) > 0)
+        offset = int(first) + 2 * int(second) + 4 * int(third)
+        return (position + offset,)
+
+    graph, _ = record_graph(function, [torch.tensor([1.0, -1.0, 1.0])])
+    same = torch.tensor([2.0, -2.0, 2.0])
+    replayed = graph.run([same])
+    assert replayed is not None and torch.equal(replayed[0], function(same)[0])
+    for changed in ([-2.0, -2.0, 2.0], [2.0, 2.0, 2.0], [2.0, -2.0, -2.0]):
+        assert graph.run([torch.tensor(changed)]) is None
+
+
 def test_a_numeric_read_is_guarded() -> None:
     def function(position: torch.Tensor) -> tuple[torch.Tensor]:
         count = int(position.round().sum().item())
