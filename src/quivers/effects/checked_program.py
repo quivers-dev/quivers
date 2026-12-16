@@ -34,8 +34,10 @@ from typing import cast
 
 import torch
 from torch import nn
+from torch._C._functorch import is_functorch_wrapped_tensor
 
-from quivers._positions import depends_on_position, map_positions
+from quivers._positions import depends_on_position, evaluating, map_positions
+from quivers._traced import GraphCache, signature
 from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
@@ -282,6 +284,10 @@ def _instance(module: QiecModule, effect: str) -> NamedEffectInstance | None:
         if instance.entry.effect.name == effect:
             return instance
     return None
+
+
+_SCORE_GRAPHS = GraphCache()
+"""Replay of checked scores over tensors with no installed host handlers."""
 
 
 class CheckedProgram(MonadicProgram):
@@ -1341,10 +1347,35 @@ class CheckedProgram(MonadicProgram):
         KeyError
             If a site a run reaches is given no value.
         """
+        stack = _handler_stack()
+        if not stack:
+            given = dict(intermediates)
+            args = (x, given)
+            if (
+                (x.ndim == 0 or x.shape[0] == 1)
+                and not self.weights
+                and not self._foreign.options.get("handlers")
+                and not evaluating()
+                and not torch.is_inference_mode_enabled()
+                and not torch.is_autocast_enabled("cpu")
+                and all(
+                    (type(value) is torch.Tensor or type(value) is nn.Parameter)
+                    and value.device.type == "cpu"
+                    and value.layout == torch.strided
+                    and not value.is_inference()
+                    and not is_functorch_wrapped_tensor(value)
+                    for value in (x, *given.values())
+                )
+            ):
+                key = signature(args, torch.get_float32_matmul_precision())
+                scored = _SCORE_GRAPHS.call(self, key, self._score_given, args)
+                self._report(passes=1, obstacle=None)
+                return scored
+            return self._score_given(x, given)
         if fixed_site_values() is not None:
             # The stack only fixes sites, so the joint is what each run's
             # accumulator receives, and no run's values are recorded.
-            return self._calls(x, dict(intermediates), joint=True, apart=None)
+            return self._score_given(x, dict(intermediates))
         with TraceHandler() as handler:
             self.rsample(x, observations=intermediates)
         for name, site in handler.trace.sites.items():
@@ -1355,6 +1386,23 @@ class CheckedProgram(MonadicProgram):
             ):
                 raise KeyError(name)
         return handler.total_log_joint(x.device)
+
+    def _score_given(self, x: torch.Tensor, given: dict[str, object]) -> torch.Tensor:
+        """Score one call without recording its sites.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Program inputs, one per run.
+        given : dict[str, object]
+            The data and the values of the given sites.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density of each run.
+        """
+        return self._calls(x, given, joint=True, apart=None)
 
     def __repr__(self) -> str:
         """The program's name and spaces.

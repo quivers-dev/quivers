@@ -20,6 +20,7 @@ import torch.distributions as D
 import quivers.qiec.evaluator as evaluator_module
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
+from quivers.effects.checked_program import CheckedProgram
 
 _SOURCE = """object K : FinSet 3
 object C : FinSet 4
@@ -108,6 +109,36 @@ def test_the_gradient_matches_the_oracle() -> None:
         strict=True,
     ):
         torch.testing.assert_close(got, want, rtol=1e-12, atol=1e-14)
+
+
+def test_a_checked_table_replays_with_new_values_and_gradients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The warm score uses changed table data and computes fresh gradients."""
+    model = _model()
+    assert isinstance(model, CheckedProgram)
+    calls = 0
+    original = model._calls
+
+    def counted(*args: object, **kwargs: object) -> torch.Tensor:
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(model, "_calls", counted)
+    for multiplier in (1.0, 0.4):
+        x = (_X * multiplier).requires_grad_(True)
+        tapers = _TAPERS.clone().requires_grad_(True)
+        joint = _joint(model, torch.zeros(1, 1), x, tapers)
+        expected = _oracle(x, tapers)
+        torch.testing.assert_close(joint, expected, rtol=1e-13, atol=0.0)
+        for got, want in zip(
+            torch.autograd.grad(joint, (x, tapers)),
+            torch.autograd.grad(expected, (x, tapers)),
+            strict=True,
+        ):
+            torch.testing.assert_close(got, want, rtol=1e-12, atol=1e-14)
+    assert calls == 1
 
 
 def test_the_reference_machine_agrees() -> None:
