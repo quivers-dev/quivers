@@ -457,24 +457,23 @@ def convolution_length(signal: int, kernel: int, mode: ConvolutionMode) -> int:
     )
 
 
-def _broadcast_along(
-    signal: torch.Tensor, kernel: torch.Tensor, axis: int
+def _aligned_convolution(
+    signal: torch.Tensor, kernel: torch.Tensor, position: int
 ) -> tuple[torch.Tensor, torch.Tensor, tuple[int, ...]]:
-    """Move the axis last and broadcast every other axis of two operands.
+    """Move the convolution axis last and find the broadcast batch shape.
 
     Parameters
     ----------
     signal, kernel : torch.Tensor
         Operands of one rank, or the kernel a vector along the axis.
-    axis : int
-        The axis, of the signal.
+    position : int
+        The normalized axis of the signal.
 
     Returns
     -------
     tuple[torch.Tensor, torch.Tensor, tuple[int, ...]]
-        Both operands with the axis last and the others broadcast and
-        flattened to one batch axis (a kernel shared by every row keeps
-        one row), and the broadcast batch shape.
+        The operands with the convolution axis last and the shape of
+        their broadcast batch.
 
     Raises
     ------
@@ -482,32 +481,24 @@ def _broadcast_along(
         If the ranks differ (other than a vector kernel) or the other
         axes do not broadcast.
     """
-    position = _axis(signal, axis)
-    if kernel.dim() == 1 and signal.dim() > 1:
-        shape = [1] * signal.dim()
-        shape[position] = kernel.shape[0]
-        kernel = kernel.reshape(shape)
-    if kernel.dim() != signal.dim():
+    if kernel.ndim not in (1, signal.ndim):
         raise SignalError(
             f"a kernel of rank {kernel.dim()} does not align with a signal of "
             f"rank {signal.dim()}"
         )
-    moved_signal = signal.movedim(position, -1)
-    moved_kernel = kernel.movedim(position, -1)
+    moved_signal = (
+        signal if position == signal.ndim - 1 else signal.movedim(position, -1)
+    )
+    moved_kernel = (
+        kernel
+        if kernel.ndim == 1 or position == kernel.ndim - 1
+        else kernel.movedim(position, -1)
+    )
     try:
         batch = torch.broadcast_shapes(moved_signal.shape[:-1], moved_kernel.shape[:-1])
     except RuntimeError as error:
         raise SignalError(f"convolution operands do not broadcast: {error}") from error
-    moved_signal = moved_signal.expand(*batch, moved_signal.shape[-1])
-    shared = all(size == 1 for size in moved_kernel.shape[:-1])
-    rows_kernel = (
-        moved_kernel.reshape(1, moved_kernel.shape[-1])
-        if shared
-        else moved_kernel.expand(*batch, moved_kernel.shape[-1]).reshape(
-            -1, moved_kernel.shape[-1]
-        )
-    )
-    return moved_signal.reshape(-1, moved_signal.shape[-1]), rows_kernel, tuple(batch)
+    return moved_signal, moved_kernel, tuple(batch)
 
 
 def _full_direct(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
@@ -573,19 +564,19 @@ def _full_unfolded(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
 
 
 def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
-    """Full linear convolution of matching rows through the FFT.
+    """Full linear convolution along the last axis through the FFT.
 
     Parameters
     ----------
     signal : torch.Tensor
-        ``(B, T)`` rows, real or complex.
+        ``(..., T)`` samples, real or complex.
     kernel : torch.Tensor
-        ``(B, K)`` or ``(1, K)`` rows.
+        ``(..., K)`` coefficients, with broadcastable leading axes.
 
     Returns
     -------
     torch.Tensor
-        ``(B, T + K - 1)``.
+        ``(..., T + K - 1)``.
     """
     total = signal.shape[-1] + kernel.shape[-1] - 1
     size = _fast_length(total)
@@ -623,6 +614,35 @@ def _fast_length(n: int) -> int:
     return best
 
 
+def _direct_method(method: ConvolutionMethod, shorter: int) -> bool:
+    """Choose direct convolution according to the method and operand size.
+
+    Parameters
+    ----------
+    method : ConvolutionMethod
+        The requested algorithm.
+    shorter : int
+        The shorter operand's extent on the convolution axis.
+
+    Returns
+    -------
+    bool
+        Whether the direct algorithm is selected.
+
+    Raises
+    ------
+    SignalError
+        If the requested method is unknown.
+    """
+    if method not in ("auto", "direct", "fft"):
+        raise SignalError(
+            f"unknown convolution method {method!r}; the methods are auto, direct, fft"
+        )
+    return method == "direct" or (
+        method == "auto" and shorter <= DIRECT_CONVOLUTION_LIMIT
+    )
+
+
 def _full_convolution(
     signal: torch.Tensor, kernel: torch.Tensor, method: ConvolutionMethod
 ) -> torch.Tensor:
@@ -646,15 +666,7 @@ def _full_convolution(
     SignalError
         If the method is unknown.
     """
-    if method not in ("auto", "direct", "fft"):
-        raise SignalError(
-            f"unknown convolution method {method!r}; the methods are auto, direct, fft"
-        )
-    shorter = min(signal.shape[-1], kernel.shape[-1])
-    direct = method == "direct" or (
-        method == "auto" and shorter <= DIRECT_CONVOLUTION_LIMIT
-    )
-    if not direct:
+    if not _direct_method(method, min(signal.shape[-1], kernel.shape[-1])):
         return _full_fft(signal, kernel)
     if signal.shape[-1] < kernel.shape[-1]:
         signal, kernel = kernel, signal
@@ -707,18 +719,31 @@ def convolve(
         The convolution, of the operands' promoted dtype.
     """
     dtype = _dtype_of(signal, kernel)
-    rows, taps, batch = _broadcast_along(signal.to(dtype), kernel.to(dtype), axis)
-    length, width = rows.shape[-1], taps.shape[-1]
+    position = _axis(signal, axis)
+    moved_signal, moved_kernel, batch = _aligned_convolution(
+        signal.to(dtype), kernel.to(dtype), position
+    )
+    length, width = moved_signal.shape[-1], moved_kernel.shape[-1]
     out_length = convolution_length(length, width, mode)
-    full = _full_convolution(rows, taps, method)
+    if _direct_method(method, min(length, width)):
+        rows = moved_signal.expand(*batch, length).reshape(-1, length)
+        taps = (
+            moved_kernel.reshape(1, width)
+            if all(size == 1 for size in moved_kernel.shape[:-1])
+            else moved_kernel.expand(*batch, width).reshape(-1, width)
+        )
+        full = _full_convolution(rows, taps, "direct")
+    else:
+        full = _full_fft(moved_signal, moved_kernel)
     start = 0
     if mode == "same":
         start = (width - 1) // 2
     elif mode == "valid":
         start = min(length, width) - 1
-    kept = full[..., start : start + out_length]
-    position = _axis(signal, axis)
-    return kept.reshape(*batch, out_length).movedim(-1, position)
+    kept = full if mode == "full" else full[..., start : start + out_length]
+    if tuple(kept.shape) != (*batch, out_length):
+        kept = kept.reshape(*batch, out_length)
+    return kept if position == signal.ndim - 1 else kept.movedim(-1, position)
 
 
 def correlate(
@@ -1113,7 +1138,7 @@ def _coefficient_rows(
             f"filter coefficients of rank {coefficients.dim()} do not align with "
             f"a signal of rank {rank}"
         )
-    return coefficients.movedim(position, -1)
+    return coefficients if position == rank - 1 else coefficients.movedim(position, -1)
 
 
 def _filter_last(
@@ -1230,6 +1255,8 @@ def lfilter(
     state = (
         None if initial is None else _coefficient_rows(initial, position, signal.dim())
     )
+    if position == signal.ndim - 1:
+        return _filter_last(b, a, signal, state)
     moved = signal.movedim(position, -1)
     return _filter_last(b, a, moved, state).movedim(-1, position)
 

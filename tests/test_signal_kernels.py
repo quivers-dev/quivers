@@ -57,9 +57,10 @@ def test_valid_convolution_with_a_longer_kernel_commutes():
     np.testing.assert_allclose(got, ss.convolve(_K, _X[0, 0], mode="valid"), atol=1e-12)
 
 
-def test_convolution_along_an_inner_axis_with_broadcast_kernel():
+@pytest.mark.parametrize("method", ["direct", "fft"])
+def test_convolution_along_an_inner_axis_with_broadcast_kernel(method):
     kernel = _RNG.standard_normal((1, 3, 1))
-    got = S.convolve(_t(_X), _t(kernel), 1, "same").numpy()
+    got = S.convolve(_t(_X), _t(kernel), 1, "same", method).numpy()
     np.testing.assert_allclose(got, ss.convolve(_X, kernel, mode="same"), atol=1e-12)
 
 
@@ -242,6 +243,18 @@ def test_convolution_gradients(method, complex_):
     )
     assert torch.autograd.gradcheck(
         lambda x, k: S.correlate(x, k, -1, "valid", method), (_short(complex_), kernel)
+    )
+
+
+def test_fft_gradients_with_distinct_shared_batch_axes():
+    """Each operand broadcasts along an axis the other owns."""
+    samples = _t(_RNG.standard_normal((2, 5, 1)), True)
+    kernel = _t(_RNG.standard_normal((1, 3, 4)), True)
+    actual = S.convolve(samples, kernel, 1, "full", "fft")
+    expected = S.convolve(samples, kernel, 1, "full", "direct")
+    torch.testing.assert_close(actual, expected, rtol=1e-14, atol=1e-14)
+    assert torch.autograd.gradcheck(
+        lambda x, k: S.convolve(x, k, 1, "full", "fft"), (samples, kernel)
     )
 
 
