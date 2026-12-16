@@ -4,8 +4,12 @@
 # The model has states `s_t : Real[Fin n]` and observations
 # `y_t : Real[Fin k]` at positions `t = 0, ..., m - 1`:
 #
-#     s_t = F s_{t-1} + c + e_t,    e_t ~ N(0, Q),
-#     y_t = H s_t + d + f_t,        f_t ~ N(0, R),
+# $$
+# \begin{aligned}
+# s_t &= F s_{t-1} + c + e_t, & e_t &\sim \mathcal N(0, Q), \\
+# y_t &= H s_t + d + f_t, & f_t &\sim \mathcal N(0, R),
+# \end{aligned}
+# $$
 #
 # from a Gaussian message `s_{-1} ~ N(mean, covariance)` before the first
 # position (a covariance of zero starts from a known point). Each
