@@ -415,6 +415,32 @@ def _total(function: Callable[..., torch.Tensor]) -> Implementation:
     return apply
 
 
+def _real_sqrt(domain: NumberDomain, value: torch.Tensor) -> torch.Tensor:
+    """Take the square root and refuse negative real inputs.
+
+    Parameters
+    ----------
+    domain : NumberDomain
+        The run's numeric domain.
+    value : torch.Tensor
+        The operand. An existing NaN propagates to the result.
+
+    Returns
+    -------
+    torch.Tensor
+        The square root in the run's domain.
+
+    Raises
+    ------
+    ValueError
+        If an input is negative.
+    """
+    if domain.is_exact:
+        return _refuse_new_nan("sqrt", torch.sqrt(value), value)
+    demand(~(value < 0), lambda: ValueError("sqrt is applied outside its domain"))
+    return torch.sqrt(value)
+
+
 def _strict_less(
     _domain: NumberDomain, left: torch.Tensor, right: torch.Tensor
 ) -> torch.Tensor:
@@ -1874,7 +1900,7 @@ _ENTRIES: tuple[tuple[PrimitiveSignature, Implementation], ...] = (
     ),
     _signature("log1mexp", (REAL,), REAL, "probability", _total(log1mexp)),
     _signature("log_ndtr", (REAL,), REAL, "probability", _total(log_ndtr)),
-    _signature("sqrt", (REAL,), REAL, "math", _partial("sqrt", torch.sqrt)),
+    _signature("sqrt", (REAL,), REAL, "math", _real_sqrt),
     _signature("eq_int", (INT, INT), BOOL, "comparison", _total(torch.eq)),
     _signature("ne_int", (INT, INT), BOOL, "comparison", _total(torch.ne)),
     _signature("lt_int", (INT, INT), BOOL, "comparison", _total(torch.lt)),

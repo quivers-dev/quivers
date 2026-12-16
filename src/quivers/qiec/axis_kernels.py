@@ -26,6 +26,7 @@ import torch
 import torch.nn.functional as F
 
 from quivers._positions import demand, depends_on_position
+from quivers._traced import opaque_call
 from quivers.core.algebras import LOG_PROB
 from quivers.qiec.tensor_kernels import KernelAbort
 
@@ -480,15 +481,72 @@ def scatter_add(
     if index.shape != values.shape:
         raise ValueError("scatter_add takes an index of the values' shape")
     _same_frame(target, values, dim, "scatter_add")
+    values = values.to(target.dtype)
+    if index.device.type == "cpu" and target.device.type == "cpu":
+        return opaque_call(_scatter_add_cpu, target, index, values, dim)
+    return target.scatter_add(dim, _scatter_index(target, index, dim), values)
+
+
+def _scatter_add_cpu(
+    target: torch.Tensor, index: torch.Tensor, values: torch.Tensor, dim: int
+) -> torch.Tensor:
+    """Scatter with the CPU kernel's own bounds check on the valid path.
+
+    Parameters
+    ----------
+    target, index, values : torch.Tensor
+        The output's initial values, destination positions and updates.
+    dim : int
+        The scatter axis.
+
+    Returns
+    -------
+    torch.Tensor
+        The updated result.
+
+    Raises
+    ------
+    TensorKernelAbort
+        If a position is outside its axis.
+    RuntimeError or IndexError
+        If the native operation refuses an operand for another reason.
+    """
+    try:
+        return target.scatter_add(dim, index, values)
+    except RuntimeError, IndexError:
+        # A shared invalid index raises immediately. A positional
+        # check records the bad row and gives the retry safe positions.
+        safe = _scatter_index(target, index, dim)
+        if safe is index:
+            raise
+        return target.scatter_add(dim, safe, values)
+
+
+def _scatter_index(target: torch.Tensor, index: torch.Tensor, dim: int) -> torch.Tensor:
+    """Check and, under a positional mapping, clamp the scatter index.
+
+    Parameters
+    ----------
+    target : torch.Tensor
+        The output whose shape bounds positions.
+    index : torch.Tensor
+        The destination positions.
+    dim : int
+        The scatter axis.
+
+    Returns
+    -------
+    torch.Tensor
+        The checked positions.
+    """
     extent = int(target.shape[dim])
-    safe = _within(
+    return _within(
         index,
         0,
         extent - 1,
         "tensor-index:range",
         f"a scatter position is outside an axis of {extent} entries",
     )
-    return target.scatter_add(dim, safe, values.to(target.dtype))
 
 
 def segment_reduce(

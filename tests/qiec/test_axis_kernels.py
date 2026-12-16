@@ -461,6 +461,21 @@ def test_a_gathered_position_out_of_range_aborts_under_many_positions(outside: i
         map_positions(statistic, torch.tensor([[0, 4], [2, outside]]))
 
 
+def test_scatter_add_keeps_position_diagnostics():
+    """The native CPU path evaluates valid rows and diagnoses invalid rows."""
+    target = torch.zeros(5)
+    values = torch.tensor([1.0, 3.0])
+
+    def statistic(index: torch.Tensor) -> torch.Tensor:
+        return K.scatter_add(target, index, values, -1).square().sum()
+
+    scored = map_positions(statistic, torch.tensor([[0, 0], [1, 2]]))
+    assert scored.values.tolist() == [16.0, 10.0]
+    with pytest.raises(K.TensorKernelAbort) as caught:
+        map_positions(statistic, torch.tensor([[0, 0], [1, 5]]))
+    assert caught.value.code == "tensor-index:range"
+
+
 def test_repeated_median_fixture():
     """Siegel's repeated median: slope 1 and intercept 0 on an outlier."""
     x = torch.tensor([0.0, 1.0, 2.0, 3.0, 4.0], dtype=torch.float64)
