@@ -39,6 +39,7 @@ from quivers._positions import (
     reject_unless,
     rejects_position,
 )
+from quivers.continuous.inline import _normal_builder, _validated_build
 
 
 @pytest.fixture(autouse=True)
@@ -80,6 +81,34 @@ def test_a_scalar_check_passes_or_raises(
     check(torch.full(shape, True), lambda: ValueError("scalar check"))
     with pytest.raises(ValueError, match="scalar check"):
         check(torch.full(shape, False), lambda: ValueError("scalar check"))
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_real_parameter_checks_keep_the_position_axis(explicit: bool) -> None:
+    """Both infinities pass, and a NaN refuses its first position."""
+    locations = torch.zeros(64, 20)
+    locations[7, 10] = -torch.inf
+    locations[11, 3] = torch.inf
+    scale = torch.tensor(1.0)
+
+    def checked(values: torch.Tensor) -> torch.Tensor:
+        """Return the Normal locations after the real support check."""
+        normal = _validated_build(_normal_builder, [values, scale])
+        assert isinstance(normal, Normal)
+        return normal.loc
+
+    def evaluate(values: torch.Tensor) -> torch.Tensor:
+        """Use the selected representation of the position axis."""
+        return (
+            lift(checked, "explicit locations", values) if explicit else checked(values)
+        )
+
+    actual = _positions.map_runs(evaluate, locations)
+    torch.testing.assert_close(actual, locations, rtol=0, atol=0)
+    locations[37, 19] = torch.nan
+    locations[56, 0] = torch.nan
+    with pytest.raises(_positions.RefusedRunError, match="at position 37 of 64"):
+        _positions.map_runs(evaluate, locations)
 
 
 def test_a_scalar_demand_is_checked_at_each_position() -> None:

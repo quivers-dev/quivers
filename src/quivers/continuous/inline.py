@@ -42,7 +42,12 @@ import torch.distributions as D
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
-from quivers._positions import demand, depends_on_position, reject_unless
+from quivers._positions import (
+    check_mapped_real,
+    demand,
+    depends_on_position,
+    reject_unless,
+)
 from quivers.core.objects import ProductSet, Unit
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
@@ -2219,6 +2224,15 @@ def _check_argument(
     ValueError
         With torch's message, if an entry violates the constraint.
     """
+
+    def invalid() -> ValueError:
+        """Identify the parameter that violated its constraint."""
+        return ValueError(
+            f"Expected parameter {name} of distribution "
+            f"{type(dist).__name__} to satisfy the constraint "
+            f"{constraint!r}, but found invalid values"
+        )
+
     entries = parameter_domains.distinct_entries(value)
     if (
         constraint is _constraints.real
@@ -2226,22 +2240,10 @@ def _check_argument(
         in (torch.float16, torch.bfloat16, torch.float32, torch.float64)
         and entries.layout == torch.strided
         and entries.numel() > 1
-        and depends_on_position(entries)
+        and check_mapped_real(entries, invalid)
     ):
-        # A minimum propagates NaN within each position and accepts both
-        # infinities. It checks a vector without allocating its full mask.
-        minimum = entries.detach().amin()
-        valid = minimum == minimum
-    else:
-        valid = constraint.check(entries)
-    reject_unless(
-        valid,
-        lambda: ValueError(
-            f"Expected parameter {name} of distribution "
-            f"{type(dist).__name__} to satisfy the constraint "
-            f"{constraint!r}, but found invalid values"
-        ),
-    )
+        return
+    reject_unless(constraint.check(entries), invalid)
 
 
 def _check_deferred(dist: D.Distribution, names: tuple[str, ...]) -> None:

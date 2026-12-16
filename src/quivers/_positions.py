@@ -1841,6 +1841,45 @@ def _beneath() -> Iterator[None]:
         _FRAME.reset(token)
 
 
+def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bool:
+    """Check an extended-real parameter at its implicit mapped positions.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The floating-point entries to check.
+    error : Callable[[], Exception]
+        The error a bad entry raises in an unbatched check.
+
+    Returns
+    -------
+    bool
+        Whether this check handled the value. An explicit position axis
+        requires an entrywise check so each position retains its verdict.
+    """
+    frame = _owner(value)
+    if frame is None or frame.explicit:
+        return False
+    if frame.parent is None and maybe_current_level() == frame.level:
+        entries, _ = _unwrap_batched(value, frame.level)
+        if (
+            type(entries) is torch.Tensor
+            and entries.device.type == "cpu"
+            and entries.dtype in (torch.float32, torch.float64)
+            and entries.is_contiguous()
+            and entries.numel() >= 1024
+        ):
+            with _beneath():
+                if maybe_current_level() is None:
+                    minimum = entries.detach().amin()
+                    if bool(minimum == minimum):
+                        return True
+    # A failed bulk check still reads each position, including after replay.
+    minimum = value.detach().amin()
+    reject_unless(minimum == minimum, error)
+    return True
+
+
 type _Sampler = Callable[..., torch.Tensor]
 """A distribution's ``sample`` or ``rsample``."""
 
