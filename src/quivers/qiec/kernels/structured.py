@@ -694,7 +694,29 @@ def _coordinate_matrix(
     values: torch.Tensor,
     order: int,
 ) -> SparseMatrix:
-    """Assemble and validate coordinate triples for a kernel."""
+    """Assemble and validate coordinate triples for a kernel.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel name for the diagnostic.
+    rows, cols : torch.Tensor
+        Coordinates of the stored entries.
+    values : torch.Tensor
+        Values at those coordinates.
+    order : int
+        The row and column count of the square matrix.
+
+    Returns
+    -------
+    SparseMatrix
+        The canonical coordinate pattern and its values.
+
+    Raises
+    ------
+    KernelAbort
+        If coordinates or their value layout do not describe the matrix.
+    """
     from quivers.continuous.sparse import SparseStructureError
     from quivers.continuous import sparse as sp
 
@@ -810,7 +832,24 @@ def _solve_coordinates(
     rhs: torch.Tensor,
     positive: bool,
 ) -> torch.Tensor:
-    """Recheck the coordinate pattern on replay and score its current values."""
+    """Recheck coordinates and solve with the values given on replay.
+
+    Parameters
+    ----------
+    rows, cols : torch.Tensor
+        Coordinates of the stored entries.
+    values : torch.Tensor
+        Values at those coordinates.
+    rhs : torch.Tensor
+        The vectors on the right-hand side.
+    positive : bool
+        Whether the solve requires a positive-definite matrix.
+
+    Returns
+    -------
+    torch.Tensor
+        The solution vectors.
+    """
     from quivers.continuous._sparse_factor import solve as sparse_solve
 
     matrix = _coordinate_matrix("sparse_solve", rows, cols, values, rhs.shape[-1])
