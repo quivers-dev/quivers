@@ -45,6 +45,7 @@ the function, which raises the same error or returns the right value.
 from __future__ import annotations
 
 import math
+import re
 import threading
 import weakref
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
@@ -210,6 +211,9 @@ class _Line:
     autograd : bool
         Whether it changes autograd state of tensors (a backward pass,
         or marking a tensor to carry gradients).
+    identity : str | None
+        The name of the operand the line's call returns unchanged, when
+        the call is an exact identity on it (see `_identity_operand`).
     """
 
     __slots__ = (
@@ -221,6 +225,7 @@ class _Line:
         "writes",
         "updates",
         "autograd",
+        "identity",
     )
 
     def __init__(
@@ -234,6 +239,7 @@ class _Line:
         self.writes: int | None = None
         self.updates = False
         self.autograd = False
+        self.identity: str | None = None
 
 
 def _base(name: str) -> str:
@@ -1044,6 +1050,10 @@ class _Recorder(TorchFunctionMode):
                     self.note_facts(func, args, kwargs, result)
                     if effect:
                         self.note_update(func, args, kwargs)
+                    elif isinstance(result, torch.Tensor):
+                        operand = _identity_operand(func, args, kwargs, result, self)
+                        if operand is not None:
+                            self.lines[-1].identity = self.names[id(operand)]
             elif effect:
                 code = self.call_text(func, args, kwargs)
                 self.lines.append(_Line(None, code, self.uses, True))
@@ -1631,6 +1641,162 @@ def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
                 kind.check = original  # type: ignore[method-assign]
 
 
+_SUBTRACTIONS = frozenset({"sub", "__sub__", "subtract"})
+_PRODUCTS = frozenset({"mul", "__mul__", "__rmul__", "multiply"})
+_QUOTIENTS = frozenset({"div", "__truediv__", "divide", "true_divide"})
+
+
+def _neutral(value: object, unit: float, recorder: _Recorder) -> bool:
+    """Whether a value is a folded or literal constant equal to a unit everywhere.
+
+    A zero must be positive zero, since subtracting a negative zero
+    turns a negative-zero operand positive.
+
+    Parameters
+    ----------
+    value : object
+        The operand.
+    unit : float
+        ``0.0`` or ``1.0``.
+    recorder : _Recorder
+        The recorder, whose folded constants qualify.
+
+    Returns
+    -------
+    bool
+        Whether every entry equals the unit, with the unit's sign.
+    """
+    if type(value) in (int, float):
+        number = float(cast(float, value))
+        return number == unit and math.copysign(1.0, number) > 0
+    if not isinstance(value, torch.Tensor) or id(value) not in recorder.folded:
+        return False
+    with torch._C.DisableTorchFunction():
+        if value.is_complex() or value.numel() == 0:
+            return False
+        return bool((value == unit).all()) and not bool(torch.signbit(value).any())
+
+
+def _identity_operand(
+    func: Callable[..., object],
+    args: Sequence[object],
+    kwargs: Mapping[str, object],
+    result: torch.Tensor,
+    recorder: _Recorder,
+) -> torch.Tensor | None:
+    """The operand a call returns unchanged, when it is an exact identity.
+
+    Subtracting positive zero, multiplying by one, and dividing by one
+    return every entry of the other operand exactly, negative zero,
+    infinities, and NaN included, and pass its gradient through
+    unchanged. The call qualifies when the result has the operand's
+    shape, strides, dtype, device, and gradient flag.
+
+    Parameters
+    ----------
+    func : Callable[..., object]
+        The call.
+    args : Sequence[object]
+        Its arguments.
+    kwargs : Mapping[str, object]
+        Its keyword arguments; any disqualifies it.
+    result : torch.Tensor
+        What it returned.
+    recorder : _Recorder
+        The recorder.
+
+    Returns
+    -------
+    torch.Tensor | None
+        The operand, or ``None``.
+    """
+    if kwargs or len(args) != 2:
+        return None
+    name = getattr(func, "__name__", "")
+    left, right = args
+    operand: object = None
+    if name in _SUBTRACTIONS and _neutral(right, 0.0, recorder):
+        operand = left
+    elif name in _QUOTIENTS and _neutral(right, 1.0, recorder):
+        operand = left
+    elif name in _PRODUCTS:
+        if _neutral(right, 1.0, recorder):
+            operand = left
+        elif _neutral(left, 1.0, recorder):
+            operand = right
+    if (
+        not isinstance(operand, torch.Tensor)
+        or id(operand) not in recorder.names
+        or operand is result
+    ):
+        return None
+    with torch._C.DisableTorchFunction():
+        same = (
+            operand.shape == result.shape
+            and operand.stride() == result.stride()
+            and operand.dtype == result.dtype
+            and operand.device == result.device
+            and operand.requires_grad == result.requires_grad
+            and operand.layout == torch.strided
+        )
+    return operand if same else None
+
+
+def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
+    """Read the operand of each exact identity in place of its result.
+
+    A line whose call returns an operand unchanged is dropped, and later
+    lines, guards, and truths read the operand, provided the result is
+    not returned and no line writes the memory of the result, nor, after
+    the identity, the operand's.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder, whose lines, guards, and truths are rewritten.
+    returned : set[str]
+        The names the graph's result reads.
+    """
+    renamed: dict[str, str] = {}
+    lines = recorder.lines
+    for index, line in enumerate(lines):
+        if line.identity is None or line.target is None or line.target in returned:
+            continue
+        source = renamed.get(line.identity, line.identity)
+        later = lines[index + 1 :]
+        memories = line.memories | frozenset(
+            memory
+            for earlier in lines[:index]
+            if earlier.target == source
+            for memory in earlier.memories
+        )
+        if any(other.writes is not None for other in later) and (
+            any(other.writes in line.memories for other in lines)
+            or any(other.writes in memories for other in later)
+            or source.startswith("a")
+        ):
+            continue
+        renamed[line.target] = source
+    if not renamed:
+        return
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, renamed)) + r")\b")
+
+    def swap(text: str) -> str:
+        return pattern.sub(lambda match: renamed[match.group(1)], text)
+
+    for line in lines:
+        if line.target in renamed:
+            line.uses = set()
+            line.target = None
+            line.code = "pass"
+            continue
+        line.code = swap(line.code)
+        line.uses = {renamed.get(name, name) for name in line.uses}
+    recorder.truths = [(swap(name), value) for name, value in recorder.truths]
+    recorder.guards = [(swap(name), value) for name, value in recorder.guards]
+    recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
+
+
 class TracedGraph:
     """A function compiled, for one key, to the torch calls of one run.
 
@@ -1848,6 +2014,7 @@ def trace(
     held = _aliased_constant(recorder, inputs)
     if held is not None:
         return result, held
+    _without_identities(recorder, set(recorder.uses))
     roots = (
         set(recorder.uses)
         | {_base(name) for name, _ in recorder.guards}

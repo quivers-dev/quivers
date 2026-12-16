@@ -776,3 +776,36 @@ def test_graphs_record_inside_an_opaque_call() -> None:
         assert torch.equal(_call(cache, owner, _outer, value), _outer(value))
     (graph,) = _INNER.entries(_INNER_OWNER).values()
     assert isinstance(graph, TracedGraph)
+
+
+def _shifted_and_scaled(value: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    """A weighted sum whose shift by zero and scale by one change nothing."""
+    centred = (value - torch.zeros(3)) * torch.ones(3)
+    return (centred / 1.0 * weight).sum()
+
+
+def test_exact_identities_read_their_operand() -> None:
+    """Subtracting zero and scaling by one leave the graph, values intact."""
+    cache, owner = GraphCache(), _Owner()
+    weight = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+    for value in (torch.tensor([-0.0, 1.0, -2.0]), torch.tensor([0.5, -0.0, 4.0])):
+        traced = _call(cache, owner, _shifted_and_scaled, value, weight)
+        assert torch.equal(traced, _shifted_and_scaled(value, weight))
+        (grad,) = torch.autograd.grad(traced, weight)
+        assert torch.equal(grad, value)
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls == 2
+
+
+def _less_negative_zero(value: torch.Tensor) -> torch.Tensor:
+    """Subtract a negative zero, which turns a negative-zero entry positive."""
+    return value - torch.tensor([-0.0])
+
+
+def test_negative_zero_subtrahends_stay() -> None:
+    """Subtracting negative zero is not an identity and is replayed."""
+    cache, owner = GraphCache(), _Owner()
+    _call(cache, owner, _less_negative_zero, torch.tensor([1.0]))
+    replayed = _call(cache, owner, _less_negative_zero, torch.tensor([-0.0]))
+    assert not bool(torch.signbit(replayed).any())

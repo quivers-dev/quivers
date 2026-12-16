@@ -550,6 +550,10 @@ Recording keeps the meaning of the eager run as follows:
   factor, for instance, is computed once while the covariance stays the same tensor. A buffer such
   lines allocate and fill in place, such as a family's packed parameters, is reused with them when
   no other line updates it or reads it before its last update.
+- **Exact identities read their operand.** Subtracting a positive zero, and multiplying or
+  dividing by one, return the other operand exactly, negative zero and NaN included, so the
+  replay reads the operand instead, unless a later update writes either. Adding zero is kept:
+  `-0.0 + 0.0` is `+0.0`.
 - **Settled checks are not repeated.** A constraint check whose answer the recorded calls already
   imply, such as the lower-triangular check of a Cholesky factor that the factorization produced,
   is recorded as settled rather than replayed.
