@@ -365,7 +365,7 @@ jobs:
     if: needs.plan.outputs.timings != '[]'
     runs-on: ubuntu-latest
     # A mode that the noise leaves undecided takes more pairs of repeats,
-    # up to ten minutes; three jobs share the cases.
+    # up to ten minutes for each timing mode. Separate runners share the cases.
     timeout-minutes: 120
     strategy:
       fail-fast: false
