@@ -178,7 +178,7 @@ def _within(
 
 
 def _axis_logsumexp(value: torch.Tensor, dim: int) -> torch.Tensor:
-    """Reduce log weights, using the native forward call for plain values.
+    """Reduce log weights with native derivatives where they agree.
 
     Parameters
     ----------
@@ -193,15 +193,23 @@ def _axis_logsumexp(value: torch.Tensor, dim: int) -> torch.Tensor:
         The log of the summed weights, with zero derivatives on empty mass.
     """
     if (
-        not torch.is_grad_enabled()
-        and type(value) is torch.Tensor
+        type(value) is torch.Tensor
         and value.is_floating_point()
         and value.shape[dim] != 0
         and not torch.compiler.is_compiling()
         and not is_functorch_wrapped_tensor(value)
         and torch.autograd.forward_ad.unpack_dual(value).tangent is None
     ):
-        return torch.logsumexp(value, dim=dim)
+        if not torch.is_grad_enabled() or not value.requires_grad:
+            return torch.logsumexp(value, dim=dim)
+        if (
+            value.device.type == "cpu"
+            and value.numel() * value.element_size() <= 16_384
+            and not bool(torch.isneginf(value.detach().amax(dim=dim)).any())
+        ):
+            # In a small CPU reduction, checking for empty mass costs less
+            # than custom derivative dispatch. Replay checks the current terms.
+            return torch.logsumexp(value, dim=dim)
     return LOG_PROB.join(value, dim)
 
 

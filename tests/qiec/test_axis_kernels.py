@@ -84,6 +84,19 @@ def test_logsumexp_forward_replay_preserves_empty_mass_tangents() -> None:
             torch.testing.assert_close(tangent, torch.tensor([3.0, 0.0]))
 
 
+def test_logsumexp_gradient_replay_rechecks_for_empty_mass() -> None:
+    finite = torch.zeros(2, 2, requires_grad=True)
+    _, graph = trace(lambda value: K.reduce_axis("logsumexp", value, -1), (finite,))
+    assert isinstance(graph, TracedGraph)
+
+    mixed = torch.tensor([[0.0, 0.0], [-torch.inf, -torch.inf]], requires_grad=True)
+    total = graph.replay((mixed,))
+    assert isinstance(total, torch.Tensor)
+    torch.testing.assert_close(total, torch.logsumexp(mixed, dim=-1))
+    (gradient,) = torch.autograd.grad(total.sum(), (mixed,))
+    torch.testing.assert_close(gradient, torch.tensor([[0.5, 0.5], [0.0, 0.0]]))
+
+
 def test_median_of_even_axis_is_mean_of_middle_entries():
     value = torch.tensor([[4.0, 1.0, 3.0, 2.0]], dtype=torch.float64)
     assert K.reduce_axis("median", value, -1).item() == 2.5
