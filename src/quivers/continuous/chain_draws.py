@@ -276,8 +276,12 @@ def _finite_evidence(
     workspace = 8 * 1024**2
     matrices = max(1, workspace // matrix_bytes)
     products = matrices // states
-    use_tree = products >= states and (
-        not torch.is_grad_enabled() or length <= products * 8
+    # Short chains do not need cubic products of transition matrices to
+    # replace quadratic updates of one state vector.
+    use_tree = (
+        length > states
+        and products >= states
+        and (not torch.is_grad_enabled() or length <= products * 8)
     )
     block = products if use_tree else matrices
     total = log_filter.new_zeros(())
