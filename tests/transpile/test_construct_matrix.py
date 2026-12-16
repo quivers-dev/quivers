@@ -186,11 +186,12 @@ _EXPECTED_ORTHOGONAL_RAISES: dict[tuple[str, str, str], str] = {
             "webppl",
         )
     },
-    # BUGS / JAGS dialects ship no MatrixNormal surface, so the
-    # axes/matrix_kronecker fixture trips the family-target-name
-    # check before the construct gate.
-    ("bugs", "axes", "matrix_kronecker"): "family:",
-    ("jags", "axes", "matrix_kronecker"): "family:",
+    # The MatrixNormal fixture leaves its location as a learned table
+    # indexed by the finite domain. Targets require explicit parameters.
+    **{
+        (backend, "axes", "matrix_kronecker"): "param-source:table:mn_kernel"
+        for backend in _BACKENDS
+    },
     # A grouped block whose rows fibre into its groups sums each atom's
     # rows per group before the reduction, and BUGS has no statement
     # that adds the per-group log-density to the joint.
@@ -486,7 +487,9 @@ _EXPECTED_ORTHOGONAL_RAISES.update(
         ("jags", "steps", "sample_mvn_factor"): "family:MultivariateNormal",
         ("bugs", "steps", "sample_mvn_sampled_loc"): "arg:matrix-literal",
         ("church", "steps", "sample_mvn_sampled_loc"): "arg:matrix-literal",
-        ("jags", "steps", "sample_mvn_sampled_loc"): "family:MultivariateNormal",
+        ("jags", "steps", "sample_mvn_sampled_loc"): (
+            "family:MultivariateNormal:non-ref-covariance"
+        ),
         ("bugs", "steps", "sample_wishart_factor"): "arg:matrix-literal",
         ("jags", "steps", "sample_wishart_factor"): "arg:matrix-literal",
         ("church", "steps", "sample_wishart_factor"): "family:Wishart",

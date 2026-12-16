@@ -25,8 +25,8 @@ _FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 _SIGNATURE = re.compile(r"@model\s+function\s+\w+\s*\(([^)]*)\)")
 
 
-def _arguments(source: str) -> tuple[str, ...]:
-    """The argument names of the rendered `@model` function.
+def _model(source: str) -> tuple[tuple[str, ...], str]:
+    """The arguments and body of the rendered `@model` function.
 
     Parameters
     ----------
@@ -35,8 +35,9 @@ def _arguments(source: str) -> tuple[str, ...]:
 
     Returns
     -------
-    tuple[str, ...]
-        The names, without defaults or types.
+    tuple[tuple[str, ...], str]
+        The names, without defaults or types, and the source following the
+        header. The renderer emits its helper functions before the model.
     """
     match = _SIGNATURE.search(source)
     assert match is not None, "the rendered source declares no @model function"
@@ -45,7 +46,7 @@ def _arguments(source: str) -> tuple[str, ...]:
         name = part.split("=")[0].split("::")[0].strip()
         if name:
             names.append(name)
-    return tuple(names)
+    return tuple(names), source[match.end() :]
 
 
 def _rendered(fixture: pathlib.Path) -> str | None:
@@ -81,9 +82,10 @@ def test_no_statement_rebinds_a_model_argument(fixture: pathlib.Path) -> None:
     source = _rendered(fixture)
     if source is None:
         return
-    for name in _arguments(source):
+    arguments, body = _model(source)
+    for name in arguments:
         rebinding = re.compile(rf"^\s*{re.escape(name)}\s*=(?!=)", re.MULTILINE)
-        found = rebinding.search(source)
+        found = rebinding.search(body)
         assert found is None, (
             f"the model rebinds its argument {name!r}: {found.group(0).strip()!r}"
         )
@@ -96,6 +98,7 @@ def test_the_matrix_normal_observation_is_scored_as_given() -> None:
             _FIXTURES / "steps" / f"observe_matrix_normal_{axis}_factor.qvr"
         )
         assert source is not None
-        assert _arguments(source) == ("v",)
+        arguments, _ = _model(source)
+        assert arguments == ("v",)
         assert "v[m_Row,:,:] ~ MatrixNormal(" in source
         assert "undef" not in source

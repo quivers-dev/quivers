@@ -460,13 +460,6 @@ _EVERY_TARGET: tuple[str, ...] = (
     "webppl",
 )
 
-_UNSPELLED_FAMILY_PREFIX = {
-    "jags": "no-target-name:",
-    "numpyro": "no-target-name:",
-    "stan": "no-stan-target:",
-    "webppl": "no-webppl-target:",
-}
-
 
 def _logits_refused(fixture: str, family: str, targets: tuple[str, ...]) -> dict:
     """The refusal of logits on each target that has no logit spelling.
@@ -490,17 +483,6 @@ def _logits_refused(fixture: str, family: str, targets: tuple[str, ...]) -> dict
 
 #: The refusals each target states for a fixture it cannot render.
 _REFUSED: dict[tuple[str, str], str] = {
-    **{
-        (fixture, target): f"family:{_UNSPELLED_FAMILY_PREFIX.get(target, '')}{family}"
-        for fixture, family in (
-            ("steps/observe_intrinsic_gaussian_markov", "GaussianMarkov"),
-            ("steps/observe_constrained_gaussian_markov", "GaussianMarkov"),
-            ("steps/observe_arma_series_optional", "ArmaSeries"),
-            ("steps/observe_covariance_series_optional", "CovarianceSeries"),
-            ("steps/observe_sar_series_optional", "SarSeries"),
-        )
-        for target in _EVERY_TARGET
-    },
     ("steps/sample_mvn_covariance", "bugs"): "arg:matrix-literal",
     ("steps/sample_mvn_covariance", "church"): "arg:matrix-literal",
     ("steps/sample_mvn_covariance", "jags"): (

@@ -14,6 +14,11 @@ for _fixture, _family, _rendered in (
     ("steps/observe_dirichlet_multinomial", "DirichletMultinomial", ()),
     ("steps/observe_com_poisson_log_rate", "COMPoisson", ()),
     ("steps/observe_alr_reference", "AdditiveLogRatioNormal", ()),
+    ("steps/observe_intrinsic_gaussian_markov", "GaussianMarkov", ()),
+    ("steps/observe_constrained_gaussian_markov", "GaussianMarkov", ()),
+    ("steps/observe_arma_series_optional", "ArmaSeries", ()),
+    ("steps/observe_covariance_series_optional", "CovarianceSeries", ()),
+    ("steps/observe_sar_series_optional", "SarSeries", ()),
     (
         "steps/observe_relaxed_bernoulli_logits",
         "RelaxedBernoulli",
