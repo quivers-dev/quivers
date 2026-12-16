@@ -1934,6 +1934,10 @@ def _identity_operand(
     return operand if same else None
 
 
+#: The generated names that bind calls' results and guards.
+_RESULT_NAME = re.compile(r"\b[grv][0-9]+\b")
+
+
 def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
     """Read the operand of each exact identity in place of its result.
 
@@ -1951,30 +1955,38 @@ def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
     """
     renamed: dict[str, str] = {}
     lines = recorder.lines
+    writes = {
+        line.writes: index
+        for index, line in enumerate(lines)
+        if line.writes is not None
+    }
+    last_write = max(writes.values(), default=-1)
+    made = {
+        line.target: (index, line.memories)
+        for index, line in enumerate(lines)
+        if line.target is not None
+    }
     for index, line in enumerate(lines):
         if line.identity is None or line.target is None or line.target in returned:
             continue
         source = renamed.get(line.identity, line.identity)
-        later = lines[index + 1 :]
-        memories = line.memories | frozenset(
-            memory
-            for earlier in lines[:index]
-            if earlier.target == _base(source)
-            for memory in earlier.memories
-        )
-        if any(other.writes is not None for other in later) and (
-            any(other.writes in line.memories for other in lines)
-            or any(other.writes in memories for other in later)
-            or source.startswith("a")
-        ):
-            continue
+        if index < last_write:
+            produced, memories = made.get(_base(source), (-1, frozenset()))
+            if (
+                source.startswith("a")
+                or line.memories & writes.keys()
+                or (
+                    produced < index
+                    and any(writes.get(m, -1) > index for m in memories)
+                )
+            ):
+                continue
         renamed[line.target] = source
     if not renamed:
         return
-    pattern = re.compile(r"\b(" + "|".join(map(re.escape, renamed)) + r")\b")
 
     def swap(text: str) -> str:
-        return pattern.sub(lambda match: renamed[match.group(1)], text)
+        return _RESULT_NAME.sub(lambda match: renamed.get(match[0], match[0]), text)
 
     for line in lines:
         if line.target in renamed:
@@ -2011,19 +2023,18 @@ def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
     lines = recorder.lines
     written = {line.writes for line in lines if line.writes is not None}
     renamed: dict[str, str] = {}
-    pattern: re.Pattern[str] | None = None
 
     def swap(text: str) -> str:
-        if pattern is None:
+        if not renamed:
             return text
-        return pattern.sub(lambda match: renamed[match.group(1)], text)
+        return _RESULT_NAME.sub(lambda match: renamed.get(match[0], match[0]), text)
 
     seen: dict[str, tuple[str, frozenset[int]]] = {}
     made: dict[str, frozenset[int]] = {}
+    produced: set[int] = set()
     for line in lines:
         line.code = swap(line.code)
         line.uses = {renamed.get(name, name) for name in line.uses}
-        produced = frozenset().union(*made.values())
         if line.writes in produced and not line.autograd:
             # An update of memory the run made changes the calls that
             # read it or hold it, and no other.
@@ -2037,6 +2048,7 @@ def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
             seen.clear()
         if line.target is not None:
             made[line.target] = line.memories
+            produced.update(line.memories)
         if line.effect:
             continue
         target = line.target
@@ -2057,7 +2069,6 @@ def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
             seen.setdefault(call, (target, reads))
             continue
         renamed[target] = earlier[0]
-        pattern = re.compile(r"\b(" + "|".join(map(re.escape, renamed)) + r")\b")
         line.target = None
         line.code = "pass"
         line.uses = set()
