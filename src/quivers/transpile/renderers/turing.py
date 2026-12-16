@@ -137,6 +137,8 @@ from quivers.transpile.renderers._qiec import (
     qiec_helper_families_used,
 )
 from quivers.transpile.renderers._julia_runtime import (
+    DENSE,
+    graft_array_runtime,
     graft_spectral_runtime,
     spectral_runtime_called,
 )
@@ -609,6 +611,8 @@ class TuringRenderer(RendererBase):
             _graft_runtime_turing_helper(sb, counter, source)
         if spectral_runtime_called(ir, self.target):
             graft_spectral_runtime(sb, lambda: _fresh_runtime_id(counter), source)
+        if DENSE in ctx.runtime_reads:
+            graft_array_runtime(sb, lambda: _fresh_runtime_id(counter), source)
         sb.edge(source, macro, "child_of")
         render_computations_dynamic(sb, ir, target=self.target, root=source)
         return sb.build()
@@ -732,6 +736,69 @@ class TuringRenderer(RendererBase):
     # ----- sample / observe emission -----
 
     def sample(
+        self,
+        ctx: RenderContext,
+        name: str,
+        family: str,
+        args: tuple[IRArg, ...],
+        arg_names: tuple[str, ...],
+        constraint: ConstraintSpec,
+        plate: Plate,
+        observed: bool,
+        *,
+        via: str | None = None,
+    ) -> SchemaFragment:
+        """Emit the statement of a sample or observe step.
+
+        DynamicPPL reads `x ~ D` as a draw unless `x` is a model argument,
+        so an observation of a value the model computes is added to the
+        log joint as `@addlogprob! logpdf(D, x)` instead; every other
+        site is a `~` / `.~` statement.
+
+        Parameters
+        ----------
+        ctx
+            The render call's mutable state.
+        name
+            The variable's name.
+        family
+            The distribution family's QVR name.
+        args
+            The family's arguments, in family order.
+        arg_names
+            The parameter name of each argument.
+        constraint
+            The variable's support.
+        plate
+            The variable's event and batch dimensions.
+        observed
+            Whether the site is conditioned on data.
+        via
+            The index map an observe gathers its rows through, or ``None``.
+
+        Returns
+        -------
+        SchemaFragment
+            The emitted vertex id, or ``""`` when nothing is emitted.
+        """
+        assert isinstance(ctx, _TuringCtx)
+        ctx.computed_observation = observed and name not in ctx.input_plates
+        try:
+            return self._site_statement(
+                ctx,
+                name,
+                family,
+                args,
+                arg_names,
+                constraint,
+                plate,
+                observed,
+                via=via,
+            )
+        finally:
+            ctx.computed_observation = False
+
+    def _site_statement(
         self,
         ctx: RenderContext,
         name: str,
@@ -910,7 +977,7 @@ class TuringRenderer(RendererBase):
                 dotted=True,
                 event_dims=own_event,
             )
-            stmt = _tilde(sb, counter, lhs, rhs, broadcast=True)
+            stmt = self._site(ctx, lhs, rhs, broadcast=True)
             sb.edge(ctx.body, stmt, "child_of")
             return ""
 
@@ -944,7 +1011,7 @@ class TuringRenderer(RendererBase):
                 _identifier(sb, counter, "product_distribution"),
                 (elemwise,),
             )
-            stmt = _tilde(sb, counter, lhs, rhs)
+            stmt = self._site(ctx, lhs, rhs)
             sb.edge(ctx.body, stmt, "child_of")
             return ""
 
@@ -961,7 +1028,7 @@ class TuringRenderer(RendererBase):
                 rhs = self._arraydist_call(
                     ctx, target_dist, args, plate.batch_dims[0], family
                 )
-            stmt = _tilde(sb, counter, lhs, rhs)
+            stmt = self._site(ctx, lhs, rhs)
             sb.edge(ctx.body, stmt, "child_of")
             return ""
 
@@ -986,9 +1053,50 @@ class TuringRenderer(RendererBase):
                 _identifier(sb, counter, "filldist"),
                 (dist, *size_vids),
             )
-        stmt = _tilde(sb, counter, lhs, dist)
+        stmt = self._site(ctx, lhs, dist)
         sb.edge(ctx.body, stmt, "child_of")
         return ""
+
+    def _site(
+        self, ctx: _TuringCtx, lhs: str, rhs: str, *, broadcast: bool = False
+    ) -> str:
+        """The statement placing one site's distribution on its variable.
+
+        Parameters
+        ----------
+        ctx
+            The render call's mutable state, which records whether the
+            site observes a value the model computes.
+        lhs
+            The variable, or one entry of it.
+        rhs
+            The distribution, or the per-entry distributions when
+            ``broadcast``.
+        broadcast
+            Whether the distribution applies entrywise.
+
+        Returns
+        -------
+        str
+            `lhs ~ rhs` (`.~` when ``broadcast``); for an observation of a
+            computed value, `@addlogprob! logpdf(rhs, lhs)`, its entrywise
+            densities summed when ``broadcast``.
+        """
+        sb, counter = ctx.sb, ctx.counter
+        if not ctx.computed_observation:
+            return _tilde(sb, counter, lhs, rhs, broadcast=broadcast)
+        logpdf = _identifier(sb, counter, "logpdf")
+        density = (
+            _call(
+                sb,
+                counter,
+                _identifier(sb, counter, "sum"),
+                (_broadcast_call(sb, counter, logpdf, (rhs, lhs)),),
+            )
+            if broadcast
+            else _call(sb, counter, logpdf, (rhs, lhs))
+        )
+        return _macro_call(sb, counter, "addlogprob!", density)
 
     def _emit_elementwise(
         self,
@@ -1080,7 +1188,7 @@ class TuringRenderer(RendererBase):
         )
         wrapper = "product_distribution" if observed else "arraydist"
         rhs = _call(sb, counter, _identifier(sb, counter, wrapper), (elemwise,))
-        stmt = _tilde(sb, counter, _identifier(sb, counter, name), rhs)
+        stmt = self._site(ctx, _identifier(sb, counter, name), rhs)
         sb.edge(ctx.body, stmt, "child_of")
         return ""
 
@@ -1145,7 +1253,7 @@ class TuringRenderer(RendererBase):
                 _identifier(sb, counter, "filldist"),
                 (dist, *size_vids),
             )
-        stmt = _tilde(sb, counter, _identifier(sb, counter, name), dist)
+        stmt = self._site(ctx, _identifier(sb, counter, name), dist)
         sb.edge(ctx.body, stmt, "child_of")
         return ""
 
@@ -1209,7 +1317,7 @@ class TuringRenderer(RendererBase):
                 *(_colon(sb, counter) for _ in own_event),
             ),
         )
-        stmts: tuple[str, ...] = (_tilde(sb, counter, lhs, dist),)
+        stmts: tuple[str, ...] = (self._site(ctx, lhs, dist),)
         for dim, loop_var in zip(reversed(loop_dims), reversed(loop_vars), strict=True):
             stmts = (
                 _for_stmt(
@@ -2246,6 +2354,9 @@ class _TuringCtx(RenderContext):
         self.shapes = shapes
         self.module = module
         self.operations_bound: set[str] = set()
+        self.computed_observation = False
+        # The runtime helpers the render calls whose definitions it grafts.
+        self.runtime_reads: set[str] = set()
 
 
 # `_JlCtxShim` lets us reuse
@@ -2594,6 +2705,11 @@ def _ref_to_julia(ctx: _TuringCtx, ref: IRArgRef, *, via: str | None) -> str:
     sb, counter = ctx.sb, ctx.counter
     base = _identifier(sb, counter, ref.name)
     if not ref.indices:
+        if ref.name in ctx.shapes.nested_names:
+            # A table held as nested vectors is read whole as the dense
+            # array a family takes.
+            ctx.runtime_reads.add(DENSE)
+            return _call(sb, counter, _identifier(sb, counter, DENSE), (base,))
         return base
     # Each gathered element carries the parent's axes after the indexed
     # ones: none for an entry of a vector, the columns for a row of a

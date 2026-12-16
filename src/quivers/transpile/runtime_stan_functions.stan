@@ -673,6 +673,138 @@ functions {
     return qvr_norm_of(m, order) * qvr_norm_of(inverse(m), order);
   }
 
+  // The builtins Stan computes on complex tables through its Hermitian
+  // eigendecomposition and its singular value decomposition. A Hermitian
+  // operand is read from its lower triangle, the real part of its
+  // diagonal and the conjugate of the entries below it above.
+  complex_matrix qvr_lower_hermitian(array[,] complex a) {
+    int n = size(a);
+    complex_matrix[n, n] h;
+    for (i in 1:n) {
+      h[i, i] = to_complex(get_real(a[i, i]), 0);
+      for (j in 1:(i - 1)) {
+        h[i, j] = a[i, j];
+        h[j, i] = conj(a[i, j]);
+      }
+    }
+    return h;
+  }
+  vector qvr_hermitian_values(complex_matrix h) {
+    return get_real(eigenvalues_sym(h));
+  }
+  array[] real qvr_eigvalsh(array[,] complex a) {
+    return to_array_1d(qvr_hermitian_values(qvr_lower_hermitian(a)));
+  }
+  array[] real qvr_eigh_values(array[,] complex a) {
+    return to_array_1d(qvr_hermitian_values(qvr_lower_hermitian(a)));
+  }
+  array[,] complex qvr_eigh_vectors(array[,] complex a) {
+    return to_array_2d(eigenvectors_sym(qvr_lower_hermitian(a)));
+  }
+  // A function of a Hermitian positive-definite matrix applies it to the
+  // eigenvalues in the eigenbasis.
+  complex_matrix qvr_spectral(complex_matrix h, vector values) {
+    complex_matrix[rows(h), cols(h)] basis = eigenvectors_sym(h);
+    return diag_post_multiply(basis, values) * basis';
+  }
+  real qvr_logdet_pd(array[,] complex a) {
+    return sum(log(qvr_hermitian_values(qvr_lower_hermitian(a))));
+  }
+  array[,] complex qvr_logm_spd(array[,] complex a) {
+    complex_matrix[size(a), size(a)] h = qvr_lower_hermitian(a);
+    return to_array_2d(qvr_spectral(h, log(qvr_hermitian_values(h))));
+  }
+  array[,] complex qvr_sqrtm_spd(array[,] complex a) {
+    complex_matrix[size(a), size(a)] h = qvr_lower_hermitian(a);
+    return to_array_2d(qvr_spectral(h, sqrt(qvr_hermitian_values(h))));
+  }
+  array[,] complex qvr_powm_spd(array[,] complex a, real p) {
+    complex_matrix[size(a), size(a)] h = qvr_lower_hermitian(a);
+    return to_array_2d(qvr_spectral(h, pow(qvr_hermitian_values(h), p)));
+  }
+  array[] real qvr_svdvals(array[,] complex a) {
+    return to_array_1d(singular_values(to_matrix(a)));
+  }
+  // An orthonormal basis of the whole space whose leading columns are the
+  // orthonormal columns of u: u, then the eigenvectors of the projection
+  // onto u's orthogonal complement whose eigenvalue is one, which span
+  // that complement.
+  complex_matrix qvr_completed(complex_matrix u) {
+    int m = rows(u);
+    int k = cols(u);
+    if (k == m) {
+      return u;
+    }
+    complex_matrix[m, m] projection = -u * u';
+    for (i in 1:m) {
+      projection[i, i] += 1;
+    }
+    return append_col(u, eigenvectors_sym(projection)[:, (k + 1):m]);
+  }
+  array[,] complex qvr_svd_u(array[,] complex a, int full) {
+    complex_matrix[size(a), min(size(a), size(a[1]))] u = svd_U(to_matrix(a));
+    if (full) {
+      return to_array_2d(qvr_completed(u));
+    }
+    return to_array_2d(u);
+  }
+  array[] real qvr_svd_s(array[,] complex a, int full) {
+    return to_array_1d(singular_values(to_matrix(a)));
+  }
+  array[,] complex qvr_svd_v(array[,] complex a, int full) {
+    complex_matrix[size(a[1]), min(size(a), size(a[1]))] v = svd_V(to_matrix(a));
+    if (full) {
+      return to_array_2d(qvr_completed(v));
+    }
+    return to_array_2d(v);
+  }
+  complex_matrix qvr_pseudo_inverse(complex_matrix a, real rtol) {
+    vector[min(rows(a), cols(a))] s = singular_values(a);
+    vector[num_elements(s)] kept = rep_vector(0, num_elements(s));
+    for (k in 1:num_elements(s)) {
+      if (s[k] > rtol * s[1]) {
+        kept[k] = 1 / s[k];
+      }
+    }
+    return diag_post_multiply(svd_V(a), kept) * svd_U(a)';
+  }
+  array[,] complex qvr_pinv(array[,] complex a, real rtol, int hermitian) {
+    if (hermitian) {
+      return to_array_2d(qvr_pseudo_inverse(qvr_lower_hermitian(a), rtol));
+    }
+    return to_array_2d(qvr_pseudo_inverse(to_matrix(a), rtol));
+  }
+  array[] complex qvr_lstsq(array[,] complex a, array[] complex b, real rtol) {
+    return to_array_1d(qvr_pseudo_inverse(to_matrix(a), rtol) * to_vector(b));
+  }
+  array[,] complex qvr_lstsq(array[,] complex a, array[,] complex b, real rtol) {
+    return to_array_2d(qvr_pseudo_inverse(to_matrix(a), rtol) * to_matrix(b));
+  }
+  int qvr_matrix_rank(array[,] complex a, real rtol) {
+    vector[min(size(a), size(a[1]))] s = singular_values(to_matrix(a));
+    int rank = 0;
+    for (k in 1:num_elements(s)) {
+      if (s[k] > rtol * s[1]) {
+        rank += 1;
+      }
+    }
+    return rank;
+  }
+  real qvr_vector_norm(array[] complex v, real p) {
+    return qvr_vector_norm(to_array_1d(abs(to_vector(v))), p);
+  }
+  real qvr_matrix_norm(array[,] complex a, int order) {
+    complex_matrix[size(a), size(a[1])] m = to_matrix(a);
+    if (order == 2 || order == 5 || order == 6) {
+      vector[min(rows(m), cols(m))] s = singular_values(m);
+      if (order == 2) {
+        return sum(s);
+      }
+      return order == 5 ? s[1] : s[num_elements(s)];
+    }
+    return qvr_norm_of(abs(m), order);
+  }
+
   // The partial complex operations, rejected where the reference
   // machine refuses them.
   complex qvr_div_complex(complex a, complex b) {

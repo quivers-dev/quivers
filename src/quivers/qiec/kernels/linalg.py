@@ -1823,6 +1823,7 @@ def _native(
     codes: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (),
     numeric: tuple[str, ...] = (),
     fields: tuple[tuple[str, ...], ...] = (),
+    real_operands: bool = False,
 ) -> KernelNative:
     """A native spelling.
 
@@ -1853,6 +1854,8 @@ def _native(
     fields : tuple[tuple[str, ...], ...]
         For a record result on a target whose calls have one result, the
         function computing each declared output, in declared order.
+    real_operands : bool
+        Whether the function takes real operands only.
 
     Returns
     -------
@@ -1872,6 +1875,7 @@ def _native(
         codes=codes,
         numeric=numeric,
         fields=fields,
+        real_operands=real_operands,
     )
 
 
@@ -1903,6 +1907,7 @@ def _helper(
     codes: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (),
     numeric: tuple[str, ...] = (),
     fields: tuple[str, ...] = (),
+    real_on_stan: bool = False,
 ) -> KernelNative:
     """A spelling as a helper the target's runtime file defines.
 
@@ -1924,6 +1929,9 @@ def _helper(
     fields : tuple[str, ...]
         For a record kernel, its outputs, each computed by the helper
         ``qvr_<name>_<output>``.
+    real_on_stan : bool
+        Whether Stan's library computes the kernel on real matrices only,
+        so its helper takes real tables only; Julia's is generic.
 
     Returns
     -------
@@ -1937,6 +1945,7 @@ def _helper(
         codes=codes if target == "stan" else (),
         numeric=numeric,
         fields=tuple((f"qvr_{name}_{output}",) for output in fields),
+        real_operands=real_on_stan and target == "stan",
     )
 
 
@@ -1948,6 +1957,7 @@ def _both(
     codes: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (),
     numeric: tuple[str, ...] = (),
     fields: tuple[str, ...] = (),
+    real_on_stan: bool = False,
 ) -> dict[str, KernelSpelling]:
     """The Stan and Turing spellings of a kernel as runtime helpers.
 
@@ -1955,7 +1965,7 @@ def _both(
     ----------
     name : str
         The kernel.
-    ranks, positional, codes, numeric, fields
+    ranks, positional, codes, numeric, fields, real_on_stan
         As `_helper` takes them.
 
     Returns
@@ -1972,6 +1982,7 @@ def _both(
             codes=codes,
             numeric=numeric,
             fields=fields,
+            real_on_stan=real_on_stan,
         )
         for target in ("stan", "turing")
     }
@@ -2088,12 +2099,12 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "numpyro": _native("jnp", "linalg", "cholesky"),
         "edward2": _native("tf", "linalg", "cholesky"),
         "pymc": _pt("linalg", "cholesky"),
-        **_both("cholesky", (_M,)),
+        **_both("cholesky", (_M,), real_on_stan=True),
     },
     "solve": {
         "pyro": _native("torch", "linalg", "solve"),
         "pymc": _pt("linalg", "solve", ranks=(_M, ())),
-        **_both("solve", (_M, _RHS)),
+        **_both("solve", (_M, _RHS), real_on_stan=True),
     },
     "triangular_solve": {
         "pymc": _pt(
@@ -2107,12 +2118,17 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
             (_M, _RHS),
             positional=("lower", "unit_diagonal"),
             numeric=("lower", "unit_diagonal"),
+            real_on_stan=True,
         ),
     },
     "cholesky_solve": {
         "pymc": _pymc("cholesky_solve", keywords=("lower",)),
         **_both(
-            "cholesky_solve", (_M, _RHS), positional=("lower",), numeric=("lower",)
+            "cholesky_solve",
+            (_M, _RHS),
+            positional=("lower",),
+            numeric=("lower",),
+            real_on_stan=True,
         ),
     },
     "inverse": {
@@ -2122,14 +2138,14 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "pymc": _pt("linalg", "inv"),
         "bugs": _native("inverse", ranks=(_M,)),
         "jags": _native("inverse", ranks=(_M,)),
-        **_both("inverse", (_M,)),
+        **_both("inverse", (_M,), real_on_stan=True),
     },
     "det": {
         "pyro": _native("torch", "linalg", "det"),
         "numpyro": _native("jnp", "linalg", "det"),
         "edward2": _native("tf", "linalg", "det"),
         "pymc": _pt("linalg", "det"),
-        **_both("det", (_M,)),
+        **_both("det", (_M,), real_on_stan=True),
     },
     "logdet_pd": {
         "pyro": _native("torch", "logdet"),
@@ -2165,7 +2181,7 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "numpyro": _native("jnp", "linalg", "slogdet", outputs=(0, 1)),
         "edward2": _native("tf", "linalg", "slogdet", outputs=(0, 1)),
         "pymc": _pt("linalg", "slogdet", outputs=(0, 1)),
-        **_both("slogdet", (_M,), fields=("sign", "logabs")),
+        **_both("slogdet", (_M,), fields=("sign", "logabs"), real_on_stan=True),
     },
     "eigh": {
         "pyro": _native("torch", "linalg", "eigh", outputs=(0, 1)),
@@ -2188,6 +2204,7 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
             positional=("mode",),
             codes=(("mode", _MODE_CODES),),
             fields=("q", "r"),
+            real_on_stan=True,
         ),
     },
     "pinv": {
@@ -2224,14 +2241,14 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
         "pyro": _native("torch", "linalg", "matrix_power", keywords=(("n", "n"),)),
         "numpyro": _native("jnp", "linalg", "matrix_power", keywords=(("n", "n"),)),
         "pymc": _pt("linalg", "matrix_power", keywords=(("n", "n"),), ranks=(_M,)),
-        **_both("matrix_power", (_M,), positional=("n",)),
+        **_both("matrix_power", (_M,), positional=("n",), real_on_stan=True),
     },
     "expm": {
         "pyro": _native("torch", "linalg", "matrix_exp"),
         "numpyro": _native("jsl", "expm", module=_JAX_SCIPY_LINALG),
         "edward2": _native("tf", "linalg", "expm"),
         "pymc": _pt("linalg", "expm"),
-        **_both("expm", (_M,)),
+        **_both("expm", (_M,), real_on_stan=True),
     },
     "logm_spd": {"pymc": _pymc("logm_spd"), **_both("logm_spd", (_M,))},
     "sqrtm_spd": {"pymc": _pymc("sqrtm_spd"), **_both("sqrtm_spd", (_M,))},
@@ -2248,7 +2265,13 @@ _SPELLINGS: dict[str, dict[str, KernelSpelling]] = {
     },
     "cond": {
         "pymc": _pymc("cond", keywords=("ord",)),
-        **_both("cond", (_M,), positional=("ord",), codes=(("ord", _ORDER_CODES),)),
+        **_both(
+            "cond",
+            (_M,),
+            positional=("ord",),
+            codes=(("ord", _ORDER_CODES),),
+            real_on_stan=True,
+        ),
     },
 }
 

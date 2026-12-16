@@ -408,7 +408,7 @@ def test_the_rendered_pymc_model_scores_as_the_reference_machine():
     )
     assert reference.log_joint is not None
     assert float(joint({"scale_log__": np.log(_S)})) == pytest.approx(
-        float(reference.log_joint), rel=1e-10
+        float(reference.log_joint), rel=_PYMC_RTOL, abs=0.0
     )
 
 
@@ -660,16 +660,23 @@ def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
         torch.testing.assert_close(got, want, rtol=1e-10, atol=1e-10, msg=call)
 
 
-def _pymc_minus_reference(
-    source: str, replaced: dict[str, Callable[..., TensorVariable]] | None = None
-) -> float:
-    """The PyMC log joint of a program less the reference machine's.
+#: The relative tolerance of a PyMC log joint against the reference
+#: machine's: the matrices have condition numbers below 1e1 and the joints
+#: are sums of a few dozen terms near 1e1, so the two agree to a few units
+#: in the last place of the joint (measured at most 4).
+_PYMC_RTOL = 2e-15
 
-    PyMC's normal density differs from Torch's by a few parts in 1e9 per
-    observation, independently of the mean, so a kernel is checked by
-    comparing this difference with the same difference for a program whose
-    mean calls no kernel. ``replaced`` substitutes runtime helpers after the
-    module is executed, to prove the comparison rejects a wrong one.
+
+def _pymc_joints(
+    source: str,
+    replaced: dict[str, Callable[..., TensorVariable]] | None = None,
+    edit: Callable[[str], str] | None = None,
+) -> tuple[float, float]:
+    """The PyMC log joint of a program and the reference machine's.
+
+    ``replaced`` substitutes runtime helpers after the module is executed,
+    and ``edit`` rewrites the rendered module before it is executed, each to
+    prove the comparison rejects a wrong module.
     """
     namespace: dict[
         str, Callable[..., pymc.Model] | Callable[..., TensorVariable] | ModuleType
@@ -677,7 +684,8 @@ def _pymc_minus_reference(
         "pymc": pymc,
         "np": np,
     }
-    exec(_rendered(transpile(parse(source), target="pymc")), namespace)
+    rendered = _rendered(transpile(parse(source), target="pymc"))
+    exec(edit(rendered) if edit is not None else rendered, namespace)
     namespace.update(replaced or {})
     build = namespace["build_model"]
     assert callable(build)
@@ -692,7 +700,13 @@ def _pymc_minus_reference(
         seed=0,
     )
     assert reference.log_joint is not None
-    return joint - float(reference.log_joint)
+    return joint, float(reference.log_joint)
+
+
+def _agrees(joints: tuple[float, float]) -> bool:
+    """Whether a PyMC joint is the reference's to `_PYMC_RTOL`."""
+    joint, reference = joints
+    return abs(joint - reference) <= _PYMC_RTOL * abs(reference)
 
 
 _COMPOSED = """
@@ -713,7 +727,7 @@ _ORDERS = ("fro", "nuc", "1", "-1", "2", "-2", "inf", "-inf")
 #: Programs calling the kernels PyMC computes by composing PyTensor functions
 #: in its runtime file, each inside an expression.
 _COMPOSED_BODIES = {
-    "control": "let m = scale * v",
+    "plain": "let m = scale * v",
     "adjoint_outer": "let m = matmul(adjoint(covariance), v) + matmul(outer(v, v), v)",
     "logdet_rank": (
         "let m = logdet_pd(covariance) * v + real(matrix_rank(covariance, 1e-10)) * v"
@@ -752,28 +766,16 @@ _COMPOSED_BODIES = {
 }
 
 
-@pytest.mark.parametrize("name", sorted(set(_COMPOSED_BODIES) - {"control"}))
+@pytest.mark.parametrize("name", sorted(_COMPOSED_BODIES))
 def test_the_composed_pymc_kernels_score_as_the_reference_machine(name):
-    # The control's difference is subtracted, so what remains is the
-    # kernels' own disagreement: the matrices have condition numbers below
-    # 1e1 and the joints are sums of a few dozen terms near 1e1, so 1e-11
-    # is several hundred units in the last place.
-    control = _pymc_minus_reference(
-        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
-    )
-    difference = _pymc_minus_reference(
-        _COMPOSED.replace("{body}", _COMPOSED_BODIES[name])
-    )
-    assert abs(difference - control) < 1e-11
+    joints = _pymc_joints(_COMPOSED.replace("{body}", _COMPOSED_BODIES[name]))
+    assert _agrees(joints), joints
 
 
 def test_the_comparison_rejects_a_helper_computing_another_norm():
-    # The same comparison with the matrix-norm helper replaced by one that
-    # returns the Frobenius norm whatever the order.
-    control = _pymc_minus_reference(
-        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
-    )
-    difference = _pymc_minus_reference(
+    # The matrix-norm helper replaced by one that returns the Frobenius norm
+    # whatever the order.
+    joints = _pymc_joints(
         _COMPOSED.replace("{body}", _COMPOSED_BODIES["matrix_norm"]),
         replaced={
             "_qvr_linalg_matrix_norm": lambda a, ord="fro": pymc.pytensorf.pt.sqrt(
@@ -781,7 +783,20 @@ def test_the_comparison_rejects_a_helper_computing_another_norm():
             )
         },
     )
-    assert abs(difference - control) > 1e-3
+    assert not _agrees(joints), joints
+
+
+def test_the_comparison_rejects_a_single_precision_scale():
+    # The observation's scale as a single-precision constant, which PyTensor
+    # makes of a bare `0.5`: its logarithm is then single precision, and the
+    # joint moves by about 2e-9 per observation.
+    rendered_scale = "sigma=pymc.floatX(0.5)"
+    source = _COMPOSED.replace("{body}", _COMPOSED_BODIES["plain"])
+    assert rendered_scale in _rendered(transpile(parse(source), target="pymc"))
+    joints = _pymc_joints(
+        source, edit=lambda text: text.replace(rendered_scale, "sigma=0.5")
+    )
+    assert not _agrees(joints), joints
 
 
 #: Every kernel called inside an expression, as a square table over one axis
@@ -898,15 +913,12 @@ def test_a_kernel_result_passed_to_an_unbatched_function_is_bound_first(target):
 def test_the_lifted_calls_score_on_pymc_as_the_reference_machine():
     # The two programs whose calls Stan and Turing bind to names first,
     # executed where the calls stay in place and where they are bound.
-    control = _pymc_minus_reference(
-        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
-    )
     for body in (
         "let m = det(covariance) * v",
         "let m = trace(transpose(covariance)) * v",
     ):
-        difference = _pymc_minus_reference(_COMPOSED.replace("{body}", body))
-        assert abs(difference - control) < 1e-11, body
+        joints = _pymc_joints(_COMPOSED.replace("{body}", body))
+        assert _agrees(joints), (body, joints)
 
 
 @pytest.mark.parametrize("target", ["stan", "turing"])
@@ -980,10 +992,121 @@ def test_a_kernel_call_as_a_family_argument_is_bound_first(target):
 
 
 def test_a_kernel_family_argument_scores_on_pymc_as_the_reference_machine():
-    control = _pymc_minus_reference(
-        _COMPOSED.replace("{body}", _COMPOSED_BODIES["control"])
-    )
     source = _COMPOSED.replace("{body}", "let m = v").replace(
         "loc=m", "loc=solve(covariance, v)"
     )
-    assert abs(_pymc_minus_reference(source) - control) < 1e-11
+    joints = _pymc_joints(source)
+    assert _agrees(joints), joints
+
+
+@pytest.mark.parametrize("target", ["stan", "turing"])
+def test_a_kernel_call_reading_a_mapped_name_is_refused(target):
+    # The call reads the map's parameter, which only the map binds, so it
+    # cannot be bound to a name of its own before the expression.
+    source = """
+object Resp : FinSet 3
+
+program model(batch : Real[Fin 3, Fin 2, Fin 2]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let mu = map([0, 1, 2], i -> det(batch[i])) * scale
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+"""
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(parse(source), target=target)
+    assert any(
+        f"let-expr:builtin:det: {target} computes 'det' whole, as the whole value "
+        "of a binding, and the call reads a name its expression binds" in kind
+        for kind in refusal.value.kinds
+    ), refusal.value.kinds
+
+
+_COMPLEX_OPERANDS = """
+object Resp : FinSet 3
+
+program model(left : Real[Fin 3, Fin 3], v : Real[Fin 3]) : Resp -> Resp
+    let scale <- sample HalfNormal(scale=1.0)
+    let z = complex(left, scale * transpose(left))
+    let w = complex(v, scale * v)
+    {body}
+    observe y : Resp <- Normal(loc=mu, scale=0.5)
+    return y
+
+export model
+"""
+
+#: Calls on complex tables that Stan computes through its complex Hermitian
+#: eigendecomposition and singular value decomposition.
+_STAN_COMPLEX_BODIES = (
+    "let e = eigh(z)\n    let mu = e.values + eigvalsh(z) + re(diagonal(e.vectors))",
+    "let f = svd(z, full=true)\n"
+    "    let mu = f.s + svdvals(z) + re(diagonal(f.u)) + re(diagonal(f.v))",
+    "let mu = re(diagonal(logm_spd(z))) + re(diagonal(sqrtm_spd(z)))"
+    " + re(diagonal(powm_spd(z, 0.5))) + logdet_pd(z) * v",
+    "let mu = re(diagonal(pinv(z, 1e-10))) + re(diagonal(pinv(z, 1e-10, hermitian=true)))"
+    " + re(lstsq(z, w, 1e-10)) + real(matrix_rank(z, 1e-10)) * v",
+    'let mu = (vector_norm(w, ord="0.5") + matrix_norm(z, ord="nuc")'
+    ' + matrix_norm(z, ord="-inf") + matrix_norm(z)) * v',
+)
+
+
+@pytest.mark.parametrize("body", _STAN_COMPLEX_BODIES)
+def test_stan_spells_the_spectral_kernels_on_complex_tables(body, tmp_path):
+    rendered = _rendered(
+        transpile(parse(_COMPLEX_OPERANDS.replace("{body}", body)), target="stan")
+    )
+    path = tmp_path / "model.stan"
+    path.write_text(rendered)
+    result = subprocess.run(
+        [require_tool("stanc"), "--info", str(path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+#: A call of each kernel Stan's library computes on real matrices only.
+_STAN_REAL_ONLY = {
+    "solve": "re(solve(z, w))",
+    "inverse": "re(diagonal(inverse(z)))",
+    "det": "re(det(z)) * v",
+    "cholesky": "re(diagonal(cholesky(z)))",
+    "cond": "cond(z) * v",
+    "qr": "re(diagonal(qr(z).r))",
+    "expm": "re(diagonal(expm(z)))",
+    "matrix_power": "re(diagonal(matrix_power(z, n=2)))",
+    "slogdet": "slogdet(z).logabs * v",
+    "triangular_solve": "re(triangular_solve(z, w, lower=true))",
+    "cholesky_solve": "re(cholesky_solve(z, w))",
+}
+
+
+def test_the_real_only_stan_helpers_are_the_declared_ones():
+    declared = {
+        name
+        for name, spec in TENSOR_KERNELS.items()
+        if spec.family == "linalg"
+        and isinstance(spelling := spec.spelling("stan"), KernelNative)
+        and spelling.real_operands
+    }
+    assert declared == set(_STAN_REAL_ONLY)
+
+
+@pytest.mark.parametrize("name", sorted(_STAN_REAL_ONLY))
+def test_stan_refuses_a_complex_operand_of_a_real_only_helper(name):
+    source = _COMPLEX_OPERANDS.replace("{body}", f"let mu = {_STAN_REAL_ONLY[name]}")
+    with pytest.raises(UnsupportedConstruct) as refusal:
+        transpile(parse(source), target="stan")
+    assert any(
+        f"let-expr:builtin:{name}:" in kind
+        and f"as the library computes {name!r} on real matrices only, and the "
+        "call passes"
+        in kind
+        and "as a Complex tensor" in kind
+        for kind in refusal.value.kinds
+    ), refusal.value.kinds
+    # Turing's helpers are generic over the field.
+    transpile(parse(source), target="turing")
