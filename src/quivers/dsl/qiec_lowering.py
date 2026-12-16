@@ -162,7 +162,7 @@ from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.dsl.kernel_options import literal_option
 from quivers.qiec.kernels.axis import AXIS_FORMS
 from quivers.qiec.kinds import DATA_ROW
-from quivers.qiec.tensor_kernels import KernelTypeError, KernelTyping
+from quivers.qiec.tensor_kernels import KernelTypeError, KernelTyping, broadcast_batch
 from quivers.qiec.terms import Apply, KernelOptionValue, Lambda
 from quivers.qiec.module import row_theory
 from quivers.qiec.hefty import (
@@ -7995,13 +7995,11 @@ class _Elaborator(
     ) -> Value:
         """Lower ``matmul(a, b)`` to sums of products over the shared axis.
 
-        ``a`` has one or more axes and ``b`` one or two; the last axis of
-        ``a`` and the first of ``b`` have one extent and are summed over.
-        The result has the leading axes of ``a`` followed by the second
-        axis of ``b`` when it has one: a matrix times a vector is a
-        vector, a vector times a matrix a vector, a vector times a vector
-        a number, and each row of a tensor of any rank is multiplied
-        alike.
+        The last axis of ``a`` is summed against the row axis of
+        ``b``, or its only axis when it is a vector. A right operand
+        with batch axes joins the operands' batch prefixes from the
+        right. A vector or matrix on the right instead acts on every
+        row of ``a``.
 
         Parameters
         ----------
@@ -8024,8 +8022,8 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If the arity is wrong, an operand is not a tensor of reals of
-            an admitted rank, or the contracted extents differ.
+            If the arity is wrong, an operand is not a tensor of numbers,
+            or the contracted or shared batch axes differ.
         """
         if len(arguments) != 2:
             self._fail(
@@ -8034,7 +8032,7 @@ class _Elaborator(
                 code="qiec-primitive",
             )
         left_field, left = self._field_tensor(authored, 0, types[0])
-        right_field, right = self._field_tensor(authored, 1, types[1], (1, 2))
+        right_field, right = self._field_tensor(authored, 1, types[1])
         field = COMPLEX if COMPLEX in (left_field, right_field) else REAL
         arguments = tuple(
             self._converted(
@@ -8044,16 +8042,23 @@ class _Elaborator(
                 zip(arguments, types, strict=True)
             )
         )
-        if left[-1] != right[0]:
+        right_batch = right[:-2]
+        left_batch = left[:-2] if right_batch else ()
+        contracted = right[len(right_batch)]
+        if left[-1] != contracted:
             self._fail(
                 authored,
                 f"matmul sums the last axis of its first argument, of extent "
-                f"{render_static(left[-1])}, against the first axis of its "
-                f"second, of extent {render_static(right[0])}; they differ",
+                f"{render_static(left[-1])}, against its second argument's "
+                f"contracted axis, of extent {render_static(contracted)}; they differ",
                 code="qiec-primitive",
             )
+        try:
+            batch = broadcast_batch("matmul", left_batch, right_batch)
+        except KernelTypeError as error:
+            self._fail(authored, str(error), code="qiec-primitive")
         return self._finite_contraction(
-            authored, arguments, left, right, context, path, field=field
+            authored, arguments, left, right, context, path, field=field, batch=batch
         )
 
     def _lower_arrow_operation(
@@ -8222,6 +8227,7 @@ class _Elaborator(
         *,
         noisy_or: bool = False,
         field: TypeExpr = REAL,
+        batch: tuple[IndexTerm, ...] = (),
     ) -> Value:
         """Contract compatible tensors of one field over one positional axis.
 
@@ -8232,8 +8238,8 @@ class _Elaborator(
         arguments : tuple[Value, ...]
             The two operands, both of the field.
         left, right : tuple[IndexTerm, ...]
-            Their axes; the last of ``left`` is summed against the first of
-            ``right``.
+            Their axes; the last of ``left`` is summed against the row
+            axis of ``right``, after any right batch prefix.
         context : CheckContext
             Value bindings in scope.
         path : tuple[str | int, ...]
@@ -8242,6 +8248,9 @@ class _Elaborator(
             Whether the join is the noisy-or of a fuzzy rule (``Real`` only).
         field : TypeExpr
             The operands' element type, ``Real`` or ``Complex``.
+        batch : tuple[IndexTerm, ...]
+            The checked, right-aligned batch prefix when the right operand
+            is batched.
 
         Returns
         -------
@@ -8281,21 +8290,31 @@ class _Elaborator(
             taken.add(name)
             return Local(name=name, type=INT)
 
-        leading = left[:-1]
+        left_batch = max(0, len(left) - 2) if batch else 0
+        right_batch = max(0, len(right) - 2)
+        leading = (*batch, *left[left_batch:-1])
         lead_binders = [fresh(f"row{axis}") for axis in range(len(leading))]
         row: Value = a
-        for axis, binder in enumerate(lead_binders):
+        for axis, binder in enumerate(lead_binders[len(batch) - left_batch :]):
             row = Gather(
                 value=row,
                 index=Var(local=binder),
                 result_type=tensor_type(field, left[axis + 1 :]),
             )
+        for axis, binder in enumerate(
+            lead_binders[len(batch) - right_batch : len(batch)]
+        ):
+            b = Gather(
+                value=b,
+                index=Var(local=binder),
+                result_type=tensor_type(field, right[axis + 1 :]),
+            )
         inner = fresh("inner")
-        column = fresh("column") if len(right) == 2 else None
+        column = fresh("column") if len(right) >= 2 else None
         right_entry: Value = Gather(
             value=b,
             index=Var(local=inner),
-            result_type=field if column is None else tensor_type(field, right[1:]),
+            result_type=field if column is None else tensor_type(field, right[-1:]),
         )
         if column is not None:
             right_entry = Gather(
@@ -8312,10 +8331,10 @@ class _Elaborator(
         )
         trailing: tuple[IndexTerm, ...] = ()
         if column is not None:
-            trailing = (right[1],)
+            trailing = (right[-1],)
             body = Comprehension(
                 binder=column,
-                extent=right[1],
+                extent=right[-1],
                 body=body,
                 result_type=tensor_type(field, trailing),
             )

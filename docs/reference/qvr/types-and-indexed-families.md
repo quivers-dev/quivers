@@ -486,7 +486,7 @@ of fixed shape `map`, `fold`, `length`, and `logsumexp_over`.
 | `slice(v, start, length)` | keep `length` entries of the last axis, or the one `axis=k` names, from `start`, an `Int` literal or one computed at run time and checked before any entry is read |
 | `select(c, a, b)` | `a` where the `Bool` `c` holds and `b` elsewhere, entry by entry, with both evaluated |
 | `real(c)`, `int(c)` | read a `Bool` as one or zero |
-| `matmul(a, b)` | sum the last axis of `a` against the first axis of a vector or matrix `b` |
+| `matmul(a, b)` | sum the last axis of `a` against the row axis of `b`, or its only axis for a vector |
 | `cholesky(a)` | the lower Cholesky factor of each symmetric positive-definite matrix in the last two axes of a real tensor |
 | `solve`, `inverse`, `eigh`, `svd`, `qr`, `expm`, ... | the [dense linear-algebra builtins](linear-algebra.md), batched over leading axes |
 | `layer_norm(v)`, `rms_norm(v)` | normalize each row along the last axis, with an optional real `eps` |
@@ -507,16 +507,16 @@ With bound integer index tensors of the same shape, pointwise selection
 such as `matrix[rows, columns]` can use one Torch indexing operation.
 Index checks preserve the error reported by the checked evaluator.
 
-The Torch evaluator uses a dense matrix product for compatible floating-point
-operands of `matmul`, including batched left operands. The result keeps the
-run's dtype and device, and gradients pass through both operands. Fused
-floating-point arithmetic can round differently from scalar sums of products.
-Exact rational evaluation and empty contractions use the scalar rules.
+For matrix operands of `matmul`, the leading axes form the batch and the
+last two axes are rows and columns. Batch axes align from the right and
+must have matching index sorts where both operands carry them. An operand
+with fewer batch axes is reused along the missing outer axes.
 
-For matrices stored in equally shaped batches, write
-`for i : Fin N. matmul(a[i], b[i])` to multiply the matrix pairs. The Torch
-evaluator can perform the checked comprehension as one batched product
-when it covers the full batch axes of both bound tensors.
+The Torch evaluator uses a dense matrix product for compatible real and
+complex operands of `matmul`. The result keeps the run's dtype and device,
+and gradients pass through both operands. Fused floating-point arithmetic
+can round differently from scalar sums of products. Exact rational
+evaluation and empty contractions use the scalar rules.
 
 `traverse` is computation syntax, not a pure value. The collection forms and their restrictions
 are specified in [Finite collection expressions](collection-expressions.qvr.md), and every primitive is
