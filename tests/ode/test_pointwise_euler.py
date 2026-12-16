@@ -63,7 +63,12 @@ def _score(
     draw: torch.Tensor,
     response: torch.Tensor,
 ) -> torch.Tensor:
-    values = dict(zip(("theta", "sigma", "x0", "ts", "noise"), points, strict=True))
+    values: dict[str, torch.Tensor] = {
+        name: value
+        for name, value in zip(
+            ("theta", "sigma", "x0", "ts", "noise"), points, strict=True
+        )
+    }
     values.update(w=draw, y=response)
     return model.log_joint(draw.new_zeros(1, 1), values).squeeze()
 
@@ -164,9 +169,16 @@ def test_native_euler_replays_new_inputs_and_differentiates(
     expected_gradient = torch.autograd.grad(expected, replay, create_graph=True)
     torch.testing.assert_close(gradient, expected_gradient, rtol=1e-11, atol=1e-11)
     torch.testing.assert_close(
-        torch.autograd.grad(sum(term.square().sum() for term in gradient), replay),
         torch.autograd.grad(
-            sum(term.square().sum() for term in expected_gradient), replay
+            sum((term.square().sum() for term in gradient), actual.new_zeros(())),
+            replay,
+        ),
+        torch.autograd.grad(
+            sum(
+                (term.square().sum() for term in expected_gradient),
+                expected.new_zeros(()),
+            ),
+            replay,
         ),
         rtol=1e-11,
         atol=1e-11,
