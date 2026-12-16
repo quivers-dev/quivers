@@ -438,6 +438,19 @@ def test_data_checks_under_many_positions_abort_the_run():
         map_positions(statistic, positions)
 
 
+@pytest.mark.parametrize("outside", [-1, 5])
+def test_a_gathered_position_out_of_range_aborts_under_many_positions(outside: int):
+    value = torch.arange(5.0)
+
+    def statistic(point: torch.Tensor) -> torch.Tensor:
+        return K.gather(value, point, -1).sum()
+
+    inside = map_positions(statistic, torch.tensor([[0, 4], [2, 3]]))
+    assert inside.values.tolist() == [4.0, 5.0]
+    with pytest.raises(K.TensorKernelAbort):
+        map_positions(statistic, torch.tensor([[0, 4], [2, outside]]))
+
+
 def test_repeated_median_fixture():
     """Siegel's repeated median: slope 1 and intercept 0 on an outlier."""
     x = torch.tensor([0.0, 1.0, 2.0, 3.0, 4.0], dtype=torch.float64)

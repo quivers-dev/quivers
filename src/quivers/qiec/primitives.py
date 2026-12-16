@@ -320,13 +320,10 @@ def _refuse_new_nan(
     ValueError
         If an entry is NaN and no argument entry it reads is.
     """
-    inherited = torch.zeros_like(result, dtype=torch.bool)
+    new = torch.isnan(result)
     for argument in arguments:
-        inherited = inherited | torch.isnan(argument)
-    demand(
-        ~torch.isnan(result) | inherited,
-        lambda: ValueError(f"{name} is applied outside its domain"),
-    )
+        new = new & ~torch.isnan(argument)
+    demand(~new, lambda: ValueError(f"{name} is applied outside its domain"))
     return result
 
 

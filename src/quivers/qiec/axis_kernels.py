@@ -162,8 +162,10 @@ def _within(
         When a position is outside the range.
     """
     if depends_on_position(index):
-        _abort_unless((index >= low) & (index <= high), code, message)
-        return index.clamp(low, high)
+        # an entry is in range exactly when clamping leaves it unchanged
+        clamped = index.clamp(low, high)
+        _abort_unless(clamped == index, code, message)
+        return clamped
     if index.numel() > 0:
         least, greatest = torch.aminmax(index)
         _abort_unless((least >= low) & (greatest <= high), code, message)
@@ -903,7 +905,11 @@ def compact(
     entries = int(mask.shape[-1])
     leading = tuple(mask.shape[:-1])
     trailing = tuple(values.shape[mask.dim() :])
-    slots = torch.arange(capacity, device=mask.device)
+    slots = torch.arange(
+        capacity,
+        device=mask.device,
+        dtype=torch.int32 if capacity < 2**31 else torch.int64,
+    )
     if entries == 0:
         kept = mask.new_zeros(leading, dtype=torch.long)
         shape = (*leading, capacity, *trailing)
@@ -911,25 +917,37 @@ def compact(
     # Each kept entry's slot is the number of kept entries before it; a
     # dropped entry is written to one spare slot past the capacity, which
     # the result leaves out.
-    rank = torch.cumsum(mask, dim=-1)
-    kept = rank[..., -1]
+    # The ranks become the slots in place: no other tensor of the entries'
+    # length is made but the result.
+    slot = torch.cumsum(mask, dim=-1)
+    kept = slot[..., -1].clone()
     _abort_unless(
         kept <= capacity,
         "tensor-compact:capacity",
         f"more entries are kept than a capacity of {capacity} holds",
     )
-    slot = torch.where(mask, rank - 1, capacity)
+    slot.sub_(1).masked_fill_(~mask, capacity)
     if depends_on_position(slot):
         slot = slot.clamp(max=capacity)
     rows = math.prod(leading)
-    flat_slot = slot.reshape(rows, entries)
-    row = torch.arange(rows, device=mask.device).unsqueeze(-1).expand(rows, entries)
-    flat = values.reshape(rows, entries, *trailing)
-    placed = flat.new_zeros((rows, capacity + 1, *trailing)).index_put(
-        (row, flat_slot), flat
+    flat_slot = slot.reshape(rows * entries)
+    if rows > 1:
+        # Row r's slots follow the capacity + 1 slots of the rows before it.
+        flat_slot = (
+            flat_slot.view(rows, entries)
+            .add_(torch.arange(rows, device=mask.device).unsqueeze(-1) * (capacity + 1))
+            .view(rows * entries)
+        )
+    flat = values.reshape(rows * entries, *trailing)
+    placed = flat.new_zeros((rows * (capacity + 1), *trailing)).index_add_(
+        0, flat_slot, flat
     )
-    result = placed.narrow(1, 0, capacity).reshape(*leading, capacity, *trailing)
-    return result, kept, slots < kept.unsqueeze(-1)
+    result = placed.view(rows, capacity + 1, *trailing).narrow(1, 0, capacity)
+    return (
+        result.reshape(*leading, capacity, *trailing),
+        kept,
+        slots < kept.unsqueeze(-1),
+    )
 
 
 def runs(
