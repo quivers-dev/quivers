@@ -42,7 +42,7 @@ def _identity(value: Tensor) -> Tensor:
     return value
 
 
-def _distinct_entries(value: Tensor) -> Tensor:
+def distinct_entries(value: Tensor) -> Tensor:
     """The entries of a value, each held once.
 
     An axis a value is broadcast along (stride zero) repeats one entry,
@@ -88,7 +88,7 @@ def positive_parameter(value: Tensor) -> Tensor:
         If any entry is nonpositive or NaN.
     """
     reject_unless(
-        _distinct_entries(value) > 0,
+        distinct_entries(value) > 0,
         lambda: ValueError("an inline positive parameter must be greater than zero"),
     )
     return value
@@ -120,7 +120,7 @@ def _validate_parameter(
         If any entry violates the constraint.
     """
     reject_unless(
-        constraint.check(_distinct_entries(value)),
+        constraint.check(distinct_entries(value)),
         lambda: ValueError(
             description or f"inline parameter must satisfy {constraint}"
         ),

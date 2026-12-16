@@ -40,7 +40,8 @@ from collections.abc import Callable, Mapping, Sequence
 import torch
 import torch.distributions as D
 from torch.distributions import constraints as _constraints
-from quivers._positions import demand
+from torch.distributions.utils import lazy_property
+from quivers._positions import demand, reject_unless
 from quivers.core.objects import ProductSet, Unit
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
@@ -190,6 +191,35 @@ def _discrete_value(
     if _floating_support(support):
         return value if value.dtype.is_floating_point else value.to(floating_dtype)
     return value.long() if value.dtype.is_floating_point else value
+
+
+def _row_scalars(parameter: torch.Tensor, rows: int) -> torch.Tensor:
+    """The per-row values of a scalar parameter of width one, as ``(rows,)``.
+
+    The parameter holds either one value per row or one value every row
+    shares; its rows are read off it directly, with no block laid out and
+    sliced back.
+
+    Parameters
+    ----------
+    parameter : torch.Tensor
+        ``rows`` entries, or one.
+    rows : int
+        The row count.
+
+    Returns
+    -------
+    torch.Tensor
+        The values, shape ``(rows,)``: a view of the parameter, with a
+        shared value expanded.
+    """
+    if parameter.shape == (rows,):
+        return parameter
+    if parameter.numel() == rows:
+        return parameter.reshape(rows)
+    if parameter.dim() > 1:
+        parameter = parameter.reshape(1)
+    return parameter.expand(rows)
 
 
 def _to_event_shape(value: torch.Tensor, dist: D.Distribution) -> torch.Tensor:
@@ -1010,9 +1040,10 @@ class MixedInlineDistribution(ContinuousMorphism):
                 value = tensor.to(dtype).reshape(block.shape[0], *shape)
                 if block.shape[0] != rows:
                     value = value.expand(rows, *shape)
+            elif width == 1 and event_rank < 1:
+                value = _row_scalars(tensor.to(dtype), rows)
             else:
-                full = block if block.shape[0] == rows else block.expand(rows, width)
-                value = full[..., 0] if width == 1 and event_rank < 1 else full
+                value = block if block.shape[0] == rows else block.expand(rows, width)
             variables.append(value)
             batch_ranks.append(value.dim() - event_rank)
         return self._with_literals(
@@ -1146,7 +1177,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             The distribution the builder makes of the resolved
             parameters.
         """
-        return self._dist_builder(self._resolve_params(x))
+        return _validated_build(self._dist_builder, self._resolve_params(x))
 
     def rsample(
         self, x: torch.Tensor, sample_shape: torch.Size = torch.Size()
@@ -1203,7 +1234,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             Samples from the distribution.
         """
-        dist = self._dist_builder(params)
+        dist = _validated_build(self._dist_builder, params)
         if self._discrete:
             # Discrete samples are kept at the distribution's native
             # batch shape; downstream code unpacks as needed.
@@ -1268,7 +1299,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             As `log_prob` returns it.
         """
-        dist = self._dist_builder(params)
+        dist = _validated_build(self._dist_builder, params)
         # A discrete value is scored at its support's dtype: floating
         # for a Boolean or one-hot support, integer otherwise, whether
         # it is observed data or a draw of the site.
@@ -2059,6 +2090,71 @@ def get_inline_parameterizations(family: str) -> tuple[tuple[str, ...], ...]:
     if canonical is None:
         return ()
     return family_parameterizations(family, canonical)
+
+
+def _validated_build(
+    builder: Callable[[list[torch.Tensor]], D.Distribution],
+    params: list[torch.Tensor],
+    proven: frozenset[str] = frozenset(),
+) -> D.Distribution:
+    """Build a distribution, checking its parameters once per distinct entry.
+
+    The distribution's own constructor checks every parameter against
+    its constraint at every entry, a broadcast entry once per
+    repetition. The parameters are checked here instead, against the
+    same constraints, at each distinct entry (`distinct_entries`), and
+    the distribution keeps the validation of its values it would have
+    had.
+
+    Parameters
+    ----------
+    builder : Callable[[list[torch.Tensor]], D.Distribution]
+        The family's builder.
+    params : list[torch.Tensor]
+        One tensor per parameter.
+    proven : frozenset[str]
+        The names, among the distribution's ``arg_constraints``, of
+        parameters whose constraints are proven before the run and so
+        are not checked in it.
+
+    Returns
+    -------
+    D.Distribution
+        The distribution.
+
+    Raises
+    ------
+    ValueError
+        If a parameter violates its constraint.
+    """
+    validate = D.Distribution._validate_args
+    D.Distribution.set_default_validate_args(False)
+    try:
+        dist = builder(params)
+    finally:
+        D.Distribution.set_default_validate_args(validate)
+    if not validate:
+        return dist
+    dist._validate_args = True
+    for name, constraint in dist.arg_constraints.items():
+        if name in proven or _constraints.is_dependent(constraint):
+            continue
+        if name not in dist.__dict__ and isinstance(
+            getattr(type(dist), name, None), lazy_property
+        ):
+            continue
+        value = getattr(dist, name)
+        if not isinstance(value, torch.Tensor):
+            continue
+        reject_unless(
+            constraint.check(parameter_domains.distinct_entries(value)),
+            lambda name=name, constraint=constraint: ValueError(
+                f"Expected parameter {name} of distribution "
+                f"{type(dist).__name__} to satisfy the constraint "
+                f"{constraint!r}, but found invalid values"
+            ),
+        )
+    return dist
 
 
 def _normal_builder(params: list[torch.Tensor]) -> D.Distribution:
@@ -3254,8 +3350,6 @@ def _dynamic_distribution_arguments(arguments):
     return False
 
 
-
-
 def _static_integer(
     argument: object,
 ) -> tuple[Callable[[Sequence[torch.Tensor]], int], int]:
@@ -3289,6 +3383,7 @@ def _static_integer(
         )
     number = int(argument.value)
     return (lambda params: number), number
+
 
 def _own_event_shape(
     family: str,
@@ -3328,6 +3423,7 @@ def _own_event_shape(
         f"{family} under a pushforward fixes no event shape: none of its event "
         f"sources {record.event_sources!r} has {record.event_rank} event axes"
     )
+
 
 def _make_dynamic_operator_distribution(
     family,
@@ -3788,6 +3884,42 @@ def _gathered_width(arg: Indexed, extents: tuple[int, ...]) -> int:
     return math.prod(extents[len(arg.indices) :])
 
 
+def _custom_event_shape(codomain: AnySpace, rank: int) -> tuple[int, ...]:
+    """The extents of one value of a custom family at its codomain.
+
+    Parameters
+    ----------
+    codomain : AnySpace
+        The draw's codomain.
+    rank : int
+        The family's event rank.
+
+    Returns
+    -------
+    tuple[int, ...]
+        No extents for a scalar family; otherwise the codomain's intrinsic
+        shape, or its width.
+
+    Raises
+    ------
+    ValueError
+        If the codomain's shape does not have the family's event rank.
+    """
+    if rank == 0:
+        return ()
+    intrinsic = getattr(codomain, "intrinsic_shape", None)
+    shape = (
+        tuple(int(extent) for extent in intrinsic)
+        if intrinsic
+        else (int(getattr(codomain, "dim")),)
+    )
+    if len(shape) != rank:
+        raise ValueError(
+            f"a value of rank {rank} cannot lie in a codomain of shape {shape}"
+        )
+    return shape
+
+
 def _raw_distribution_value(
     family: str,
     arguments: Mapping[str, object],
@@ -3848,6 +3980,7 @@ def _raw_distribution_value(
                 else torch.as_tensor(value)
                 for name, value in values.items()
             },
+            event_shape=event_shape,
         )
     if family == "Truncated":
         # The normalized source wrapper is the existing restriction algebra;
@@ -4094,9 +4227,14 @@ def make_inline_distribution(
         assert families is not None
         record = families[family]
         names = record.parameter_names
+        custom_event = _custom_event_shape(codomain, record.event_rank)
 
         def custom_builder(values):
-            return families.build(family, dict(zip(names, values, strict=True)))
+            return families.build(
+                family,
+                dict(zip(names, values, strict=True)),
+                event_shape=custom_event,
+            )
 
         builders = {**builders, family: (names, custom_builder, record.discrete)}
     if family in _OPERATOR_FAMILIES:

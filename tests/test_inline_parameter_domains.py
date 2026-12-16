@@ -151,3 +151,25 @@ def test_a_broadcast_parameter_is_checked_at_its_one_entry(bad: float) -> None:
     bad_entry = torch.tensor([[1.0], [bad]]).expand(2, 50)
     with pytest.raises(ValueError, match="greater than zero"):
         param_transforms.positive_parameter(bad_entry)
+
+
+def test_a_built_distribution_checks_each_distinct_parameter_entry() -> None:
+    """Parameters are checked per distinct entry; values are still validated."""
+
+    def build(params: list[torch.Tensor]) -> distributions.Distribution:
+        return distributions.Normal(params[0], params[1])
+
+    loc = torch.zeros(3, 1).expand(3, 40)
+    built = inline._validated_build(build, [loc, torch.ones(3, 1).expand(3, 40)])
+    assert built._validate_args
+    with pytest.raises(ValueError, match="support"):
+        built.log_prob(torch.full((3, 40), math.nan))
+    with pytest.raises(ValueError, match="Expected parameter scale"):
+        inline._validated_build(
+            build, [loc, torch.tensor([[1.0], [-1.0], [1.0]]).expand(3, 40)]
+        )
+    with pytest.raises(ValueError, match="Expected parameter loc"):
+        inline._validated_build(
+            build,
+            [torch.tensor([[0.0], [math.nan], [0.0]]).expand(3, 40), torch.ones(3, 40)],
+        )
