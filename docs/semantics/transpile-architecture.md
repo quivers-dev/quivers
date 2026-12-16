@@ -194,7 +194,11 @@ class IRArgFamilyRef(IRArg):
     kind: Literal["family_ref"] = "family_ref"
 ```
 
-The IR also has `IRArgKernel` for a kernel matrix given as an argument. `Lower` wraps a scalar argument in
+The IR also has `IRArgKernel` for a kernel matrix given as an argument. A `GP` draw carries one as its
+`covariance_matrix`: the kernel's name, its length scale, amplitude and input locations as ordinary
+arguments, the number of locations and features, and the diagonal jitter. Each target writes
+$a^2 \exp(-\sum_d (x_{id} - x_{jd})^2 / 2\ell^2) + J I$ in its own array language or runtime helper,
+and BUGS and JAGS bind it as a looped relation before the draw. `Lower` wraps a scalar argument in
 `IRArgBroadcast` when the argument's constraint is `IndependentConstraint(base, n)` with $n \ge 1$, that is,
 when the family expects a vector there. Each renderer writes the broadcast in its target:
 `rep_vector(x, K)` in Stan, `jnp.full((K,), x)` in NumPyro, `torch.full((K,), x)` in Pyro,

@@ -15,7 +15,7 @@
     `UnsupportedConstruct`. The drift test compares a fresh
     measurement with the committed page.
 
-The matrix records whether `transpile(module, target=...)` returns source for each of the 11 backends. It covers 50 programs from the [examples gallery](examples/index.md) and 160 fixtures, each testing one QVR construct.
+The matrix records whether `transpile(module, target=...)` returns source for each of the 11 backends. It covers 50 programs from the [examples gallery](examples/index.md) and 162 fixtures, each testing one QVR construct.
 
 If every backend rejects a construct, reformulate the program before export. If the refusal is specific to a target, another backend may accept the program as written. Sections 2 and 3 list these cases. To look up a refusal, match its `UnsupportedConstruct.kinds` identifier prefix to a group heading.
 
@@ -35,17 +35,17 @@ For instance, `qiec:capability:search:lp_parser.run` identifies search as a capa
 
 | Backend                                               | Gallery programs | Constructs |
 |-------------------------------------------------------|------------------|------------|
-| [bugs](semantics/transpile-correctness/bugs.md)       | 16 / 50          | 73 / 160   |
-| [church](semantics/transpile-correctness/church.md)   | 18 / 50          | 95 / 160   |
-| [edward2](semantics/transpile-correctness/edward2.md) | 25 / 50          | 115 / 160  |
-| [gen](semantics/transpile-correctness/gen.md)         | 23 / 50          | 101 / 160  |
-| [jags](semantics/transpile-correctness/jags.md)       | 22 / 50          | 83 / 160   |
-| [numpyro](semantics/transpile-correctness/numpyro.md) | 26 / 50          | 129 / 160  |
-| [pymc](semantics/transpile-correctness/pymc.md)       | 25 / 50          | 111 / 160  |
-| [pyro](semantics/transpile-correctness/pyro.md)       | 26 / 50          | 132 / 160  |
-| [stan](semantics/transpile-correctness/stan.md)       | 25 / 50          | 101 / 160  |
-| [turing](semantics/transpile-correctness/turing.md)   | 23 / 50          | 105 / 160  |
-| [webppl](semantics/transpile-correctness/webppl.md)   | 25 / 50          | 106 / 160  |
+| [bugs](semantics/transpile-correctness/bugs.md)       | 16 / 50          | 74 / 162   |
+| [church](semantics/transpile-correctness/church.md)   | 18 / 50          | 95 / 162   |
+| [edward2](semantics/transpile-correctness/edward2.md) | 25 / 50          | 115 / 162  |
+| [gen](semantics/transpile-correctness/gen.md)         | 23 / 50          | 101 / 162  |
+| [jags](semantics/transpile-correctness/jags.md)       | 22 / 50          | 84 / 162   |
+| [numpyro](semantics/transpile-correctness/numpyro.md) | 26 / 50          | 129 / 162  |
+| [pymc](semantics/transpile-correctness/pymc.md)       | 25 / 50          | 111 / 162  |
+| [pyro](semantics/transpile-correctness/pyro.md)       | 26 / 50          | 132 / 162  |
+| [stan](semantics/transpile-correctness/stan.md)       | 25 / 50          | 101 / 162  |
+| [turing](semantics/transpile-correctness/turing.md)   | 23 / 50          | 105 / 162  |
+| [webppl](semantics/transpile-correctness/webppl.md)   | 25 / 50          | 106 / 162  |
 
 Each backend links to its transpilation-correctness page, which documents the structure it emits, the parameter conversions it applies, and the evidence exercised for it.
 
@@ -225,6 +225,7 @@ One minimal program per surface construct, so a `no` here isolates the construct
 | `steps/scan_cell_reads_vector`                   | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/scan_initial_binding`                     | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/scan_marginal_chain`                      | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| `steps/scan_marginal_gaussian_chain`             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/scan_outputs_all`                         | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/scan_reverse`                             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/score_step`                               | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
@@ -288,7 +289,8 @@ One minimal program per surface construct, so a `no` here isolates the construct
 | Program                          | bugs | church | edward2 | gen | jags | numpyro | pymc | pyro | stan | turing | webppl |
 |----------------------------------|------|--------|---------|-----|------|---------|------|------|------|--------|--------|
 | `axes/gp_event_axis`             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
-| `axes/matrix_kronecker`          | no   | yes    | yes     | yes | no   | yes     | yes  | yes  | yes  | yes    | yes    |
+| `axes/gp_features`               | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
+| `axes/matrix_kronecker`          | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `axes/observe_independent_array` | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | no     |
 | `axes/scalar_iid_plate`          | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `axes/scalar_implicit`           | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
@@ -430,6 +432,22 @@ Every backend reports it in the same words. `bugs` on `steps/function_self_atten
 
 ```text
 a morphism draws its parameters from a `self_attention` network, whose weights are not sites the program declares: the learned function `attn` (line 9, through attn) applies that network, whose weights are not data a target is given either, so no target can compute the value it returns. Only a `param_source=identity` function, which has no weights, transpiles.
+```
+
+### `param-source:table:mn_kernel`
+
+Refused for: `axes/matrix_kronecker`.
+
+Reported kinds:
+
+```text
+param-source:table:mn_kernel
+```
+
+Each backend words it differently; this is bugs's. `bugs` on `axes/matrix_kronecker` reports:
+
+```text
+the morphism `mn_kernel` is a kernel over a finite domain, whose parameters are read from a learned table with one row per element, and BUGS has no wire form for a table-indexed parameter map. Draw the row's parameters as sites indexed by the element, or write the step against a closed-form family.
 ```
 
 ### `qiec:capability:neural-attachment:dec`, `qiec:capability:neural-attachment:dec.nll`, `qiec:capability:neural-attachment:enc`
@@ -647,7 +665,7 @@ bugs cannot transpile this checked QIEC construct: weighted-observe:weighted
 
 ### `scan:marginal:no-lowering:cell`
 
-Refused for: `steps/scan_marginal_chain`.
+Refused for: `steps/scan_marginal_chain`, `steps/scan_marginal_gaussian_chain`.
 
 Reported kinds:
 
@@ -1210,24 +1228,6 @@ family:LKJCholesky: no BUGS target name
 
 ```text
 bugs cannot score a draw from `LKJCholesky`: no BUGS target name
-```
-
-**`family:MatrixNormal`**
-
-Refused for: `axes/matrix_kronecker`.
-
-Renders on: `church`, `edward2`, `gen`, `numpyro`, `pymc`, `pyro`, `stan`, `turing`, `webppl`.
-
-Reported kinds:
-
-```text
-family:MatrixNormal: no BUGS target name
-```
-
-`bugs` on `axes/matrix_kronecker` reports:
-
-```text
-bugs cannot score a draw from `MatrixNormal`: no BUGS target name
 ```
 
 **`family:MixtureNormal:no-free-density-term`**
@@ -2497,7 +2497,7 @@ Every program below renders on at least one other backend and is refused here.
 
 **`arg:list-literal`**
 
-Refused for: `let_expressions/let_row_gather_drawn`, `steps/observe_gather_event_vector`, `steps/observe_gather_matrix_row`, `steps/sample_onehot_sampled_probs`.
+Refused for: `let_expressions/let_row_gather_drawn`, `steps/observe_gather_event_vector`, `steps/observe_gather_matrix_row`, `steps/sample_mvn_factor`, `steps/sample_onehot_sampled_probs`.
 
 Renders on: `edward2`, `numpyro`, `pyro`.
 
@@ -2515,7 +2515,7 @@ jags cannot take a list literal `[a, b, c]` in a distribution-argument position.
 
 **`arg:matrix-literal`**
 
-Refused for: `steps/sample_mvn_precision`, `steps/sample_wishart_covariance`, `steps/sample_wishart_factor`, `steps/sample_wishart_precision`.
+Refused for: `steps/sample_mvn_covariance`, `steps/sample_mvn_host_loc`, `steps/sample_mvn_precision`, `steps/sample_mvn_sampled_loc`, `steps/sample_wishart_covariance`, `steps/sample_wishart_factor`, `steps/sample_wishart_precision`.
 
 Renders on: `numpyro`, `pymc`, `pyro`, `stan`, `turing`.
 
@@ -2525,7 +2525,7 @@ Reported kinds:
 arg:matrix-literal
 ```
 
-`jags` on `steps/sample_mvn_precision` reports:
+`jags` on `steps/sample_mvn_covariance` reports:
 
 ```text
 jags cannot take a matrix literal `[[a, b], ...]` in a distribution-argument position. Bind the matrix as a data input instead.
@@ -2639,24 +2639,6 @@ family:Geometric:logits: jags has no Geometric parameterized by its logits; writ
 jags cannot score a draw from `Geometric`: jags has no Geometric parameterized by its logits; write the probability the logits name as probs
 ```
 
-**`family:MultivariateNormal:non-ref-covariance`**
-
-Refused for: `steps/sample_mvn_covariance`, `steps/sample_mvn_factor`, `steps/sample_mvn_host_loc`, `steps/sample_mvn_sampled_loc`.
-
-Renders on: `edward2`, `gen`, `numpyro`, `pymc`, `pyro`, `stan`, `turing`, `webppl`.
-
-Reported kinds:
-
-```text
-family:MultivariateNormal:non-ref-covariance: the `inverse(...)` relation that turns the covariance into `dmnorm`'s precision needs a whole named matrix, and this slot carries a IRArgMatrix
-```
-
-`jags` on `steps/sample_mvn_covariance` reports:
-
-```text
-jags cannot score a draw from `MultivariateNormal`: the `inverse(...)` relation that turns the covariance into `dmnorm`'s precision needs a whole named matrix, and this slot carries a IRArgMatrix
-```
-
 **`family:MultivariateNormal:scale_tril`**
 
 Refused for: `steps/observe_mvn_host_factor`, `steps/observe_mvn_lkj_factor`.
@@ -2749,7 +2731,7 @@ jags has no `LKJCholesky` distribution. Pick a family this target supports, or w
 
 **`family:no-target-name:MatrixNormal`**
 
-Refused for: `axes/matrix_kronecker`, `steps/observe_matrix_normal_col_factor`, `steps/observe_matrix_normal_row_factor`, `steps/sample_matrix_normal`.
+Refused for: `steps/observe_matrix_normal_col_factor`, `steps/observe_matrix_normal_row_factor`, `steps/sample_matrix_normal`.
 
 Renders on: `edward2`, `gen`, `numpyro`, `pyro`, `stan`, `turing`, `webppl`.
 
@@ -2759,7 +2741,7 @@ Reported kinds:
 family:no-target-name:MatrixNormal
 ```
 
-`jags` on `axes/matrix_kronecker` reports:
+`jags` on `steps/observe_matrix_normal_col_factor` reports:
 
 ```text
 jags has no `MatrixNormal` distribution. Pick a family this target supports, or write the density you want as an explicit `score` step.
