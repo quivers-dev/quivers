@@ -8,4 +8,5 @@ from __future__ import annotations
 
 from quivers.cli import main
 
-raise SystemExit(main())
+if __name__ == "__main__":
+    raise SystemExit(main())
