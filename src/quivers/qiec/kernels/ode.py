@@ -64,6 +64,7 @@ from quivers.qiec.types import (
     RecordType,
     TypeApplication,
     TypeExpr,
+    TypeVariable,
     render_static,
 )
 
@@ -97,7 +98,8 @@ def _require_state(kernel: str, type_: TypeExpr | None) -> TypeExpr:
         raise KernelTypeError(
             f"kernel:{kernel}:state", f"{kernel} needs an initial state"
         )
-    if type_ == REAL:
+    if type_ == REAL or isinstance(type_, TypeVariable):
+        # A generic state is checked again at each instance.
         return type_
     split = _tensor_parts(type_)
     if split is not None and split[0] == REAL:

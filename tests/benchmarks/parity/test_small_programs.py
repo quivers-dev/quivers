@@ -12,7 +12,7 @@ aid, not part of the computation):
 - ``eight_schools_density``: the non-centred eight-schools hierarchy, a
   half-Cauchy scale over eight group effects;
 - ``logistic_ode_density``: a scalar logistic growth curve integrated by
-  ``std.ode.rk4`` over one hundred steps and observed with normal noise; the
+  ``std.ode.rk4`` over one hundred times and observed with normal noise; the
   reference is the classical Runge-Kutta loop written in PyTorch.
 """
 
@@ -240,7 +240,7 @@ define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{{}} =
     return x * (1.0 - x) + 0.0 * t
 
 define trajectory(ts : Real[Fin {STEPS}], x0 : Real[Fin 1]) : Real[Fin {STEPS}, Fin 1] !{{}} =
-    let xs <- O.rk4[1, {STEPS}](logistic, {STEP_SIZE}, x0, ts)
+    let xs <- O.rk4[1, {STEPS}](logistic, x0, ts)
     return xs
 
 program growth(ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
@@ -276,7 +276,7 @@ def _growth_inputs() -> dict[str, torch.Tensor]:
     """
     generator = torch.Generator().manual_seed(STEPS)
     times = torch.arange(STEPS, dtype=torch.float64) * STEP_SIZE
-    exact = 1.0 / (1.0 + 9.0 * torch.exp(-(times + STEP_SIZE)))
+    exact = 1.0 / (1.0 + 9.0 * torch.exp(-times))
     return {
         "ts": times,
         "x0": torch.tensor([0.1], dtype=torch.float64),
@@ -304,8 +304,8 @@ def _growth_reference(inputs: Inputs) -> torch.Tensor:
     """
     state = inputs["x0"]
     half = 0.5 * STEP_SIZE
-    path = []
-    for _ in range(STEPS):
+    path = [state]
+    for _ in range(STEPS - 1):
         k1 = _field(state)
         k2 = _field(state + half * k1)
         k3 = _field(state + half * k2)
@@ -325,7 +325,7 @@ def test_logistic_ode(growth: MonadicProgram, parity: ParityRecorder) -> None:
         qvr=lambda inputs: growth.log_joint(_RUN, dict(inputs)),
         reference=_growth_reference,
         inputs=_growth_inputs(),
-        sizes=f"1 state, {STEPS} rk4 steps, float64",
+        sizes=f"1 state, {STEPS - 1} rk4 steps, float64",
         tolerance=_VALUES,
         differentiate=("x0",),
         gradient_tolerance=_GRADIENTS,

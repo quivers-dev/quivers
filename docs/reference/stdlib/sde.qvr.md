@@ -2,18 +2,22 @@
 
 # `std.sde`
 
-Fixed-step integrators of Ito stochastic differential equations.
+Integrators of stochastic differential equations.
 
-An equation `dX = f(X) dt + g(X) dW` is given by its drift `f` and its
-diffusion `g`, pure functions of the state `Real[Fin n]`. The Brownian
-increments enter as standard normal innovations `z`, one row per step,
-so a program draws `z` as a latent and the path is a deterministic,
-differentiable function of it: row `k` of the result is the state after
-step `k`, with the increment `sqrt(h) z[k]`. A drift or diffusion that
-depends on the time is written by adding the time to the state, with
-drift 1 and diffusion 0. Every scheme reads the equation in the Ito
-sense; the Stratonovich equation with drift `f` is the Ito equation with
-drift `f + g g' / 2` for diagonal noise.
+An equation `dX = f(t, X) dt + g(t, X) dW` is given by its drift `f`
+and its diffusion `g`, pure functions of the time and the state
+`Real[Fin n]`. Each integrator takes the initial state `x0` at `ts[0]`,
+the times `ts`, and the Brownian increments as standard normal
+innovations `z`, one row per step between consecutive times, and
+returns the state at every time: row 0 is `x0`, and row `k + 1` is the
+state after step `k`, whose increment over a step of size `h` is
+`sqrt(h) z[k]`. A program draws `z` as a latent and the path is a
+deterministic, differentiable function of it (the non-centred form): the
+latent site holds independent standard normals whatever the drift and
+diffusion, so its geometry does not depend on the parameters the path
+is inferred with. The integrators are instances of the builtin
+`sdeint`, whose options choose the scheme, the noise, the calculus
+(Ito or Stratonovich), and substeps between the times.
 
 The examples on this page run in this module, which opens `std.sde`:
 
@@ -22,108 +26,156 @@ import std.sde
 open std.sde
 ```
 
+## `additive_three_halves` (computation)
+
+`define additive_three_halves[n : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin 2, Fin n]) : Real[Fin nat_add(k, 1), Fin n] !{}`
+
+Rossler's method SRA1 for additive noise (a diffusion that does not
+depend on the state), of strong order 3/2, reading two normals per
+Brownian motion per step as `strong_order_three_halves` does.
+
+Example: a step of an Ornstein-Uhlenbeck process.
+
+```qvr example
+expect additive_three_halves(n=1, k=1, f=affine(n=1, a=[-1.0], b=[0.0]), g=affine(n=1, a=[0.0], b=[0.5]), x0=[1.0], ts=[0.0, 0.25], z=[[[2.0], [1.0]]]) == [[1.0], [1.2007078040878243]] within 1e-12
+```
+
 ## `affine` (computation)
 
-`define affine[n : Nat](a : Real[Fin n], b : Real[Fin n]) : Real[Fin n] -> Real[Fin n] !{}`
+`define affine[n : Nat](a : Real[Fin n], b : Real[Fin n]) : Real * Real[Fin n] -> Real[Fin n] !{}`
 
-The function that is `a x + b` elementwise, as an Ornstein-Uhlenbeck
-drift `theta (mu - x)` is with `a = -theta` and `b = theta mu`.
+The function that is `a x + b` elementwise at every time, as an
+Ornstein-Uhlenbeck drift `theta (mu - x)` is with `a = -theta` and
+`b = theta mu`.
 
 Example: an affine drift at a point.
 
 ```qvr example
-expect apply(n=2, f=affine(n=2, a=[-1.0, -2.0], b=[1.0, 0.0]), x=[1.0, 1.0]) == [0.0, -2.0] within 0.0
+expect apply(n=2, f=affine(n=2, a=[-1.0, -2.0], b=[1.0, 0.0]), t=0.0, x=[1.0, 1.0]) == [0.0, -2.0] within 0.0
 ```
 
 ## `apply` (computation)
 
-`define apply[n : Nat](f : Real[Fin n] -> Real[Fin n] !{}, x : Real[Fin n]) : Real[Fin n] !{}`
+`define apply[n : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, t : Real, x : Real[Fin n]) : Real[Fin n] !{}`
 
-The function `f` at the state `x`.
+The coefficient `f` at time `t` and state `x`.
 
 Example: a constant diffusion.
 
 ```qvr example
-expect apply(n=1, f=affine(n=1, a=[0.0], b=[0.5]), x=[3.0]) == [0.5] within 0.0
+expect apply(n=1, f=affine(n=1, a=[0.0], b=[0.5]), t=0.0, x=[3.0]) == [0.5] within 0.0
 ```
 
 ## `apply_matrix` (computation)
 
-`define apply_matrix[n : Nat, d : Nat](g : Real[Fin n] -> Real[Fin n, Fin d] !{}, x : Real[Fin n]) : Real[Fin n, Fin d] !{}`
+`define apply_matrix[n : Nat, d : Nat](g : Real * Real[Fin n] -> Real[Fin d, Fin n] !{}, t : Real, x : Real[Fin n]) : Real[Fin d, Fin n] !{}`
 
-The diffusion matrix `g` at the state `x`.
+The diffusion `g` of general noise at time `t` and state `x`.
 
-Example: a diffusion matrix at a point.
+Example: a diffusion at a point.
 
 ```qvr example
-expect apply_matrix(n=1, d=1, g=constant_matrix(n=1, d=1, s=[[3.0]]), x=[0.0]) == [[3.0]] within 0.0
+expect apply_matrix(n=1, d=1, g=constant_matrix(n=1, d=1, s=[[3.0]]), t=0.0, x=[0.0]) == [[3.0]] within 0.0
 ```
 
 ## `constant_matrix` (computation)
 
-`define constant_matrix[n : Nat, d : Nat](s : Real[Fin n, Fin d]) : Real[Fin n] -> Real[Fin n, Fin d] !{}`
+`define constant_matrix[n : Nat, d : Nat](s : Real[Fin d, Fin n]) : Real * Real[Fin n] -> Real[Fin d, Fin n] !{}`
 
-The diffusion matrix that is `s` at every state.
+The diffusion of general noise that is `s` at every time and state:
+row `j` of `s` is the state's response to Brownian motion `j`.
 
-Example: a constant diffusion matrix.
+Example: a constant diffusion of two Brownian motions.
 
 ```qvr example
-expect apply_matrix(n=1, d=2, g=constant_matrix(n=1, d=2, s=[[1.0, 2.0]]), x=[5.0]) == [[1.0, 2.0]] within 0.0
+expect apply_matrix(n=1, d=2, g=constant_matrix(n=1, d=2, s=[[1.0], [2.0]]), t=0.0, x=[5.0]) == [[1.0], [2.0]] within 0.0
 ```
 
 ## `euler_maruyama` (computation)
 
-`define euler_maruyama[n : Nat, m : Nat](f : Real[Fin n] -> Real[Fin n] !{}, g : Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], z : Real[Fin m, Fin n]) : Real[Fin m, Fin n] !{}`
+`define euler_maruyama[n : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin n]) : Real[Fin nat_add(k, 1), Fin n] !{}`
 
 The Euler-Maruyama method for diagonal noise, of strong order 1/2
 (order 1 for additive noise) and weak order 1:
-`x + h f(x) + sqrt(h) g(x) z[k]` at step `k`, the product elementwise.
+`x + h f(t, x) + sqrt(h) g(t, x) z[k]` at step `k`, the product
+elementwise.
 
 Example: two steps of an Ornstein-Uhlenbeck process.
 
 ```qvr example
-expect euler_maruyama(n=1, m=2, f=affine(n=1, a=[-1.0], b=[0.0]), g=affine(n=1, a=[0.0], b=[1.0]), h=0.25, x0=[1.0], z=[[2.0], [-2.0]]) == [[1.75], [0.3125]] within 1e-12
+expect euler_maruyama(n=1, k=2, f=affine(n=1, a=[-1.0], b=[0.0]), g=affine(n=1, a=[0.0], b=[1.0]), x0=[1.0], ts=[0.0, 0.25, 0.5], z=[[2.0], [-2.0]]) == [[1.0], [1.75], [0.3125]] within 1e-12
 ```
 
 ## `euler_maruyama_general` (computation)
 
-`define euler_maruyama_general[n : Nat, d : Nat, m : Nat](f : Real[Fin n] -> Real[Fin n] !{}, g : Real[Fin n] -> Real[Fin n, Fin d] !{}, h : Real, x0 : Real[Fin n], z : Real[Fin m, Fin d]) : Real[Fin m, Fin n] !{}`
+`define euler_maruyama_general[n : Nat, d : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin d, Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin d]) : Real[Fin nat_add(k, 1), Fin n] !{}`
 
 The Euler-Maruyama method for general noise: `d` Brownian motions
-enter through the `n x d` diffusion matrix `g(x)`,
-`x + h f(x) + sqrt(h) g(x) z[k]`.
+enter through the diffusion `g(t, x)`, whose row `j` is the state's
+response to motion `j`: `x + h f(t, x) + sqrt(h) sum_j z[k, j] g(t, x)[j]`.
 
 Example: a step driven by two Brownian motions.
 
 ```qvr example
-expect euler_maruyama_general(n=1, d=2, m=1, f=affine(n=1, a=[0.0], b=[0.0]), g=constant_matrix(n=1, d=2, s=[[1.0, 2.0]]), h=0.25, x0=[0.0], z=[[1.0, 1.0]]) == [[1.5]] within 1e-12
+expect euler_maruyama_general(n=1, d=2, k=1, f=affine(n=1, a=[0.0], b=[0.0]), g=constant_matrix(n=1, d=2, s=[[1.0], [2.0]]), x0=[0.0], ts=[0.0, 0.25], z=[[1.0, 1.0]]) == [[0.0], [1.5]] within 1e-12
 ```
 
 ## `milstein` (computation)
 
-`define milstein[n : Nat, m : Nat](f : Real[Fin n] -> Real[Fin n] !{}, g : Real[Fin n] -> Real[Fin n] !{}, dg : Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], z : Real[Fin m, Fin n]) : Real[Fin m, Fin n] !{}`
+`define milstein[n : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin n]) : Real[Fin nat_add(k, 1), Fin n] !{}`
 
 The Milstein method for diagonal noise, of strong order 1: the
-Euler-Maruyama step plus `g(x) dg(x) h (z^2 - 1) / 2`, where `dg(x)[i]`
-is the derivative of `g(x)[i]` with respect to `x[i]`.
+Euler-Maruyama step plus `g(t, x) g'(t, x) h (z^2 - 1) / 2`, where
+`g'(t, x)[i]` is the derivative of `g(t, x)[i]` with respect to `x[i]`,
+taken by automatic differentiation.
 
 Example: a step of geometric Brownian motion.
 
 ```qvr example
-expect milstein(n=1, m=1, f=affine(n=1, a=[0.0], b=[0.0]), g=affine(n=1, a=[0.5], b=[0.0]), dg=affine(n=1, a=[0.0], b=[0.5]), h=0.25, x0=[1.0], z=[[2.0]]) == [[1.59375]] within 1e-12
+expect milstein(n=1, k=1, f=affine(n=1, a=[0.0], b=[0.0]), g=affine(n=1, a=[0.5], b=[0.0]), x0=[1.0], ts=[0.0, 0.25], z=[[2.0]]) == [[1.0], [1.59375]] within 1e-12
 ```
 
 ## `runge_kutta_strong` (computation)
 
-`define runge_kutta_strong[n : Nat, m : Nat](f : Real[Fin n] -> Real[Fin n] !{}, g : Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], z : Real[Fin m, Fin n]) : Real[Fin m, Fin n] !{}`
+`define runge_kutta_strong[n : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin n]) : Real[Fin nat_add(k, 1), Fin n] !{}`
 
 A derivative-free stochastic Runge-Kutta method for diagonal noise, of
 strong order 1 (Platen's scheme): the Milstein correction with the
 derivative replaced by a difference of the diffusion at the supporting
-state `x + h f(x) + sqrt(h) g(x)`.
+state `x + h f(t, x) + sqrt(h) g(t, x)`.
 
 Example: a derivative-free step of geometric Brownian motion.
 
 ```qvr example
-expect runge_kutta_strong(n=1, m=1, f=affine(n=1, a=[0.0], b=[0.0]), g=affine(n=1, a=[0.5], b=[0.0]), h=0.25, x0=[1.0], z=[[2.0]]) == [[1.59375]] within 1e-12
+expect runge_kutta_strong(n=1, k=1, f=affine(n=1, a=[0.0], b=[0.0]), g=affine(n=1, a=[0.5], b=[0.0]), x0=[1.0], ts=[0.0, 0.25], z=[[2.0]]) == [[1.0], [1.59375]] within 1e-12
+```
+
+## `stratonovich_heun` (computation)
+
+`define stratonovich_heun[n : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin n]) : Real[Fin nat_add(k, 1), Fin n] !{}`
+
+The stochastic Heun method, of strong order 1 for commutative noise,
+which reads the equation in the Stratonovich sense: the trapezoidal
+average of the drift and the diffusion at the state and at the
+Euler-Maruyama predictor.
+
+Example: a Stratonovich step of geometric Brownian motion.
+
+```qvr example
+expect stratonovich_heun(n=1, k=1, f=affine(n=1, a=[0.0], b=[0.0]), g=affine(n=1, a=[0.5], b=[0.0]), x0=[1.0], ts=[0.0, 0.25], z=[[2.0]]) == [[1.0], [1.625]] within 1e-12
+```
+
+## `strong_order_three_halves` (computation)
+
+`define strong_order_three_halves[n : Nat, k : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, g : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin nat_add(k, 1)], z : Real[Fin k, Fin 2, Fin n]) : Real[Fin nat_add(k, 1), Fin n] !{}`
+
+Rossler's stochastic Runge-Kutta method SRIW1 for diagonal noise, of
+strong order 3/2: each step reads two normals per Brownian motion,
+`z[k, 0]` for the increment and `z[k, 1]` for the iterated integral
+of the motion against time.
+
+Example: a step of geometric Brownian motion.
+
+```qvr example
+expect strong_order_three_halves(n=1, k=1, f=affine(n=1, a=[0.0], b=[0.0]), g=affine(n=1, a=[0.5], b=[0.0]), x0=[1.0], ts=[0.0, 0.25], z=[[[2.0], [1.0]]]) == [[1.0], [1.5989583333333333]] within 1e-12
 ```

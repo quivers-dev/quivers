@@ -28,7 +28,7 @@ define logistic(t : Real, x : Real[Fin 1]) : Real[Fin 1] !{{}} =
     return x * (1.0 - x) + 0.0 * t
 
 define trajectory(ts : Real[Fin {_STEPS}], x0 : Real[Fin 1]) : Real[Fin {_STEPS}, Fin 1] !{{}} =
-    let xs <- O.rk4[1, {_STEPS}](logistic, {_STEP}, x0, ts)
+    let xs <- O.rk4[1, {_STEPS}](logistic, x0, ts)
     return xs
 
 program growth(ts : Real[Fin Step], x0 : Real[Fin 1]) : One -> One
@@ -44,7 +44,7 @@ export growth
 
 @pytest.mark.parametrize("x_dtype", [torch.long, torch.float32, torch.float64])
 def test_an_ode_program_with_float64_inputs_gives_a_float64_joint(x_dtype):
-    # Literal step sizes and constants inside a define and a std.ode loop
+    # Literal constants inside a define and the field std.ode integrates
     # take the precision of the Float64 inputs on both machines.
     program = loads(_ODE_PROGRAM)
     times = torch.arange(_STEPS, dtype=torch.float64) * _STEP
@@ -55,8 +55,8 @@ def test_an_ode_program_with_float64_inputs_gives_a_float64_joint(x_dtype):
         "y": torch.linspace(0.1, 0.2, _STEPS, dtype=torch.float64),
     }
     state = values["x0"]
-    path = []
-    for _ in range(_STEPS):
+    path = [state]
+    for _ in range(_STEPS - 1):
         k1 = state * (1 - state)
         k2 = (state + _STEP / 2 * k1) * (1 - (state + _STEP / 2 * k1))
         k3 = (state + _STEP / 2 * k2) * (1 - (state + _STEP / 2 * k2))

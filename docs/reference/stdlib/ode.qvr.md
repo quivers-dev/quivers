@@ -2,14 +2,19 @@
 
 # `std.ode`
 
-Fixed-step integrators of ordinary differential equations.
+Integrators of ordinary differential equations.
 
 A vector field is a pure function `f(t, x)` of the time and the state,
-with the state a vector `Real[Fin n]`. Each integrator takes the step
-size `h`, the initial state `x0`, and the times `ts` at which the steps
-start, and returns the states after every step stacked along a leading
-axis: row `k` is the state at `ts[k] + h`. The steps run as one loop
-whatever the number of times, and gradients flow through every step.
+with the state a vector `Real[Fin n]`. Each integrator takes the field,
+the initial state `x0` at `ts[0]` and the times `ts`, and returns the
+state at every time stacked along a leading axis: row `k` is the state
+at `ts[k]`, row 0 is `x0`, and one step runs between consecutive times.
+The Runge-Kutta methods here are instances of the builtin `odeint`,
+which integrates any of its methods (explicit Runge-Kutta by Butcher
+tableau, adaptive embedded pairs, stiff Rosenbrock methods) over a state
+that may also be a record or product of tensors, with substeps, error
+control, delays, and adjoint gradients. Gradients flow through every
+step.
 
 The examples on this page run in this module, which opens `std.ode`:
 
@@ -56,26 +61,27 @@ expect apply_jacobian(n=1, jac=constant_jacobian(n=1, a=[[-1.0]]), t=0.0, x=[4.0
 
 ## `euler` (computation)
 
-`define euler[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+`define euler[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
 
-The forward Euler method, of order 1: `x + h f(t, x)` at every step.
+The forward Euler method, of order 1: `x + h f(t, x)` for each step `h`
+between consecutive times.
 
 Example: two Euler steps of a decay.
 
 ```qvr example
-expect euler(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), h=0.5, x0=[1.0], ts=[0.0, 0.5]) == [[0.5], [0.25]] within 1e-12
+expect euler(n=1, m=3, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), x0=[1.0], ts=[0.0, 0.5, 1.0]) == [[1.0], [0.5], [0.25]] within 1e-12
 ```
 
 ## `heun` (computation)
 
-`define heun[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+`define heun[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
 
 Heun's method (the explicit trapezoidal rule), of order 2.
 
 Example: a Heun step of a decay.
 
 ```qvr example
-expect heun(n=1, m=1, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), h=0.5, x0=[1.0], ts=[0.0]) == [[0.625]] within 1e-12
+expect heun(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), x0=[1.0], ts=[0.0, 0.5]) == [[1.0], [0.625]] within 1e-12
 ```
 
 ## `linear_field` (computation)
@@ -93,39 +99,64 @@ expect apply(n=2, f=linear_field(n=2, a=[[0.0, 1.0], [-1.0, 0.0]], b=[0.0, 0.0])
 
 ## `local_linearization` (computation)
 
-`define local_linearization[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, jac : Real * Real[Fin n] -> Real[Fin n, Fin n] !{}, h : Real, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+`define local_linearization[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, jac : Real * Real[Fin n] -> Real[Fin n, Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
 
-Local linearization, exact on a linear system: at every step the field
-is replaced by its linearization `f(t, x) + J (y - x)` at the current
-state, whose flow over the step is `x + J^-1 (exp(h J) - I) f(t, x)`.
-The Jacobian `jac(t, x)` of the field must be invertible.
+Local linearization, exact on a linear system: over each step `h` the
+field is replaced by its linearization `f(t, x) + J (y - x)` at the
+state the step starts from, whose flow over the step is
+`x + J^-1 (exp(h J) - I) f(t, x)`. The Jacobian `jac(t, x)` of the
+field must be invertible.
 
 Example: a linear decay is integrated exactly.
 
 ```qvr example
-expect local_linearization(n=1, m=1, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), jac=constant_jacobian(n=1, a=[[-1.0]]), h=0.5, x0=[1.0], ts=[0.0]) == [[0.6065306597126334]] within 1e-12
+expect local_linearization(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), jac=constant_jacobian(n=1, a=[[-1.0]]), x0=[1.0], ts=[0.0, 0.5]) == [[1.0], [0.6065306597126334]] within 1e-12
 ```
 
 ## `midpoint` (computation)
 
-`define midpoint[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+`define midpoint[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
 
 The explicit midpoint method, of order 2.
 
 Example: a midpoint step of a decay.
 
 ```qvr example
-expect midpoint(n=1, m=1, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), h=0.5, x0=[1.0], ts=[0.0]) == [[0.625]] within 1e-12
+expect midpoint(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), x0=[1.0], ts=[0.0, 0.5]) == [[1.0], [0.625]] within 1e-12
+```
+
+## `ralston` (computation)
+
+`define ralston[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+
+Ralston's method, the second-order method of least truncation error.
+
+Example: a Ralston step of a decay.
+
+```qvr example
+expect ralston(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), x0=[1.0], ts=[0.0, 0.5]) == [[1.0], [0.625]] within 1e-12
+```
+
+## `rk38` (computation)
+
+`define rk38[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+
+Kutta's 3/8 rule, of order 4.
+
+Example: a 3/8-rule step of a decay.
+
+```qvr example
+expect rk38(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), x0=[1.0], ts=[0.0, 0.5]) == [[1.0], [0.6067708333333334]] within 1e-12
 ```
 
 ## `rk4` (computation)
 
-`define rk4[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, h : Real, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
+`define rk4[n : Nat, m : Nat](f : Real * Real[Fin n] -> Real[Fin n] !{}, x0 : Real[Fin n], ts : Real[Fin m]) : Real[Fin m, Fin n] !{}`
 
 The classical Runge-Kutta method, of order 4.
 
 Example: a Runge-Kutta step of a decay.
 
 ```qvr example
-expect rk4(n=1, m=1, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), h=0.5, x0=[1.0], ts=[0.0]) == [[0.6067708333333334]] within 1e-12
+expect rk4(n=1, m=2, f=linear_field(n=1, a=[[-1.0]], b=[0.0]), x0=[1.0], ts=[0.0, 0.5]) == [[1.0], [0.6067708333333334]] within 1e-12
 ```

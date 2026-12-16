@@ -29,7 +29,7 @@ define doubled(t : Real, x : Real[Fin 2]) : Real[Fin 2] !{} =
     return 2.0 * x
 
 program main : Row -> Row
-    let xs <- O.rk4[1, 2](FIELD, 0.1, [0.5], [0.0, 0.1])
+    let xs <- O.rk4[1, 3](FIELD, [0.5], [0.0, 0.1, 0.2])
     return xs
 
 export main
@@ -56,7 +56,7 @@ def _rk4_logistic(x: float, h: float, steps: int) -> list[float]:
 def test_a_program_step_passes_a_computation_to_a_generic_callee() -> None:
     value = loads(_PROGRAM.replace("FIELD", "logistic")).run("main", seed=0).value
     assert isinstance(value, torch.Tensor)
-    expected = torch.tensor(_rk4_logistic(0.5, 0.1, 2), dtype=torch.float64)
+    expected = torch.tensor([0.5, *_rk4_logistic(0.5, 0.1, 2)], dtype=torch.float64)
     assert torch.allclose(value.reshape(-1), expected, rtol=0.0, atol=1e-12)
 
 
@@ -149,7 +149,7 @@ program main : Row -> Row
     let y <- g(1.5)
     let z <- apply_twice(g, 1.0)
     let field = p -> p[1] * (1.0 - p[1])
-    let xs <- O.rk4[1, 2](field, 0.1, [0.5], [0.0, 0.1])
+    let xs <- O.rk4[1, 2](field, [0.5], [0.0, 0.1])
     let w = y + z + xs[1, 0]
     return w
 
@@ -159,7 +159,7 @@ export main
 
 def test_a_program_let_of_a_lambda_is_a_function_value_on_both_machines() -> None:
     model = loads(_LAMBDAS)
-    expected = 2.0 * 1.5 + 2.0 * 2.0 * 1.0 + _rk4_logistic(0.5, 0.1, 2)[1]
+    expected = 2.0 * 1.5 + 2.0 * 2.0 * 1.0 + _rk4_logistic(0.5, 0.1, 1)[0]
     compiled = model.run(
         "main", sites={"a": torch.tensor(2.0, dtype=torch.float64)}, seed=0
     ).value
