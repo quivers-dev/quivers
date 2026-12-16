@@ -139,7 +139,7 @@ _EXPECTED_REFUSALS: dict[tuple[str, str], str] = {
     # Shape-dependent intervals can reach storage checks before the
     # backend's unsupported-family check.
     ("gen", "generalizedpareto"): "support:_Interval: no Gen.jl storage-type rule",
-    ("stan", "generalizedpareto"): "declare:unsupported-support:_Interval",
+    ("stan", "generalizedpareto"): "family:no-stan-target:GeneralizedPareto",
     ("stan", "generalizedextremevalue"): "declare:unsupported-support:_Interval",
     # These native/reference laws currently have no external implementation.
     # Pin the named refusal even if future catalogue metadata changes.
