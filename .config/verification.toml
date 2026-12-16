@@ -296,6 +296,7 @@ also = [
     "tests/transpile/test_closed_form_marginals.py",
     "tests/transpile/test_marginalize_numeric.py",
     "tests/transpile/test_marginalize_shared_prior_numeric.py::test_stan_indexes_each_row_s_accumulator_by_the_row",
+    "tests/transpile/test_numeric_equivalence.py::test_stan_probe_evaluates_the_target_without_model_parameters",
     "tests/transpile/test_via_index_map_numeric.py",
 ]
 reads = [
