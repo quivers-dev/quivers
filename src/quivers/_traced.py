@@ -35,8 +35,9 @@ exact:
    (a parameter, a buffer, a stored literal): in-place updates of it are
    seen by the replay. A tensor made by an operation the recorder did not
    see (inside the C++ of a call whose output it is not, or through
-   NumPy) cannot be traced, and the key is refused with the reason: the
-   function then runs as it is on every call with that key.
+   NumPy) cannot be traced by this recorder. For refused keys,
+   `RefusedRuns` can replay the underlying ATen operations of a mapped
+   run when the call does not need gradients.
 
 An operation that raises when the graph replays it also hands the call to
 the function, which raises the same error or returns the right value.
@@ -60,6 +61,8 @@ from torch.autograd.function import Function
 from torch.distributions import constraints
 from torch.overrides import TorchFunctionMode
 from torch.utils._python_dispatch import TorchDispatchMode
+
+from quivers._aten_graph import RefusedRuns
 
 T = TypeVar("T")
 
@@ -2548,6 +2551,7 @@ class GraphCache:
 
     def __init__(self, capacity: int = 16) -> None:
         self.capacity = capacity
+        self._refused = RefusedRuns[_Owner](capacity)
         self._graphs: weakref.WeakKeyDictionary[
             _Owner, dict[Hashable, list[TracedGraph] | str]
         ] = weakref.WeakKeyDictionary()
@@ -2702,8 +2706,7 @@ class GraphCache:
         """
         entry = self._entry(owner, key)
         if isinstance(entry, str):
-            # The key's run cannot be recorded: the function runs itself.
-            return fn(*args)
+            return self._refused.call(owner, key, fn, args, tensors)
         graphs = [] if entry is None else entry
         for graph in reversed(graphs):
             try:

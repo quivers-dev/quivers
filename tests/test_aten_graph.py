@@ -53,6 +53,7 @@ from quivers._aten_graph import (
     record_graph,
     registration_epoch,
 )
+from quivers._traced import GraphCache
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads
 from quivers.effects.joint_plan import JointPlan
@@ -582,6 +583,43 @@ def _mapped(theta: torch.Tensor, rows: torch.Tensor) -> dict[str, torch.Tensor]:
 
     scores = torch.func.vmap(per_row)(rows)
     return {"scores": scores, "total": scores.sum()}
+
+
+def test_a_graph_cache_replays_a_mapped_run_after_refusal() -> None:
+    """A position-mapped call replays ATen operations after both recordings."""
+    cache = GraphCache()
+    owner = _Owner()
+    rows = torch.linspace(-1.0, 1.0, 9, dtype=torch.float64)
+    calls = 0
+
+    def score(theta: torch.Tensor, values: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Count each execution of the Python function before replay.
+
+        Parameters
+        ----------
+        theta : torch.Tensor
+            The location and log scale.
+        values : torch.Tensor
+            The observations.
+
+        Returns
+        -------
+        dict[str, torch.Tensor]
+            The per-row scores and their sum.
+        """
+        nonlocal calls
+        calls += 1
+        return _mapped(theta, values)
+
+    with torch.no_grad():
+        for scale in (0.5, 1.0, 2.0):
+            theta = torch.tensor([0.3 * scale, -0.2 * scale], dtype=torch.float64)
+            actual = cache.call_flat(owner, "mapped", score, (theta, rows))
+            expected = _mapped(theta, rows)
+            assert torch.equal(actual["scores"], expected["scores"])
+            assert torch.equal(actual["total"], expected["total"])
+    assert isinstance(cache.entries(owner)["mapped"], str)
+    assert calls == 2
 
 
 def test_a_position_mapped_run_replays_and_agrees_with_its_function() -> None:

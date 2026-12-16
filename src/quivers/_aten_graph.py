@@ -1893,12 +1893,12 @@ class RefusedRuns[O]:
         """
         return self._graphs.get(owner)
 
-    def call[T](
+    def call[T, *Ts](
         self,
         owner: O,
         key: Hashable,
-        function: Callable[..., T],
-        args: tuple[Argument, ...],
+        function: Callable[[*Ts], T],
+        args: tuple[*Ts],
         tensors: Sequence[torch.Tensor],
     ) -> T:
         """What ``function(*args)`` returns, by the key's aten graph where it applies.
