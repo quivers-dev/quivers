@@ -458,6 +458,38 @@ class _Lowering:
         """
         return TupleValue(items=parts, result_type=_pair_type(shape))
 
+    def _broadcast_part(self, part: Value, shape: _Shape, builder: _Builder) -> Value:
+        """Give a complex component the broadcast shape of the result.
+
+        Parameters
+        ----------
+        part : Value
+            One real component of the formula.
+        shape : _Shape
+            The shape of the complex result.
+        builder : _Builder
+            The formula builder, used to bind a repeated component once.
+
+        Returns
+        -------
+        Value
+            The component at the result's shape.
+        """
+        dimensions = shape or ()
+        part_shape = _shape_of(annotated_type(part)) or ()
+        missing = len(dimensions) - len(part_shape)
+        if not missing:
+            return part
+        part = builder.share(part)
+        for axis in range(missing - 1, -1, -1):
+            part = Comprehension(
+                binder=self._fresh("broadcast", INT),
+                extent=dimensions[axis],
+                body=part,
+                result_type=_typed(REAL, dimensions[axis:]),
+            )
+        return part
+
     def _shared(
         self, values: tuple[Value, ...], bindings: list[LetBinding]
     ) -> tuple[Value, ...]:
@@ -529,7 +561,10 @@ class _Lowering:
         result = formula(builder, tuple(parts))
         shape = _shape_of(original.result_type)
         if isinstance(result, tuple):
-            value: Value = self._pair(result, shape)
+            components = tuple(
+                self._broadcast_part(part, shape, builder) for part in result
+            )
+            value: Value = self._pair(components, shape)
         else:
             value = result
         bindings.extend(builder.bindings)
