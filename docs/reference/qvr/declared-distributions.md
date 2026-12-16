@@ -1,4 +1,4 @@
-# Declared distributions
+# Declared distributions and bijectors
 
 A `distribution` declaration gives a [family of distributions](https://en.wikipedia.org/wiki/Parametric_family)
 in QVR itself: its parameters, the type of its values, and the computations that score and draw
@@ -150,3 +150,82 @@ distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1]
         return loc + lfilter(concat([1.0], ma), concat([1.0], 0.0 - ar), eps)
 ```
 
+## Declared bijectors
+
+A `bijector` declaration gives a [bijection](https://en.wikipedia.org/wiki/Bijection) in QVR, by
+its map, its inverse, and the log absolute determinant of the map's
+[Jacobian](https://en.wikipedia.org/wiki/Jacobian_matrix_and_determinant).
+A pushforward names it as it names a registered bijector
+([pushforwards and bijectors](pushforwards.md)), alone, applied to parameters, or as a link of a
+chain.
+
+<!-- compile: qiec -->
+```qvr
+bijector Cube(scale : Real) [scale=positive] : Real -> Real
+    define forward(x : Real) : Real !{} =
+        return scale * x * x * x
+    define inverse(y : Real) : Real !{} =
+        return sign(y) * pow(abs(y) / scale, 1.0 / 3.0)
+    define log_abs_det_jacobian(x : Real) : Real !{} =
+        return log(3.0 * scale * x * x)
+
+bijector Shear(scale : Real, slope : Real) [scale=positive] : Real[Fin 2] -> Real[Fin 2]
+    define forward(x : Real[Fin 2]) : Real[Fin 2] !{} =
+        return [scale * x[0], x[1] + slope * x[0]]
+    define inverse(y : Real[Fin 2]) : Real[Fin 2] !{} =
+        return [y[0] / scale, y[1] - slope * y[0] / scale]
+    define log_abs_det_jacobian(x : Real[Fin 2]) : Real !{} =
+        return log(scale)
+
+object Row : FinSet 3
+
+program fit(y : Real[Fin Row]) : Row -> Row
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- Transformed(base=Normal(loc=mu, scale=1.0), transforms=[Exp, Cube(scale=2.0)])
+    return mu
+```
+
+`bijector NAME[binders](parameters) [options] : A -> B` declares a bijection from values of type
+`A` to values of type `B`, and its block gives the three members, each once and each pure:
+
+| Member | Own parameter | Result |
+| --- | --- | --- |
+| `forward` | a point of `A` | a point of `B` |
+| `inverse` | a point of `B` | a point of `A` |
+| `log_abs_det_jacobian` | a point of `A` | `Real`, $\log \lvert \det J_f(x) \rvert$ |
+
+The options give each parameter a constraint and the bijection a `domain` and a `codomain`
+support, both `real` unless given. The rank of `A` is the bijection's event rank: a bijector of
+vectors maps each vector jointly. `B` may have more coordinates than `A`, as a map onto a
+simplex does, and the shapes of `A` and `B` may share binders, which the parameters' and the
+point's shapes fix.
+
+The checker refuses a missing or repeated member, a member whose signature differs from its
+role's, a binder no shape fixes, and a declaration that takes the name of a registered bijector.
+The reference machine runs the members at each point, and the compiled runtime builds a
+[`DeclaredTorchBijector`][quivers.continuous.declared_bijections.DeclaredTorchBijector], whose
+map, inverse, and log determinant keep their gradients in the parameters and the points. A
+declaration states no monotone direction, so a censored or truncated observation of a law
+pushed through a declared bijector is refused, as for any registered bijector that is not
+monotone.
+
+[`check_declared_bijector`][quivers.continuous.declared_checks.check_declared_bijector] tests the
+members against one another, at points drawn over the declared domain and codomain:
+
+| Check | What it compares |
+| --- | --- |
+| `round_trip` | `inverse(forward(x))` with `x` |
+| `inverse_round_trip` | `forward(inverse(y))` with `y` |
+| `codomain` | `forward(x)` with the declared codomain, counting the points outside it |
+| `log_abs_det_jacobian` | the declared member with the log determinant of the Jacobian that automatic differentiation computes from `forward` |
+
+A member that refuses a point of its declared domain, as `log` refuses a negative number, fails
+the check that gave it the point.
+
+```python
+from quivers.continuous.declared_checks import check_declared_bijector
+
+check_declared_bijector(
+    module, "Shear", {"scale": 2.0, "slope": 0.5}, domain_shape=(2,)
+).raise_for_failures()
+```

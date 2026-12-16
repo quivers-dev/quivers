@@ -9,6 +9,7 @@ from typing import Never, Protocol, SupportsIndex, runtime_checkable
 import torch
 from torch.distributions import Distribution, constraints
 
+from quivers.qiec.bijectors import BijectorEntry, find_bijector
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kinds import NAT
@@ -66,7 +67,8 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
 
     A catalog compares by identity and holds native implementations by identity.
     It never registers callbacks globally or serializes their executable code.
-    Use :meth:`with_family` to obtain a new catalog sharing existing definitions.
+    Use :meth:`with_family` to obtain a new catalog sharing existing definitions,
+    and :meth:`with_bijector` for one holding a compilation-local bijector.
     """
 
     _definitions: Mapping[str, DistributionFamily]
@@ -74,11 +76,13 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         str, DistributionFactory | EventShapedFactory | FamilySpec
     ]
     _supports: Mapping[str, constraints.Constraint]
+    _bijectors: Mapping[str, BijectorEntry]
 
     def __init__(self) -> None:
         object.__setattr__(self, "_definitions", MappingProxyType({}))
         object.__setattr__(self, "_implementations", MappingProxyType({}))
         object.__setattr__(self, "_supports", MappingProxyType({}))
+        object.__setattr__(self, "_bijectors", MappingProxyType({}))
 
     def __getitem__(self, name: str) -> DistributionFamily:
         """Look up a checked contract.
@@ -293,7 +297,57 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
             "_supports",
             MappingProxyType({**self._supports, semantic.name: support}),
         )
+        object.__setattr__(result, "_bijectors", self._bijectors)
         return result
+
+    def with_bijector(self, entry: BijectorEntry) -> FamilyCatalog:
+        """Return an isolated catalog holding one more compilation-local bijector.
+
+        Parameters
+        ----------
+        entry : BijectorEntry
+            The bijector: its contract, a factory building a
+            [`Bijector`][quivers.continuous.bijectors.Bijector] at its
+            parameters, and its shape rule.
+
+        Returns
+        -------
+        FamilyCatalog
+            New catalog; existing compilations retain their original bindings.
+
+        Raises
+        ------
+        ValueError
+            If the catalog or the bijector registry already has a bijector
+            of the name.
+        """
+        name = entry.contract.name
+        if name in self._bijectors or find_bijector(name) is not None:
+            raise ValueError(f"bijector {name!r} is already defined")
+        result = FamilyCatalog()
+        for field in ("_definitions", "_implementations", "_supports"):
+            object.__setattr__(result, field, getattr(self, field))
+        object.__setattr__(
+            result, "_bijectors", MappingProxyType({**self._bijectors, name: entry})
+        )
+        return result
+
+    def bijector(self, name: str) -> BijectorEntry | None:
+        """The bijector of a name: the catalog's own, else a registered one.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        BijectorEntry | None
+            The bijector, or ``None`` when neither the catalog nor the
+            registry has one of the name.
+        """
+        own = self._bijectors.get(name)
+        return own if own is not None else find_bijector(name)
 
     def with_catalog(self, other: FamilyCatalog) -> FamilyCatalog:
         """Combine immutable extensions without replacing executable identities.
@@ -320,6 +374,14 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         if not isinstance(other, FamilyCatalog):
             raise TypeError("catalog composition requires a FamilyCatalog")
         result = self
+        for name, entry in other._bijectors.items():
+            if name in result._bijectors:
+                if result._bijectors[name] is not entry:
+                    raise ValueError(
+                        f"bijector {name!r} has conflicting catalog definitions"
+                    )
+                continue
+            result = result.with_bijector(entry)
         for name, semantic in other._definitions.items():
             implementation = other._implementations[name]
             support = other._supports[name]
@@ -376,6 +438,7 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
                 implementation,
                 support=self._supports[name],
             )
+        object.__setattr__(result, "_bijectors", self._bijectors)
         return result
 
     def build(

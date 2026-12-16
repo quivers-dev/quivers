@@ -134,6 +134,7 @@ from quivers.qiec.effect_law_schema import (
 from quivers.qiec.effect_plan import EffectPlan, checked_effect_plan
 from quivers.qiec.holes import HoleError, refuse_holes
 from quivers.qiec.handler_interchange import FiniteHandlerInterchange
+from quivers.continuous.declared_bijections import declared_bijector_catalog_entry
 from quivers.continuous.declared_laws import DeclaredLawFactory
 from quivers.family_catalog import FamilyCatalog
 from quivers.qiec.families import FAMILIES
@@ -1003,11 +1004,12 @@ class Compiler(
         return self._lower_qiec_with_companions(module).module
 
     def _admit_declared_families(self, module: QiecModule) -> None:
-        """Add the families a checked module declares to the compiled catalog.
+        """Add the families and bijectors a checked module declares to the catalog.
 
         Each declared family is built at runtime by a
         [`DeclaredLawFactory`][quivers.continuous.declared_laws.DeclaredLawFactory]
-        over the checked module. The source catalog, which lowering reads,
+        over the checked module, and each declared bijector by
+        [`declared_bijector_catalog_entry`][quivers.continuous.declared_bijections.declared_bijector_catalog_entry]. The source catalog, which lowering reads,
         keeps only the families given at construction, since the module
         declares the rest itself.
 
@@ -1016,7 +1018,7 @@ class Compiler(
         module : QiecModule
             The checked module.
         """
-        if not module.declared_families:
+        if not module.declared_families and not module.declared_bijectors:
             return
         catalog = (
             self._source_family_catalog
@@ -1026,6 +1028,10 @@ class Compiler(
         for family in module.declared_families:
             catalog = catalog.with_family(
                 family.contract, DeclaredLawFactory(module, family)
+            )
+        for bijector in module.declared_bijectors:
+            catalog = catalog.with_bijector(
+                declared_bijector_catalog_entry(module, bijector)
             )
         self._family_catalog = catalog
         self._distribution_families = catalog

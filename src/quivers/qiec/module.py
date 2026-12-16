@@ -53,6 +53,8 @@ from quivers.qiec.effects import (
 from quivers.qiec.programs import ProgramEntry
 from quivers._lazy import lazy_module
 from quivers.qiec.canonical import tensor_shape, tensor_type
+from quivers.qiec.bijectors import find_bijector
+from quivers.qiec.declared_bijectors import declared_bijector_table
 from quivers.qiec.declared_families import (
     BIJECTOR_MEMBER_ROLES,
     FAMILY_MEMBER_ROLES,
@@ -858,6 +860,7 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
             *module.distribution_families,
             *(item.contract for item in module.declared_families),
         ),
+        bijectors=declared_bijector_table(module),
         computation_bodies={item.id: item.body for item in module.computations},
     )
     for family in module.families:
@@ -902,7 +905,6 @@ def declaration_registry(module: QiecModule) -> KernelRegistry:
     for handler in module.handlers:
         registry.register_handler(handler)
     return registry
-
 
 
 def _member_computation(
@@ -1039,8 +1041,9 @@ def validate_declared_laws(module: QiecModule) -> None:
     ------
     KernelError
         If a role is unknown, repeated, or missing, a member's signature
-        differs from its role's, a binder is fixed by no shape, or two
-        declarations share a name.
+        differs from its role's, a binder is fixed by no shape, two
+        declarations share a name, or a bijector has a registered
+        bijector's name.
     """
     by_id = {item.id: item for item in module.computations}
     bijector_names = [item.name for item in module.declared_bijectors]
@@ -1048,14 +1051,21 @@ def validate_declared_laws(module: QiecModule) -> None:
         raise KernelError(
             "declared bijectors must have distinct names", "qiec-declared-law"
         )
+    shadowed = sorted(name for name in bijector_names if find_bijector(name))
+    if shadowed:
+        raise KernelError(
+            f"declared bijector {', '.join(map(repr, shadowed))} has the name of a "
+            "registered bijector",
+            "qiec-declared-law",
+        )
     for family in module.declared_families:
         roles = [member.role for member in family.members]
         unknown = sorted(set(roles) - set(FAMILY_MEMBER_ROLES))
         missing = sorted(REQUIRED_FAMILY_MEMBERS - set(roles))
         if unknown or missing or len(set(roles)) != len(roles):
             raise KernelError(
-                f"distribution {family.name!r} must give log_density and sample "
-                f"once each and members among {', '.join(FAMILY_MEMBER_ROLES)}; "
+                f"distribution {family.name!r} must give log_density, and each "
+                f"member at most once, among {', '.join(FAMILY_MEMBER_ROLES)}; "
                 f"unknown {unknown}, missing {missing}",
                 "qiec-declared-law",
             )

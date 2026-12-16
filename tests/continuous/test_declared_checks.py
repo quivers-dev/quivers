@@ -12,7 +12,7 @@ import torch
 
 from quivers.continuous import declared_checks
 from quivers.continuous.declared_checks import (
-    DeclaredFamilyCheckError,
+    DeclarationCheckError,
     check_declared_family,
 )
 from quivers.dsl import lower_flat_to_qiec
@@ -87,7 +87,7 @@ def _module(source: str) -> QiecModule:
     )
 
 
-def _failed(report: declared_checks.FamilyCheckReport) -> set[str]:
+def _failed(report: declared_checks.DeclarationCheckReport) -> set[str]:
     """The names of the checks a report fails."""
     return {check.name for check in report.checks if not check.passed}
 
@@ -172,7 +172,7 @@ def test_a_wrong_member_fails_exactly_its_check(
         assert failed >= {"normalization"}
     else:
         assert failed == {check}
-    with pytest.raises(DeclaredFamilyCheckError, match=check):
+    with pytest.raises(DeclarationCheckError, match=check):
         report.raise_for_failures()
 
 
@@ -262,3 +262,58 @@ def test_an_undeclared_family_is_refused() -> None:
     """Checking a family the module does not declare names it."""
     with pytest.raises(KeyError, match="Missing"):
         check_declared_family(_module(SHIFTED), "Missing", SHIFTED_AT)
+
+
+def _unsampled(source: str, sampler: str) -> str:
+    """A declaration with its sampler removed."""
+    assert source.count(sampler) == 1
+    return source.replace(sampler, "")
+
+
+SHIFTED_SAMPLER = (
+    "    define sample() : Real !{random} =\n"
+    '        let e <- perform random.sample[Real](site("e"), Normal(loc=0.0, scale=1.0))\n'
+    "        return loc + scale * e\n"
+)
+FAILURES_SAMPLER = (
+    "    define sample() : Int !{random} =\n"
+    '        let k <- perform random.sample[Int](site("k"), Geometric(probs=p))\n'
+    "        return k\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "sampler", "name", "arguments"),
+    [
+        (SHIFTED, SHIFTED_SAMPLER, "Shifted", SHIFTED_AT),
+        (FAILURES, FAILURES_SAMPLER, "Failures", FAILURES_AT),
+    ],
+    ids=["continuous", "discrete"],
+)
+def test_a_family_without_a_sampler_is_checked_without_draws(
+    source: str, sampler: str, name: str, arguments: dict[str, float]
+) -> None:
+    """Every check but the sampler's runs, probing the density's own quantiles."""
+    unsampled = _unsampled(source, sampler)
+    report = check_declared_family(_module(unsampled), name, arguments)
+    names = {check.name for check in report.checks}
+    assert "sampler" not in names
+    assert {"normalization", "log_cdf", "log_ccdf", "mean", "variance"} <= names
+    report.raise_for_failures()
+    broken = check_declared_family(
+        _module(
+            unsampled.replace("log(p)\n", "log(p) + 0.01\n", 1)
+            if name == "Failures"
+            else unsampled.replace("- 0.9189385332046727", "- 0.9", 1)
+        ),
+        name,
+        arguments,
+    )
+    assert "normalization" in _failed(broken)
+
+
+def test_a_vector_family_without_a_sampler_is_refused() -> None:
+    """With no draws there is no Gaussian proposal to integrate by."""
+    unsampled = ISO[: ISO.index("    define sample()")]
+    with pytest.raises(ValueError, match="declares no sampler"):
+        check_declared_family(_module(unsampled), "Iso", ISO_AT, event_shape=(3,))

@@ -21,22 +21,32 @@ a change of variables onto a bounded interval; a scalar discrete family is
 summed outward from its draws until the mass left is negligible; a family
 with vector values is integrated by importance sampling from a Gaussian
 fitted to its draws, so its checks carry Monte Carlo error bounds.
+
+A ``bijector`` declaration states a map, its inverse and its log absolute
+Jacobian determinant;
+[`check_declared_bijector`][quivers.continuous.declared_checks.check_declared_bijector]
+tests both round trips, the declared codomain, and the determinant against
+the Jacobian automatic differentiation computes from the map.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Literal
 
 import didactic.api as dx
 import numpy as np
 import torch
 from scipy.special import roots_legendre
+from torch.distributions import transform_to
 
 from quivers.continuous.declared_laws import (
     DeclaredLawFactory,
     DeclaredTorchDistribution,
+    support_constraint,
 )
+from quivers.qiec.declared_bijectors import DeclaredBijection
 from quivers.qiec.module import QiecModule
 
 QUADRATURE_TOLERANCE = 1e-6
@@ -52,8 +62,8 @@ _CONTINUOUS = frozenset({"real", "positive", "unit_interval"})
 _DISCRETE = frozenset({"integer", "nonnegative_integer", "boolean"})
 
 
-class FamilyCheck(dx.Model):
-    """One consistency check of a declared family.
+class DeclarationCheck(dx.Model):
+    """One consistency check of a declared family or bijector.
 
     Parameters
     ----------
@@ -84,23 +94,26 @@ class FamilyCheck(dx.Model):
         return self.statistic <= self.threshold
 
 
-class DeclaredFamilyCheckError(AssertionError):
-    """A declared family failed a consistency check."""
+class DeclarationCheckError(AssertionError):
+    """A declared family or bijector failed a consistency check."""
 
 
-class FamilyCheckReport(dx.Model):
-    """Every consistency check of a declared family at one parameter point.
+class DeclarationCheckReport(dx.Model):
+    """Every consistency check of a declaration at one parameter point.
 
     Parameters
     ----------
-    family : str
-        The family.
-    checks : tuple[FamilyCheck, ...]
+    kind : str
+        ``distribution`` or ``bijector``.
+    name : str
+        The declaration's name.
+    checks : tuple[DeclarationCheck, ...]
         The checks made.
     """
 
-    family: str
-    checks: tuple[FamilyCheck, ...]
+    kind: Literal["distribution", "bijector"]
+    name: str
+    checks: tuple[DeclarationCheck, ...]
 
     @property
     def passed(self) -> bool:
@@ -113,7 +126,7 @@ class FamilyCheckReport(dx.Model):
         """
         return all(check.passed for check in self.checks)
 
-    def check(self, name: str) -> FamilyCheck:
+    def check(self, name: str) -> DeclarationCheck:
         """The check of one name.
 
         Parameters
@@ -123,7 +136,7 @@ class FamilyCheckReport(dx.Model):
 
         Returns
         -------
-        FamilyCheck
+        DeclarationCheck
             The check.
 
         Raises
@@ -141,7 +154,7 @@ class FamilyCheckReport(dx.Model):
 
         Raises
         ------
-        DeclaredFamilyCheckError
+        DeclarationCheckError
             Naming every failed check, its statistic and its threshold.
         """
         failed = [check for check in self.checks if not check.passed]
@@ -151,8 +164,8 @@ class FamilyCheckReport(dx.Model):
                 f"exceeds {check.threshold:.3g}"
                 for check in failed
             )
-            raise DeclaredFamilyCheckError(
-                f"distribution {self.family!r} is inconsistent: {lines}"
+            raise DeclarationCheckError(
+                f"{self.kind} {self.name!r} is inconsistent: {lines}"
             )
 
 
@@ -165,7 +178,7 @@ def check_declared_family(
     draws: int = 4000,
     seed: int = 0,
     nodes: int = 4096,
-) -> FamilyCheckReport:
+) -> DeclarationCheckReport:
     """Check a declared family's members against one another.
 
     Parameters
@@ -187,7 +200,7 @@ def check_declared_family(
 
     Returns
     -------
-    FamilyCheckReport
+    DeclarationCheckReport
         Every check the declaration's members allow.
 
     Raises
@@ -196,7 +209,9 @@ def check_declared_family(
         If the module declares no family of that name.
     ValueError
         If the family has vector values on a support other than the reals,
-        which a Gaussian proposal cannot cover.
+        which a Gaussian proposal cannot cover, or vector values and no
+        sampler to fit the proposal to, or discrete values, no sampler, and
+        no mass where the summation starts.
     """
     family = next(
         (item for item in module.declared_families if item.name == name), None
@@ -210,9 +225,17 @@ def check_declared_family(
         },
         event_shape,
     )
-    torch.manual_seed(seed)
-    sample = law.sample(torch.Size((draws,))).double()
+    sample: torch.Tensor | None = None
+    if law.has_member("sample"):
+        torch.manual_seed(seed)
+        sample = law.sample(torch.Size((draws,))).double()
     if event_shape:
+        if sample is None:
+            raise ValueError(
+                f"distribution {name!r} has vector values and declares no "
+                "sampler; its checks integrate by a Gaussian proposal fitted to "
+                "draws"
+            )
         if family.contract.support != "real":
             raise ValueError(
                 f"distribution {name!r} has vector values on the support "
@@ -229,7 +252,7 @@ def check_declared_family(
             f"distribution {name!r} has the support {family.contract.support!r}, "
             "which no check integrates over"
         )
-    return FamilyCheckReport(family=name, checks=tuple(checks))
+    return DeclarationCheckReport(kind="distribution", name=name, checks=tuple(checks))
 
 
 def _ks_threshold(count: int) -> float:
@@ -326,16 +349,20 @@ def _integral_below(
 
 
 def _continuous_checks(
-    law: DeclaredTorchDistribution, sample: torch.Tensor, support: str, nodes: int
-) -> list[FamilyCheck]:
+    law: DeclaredTorchDistribution,
+    sample: torch.Tensor | None,
+    support: str,
+    nodes: int,
+) -> list[DeclarationCheck]:
     """The checks of a scalar continuous family, by quadrature.
 
     Parameters
     ----------
     law : DeclaredTorchDistribution
         The law.
-    sample : torch.Tensor
-        Its draws.
+    sample : torch.Tensor or None
+        Its draws, or ``None`` for a family that declares no sampler, whose
+        tails are probed at the density's own quantiles.
     support : str
         Its support.
     nodes : int
@@ -343,7 +370,7 @@ def _continuous_checks(
 
     Returns
     -------
-    list[FamilyCheck]
+    list[DeclarationCheck]
         The checks.
     """
     x, weights = _change_of_variables(support, nodes)
@@ -351,28 +378,32 @@ def _continuous_checks(
     mass = density * weights
     cumulative = np.cumsum(mass)
     checks = [
-        FamilyCheck(
+        DeclarationCheck(
             name="normalization",
             statistic=abs(float(mass.sum()) - 1.0),
             threshold=QUADRATURE_TOLERANCE,
             detail="|integral of the density - 1|",
         )
     ]
-    ordered = np.sort(sample.numpy())
-    model_cdf = np.interp(ordered, x, cumulative - 0.5 * mass)
-    count = ordered.size
-    upper = np.arange(1, count + 1) / count
-    lower = np.arange(0, count) / count
-    ks = float(max(np.max(upper - model_cdf), np.max(model_cdf - lower)))
-    checks.append(
-        FamilyCheck(
-            name="sampler",
-            statistic=ks,
-            threshold=_ks_threshold(count),
-            detail="Kolmogorov-Smirnov distance of the draws from the density",
+    probes = [0.05, 0.25, 0.5, 0.75, 0.95]
+    if sample is None:
+        points = np.interp(probes, cumulative - 0.5 * mass, x)
+    else:
+        ordered = np.sort(sample.numpy())
+        model_cdf = np.interp(ordered, x, cumulative - 0.5 * mass)
+        count = ordered.size
+        upper = np.arange(1, count + 1) / count
+        lower = np.arange(0, count) / count
+        ks = float(max(np.max(upper - model_cdf), np.max(model_cdf - lower)))
+        checks.append(
+            DeclarationCheck(
+                name="sampler",
+                statistic=ks,
+                threshold=_ks_threshold(count),
+                detail="Kolmogorov-Smirnov distance of the draws from the density",
+            )
         )
-    )
-    points = np.quantile(ordered, [0.05, 0.25, 0.5, 0.75, 0.95])
+        points = np.quantile(ordered, probes)
     below = (
         _integral_below(law, support, points)
         if law.has_member("log_cdf") or law.has_member("log_ccdf")
@@ -382,7 +413,7 @@ def _continuous_checks(
     if law.has_member("log_cdf"):
         declared = law.log_cdf(tensor_points).detach().exp().numpy()
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="log_cdf",
                 statistic=float(np.max(np.abs(declared - below))),
                 threshold=QUADRATURE_TOLERANCE * 10.0,
@@ -392,7 +423,7 @@ def _continuous_checks(
     if law.has_member("log_ccdf"):
         declared = law.log_ccdf(tensor_points).detach().exp().numpy()
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="log_ccdf",
                 statistic=float(np.max(np.abs(declared - (1.0 - below)))),
                 threshold=QUADRATURE_TOLERANCE * 10.0,
@@ -404,7 +435,7 @@ def _continuous_checks(
         quantiles = law.icdf(torch.as_tensor(levels)).detach().numpy()
         reached = _integral_below(law, support, quantiles)
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="quantile",
                 statistic=float(np.max(np.abs(reached - levels))),
                 threshold=QUADRATURE_TOLERANCE * 10.0,
@@ -418,31 +449,48 @@ def _continuous_checks(
 
 
 def _discrete_checks(
-    law: DeclaredTorchDistribution, sample: torch.Tensor, support: str
-) -> list[FamilyCheck]:
+    law: DeclaredTorchDistribution, sample: torch.Tensor | None, support: str
+) -> list[DeclarationCheck]:
     """The checks of a scalar discrete family, by summation.
 
     Parameters
     ----------
     law : DeclaredTorchDistribution
         The law.
-    sample : torch.Tensor
-        Its draws.
+    sample : torch.Tensor or None
+        Its draws, or ``None`` for a family that declares no sampler, whose
+        mass is then summed outward from its declared mean, or from zero.
     support : str
         Its support.
 
     Returns
     -------
-    list[FamilyCheck]
+    list[DeclarationCheck]
         The checks.
+
+    Raises
+    ------
+    ValueError
+        If the family declares no sampler and has no mass at the point the
+        summation starts from.
     """
     floor = 0 if support in {"nonnegative_integer", "boolean"} else None
     ceiling = 1 if support == "boolean" else None
-    low = int(sample.min())
-    high = int(sample.max())
 
     def mass_at(point: int) -> float:
         return float(law.log_prob(torch.tensor(float(point))).detach().exp())
+
+    if sample is None:
+        start = round(float(law.mean)) if law.has_member("mean") else 0
+        if mass_at(start) <= 1e-14:
+            raise ValueError(
+                f"the mass at {start} is negligible, and without a sampler the "
+                "summation has no draws to start from; declare a sampler or a mean"
+            )
+        low = high = start
+    else:
+        low = int(sample.min())
+        high = int(sample.max())
 
     while (floor is None or low > floor) and mass_at(low - 1) > 1e-14:
         low -= 1
@@ -462,30 +510,36 @@ def _discrete_checks(
     )
     cumulative = np.cumsum(mass)
     checks = [
-        FamilyCheck(
+        DeclarationCheck(
             name="normalization",
             statistic=abs(float(mass.sum()) - 1.0),
             threshold=QUADRATURE_TOLERANCE,
             detail="|sum of the mass - 1|",
         )
     ]
-    values = sample.numpy()
-    empirical = np.array([float((values <= point).mean()) for point in points])
-    checks.append(
-        FamilyCheck(
-            name="sampler",
-            statistic=float(np.max(np.abs(empirical - cumulative))),
-            threshold=_ks_threshold(values.size),
-            detail="Kolmogorov-Smirnov distance of the draws from the mass",
+    levels = [0.05, 0.25, 0.5, 0.75, 0.95]
+    if sample is None:
+        probes = np.unique(
+            [float(points[np.searchsorted(cumulative, level)]) for level in levels]
         )
-    )
-    probes = np.unique(np.quantile(values, [0.05, 0.25, 0.5, 0.75, 0.95]).round())
+    else:
+        values = sample.numpy()
+        empirical = np.array([float((values <= point).mean()) for point in points])
+        checks.append(
+            DeclarationCheck(
+                name="sampler",
+                statistic=float(np.max(np.abs(empirical - cumulative))),
+                threshold=_ks_threshold(values.size),
+                detail="Kolmogorov-Smirnov distance of the draws from the mass",
+            )
+        )
+        probes = np.unique(np.quantile(values, levels).round())
     below = np.array([float(mass[points <= point].sum()) for point in probes])
     tensor_points = torch.as_tensor(probes, dtype=torch.float64)
     if law.has_member("log_cdf"):
         declared = law.log_cdf(tensor_points).detach().exp().numpy()
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="log_cdf",
                 statistic=float(np.max(np.abs(declared - below))),
                 threshold=QUADRATURE_TOLERANCE,
@@ -495,7 +549,7 @@ def _discrete_checks(
     if law.has_member("log_ccdf"):
         declared = law.log_ccdf(tensor_points).detach().exp().numpy()
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="log_ccdf",
                 statistic=float(np.max(np.abs(declared - (1.0 - below)))),
                 threshold=QUADRATURE_TOLERANCE,
@@ -512,7 +566,7 @@ def _discrete_checks(
             ]
         )
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="quantile",
                 statistic=float(np.max(np.abs(quantiles - expected))),
                 threshold=0.0,
@@ -527,7 +581,7 @@ def _discrete_checks(
 
 def _moment_checks(
     law: DeclaredTorchDistribution, mean: float, variance: float
-) -> list[FamilyCheck]:
+) -> list[DeclarationCheck]:
     """Compare declared scalar moments with the density's.
 
     Parameters
@@ -541,14 +595,14 @@ def _moment_checks(
 
     Returns
     -------
-    list[FamilyCheck]
+    list[DeclarationCheck]
         One check per declared moment.
     """
-    checks: list[FamilyCheck] = []
+    checks: list[DeclarationCheck] = []
     scale = max(1.0, abs(mean), math.sqrt(variance))
     if law.has_member("mean"):
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="mean",
                 statistic=abs(float(law.mean) - mean) / scale,
                 threshold=QUADRATURE_TOLERANCE * 10.0,
@@ -557,7 +611,7 @@ def _moment_checks(
         )
     if law.has_member("variance"):
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="variance",
                 statistic=abs(float(law.variance) - variance) / max(1.0, variance),
                 threshold=QUADRATURE_TOLERANCE * 10.0,
@@ -569,7 +623,7 @@ def _moment_checks(
 
 def _vector_checks(
     law: DeclaredTorchDistribution, sample: torch.Tensor, seed: int
-) -> list[FamilyCheck]:
+) -> list[DeclarationCheck]:
     """The checks of a family with vector values, by importance sampling.
 
     A Gaussian fitted to the sampler's draws, its covariance inflated by
@@ -587,7 +641,7 @@ def _vector_checks(
 
     Returns
     -------
-    list[FamilyCheck]
+    list[DeclarationCheck]
         The checks.
     """
     event = tuple(law.event_shape)
@@ -607,7 +661,7 @@ def _vector_checks(
     normalizer = float(weights.mean())
     error = float(weights.std()) / math.sqrt(count)
     checks = [
-        FamilyCheck(
+        DeclarationCheck(
             name="normalization",
             statistic=abs(normalizer - 1.0),
             threshold=MONTE_CARLO_Z * error + QUADRATURE_TOLERANCE,
@@ -618,7 +672,7 @@ def _vector_checks(
     sample_error = flat.std(0) / math.sqrt(count)
     gaps = (centre - weighted_mean).abs() / (sample_error * math.sqrt(2.0))
     checks.append(
-        FamilyCheck(
+        DeclarationCheck(
             name="sampler",
             statistic=float(gaps.max()),
             threshold=MONTE_CARLO_Z,
@@ -629,7 +683,7 @@ def _vector_checks(
     if law.has_member("mean"):
         declared = law.mean.reshape(-1)
         checks.append(
-            FamilyCheck(
+            DeclarationCheck(
                 name="mean",
                 statistic=float(((declared - centre).abs() / sample_error).max()),
                 threshold=MONTE_CARLO_Z,
@@ -640,9 +694,231 @@ def _vector_checks(
     return checks
 
 
+ROUND_TRIP_TOLERANCE = 1e-9
+"""Largest relative gap a round trip through a declared bijector admits."""
+
+JACOBIAN_TOLERANCE = 1e-8
+"""Largest relative gap between a declared log absolute Jacobian determinant
+and the one automatic differentiation computes."""
+
+JACOBIAN_POINTS = 32
+"""How many points the Jacobian check differentiates the forward map at."""
+
+
+def _points(
+    support: str, shape: tuple[int, ...], generator: torch.Generator
+) -> torch.Tensor:
+    """Points spread over a support, one per leading row.
+
+    Parameters
+    ----------
+    support : str
+        The support.
+    shape : tuple[int, ...]
+        The count of points, then the extents of one.
+    generator : torch.Generator
+        The seeded generator.
+
+    Returns
+    -------
+    torch.Tensor
+        Standard normal draws carried onto the support by torch's map onto
+        its constraint.
+    """
+    standard = torch.randn(shape, generator=generator, dtype=torch.float64)
+    return transform_to(support_constraint(support))(standard)
+
+
+def _relative_gap(actual: torch.Tensor, wanted: torch.Tensor) -> float:
+    """The largest relative gap between two tensors.
+
+    Parameters
+    ----------
+    actual, wanted : torch.Tensor
+        The tensors, of one shape.
+
+    Returns
+    -------
+    float
+        ``max |actual - wanted| / (1 + |wanted|)``, infinite where either
+        is not finite.
+    """
+    gap = (actual - wanted).abs() / (1.0 + wanted.abs())
+    gap = torch.where(torch.isfinite(gap), gap, torch.inf)
+    return float(gap.max()) if gap.numel() else 0.0
+
+
+def _gap_check(
+    name: str,
+    detail: str,
+    threshold: float,
+    compute: Callable[[], tuple[torch.Tensor, torch.Tensor]],
+) -> DeclarationCheck:
+    """A check of the gap between two tensors a bijector's members compute.
+
+    Parameters
+    ----------
+    name : str
+        The check's name.
+    detail : str
+        What it compares.
+    threshold : float
+        The largest relative gap it admits.
+    compute : Callable[[], tuple[torch.Tensor, torch.Tensor]]
+        Runs the members, returning what they give and what it should be.
+
+    Returns
+    -------
+    DeclarationCheck
+        The check; when a member refuses a point it is given, as a member
+        does outside its domain, the gap is infinite and the detail names
+        the refusal.
+    """
+    try:
+        actual, wanted = compute()
+    except ValueError as error:
+        return DeclarationCheck(
+            name=name,
+            statistic=math.inf,
+            threshold=threshold,
+            detail=f"{detail}, which a member refused ({error})",
+        )
+    return DeclarationCheck(
+        name=name,
+        statistic=_relative_gap(actual, wanted),
+        threshold=threshold,
+        detail=detail,
+    )
+
+
+def check_declared_bijector(
+    module: QiecModule,
+    name: str,
+    arguments: Mapping[str, float | torch.Tensor],
+    *,
+    domain_shape: tuple[int, ...] = (),
+    points: int = 256,
+    seed: int = 0,
+) -> DeclarationCheckReport:
+    """Check a declared bijector's members against one another.
+
+    Points of the domain and of the codomain are drawn over their declared
+    supports, and four checks are made:
+
+    * ``round_trip``: ``inverse(forward(x))`` is ``x``;
+    * ``inverse_round_trip``: ``forward(inverse(y))`` is ``y``;
+    * ``codomain``: ``forward(x)`` lies in the declared codomain, counting
+      the points whose image does not;
+    * ``log_abs_det_jacobian``: the declared member equals the log absolute
+      determinant of the Jacobian automatic differentiation computes from
+      ``forward``, over the first coordinates of the image when the
+      codomain has more coordinates than the domain.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module declaring the bijector.
+    name : str
+        The bijector.
+    arguments : Mapping[str, float or torch.Tensor]
+        One point of its parameters.
+    domain_shape : tuple[int, ...]
+        The extents of one point of the domain.
+    points : int
+        How many points the round trips use.
+    seed : int
+        The seed of the points.
+
+    Returns
+    -------
+    DeclarationCheckReport
+        The four checks.
+
+    Raises
+    ------
+    KeyError
+        If the module declares no bijector of that name.
+    ValueError
+        If a support has no constraint, or the codomain has fewer
+        coordinates than the domain, so no map between them is a
+        bijection.
+    """
+    bijector = next(
+        (item for item in module.declared_bijectors if item.name == name), None
+    )
+    if bijector is None:
+        raise KeyError(f"the module declares no bijector {name!r}")
+    bijection = DeclaredBijection(
+        module,
+        bijector,
+        {
+            key: torch.as_tensor(value, dtype=torch.float64)
+            for key, value in arguments.items()
+        },
+    )
+    codomain_shape = bijection.image_shape(domain_shape)
+    inputs = math.prod(domain_shape)
+    outputs = math.prod(codomain_shape)
+    if outputs < inputs:
+        raise ValueError(
+            f"bijector {name!r} maps {inputs} coordinates to {outputs}, which "
+            "no bijection does"
+        )
+    generator = torch.Generator().manual_seed(seed)
+    contract = bijector.contract
+    x = _points(contract.domain, (points, *domain_shape), generator)
+    y = _points(contract.codomain, (points, *codomain_shape), generator)
+    image = bijection.forward(x)
+    outside = ~support_constraint(contract.codomain).check(image)
+    if codomain_shape:
+        outside = outside.reshape(points, -1).any(dim=-1)
+
+    def jacobians() -> tuple[torch.Tensor, torch.Tensor]:
+        declared = bijection.forward_log_det_jacobian(x[:JACOBIAN_POINTS])
+        derived: list[torch.Tensor] = []
+        for point in x[:JACOBIAN_POINTS]:
+            jacobian = torch.autograd.functional.jacobian(bijection.forward, point)
+            square = jacobian.reshape(outputs, inputs)[:inputs]
+            derived.append(torch.linalg.slogdet(square).logabsdet)
+        return declared.reshape(-1), torch.stack(derived)
+
+    return DeclarationCheckReport(
+        kind="bijector",
+        name=name,
+        checks=(
+            _gap_check(
+                "round_trip",
+                "largest relative gap between inverse(forward(x)) and x",
+                ROUND_TRIP_TOLERANCE,
+                lambda: (bijection.inverse(image), x),
+            ),
+            _gap_check(
+                "inverse_round_trip",
+                "largest relative gap between forward(inverse(y)) and y",
+                ROUND_TRIP_TOLERANCE,
+                lambda: (bijection.forward(bijection.inverse(y)), y),
+            ),
+            DeclarationCheck(
+                name="codomain",
+                statistic=float(outside.sum()),
+                threshold=0.0,
+                detail=f"points whose image lies outside {contract.codomain!r}",
+            ),
+            _gap_check(
+                "log_abs_det_jacobian",
+                "largest relative gap between the declared and the "
+                "differentiated log absolute Jacobian determinant",
+                JACOBIAN_TOLERANCE,
+                jacobians,
+            ),
+        ),
+    )
+
+
 __all__ = [
-    "DeclaredFamilyCheckError",
-    "FamilyCheck",
-    "FamilyCheckReport",
+    "DeclarationCheckError",
+    "DeclarationCheck",
+    "DeclarationCheckReport",
+    "check_declared_bijector",
     "check_declared_family",
 ]

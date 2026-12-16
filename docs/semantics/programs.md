@@ -267,6 +267,45 @@ their existing priors and graph semantics. The
 [custom-family API](../api/formulas/custom.md) gives an executable instance;
 the same catalog is retained for new-data replay and refitting.
 
+#### Declared families and bijections {#declared-families-and-bijections}
+
+A `distribution` declaration ([declared distributions](../reference/qvr/declared-distributions.md))
+adds a contract to the module's own catalog whose kernel is given by its members. For a
+declaration with binders $\Delta$, parameters $\theta:\Theta$, value type $Y$, density member
+$\ell_\theta : Y \to \mathbb R$, and sampler member $s_\theta$ in the row $\{\mathsf{random}\}$,
+the constructor judgment is the catalog rule above, with $\Delta$ instantiated from the shapes
+of $\theta$ and of the value, and
+
+$$
+\llbracket F(\theta) \rrbracket(A) = \int_A e^{\ell_\theta(y)}\,\mu_Y(dy),
+$$
+
+where $\mu_Y$ is Lebesgue measure on a real carrier and counting measure on an integer or Boolean
+one. Scoring a draw reads $\ell_\theta$ alone, and sampling runs $s_\theta$, whose own draws are
+marginalized: the program records one site per declared draw, scored by $\ell_\theta$, so the
+sampler's inner sites do not enter the joint density. An observation of an interval event
+$[a, b]$ (censoring or truncation) has mass
+$e^{\log F_\theta(b)} - e^{\log F_\theta(a)}$ when the declaration gives its tails, computed from
+whichever pair of tails is larger, and $\int_a^b e^{\ell_\theta}\,d\mu_Y$ otherwise.
+
+Nothing in the typing makes $e^{\ell_\theta}$ integrate to one, makes $s_\theta$ draw from it, or
+makes the tails, quantile and moments its own. These are obligations of the declaration, as for
+a native factory, and the generated consistency checks test them at given parameters; a passing
+check is evidence at those parameters, not a proof.
+
+A `bijector` declaration with members $f_\theta : A \to B$, $g_\theta : B \to A$, and
+$j_\theta : A \to \mathbb R$ denotes the bijection $f_\theta$ when $g_\theta = f_\theta^{-1}$ and
+$j_\theta = \log\lvert\det J_{f_\theta}\rvert$, and a pushforward through it has the
+change-of-variables density
+
+$$
+\log p_{f_\theta(X)}(y) = \log p_X\bigl(g_\theta(y)\bigr) - j_\theta\bigl(g_\theta(y)\bigr).
+$$
+
+The two equations are again obligations, which the round-trip and Jacobian checks test. A
+declaration states no monotone direction, so interval events are not carried through a declared
+bijection.
+
 #### Vector count events
 
 For trial count $n\in\mathbb N$ and a probability vector $p$ on $C$

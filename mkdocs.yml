@@ -244,7 +244,7 @@ nav:
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Pushforwards and bijectors: reference/qvr/pushforwards.md
-        - Declared distributions: reference/qvr/declared-distributions.md
+        - Declared distributions and bijectors: reference/qvr/declared-distributions.md
         - Generated computation graphs: reference/qvr/generated-computations.md
         - Relation declarations: reference/qvr/relation-declarations.qvr.md
       - Object languages:

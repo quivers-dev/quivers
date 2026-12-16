@@ -12862,6 +12862,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"parameter {parameter.name!r} of a bijector",
             ),
             value_type=lambda value: self._value_type(value, scope.context(), step),
+            bijectors=self.registry.bijectors,
         )
         try:
             return lower_bijection_chain(links(argument), element, domain, lowering)
@@ -14145,11 +14146,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return self._transformed_head(value, transform, shape, step, state, name)
         if len(head.shape) == 1:
             (width,) = head.shape
-            value = read(
-                head.offset, width, carried, tensor_type(REAL, (_extent(width),))
-            )
-            return self._transformed_head(
-                value, transform, (_extent(width),), step, state, name
+            return self._vector_head(
+                head.offset, width, read, transform, step, state, name
             )
         if len(head.shape) != 2:
             self._fail(
@@ -14159,27 +14157,69 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         outer, inner = head.shape
-        rows: list[Value] = []
-        for position in range(outer):
-            value = read(
+        rows = [
+            self._vector_head(
                 head.offset + position * inner,
                 inner,
-                carried,
-                tensor_type(REAL, (_extent(inner),)),
+                read,
+                transform,
+                step,
+                state,
+                f"{name}_{position}",
             )
-            rows.append(
-                self._transformed_head(
-                    value,
-                    transform,
-                    (_extent(inner),),
-                    step,
-                    state,
-                    f"{name}_{position}",
-                )
-            )
+            for position in range(outer)
+        ]
         return TensorValue(
             items=tuple(rows),
             result_type=tensor_type(REAL, (_extent(outer), _extent(inner))),
+        )
+
+    def _vector_head(
+        self: _Elaborator,
+        offset: int,
+        width: int,
+        read: _HeadReader,
+        transform: KernelTransform,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        state: _ProgramState,
+        name: str,
+    ) -> Value:
+        """A vector of a head's rows, under the head's transform.
+
+        Parameters
+        ----------
+        offset : int
+            The first row.
+        width : int
+            The number of rows.
+        read : _HeadReader
+            Reads a row block of the map.
+        transform : KernelTransform
+            The head's transform.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        state : _ProgramState
+            The program's accumulating state.
+        name : str
+            The parameter, for the transform's origin.
+
+        Returns
+        -------
+        Value
+            The ``Real[Fin width]`` vector; a one-row block, which the map
+            reads as a ``Real``, is the vector of that one entry.
+        """
+        carried = _MAP_TRANSFORMS.get(transform, "identity")
+        if width == 1:
+            entry = self._transformed_head(
+                read(offset, 1, carried, REAL), transform, None, step, state, name
+            )
+            return TensorValue(
+                items=(entry,), result_type=tensor_type(REAL, (_extent(1),))
+            )
+        value = read(offset, width, carried, tensor_type(REAL, (_extent(width),)))
+        return self._transformed_head(
+            value, transform, (_extent(width),), step, state, name
         )
 
     def _factor_head(

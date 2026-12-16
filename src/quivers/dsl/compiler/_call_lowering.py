@@ -1031,7 +1031,9 @@ class _Lowering:
                     "weights",
                     TensorValue(
                         items=(weight, complement),
-                        result_type=tensor_type(REAL, (IndexLiteral(value=2, sort=NAT),)),
+                        result_type=tensor_type(
+                            REAL, (IndexLiteral(value=2, sort=NAT),)
+                        ),
                     ),
                 ),
                 (
@@ -1113,23 +1115,36 @@ def _surface_keyword(family: str, parameter: str) -> str:
     Returns
     -------
     str
-        The parameter itself when a schema of the family spells it so,
-        else the surface keyword the family's aliases map to it.
+        The parameter itself when the family is a compilation's own, whose
+        contract names its parameters as the source spells them, or when a
+        schema of a registered family spells it so; else the surface
+        keyword the family's aliases map to it.
+
+    Raises
+    ------
+    ValueError
+        If a registered family neither spells the parameter in a schema
+        nor maps an alias to it.
     """
     record = FAMILIES.get(family)
-    canonical = (
-        tuple(item.name for item in record.parameters) if record is not None else ()
-    )
-    if any(parameter in schema for schema in family_parameterizations(family, canonical)):
+    if record is None:
         return parameter
-    return next(
-        (
-            keyword
-            for keyword, target in PARAMETER_ALIASES.get(family, {}).items()
-            if target == parameter
-        ),
-        parameter,
-    )
+    canonical = tuple(item.name for item in record.parameters)
+    if any(
+        parameter in schema for schema in family_parameterizations(family, canonical)
+    ):
+        return parameter
+    aliases = [
+        keyword
+        for keyword, target in PARAMETER_ALIASES.get(family, {}).items()
+        if target == parameter
+    ]
+    if not aliases:
+        raise ValueError(
+            f"family {family!r} has no surface keyword for its parameter "
+            f"{parameter!r}: no schema spells it and no alias maps to it"
+        )
+    return aliases[0]
 
 
 def _site(step: SampleStep | ObserveStep | MarginalizeStep) -> str:
@@ -1484,9 +1499,7 @@ def _step_names(steps: tuple[ProgramStep, ...]) -> frozenset[str]:
     return frozenset(names)
 
 
-def draws_a_law(
-    steps: tuple[ProgramStep, ...], computations: frozenset[str]
-) -> bool:
+def draws_a_law(steps: tuple[ProgramStep, ...], computations: frozenset[str]) -> bool:
     """Whether a program draws from a law value anywhere.
 
     Parameters
@@ -1675,10 +1688,9 @@ class CallLowering:
         outer_laws = dict(self.laws)
         out: list[ProgramStep] = []
         for step in steps:
-            if (
-                isinstance(step, SampleStep | ObserveStep | MarginalizeStep)
-                and self.draws_law(step)
-            ):
+            if isinstance(
+                step, SampleStep | ObserveStep | MarginalizeStep
+            ) and self.draws_law(step):
                 try:
                     out.extend(self.law_draw(step))
                 except CallNotLowered as error:
@@ -1817,8 +1829,7 @@ class CallLowering:
         if isinstance(step, SampleStep) and step.operation != "sample":
             return False
         return step.morphism in self.laws or (
-            f"{_site(step)}$law" in self.bindings
-            and step.morphism in self.computations
+            f"{_site(step)}$law" in self.bindings and step.morphism in self.computations
         )
 
     def law_draw(

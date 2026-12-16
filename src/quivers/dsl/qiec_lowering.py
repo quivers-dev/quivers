@@ -1846,7 +1846,9 @@ def _check_named_law_calls(
     syntax : surface.Module
         The parsed module.
     families : Container[str]
-        The distribution families in scope.
+        The distribution families in scope; the module's own
+        ``distribution`` and ``bijector`` declarations are read from
+        ``syntax``.
     file_path : str
         The path recorded on diagnostics.
 
@@ -1856,12 +1858,20 @@ def _check_named_law_calls(
         With code ``qiec-distribution`` for a call with named arguments
         whose head is neither a family nor a builtin that takes options.
     """
+    declared = {
+        statement.name
+        for statement in syntax.statements
+        if isinstance(
+            statement, surface.QiecDistributionDecl | surface.QiecBijectorDecl
+        )
+    }
     pending: list[HeldValue] = list(syntax.statements)
     while pending:
         node = pending.pop()
         if isinstance(node, surface.LetExprCall) and node.arg_names:
             if (
                 node.func not in families
+                and node.func not in declared
                 and node.func not in OPTION_BUILTINS
                 and find_bijector(node.func) is None
             ):
@@ -6860,6 +6870,7 @@ class _Elaborator(
                 else None,
             ),
             value_type=lambda value: self._value_type(value, context, authored),
+            bijectors=self.registry.bijectors,
         )
         try:
             return lower_bijection_chain(links(authored), element, domain, lowering)
@@ -7534,7 +7545,11 @@ class _Elaborator(
                 expected,
             )
             lowered[index] = self._kernel_function(
-                function, context, authored, (*path, index), f"{applied}_{declared.name}"
+                function,
+                context,
+                authored,
+                (*path, index),
+                f"{applied}_{declared.name}",
             )
             known[index] = self._value_type(lowered[index], context, operands[index])
         arguments = tuple(lowered[index] for index in range(len(operands)))
@@ -7601,7 +7616,9 @@ class _Elaborator(
                 f"{render_static(function_type)}",
                 code=f"kernel:{authored.func}:function",
             )
-        parameter = self._shared_local(f"{stem}_argument", function_type.parameter, context)
+        parameter = self._shared_local(
+            f"{stem}_argument", function_type.parameter, context
+        )
         return Lambda(
             code=ComputationId.derive(self.source.module_name, "function", *path),
             name=f"__{stem}",

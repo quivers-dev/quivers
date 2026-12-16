@@ -69,7 +69,7 @@ FAMILY_MEMBER_ROLES: tuple[FamilyMemberRole, ...] = (
 )
 """Every member a declared family may give, in canonical order."""
 
-REQUIRED_FAMILY_MEMBERS: frozenset[str] = frozenset({"log_density", "sample"})
+REQUIRED_FAMILY_MEMBERS: frozenset[str] = frozenset({"log_density"})
 """The members every declared family gives."""
 
 BIJECTOR_MEMBER_ROLES: tuple[BijectorMemberRole, ...] = (

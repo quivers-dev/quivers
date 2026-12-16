@@ -20,7 +20,7 @@ import didactic.api as dx
 import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
-from quivers.qiec.bijectors import BijectorImplementation, bijector_entry
+from quivers.qiec.bijectors import BijectorEntry, BijectorImplementation
 from quivers.qiec._models import QiecModel
 
 type HostPoint = float | int | tuple[HostPoint, ...]
@@ -116,12 +116,14 @@ def _select(
 
 
 class HostBijector(QiecModel):
-    """A registered bijector with evaluated arguments.
+    """A bijector with evaluated arguments.
 
     Parameters
     ----------
     name
-        The bijector's registered name.
+        The bijector's name.
+    entry
+        The bijector: a registered one, or one the module declares.
     arguments
         Each parameter's value, as a tensor or host numbers, which may
         carry leading plate axes beyond the parameter's rank.
@@ -132,6 +134,7 @@ class HostBijector(QiecModel):
     """
 
     name: str
+    entry: BijectorEntry = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     arguments: Mapping[str, HeldArgument] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
@@ -157,6 +160,7 @@ class HostBijector(QiecModel):
         """
         return HostBijector(
             name=self.name,
+            entry=self.entry,
             arguments={
                 name: _select(value, position, self.ranks.get(name, 0), plate)
                 for name, value in self.arguments.items()
@@ -175,6 +179,7 @@ class HostBijector(QiecModel):
         """
         return HostBijector(
             name=self.name,
+            entry=self.entry,
             arguments={
                 name: _host(value) if isinstance(value, torch.Tensor) else value
                 for name, value in self.arguments.items()
@@ -184,7 +189,7 @@ class HostBijector(QiecModel):
         )
 
     def implementation(self) -> BijectorImplementation:
-        """The registered implementation built at these arguments.
+        """The bijector's implementation built at these arguments.
 
         Returns
         -------
@@ -192,7 +197,7 @@ class HostBijector(QiecModel):
             The bijector, with integer parameters as integers and every
             other parameter as a double-precision tensor.
         """
-        entry = bijector_entry(self.name)
+        entry = self.entry
         arguments: dict[str, int | torch.Tensor] = {}
         for parameter in entry.contract.parameters:
             value = self.arguments[parameter.name]
@@ -211,7 +216,7 @@ class HostBijector(QiecModel):
         int
             The contract's event rank.
         """
-        return bijector_entry(self.name).contract.event_rank
+        return self.entry.contract.event_rank
 
     def forward(self, point: HostPoint) -> HostPoint:
         """The bijection at a point.

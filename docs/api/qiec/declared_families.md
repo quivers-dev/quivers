@@ -9,3 +9,5 @@ declaration may give, and [`solve_binders`][quivers.qiec.declared_families.solve
 declaration's static binders off the shapes of its parameters and value.
 
 ::: quivers.qiec.declared_families
+
+::: quivers.qiec.declared_bijectors

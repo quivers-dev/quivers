@@ -42,7 +42,8 @@ from quivers._positions import (
     reject_unless,
 )
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
-from quivers.qiec.bijectors import bijector_entry
+from quivers.qiec.bijectors import BijectorEntry, bijector_entry
+from quivers.qiec.declared_bijectors import declared_bijector_table
 from quivers.qiec.host_bijectors import HostBijector
 from quivers.qiec._models import QiecModel
 from quivers.qiec._pure_application import (
@@ -164,7 +165,7 @@ from quivers.qiec.distributions import (
     RuntimeDistribution,
     distribution_backend,
 )
-from quivers.qiec.families import FAMILIES, family
+from quivers.qiec.families import FAMILIES, DistributionFamily, family
 from quivers.qiec.declared_families import DeclaredFamily
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend, declared_family_table
 from quivers.qiec.scope import Scope
@@ -1110,12 +1111,20 @@ class RuntimeRequest(QiecModel):
     dynamic_path
         The call, local-instance, and operation-clause frames live when
         the request was performed, outermost first within each path.
+    iterations
+        The traversals and loops whose bodies were running when the
+        request was performed, outermost first: for each, which entry
+        into a traversal or loop of the run it is and the index its body
+        runs at.
     """
 
     core: EffectRequest = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     arguments: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     resumption_path: tuple[int, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     dynamic_path: tuple[DynamicAddressFrame, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    iterations: tuple[tuple[int, int], ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
@@ -1290,10 +1299,14 @@ class _TraverseFrame(ContinuationFrame):
         The results of the runs so far, in index order.
     environment
         The bindings in scope for the body, without the index.
+    serial
+        Which entry into a traversal or loop of the run this is, so two
+        entries into one traversal are told apart.
     """
 
     traversal: Traverse = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     extent: int
+    serial: int
     results: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     environment: Mapping[Local, HeldValue] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -1314,11 +1327,15 @@ class _LoopFrame(ContinuationFrame):
         loop collects them; otherwise empty.
     environment
         The bindings in scope for the body, without the state and index.
+    serial
+        Which entry into a traversal or loop of the run this is, so two
+        entries into one loop are told apart.
     """
 
     loop: Loop = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     extent: int
     position: int
+    serial: int
     states: tuple[HeldValue, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     environment: Mapping[Local, HeldValue] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -2472,6 +2489,37 @@ def _validate(
         )
 
 
+def trip_count(value: object) -> int:
+    """The trip count a loop computes when it runs.
+
+    Parameters
+    ----------
+    value : object
+        The machine value of the loop's count.
+
+    Returns
+    -------
+    int
+        The count.
+
+    Raises
+    ------
+    EvaluationError
+        If the value is not a nonnegative integer.
+    """
+    if (
+        isinstance(value, torch.Tensor)
+        and value.dim() == 0
+        and not (
+            value.is_floating_point() or value.is_complex() or value.dtype == torch.bool
+        )
+    ):
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise EvaluationError(f"a loop's count is a nonnegative integer, not {value!r}")
+    return value
+
+
 def _extent(axis: PlateAxis) -> int:
     """The literal extent of a plate axis.
 
@@ -2619,8 +2667,10 @@ def _gathered_entries(source: tuple[object, ...], selector: torch.Tensor) -> obj
     """
     found = [_packable_entry(entry) for entry in source]
     packed = [entry for entry in found if entry is not None]
-    if not packed or len(packed) < len(found) or any(
-        own != packed[0][1] for _, own in packed
+    if (
+        not packed
+        or len(packed) < len(found)
+        or any(own != packed[0][1] for _, own in packed)
     ):
         # Entries with no tensor form, or of different structure (laws of
         # different families, say), have no field-wise form: the choice
@@ -2630,9 +2680,7 @@ def _gathered_entries(source: tuple[object, ...], selector: torch.Tensor) -> obj
     _require_indices(selector, len(source), "gather")
     position = selector.clamp(0, len(source) - 1)
     columns = zip(*(leaves for leaves, _ in packed), strict=True)
-    return _entry_of(
-        layout, iter(torch.stack(column)[position] for column in columns)
-    )
+    return _entry_of(layout, iter(torch.stack(column)[position] for column in columns))
 
 
 def _transformed(value: torch.Tensor, transform: str) -> torch.Tensor:
@@ -2981,7 +3029,9 @@ def machine_function(machine: Evaluator, closure: RuntimeClosure) -> KernelFunct
         return tensor
 
     _map_tensors(closure, note)
-    return _MachineFunction(machine=machine, closure=closure, held=tuple(found.values()))
+    return _MachineFunction(
+        machine=machine, closure=closure, held=tuple(found.values())
+    )
 
 
 def _kernel_value(
@@ -3640,6 +3690,15 @@ class Evaluator:
         self._declared_families: Mapping[str, DeclaredFamily] = (
             {} if module is None else declared_family_table(module)
         )
+        self._bijectors: Mapping[str, BijectorEntry] = (
+            {} if module is None else declared_bijector_table(module)
+        )
+        # Every family a law of the module may name, its own declarations
+        # included, so a declared law under a wrapper reads its axes too.
+        self._family_registry: Mapping[str, DistributionFamily] = ChainMap(
+            {name: item.contract for name, item in self._declared_families.items()},
+            FAMILIES,
+        )
         if module is not None:
             (
                 self._computations,
@@ -3650,6 +3709,7 @@ class Evaluator:
         self._steps = 0
         self._call_serial = 0
         self._instance_serial = 0
+        self._iteration_serial = 0
         self._return_serials: dict[HandlerId, int] = {}
         self._fills: dict[str, Value] = {}
         self._filled: dict[int, tuple[HoleClosure, HeldValue]] = {}
@@ -4025,18 +4085,7 @@ class Evaluator:
             }
             batch = tuple(
                 _extent(axis)
-                for axis in distribution_axes(
-                    value,
-                    families=None
-                    if declared is None
-                    else ChainMap(
-                        {
-                            name: item.contract
-                            for name, item in self._declared_families.items()
-                        },
-                        FAMILIES,
-                    ),
-                )[0]
+                for axis in distribution_axes(value, families=self._family_registry)[0]
             )
             return RuntimeDistribution(
                 backend=self.distributions
@@ -4057,9 +4106,13 @@ class Evaluator:
                 natural=natural,
             )
         if isinstance(value, BijectorValue):
-            contract = bijector_entry(value.bijector).contract
+            entry = self._bijectors.get(value.bijector)
+            if entry is None:
+                entry = bijector_entry(value.bijector)
+            contract = entry.contract
             return HostBijector(
                 name=value.bijector,
+                entry=entry,
                 arguments={
                     name: self._value(argument, environment)
                     for name, argument in value.arguments
@@ -4233,7 +4286,9 @@ class Evaluator:
                 tuple(
                     self._kernel_operand(value.kernel, spec.kind, argument, environment)
                     for spec, argument in zip(
-                        kernel_spec(value.kernel).operands, value.arguments, strict=False
+                        kernel_spec(value.kernel).operands,
+                        value.arguments,
+                        strict=False,
                     )
                 ),
                 self.numbers,
@@ -4685,9 +4740,7 @@ class Evaluator:
         if (
             self.numbers.is_exact
             or _contains_holes(value)
-            or (
-                not self.distributions.differentiable and builds_distributions(value)
-            )
+            or (not self.distributions.differentiable and builds_distributions(value))
             or not _tabulable(
                 _element_type(value.result_type),
                 self._record_layouts(),
@@ -4984,9 +5037,7 @@ class Evaluator:
             index = indices[depth]
             extent = extents[depth]
             mapped = tuple(
-                position
-                for position, rest in enumerate(remaining)
-                if index in rest
+                position for position, rest in enumerate(remaining) if index in rest
             )
             along = tuple(
                 held[position]
@@ -5081,7 +5132,9 @@ class Evaluator:
             carried_layouts.append(packed[1] if packed is not None else None)
         layouts: list[_EntryLayout] = []
 
-        def arm(term: Value) -> Callable[[list[tuple[torch.Tensor, ...]]], tuple[torch.Tensor, ...]]:
+        def arm(
+            term: Value,
+        ) -> Callable[[list[tuple[torch.Tensor, ...]]], tuple[torch.Tensor, ...]]:
             """One arm, as a function of the values it reads.
 
             Parameters
@@ -5442,6 +5495,7 @@ class Evaluator:
         self._steps = 0
         self._call_serial = 0
         self._instance_serial = 0
+        self._iteration_serial = 0
         self._return_serials.clear()
 
     def _next_return_address(self, handler: HandlerId) -> DynamicAddressFrame:
@@ -5557,6 +5611,29 @@ class Evaluator:
         return ()
 
     @staticmethod
+    def _iterations(stack: list[_Frame]) -> tuple[tuple[int, int], ...]:
+        """The traversals and loops whose bodies are running, outermost first.
+
+        Parameters
+        ----------
+        stack : list[_Frame]
+            The machine stack.
+
+        Returns
+        -------
+        tuple[tuple[int, int], ...]
+            For each traversal or loop frame on the stack, its entry's
+            serial and the index its body runs at.
+        """
+        return tuple(
+            (frame.serial, len(frame.results))
+            if isinstance(frame, _TraverseFrame)
+            else (frame.serial, frame.position)
+            for frame in stack
+            if isinstance(frame, _TraverseFrame | _LoopFrame)
+        )
+
+    @staticmethod
     def _dynamic_path(stack: list[_Frame]) -> tuple[DynamicAddressFrame, ...]:
         """The call, local-instance, and operation-clause address frames.
 
@@ -5568,8 +5645,8 @@ class Evaluator:
         Returns
         -------
         tuple[DynamicAddressFrame, ...]
-            One frame per call or allocation, followed by the active clause
-            ancestry.
+            One frame per call, allocation, or iteration of a traversal or
+            loop, followed by the active clause ancestry.
         """
         path: list[DynamicAddressFrame] = []
         for frame in stack:
@@ -5582,6 +5659,12 @@ class Evaluator:
                 )
             elif isinstance(frame, _InstanceFrame):
                 path.append(frame.address)
+            elif isinstance(frame, _TraverseFrame):
+                path.append(
+                    DynamicAddressFrame(scope="traverse", key=len(frame.results))
+                )
+            elif isinstance(frame, _LoopFrame):
+                path.append(DynamicAddressFrame(scope="loop", key=frame.position))
             elif (
                 isinstance(frame, _AnswerFrame)
                 and frame.handler.return_address is not None
@@ -5912,9 +5995,14 @@ class Evaluator:
                     # a traversal of relation queries is one engine request
                     current = _Returned(value=batched)
                     continue
+                self._iteration_serial += 1
                 stack.append(
                     _TraverseFrame(
-                        traversal=current, extent=extent, results=(), environment=env
+                        traversal=current,
+                        extent=extent,
+                        results=(),
+                        environment=env,
+                        serial=self._iteration_serial,
                     )
                 )
                 env = Scope.of(env).bind(
@@ -5925,7 +6013,11 @@ class Evaluator:
             if isinstance(current, Loop):
                 # the body runs at each index in order, each run's result
                 # the next run's state
-                extent = _extent(PlateAxis(name="loop", size=current.extent))
+                extent = (
+                    _extent(PlateAxis(name="loop", size=current.extent))
+                    if current.extent is not None
+                    else trip_count(self._value(cast(Value, current.count), env))
+                )
                 initial = self._held(current.initial, env)
                 if extent == 0:
                     current = _Returned(
@@ -5934,6 +6026,7 @@ class Evaluator:
                         else initial
                     )
                     continue
+                self._iteration_serial += 1
                 stack.append(
                     _LoopFrame(
                         loop=current,
@@ -5941,6 +6034,7 @@ class Evaluator:
                         position=0,
                         states=(),
                         environment=env,
+                        serial=self._iteration_serial,
                     )
                 )
                 state, index = current.binders
@@ -6294,6 +6388,7 @@ class Evaluator:
                     ),
                     resumption_path=resumption_path,
                     dynamic_path=self._dynamic_path(stack),
+                    iterations=self._iterations(stack),
                 )
                 if self.trace_hook is not None:
                     self._emit_trace(
@@ -6350,9 +6445,7 @@ class Evaluator:
                 f"declared member {callee.name!r} takes {len(parameters)} "
                 f"arguments, given {len(arguments)}"
             )
-        return self._run(
-            body, Scope(zip(parameters, arguments, strict=True)), [], ()
-        )
+        return self._run(body, Scope(zip(parameters, arguments, strict=True)), [], ())
 
     def _enter_call(
         self,
@@ -6847,7 +6940,16 @@ class Evaluator:
                     answer.value, answer.arguments
                 )
                 del stack[index:]
-                stack.append(_PathFrame(resumption_path=outside_path))
+                if not (
+                    stack
+                    and isinstance(stack[-1], _PathFrame)
+                    and stack[-1].clause_path is None
+                ):
+                    # Two adjacent restoring frames return to the outer
+                    # one's address, so a tail resumption under one
+                    # restores nothing more; pushing it anyway would grow
+                    # the stack by a frame per answered request.
+                    stack.append(_PathFrame(resumption_path=outside_path))
                 stack.extend(shot_frames)
                 return _Continue(
                     current=_Returned(value=answer.value),
@@ -7643,6 +7745,7 @@ __all__ = [
     "EvaluationError",
     "EvaluationTraceHook",
     "Evaluator",
+    "trip_count",
     "Forward",
     "FuelExhaustedError",
     "HandlerManifest",

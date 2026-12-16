@@ -187,6 +187,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.bijectors import (
+    BijectorEntry,
     bijection_chain,
     bijection_shapes,
     bijector_entry,
@@ -498,6 +499,9 @@ class KernelRegistry(QiecModel):
     ----------
     distribution_families
         Compilation-local distribution contracts, extending the builtin table.
+    bijectors
+        The bijectors the module declares, by name, which a bijection's
+        name resolves to before the registered bijectors.
     families
         Indexed data families by identity.
     constructors
@@ -526,6 +530,9 @@ class KernelRegistry(QiecModel):
 
     distribution_families: tuple[DistributionFamily, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    bijectors: Mapping[str, BijectorEntry] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     families: dict[FamilyId, FamilyDecl] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
@@ -2905,10 +2912,12 @@ def _infer_bijector(
         fit its parameter, or the claimed shapes are not the ones the
         bijector's shape rule gives.
     """
-    try:
-        entry = bijector_entry(value.bijector)
-    except KeyError as error:
-        raise KernelError(str(error.args[0]), "qiec-bijector") from error
+    entry = registry.bijectors.get(value.bijector)
+    if entry is None:
+        try:
+            entry = bijector_entry(value.bijector)
+        except KeyError as error:
+            raise KernelError(str(error.args[0]), "qiec-bijector") from error
     contract = entry.contract
     given = tuple(name for name, _ in value.arguments)
     if given != contract.parameter_names:
@@ -4295,9 +4304,26 @@ def _infer_loop(
         claimed result type is not the state's (or the stacked states').
     """
     if len(computation.binders) != 2 or computation.binders[1].type != INT:
+        raise KernelError("a loop binds a state and an Int index", "qiec-primitive")
+    if (computation.extent is None) == (computation.count is None):
         raise KernelError(
-            "a loop binds a state and an Int index", "qiec-primitive"
+            "a loop's trip count is either its extent or its count, not both "
+            "or neither",
+            "qiec-primitive",
         )
+    if computation.count is not None:
+        count = infer_value(computation.count, registry, context)
+        if count != INT:
+            raise KernelError(
+                f"a loop's count has type {render_static(count)}, not Int",
+                "qiec-primitive",
+            )
+        if computation.collect:
+            raise KernelError(
+                "a loop whose trip count is known only when it runs returns "
+                "its final state; it does not collect its states",
+                "qiec-primitive",
+            )
     registry.validate_type(computation.result_type)
     state, index = computation.binders
     initial = infer_value(computation.initial, registry, context)
@@ -4318,7 +4344,7 @@ def _infer_loop(
         )
     expected = (
         _stacked_type(state.type, computation.extent)
-        if computation.collect
+        if computation.collect and computation.extent is not None
         else state.type
     )
     if computation.result_type != expected:

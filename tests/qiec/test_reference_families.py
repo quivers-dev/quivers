@@ -28,9 +28,16 @@ from quivers.qiec.distributions import (
     seed_reference_rng,
 )
 from quivers.qiec.families import FAMILIES
+from quivers.qiec.bijectors import bijector_entry
 from quivers.qiec.host_bijectors import HostBijector
+
 from quivers.qiec.reference_families import RELAXATION_TEMPERATURE
 from quivers.transpile.family_meta import FAMILY_META
+
+
+def _bijector(name: str) -> HostBijector:
+    """A registered bijector with no parameters, as the reference machine holds it."""
+    return HostBijector(name=name, entry=bijector_entry(name))
 
 
 def _tensor(value: object) -> torch.Tensor:
@@ -627,7 +634,7 @@ CASES: dict[str, tuple[dict[str, object], tuple[object, ...]]] = {
     "Transformed": (
         {
             "base": HostLaw(family="Normal", arguments={"loc": 0.2, "scale": 0.7}),
-            "transforms": (HostBijector(name="Exp"), HostBijector(name="Sigmoid")),
+            "transforms": (_bijector("Exp"), _bijector("Sigmoid")),
         },
         (0.6, 0.9),
     ),
@@ -860,14 +867,10 @@ def test_a_constructed_lkj_distribution_reads_its_dimension_from_the_type() -> N
     assert distribution.log_prob(factor) > -math.inf
 
 
-def test_transformed_refuses_an_unregistered_bijector() -> None:
-    backend = ReferenceBackend()
-    arguments = {
-        "base": HostLaw(family="Normal", arguments={"loc": 0.0, "scale": 1.0}),
-        "transforms": HostBijector(name="Cube"),
-    }
+def test_an_unregistered_bijector_has_no_entry_to_build_a_host_bijector() -> None:
+    """A host bijector carries its entry, which an unregistered name lacks."""
     with pytest.raises(KeyError, match="not a registered bijector"):
-        backend.family_log_prob("Transformed", arguments, 0.5)
+        _bijector("Cube")
 
 
 def test_transformed_refuses_transforms_that_are_not_bijections() -> None:

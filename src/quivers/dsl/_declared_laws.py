@@ -23,7 +23,8 @@ from quivers.dsl.ast_nodes import (
     Statement,
 )
 from quivers.dsl.ast_nodes._shared import OptionName
-from quivers.qiec.bijectors import BijectorContract
+from quivers.qiec.bijectors import BijectorContract, find_bijector
+from quivers.qiec.declared_bijectors import declared_bijector_entry
 from quivers.qiec.declared_families import (
     DeclaredBijector,
     DeclaredFamily,
@@ -158,12 +159,21 @@ def declare_laws(elaborator: _Elaborator) -> None:
     Raises
     ------
     QiecDiagnosticError
-        If a member binds its own static binders, an option is unknown, or
-        a contract is malformed.
+        If a member binds its own static binders, an option is unknown, a
+        bijector has a registered bijector's name, or a contract is
+        malformed.
     """
     for declaration in elaborator.statements:
         if not isinstance(declaration, QiecDistributionDecl | QiecBijectorDecl):
             continue
+        if isinstance(declaration, QiecBijectorDecl) and find_bijector(
+            declaration.name
+        ):
+            elaborator._fail(
+                declaration,
+                f"bijector {declaration.name!r} has the name of a registered bijector",
+                code="qiec-declared-law",
+            )
         if any(member.binders for member in declaration.members):
             elaborator._fail(
                 declaration,
@@ -238,33 +248,36 @@ def declare_laws(elaborator: _Elaborator) -> None:
                     declaration, frozenset({"domain", "codomain", *names})
                 )
                 domain = elaborator._lower_type(declaration.domain_type, telescope)
-                elaborator.declared_bijectors.append(
-                    DeclaredBijector(
-                        contract=BijectorContract(
-                            name=declaration.name,
-                            parameters=tuple(
-                                FamilyParameter(
-                                    name=name,
-                                    constraint=options.get(name, "real"),
-                                    rank=type_rank(type_),
-                                )
-                                for name, type_ in zip(
-                                    names, parameter_types, strict=True
-                                )
-                            ),
-                            domain=options.get("domain", "real"),
-                            codomain=options.get("codomain", "real"),
-                            event_rank=type_rank(domain),
+                bijector = DeclaredBijector(
+                    contract=BijectorContract(
+                        name=declaration.name,
+                        parameters=tuple(
+                            FamilyParameter(
+                                name=name,
+                                constraint=options.get(name, "real"),
+                                rank=type_rank(type_),
+                            )
+                            for name, type_ in zip(names, parameter_types, strict=True)
                         ),
-                        telescope=telescope,
-                        parameter_types=parameter_types,
-                        domain_type=domain,
-                        codomain_type=elaborator._lower_type(
-                            declaration.codomain_type, telescope
-                        ),
-                        members=members,
-                        origin=origin,
-                    )
+                        domain=options.get("domain", "real"),
+                        codomain=options.get("codomain", "real"),
+                        event_rank=type_rank(domain),
+                    ),
+                    telescope=telescope,
+                    parameter_types=parameter_types,
+                    domain_type=domain,
+                    codomain_type=elaborator._lower_type(
+                        declaration.codomain_type, telescope
+                    ),
+                    members=members,
+                    origin=origin,
+                )
+                elaborator.declared_bijectors.append(bijector)
+                elaborator.registry = elaborator.registry.with_(
+                    bijectors={
+                        **elaborator.registry.bijectors,
+                        bijector.name: declared_bijector_entry(None, bijector),
+                    }
                 )
         except (TypeError, ValueError, dx.ValidationError) as error:
             elaborator._fail(declaration, str(error), code="qiec-declared-law")

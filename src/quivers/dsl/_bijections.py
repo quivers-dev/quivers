@@ -13,13 +13,13 @@ law samples.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.dsl.ast_nodes import DrawArg, LetExprNode
-from quivers.qiec.bijectors import bijection_type, bijector_entry
+from quivers.qiec.bijectors import BijectorEntry, bijection_type, bijector_entry
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.families import FamilyParameter
 from quivers.qiec.terms import BijectorValue, LiteralValue, TupleValue, Value
@@ -61,6 +61,9 @@ class ChainLowering(dx.Model):
         Lowers one argument against the parameter it fills.
     value_type
         The type of a lowered value.
+    bijectors
+        The bijectors the module declares, by name, which a link's name
+        resolves to before the registered bijectors.
     """
 
     lower: Callable[[RawArgument, FamilyParameter], Value] = dx.field(
@@ -68,6 +71,9 @@ class ChainLowering(dx.Model):
     )
     value_type: Callable[[Value], TypeExpr] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    bijectors: Mapping[str, BijectorEntry] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
 
@@ -162,10 +168,12 @@ def lower_bijection_chain(
     items: list[BijectorValue] = []
     current = domain
     for link in links:
-        try:
-            entry = bijector_entry(link.name)
-        except KeyError as error:
-            raise BijectionError(str(error.args[0])) from error
+        entry = lowering.bijectors.get(link.name)
+        if entry is None:
+            try:
+                entry = bijector_entry(link.name)
+            except KeyError as error:
+                raise BijectionError(str(error.args[0])) from error
         arguments: list[tuple[str, Value]] = []
         shapes: dict[str, tuple[IndexTerm, ...]] = {}
         static: dict[str, int] = {}

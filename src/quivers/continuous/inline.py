@@ -39,9 +39,10 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 import torch
 import torch.distributions as D
+from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
-from quivers._positions import demand, reject_unless
+from quivers._positions import demand, depends_on_position, reject_unless
 from quivers.core.objects import ProductSet, Unit
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous._zero_inflated_count import BetaBinomial as _BetaBinomial
@@ -75,6 +76,8 @@ from quivers.continuous.morphisms import ContinuousMorphism, AnySpace
 from quivers.continuous.family_spec import (
     FAMILY_REGISTRY,
     FamilySpec,
+    closed_log_prob,
+    deferred_checks,
 )
 import quivers.continuous.param_transforms as parameter_domains
 from quivers.continuous.bijectors import Bijector, ComposeBijector, SigmoidBijector
@@ -1299,7 +1302,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             As `log_prob` returns it.
         """
-        dist = _validated_build(self._dist_builder, params)
+        dist = _validated_build(self._dist_builder, params, defer=True)
         # A discrete value is scored at its support's dtype: floating
         # for a Boolean or one-hot support, integer otherwise, whether
         # it is observed data or a draw of the site.
@@ -1334,11 +1337,24 @@ class MixedInlineDistribution(ContinuousMorphism):
                 )
             while y_in.dim() > target_dim and y_in.shape[-1] == 1:
                 y_in = y_in.squeeze(-1)
-        lp = (
-            dist.log_prob_normalized(y_in)
-            if isinstance(dist, _Measure)
-            else dist.log_prob(y_in)
-        )
+        if isinstance(dist, _Measure):
+            lp = dist.log_prob_normalized(y_in)
+        else:
+            # A declared closed form reads each parameter at its own shape.
+            closed = closed_log_prob(dist, y_in)
+            lp = dist.log_prob(y_in) if closed is None else closed
+            deferred = deferred_checks(dist) if dist._validate_args else ()
+            # A NaN parameter entry makes the density NaN wherever it is
+            # read, so a density with no NaN discharges the deferred
+            # checks; they run, refusing as before, only when it has one,
+            # when it reads no entry, or when it cannot be read on the host.
+            if deferred and (
+                lp.numel() == 0
+                or depends_on_position(lp)
+                or is_functorch_wrapped_tensor(lp)
+                or bool(torch.isnan(lp.detach().sum()))
+            ):
+                _check_deferred(dist, deferred)
         # Scalar parameters read one value per coordinate make the
         # coordinates independent draws of one value: their densities
         # sum, as a fixed distribution's do, leaving one per row.
@@ -2096,6 +2112,7 @@ def _validated_build(
     builder: Callable[[list[torch.Tensor]], D.Distribution],
     params: list[torch.Tensor],
     proven: frozenset[str] = frozenset(),
+    defer: bool = False,
 ) -> D.Distribution:
     """Build a distribution, checking its parameters once per distinct entry.
 
@@ -2104,7 +2121,9 @@ def _validated_build(
     repetition. The parameters are checked here instead, against the
     same constraints, at each distinct entry (`distinct_entries`), and
     the distribution keeps the validation of its values it would have
-    had.
+    had. A parameter the builder itself checked against the same
+    constraint (`parameter_domains.recorded_checks`) is not checked
+    again.
 
     Parameters
     ----------
@@ -2116,6 +2135,10 @@ def _validated_build(
         The names, among the distribution's ``arg_constraints``, of
         parameters whose constraints are proven before the run and so
         are not checked in it.
+    defer : bool
+        Leave unchecked the parameters whose checks the distribution's
+        closed-form density answers (`deferred_checks`); the caller runs
+        them (`_check_deferred`) when the density it computes is NaN.
 
     Returns
     -------
@@ -2130,12 +2153,15 @@ def _validated_build(
     validate = D.Distribution._validate_args
     D.Distribution.set_default_validate_args(False)
     try:
-        dist = builder(params)
+        with parameter_domains.recorded_checks() as checked:
+            dist = builder(params)
     finally:
         D.Distribution.set_default_validate_args(validate)
     if not validate:
         return dist
     dist._validate_args = True
+    if defer:
+        proven = proven | frozenset(deferred_checks(dist))
     for name, constraint in dist.arg_constraints.items():
         if name in proven or _constraints.is_dependent(constraint):
             continue
@@ -2146,15 +2172,64 @@ def _validated_build(
         value = getattr(dist, name)
         if not isinstance(value, torch.Tensor):
             continue
-        reject_unless(
-            constraint.check(parameter_domains.distinct_entries(value)),
-            lambda name=name, constraint=constraint: ValueError(
-                f"Expected parameter {name} of distribution "
-                f"{type(dist).__name__} to satisfy the constraint "
-                f"{constraint!r}, but found invalid values"
-            ),
-        )
+        # The builder's own check of the same constraint holds already.
+        if parameter_domains.covered(value, constraint, checked):
+            continue
+        _check_argument(dist, name, constraint, value)
     return dist
+
+
+def _check_argument(
+    dist: D.Distribution,
+    name: str,
+    constraint: _constraints.Constraint,
+    value: torch.Tensor,
+) -> None:
+    """Check one parameter of a distribution against its constraint.
+
+    Parameters
+    ----------
+    dist : D.Distribution
+        The distribution.
+    name : str
+        The parameter's name among its ``arg_constraints``.
+    constraint : torch.distributions.constraints.Constraint
+        Its constraint.
+    value : torch.Tensor
+        Its value, checked at each distinct entry.
+
+    Raises
+    ------
+    ValueError
+        With torch's message, if an entry violates the constraint.
+    """
+    reject_unless(
+        constraint.check(parameter_domains.distinct_entries(value)),
+        lambda: ValueError(
+            f"Expected parameter {name} of distribution "
+            f"{type(dist).__name__} to satisfy the constraint "
+            f"{constraint!r}, but found invalid values"
+        ),
+    )
+
+
+def _check_deferred(dist: D.Distribution, names: tuple[str, ...]) -> None:
+    """Run the parameter checks `_validated_build` deferred to the density.
+
+    Parameters
+    ----------
+    dist : D.Distribution
+        The distribution.
+    names : tuple[str, ...]
+        The deferred parameters (`deferred_checks`).
+
+    Raises
+    ------
+    ValueError
+        With torch's message, if an entry violates its constraint.
+    """
+    for name in names:
+        _check_argument(dist, name, dist.arg_constraints[name], getattr(dist, name))
 
 
 def _normal_builder(params: list[torch.Tensor]) -> D.Distribution:
@@ -2958,23 +3033,41 @@ def _restriction_bound(value: object, family: str) -> torch.Tensor | float | Non
 def _eval_draw_arg_value(
     arg: object,
     variable_types,
+    *,
+    families: FamilyCatalog | None,
 ) -> _ConstructorValue:
     """Evaluate a draw-arg to a Python value usable inside the
-    measure-algebra constructors. Scalars become floats; numeric
-    `DrawArgList`s become lists of floats; `DrawArgDist`s become
-    `Distribution` instances built recursively.
+    measure-algebra constructors.
 
-    Identifiers stay as strings; the operator family decides what
-    to do with them (e.g. `PointMass(x)` where `x` is an identifier
-    must be resolved at trace time, which the operator dispatch
-    handles by raising for the current implementation).
+    Scalars stay numbers, numeric `DrawArgList`s become lists, a bijector's
+    application becomes the bijector, and other `DrawArgDist`s become
+    `Distribution` instances built recursively. Identifiers stay as
+    strings; the operator family decides what to do with them.
+
+    Parameters
+    ----------
+    arg : object
+        The draw argument, or a value already built.
+    variable_types : dict or None
+        Existing source-value context for recursive literal evaluation.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    _ConstructorValue
+        The value.
     """
     if isinstance(arg, D.Distribution | torch.Tensor | Bijector):
         return arg
     if isinstance(arg, tuple | list):
-        return [_eval_draw_arg_value(item, variable_types) for item in arg]
+        return [
+            _eval_draw_arg_value(item, variable_types, families=families)
+            for item in arg
+        ]
     if isinstance(arg, DrawArgNamed):
-        return _eval_draw_arg_value(arg.value, variable_types)
+        return _eval_draw_arg_value(arg.value, variable_types, families=families)
     if isinstance(arg, DrawArgScalar):
         return arg.value
     if isinstance(arg, DrawArgName):
@@ -2982,18 +3075,21 @@ def _eval_draw_arg_value(
             return arg.text == "true"
         return arg.text
     if isinstance(arg, DrawArgList):
-        return [_eval_draw_arg_value(item, variable_types) for item in arg.items]
+        return [
+            _eval_draw_arg_value(item, variable_types, families=families)
+            for item in arg.items
+        ]
     if isinstance(arg, DrawArgDist):
-        entry = find_bijector(arg.family)
+        entry = _find_bijector(arg.family, families)
         if entry is not None:
             return _bijector_instance(
                 entry,
                 {
-                    name: _eval_draw_arg_value(value, variable_types)
+                    name: _eval_draw_arg_value(value, variable_types, families=families)
                     for name, value in _bijector_arguments(arg, entry)
                 },
             )
-        return _build_inner_distribution(arg, variable_types)
+        return _build_inner_distribution(arg, variable_types, families=families)
     if isinstance(arg, (int, float)):
         return arg
     if isinstance(arg, str):
@@ -3062,7 +3158,29 @@ def _bijector_instance(
     return built
 
 
-def _as_bijector(value: object, family: str) -> Bijector:
+def _find_bijector(name: str, families: FamilyCatalog | None) -> BijectorEntry | None:
+    """The bijector a name denotes in a compilation.
+
+    Parameters
+    ----------
+    name : str
+        The name.
+    families : FamilyCatalog or None
+        The compilation's catalog, which holds the bijectors its module
+        declares; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    BijectorEntry | None
+        The catalog's bijector of the name, else the registered one, or
+        ``None`` when there is neither.
+    """
+    return families.bijector(name) if families is not None else find_bijector(name)
+
+
+def _as_bijector(
+    value: object, family: str, *, families: FamilyCatalog | None
+) -> Bijector:
     """Read a pushforward's transforms as one bijector.
 
     Parameters
@@ -3072,6 +3190,9 @@ def _as_bijector(value: object, family: str) -> Bijector:
         applied first to last.
     family : str
         The pushforward family, for diagnostics.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
 
     Returns
     -------
@@ -3087,14 +3208,14 @@ def _as_bijector(value: object, family: str) -> Bijector:
     if isinstance(value, Bijector):
         return value
     if isinstance(value, str):
-        entry = find_bijector(value)
+        entry = _find_bijector(value, families)
         if entry is None:
             raise ValueError(f"{family}: {value!r} is not a registered bijector")
         return _bijector_instance(entry, {})
     if isinstance(value, list | tuple):
         if not value:
             raise ValueError(f"{family}: a chain of transforms has at least one")
-        links = [_as_bijector(item, family) for item in value]
+        links = [_as_bijector(item, family, families=families) for item in value]
         chain = links[0]
         for link in links[1:]:
             chain = ComposeBijector(link, chain)
@@ -3105,13 +3226,16 @@ def _as_bijector(value: object, family: str) -> Bijector:
     )
 
 
-def _is_bijector(argument: object) -> bool:
-    """Whether a source argument names or applies a registered bijector.
+def _is_bijector(argument: object, *, families: FamilyCatalog | None) -> bool:
+    """Whether a source argument names or applies a bijector.
 
     Parameters
     ----------
     argument : object
         A draw argument.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
 
     Returns
     -------
@@ -3121,10 +3245,10 @@ def _is_bijector(argument: object) -> bool:
     if isinstance(argument, DrawArgNamed):
         argument = argument.value
     if isinstance(argument, DrawArgDist):
-        return find_bijector(argument.family) is not None
+        return _find_bijector(argument.family, families) is not None
     if isinstance(argument, DrawArgName):
-        return find_bijector(argument.text) is not None
-    return isinstance(argument, str) and find_bijector(argument) is not None
+        return _find_bijector(argument.text, families) is not None
+    return isinstance(argument, str) and _find_bijector(argument, families) is not None
 
 
 def _bijector_arguments(
@@ -3174,7 +3298,9 @@ def _bijector_arguments(
     return tuple((name, bound[name]) for name in names)
 
 
-def _build_inner_distribution(arg: DrawArgDist, variable_types):
+def _build_inner_distribution(
+    arg: DrawArgDist, variable_types, *, families: FamilyCatalog | None
+):
     """Resolve a nested literal through the canonical native constructor.
 
     Parameters
@@ -3183,6 +3309,9 @@ def _build_inner_distribution(arg: DrawArgDist, variable_types):
         Structural family call retaining its keyword parameterization.
     variable_types : dict or None
         Existing source-value context for recursive literal evaluation.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
 
     Returns
     -------
@@ -3193,9 +3322,10 @@ def _build_inner_distribution(arg: DrawArgDist, variable_types):
     return _raw_distribution_value(
         arg.family,
         {
-            name: _eval_draw_arg_value(value, variable_types)
+            name: _eval_draw_arg_value(value, variable_types, families=families)
             for name, value in zip(names or (), values, strict=True)
         },
+        families=families,
     )
 
 
@@ -3206,17 +3336,40 @@ def _build_operator_value(
     *,
     bound: bool = False,
     parameter_names: tuple[str, ...] | None = None,
+    families: FamilyCatalog | None,
 ) -> D.Distribution:
-    """Evaluate an operator-family call inside a compositional
-    expression. Returns a `Distribution` / `Measure` value usable as
-    a parameter to an enclosing operator.
+    """Evaluate an operator-family call inside a compositional expression.
+
+    Parameters
+    ----------
+    family : str
+        The operator family.
+    args : tuple
+        Its source arguments, or its values when ``bound``.
+    variable_types : dict or None
+        Existing source-value context for recursive literal evaluation.
+    bound : bool
+        Whether ``args`` are values already bound to ``parameter_names``.
+    parameter_names : tuple[str, ...] or None
+        The names of bound values.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    D.Distribution
+        A `Distribution` or `Measure` usable as a parameter of an enclosing
+        operator.
     """
     if bound:
         values = args
         names = parameter_names
     else:
         values, names = _bind_inline_arguments(family, args)
-    evaluated = [_eval_draw_arg_value(a, variable_types) for a in values]
+    evaluated = [
+        _eval_draw_arg_value(a, variable_types, families=families) for a in values
+    ]
     if family == "PointMass":
         if len(evaluated) != 1:
             raise ValueError(f"PointMass: expected 1 arg, got {len(evaluated)}")
@@ -3251,7 +3404,9 @@ def _build_operator_value(
                 f"{family}: expected (base, transforms), got {len(evaluated)} args"
             )
         base = _distribution_argument(evaluated[0], family)
-        return _MeasurePushforward(base, _as_bijector(evaluated[1], family))
+        return _MeasurePushforward(
+            base, _as_bijector(evaluated[1], family, families=families)
+        )
     if family == "Mixture":
         if len(evaluated) != 2:
             raise ValueError(
@@ -3318,13 +3473,16 @@ class _SupportOnlyDistribution(D.Distribution):
         return _SupportOnlyDistribution(self.support, batch_shape, self.event_shape)
 
 
-def _dynamic_distribution_arguments(arguments):
+def _dynamic_distribution_arguments(arguments, *, families: FamilyCatalog | None):
     """Find free values recursively through the distribution argument AST.
 
     Parameters
     ----------
     arguments : tuple
         Existing source arguments, including nested constructor arguments.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
 
     Returns
     -------
@@ -3333,19 +3491,19 @@ def _dynamic_distribution_arguments(arguments):
     """
     for argument in arguments:
         if isinstance(argument, DrawArgNamed):
-            if _dynamic_distribution_arguments((argument.value,)):
+            if _dynamic_distribution_arguments((argument.value,), families=families):
                 return True
         elif isinstance(argument, DrawArgDist):
-            if _dynamic_distribution_arguments(argument.args):
+            if _dynamic_distribution_arguments(argument.args, families=families):
                 return True
         elif isinstance(argument, DrawArgList):
-            if _dynamic_distribution_arguments(argument.items):
+            if _dynamic_distribution_arguments(argument.items, families=families):
                 return True
         elif isinstance(argument, DrawArgIndex | Indexed):
             return True
         elif isinstance(argument, DrawArgName | str):
             name = argument.text if isinstance(argument, DrawArgName) else argument
-            if name not in {"true", "false"} and find_bijector(name) is None:
+            if name not in {"true", "false"} and _find_bijector(name, families) is None:
                 return True
     return False
 
@@ -3561,7 +3719,7 @@ def _make_dynamic_operator_distribution(
         tuple
             Runtime builder and a bijector built at probe parameters.
         """
-        entry = find_bijector(argument.family)
+        entry = _find_bijector(argument.family, families)
         assert entry is not None
         bound = _bijector_arguments(argument, entry)
         children = [
@@ -3592,7 +3750,9 @@ def _make_dynamic_operator_distribution(
     def value(argument, owner, name, rank, integer, reserve=None, own_event=False):
         if isinstance(argument, DrawArgNamed):
             argument = argument.value
-        if isinstance(argument, DrawArgDist) and _is_bijector(argument):
+        if isinstance(argument, DrawArgDist) and _is_bijector(
+            argument, families=families
+        ):
             return bijector(argument)
         if isinstance(argument, DrawArgDist):
             return node(argument.family, argument.args, reserve, own_event)
@@ -3606,7 +3766,7 @@ def _make_dynamic_operator_distribution(
             return (lambda params: argument.value), argument.value
         if isinstance(argument, DrawArgList) and any(
             isinstance(item, DrawArgDist)
-            or _is_bijector(item)
+            or _is_bijector(item, families=families)
             or isinstance(item, DrawArgName)
             and item.text in references
             for item in argument.items
@@ -3623,8 +3783,10 @@ def _make_dynamic_operator_distribution(
             text = argument.text if isinstance(argument, DrawArgName) else argument
             if text in references:
                 return reference_value(text)
-            if text in {"true", "false"} or find_bijector(text) is not None:
-                literal = _eval_draw_arg_value(argument, variable_types)
+            if text in {"true", "false"} or _find_bijector(text, families) is not None:
+                literal = _eval_draw_arg_value(
+                    argument, variable_types, families=families
+                )
                 return (lambda params: literal), literal
         packing_rank = rank
         consumed = None
@@ -3770,12 +3932,13 @@ def _make_dynamic_operator_distribution(
                     for name, probe, arg in zip(
                         parameters, probes.values(), bound, strict=True
                     )
-                    if name != "base" and not _dynamic_distribution_arguments((arg,))
+                    if name != "base"
+                    and not _dynamic_distribution_arguments((arg,), families=families)
                 }
                 base = probes["base"]
                 if static.get("low") is not None or static.get("high") is not None:
                     prototype = _raw_distribution_value(
-                        current, {"base": base, **static}
+                        current, {"base": base, **static}, families=families
                     )
                 else:
                     prototype = _SupportOnlyDistribution(
@@ -4007,6 +4170,7 @@ def _raw_distribution_value(
             {},
             bound=True,
             parameter_names=tuple(values),
+            families=families,
         )
     if family == "LogitNormal":
         aliases = PARAMETER_ALIASES[family]
@@ -4265,7 +4429,9 @@ def make_inline_distribution(
         if family == "Categorical":
             parameterization = (selected_parameters or ("probs",))[0]
             if not isinstance(args[0], DrawArgList):
-                values = _eval_draw_arg_value(args[0], variable_types)
+                values = _eval_draw_arg_value(
+                    args[0], variable_types, families=families
+                )
                 return (
                     make_fixed_categorical(
                         values, codomain, parameterization=parameterization
@@ -4295,10 +4461,7 @@ def make_inline_distribution(
             ):
                 return (
                     _make_fixed_selected_parameters(
-                        family,
-                        args,
-                        selected_parameters,
-                        codomain,
+                        family, args, selected_parameters, codomain, families=families
                     ),
                     None,
                 )
@@ -4313,7 +4476,9 @@ def make_inline_distribution(
                 value = (
                     _list_values(args[0])
                     if isinstance(args[0], DrawArgList)
-                    else _eval_draw_arg_value(args[0], variable_types)
+                    else _eval_draw_arg_value(
+                        args[0], variable_types, families=families
+                    )
                 )
                 morph = factory(value, codomain)
             else:
@@ -4350,6 +4515,7 @@ def make_inline_distribution(
                     else value
                     for name, value in zip(_parameters, params, strict=True)
                 },
+                families=families,
             )
 
         param_names = selected_parameters
@@ -4709,10 +4875,34 @@ def _make_fixed_selected_parameters(
     args: tuple,
     parameters: tuple[str, ...],
     codomain: AnySpace,
+    *,
+    families: FamilyCatalog | None,
 ) -> FixedDistribution:
-    """Build a literal family through the parameterization named in QVR."""
+    """Build a literal family through the parameterization named in QVR.
+
+    Parameters
+    ----------
+    family : str
+        The registered family.
+    args : tuple
+        Its literal source arguments.
+    parameters : tuple[str, ...]
+        The parameterization the source names.
+    codomain : AnySpace
+        The space of the values.
+    families : FamilyCatalog or None
+        The compilation's catalog, whose bijectors and families a name may
+        denote; ``None`` for a compilation that declares none.
+
+    Returns
+    -------
+    FixedDistribution
+        The family at the literal parameters.
+    """
     spec = FAMILY_REGISTRY[family]
-    evaluated = [_eval_draw_arg_value(argument, None) for argument in args]
+    evaluated = [
+        _eval_draw_arg_value(argument, None, families=families) for argument in args
+    ]
     integers = _registry_integer_parameters(family, parameters)
     for value, integer in zip(evaluated, integers, strict=True):
         if integer:

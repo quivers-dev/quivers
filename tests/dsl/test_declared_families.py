@@ -19,6 +19,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.inference.prior import PriorDraws
 from quivers.modeling import Model
 from quivers.qiec import KernelError, QiecModule
+from quivers.qiec.execution import ExecutionFailure
 from quivers.qiec.program_runtime import run_program, sample_program
 from quivers.qiec.serialization import dumps, loads
 
@@ -99,11 +100,8 @@ def test_a_declared_family_crosses_the_wire() -> None:
     ("source", "fragment"),
     [
         (
-            FAMILY.replace("    define sample() : Real !{random} =\n", "").replace(
-                '        let e <- perform random.sample[Real](site("e"), Normal(loc=0.0, scale=1.0))\n        return loc + scale * e\n',
-                "",
-            ),
-            "must give log_density and sample",
+            FAMILY.replace("define log_density(y : Real)", "define log_mass(y : Real)"),
+            "must give log_density",
         ),
         (
             FAMILY.replace(
@@ -134,7 +132,7 @@ def test_a_declared_family_crosses_the_wire() -> None:
         ),
     ],
     ids=[
-        "no-sampler",
+        "no-density",
         "wrong-point-type",
         "unknown-option",
         "effectful-density",
@@ -175,3 +173,62 @@ def test_the_compiled_runtime_samples_a_declared_family_by_its_sampler() -> None
     values = draws.samples["w"].double().reshape(-1)
     assert float(values.mean()) == pytest.approx(3.0, abs=4 * 0.5 / math.sqrt(2000))
     assert float(values.std()) == pytest.approx(0.5, rel=0.08)
+
+
+UNSAMPLED = FAMILY.replace("    define sample() : Real !{random} =\n", "").replace(
+    '        let e <- perform random.sample[Real](site("e"), Normal(loc=0.0, scale=1.0))\n'
+    "        return loc + scale * e\n",
+    "",
+)
+
+
+def test_a_family_without_a_sampler_is_observed_on_both_runtimes() -> None:
+    """A declaration may give only a density: observing it scores by it."""
+    assert "define sample" not in UNSAMPLED
+    y = [1.5, -0.25, 4.0]
+    expected = _normal(0.3, 0.0, 1.0) + sum(_normal(v, 0.3, 2.0) for v in y)
+    source = UNSAMPLED + PROGRAMS
+    reference = run_program(_lower(source), "score", data={"y": y}, sites={"mu": 0.3})
+    assert float(reference.log_joint) == pytest.approx(expected, rel=1e-12)
+    trace = (
+        Model(source, entry="score")
+        .bind({"y": y})
+        .trace({"mu": torch.tensor(0.3, dtype=torch.float64)})
+    )
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-12)
+
+
+def test_drawing_from_a_family_without_a_sampler_is_refused() -> None:
+    """A draw needs the sampler the declaration does not give."""
+    with pytest.raises(ExecutionFailure, match="declares no sample member"):
+        sample_program(_lower(UNSAMPLED + PROGRAMS), "draw", data={})
+
+
+def test_a_declared_family_is_a_law_value_in_a_signature() -> None:
+    """A ``define`` returning ``Sampleable[Real]`` builds one, and a step observes it."""
+    source = (
+        FAMILY
+        + """
+define law(m : Real) : Sampleable[Real] !{} =
+    return Shifted(loc=m, scale=2.0)
+
+object Row : FinSet 3
+program score(y : Real[Fin Row]) : Row -> Row
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- law(mu)
+    return mu
+export score
+"""
+    )
+    y = [1.5, -0.25, 4.0]
+    expected = _normal(0.3, 0.0, 1.0) + sum(_normal(v, 0.3, 2.0) for v in y)
+    reference = run_program(_lower(source), "score", data={"y": y}, sites={"mu": 0.3})
+    assert float(reference.log_joint) == pytest.approx(expected, rel=1e-12)
+    trace = (
+        Model(source, entry="score")
+        .bind({"y": y})
+        .trace({"mu": torch.tensor(0.3, dtype=torch.float64)})
+    )
+    assert trace.log_joint is not None
+    assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-12)
