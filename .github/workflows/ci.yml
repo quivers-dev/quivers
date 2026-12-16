@@ -378,8 +378,9 @@ jobs:
           tools: ${{ matrix.job.tools }}
           dependencies: ${{ env.DEPENDENCIES }}
       - name: Run the timed cases
-        run: python tools/verification.py run '${{ matrix.job.name }}'
+        run: python tools/verification.py run '${{ matrix.job.name }}' -vv
         env:
+          PYTHONUNBUFFERED: "1"
           QUIVERS_SKIP_DOCKER: "1"
           QUIVERS_PARITY_THREADS: "1"
           QUIVERS_PARITY_REPORT: parity-report
