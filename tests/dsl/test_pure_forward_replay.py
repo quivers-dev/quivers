@@ -150,3 +150,46 @@ def test_checked_pure_forward_replays_after_aliased_inputs_and_handlers() -> Non
         warm = program.rsample(domain, observations={"xs": xs, "offset": offset})
         torch.testing.assert_close(warm, run)
         assert _FORWARD_GRAPHS.entries(program)
+
+
+def test_warm_checked_forward_accepts_native_forward_ad() -> None:
+    """A warmed primal plan does not erase a dual input's tangent."""
+    program = _program(_PURE)
+    domain = torch.zeros((1, 1), dtype=torch.long)
+    xs = torch.tensor([0.5, 1.0, 2.0], dtype=torch.float64)
+    tangent = torch.tensor([0.25, -0.125, 0.5], dtype=torch.float64)
+    forward = torch.autograd.forward_ad
+    with torch.no_grad():
+        ordinary = program.rsample(domain, observations={"xs": xs})
+        graphs = _FORWARD_GRAPHS.entries(program)
+        assert graphs
+        with forward.dual_level():
+            dual = forward.make_dual(xs, tangent)
+            result = forward.unpack_dual(
+                program.rsample(domain, observations={"xs": dual})
+            )
+            torch.testing.assert_close(result.primal, ordinary)
+            expected = tangent + tangent.sum() / (2.0 * xs.sum().sqrt())
+            torch.testing.assert_close(result.tangent, expected.unsqueeze(0))
+        assert _FORWARD_GRAPHS.entries(program) == graphs
+
+
+def test_pure_replay_reads_changes_to_overlapping_tensor_views() -> None:
+    """Distinct views retain their independent positions after shared writes."""
+    source = _PURE.replace("xs : Real[Fin 3]", "xs : Real[Fin 3], offset : Real[Fin 3]")
+    source = source.replace("xs[i] + root", "xs[i] + offset[i] + root")
+    program = _program(source)
+    domain = torch.zeros((1, 1), dtype=torch.long)
+    storage = torch.arange(1, 5, dtype=torch.float64)
+    xs, offset = storage[:-1], storage[1:]
+    with torch.no_grad():
+        first = program.rsample(domain, observations={"xs": xs, "offset": offset})
+        torch.testing.assert_close(first, (xs + offset + xs.sum().sqrt()).unsqueeze(0))
+        assert _FORWARD_GRAPHS.entries(program)
+        storage[1:3].mul_(1.5)
+        second = program.rsample(domain, observations={"xs": xs, "offset": offset})
+        torch.testing.assert_close(second, (xs + offset + xs.sum().sqrt()).unsqueeze(0))
+        assert not torch.equal(first, second)
+        fresh = offset.clone() + 0.25
+        third = program.rsample(domain, observations={"xs": xs, "offset": fresh})
+        torch.testing.assert_close(third, (xs + fresh + xs.sum().sqrt()).unsqueeze(0))

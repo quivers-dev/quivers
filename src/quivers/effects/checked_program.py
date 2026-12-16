@@ -1339,11 +1339,14 @@ class CheckedProgram(MonadicProgram):
             return None
         operands = (x, *given.values())
         grad = torch.is_grad_enabled()
+        forward_ad = torch.autograd.forward_ad
+        dual_level = forward_ad._current_level >= 0
         if any(
             type(value) is not torch.Tensor
             or value.device.type != "cpu"
             or value.layout != torch.strided
             or (grad and value.requires_grad)
+            or (dual_level and forward_ad.unpack_dual(value).tangent is not None)
             or value.is_inference()
             or value.is_conj()
             or value.is_neg()
