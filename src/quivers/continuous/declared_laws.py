@@ -6,9 +6,9 @@ a [`DeclaredTorchDistribution`][quivers.continuous.declared_laws.DeclaredTorchDi
 for each draw or observation of one. Its ``log_prob`` runs the
 ``log_density`` member at every batch position through the reference
 evaluator over the torch backend, so the score keeps its gradient in the
-parameters; its ``sample`` runs the ``sample`` member, whose inner draws
-record no site, seeded from torch's generator so a seeded run is
-reproducible.
+parameters. A member of scalar real arithmetic can run on broadcast
+tensors of the parameters and points. The ``sample`` member draws from
+torch's generator and records no inner sites.
 
 [`DeclaredLawFactory`][quivers.continuous.declared_laws.DeclaredLawFactory]
 is the implementation a [`FamilyCatalog`][quivers.family_catalog.FamilyCatalog] holds for a
@@ -24,17 +24,31 @@ from collections.abc import Mapping
 
 import torch
 from torch.distributions import Distribution, constraints
+from torch._C._functorch import is_functorch_wrapped_tensor
 
+from quivers._positions import evaluating
 from quivers.continuous.tensor_backend import TensorBackend
 from quivers.qiec.declared_families import DeclaredFamily, solve_binders, type_rank
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend
 from quivers.qiec.distributions import RuntimeDistribution, seed_reference_rng
 from quivers.qiec.execution import run_named
+from quivers.qiec.evaluator import Evaluator, RuntimeAttachments
 from quivers.qiec.module import QiecModule
 from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.types import BOOL, INT, IndexLiteral
+from quivers.qiec.terms import (
+    Bind,
+    LetBinding,
+    LetValue,
+    LiteralValue,
+    Local,
+    PrimitiveApplication,
+    Return,
+    Value,
+    Var,
+)
+from quivers.qiec.types import BOOL, INT, REAL, IndexLiteral
 from quivers._values import HeldValue
 
 _SUPPORTS: Mapping[str, constraints.Constraint] = {
@@ -196,6 +210,85 @@ def _log_difference(larger: torch.Tensor, smaller: torch.Tensor) -> torch.Tensor
     return torch.where(positive, result, torch.full_like(result, -torch.inf))
 
 
+_POINTWISE_REAL = frozenset(
+    {"add_real", "sub_real", "mul_real", "div_real", "neg_real", "log"}
+)
+"""Real primitives that keep the axis of each position independent."""
+
+
+def _pointwise_real(value: Value) -> bool:
+    """Check whether a scalar real expression can broadcast every operation.
+
+    Parameters
+    ----------
+    value : Value
+        A checked value in the density member.
+
+    Returns
+    -------
+    bool
+        Whether the value preserves scalar real arithmetic at every point.
+    """
+    if isinstance(value, Var):
+        return value.local.type == REAL
+    if isinstance(value, LiteralValue):
+        return value.type == REAL
+    if isinstance(value, LetValue):
+        return all(_pointwise_real(binding.value) for binding in value.bindings) and (
+            _pointwise_real(value.body)
+        )
+    return isinstance(value, PrimitiveApplication) and (
+        value.name in _POINTWISE_REAL and all(map(_pointwise_real, value.arguments))
+    )
+
+
+type _ScalarDensity = tuple[tuple[Local, ...], Value]
+"""The checked parameters and value of a density that broadcasts pointwise."""
+
+
+def _scalar_density(
+    module: QiecModule, family: DeclaredFamily
+) -> _ScalarDensity | None:
+    """Read a declared density as one pure, pointwise real value if possible.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked module containing the member.
+    family : DeclaredFamily
+        The family declaring the density.
+
+    Returns
+    -------
+    _ScalarDensity or None
+        A value with the member's bindings and its parameters, when the
+        member only evaluates scalar real arithmetic.
+    """
+    if family.value_type != REAL or any(
+        type_ != REAL for type_ in family.parameter_types
+    ):
+        return None
+    member = family.member("log_density")
+    named = next((item for item in module.computations if item.id == member), None)
+    if named is None or named.telescope or named.type.result != REAL:
+        return None
+    body = named.body
+    bindings: list[LetBinding] = []
+    while isinstance(body, Bind) and isinstance(body.first, Return):
+        if not _pointwise_real(body.first.value):
+            return None
+        bindings.append(LetBinding(binder=body.binder, value=body.first.value))
+        body = body.then
+    if not isinstance(body, Return) or not _pointwise_real(body.value):
+        return None
+    value = (
+        LetValue(bindings=tuple(bindings), body=body.value, result_type=REAL)
+        if bindings
+        else body.value
+    )
+    return named.parameters, value
+
+
 class DeclaredTorchDistribution(Distribution):
     """A law of a declared family, scored and sampled through its members.
 
@@ -209,6 +302,8 @@ class DeclaredTorchDistribution(Distribution):
         The parameters by name, each with leading batch axes.
     event_shape : tuple[int, ...]
         The extents of one value.
+    density : _ScalarDensity or None
+        The density member when it can be evaluated by broadcasting.
     """
 
     has_rsample = False
@@ -219,9 +314,11 @@ class DeclaredTorchDistribution(Distribution):
         family: DeclaredFamily,
         arguments: Mapping[str, torch.Tensor],
         event_shape: tuple[int, ...],
+        density: _ScalarDensity | None = None,
     ) -> None:
         self.module = module
         self.family = family
+        self._density = density
         self.arguments = dict(arguments)
         ranks = tuple(type_rank(type_) for type_ in family.parameter_types)
         names = tuple(parameter.name for parameter in family.contract.parameters)
@@ -353,10 +450,60 @@ class DeclaredTorchDistribution(Distribution):
         """
         event = len(self.event_shape)
         outer = value.shape[: value.ndim - event]
+        if self._density is not None and not event and not evaluating():
+            density = self._pointwise_score(value)
+            if density is not None:
+                return density
         law = self._law(torch.Size(outer))
         return self._backend.log_prob(
             law, _carried(self.family, value), keep_batch=True
         ).reshape(outer)
+
+    def _pointwise_score(self, value: torch.Tensor) -> torch.Tensor | None:
+        """Score a broadcast plate through the checked real primitives.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The scalar points, shaped by the plate.
+
+        Returns
+        -------
+        torch.Tensor or None
+            One density per point, or ``None`` to use the mapped member
+            and its usual diagnostics.
+        """
+        assert self._density is not None
+        arguments = tuple(
+            self.arguments[parameter.name]
+            for parameter in self.family.contract.parameters
+        )
+        operands = (*arguments, value)
+        if not value.numel() or any(
+            type(tensor) is not torch.Tensor
+            or tensor.dtype != self._numbers.real_dtype
+            or tensor.device != self._numbers.torch_device
+            or tensor.layout != torch.strided
+            or is_functorch_wrapped_tensor(tensor)
+            for tensor in operands
+        ):
+            return None
+        parameters, expression = self._density
+        try:
+            if (
+                torch.broadcast_shapes(*(tensor.shape for tensor in operands))
+                != value.shape
+            ):
+                return None
+            machine = Evaluator(RuntimeAttachments(numbers=self._numbers))
+            score = machine.evaluate_value(
+                expression, dict(zip(parameters, operands, strict=True))
+            )
+        except RuntimeError, ValueError:
+            # The mapped member reports which check failed on the plate.
+            return None
+        assert isinstance(score, torch.Tensor)
+        return score.expand(value.shape).unsqueeze(-1).sum(-1)
 
     def has_member(self, role: str) -> bool:
         """Whether the declaration gives a member.
@@ -776,6 +923,7 @@ class DeclaredLawFactory:
     def __init__(self, module: QiecModule, family: DeclaredFamily) -> None:
         self.module = module
         self.family = family
+        self._density = _scalar_density(module, family)
 
     @property
     def support(self) -> constraints.Constraint:
@@ -824,7 +972,7 @@ class DeclaredLawFactory:
             ),
         )
         return DeclaredTorchDistribution(
-            self.module, self.family, arguments, tuple(event_shape)
+            self.module, self.family, arguments, tuple(event_shape), self._density
         )
 
 

@@ -14,6 +14,7 @@ import pytest
 import torch
 
 from quivers._aten_graph import AtenGraph
+from quivers._traced import TracedGraph
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads as load_qvr
 from quivers.dsl import lower_flat_to_qiec
@@ -166,9 +167,13 @@ def test_the_compiled_runtime_scores_a_declared_family_with_its_gradient() -> No
     )
 
 
-def test_the_compiled_runtime_replays_a_declared_family_on_its_plate() -> None:
-    """The declared density replays its mapped operations at fresh inputs."""
-    program = load_qvr(FAMILY + PROGRAMS.removesuffix("export draw\n")).morphism
+@pytest.mark.parametrize("mapped", [False, True], ids=["pointwise", "mapped"])
+def test_the_compiled_runtime_replays_a_declared_family_on_its_plate(
+    mapped: bool,
+) -> None:
+    """Both execution paths replay a declared density at fresh inputs."""
+    family = FAMILY.replace("/ scale", "/ abs(scale)") if mapped else FAMILY
+    program = load_qvr(family + PROGRAMS.removesuffix("export draw\n")).morphism
     assert isinstance(program, MonadicProgram)
     y = torch.tensor([1.5, -0.25, 4.0], dtype=torch.float64)
     x = torch.zeros(1, 1, dtype=torch.float64)
@@ -185,11 +190,29 @@ def test_the_compiled_runtime_replays_a_declared_family_on_its_plate() -> None:
             assert actual == pytest.approx(expected, rel=1e-12)
 
     (entry,) = _JOINT_GRAPHS.entries(plan).values()
+    if not mapped:
+        assert isinstance(entry, TracedGraph)
+        return
     assert isinstance(entry, str) and "maps a function over positions" in entry
     replays = _JOINT_GRAPHS._refused.graphs(plan)
     assert replays is not None
     (graph,) = replays._graphs.values()
     assert isinstance(graph, AtenGraph)
+
+
+def test_replayed_pointwise_density_keeps_its_plate_domain_error() -> None:
+    """A diagnostic in a replacement point uses the mapped member's check."""
+    family = FAMILY.replace("- log(scale)", "+ log(y) - log(scale)")
+    program = load_qvr(family + PROGRAMS.removesuffix("export draw\n")).morphism
+    assert isinstance(program, MonadicProgram)
+    x = torch.zeros(1, 1, dtype=torch.float64)
+    values = {"y": torch.tensor([1.5, 0.25, 4.0]), "mu": torch.tensor([0.1])}
+    assert torch.isfinite(program.log_joint(x, values)).all()
+    values["y"] = torch.tensor([1.5, -0.25, 4.0])
+    with pytest.raises(
+        (ValueError, RuntimeError), match="log is applied outside its domain"
+    ):
+        program.log_joint(x, values)
 
 
 def test_the_compiled_runtime_samples_a_declared_family_by_its_sampler() -> None:
