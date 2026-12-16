@@ -1038,6 +1038,12 @@ class _Compiler:
         -------
         _Code
             Its code.
+
+        Raises
+        ------
+        LoopRefused
+            If the primitive has no numeric lowering for the given
+            arguments.
         """
         name = value.name
         operator = _OPERATORS.get(name)
@@ -1275,6 +1281,13 @@ class _Compiler:
         """
 
         def source_code() -> _Code:
+            """Read the source code of the entry, compiling it on first use.
+
+            Returns
+            -------
+            _Code
+                The supplied or compiled tensor expression.
+            """
             return given if given is not None else self.value(value.value, ctx)
 
         index = value.index
@@ -1362,6 +1375,11 @@ class _Compiler:
         -------
         _Code
             Its code.
+
+        Raises
+        ------
+        LoopRefused
+            If the tensor entries have a nonnumeric type.
         """
         items = [self.value(item, ctx) for item in value.items]
         rank = _rank(value.result_type)
@@ -1405,6 +1423,13 @@ class _Compiler:
         -------
         _Code
             Its code.
+
+        Raises
+        ------
+        _NotBatchable
+            If a projective-tree partition carries mapped axes.
+        LoopRefused
+            If the reduction has a scalar operand.
         """
         if value.operator == "projective_tree_partition":
             source = self.value(value.value, ctx)

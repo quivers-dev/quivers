@@ -441,6 +441,24 @@ def declared_contract(
         binders.append(binder)
 
     def element(type_: TypeExpr) -> TypeExpr:
+        """Read the element sort of a declared value or parameter.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The declared value or parameter type.
+
+        Returns
+        -------
+        TypeExpr
+            The scalar element type.
+
+        Raises
+        ------
+        ValueError
+            If the value is neither a scalar nor a tensor of Real, Int, or
+            Bool.
+        """
         shape = tensor_shape(type_)
         scalar = type_ if shape is None else shape[0]
         if scalar not in (REAL, INT, BOOL):

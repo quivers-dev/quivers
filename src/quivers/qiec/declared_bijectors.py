@@ -170,6 +170,18 @@ class DeclaredBijection:
         """
 
         def literal(extents: tuple[int, ...]) -> tuple[IndexTerm, ...]:
+            """Represent concrete tensor extents as static dimensions.
+
+            Parameters
+            ----------
+            extents : tuple[int, ...]
+                The tensor dimensions in axis order.
+
+            Returns
+            -------
+            tuple[IndexTerm, ...]
+                One natural index literal per extent.
+            """
             return tuple(IndexLiteral(value=size, sort=NAT) for size in extents)
 
         actual = {
@@ -229,6 +241,11 @@ class DeclaredBijection:
         -------
         torch.Tensor
             The member's result, with the point's leading axes.
+
+        Raises
+        ------
+        ValueError
+            If a mapped point is refused by the member.
         """
         own = tuple(point.shape[point.ndim - point_rank :])
         types = (
@@ -242,6 +259,18 @@ class DeclaredBijection:
         numbers = NumberDomain.of(point)
 
         def at(arguments: tuple[HeldValue, ...]) -> torch.Tensor:
+            """Evaluate a member at the checked static arguments.
+
+            Parameters
+            ----------
+            arguments : tuple[HeldValue, ...]
+                The parameters followed by the point.
+
+            Returns
+            -------
+            torch.Tensor
+                The unboxed member result as a tensor.
+            """
             return torch.as_tensor(
                 execution.run_named(
                     self.module,
@@ -284,6 +313,18 @@ class DeclaredBijection:
         )
 
         def one(position: tuple[torch.Tensor, ...]) -> torch.Tensor:
+            """Restore fixed arguments and evaluate one mapped position.
+
+            Parameters
+            ----------
+            position : tuple[torch.Tensor, ...]
+                The varying parameters followed by the point.
+
+            Returns
+            -------
+            torch.Tensor
+                The member result for that position.
+            """
             supplied = iter(position)
             arguments = tuple(
                 next(supplied) if flag else value
@@ -449,10 +490,44 @@ def declared_bijector_entry(
         parameters: Mapping[str, tuple[IndexTerm, ...]],
         integers: Mapping[str, int],
     ) -> tuple[IndexTerm, ...]:
+        """Infer the codomain extents from the checked member signature.
+
+        Parameters
+        ----------
+        domain : tuple[IndexTerm, ...]
+            The domain dimensions.
+        parameters : Mapping[str, tuple[IndexTerm, ...]]
+            Dimensions of the bijector parameters by name.
+        integers : Mapping[str, int]
+            Literal integer parameters. The signature already encodes their
+            shape constraints.
+
+        Returns
+        -------
+        tuple[IndexTerm, ...]
+            The codomain extents.
+        """
         del integers
         return match_family_shapes(signature, {**parameters, _DOMAIN: domain})
 
     def factory(**parameters: torch.Tensor | int) -> BijectorImplementation:
+        """Bind the declared bijector to its checked module.
+
+        Parameters
+        ----------
+        **parameters : torch.Tensor | int
+            The declared tensor and literal integer arguments by name.
+
+        Returns
+        -------
+        BijectorImplementation
+            The runtime implementation with its given parameters.
+
+        Raises
+        ------
+        ValueError
+            If the declaration is used outside its checked module.
+        """
         if module is None:
             raise ValueError(
                 f"bijector {bijector.name!r} runs only in its checked module"

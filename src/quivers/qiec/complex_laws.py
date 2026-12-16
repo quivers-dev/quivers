@@ -704,6 +704,18 @@ def _vector(terms: _Terms, coordinates: Value, extents: tuple[int, ...]) -> Valu
     doubled = _doubled(extents)
 
     def entry(indices: tuple[Value, ...]) -> Value:
+        """Read a complex vector entry from stacked real coordinates.
+
+        Parameters
+        ----------
+        indices : tuple[Value, ...]
+            The batch indices followed by the vector index.
+
+        Returns
+        -------
+        Value
+            The complex value formed from the two coordinate halves.
+        """
         lead, k = indices[:-1], indices[-1]
         real = terms.entry(coordinates, doubled, (*lead, k))
         imaginary = terms.entry(
@@ -736,6 +748,18 @@ def _coordinates(terms: _Terms, vector: Value, extents: tuple[int, ...]) -> Valu
     size = extents[-1]
 
     def entry(indices: tuple[Value, ...]) -> Value:
+        """Read an entry of the stacked real coordinates of a complex vector.
+
+        Parameters
+        ----------
+        indices : tuple[Value, ...]
+            The batch indices followed by the doubled coordinate index.
+
+        Returns
+        -------
+        Value
+            The selected real or imaginary part.
+        """
         lead, k = indices[:-1], indices[-1]
         top, first, second = _halves(terms, k, size)
         real, _ = terms.parts(terms.entry(vector, extents, (*lead, first)))
@@ -812,6 +836,18 @@ def _complex_normal(
     half = terms.real(0.5)
 
     def block(indices: tuple[Value, ...]) -> Value:
+        """Select an entry of the real block covariance.
+
+        Parameters
+        ----------
+        indices : tuple[Value, ...]
+            The batch indices followed by the row and column.
+
+        Returns
+        -------
+        Value
+            The real entry for the indicated block and offsets.
+        """
         *batch, k, l = indices
         top, row, shifted_row = _halves(terms, k, size)
         left, column, shifted_column = _halves(terms, l, size)
@@ -822,6 +858,18 @@ def _complex_normal(
             ``parts`` names, for the top-left, top-right, bottom-left and
             bottom-right blocks in turn, the part each reads (0 real, 1
             imaginary) and its sign.
+
+            Parameters
+            ----------
+            matrix : Value
+                The source complex matrix.
+            parts : _Quadrants
+                The part and sign of each of the four blocks.
+
+            Returns
+            -------
+            Value
+                The signed real term of the selected block.
             """
             chosen: list[Value] = []
             for (rows, columns), (part, sign) in zip(
@@ -883,6 +931,18 @@ def _gram(terms: _Terms, factor: Value, extents: tuple[int, ...]) -> Value:
     is_complex = complex_factor is not None and complex_factor[0] == COMPLEX
 
     def entry(indices: tuple[Value, ...]) -> Value:
+        """Form one entry of the Hermitian covariance from its factor.
+
+        Parameters
+        ----------
+        indices : tuple[Value, ...]
+            The batch indices followed by the covariance row and column.
+
+        Returns
+        -------
+        Value
+            The contraction of the indicated rows of the factor.
+        """
         *batch, i, j = indices
         inner = terms.fresh("axis", INT)
         m = Var(local=inner)

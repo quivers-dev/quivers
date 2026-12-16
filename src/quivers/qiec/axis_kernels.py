@@ -56,14 +56,10 @@ type InterpolationOrder = Literal["linear", "nearest"]
 
 
 class TensorKernelAbort(KernelAbort):
-    """A tensor kernel's operand failed a check of its data.
+    """A tensor kernel operand failed a data check.
 
-    Parameters
-    ----------
-    code : str
-        The stable diagnostic code, such as ``"tensor-slice:range"``.
-    message : str
-        What failed, in words.
+    The diagnostic code and message are described by the parent
+    class, `KernelAbort`.
     """
 
 

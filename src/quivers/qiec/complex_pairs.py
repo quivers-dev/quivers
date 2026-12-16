@@ -983,31 +983,120 @@ class _Builder:
     # Arithmetic shorthands --------------------------------------------
 
     def add(self, x: Value, y: Value) -> Value:
-        """``x + y``."""
+        """``x + y``.
+
+        Parameters
+        ----------
+        x : Value
+            The first real operand.
+        y : Value
+            The second real operand.
+
+        Returns
+        -------
+        Value
+            The real sum.
+        """
         return self.apply("add_real", x, y)
 
     def sub(self, x: Value, y: Value) -> Value:
-        """``x - y``."""
+        """``x - y``.
+
+        Parameters
+        ----------
+        x : Value
+            The first real operand.
+        y : Value
+            The second real operand.
+
+        Returns
+        -------
+        Value
+            The real difference.
+        """
         return self.apply("sub_real", x, y)
 
     def mul(self, x: Value, y: Value) -> Value:
-        """``x * y``."""
+        """``x * y``.
+
+        Parameters
+        ----------
+        x : Value
+            The first real operand.
+        y : Value
+            The second real operand.
+
+        Returns
+        -------
+        Value
+            The real product.
+        """
         return self.apply("mul_real", x, y)
 
     def div(self, x: Value, y: Value) -> Value:
-        """``x / y``, refused for a zero divisor."""
+        """``x / y``, refused for a zero divisor.
+
+        Parameters
+        ----------
+        x : Value
+            The first real operand.
+        y : Value
+            The divisor.
+
+        Returns
+        -------
+        Value
+            The real quotient.
+        """
         return self.apply("div_real", x, y)
 
     def neg(self, x: Value) -> Value:
-        """``-x``."""
+        """``-x``.
+
+        Parameters
+        ----------
+        x : Value
+            The first real operand.
+
+        Returns
+        -------
+        Value
+            The negated real operand.
+        """
         return self.apply("neg_real", x)
 
     def square(self, x: Value) -> Value:
-        """``x * x``."""
+        """``x * x``.
+
+        Parameters
+        ----------
+        x : Value
+            The first real operand.
+
+        Returns
+        -------
+        Value
+            The square of the real operand.
+        """
         return self.apply("square", x)
 
     def select(self, condition: Value, x: Value, y: Value) -> Value:
-        """``x`` where ``condition`` holds, else ``y``."""
+        """``x`` where ``condition`` holds, else ``y``.
+
+        Parameters
+        ----------
+        condition : Value
+            The Boolean term that chooses the first operand.
+        x : Value
+            The term selected where the condition holds.
+        y : Value
+            The other term.
+
+        Returns
+        -------
+        Value
+            The term selecting one of the two real operands.
+        """
         return self.apply("select_real", condition, x, y)
 
     def guard(self, refused: Value) -> Value:
@@ -1060,6 +1149,20 @@ class _Builder:
         are equal there and neither cancels), and ``pi`` on the negative
         real axis, ``0`` at zero. Each quotient's divisor is replaced by
         one where its branch is not taken, so no branch divides by zero.
+
+        Parameters
+        ----------
+        a : Value
+            The real part of the first operand.
+        b : Value
+            The imaginary part of the first operand.
+        r : Value
+            The modulus.
+
+        Returns
+        -------
+        Value
+            The principal angle in radians.
         """
         one = self.literal(1.0)
         zero = self.literal(0.0)
@@ -1086,7 +1189,22 @@ type _Formula = Callable[[_Builder, _Parts], _Result]
 
 
 def _exp(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``exp(a + i b) = e^a (cos b + i sin b)``."""
+    """``exp(a + i b) = e^a (cos b + i sin b)``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the exponential.
+    """
     scale = builder.share(builder.apply("exp", a))
     return (
         builder.mul(scale, builder.apply("cos", b)),
@@ -1095,7 +1213,22 @@ def _exp(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _log(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``log(a + i b) = log|z| + i arg z``; ``log 0`` is ``-inf``."""
+    """``log(a + i b) = log|z| + i arg z``; ``log 0`` is ``-inf``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the principal logarithm.
+    """
     r = builder.modulus(a, b)
     return builder.apply("log", r), builder.argument(a, b, r)
 
@@ -1106,6 +1239,20 @@ def _sqrt(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
     With ``t = sqrt((|z| + |a|) / 2)``, the root is ``t + i b / (2t)``
     for ``a >= 0`` and ``|b| / (2t) + i sign(b) t`` for ``a < 0``, the
     sign of a zero ``b`` taken as positive; zero at zero.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the principal square root.
     """
     zero = builder.literal(0.0)
     r = builder.modulus(a, b)
@@ -1136,7 +1283,26 @@ def _sqrt(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 def _quotient(
     builder: _Builder, a: Value, b: Value, c: Value, d: Value
 ) -> tuple[Value, Value]:
-    """``(a + i b) / (c + i d)``, refused for a zero divisor."""
+    """``(a + i b) / (c + i d)``, refused for a zero divisor.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+    c : Value
+        The real part of the second operand.
+    d : Value
+        The imaginary part of the second operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the quotient.
+    """
     denominator = builder.share(builder.add(builder.square(c), builder.square(d)))
     return (
         builder.div(builder.add(builder.mul(a, c), builder.mul(b, d)), denominator),
@@ -1152,6 +1318,24 @@ def _power(
     ``exp(w log z)`` for a nonzero base. A zero base gives zero for an
     exponent of positive real part, one for a zero exponent, and is
     refused otherwise, as a quotient by zero.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+    c : Value
+        The real part of the second operand.
+    d : Value
+        The imaginary part of the second operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the power.
     """
     zero = builder.literal(0.0)
     one = builder.literal(1.0)
@@ -1192,7 +1376,26 @@ def _power(
 def _product(
     builder: _Builder, a: Value, b: Value, c: Value, d: Value
 ) -> tuple[Value, Value]:
-    """``(a + i b)(c + i d) = (ac - bd) + i (ad + bc)``."""
+    """``(a + i b)(c + i d) = (ac - bd) + i (ad + bc)``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+    c : Value
+        The real part of the second operand.
+    d : Value
+        The imaginary part of the second operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the product.
+    """
     return (
         builder.sub(builder.mul(a, c), builder.mul(b, d)),
         builder.add(builder.mul(a, d), builder.mul(b, c)),
@@ -1200,7 +1403,22 @@ def _product(
 
 
 def _sin(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``sin(a + i b) = sin a cosh b + i cos a sinh b``."""
+    """``sin(a + i b) = sin a cosh b + i cos a sinh b``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the sine.
+    """
     return (
         builder.mul(builder.apply("sin", a), builder.apply("cosh", b)),
         builder.mul(builder.apply("cos", a), builder.apply("sinh", b)),
@@ -1208,7 +1426,22 @@ def _sin(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _cos(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``cos(a + i b) = cos a cosh b - i sin a sinh b``."""
+    """``cos(a + i b) = cos a cosh b - i sin a sinh b``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the cosine.
+    """
     return (
         builder.mul(builder.apply("cos", a), builder.apply("cosh", b)),
         builder.neg(builder.mul(builder.apply("sin", a), builder.apply("sinh", b))),
@@ -1216,7 +1449,22 @@ def _cos(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _sinh(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``sinh(a + i b) = sinh a cos b + i cosh a sin b``."""
+    """``sinh(a + i b) = sinh a cos b + i cosh a sin b``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the hyperbolic sine.
+    """
     return (
         builder.mul(builder.apply("sinh", a), builder.apply("cos", b)),
         builder.mul(builder.apply("cosh", a), builder.apply("sin", b)),
@@ -1224,7 +1472,22 @@ def _sinh(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _cosh(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``cosh(a + i b) = cosh a cos b + i sinh a sin b``."""
+    """``cosh(a + i b) = cosh a cos b + i sinh a sin b``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the hyperbolic cosine.
+    """
     return (
         builder.mul(builder.apply("cosh", a), builder.apply("cos", b)),
         builder.mul(builder.apply("sinh", a), builder.apply("sin", b)),
@@ -1232,7 +1495,22 @@ def _cosh(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _tan(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``tan(a + i b) = (sin 2a + i sinh 2b) / (cos 2a + cosh 2b)``."""
+    """``tan(a + i b) = (sin 2a + i sinh 2b) / (cos 2a + cosh 2b)``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the tangent.
+    """
     two = builder.literal(2.0)
     a2 = builder.share(builder.mul(two, a))
     b2 = builder.share(builder.mul(two, b))
@@ -1246,7 +1524,22 @@ def _tan(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _tanh(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
-    """``tanh(a + i b) = (sinh 2a + i sin 2b) / (cosh 2a + cos 2b)``."""
+    """``tanh(a + i b) = (sinh 2a + i sin 2b) / (cosh 2a + cos 2b)``.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    a : Value
+        The real part of the first operand.
+    b : Value
+        The imaginary part of the first operand.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the hyperbolic tangent.
+    """
     two = builder.literal(2.0)
     a2 = builder.share(builder.mul(two, a))
     b2 = builder.share(builder.mul(two, b))
@@ -1260,7 +1553,22 @@ def _tanh(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
 
 
 def _polar(builder: _Builder, r: Value, angle: Value) -> tuple[Value, Value]:
-    """``r (cos angle + i sin angle)``, refused for a negative modulus."""
+    """``r (cos angle + i sin angle)``, refused for a negative modulus.
+
+    Parameters
+    ----------
+    builder : _Builder
+        The builder of real QIEC terms.
+    r : Value
+        The modulus.
+    angle : Value
+        The angle in radians.
+
+    Returns
+    -------
+    tuple[Value, Value]
+        The real and imaginary terms of the Cartesian representation.
+    """
     modulus = builder.share(
         builder.div(r, builder.guard(builder.apply("lt_real", r, builder.literal(0.0))))
     )

@@ -96,12 +96,30 @@ class HostedLaw(Protocol):
         ...
 
     @overload
-    def log_prob(
-        self, value: HeldValue, keep_batch: Literal[False] = False
-    ) -> float: ...
+    def log_prob(self, value: HeldValue, keep_batch: Literal[False] = False) -> float:
+        """Aggregate the scores at a host value.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The value to score.
+        keep_batch : Literal[False]
+            Collapse the batch to a scalar log density.
+        """
+        ...
 
     @overload
-    def log_prob(self, value: HeldValue, keep_batch: bool) -> HeldValue: ...
+    def log_prob(self, value: HeldValue, keep_batch: bool) -> HeldValue:
+        """Score a host value with optional batch preservation.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The value to score.
+        keep_batch : bool
+            Whether to keep one score per batch position.
+        """
+        ...
 
     def log_prob(self, value: HeldValue, keep_batch: bool = False) -> HeldValue:
         """The log density at a host point.

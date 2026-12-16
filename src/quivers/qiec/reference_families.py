@@ -3661,6 +3661,11 @@ def _complex_normal_density(a: Mapping[str, object], value: object) -> float:
     float
         The log density with respect to Lebesgue measure on
         ``(Re z, Im z)``.
+
+    Raises
+    ------
+    DistributionError
+        If the value length differs from the location length.
     """
     loc, factor = _complex_normal_embedding(a)
     point = _as_complex_vector(value, "ComplexNormal point")
@@ -6014,6 +6019,19 @@ def _arma_covariance(
     noise = white * white
 
     def covariance(positions: tuple[int, ...]) -> Matrix:
+        """Extract the covariance at the observed positions.
+
+        Parameters
+        ----------
+        positions : tuple[int, ...]
+            The observed positions within this segment.
+
+        Returns
+        -------
+        Matrix
+            The stationary covariance submatrix, including observation noise
+            on its diagonal.
+        """
         return tuple(
             tuple(gamma[abs(i - j)] + (noise if i == j else 0.0) for j in positions)
             for i in positions
@@ -6099,6 +6117,18 @@ def _given_covariance(a: Mapping[str, object]) -> Callable[[tuple[int, ...]], Ma
         raise DistributionError("CovarianceSeries covariance has the wrong shape")
 
     def covariance(positions: tuple[int, ...]) -> Matrix:
+        """Extract the covariance at the observed positions.
+
+        Parameters
+        ----------
+        positions : tuple[int, ...]
+            The observed positions within this segment.
+
+        Returns
+        -------
+        Matrix
+            The submatrix of the specified covariance.
+        """
         return tuple(tuple(matrix[i][j] for j in positions) for i in positions)
 
     return covariance
@@ -6206,6 +6236,18 @@ def _sar_covariance(a: Mapping[str, object]) -> Callable[[tuple[int, ...]], Matr
     variance = scale * scale
 
     def covariance(positions: tuple[int, ...]) -> Matrix:
+        """Extract the covariance at the observed positions.
+
+        Parameters
+        ----------
+        positions : tuple[int, ...]
+            The observed positions within this segment.
+
+        Returns
+        -------
+        Matrix
+            The scaled inverse precision restricted to the observed indices.
+        """
         return tuple(
             tuple(variance * inverse[i][j] for j in positions) for i in positions
         )

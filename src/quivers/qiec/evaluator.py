@@ -3025,6 +3025,18 @@ def machine_function(machine: Evaluator, closure: RuntimeClosure) -> KernelFunct
     found: dict[int, torch.Tensor] = {}
 
     def note(tensor: torch.Tensor) -> torch.Tensor:
+        """Record a runtime tensor whose axes may vary across positions.
+
+        Parameters
+        ----------
+        tensor : torch.Tensor
+            The tensor to collect by identity.
+
+        Returns
+        -------
+        torch.Tensor
+            The original tensor.
+        """
         found.setdefault(id(tensor), tensor)
         return tensor
 

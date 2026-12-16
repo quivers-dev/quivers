@@ -42,6 +42,20 @@ def closed_kernel_literals(
     """
 
     def rule(original: object, rebuilt: object) -> object:
+        """Fold a closed constant kernel to its literal.
+
+        Parameters
+        ----------
+        original : object
+            The source value before rewriting.
+        rebuilt : object
+            The value after rewriting its children.
+
+        Returns
+        -------
+        object
+            The folded literal or the rebuilt value.
+        """
         if (
             isinstance(original, TensorKernel)
             and not original.arguments

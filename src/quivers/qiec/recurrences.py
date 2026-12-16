@@ -605,6 +605,20 @@ def run_recurrence(
     size = initial.numel()
 
     def flat(state: torch.Tensor, *inputs: torch.Tensor) -> torch.Tensor:
+        """Evaluate one affine scan step on flattened state.
+
+        Parameters
+        ----------
+        state : torch.Tensor
+            The flat state vector.
+        *inputs : torch.Tensor
+            The non-state arguments for the current step.
+
+        Returns
+        -------
+        torch.Tensor
+            The step output flattened to one state vector.
+        """
         return step(state.reshape(shape), *inputs).reshape(size)
 
     zero = initial.new_zeros(size)
@@ -615,6 +629,18 @@ def run_recurrence(
     if kind == "diagonal":
 
         def tangent(*inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            """Compute the affine scalar step by differentiation at zero.
+
+            Parameters
+            ----------
+            *inputs : torch.Tensor
+                The non-state arguments for the current step.
+
+            Returns
+            -------
+            tuple[torch.Tensor, torch.Tensor]
+                The intercept and slope of the step.
+            """
             pair = jvp(
                 lambda state: flat(state, *inputs), (zero,), (torch.ones_like(zero),)
             )

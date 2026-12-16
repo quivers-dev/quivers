@@ -230,30 +230,70 @@ class BijectorImplementation(Protocol):
     """The four primitives and the shape rule a bijector computes with."""
 
     def forward(self, x: Tensor) -> Tensor:
-        """The map at a point of the domain."""
+        """The map at a point of the domain.
+
+        Parameters
+        ----------
+        x : Tensor
+            A point in the domain.
+        """
         ...
 
     def inverse(self, y: Tensor) -> Tensor:
-        """The inverse map at a point of the codomain."""
+        """The inverse map at a point of the codomain.
+
+        Parameters
+        ----------
+        y : Tensor
+            A point in the codomain.
+        """
         ...
 
     def forward_log_det_jacobian(self, x: Tensor) -> Tensor:
-        """The log absolute Jacobian determinant of the map at ``x``."""
+        """The log absolute Jacobian determinant of the map at ``x``.
+
+        Parameters
+        ----------
+        x : Tensor
+            A point in the domain.
+        """
         ...
 
     def inverse_log_det_jacobian(self, y: Tensor) -> Tensor:
-        """The log absolute Jacobian determinant of the inverse at ``y``."""
+        """The log absolute Jacobian determinant of the inverse at ``y``.
+
+        Parameters
+        ----------
+        y : Tensor
+            A point in the codomain.
+        """
         ...
 
     def interval_image(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """The interval an increasing scalar map sends ``[low, high]`` onto;
-        raises ``NotImplementedError`` for a map that is not one."""
+        raises ``NotImplementedError`` for a map that is not one.
+
+        Parameters
+        ----------
+        low : Tensor
+            The lower interval endpoint.
+        high : Tensor
+            The upper interval endpoint.
+        """
         ...
 
     def interval_preimage(self, low: Tensor, high: Tensor) -> tuple[Tensor, Tensor]:
         """The interval of the domain an increasing scalar map sends onto
         ``[low, high]``; raises ``NotImplementedError`` for a map that is
-        not one."""
+        not one.
+
+        Parameters
+        ----------
+        low : Tensor
+            The lower interval endpoint.
+        high : Tensor
+            The upper interval endpoint.
+        """
         ...
 
 

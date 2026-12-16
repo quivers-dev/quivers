@@ -39,6 +39,11 @@ def _coefficients(term: IndexTerm) -> tuple[Counter[IndexVariable], int]:
     -------
     tuple[Counter[IndexVariable], int]
         Nominal variable multiplicities and the constant part.
+
+    Raises
+    ------
+    ValueError
+        If the static index expression is not affine.
     """
     canonical = add_indices(term)
     if isinstance(canonical, IndexLiteral):

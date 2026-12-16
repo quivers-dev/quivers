@@ -605,6 +605,19 @@ class DeclaredFamilyBackend:
         varying = (index, *tensors)
 
         def at(position: tuple[torch.Tensor, ...]) -> torch.Tensor:
+            """Invoke the member for one position of its broadcast batch.
+
+            Parameters
+            ----------
+            position : tuple[torch.Tensor, ...]
+                The mapping token followed by the operands that vary across
+                positions.
+
+            Returns
+            -------
+            torch.Tensor
+                The runtime result at the position as a tensor.
+            """
             supplied = iter(position[1:])
             arguments = tuple(
                 next(supplied) if flag else operand
@@ -638,6 +651,11 @@ class DeclaredFamilyBackend:
         -------
         HeldValue
             One draw per position, over the plate.
+
+        Raises
+        ------
+        ValueError
+            If the sampler has no random handler or checked runtime.
         """
         del rng
         name = self._names_by_id[self._member("sample")]
@@ -662,6 +680,20 @@ class DeclaredFamilyBackend:
             def run(
                 arguments: tuple[HeldValue, ...], statics: tuple[IndexLiteral, ...]
             ) -> HeldValue:
+                """Run the checked sampler for one choice of arguments.
+
+                Parameters
+                ----------
+                arguments : tuple[HeldValue, ...]
+                    The sampler parameters.
+                statics : tuple[IndexLiteral, ...]
+                    The inferred static dimensions.
+
+                Returns
+                -------
+                HeldValue
+                    The sampled value, boxed as a runtime value.
+                """
                 return execution.run_named(
                     target,
                     target_name,
@@ -916,12 +948,30 @@ class DeclaredHostLaw:
         )
 
     @overload
-    def log_prob(
-        self, value: HeldValue, keep_batch: Literal[False] = False
-    ) -> float: ...
+    def log_prob(self, value: HeldValue, keep_batch: Literal[False] = False) -> float:
+        """Aggregate the scores at a host value.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The value to score.
+        keep_batch : Literal[False]
+            Collapse the batch to a scalar log density.
+        """
+        ...
 
     @overload
-    def log_prob(self, value: HeldValue, keep_batch: bool) -> HeldValue: ...
+    def log_prob(self, value: HeldValue, keep_batch: bool) -> HeldValue:
+        """Score a host value with optional batch preservation.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The value to score.
+        keep_batch : bool
+            Whether to keep one score per batch position.
+        """
+        ...
 
     def log_prob(self, value: HeldValue, keep_batch: bool = False) -> HeldValue:
         """The declared log density at a host point.
