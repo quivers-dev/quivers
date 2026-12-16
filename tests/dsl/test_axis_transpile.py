@@ -68,6 +68,7 @@ _CALLS = {
     "log_softmax_axis": ("log_softmax(t, axis=0)", _COLUMNS),
     "normalize_axis": ("normalize(t, axis=0)", _COLUMNS),
     "glu": ("glu(t, axis=0)", _COLUMNS),
+    "pairwise_slope_medians": ("pairwise_slope_medians(v, t[0])", _ROW),
     "quantile": ("quantile(t, 0.25, axis=0)", _ROW),
     "topk": ("topk(t, k=1, axis=0)", "r.values[0]"),
     "gather": ("gather(t, i, axis=0)", _COLUMNS),
