@@ -59,6 +59,7 @@ import statistics
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Literal
 
 import didactic.api as dx
@@ -1024,14 +1025,28 @@ def machine() -> dict[str, str | int | float]:
     Returns
     -------
     dict[str, str | int | float]
-        The torch version, the Python version, the platform, the processor
-        count, the pinned thread count, the parity factor and the confidence
-        level.
+        The torch and Python versions, the platform and CPU, the CPU
+        capability selected by torch, the processor and pinned thread
+        counts, the parity factor, and the confidence level.
     """
+    processor = platform.processor()
+    if platform.system() == "Linux":
+        try:
+            model = next(
+                line.partition(":")[2].strip()
+                for line in Path("/proc/cpuinfo").read_text().splitlines()
+                if line.startswith("model name")
+            )
+        except OSError, StopIteration:
+            pass
+        else:
+            processor = model
     return {
         "torch": torch.__version__,
         "python": platform.python_version(),
         "platform": platform.platform(),
+        "processor": processor,
+        "torch_cpu_capability": torch.backends.cpu.get_cpu_capability(),
         "processors": os.cpu_count() or 0,
         "threads": THREADS,
         "parity": PARITY,
