@@ -1082,11 +1082,23 @@ class JointPlan:
             else:
                 density = torch.zeros((), device=payload.device)
             densities[step.spec.name] = density
+        # A density of one entry is its own sum, and the first addend of the
+        # total is its own sum with zero: both are read as they are, which
+        # leaves every value and derivative exactly as `TraceHandler`'s sums
+        # give them.
         per_run = {
-            label: torch.stack([density.sum()]) for label, density in densities.items()
+            label: (density if density.numel() == 1 else density.sum()).reshape(1)
+            for label, density in densities.items()
         }
-        total = torch.zeros(1, device=device)
-        for density in per_run.values():
+        addends = iter(per_run.values())
+        total = next(addends, None)
+        if total is None:
+            return per_run, torch.zeros(1, device=device)
+        # The zero the sum would start from carries the default dtype.
+        promoted = torch.promote_types(torch.get_default_dtype(), total.dtype)
+        if total.dtype != promoted:
+            total = total.to(promoted)
+        for density in addends:
             total = total + density
         return per_run, total
 
