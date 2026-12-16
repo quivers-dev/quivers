@@ -317,7 +317,10 @@ def formula_log_density(
 
 
 def distribution_log_density(
-    distribution: Callable[..., Distribution], names: tuple[str, ...]
+    distribution: Callable[..., Distribution],
+    names: tuple[str, ...],
+    *,
+    options: tuple[str, ...] = (),
 ) -> Callable[..., torch.Tensor]:
     """A family's own ``log_prob``, as a log density of its parameters.
 
@@ -334,6 +337,8 @@ def distribution_log_density(
         The distribution class, called with the parameters by name.
     names : tuple[str, ...]
         The constructor's names of the parameters, in the family's order.
+    options : tuple[str, ...]
+        Constructor options read from the distribution scored.
 
     Returns
     -------
@@ -370,9 +375,10 @@ def distribution_log_density(
         default = Distribution._validate_args  # pyright: ignore[reportPrivateUsage]
         Distribution.set_default_validate_args(False)
         try:
-            built = distribution(
-                **dict(zip(names, params, strict=True)), validate_args=False
-            )
+            arguments = dict(zip(names, params, strict=True))
+            if options:
+                arguments.update({name: getattr(dist, name) for name in options})
+            built = distribution(**arguments, validate_args=False)
         finally:
             Distribution.set_default_validate_args(default)
         built._validate_args = dist._validate_args  # pyright: ignore[reportPrivateUsage]

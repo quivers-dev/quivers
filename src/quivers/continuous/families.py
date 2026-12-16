@@ -4751,7 +4751,7 @@ _register_family(
         name="AdditiveLogRatioNormal",
         dist_class=AdditiveLogRatioNormal,
         log_density=distribution_log_density(
-            AdditiveLogRatioNormal, ("loc", "scale_tril")
+            AdditiveLogRatioNormal, ("loc", "scale_tril"), options=("reference",)
         ),
         params=(
             ParamSpec(name="loc", transform="id"),
