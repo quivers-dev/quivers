@@ -724,6 +724,48 @@ def test_steady_lines_reuse_only_unchanged_dependencies() -> None:
     )
 
 
+def test_steady_cache_releases_same_mask_temporaries() -> None:
+    """A graph retains the values needed after or across dirty groups."""
+    shared: list[weakref.ReferenceType[torch.Tensor]] = []
+    temporary: list[weakref.ReferenceType[torch.Tensor]] = []
+
+    def square(left: torch.Tensor) -> torch.Tensor:
+        result = left.square()
+        shared.append(weakref.ref(result))
+        return result
+
+    def add(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+        result = left + right
+        temporary.append(weakref.ref(result))
+        return result
+
+    def score(
+        left: torch.Tensor, right: torch.Tensor, weight: torch.Tensor
+    ) -> torch.Tensor:
+        square_left = opaque_call(square, left)
+        total_parts = opaque_call(add, square_left, right)
+        square_right = right.square().sum()
+        return total_parts.sum() + square_right * weight
+
+    left = torch.tensor([2.0, 3.0])
+    right = torch.tensor([1.0, 2.0])
+    weight = torch.tensor(2.0, requires_grad=True)
+    first, graph = trace(score, (left, right, weight))
+    assert isinstance(graph, TracedGraph)
+    assert torch.equal(graph.replay((left, right, weight)), first)
+    saved = shared[-1]
+    assert saved() is not None
+    assert temporary[-1]() is None
+    count = len(shared)
+
+    right.add_(1.0)
+    expected = (left.square() + right).sum() + right.square().sum() * weight
+    assert torch.equal(graph.replay((left, right, weight)), expected)
+    assert len(shared) == count
+    assert saved() is not None
+    assert temporary[-1]() is None
+
+
 def test_an_enclosing_trace_records_cached_dependencies() -> None:
     """Replaying an inner graph under capture exposes each input dependency."""
     inner_cache, inner_owner = GraphCache(), _Owner()
@@ -845,6 +887,27 @@ def test_errors_on_the_recorded_path_are_raised_without_rerunning() -> None:
         _call(cache, owner, counted, indefinite)
     assert counted.runs == 1
     assert torch.is_grad_enabled()
+
+
+def test_replay_errors_can_read_a_guard_from_an_unchanged_group() -> None:
+    """A failed dirty group still has the preceding cached guard's value."""
+
+    def score(flag: torch.Tensor, matrix: torch.Tensor) -> torch.Tensor:
+        if bool(flag.sum() > 0):
+            return torch.linalg.cholesky(matrix).sum()
+        return matrix.sum()
+
+    cache, owner = GraphCache(), _Owner()
+    counted = _Counted(score)
+    flag = torch.ones(2)
+    matrix = torch.eye(2)
+    _call(cache, owner, counted, flag, matrix)
+    _call(cache, owner, counted, flag, matrix)
+    with pytest.raises(torch.linalg.LinAlgError):
+        _call(cache, owner, counted, flag, -matrix)
+    assert counted.runs == 1
+    assert torch.equal(_call(cache, owner, counted, -flag, -matrix), -matrix.sum())
+    assert counted.runs == 2
 
 
 def _scaled_by_count(value: torch.Tensor) -> torch.Tensor:

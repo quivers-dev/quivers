@@ -2231,8 +2231,8 @@ def trace(
     held = {line.target for line in steady}
     body: list[tuple[str, int | None]] = []
     if steady:
-        stores = {name for name in held if name is not None}
-        body += _steady_block(recorder, steady, stores, origin)
+        live = roots.union(*(line.uses for line in rest))
+        body += _steady_block(recorder, steady, live, origin)
     truths = [
         (name, value, host) for name, value, host in recorder.truths if name not in held
     ]
@@ -2406,8 +2406,41 @@ def _split(
     return steady, rest, bound
 
 
+def _steady_dependencies(
+    lines: Sequence[_Line], read: Sequence[str]
+) -> tuple[list[int], set[str]]:
+    """Find dirty masks and the values read across different masks.
+
+    Parameters
+    ----------
+    lines : Sequence[_Line]
+        The steady lines in order, without in-place updates.
+    read : Sequence[str]
+        The argument names the lines read. Bit zero marks a cold cache;
+        bit ``i + 1`` records a change to argument ``i``.
+
+    Returns
+    -------
+    tuple[list[int], set[str]]
+        Each line's mask and the names read by a line that may run
+        without recomputing the value it reads.
+    """
+    dependencies = {name: 1 << (index + 1) for index, name in enumerate(read)}
+    masks: list[int] = []
+    across: set[str] = set()
+    for line in lines:
+        mask = 1
+        for name in line.uses:
+            mask |= dependencies[name]
+        assert line.target is not None
+        dependencies[line.target] = mask
+        masks.append(mask)
+        across.update(name for name in line.uses if dependencies[name] != mask)
+    return masks, across
+
+
 def _changed_steady_lines(
-    lines: Sequence[_Line], read: Sequence[str], origin: Mapping[int, int]
+    lines: Sequence[_Line], masks: Sequence[int], origin: Mapping[int, int]
 ) -> list[tuple[str, int | None]]:
     """Run each sequence of steady lines when any of its inputs changed.
 
@@ -2415,9 +2448,8 @@ def _changed_steady_lines(
     ----------
     lines : Sequence[_Line]
         The steady lines in order, without in-place updates.
-    read : Sequence[str]
-        The argument names the lines read. Bit ``i + 1`` of ``_dirty``
-        records a change to argument ``i``, and bit zero marks a cold cache.
+    masks : Sequence[int]
+        The dirty mask of each line, in order.
     origin : Mapping[int, int]
         The position of each line in the recorded run, by identity.
 
@@ -2426,15 +2458,6 @@ def _changed_steady_lines(
     list[tuple[str, int | None]]
         Lines of the generated cache miss branch in their original order.
     """
-    dependencies = {name: 1 << (index + 1) for index, name in enumerate(read)}
-    masks: list[int] = []
-    for line in lines:
-        mask = 1
-        for name in line.uses:
-            mask |= dependencies[name]
-        assert line.target is not None
-        dependencies[line.target] = mask
-        masks.append(mask)
     body: list[tuple[str, int | None]] = []
     for mask, group in groupby(
         zip(masks, lines, strict=True), key=lambda pair: pair[0]
@@ -2447,7 +2470,7 @@ def _changed_steady_lines(
 def _steady_block(
     recorder: _Recorder,
     steady: Sequence[_Line],
-    stores: set[str],
+    live: set[str],
     origin: Mapping[int, int],
 ) -> list[tuple[str, int | None]]:
     """The source that reuses or recomputes a graph's steady lines.
@@ -2458,8 +2481,8 @@ def _steady_block(
         The recorder, for the graph's constants.
     steady : Sequence[_Line]
         The steady lines, in order.
-    stores : set[str]
-        The names they bind.
+    live : set[str]
+        Names read by guards, the return expression, or a volatile line.
     origin : Mapping[int, int]
         The position of each line in the recorded run, by identity.
 
@@ -2473,6 +2496,15 @@ def _steady_block(
         {name for line in steady for name in line.uses if name.startswith("a")},
         key=lambda name: int(name[1:]),
     )
+    stores = {line.target for line in steady if line.target is not None}
+    immutable = all(line.writes is None for line in steady)
+    partial = immutable and len(read) > 1
+    masks, across = _steady_dependencies(steady, read) if partial else ([], set())
+    if immutable:
+        # Lines with the same mask run together, even across separate groups.
+        stores &= live | across
+    if not stores:
+        return [(line.code, origin[id(line)]) for line in steady]
     names = sorted(stores, key=lambda name: int(name[1:]))
     cell = recorder.constant([None])
     ref = recorder.constant(weakref.ref)
@@ -2493,7 +2525,7 @@ def _steady_block(
         (f"_capturing = {capture}()", None),
         (f"_h = None if _capturing else {cell}[0]", None),
     ]
-    if len(read) > 1 and all(line.writes is None for line in steady):
+    if partial:
         # In-place updates can affect several cached names through aliases.
         # Leave those runs in one block so all of their writes replay together.
         changed = " | ".join(
@@ -2509,7 +2541,7 @@ def _steady_block(
                 ("if _dirty:", None),
             ]
         )
-        block.extend(_changed_steady_lines(steady, read, origin))
+        block.extend(_changed_steady_lines(steady, masks, origin))
     else:
         unchanged = " and ".join(same) or "True"
         block.extend(
