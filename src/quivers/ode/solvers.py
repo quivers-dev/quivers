@@ -990,6 +990,26 @@ def _scalar(value: float, like: torch.Tensor) -> torch.Tensor:
     return torch.tensor(value, dtype=like.dtype, device=like.device)
 
 
+_FINITE_COMPARISON_DTYPES = frozenset(
+    (torch.float16, torch.bfloat16, torch.float32, torch.float64)
+)
+
+
+def _all_finite(state: torch.Tensor) -> bool:
+    """Check the coordinates of a solver state without building a graph."""
+    values = state.detach()
+    # A complex magnitude can overflow while both coordinates are finite.
+    if (
+        type(values) is torch.Tensor
+        and values.layout == torch.strided
+        and values.dtype in _FINITE_COMPARISON_DTYPES
+    ):
+        finite = values.abs() < math.inf
+    else:
+        finite = torch.isfinite(values)
+    return bool(finite.all())
+
+
 def _check_finite(state: torch.Tensor, time: torch.Tensor) -> None:
     """Abort when a fixed step produced a value that is not finite.
 
@@ -1005,7 +1025,7 @@ def _check_finite(state: torch.Tensor, time: torch.Tensor) -> None:
     IntegrationAbort
         With code ``ode:non-finite``.
     """
-    if not bool(torch.isfinite(state.detach()).all()):
+    if not _all_finite(state):
         moment = float(time.detach())
         raise IntegrationAbort(
             "ode:non-finite", f"the solution is not finite at t = {moment:g}"
@@ -1327,7 +1347,7 @@ def integrate_adaptive(
                 state.detach().abs(), new.detach().abs()
             )
             ratio = _norm(error.detach() / scale)
-        if not math.isfinite(ratio) or not bool(torch.isfinite(new.detach()).all()):
+        if not math.isfinite(ratio) or not _all_finite(new):
             size = magnitude * control.min_factor
             continue
         if ratio > 1.0:

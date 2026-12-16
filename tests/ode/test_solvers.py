@@ -441,6 +441,22 @@ def test_unknown_method_is_refused() -> None:
     assert caught.value.code == "ode:method"
 
 
+def test_complex_finiteness_is_checked_on_the_components() -> None:
+    def zero_field(
+        time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
+    ) -> torch.Tensor:
+        del time, parameters
+        return torch.zeros_like(state)
+
+    initial = torch.tensor([1.7e308 + 1.7e308j], dtype=torch.complex128)
+    times = torch.tensor([0.0, 1.0])
+    method = Method(tableau=tableau_named("rk4"), adaptive=False)
+
+    result = integrate(zero_field, initial, times, (), method)
+
+    torch.testing.assert_close(result, initial.expand(2, 1), rtol=0, atol=0)
+
+
 def test_blowup_is_refused_as_non_finite() -> None:
     def blowup(
         time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]

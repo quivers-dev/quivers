@@ -63,7 +63,7 @@ import didactic.api as dx
 import torch
 
 from quivers._values import OPAQUE_BY_VALUE
-from quivers.ode.solvers import IntegrationAbort, Parameters, check_times
+from quivers.ode.solvers import IntegrationAbort, Parameters, _all_finite, check_times
 
 type Calculus = Literal["ito", "stratonovich"]
 """How the stochastic integral is read."""
@@ -921,7 +921,7 @@ def sdeint(
                     parameters,
                 )
                 position += 1
-        if not bool(torch.isfinite(state.detach()).all()):
+        if not _all_finite(state):
             raise IntegrationAbort(
                 "ode:non-finite",
                 f"the path is not finite at t = {float(stop.detach()):g}",
