@@ -18,7 +18,9 @@
 #! example "two clusters on a path":
 #!     expect cluster_mass(n=5, stat=[1.0, 2.0, 0.0, 3.0, 4.0], mask=[true, true, false, true, true], labels=[0, 0, 2, 3, 3]) == [3.0, 0.0, 0.0, 7.0, 0.0] within 0.0
 export define cluster_mass[n : Nat](stat : Real[Fin n], mask : Bool[Fin n], labels : Int[Fin n]) : Real[Fin n] !{} =
-    return scatter_add(select(mask, 0.0, 0.0), labels, select(mask, stat, 0.0))
+    # The zero target is constant across mapped positions.
+    let zeros = for i : Fin n. 0.0
+    return scatter_add(zeros, labels, select(mask, stat, 0.0))
 
 #! The number of masked nodes in each cluster, indexed by its label.
 #! example "two clusters on a path":
@@ -42,7 +44,7 @@ export define clusters[n : Nat, e : Nat](stat : Real[Fin n], threshold : Real, s
 export define max_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold : Real, source : Int[Fin e], target : Int[Fin e]) : Real !{} =
     let mask = stat > threshold
     let labels = connected_components(mask, source, target)
-    let mass = scatter_add(select(mask, 0.0, 0.0), labels, select(mask, stat, 0.0))
+    let mass <- cluster_mass[n](stat, mask, labels)
     return max(mass)
 
 #! The cluster mass at each node: the mass of the cluster the node
@@ -52,7 +54,7 @@ export define max_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold :
 export define node_cluster_mass[n : Nat, e : Nat](stat : Real[Fin n], threshold : Real, source : Int[Fin e], target : Int[Fin e]) : Real[Fin n] !{} =
     let mask = stat > threshold
     let labels = connected_components(mask, source, target)
-    let mass = scatter_add(select(mask, 0.0, 0.0), labels, select(mask, stat, 0.0))
+    let mass <- cluster_mass[n](stat, mask, labels)
     return select(mask, gather(mass, labels), 0.0)
 
 #! Threshold-free cluster enhancement: at each node the sum over the
