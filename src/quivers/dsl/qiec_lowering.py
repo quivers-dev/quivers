@@ -10466,6 +10466,14 @@ class _Elaborator(
             )
         extent = shape[1][0]
         symbolic = not isinstance(extent, IndexLiteral)
+        item_type = None
+        if self._expected_result is not None:
+            expected = tensor_shape(self._expected_result)
+            if expected is not None and extent in expected[1]:
+                element, axes = expected
+                position = axes.index(extent)
+                item_axes = (*axes[:position], *axes[position + 1 :])
+                item_type = tensor_type(element, item_axes) if item_axes else element
         count = 0 if symbolic else int(cast(IndexLiteral, extent).value)
         if not symbolic and count == 0:
             self._fail(
@@ -10533,19 +10541,20 @@ class _Elaborator(
                 name=shared.name, line=authored.line, col=authored.col
             )
         if symbolic:
-            return self._lower_symbolic_traverse(
-                authored,
-                function,
-                source_expr,
-                source_type,
-                extent,
-                shared,
-                source,
-                scope,
-                context,
-                path,
-                static_bindings,
-            )
+            with self._expect_result(item_type):
+                return self._lower_symbolic_traverse(
+                    authored,
+                    function,
+                    source_expr,
+                    source_type,
+                    extent,
+                    shared,
+                    source,
+                    scope,
+                    context,
+                    path,
+                    static_bindings,
+                )
         for position in range(count):
             item = self._collection_item(
                 source_expr,
@@ -10579,7 +10588,10 @@ class _Elaborator(
                     line=applied.line,
                     col=applied.col,
                 )
-            with self._lambda_definition_scope(function):
+            with (
+                self._lambda_definition_scope(function),
+                self._expect_result(item_type),
+            ):
                 call = self._lower_computation(
                     call_surface,
                     scope,

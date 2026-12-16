@@ -82,6 +82,31 @@ export define owns[n : Nat](os : Own[Fin n]) : LogWeight[Fin n] !{} =
     return ls
 """
 
+
+
+@pytest.mark.parametrize("extent", ["2", "n"])
+def test_tail_traversal_infers_the_item_shape_from_the_result(extent: str) -> None:
+    """Infer each row's static width from the traversal's two-axis result."""
+    static_parameters = "[n : Nat, k : Nat]" if extent == "n" else "[k : Nat]"
+    module = loads(
+        f"""
+define row[k : Nat](x : Real) : Real[Fin k] !{{}} =
+    return for col : Fin k. x + real(col)
+
+export define rows{static_parameters}(xs : Real[Fin {extent}]) : Real[Fin {extent}, Fin k] !{{}} =
+    traverse(xs, x -> row(x))
+"""
+    ).qiec
+    assert module is not None
+    statics = ("n=2", "k=3") if extent == "n" else ("k=3",)
+    result = invoke_entry(
+        module, "rows", (torch.tensor([2.0, 5.0], dtype=torch.float64),), static_arguments=statics
+    ).value
+    torch.testing.assert_close(
+        result, torch.tensor([[2.0, 3.0, 4.0], [5.0, 6.0, 7.0]], dtype=torch.float64)
+    )
+
+
 PAIRS = [
     {"m": "ab", "h": "a"},
     {"m": "ba", "h": "bb"},
