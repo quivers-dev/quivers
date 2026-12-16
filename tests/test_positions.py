@@ -337,6 +337,22 @@ def test_a_branch_is_computed_only_where_it_is_taken() -> None:
     assert map_positions(density, _rows(1.0, 4.0)).values.tolist() == [1.0, 2.0]
 
 
+@pytest.mark.parametrize("pass_shared", [False, True])
+def test_branch_without_position_dependent_arguments(pass_shared: bool) -> None:
+    shared = torch.tensor(3.0, requires_grad=True)
+
+    def density(row: torch.Tensor) -> torch.Tensor:
+        chosen = (row > 0).all()
+        if pass_shared:
+            return branch(chosen, torch.square, torch.neg, shared)
+        return branch(chosen, lambda _: shared.square(), lambda _: -shared, ())
+
+    result = map_positions(density, _rows(1.0, -1.0, 2.0)).values
+    torch.testing.assert_close(result, torch.tensor([9.0, -3.0, 9.0]))
+    (gradient,) = torch.autograd.grad(result.sum(), shared)
+    torch.testing.assert_close(gradient, torch.tensor(11.0))
+
+
 def test_branches_of_different_shapes_have_no_common_array() -> None:
     def density(z: torch.Tensor) -> torch.Tensor:
         return branch((z > 0).all(), lambda v: v, lambda v: torch.cat([v, v]), z).sum()

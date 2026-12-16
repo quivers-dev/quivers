@@ -1014,6 +1014,12 @@ def _run_mapped(
         position.
     """
     inner = _Frame(int(index.numel()))
+    needs_position = all(dim is None for dim in in_dims)
+    if needs_position:
+        # The subset still has a mapped axis when the branch reads only
+        # shared values. Use its positions to give vmap that axis.
+        tensors = [index, *tensors]
+        in_dims = [0, *in_dims]
 
     def at(*local: torch.Tensor) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
         """The function and the checks it makes, at one position.
@@ -1029,7 +1035,8 @@ def _run_mapped(
             The results, and each check's outcome.
         """
         inner.level = current_level()
-        return function(*local), [check.valid for check in inner.checks]
+        arguments = local[1:] if needs_position else local
+        return function(*arguments), [check.valid for check in inner.checks]
 
     token = _FRAME.set(inner)
     try:
