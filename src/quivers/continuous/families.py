@@ -1238,7 +1238,6 @@ ConditionalCOMPoisson = _make_family(
     "Conditional Conway--Maxwell--Poisson rate and dispersion.",
     discrete=True,
     inline_bounds={"rate": (0.0, math.inf)},
-    log_density=distribution_log_density(COMPoisson, ("rate", "dispersion")),
 )
 """Conditional COM-Poisson count law."""
 

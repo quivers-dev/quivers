@@ -242,7 +242,6 @@ DRAWS: dict[str, Draw] = {
     "ShiftedLogNormal": _sampling("ShiftedLogNormal", _drawn("ShiftedLogNormal")),
     "SkewNormal": _sampling("SkewNormal", _drawn("SkewNormal")),
     "DiscreteWeibull": _sampling("DiscreteWeibull", _drawn("DiscreteWeibull")),
-    "COMPoisson": _sampling("COMPoisson", _drawn("COMPoisson")),
     "HurdleGamma": _sampling("HurdleGamma", _drawn("HurdleGamma")),
     "HurdleLogNormal": _sampling("HurdleLogNormal", _drawn("HurdleLogNormal")),
     "HurdleNegativeBinomial": _sampling(
@@ -391,6 +390,8 @@ def _float_points(*values: float) -> torch.Tensor:
 UNDECLARED: dict[str, str] = {
     "Bernoulli": "its scorer uses authored logits even when probabilities round "
     "to an endpoint",
+    "COMPoisson": "its scorer accepts finite log rates whose exponent exceeds "
+    "the floating-point range",
     "MatrixNormal": "its scorer reuses the row and column covariance factors",
     "Categorical": "its constructor renormalizes the probabilities it stores, so "
     "rebuilding it from them is not exact",
