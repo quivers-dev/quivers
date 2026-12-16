@@ -1383,10 +1383,10 @@ class _Compiler:
             )
             return _Code(self.bind(text, level, ctx), level, axes, rank)
         texts = [item.text for item in items]
-        if all(item.literal is None for item in items):
-            text = f"torch.stack(({''.join(t + ', ' for t in texts)}))"
-        else:
-            text = f"_stack(({''.join(t + ', ' for t in texts)}))"
+        # A scalar expression can return a Python number at run time,
+        # including when a conditional selects a literal branch.
+        stack = "torch.stack" if rank > 1 else "_stack"
+        text = f"{stack}(({''.join(t + ', ' for t in texts)}))"
         return _Code(self.bind(text, level, ctx), level, rank=rank)
 
     def reduction(self, value: Reduction, level: Level, ctx: _Context) -> _Code:
