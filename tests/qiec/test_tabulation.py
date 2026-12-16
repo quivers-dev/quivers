@@ -24,7 +24,10 @@ from torch.utils import _pytree as pytree
 from torch.utils._python_dispatch import TorchDispatchMode
 
 import quivers.qiec.evaluator as evaluator_module
+from quivers.continuous.programs import MonadicProgram
+from quivers.core import signal
 from quivers.core.exact import RationalTensor
+from quivers.dsl import loads
 from quivers.qiec import BOOL, INT, REAL, Evaluator, LiteralValue, Return
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.evaluator import (
@@ -420,3 +423,99 @@ def test_a_table_of_selections_allocates_only_its_entries() -> None:
     # extents, never with the entries: each index range (8 bytes an index)
     # and each level's acceptance flags (1 byte an index), and a few scalars.
     assert tabulated.total <= reference.total + 9 * (3 + 4 + 5) + 16
+
+
+def test_squared_table_mean_preserves_warm_scores_and_derivatives(monkeypatch) -> None:
+    program = loads("""
+object Taper : FinSet 3
+object Channel : FinSet 11
+object Sample : FinSet 4000
+object One : FinSet 1
+program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> One
+    let t = for k : Fin Taper, c : Fin Channel, n : Fin Sample. x[c, n] * h[k, n]
+    let power = mean(mean(mean(t * t)))
+    observe y : One <- Normal(loc=power, scale=1.0)
+    return y
+export density
+""").morphism
+    assert isinstance(program, MonadicProgram)
+    generator = torch.Generator().manual_seed(33)
+    x = torch.randn(11, 4000, dtype=torch.float64, generator=generator)
+    h = torch.randn(3, 4000, dtype=torch.float64, generator=generator)
+    y = torch.tensor([0.5], dtype=torch.float64)
+    run = torch.zeros(1, 1, dtype=torch.long)
+    observed = []
+    tiles = signal._squared_product_mean_planes
+
+    def recording(rows, weights):
+        observed.append((tuple(rows.shape), tuple(weights.shape)))
+        return tiles(rows, weights)
+
+    monkeypatch.setattr(signal, "_squared_product_mean_planes", recording)
+
+    def score(samples, tapers):
+        return program.log_joint(run, {"x": samples, "h": tapers, "y": y})
+
+    def reference(samples, tapers):
+        table = samples[None] * tapers[:, None]
+        power = (table * table).mean(-1).mean(-1).mean(-1)
+        return torch.distributions.Normal(power, 1.0).log_prob(y)
+
+    with torch.no_grad():
+        for tapers in (h, h.clone(), h * 0.5):
+            torch.testing.assert_close(
+                score(x, tapers), reference(x, tapers), rtol=1e-14, atol=0
+            )
+    shape = ((1, 11, 4000), (3, 1, 4000))
+    assert observed == [shape] * 2
+
+    parameters = (x.requires_grad_(), h.requires_grad_())
+    score(*parameters)
+    actual = torch.autograd.grad(
+        score(*parameters).sum(), parameters, create_graph=True
+    )
+    expected = torch.autograd.grad(
+        reference(*parameters).sum(), parameters, create_graph=True
+    )
+    torch.testing.assert_close(actual, expected, rtol=1e-14, atol=1e-14)
+    dx, dh = actual
+    reference_dx, reference_dh = expected
+    curvature = torch.autograd.grad(dx.sum() + dh.sum(), parameters)
+    expected_curvature = torch.autograd.grad(
+        reference_dx.sum() + reference_dh.sum(), parameters
+    )
+    torch.testing.assert_close(curvature, expected_curvature, rtol=1e-14, atol=1e-14)
+    assert observed == [shape] * 3
+
+
+def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad() -> None:
+    rows = torch.linspace(-1, 2, 11 * 4000, dtype=torch.float64).reshape(1, 11, -1)
+    weights = torch.linspace(0.5, 1.5, 3 * 4000, dtype=torch.float64).reshape(3, 1, -1)
+    rows[0, 0] = -0.0
+    rows[0, 1] *= torch.finfo(rows.dtype).tiny ** 0.5
+    rows[0, 2] *= (torch.finfo(rows.dtype).max / rows.shape[-1]) ** 0.5
+    rows[0, 3, 0] = float("nan")
+    rows[0, 4, 0] = float("inf")
+
+    def reference(a, b):
+        product = a * b
+        return (product * product).mean(-1)
+
+    with torch.no_grad():
+        actual = signal._mean_squared_product(rows, weights, torch.mul, torch.mean)
+        with torch.autograd.forward_ad.dual_level():
+            dual = torch.autograd.forward_ad.make_dual(rows, torch.ones_like(rows))
+            folded = signal._mean_squared_product(dual, weights, torch.mul, torch.mean)
+            primal, tangent = torch.autograd.forward_ad.unpack_dual(folded)
+            expected_primal, expected_tangent = torch.autograd.forward_ad.unpack_dual(
+                reference(dual, weights)
+            )
+    torch.testing.assert_close(
+        actual, reference(rows, weights), rtol=0.0, atol=0.0, equal_nan=True
+    )
+    torch.testing.assert_close(
+        primal, expected_primal, rtol=0.0, atol=0.0, equal_nan=True
+    )
+    torch.testing.assert_close(
+        tangent, expected_tangent, rtol=0.0, atol=0.0, equal_nan=True
+    )

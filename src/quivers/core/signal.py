@@ -39,6 +39,7 @@ for the recursion and back to its device after it.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal, cast
 
 import torch
@@ -1015,6 +1016,139 @@ def _tiled_squared_row_sum(value: object) -> torch.Tensor | None:
     ):
         return None
     return opaque_call(_square_sum_rows, value)
+
+
+def _squared_product_mean_planes(
+    rows: torch.Tensor, weights: torch.Tensor
+) -> torch.Tensor:
+    """Fill and reduce one plane of a squared broadcast product at a time.
+
+    Parameters
+    ----------
+    rows, weights : torch.Tensor
+        Aligned real tensors of shapes ``(1, C, N)`` and ``(K, 1, N)``.
+
+    Returns
+    -------
+    torch.Tensor
+        The mean of the squared product along its last axis, ``(K, C)``.
+    """
+    slab = rows.new_empty(rows.shape[1:])
+    result = rows.new_empty((weights.shape[0], rows.shape[1]))
+    samples = rows[0]
+    for weight, output in zip(weights.unbind(0), result.unbind(0), strict=True):
+        torch.mul(samples, weight, out=slab)
+        slab.square_()
+        torch.mean(slab, dim=-1, out=output)
+    return result
+
+
+class _SquaredProductMean(torch.autograd.Function):
+    """Mean of the squared broadcast product with a differentiable adjoint."""
+
+    @staticmethod
+    def forward(
+        ctx: torch.autograd.function.FunctionCtx,
+        rows: torch.Tensor,
+        weights: torch.Tensor,
+    ) -> torch.Tensor:
+        """Reduce the product and retain its two operands for the adjoint.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The autograd context.
+        rows, weights : torch.Tensor
+            The two broadcast operands.
+
+        Returns
+        -------
+        torch.Tensor
+            The mean of the squared product along its last axis.
+        """
+        ctx.save_for_backward(rows, weights)
+        return _squared_product_mean_planes(rows, weights)
+
+    @staticmethod
+    def backward(
+        ctx: torch.autograd.function.FunctionCtx, *derivatives: torch.Tensor
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        """Divide each row derivative before broadcasting it over samples.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The autograd context.
+        *derivatives : torch.Tensor
+            The incoming derivative of the means.
+
+        Returns
+        -------
+        tuple of (torch.Tensor or None, torch.Tensor or None)
+            The operand derivatives, reduced over their broadcast axes.
+        """
+        (incoming,) = derivatives
+        rows, weights = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
+        needs_rows, needs_weights = ctx.needs_input_grad  # pyright: ignore[reportAttributeAccessIssue]
+        product = rows * weights
+        one = (incoming / product.shape[-1]).unsqueeze(-1) * product
+        slope = one + one if torch.is_grad_enabled() else one.add_(one)
+        return (
+            (slope * weights).sum_to_size(rows.shape) if needs_rows else None,
+            (slope * rows).sum_to_size(weights.shape) if needs_weights else None,
+        )
+
+
+def _mean_squared_product(
+    rows: torch.Tensor,
+    weights: torch.Tensor,
+    multiply: Callable[..., torch.Tensor],
+    mean: Callable[..., torch.Tensor],
+) -> torch.Tensor:
+    """Replay a squared-product mean with bounded CPU scratch where possible.
+
+    Parameters
+    ----------
+    rows, weights : torch.Tensor
+        The arguments of the original product.
+    multiply, mean : callable
+        The original graph operators, used for other layouts and transforms.
+
+    Returns
+    -------
+    torch.Tensor
+        The mean of the squared product along its last axis.
+    """
+    if (
+        type(rows) is torch.Tensor
+        and type(weights) is torch.Tensor
+        and rows.device.type == weights.device.type == "cpu"
+        and rows.dtype == weights.dtype == torch.float64
+        and rows.ndim == weights.ndim == 3
+        and rows.shape[0] == weights.shape[1] == 1
+        and rows.shape[-1] == weights.shape[-1] > 0
+        and rows.shape[1] >= 2
+        and weights.shape[0] >= 2
+        and rows.numel() <= _SQUARE_SUM_TILE_ENTRIES
+        and not is_functorch_wrapped_tensor(rows)
+        and not is_functorch_wrapped_tensor(weights)
+        and rows.is_contiguous()
+        and weights.is_contiguous()
+        and getattr(rows, "names", (None, None, None)) == (None, None, None)
+        and getattr(weights, "names", (None, None, None)) == (None, None, None)
+        and torch.autograd.forward_ad.unpack_dual(rows).tangent is None
+        and torch.autograd.forward_ad.unpack_dual(weights).tangent is None
+    ):
+        if not torch.is_grad_enabled() or not (
+            rows.requires_grad or weights.requires_grad
+        ):
+            return opaque_call(_squared_product_mean_planes, rows, weights)
+        if rows.requires_grad and weights.requires_grad:
+            return cast(
+                "torch.Tensor", opaque_call(_SquaredProductMean.apply, rows, weights)
+            )
+    product = multiply(rows, weights)
+    return mean(multiply(product, product), -1)
 
 
 # ---------------------------------------------------------------------------

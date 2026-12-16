@@ -25,6 +25,7 @@ from torch.overrides import TorchFunctionMode
 
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
 from quivers.continuous.programs import MonadicProgram
+from quivers.core import signal
 from quivers.dsl import loads
 from quivers.effects import joint_plan
 
@@ -457,6 +458,44 @@ def test_opaque_calls_replay_whole() -> None:
     (graph,) = cache.entries(owner).values()
     assert isinstance(graph, TracedGraph)
     assert graph.calls <= 3
+
+
+@pytest.mark.parametrize("access", ["escape", "read", "write", "physical"])
+def test_squared_product_mean_keeps_read_or_exposed_intermediates(
+    monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    fused = []
+    original = signal._mean_squared_product
+
+    def recording(*args):
+        fused.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(signal, "_mean_squared_product", recording)
+
+    def reduce(rows, weights):
+        product = torch.mul(rows, weights)
+        squared = torch.mul(product, product)
+        mean = torch.mean(squared, -1)
+        if access == "escape":
+            return mean, product[..., :1]
+        if access == "read":
+            return mean if squared[0, 0, 0] > 0 else -mean
+        if access == "write":
+            squared[..., 0].zero_()
+            return mean, squared
+        return mean
+
+    rows = torch.ones(1, 3, 4, dtype=torch.float64)
+    weights = torch.ones(3, 1, 4, dtype=torch.float64)
+    with torch.no_grad():
+        _, graph = trace(reduce, (rows, weights), physical=access == "physical")
+        assert isinstance(graph, TracedGraph)
+        arguments = (rows * 2, weights * 3)
+        torch.testing.assert_close(
+            graph.call(arguments), reduce(*arguments), rtol=0.0, atol=0.0
+        )
+    assert not fused
 
 
 def test_opaque_provenance_keeps_only_live_intermediates() -> None:

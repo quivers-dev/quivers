@@ -49,6 +49,7 @@ import math
 import re
 import threading
 import weakref
+from collections import Counter
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import groupby
@@ -2027,6 +2028,90 @@ def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
         recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
 
 
+_TENSOR_PAIR_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), ([av][0-9]+)\)")
+_LAST_AXIS_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), -1\)")
+
+
+def _fuse_squared_product_means(
+    recorder: _Recorder, roots: set[str], exposed: frozenset[int]
+) -> None:
+    """Tile an adjacent product, its square, and a last-axis mean on replay.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder whose replay lines are rewritten.
+    roots : set of str
+        Names read by the result or a guard.
+    exposed : frozenset of int
+        Storage addresses the graph receives, holds, or returns.
+    """
+    if recorder.physical:
+        return
+    multiplies = (torch.mul, torch.ops.aten.mul.Tensor)
+    means = (torch.mean, torch.Tensor.mean, torch.ops.aten.mean.dim)
+    if not any(
+        any(value is mean for mean in means) for value in recorder.namespace.values()
+    ):
+        return
+    lines = recorder.lines
+    uses = Counter(name for line in lines for name in line.uses)
+    for product, square, reduction in zip(lines, lines[1:], lines[2:]):
+        if (
+            product.target is None
+            or square.target is None
+            or product.effect
+            or square.effect
+            or reduction.effect
+            or product.target in roots
+            or square.target in roots
+            or uses[product.target] != 1
+            or uses[square.target] != 1
+        ):
+            continue
+        pair = _TENSOR_PAIR_CALL.fullmatch(product.code)
+        squared = _TENSOR_PAIR_CALL.fullmatch(square.code)
+        average = _LAST_AXIS_CALL.fullmatch(reduction.code)
+        if (
+            pair is None
+            or squared is None
+            or average is None
+            or squared[3] != pair[1]
+            or squared[4] != pair[1]
+            or average[3] != squared[1]
+            or product.uses != {pair[3], pair[4]}
+            or square.uses != {pair[1]}
+            or reduction.uses != {squared[1]}
+        ):
+            continue
+        multiply = recorder.namespace[pair[2]]
+        mean = recorder.namespace[average[2]]
+        if (
+            not any(multiply is operator for operator in multiplies)
+            or recorder.namespace[squared[2]] is not multiply
+            or not any(mean is operator for operator in means)
+        ):
+            continue
+        memories = product.memories | square.memories
+        if (
+            len(memories) != 2
+            or memories & exposed
+            or any(
+                line not in (product, square)
+                and (line.memories & memories or line.writes in memories)
+                for line in lines
+            )
+        ):
+            continue
+        from quivers.core.signal import _mean_squared_product
+
+        function = recorder.constant(_mean_squared_product)
+        reduction.code = (
+            f"{average[1]} = {function}({pair[3]}, {pair[4]}, {pair[2]}, {average[2]})"
+        )
+        reduction.uses = {pair[3], pair[4]}
+
+
 class TracedGraph:
     """A function compiled, for one key, to the torch calls of one run.
 
@@ -2251,13 +2336,16 @@ def trace(
         | {_base(name) for name, _ in recorder.guards}
         | {_base(name) for name, _, _ in recorder.truths}
     )
+    given = _memories(pytree.tree_leaves(result))
+    constants = _memories(list(recorder.namespace.values()))
+    _fuse_squared_product_means(recorder, roots, _memories(inputs) | given | constants)
     lines = _live(recorder.lines, roots)
     steady, rest = _steady(
         lines,
         inputs,
         set(recorder.uses),
-        _memories(pytree.tree_leaves(result)),
-        _memories(list(recorder.namespace.values())),
+        given,
+        constants,
         {name for name, _, _ in recorder.truths}
         | {_base(name) for name, _ in recorder.guards},
     )
