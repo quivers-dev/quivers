@@ -63,6 +63,7 @@ from torch._C._functorch import (
     maybe_current_level,  # pyright: ignore[reportAttributeAccessIssue]
     get_unwrapped,
     is_batchedtensor,
+    is_functorch_wrapped_tensor,
     maybe_get_level,
 )
 from torch._functorch.pyfunctorch import temporarily_pop_interpreter_stack
@@ -1956,6 +1957,50 @@ def _distribution_beneath(
 
 _NORMAL_RSAMPLE = Normal.rsample
 """The stock sampler, guarded against replacement before reusing its draw buffer."""
+
+
+def rsample_distribution(
+    distribution: Distribution,
+    sample_shape: torch.Size | tuple[int, ...] | list[int] = torch.Size(),
+) -> torch.Tensor:
+    """Draw with one factory call for a stock CPU Normal's private noise.
+
+    The factory traverses the same generator stream as the stock allocation
+    and fill. The returned value still uses Normal's multiplication and
+    addition, so the noise tensor's own version cannot escape the draw.
+
+    Parameters
+    ----------
+    distribution : Distribution
+        The pathwise distribution to sample.
+    sample_shape : torch.Size or tuple of int or list of int
+        The leading independent sample dimensions.
+
+    Returns
+    -------
+    torch.Tensor
+        The pathwise draws at the distribution's sample layout.
+    """
+    sampler = distribution.rsample
+    if (
+        type(distribution) is Normal
+        and getattr(sampler, "__func__", None) is _NORMAL_RSAMPLE
+        and type(distribution.loc) is type(distribution.scale) is torch.Tensor
+        and distribution.loc.device.type == "cpu"
+        and distribution.loc.dtype in (torch.float32, torch.float64)
+        and not torch._C._get_tracing_state()
+        and not torch.compiler.is_compiling()
+        and maybe_current_level() is None
+        and not is_functorch_wrapped_tensor(distribution.loc)
+        and not is_functorch_wrapped_tensor(distribution.scale)
+    ):
+        noise = torch.randn(
+            distribution._extended_shape(sample_shape),
+            dtype=distribution.loc.dtype,
+            device=distribution.loc.device,
+        )
+        return distribution.loc + noise * distribution.scale
+    return sampler(sample_shape)
 
 
 def _draw_normal_in_place(normal: Normal, sample_shape: torch.Size) -> torch.Tensor:

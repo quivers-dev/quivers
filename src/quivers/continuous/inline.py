@@ -47,6 +47,7 @@ from quivers._positions import (
     demand,
     depends_on_position,
     reject_unless,
+    rsample_distribution,
 )
 from quivers.core.objects import ProductSet, Unit
 from quivers.continuous._closed_probability import _check_trial_count_source
@@ -489,7 +490,7 @@ class FixedDistribution(ContinuousMorphism):
         if self._discrete:
             return _discrete_sample(dist, shape, self._support)
         if getattr(dist, "has_rsample", True):
-            return dist.rsample(shape)
+            return rsample_distribution(dist, shape)
         # Continuous but non-reparameterizable (e.g. VonMises).
         return dist.sample(shape)
 
@@ -1261,7 +1262,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             # batch shape; downstream code unpacks as needed.
             return _discrete_sample(dist, torch.Size(sample_shape), self._support)
         if getattr(dist, "has_rsample", True):
-            result = dist.rsample(sample_shape)
+            result = rsample_distribution(dist, sample_shape)
         else:
             # Continuous but non-reparameterizable (e.g. VonMises).
             result = dist.sample(sample_shape)

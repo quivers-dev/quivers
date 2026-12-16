@@ -22,7 +22,13 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints, biject_to, transform_to
 from torch.distributions.distribution import Distribution
 from torch.distributions.transforms import Transform, SigmoidTransform
-from quivers._positions import anywhere, demand, depends_on_position, everywhere
+from quivers._positions import (
+    anywhere,
+    demand,
+    depends_on_position,
+    everywhere,
+    rsample_distribution,
+)
 from quivers._independent import independent_ndims
 
 from quivers.continuous.bijectors import Bijector
@@ -40,6 +46,7 @@ from quivers.continuous._truncated_mean import truncated_mean
 
 
 _NEG_INF = float("-inf")
+_STOCK_INDEPENDENT_RSAMPLE = torch.distributions.Independent.rsample
 
 
 class Measure(Distribution, ABC):
@@ -1104,7 +1111,7 @@ class Restrict(Measure):
             # gradient, rather than made under a switch of the grad mode,
             # which a recorded forward run would replay.
             center, upward = fold
-            drawn = self.base.rsample(sample_shape)
+            drawn = rsample_distribution(self.base, sample_shape)
             if drawn.requires_grad:
                 drawn = drawn.detach()
             if (
@@ -2241,6 +2248,13 @@ class Independent(Measure):
         """
         if not self.has_rsample:
             raise NotImplementedError("Independent base law has no pathwise sampler")
+        if (
+            type(self._inner) is torch.distributions.Independent
+            and type(self._inner.base_dist) is torch.distributions.Normal
+            and getattr(self._inner.rsample, "__func__", None)
+            is _STOCK_INDEPENDENT_RSAMPLE
+        ):
+            return rsample_distribution(self._inner.base_dist, sample_shape)
         return self._inner.rsample(sample_shape)
 
     @_constraints.dependent_property

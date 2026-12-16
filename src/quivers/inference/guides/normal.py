@@ -16,6 +16,7 @@ import torch.nn as nn
 from torch._C._functorch import is_functorch_wrapped_tensor
 
 from quivers._aten_graph import inherits_behaviour
+from quivers._positions import rsample_distribution
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference.guides.base import Guide, GuideDraw, _site_attribute
 from quivers.inference.registry import LatentRegistry, LatentSite
@@ -349,7 +350,7 @@ class AutoNormalGuide(Guide):
         normal = (
             self._sampling_normal(site, batch) if distribution is None else distribution
         )
-        z = normal.rsample()
+        z = rsample_distribution(normal)
         v, _ = site.constrain(z)
         return z, v
 

@@ -63,6 +63,29 @@ def _rows(*values: float) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_stock_normal_factory_preserves_draw_layout_and_gradient(
+    dtype: torch.dtype,
+) -> None:
+    """Private Normal noise preserves the draw, its version, and its stream."""
+    loc = torch.arange(20, dtype=dtype).reshape(4, 5).T.requires_grad_()
+    scale = torch.full_like(loc, 2.0).requires_grad_()
+    normal = Normal(loc, scale)
+    shape = torch.Size([3])
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(2027)
+        expected = normal.rsample(shape)
+        state = torch.get_rng_state()
+        torch.manual_seed(2027)
+        actual = _positions.rsample_distribution(normal, shape)
+        assert torch.equal(torch.get_rng_state(), state)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, check_stride=True)
+    assert actual._version == expected._version
+    actual_grads = torch.autograd.grad(actual.sum(), (loc, scale))
+    expected_grads = torch.autograd.grad(expected.sum(), (loc, scale))
+    torch.testing.assert_close(actual_grads, expected_grads, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("check", [demand, reject_unless])
 @pytest.mark.parametrize("shape", [(), (1,), (1, 1)])
 def test_a_scalar_check_passes_or_raises(
