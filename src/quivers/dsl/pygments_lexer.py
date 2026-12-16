@@ -142,6 +142,7 @@ _IDENTIFIER_RULES = (
         parents=("interpretation_clause",),
         fields=("constructor", "operation"),
     ),
+    _rule(Name.Variable, parents=("let_step", "qiec_local_binding"), fields=("name",)),
     _rule(Name.Builtin, PURE_BUILTINS, parents=("let_call",), fields=("func",)),
     _rule(Name.Function, parents=("let_call",), fields=("func",)),
     _rule(
