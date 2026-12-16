@@ -31,6 +31,7 @@ from collections.abc import Callable
 import torch
 
 from quivers._positions import demand, evaluating
+from quivers._traced import known_lower_cholesky
 from quivers.qiec.tensor_kernels import (
     KernelCall,
     KernelExample,
@@ -934,14 +935,14 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     SingularSystem
         If an entry is infinite or NaN.
     """
-    # Every entry is finite exactly when the least and greatest are, since
-    # both reductions propagate NaN; one reduction pass, where an
-    # elementwise test with a reduction takes several.
+    # The extrema are checked without differentiating a validation step.
+    # A NaN propagates through aminmax and fails its comparison.
     if result.numel() == 0:
         return result
-    real = torch.view_as_real(result) if result.is_complex() else result
+    values = result.detach()
+    real = torch.view_as_real(values) if values.is_complex() else values
     least, greatest = torch.aminmax(real)
-    _require(torch.isfinite(least) & torch.isfinite(greatest), kernel, detail)
+    _require((least > -math.inf) & (greatest < math.inf), kernel, detail)
     return result
 
 
@@ -1072,6 +1073,8 @@ def _nonzero_diagonal(kernel: str, factor: torch.Tensor) -> None:
     SingularSystem
         If a diagonal entry is zero, which makes the factor singular.
     """
+    if known_lower_cholesky(factor):
+        return
     _require(
         (torch.diagonal(factor, dim1=-2, dim2=-1) != 0).all(),
         kernel,
@@ -1123,46 +1126,9 @@ def _triangular_solve(call: KernelCall) -> torch.Tensor:
 
     return _finite(
         "triangular_solve",
-        _with_rhs(matrix, rhs, _broadcast_matrices(solve)),
+        _with_rhs(matrix, rhs, solve),
         "the triangular factor is singular to working precision",
     )
-
-
-def _broadcast_matrices(
-    solve: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
-) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
-    """Broadcast the batch axes of matrices and right-hand sides before solving.
-
-    Parameters
-    ----------
-    solve : Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
-        A solver that needs equal batch shapes.
-
-    Returns
-    -------
-    Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
-        The solver applied after broadcasting the batch shapes.
-    """
-
-    def broadcast(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        """Solve with an explicit broadcast of matrix batch dimensions.
-
-        Parameters
-        ----------
-        a : torch.Tensor
-            The coefficient matrices.
-        b : torch.Tensor
-            The right-hand sides.
-
-        Returns
-        -------
-        torch.Tensor
-            The solutions on the common batch shape.
-        """
-        batch = torch.broadcast_shapes(a.shape[:-2], b.shape[:-2])
-        return solve(a.expand(*batch, *a.shape[-2:]), b.expand(*batch, *b.shape[-2:]))
-
-    return broadcast
 
 
 def _cholesky_solve(call: KernelCall) -> torch.Tensor:
@@ -1207,7 +1173,7 @@ def _cholesky_solve(call: KernelCall) -> torch.Tensor:
 
     return _finite(
         "cholesky_solve",
-        _with_rhs(factor, rhs, _broadcast_matrices(solve)),
+        _with_rhs(factor, rhs, solve),
         "the factor is singular to working precision",
     )
 

@@ -401,7 +401,7 @@ class _Recorder(TorchFunctionMode):
             int,
             tuple[Callable[..., object], Sequence[object], Mapping[str, object], str],
         ] = {}
-        self.facts: dict[int, str] = {}
+        self.facts: dict[int, tuple[str, torch.Tensor]] = {}
         self.origins: dict[int, torch.Tensor] = {}
         self.pieces: dict[int, list[tuple[int, int, torch.Tensor]]] = {}
         self.written: dict[
@@ -555,6 +555,22 @@ class _Recorder(TorchFunctionMode):
         parts += [f"{key}={self.text(value)}" for key, value in kwargs.items()]
         return f"{self.constant(function)}({', '.join(parts)})"
 
+    def fact(self, value: torch.Tensor) -> str | None:
+        """The retained fact about a tensor whose memory has not changed.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The tensor.
+
+        Returns
+        -------
+        str or None
+            The known fact, if any.
+        """
+        held = self.facts.get(id(value))
+        return held[0] if held is not None else None
+
     def note_facts(
         self,
         func: Callable[..., object],
@@ -581,13 +597,13 @@ class _Recorder(TorchFunctionMode):
             if holds(kwargs):
                 first = result[0] if isinstance(result, tuple) else result
                 if isinstance(first, torch.Tensor):
-                    self.facts[id(first)] = fact
+                    self.facts[id(first)] = (fact, first)
             return
         if not isinstance(result, torch.Tensor) or not args:
             return
         held = self.written.get(_layout_key(result))
         if held is not None and result.shape[-2:] == held[1]:
-            self.facts[id(result)] = held[0]
+            self.facts[id(result)] = (held[0], result)
         if func is torch.Tensor.copy_:
             self.note_write(args)
             return
@@ -604,22 +620,22 @@ class _Recorder(TorchFunctionMode):
         if not isinstance(source, torch.Tensor) or result.dtype != source.dtype:
             return
         if func in _KEEPS_MATRICES:
-            fact = self.facts.get(id(source))
+            fact = self.fact(source)
             if (
                 fact is not None
                 and result.dim() >= 2
                 and result.shape[-2:] == source.shape[-2:]
             ):
-                self.facts[id(result)] = fact
+                self.facts[id(result)] = (fact, result)
             return
         if result.numel() != source.numel():
             return
         origin = self.origins.get(id(source), source)
         self.origins[id(result)] = origin
-        fact = self.facts.get(id(origin))
+        fact = self.fact(origin)
         if fact is not None and result.dim() >= 2 and origin.dim() >= 2:
             if result.shape[-2:] == origin.shape[-2:]:
-                self.facts[id(result)] = fact
+                self.facts[id(result)] = (fact, result)
 
     def note_write(self, args: Sequence[object]) -> None:
         """Note the facts a copy writes into the memory it fills.
@@ -636,7 +652,7 @@ class _Recorder(TorchFunctionMode):
             source, torch.Tensor
         ):
             return
-        fact = self.facts.get(id(source))
+        fact = self.fact(source)
         if (
             fact is None
             or destination.dtype != source.dtype
@@ -687,15 +703,23 @@ class _Recorder(TorchFunctionMode):
             The tensor the call updates in place.
         """
         span = _span(target)
-        if span is None or not self.written:
+        if span is None:
+            self.written.clear()
+            self.facts.clear()
             return
+
+        def disjoint(tensor: torch.Tensor) -> bool:
+            """Whether the tensor has no storage in the updated span."""
+            other = _span(tensor)
+            return other is not None and (
+                other[0] != span[0] or other[2] <= span[1] or span[2] <= other[1]
+            )
+
         self.written = {
-            key: held
-            for key, held in self.written.items()
-            if (other := _span(held[2])) is None
-            or other[0] != span[0]
-            or other[2] <= span[1]
-            or span[2] <= other[1]
+            key: held for key, held in self.written.items() if disjoint(held[2])
+        }
+        self.facts = {
+            key: held for key, held in self.facts.items() if disjoint(held[1])
         }
 
     def note_pieces(
@@ -1519,7 +1543,7 @@ def _settled_check(
         if (
             recorder is None
             or recorder.opaque
-            or _SETTLES.get(type(constraint)) != recorder.facts.get(id(value))
+            or _SETTLES.get(type(constraint)) != recorder.fact(value)
         ):
             return original(constraint, value)
         recorder.opaque += 1
@@ -1539,6 +1563,28 @@ _PATCH = threading.RLock()
 its own graphs within the recording, on the same thread."""
 _ACTIVE: list[_Recorder] = []
 _ORIGINAL_APPLY = Function.__dict__["apply"]
+
+
+def known_lower_cholesky(value: torch.Tensor) -> bool:
+    """Whether the active recorder can prove this is a checked factor.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The candidate factor.
+
+    Returns
+    -------
+    bool
+        True for a recorded checked lower Cholesky factor whose
+        relevant storage has not been updated since the factorization.
+    """
+    recorder = _ACTIVE[-1] if _ACTIVE else None
+    return (
+        recorder is not None
+        and not recorder.opaque
+        and recorder.fact(value) == "lower_cholesky"
+    )
 
 
 def _recorded_apply(
@@ -1572,7 +1618,8 @@ def _recorded_apply(
         finally:
             recorder.opaque -= 1
             # Unrecorded calls may write any memory the run can reach.
-            recorder.written = {}
+            recorder.written.clear()
+            recorder.facts.clear()
 
     return recorder.record(_apply_function, (function, *args), kwargs, run)
 
@@ -1611,7 +1658,8 @@ def opaque_call(fn: Callable[..., T], *args: object, **kwargs: object) -> T:
         finally:
             recorder.opaque -= 1
             # Unrecorded calls may write any memory the run can reach.
-            recorder.written = {}
+            recorder.written.clear()
+            recorder.facts.clear()
 
     return recorder.record(fn, args, kwargs, run)
 

@@ -19,6 +19,7 @@ import torch
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
+from torch.distributions import constraints
 from torch.overrides import TorchFunctionMode
 
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
@@ -129,6 +130,24 @@ def test_branch_on_data_follows_new_data() -> None:
     assert torch.equal(
         _call(cache, owner, branch, torch.ones(2) * 3), torch.full((2,), 6.0)
     )
+
+
+def test_overwritten_factor_loses_its_cholesky_proof() -> None:
+    """A write can change a traced factor's constraint from true to false."""
+
+    def read_factor(matrix: torch.Tensor, diagonal: torch.Tensor) -> torch.Tensor:
+        factor = torch.linalg.cholesky(matrix)
+        factor.diagonal().copy_(diagonal)
+        total = factor.diagonal().sum()
+        return total if bool(constraints.lower_cholesky.check(factor)) else -total
+
+    cache, owner = GraphCache(), _Owner()
+    matrix = torch.eye(2)
+    positive = torch.tensor([1.0, 3.0])
+    negative = torch.tensor([-1.0, 3.0])
+    assert _call(cache, owner, read_factor, matrix, positive) == 4.0
+    assert _call(cache, owner, read_factor, matrix, negative) == -2.0
+    assert _call(cache, owner, read_factor, matrix, positive) == 4.0
 
 
 def test_random_draws_are_fresh() -> None:
