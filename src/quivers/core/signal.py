@@ -1020,6 +1020,29 @@ def _tiled_squared_row_sum(value: object) -> torch.Tensor | None:
     return opaque_call(_square_sum_rows, value)
 
 
+type _NativeSquaredProduct = Callable[[torch.Tensor, torch.Tensor, int], torch.Tensor]
+
+
+@cache
+def _native_squared_product_operator() -> _NativeSquaredProduct | None:
+    """Locate the native squared-product reduction.
+
+    Returns
+    -------
+    _NativeSquaredProduct or None
+        The stable-ABI CPU operator when the native library provides it.
+    """
+    try:
+        from quivers.special._native_library import native_operator
+
+        return cast(
+            _NativeSquaredProduct,
+            native_operator("quivers_signal", "squared_product_mean"),
+        )
+    except AttributeError, ImportError, OSError, RuntimeError:
+        return None
+
+
 def _squared_product_mean_planes(
     rows: torch.Tensor, weights: torch.Tensor
 ) -> torch.Tensor:
@@ -1144,6 +1167,10 @@ def _mean_squared_product(
         if not torch.is_grad_enabled() or not (
             rows.requires_grad or weights.requires_grad
         ):
+            if not rows.is_neg() and not weights.is_neg():
+                native = _native_squared_product_operator()
+                if native is not None:
+                    return opaque_call(native, rows, weights, _SQUARE_SUM_TILE_ENTRIES)
             return opaque_call(_squared_product_mean_planes, rows, weights)
         if rows.requires_grad and weights.requires_grad:
             return cast(

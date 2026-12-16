@@ -452,6 +452,7 @@ export density
         return tiles(rows, weights)
 
     monkeypatch.setattr(signal, "_squared_product_mean_planes", recording)
+    monkeypatch.setattr(signal, "_native_squared_product_operator", lambda: None)
 
     def score(samples, tapers):
         return program.log_joint(run, {"x": samples, "h": tapers, "y": y})
@@ -488,7 +489,12 @@ export density
     assert observed == [shape] * 3
 
 
-def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad() -> None:
+@pytest.mark.parametrize("native", [True, False])
+def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad(
+    monkeypatch, native
+) -> None:
+    if not native:
+        monkeypatch.setattr(signal, "_native_squared_product_operator", lambda: None)
     rows = torch.linspace(-1, 2, 11 * 4000, dtype=torch.float64).reshape(1, 11, -1)
     weights = torch.linspace(0.5, 1.5, 3 * 4000, dtype=torch.float64).reshape(3, 1, -1)
     rows[0, 0] = -0.0
@@ -519,3 +525,27 @@ def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad() -> None:
     torch.testing.assert_close(
         tangent, expected_tangent, rtol=0.0, atol=0.0, equal_nan=True
     )
+
+
+def test_native_squared_product_uses_the_torch_mean_and_skips_strided_inputs(
+    monkeypatch,
+) -> None:
+    native = signal._native_squared_product_operator()
+    if native is None:
+        pytest.skip("the installed native library lacks the squared-product kernel")
+    calls = []
+
+    def recording(rows, weights, tile_entries):
+        calls.append(tile_entries)
+        return native(rows, weights, tile_entries)
+
+    monkeypatch.setattr(signal, "_native_squared_product_operator", lambda: recording)
+    rows = torch.arange(3 * 9, dtype=torch.float64).reshape(1, 3, 9)
+    weights = torch.linspace(0.1, 1.5, 4 * 9, dtype=torch.float64).reshape(4, 1, 9)
+    with torch.no_grad():
+        for x, b in ((rows, weights), (rows[..., ::2], weights[..., ::2])):
+            actual = signal._mean_squared_product(x, b, torch.mul, torch.mean)
+            product = x * b
+            expected = (product * product).mean(-1)
+            torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
+    assert calls == [signal._SQUARE_SUM_TILE_ENTRIES]

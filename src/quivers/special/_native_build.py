@@ -25,6 +25,7 @@ _SOURCES = (
     "../ode/_pointwise_euler.cpp",
     "../qiec/kernels/_cluster_t.cpp",
     "../core/_segmented_fir.cpp",
+    "../core/_squared_product.cpp",
 )
 _HEADERS = ("../ode/_pointwise_program.h",)
 
