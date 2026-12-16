@@ -628,6 +628,8 @@ class MixedInlineDistribution(ContinuousMorphism):
         has positive rank: the scalar is that number along the parameter's
         own axes, which are the codomain's trailing event axes. By default
         no parameter.
+    compact_scalar_score : bool
+        Whether scoring a scalar plate can broadcast its shared parameters.
     """
 
     mappable: bool = True
@@ -648,6 +650,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         structural_batch_ndims: int = 0,
         literal_axes: tuple[tuple[tuple[int, int], ...] | None, ...] | None = None,
         event_fills: tuple[bool, ...] | None = None,
+        compact_scalar_score: bool = False,
     ) -> None:
         super().__init__(domain, codomain)
         self._param_spec = param_spec
@@ -655,6 +658,7 @@ class MixedInlineDistribution(ContinuousMorphism):
         if len(self._literal_axes) != len(param_spec):
             raise ValueError("literal axes must match the parameter packing")
         self._event_fills = event_fills or (False,) * len(param_spec)
+        self._compact_scalar_score = compact_scalar_score
         if len(self._event_fills) != len(param_spec):
             raise ValueError("event fills must match the parameter packing")
         self._dist_builder = dist_builder
@@ -765,6 +769,7 @@ class MixedInlineDistribution(ContinuousMorphism):
             structural_batch_ndims=self._structural_batch_ndims,
             literal_axes=self._literal_axes,
             event_fills=self._event_fills,
+            compact_scalar_score=self._compact_scalar_score,
         )
 
     def validate_parameter(self, position: int, value: object) -> None:
@@ -993,7 +998,11 @@ class MixedInlineDistribution(ContinuousMorphism):
         return (width,)
 
     def _parts_params(
-        self, parts: ParameterParts, point_dtype: torch.dtype | None = None
+        self,
+        parts: ParameterParts,
+        point_dtype: torch.dtype | None = None,
+        *,
+        compact_scalars: bool = False,
     ) -> list[torch.Tensor]:
         """The parameters `_resolve_params` reads from the packed parts.
 
@@ -1010,12 +1019,15 @@ class MixedInlineDistribution(ContinuousMorphism):
             The variable parameters, as a draw step passes them.
         point_dtype : torch.dtype or None
             The dtype of the value being scored, when there is one.
+        compact_scalars : bool
+            Let the density broadcast shared scalar bindings when scoring.
 
         Returns
         -------
         list of torch.Tensor
             One tensor per parameter, equal to
-            ``_resolve_params(stack_parameters(*parts), point_dtype)``.
+            ``_resolve_params(stack_parameters(*parts), point_dtype)`` after
+            broadcasting.
         """
         tensors, ranks, dims = parts
         positions = [
@@ -1044,7 +1056,8 @@ class MixedInlineDistribution(ContinuousMorphism):
                 if block.shape[0] != rows:
                     value = value.expand(rows, *shape)
             elif width == 1 and event_rank < 1:
-                value = _row_scalars(tensor.to(dtype), rows)
+                scalar_rows = block.shape[0] if compact_scalars and rows else rows
+                value = _row_scalars(tensor.to(dtype), scalar_rows)
             else:
                 value = block if block.shape[0] == rows else block.expand(rows, width)
             variables.append(value)
@@ -1285,7 +1298,10 @@ class MixedInlineDistribution(ContinuousMorphism):
         torch.Tensor
             ``log_prob`` at the parameters packed by `stack_parameters`.
         """
-        return self._log_prob_at(self._parts_params(parts, y.dtype), y)
+        params = self._parts_params(
+            parts, y.dtype, compact_scalars=self._compact_scalar_score and y.ndim == 1
+        )
+        return self._log_prob_at(params, y)
 
     def _log_prob_at(self, params: list[torch.Tensor], y: torch.Tensor) -> torch.Tensor:
         """Log-probability at resolved parameters.
@@ -4640,6 +4656,9 @@ def make_inline_distribution(
             family, param_names, param_spec, fam_event_ranks, families
         ),
         event_fills=_event_fills(args, fam_event_ranks, value_extents),
+        compact_scalar_score=(
+            families is not None and families._broadcasts_density(family)
+        ),
     )
     return (morph, tuple(var_name_order) if var_name_order else None)
 

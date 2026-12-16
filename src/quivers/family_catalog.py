@@ -185,6 +185,16 @@ class FamilyCatalog(Mapping[str, DistributionFamily]):
         """
         return self._supports[name]
 
+    def _broadcasts_density(self, name: str) -> bool:
+        """Whether a declared scalar density scores compact parameters."""
+        from quivers.continuous.declared_laws import DeclaredLawFactory
+
+        implementation = self._implementations.get(name)
+        return (
+            isinstance(implementation, DeclaredLawFactory)
+            and implementation.broadcasts_density
+        )
+
     def parameter_names(self, name: str) -> tuple[str, ...]:
         """Return the canonical named constructor schema of a checked family.
 

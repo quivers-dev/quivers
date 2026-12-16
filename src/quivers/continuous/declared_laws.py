@@ -928,6 +928,11 @@ class DeclaredLawFactory:
         self._density = _scalar_density(module, family)
 
     @property
+    def broadcasts_density(self) -> bool:
+        """Whether the member scores scalar real arguments by broadcasting."""
+        return self._density is not None
+
+    @property
     def support(self) -> constraints.Constraint:
         """The family's torch support.
 
