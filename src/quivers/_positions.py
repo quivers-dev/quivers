@@ -75,6 +75,7 @@ from torch.distributions.gamma import Gamma
 from torch.distributions.geometric import Geometric
 from torch.distributions.multivariate_normal import MultivariateNormal
 from torch.distributions.normal import Normal
+from torch.distributions.utils import _standard_normal
 from torch.distributions.wishart import Wishart
 from torch.overrides import TorchFunctionMode
 from torch.utils import _pytree as pytree
@@ -1896,6 +1897,34 @@ def _distribution_beneath(
     return beneath, varies
 
 
+_NORMAL_RSAMPLE = Normal.rsample
+"""The stock sampler, guarded against replacement before reusing its draw buffer."""
+
+
+def _draw_normal_in_place(normal: Normal, sample_shape: torch.Size) -> torch.Tensor:
+    """Draw a stock Normal using its new noise tensor for both arithmetic steps.
+
+    Parameters
+    ----------
+    normal : Normal
+        The Normal beneath the mapping, with matching dense parameter dtypes.
+    sample_shape : torch.Size
+        The distribution's leading sample dimensions.
+
+    Returns
+    -------
+    torch.Tensor
+        The stock draw with its original stream, operand order, and dtype.
+    """
+    noise = _standard_normal(
+        normal._extended_shape(sample_shape),
+        dtype=normal.loc.dtype,
+        device=normal.loc.device,
+    )
+    noise.mul_(normal.scale)
+    return torch.add(normal.loc, noise, out=noise)
+
+
 def _sampled_beneath(sampler: _Sampler) -> _Sampler:
     """A distribution's sampler that draws beneath the mapping when mapped.
 
@@ -1957,7 +1986,22 @@ def _sampled_beneath(sampler: _Sampler) -> _Sampler:
             return _add_batch_dim(drawn, 0, frame.level)
         lead = len(torch.Size(sample_shape))
         with _beneath():
-            drawn = sampler(beneath, torch.Size(sample_shape), **options)
+            if (
+                sampler is _NORMAL_RSAMPLE
+                and type(beneath) is Normal
+                and not options
+                and not torch.is_grad_enabled()
+                and maybe_current_level() is None
+                and type(beneath.loc) is type(beneath.scale) is torch.Tensor
+                and beneath.loc.device.type == "cpu"
+                and beneath.loc.device == beneath.scale.device
+                and beneath.loc.dtype == beneath.scale.dtype
+                and beneath.loc.layout == beneath.scale.layout == torch.strided
+                and beneath.loc.is_floating_point()
+            ):
+                drawn = _draw_normal_in_place(beneath, torch.Size(sample_shape))
+            else:
+                drawn = sampler(beneath, torch.Size(sample_shape), **options)
         return _add_batch_dim(drawn.movedim(lead, 0), 0, frame.level)
 
     setattr(sample, _BENEATH, sampler)

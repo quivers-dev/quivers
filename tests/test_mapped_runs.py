@@ -180,6 +180,30 @@ def test_a_shared_sampler_draws_each_position_its_own_value(
     assert bool(((draws.mean(0) - reference.mean(0)).abs() <= bound).all())
 
 
+@pytest.mark.parametrize("scale_dtype", [torch.float32, torch.float64])
+@torch.no_grad()
+def test_mapped_normal_retains_the_stock_draw_and_rng(
+    scale_dtype: torch.dtype,
+) -> None:
+    """A mapped draw agrees exactly with the stock Normal over its parameters."""
+    location = torch.arange(24, dtype=torch.float32).reshape(4, 6).T
+    location[0, 0] = -torch.inf
+    location[2, 2] = torch.inf
+    scale = torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=scale_dtype)
+    shape = torch.Size([2])
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(2026)
+        expected = torch.distributions.Normal(location, scale).rsample(shape)
+        expected_rng = torch.get_rng_state()
+        torch.manual_seed(2026)
+        actual = map_runs(
+            lambda row: torch.distributions.Normal(row, scale).rsample(shape),
+            location,
+        )
+        assert torch.equal(torch.get_rng_state(), expected_rng)
+    torch.testing.assert_close(actual, expected.movedim(1, 0), rtol=0, atol=0)
+
+
 def test_an_in_place_draw_refuses_a_read_of_the_tensor_it_filled() -> None:
     """The tensor an in-place draw was asked to fill holds no position's draw."""
 
