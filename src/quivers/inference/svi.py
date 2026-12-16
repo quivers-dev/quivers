@@ -17,6 +17,7 @@ from quivers._aten_graph import (
     AtenGraphs,
     GraphRefused,
     ModuleStamp,
+    declared_graph_state,
     given_layout,
     tensor_layout,
 )
@@ -159,8 +160,7 @@ class SVI:
         identity of the modules' tensors (`quivers._aten_graph`); later
         steps replay the recorded aten calls, random draws included, with
         no Python in between. The step's own path runs instead where the
-        objective or guide is not an `Objective` or `Guide`, or declares no
-        state (`Objective.graph_state`,
+        objective or guide declares no graph state (`Objective.graph_state`,
         `Guide.graph_state`), a handler is on the stack, a plate is
         subsampled, the data carry a gradient, a guard of the graph does
         not hold, or the graph would read a tensor that requires a
@@ -179,14 +179,8 @@ class SVI:
             The loss, the trainable tensors the gradient reaches, and the
             gradient of each; ``None`` when the step's own path must run.
         """
-        # Only an `Objective` and a `Guide` declare the Python state their
-        # graphs depend on; any other callable or module is interpreted.
-        if not isinstance(self.objective, Objective) or not isinstance(
-            self.guide, Guide
-        ):
-            return None
-        objective_state = self.objective.graph_state()
-        guide_state = self.guide.graph_state()
+        objective_state = declared_graph_state(self.objective)
+        guide_state = declared_graph_state(self.guide)
         if (
             objective_state is None
             or guide_state is None

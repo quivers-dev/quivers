@@ -303,12 +303,20 @@ class TemperedPotential(PotentialFn):
         refuse_subsampling("TemperedPotential")
         self._counts[0] += 1
         minus_inf = torch.tensor(float("-inf"), device=z.device, dtype=z.dtype)
-        try:
-            log_prior, log_likelihood = self._parts(z)
-        except (ValueError, RuntimeError) as error:
-            if not rejects_position(error):
-                raise
-            return minus_inf, minus_inf
+        replayed = (
+            self._graph_run(z, False, "parts", self._split_scores)
+            if not torch.is_grad_enabled() and z.numel()
+            else None
+        )
+        if replayed is not None:
+            log_prior, log_likelihood = replayed
+        else:
+            try:
+                log_prior, log_likelihood = self._parts(z)
+            except (ValueError, RuntimeError) as error:
+                if not rejects_position(error):
+                    raise
+                return minus_inf, minus_inf
         if not torch.isfinite(log_prior):
             return minus_inf, minus_inf
         if torch.isnan(log_likelihood):
@@ -336,6 +344,34 @@ class TemperedPotential(PotentialFn):
         """
         trace_side, log_det_total = self._trace_side(z)
         densities, _ = self._densities({**trace_side, **self._observations})
+        return self._split(z, densities, log_det_total)
+
+    def _split_scores(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_p: torch.Tensor,
+        log_det_total: torch.Tensor,
+    ) -> tuple[torch.Tensor, ...]:
+        """`_split` as the scores a graph of the two parts returns.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_p : torch.Tensor
+            The joint of the run, unused: the parts are summed by role.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            :math:`\\log p(z)` and :math:`\\log L(z)`.
+        """
+        del log_p
         return self._split(z, densities, log_det_total)
 
     def _split(

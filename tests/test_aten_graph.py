@@ -30,6 +30,10 @@ Cover:
    potential at temperatures zero, between, and one; and a log density
    evaluated without a gradient replays a graph of its own, while one
    evaluated with a gradient keeps its autograd graph.
+10. A run that maps a function over positions (``torch.func.vmap``) replays
+    as its batched aten calls and agrees with the function bit for bit; a
+    read of its data is guarded; a change of dtype or shape records another
+    graph; and a run whose result needs a gradient runs the function.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from quivers._aten_graph import (
     AtenGraph,
     AtenGraphs,
     GraphRefused,
+    RefusedRuns,
     inherits_behaviour,
     record_graph,
     registration_epoch,
@@ -565,3 +570,83 @@ def test_a_log_density_without_a_gradient_replays_its_graph() -> None:
     with torch.enable_grad():
         leaf = positions[0].clone().requires_grad_(True)
         assert potential.log_density(leaf).requires_grad
+
+
+class _Owner(torch.nn.Module):
+    """An owner the refused runs' graphs are kept with."""
+
+
+def _mapped(theta: torch.Tensor, rows: torch.Tensor) -> dict[str, torch.Tensor]:
+    def per_row(row: torch.Tensor) -> torch.Tensor:
+        return Normal(theta[0], theta[1].exp(), validate_args=False).log_prob(row)
+
+    scores = torch.func.vmap(per_row)(rows)
+    return {"scores": scores, "total": scores.sum()}
+
+
+def test_a_position_mapped_run_replays_and_agrees_with_its_function() -> None:
+    runs = RefusedRuns[_Owner]()
+    owner = _Owner()
+    rows = torch.linspace(-1.0, 1.0, 9, dtype=torch.float64)
+    with torch.no_grad():
+        for scale in (0.5, 1.0, 2.0):
+            theta = torch.tensor([0.3 * scale, -0.2 * scale], dtype=torch.float64)
+            replayed = runs.call(owner, "mapped", _mapped, (theta, rows), (theta, rows))
+            exact = _mapped(theta, rows)
+            assert torch.equal(replayed["scores"], exact["scores"])
+            assert torch.equal(replayed["total"], exact["total"])
+    graphs = runs.graphs(owner)
+    assert graphs is not None
+    assert any(isinstance(entry, AtenGraph) for entry in graphs._graphs.values())
+
+
+def test_a_data_dependent_read_in_a_mapped_run_is_guarded() -> None:
+    def branching(theta: torch.Tensor, rows: torch.Tensor) -> torch.Tensor:
+        sign = 1.0 if bool(theta.sum() > 0) else -1.0
+        return torch.func.vmap(lambda row: sign * (row * theta[0]).exp())(rows)
+
+    runs = RefusedRuns[_Owner]()
+    owner = _Owner()
+    rows = torch.linspace(-1.0, 1.0, 5, dtype=torch.float64)
+    positive = torch.tensor([0.5, 0.5], dtype=torch.float64)
+    with torch.no_grad():
+        runs.call(owner, "branch", branching, (positive, rows), (positive, rows))
+        for theta in (-positive, positive * 2.0, -positive * 3.0):
+            replayed = runs.call(
+                owner, "branch", branching, (theta, rows), (theta, rows)
+            )
+            assert torch.equal(replayed, branching(theta, rows))
+
+
+def test_a_dtype_or_shape_change_misses_the_cache() -> None:
+    runs = RefusedRuns[_Owner]()
+    owner = _Owner()
+    theta = torch.tensor([0.3, -0.2], dtype=torch.float64)
+    rows = torch.linspace(-1.0, 1.0, 9, dtype=torch.float64)
+    with torch.no_grad():
+        for given in (
+            (theta, rows),
+            (theta.float(), rows.float()),
+            (theta, rows[:4]),
+        ):
+            replayed = runs.call(owner, "mapped", _mapped, given, given)
+            exact = _mapped(*given)
+            assert replayed["total"].dtype == exact["total"].dtype
+            assert torch.equal(replayed["scores"], exact["scores"])
+    graphs = runs.graphs(owner)
+    assert graphs is not None
+    assert sum(isinstance(entry, AtenGraph) for entry in graphs._graphs.values()) == 3
+
+
+def test_a_mapped_run_that_needs_a_gradient_is_not_replayed() -> None:
+    runs = RefusedRuns[_Owner]()
+    owner = _Owner()
+    rows = torch.linspace(-1.0, 1.0, 9, dtype=torch.float64)
+    theta = torch.tensor([0.3, -0.2], dtype=torch.float64)
+    with torch.no_grad():
+        runs.call(owner, "mapped", _mapped, (theta, rows), (theta, rows))
+    leaf = theta.clone().requires_grad_(True)
+    total = runs.call(owner, "mapped", _mapped, (leaf, rows), (leaf, rows))["total"]
+    (gradient,) = torch.autograd.grad(total, leaf)
+    (exact,) = torch.autograd.grad(_mapped(leaf, rows)["total"], leaf)
+    assert torch.equal(gradient, exact)

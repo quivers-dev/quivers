@@ -50,8 +50,9 @@ tensor; otherwise through the overload itself.
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Callable, Hashable, Mapping, Sequence
-from typing import cast
+from typing import Protocol, cast, runtime_checkable
 
 import torch
 import torch.utils._pytree as pytree
@@ -1774,6 +1775,49 @@ class ModuleStamp:
         return self._parameters
 
 
+@runtime_checkable
+class DeclaresGraphState(Protocol):
+    """An object that declares the Python state its recorded graphs depend on.
+
+    A graph replays the tensor operations of one recorded run, so it holds
+    for a later call only while every Python value the run branched on is
+    unchanged. An object taking part in a recorded run declares those
+    values through `graph_state`; ``None`` there, or no `graph_state` at
+    all, means it cannot vouch for them and the run is interpreted.
+    """
+
+    def graph_state(self) -> Hashable | None:
+        """The Python values the object's part of a recorded run branches on.
+
+        Returns
+        -------
+        Hashable | None
+            The values, hashable to key the graph; ``None`` when they
+            cannot be declared.
+        """
+        ...
+
+
+def declared_graph_state(
+    owner: DeclaresGraphState | torch.nn.Module | Callable[..., torch.Tensor],
+) -> Hashable | None:
+    """The graph state an object declares, ``None`` when it declares none.
+
+    Parameters
+    ----------
+    owner : DeclaresGraphState | torch.nn.Module | Callable[..., torch.Tensor]
+        An objective, a guide, or another object taking part in a recorded
+        run.
+
+    Returns
+    -------
+    Hashable | None
+        What its `DeclaresGraphState.graph_state` returns, or ``None`` when
+        it has no `graph_state`.
+    """
+    return owner.graph_state() if isinstance(owner, DeclaresGraphState) else None
+
+
 def inherits_behaviour(kind: type, declarer: type) -> bool:
     """Whether a class runs ``declarer``'s methods unchanged.
 
@@ -1803,3 +1847,111 @@ def inherits_behaviour(kind: type, declarer: type) -> bool:
             if name != "__init__" and callable(value) and hasattr(declarer, name):
                 return False
     return False
+
+
+class RefusedRuns[O]:
+    """Aten graphs of the runs a torch-function recorder refuses, by owner and key.
+
+    A run another recorder cannot replay (one that maps a function over
+    positions with ``torch.func``, whose batched tensors exist only inside
+    the transform) still makes plain aten calls beneath it: the batched
+    operations themselves. This records those calls with `record_graph`
+    under the caller's key and the layout of every input, and replays them
+    at later calls. A call runs the function itself where the graph
+    cannot stand in for it: its own recorder refuses the run, a guard
+    finds another path, or a gradient must flow through the result (grad
+    mode is on and an input, or a tensor the graph reads by reference,
+    requires one).
+
+    Parameters
+    ----------
+    capacity : int
+        The most keys kept per owner.
+    """
+
+    def __init__(self, capacity: int = 16) -> None:
+        self._capacity = capacity
+        self._graphs: weakref.WeakKeyDictionary[O, AtenGraphs] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._structures: weakref.WeakKeyDictionary[
+            O, dict[Hashable, pytree.TreeSpec]
+        ] = weakref.WeakKeyDictionary()
+
+    def graphs(self, owner: O) -> AtenGraphs | None:
+        """The graphs kept for an owner.
+
+        Parameters
+        ----------
+        owner : O
+            The owner.
+
+        Returns
+        -------
+        AtenGraphs | None
+            Its graphs, or ``None`` when none has been recorded for it.
+        """
+        return self._graphs.get(owner)
+
+    def call[T](
+        self,
+        owner: O,
+        key: Hashable,
+        function: Callable[..., T],
+        args: tuple[Argument, ...],
+        tensors: Sequence[torch.Tensor],
+    ) -> T:
+        """What ``function(*args)`` returns, by the key's aten graph where it applies.
+
+        Parameters
+        ----------
+        owner : O
+            What the graphs are kept with; they go when it goes.
+        key : Hashable
+            What fixes the run's path apart from tensor data, as the
+            caller's recorder keys it.
+        function : Callable[..., T]
+            The function.
+        args : tuple[Argument, ...]
+            Its arguments; the caller's key fixes every one that is not a
+            tensor.
+        tensors : Sequence[torch.Tensor]
+            The tensors among ``args``, in the order pytree flattens them.
+
+        Returns
+        -------
+        T
+            What ``function(*args)`` returns.
+
+        Raises
+        ------
+        Exception
+            Whatever ``function(*args)`` raises.
+        """
+        if torch.is_grad_enabled() and any(tensor.requires_grad for tensor in tensors):
+            return function(*args)
+        graphs = self._graphs.get(owner)
+        if graphs is None:
+            graphs = self._graphs[owner] = AtenGraphs(self._capacity)
+            self._structures[owner] = {}
+        structures = self._structures[owner]
+        full = (key, tuple(tensor_layout(tensor) for tensor in tensors))
+        entry = graphs.entry(full)
+        if isinstance(entry, AtenGraph) and entry.live and torch.is_grad_enabled():
+            return function(*args)
+        leaves, layout = pytree.tree_flatten(args)
+        places = [
+            index for index, leaf in enumerate(leaves) if isinstance(leaf, torch.Tensor)
+        ]
+
+        def flat(*given: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            filled = list(leaves)
+            for index, tensor in zip(places, given, strict=True):
+                filled[index] = tensor
+            result = function(*pytree.tree_unflatten(filled, layout))
+            outputs, structure = pytree.tree_flatten(result)
+            structures[full] = structure
+            return tuple(cast(list[torch.Tensor], outputs))
+
+        produced = graphs.call(full, flat, tensors)
+        return cast(T, pytree.tree_unflatten(list(produced), structures[full]))

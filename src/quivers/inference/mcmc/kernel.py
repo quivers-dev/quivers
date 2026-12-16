@@ -458,6 +458,14 @@ class _NonFiniteInitialDensity(ValueError):
     """
 
 
+type Scoring = Callable[
+    [torch.Tensor, Mapping[str, torch.Tensor], torch.Tensor, torch.Tensor],
+    tuple[torch.Tensor, ...],
+]
+"""Scores of a position from its prepared joint's site densities, joint and
+log-Jacobian."""
+
+
 class PotentialFn:
     """Callable that maps a flat unconstrained position to the
     unconstrained-space negative log-density and its gradient.
@@ -833,6 +841,33 @@ class PotentialFn:
         del z, densities
         return log_p.sum() + log_det_total
 
+    def _density_scores(
+        self,
+        z: torch.Tensor,
+        densities: Mapping[str, torch.Tensor],
+        log_p: torch.Tensor,
+        log_det_total: torch.Tensor,
+    ) -> tuple[torch.Tensor]:
+        """`_scored` as the one score a density graph returns.
+
+        Parameters
+        ----------
+        z : torch.Tensor
+            The position.
+        densities : Mapping[str, torch.Tensor]
+            The density of each site and binding by label.
+        log_p : torch.Tensor
+            The joint of the run, shape ``(1,)``.
+        log_det_total : torch.Tensor
+            The bijectors' log-Jacobian at the position.
+
+        Returns
+        -------
+        tuple[torch.Tensor]
+            The density.
+        """
+        return (self._scored(z, densities, log_p, log_det_total),)
+
     def _trace_side(
         self, z: torch.Tensor
     ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
@@ -1075,12 +1110,17 @@ class PotentialFn:
         return density
 
     def _graph_run(
-        self, z: torch.Tensor, differentiate: bool
+        self,
+        z: torch.Tensor,
+        differentiate: bool,
+        label: str = "density",
+        scoring: Scoring | None = None,
     ) -> tuple[torch.Tensor, ...] | None:
-        """The density, and its gradient if asked, by the layout's aten graph.
+        """Scores of the position, and a gradient if asked, by an aten graph.
 
-        The density of the prepared joint at a position (and its gradient)
-        is recorded once per `graph_key` (`quivers._aten_graph`), and later
+        The scores of the prepared joint at a position (and the gradient of
+        the first) are recorded once per `graph_key` and scoring
+        (`quivers._aten_graph`), and later
         positions replay the recorded aten calls with no Python in between.
         Where a guard of the graph does not hold (a position the run would
         reject, or that takes another branch), no plan describes the
@@ -1092,14 +1132,21 @@ class PotentialFn:
         z : torch.Tensor
             Flat unconstrained position, shape ``(D,)``, not empty.
         differentiate : bool
-            Also return the gradient with respect to the position.
+            Also return the gradient of the first score with respect to the
+            position.
+        label : str
+            Names the scoring in the key: graphs of different scorings of
+            one layout are kept apart.
+        scoring : Scoring | None
+            What the graph returns from the position, the prepared joint's
+            scores there and the log-Jacobian; ``None`` for the density
+            `_scored` computes.
 
         Returns
         -------
         tuple[torch.Tensor, ...] | None
-            The density as `_joint_density` computes it, then its gradient
-            when ``differentiate``; ``None`` when the exact path must
-            evaluate the position.
+            The scores, then the gradient when ``differentiate``; ``None``
+            when the exact path must evaluate the position.
 
         Raises
         ------
@@ -1109,7 +1156,8 @@ class PotentialFn:
         state = self.graph_key(z)
         if state is None:
             return None
-        key = (state, differentiate)
+        key = (state, label, differentiate)
+        scores = scoring if scoring is not None else self._density_scores
         fixed = fixed_site_values() or {}
         names = tuple(self._observations)
         fixed_names = tuple(fixed)
@@ -1138,7 +1186,7 @@ class PotentialFn:
             Returns
             -------
             tuple[torch.Tensor, ...]
-                The density, then its gradient when differentiating.
+                The scores, then the gradient when differentiating.
 
             Raises
             ------
@@ -1158,13 +1206,11 @@ class PotentialFn:
                 plan = plans.plan(values)
                 if not isinstance(plan, JointPlan):
                     raise GraphRefused(plan)
-                density = self._scored(
-                    leaf, *plan.score(x, values, held), log_det_total
-                )
+                scored = scores(leaf, *plan.score(x, values, held), log_det_total)
                 if not differentiate:
-                    return (density,)
-                gradient = torch.autograd.grad(density, leaf)[0]
-            return density.detach(), gradient.detach()
+                    return scored
+                gradient = torch.autograd.grad(scored[0], leaf)[0]
+            return (*(score.detach() for score in scored), gradient.detach())
 
         return self._graphs.run(key, density_and_gradient, inputs)
 
