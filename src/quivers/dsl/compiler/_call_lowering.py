@@ -113,6 +113,7 @@ from quivers.transpile._pure_calls import (
     _kernel_bodies,
     _LetFloater,
     _held,
+    compiles_tables,
     computation_value,
     expanded,
     free_local_names,
@@ -1389,6 +1390,28 @@ def _folds(expr: LetExprNode) -> bool:
 _LOOP_CALLS: frozenset[str] = frozenset({"fold", "scan"})
 
 
+def _tabulates(expr: LetExprNode) -> bool:
+    """Whether an expression maps a function over a collection.
+
+    A ``map`` elaborates to a comprehension, which the compiled runtime
+    batches over its axis from the checked form.
+
+    Parameters
+    ----------
+    expr : LetExprNode
+        The expression.
+
+    Returns
+    -------
+    bool
+        Whether ``map`` is called in it.
+    """
+    return any(
+        isinstance(node, LetExprCall) and node.func == "map"
+        for node in walk_let_expr(expr)
+    )
+
+
 _FUNCTION_KERNELS = frozenset(
     name
     for name, spec in TENSOR_KERNELS.items()
@@ -1555,6 +1578,7 @@ def has_structural_lets(
                     or _reads_records(step.value, heads)
                     or _applies_kernel_options(step.value)
                     or _folds(step.value)
+                    or _tabulates(step.value)
                 )
             )
             or _draw_reads_records(step, heads)
@@ -1707,6 +1731,12 @@ class CallLowering:
                     _folds(step.value)
                     and binding is not None
                     and isinstance(binding[1], Return)
+                )
+                or (
+                    _tabulates(step.value)
+                    and binding is not None
+                    and isinstance(binding[1], Return)
+                    and compiles_tables(binding[1].value)
                 )
             ):
                 if binding is None or not isinstance(binding[1], Return):

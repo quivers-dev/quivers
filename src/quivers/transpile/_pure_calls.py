@@ -62,18 +62,14 @@ from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.effects import EffectRequest
-from quivers.qiec.loops import (
-    LoopRefused,
-    compile_value,
-    compiled_type,
-    loop_free_names,
-)
+from quivers.qiec.loops import LoopRefused, compiled_type, loop_free_names
 from quivers.qiec.serialization import dumps as serialized
 from quivers.qiec.substitution import (
     instantiate_telescope,
     substitute_computation,
     substitute_local,
 )
+from quivers.qiec.tabulation import reads
 from quivers.qiec.terms import (
     Apply,
     Bind,
@@ -1277,8 +1273,9 @@ def _expression(
         isinstance(value, Comprehension)
         and target == RUNTIME_TARGET
         and compiled_type(value.result_type)
+        and _reads_compiled_types(value)
     ):
-        return _compiled_call(VALUE_CALL, value, target, program)
+        return _compiled_call(VALUE_CALL, value)
     if isinstance(value, Comprehension):
         axis = _axis_name_of(value.extent, cards)
         binder = LetFactorBinder(var=value.binder.name, index=TypeName(name=axis))
@@ -2609,10 +2606,12 @@ def _kernel_function(
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"qiec:expression:Lambda:{program}"]
         )
-    if compiled_type(function.parameter.type) and compiled_type(
-        _value_type(function.body.value)
+    if (
+        compiled_type(function.parameter.type)
+        and compiled_type(_value_type(function.body.value))
+        and _reads_compiled_types(function)
     ):
-        return _compiled_call(FUNCTION_CALL, function, target, program)
+        return _compiled_call(FUNCTION_CALL, function)
     return LetExprLambda(
         param=function.parameter.name,
         body=_expression(
@@ -2621,10 +2620,54 @@ def _kernel_function(
     )
 
 
-def _compiled_call(
-    call: str, term: Value, target: str, program: str
-) -> LetExprCall:
+def compiles_tables(value: Value) -> bool:
+    """Whether the compiled runtime compiles every comprehension of a value.
+
+    A comprehension is compiled when it maps to tensors of numbers and
+    reads only numbers, tensors of numbers and products of them from
+    outside (`quivers.qiec.loops.compiled_type`); one over records, laws
+    or text is built an entry at a time.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        Whether it has a comprehension and each is compiled.
+    """
+    tables = [item for item in nodes(value) if isinstance(item, Comprehension)]
+    return bool(tables) and all(
+        compiled_type(table.result_type) and _reads_compiled_types(table)
+        for table in tables
+    )
+
+
+def _reads_compiled_types(term: Value) -> bool:
+    """Whether every local a term reads from outside holds a compiled type.
+
+    Parameters
+    ----------
+    term : Value
+        The term.
+
+    Returns
+    -------
+    bool
+        Whether each is a number, a tensor of numbers, or a product of them
+        (`quivers.qiec.loops.compiled_type`).
+    """
+    return all(compiled_type(local.type) for local in reads(term))
+
+
+def _compiled_call(call: str, term: Value) -> LetExprCall:
     """A value or function the compiled runtime computes as compiled torch code.
+
+    The compiled runtime compiles the term once, when it compiles the
+    program, after resolving its extents to the sizes of the objects they
+    name (`quivers.qiec.loops.compile_value`).
 
     Parameters
     ----------
@@ -2632,33 +2675,20 @@ def _compiled_call(
         `VALUE_CALL` for a value, `FUNCTION_CALL` for a function value.
     term : Value
         The value, or the ``Lambda`` whose body returns one.
-    target : str
-        The target, for diagnostics.
-    program : str
-        The program's name, for diagnostics.
 
     Returns
     -------
     LetExprCall
-        The call of the compiled term on the locals it reads.
-
-    Raises
-    ------
-    UnsupportedConstruct
-        If the term has a construct the compiler has no form for.
+        The call of the serialized term on the locals it reads, by name.
     """
-    try:
-        free = compile_value(term).free
-    except LoopRefused as refusal:
-        raise UnsupportedConstruct(
-            f"qvr-{target}",
-            [f"qiec:compiled-value:{type(term).__name__}:{program}: {refusal.reason}"],
-        ) from refusal
     return LetExprCall(
         func=call,
         args=(
             LetExprString(value=serialized(term)),
-            *(LetExprVar(name=name) for name in free),
+            *(
+                LetExprVar(name=name)
+                for name in sorted(local.name for local in reads(term))
+            ),
         ),
     )
 

@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Literal, cast
 
@@ -57,6 +57,7 @@ from quivers.qiec.numbers import NumberDomain, decide
 from quivers.qiec.primitives import IMPLEMENTATIONS
 from quivers.qiec.recurrences import recurrence_kind, run_recurrence, scan_pays
 from quivers.qiec.serialization import dumps, loads
+from quivers.qiec.tabulation import reads
 from quivers.qiec.terms import (
     Comprehension,
     ConditionalValue,
@@ -881,7 +882,7 @@ class _Compiler:
             return found
         name = self.free.get(local.name)
         if name is None:
-            if _rank(local.type) is None and tensor_shape(local.type) is None:
+            if _rank(local.type) is None:
                 if not _is_product(local.type):
                     raise LoopRefused(
                         f"a compiled loop reads `{local.name}`, which is neither "
@@ -1423,17 +1424,20 @@ class _Compiler:
         Raises
         ------
         LoopRefused
-            If the extent is not a literal.
+            If the comprehension does not map to tensors of numbers, or its
+            extent is known only at run time and it selects no tensor by
+            its index whose rows count it.
         """
-        if not isinstance(value.extent, IndexLiteral) or not isinstance(
-            value.extent.value, int
-        ):
-            raise LoopRefused("a compiled loop maps over literal extents only")
-        extent = value.extent.value
         rank = _rank(value.result_type)
         if rank is None:
             raise LoopRefused("a compiled loop maps only to tensors of numbers")
-        stack = (*ctx.stack, (value.binder, repr(extent)))
+        if isinstance(value.extent, IndexLiteral) and isinstance(
+            value.extent.value, int
+        ):
+            extent = repr(value.extent.value)
+        else:
+            extent = self.run_extent(value, level, ctx)
+        stack = (*ctx.stack, (value.binder, extent))
         mark = (len(self.pre), len(ctx.block), len(self.slices))
         try:
             body = self.value(value.body, ctx.with_(stack=stack))
@@ -1457,8 +1461,55 @@ class _Compiler:
             )
         return _Code(text, level, outer, rank)
 
+    def run_extent(self, value: Comprehension, level: Level, ctx: _Context) -> str:
+        """The expression of an extent known only at run time.
+
+        A comprehension whose extent is a size variable (a data length, an
+        object a template takes) selects a tensor by its index: that
+        tensor's rows count the index's values, so the run reads the
+        extent from its shape.
+
+        Parameters
+        ----------
+        value : Comprehension
+            The comprehension.
+        level : Level
+            What it reads.
+        ctx : _Context
+            The context.
+
+        Returns
+        -------
+        str
+            The name of the extent in the generated code.
+
+        Raises
+        ------
+        LoopRefused
+            If the body selects no tensor that reads no index by the
+            comprehension's index.
+        """
+        bound = {value.binder.name, *(binder.name for binder, _ in ctx.stack)}
+        for item in _walk(value.body):
+            if not (
+                isinstance(item, Gather)
+                and isinstance(item.index, Var)
+                and item.index.local == value.binder
+                and not (_free_names(item.value) & bound)
+                and _rank(cast(TypeExpr, _value_type(item.value))) is not None
+            ):
+                continue
+            source = self.value(item.value, ctx)
+            if source.axes or source.items is not None:
+                continue
+            return self.bind(f"{source.text}.shape[0]", level, ctx, prefix="n")
+        raise LoopRefused(
+            "a compiled comprehension over an extent known at run time selects "
+            "a tensor by its index, whose rows count it"
+        )
+
     def per_entry(
-        self, value: Comprehension, extent: int, level: Level, ctx: _Context
+        self, value: Comprehension, extent: str, level: Level, ctx: _Context
     ) -> _Code:
         """A comprehension evaluated once per entry and stacked.
 
@@ -1466,8 +1517,8 @@ class _Compiler:
         ----------
         value : Comprehension
             The comprehension.
-        extent : int
-            Its extent.
+        extent : str
+            The expression of its extent.
         level : Level
             What it reads.
         ctx : _Context
@@ -1672,9 +1723,15 @@ class _Compiler:
         Returns
         -------
         tuple[str, tuple[str, ...]]
-            The source of ``run(p, a0, a1, ...)``, or ``run(a0, a1, ...)``
-            without a parameter, and the names of the locals its arguments
-            ``a0, a1, ...`` hold.
+            The source of ``run(p, ...)``, or ``run(...)`` without a
+            parameter, and the names of the locals it takes after the
+            parameter: every local the value reads from outside, in
+            sorted order.
+
+        Raises
+        ------
+        LoopRefused
+            If the compiled code reads a local the term does not.
         """
         lines: list[str] = []
         env: dict[Local, _Code] = {}
@@ -1683,13 +1740,25 @@ class _Compiler:
         code = self.value(body, _Context(lines, False, env))
         result = self.operand(code) if code.literal is not None else code.text
         lines.append(f"return {result}")
-        arguments = [f"a{position}" for position in range(len(self.free_order))]
+        names = sorted(
+            {local.name for local in reads(body)}
+            - ({parameter.name} if parameter is not None else set())
+        )
+        unread = set(self.free) - set(names)
+        if unread:
+            raise LoopRefused(
+                f"a compiled value reads {', '.join(sorted(unread))} outside its term"
+            )
+        arguments = [
+            self.free.get(name, f"_unused{position}")
+            for position, name in enumerate(names)
+        ]
         if parameter is not None:
             arguments.insert(0, "p")
         source = f"def run({', '.join(arguments)}):\n" + "\n".join(
             f"    {line}" for line in lines
         )
-        return source, tuple(self.free_order)
+        return source, tuple(names)
 
     def compile(self) -> tuple[str, tuple[str, ...]]:
         """The source of the run function and the free locals it takes.
@@ -2198,3 +2267,30 @@ def _compiled_value(text: str) -> CompiledValue:
     exec(compile(source, "<compiled value>", "exec"), namespace)  # noqa: S102
     run = cast(Callable[..., object], namespace["run"])
     return CompiledValue(run, free, source)
+
+
+def _walk(term: object) -> Iterator[object]:
+    """Every term reachable from a term through its fields, outermost first.
+
+    Parameters
+    ----------
+    term : object
+        The term.
+
+    Yields
+    ------
+    object
+        Each term, the given one first.
+    """
+    pending: list[object] = [term]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, tuple):
+            pending.extend(reversed(item))
+            continue
+        if not isinstance(item, QiecModel):
+            continue
+        yield item
+        pending.extend(
+            reversed([getattr(item, name) for name in type(item).__field_specs__])
+        )

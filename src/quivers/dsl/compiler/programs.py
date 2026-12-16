@@ -216,6 +216,8 @@ from quivers.transpile._pure_calls import (
     APPLY_CALL,
     INDEX_FOLD_CALL,
     LOOP_CALL,
+    VALUE_CALL,
+    FUNCTION_CALL,
 )
 from quivers.dsl.compiler.sugar import desugar_step
 from quivers.dsl.draw_value_calls import hoist_value_calls
@@ -269,9 +271,14 @@ from quivers.dsl.pure_builtins import EAGER_BUILTINS
 from quivers.dsl.kernel_options import literal_option
 from quivers._traced import opaque_call
 from quivers.qiec._distribution_axes import native_event_rank
-from quivers.qiec.kernel_functions import CapturingFunction
+from quivers.qiec.kernel_functions import CapturingFunction, StructureValue
 from quivers.qiec.kernel_application import bound_kernel
-from quivers.qiec.loops import compiled_loop_text
+from quivers.qiec.loops import (
+    CompiledValue,
+    LoopRefused,
+    compiled_loop_text,
+    compiled_value_text,
+)
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelAbort
 from quivers.program import Program
@@ -1372,6 +1379,30 @@ def _factor_value(flat: list[LetValue], sizes: tuple[int, ...]) -> LetValue:
     return nested
 
 
+def _compiled_value(text: str) -> CompiledValue:
+    """Compile a serialized value or function value to torch code.
+
+    Parameters
+    ----------
+    text : str
+        The serialized term.
+
+    Returns
+    -------
+    CompiledValue
+        The compiled value.
+
+    Raises
+    ------
+    CompileError
+        If the value has a construct the compiler has no form for.
+    """
+    try:
+        return compiled_value_text(text)
+    except LoopRefused as refusal:
+        raise CompileError(f"a compiled value: {refusal.reason}") from refusal
+
+
 def _collection_value(items: list[LetValue]) -> torch.Tensor | list[LetValue]:
     """The eager value of a list literal or a ``map``.
 
@@ -1440,6 +1471,8 @@ _LET_SPECIAL_CALLS: frozenset[str] = frozenset(
         APPLY_CALL,
         INDEX_FOLD_CALL,
         LOOP_CALL,
+        VALUE_CALL,
+        FUNCTION_CALL,
     }
 )
 
@@ -10038,6 +10071,43 @@ class _ProgramsMixin:
                     return opaque_call(loop.run, steps, *(read(env) for read in reads))
 
                 return _loop
+
+            if func_name in (VALUE_CALL, FUNCTION_CALL):
+                # A pure value or function compiled once to torch code: a
+                # comprehension is batched over its axis, a sum of products
+                # is a contraction.
+                text = node.args[0]
+                if not isinstance(text, LetExprString):
+                    raise CompileError("a compiled value names its term")
+                compiled = _compiled_value(text.value)
+                if len(compiled.free) != len(arg_fns) - 1:
+                    raise CompileError(
+                        "a compiled value is called on every local it reads"
+                    )
+                captured = tuple(arg_fns[1:])
+                run = compiled.run
+
+                if func_name == VALUE_CALL:
+
+                    def _value(env: dict) -> LetValue:
+                        return cast(LetValue, run(*(read(env) for read in captured)))
+
+                    return _value
+
+                def _compiled_function(
+                    held: tuple[torch.Tensor, ...], argument: StructureValue
+                ) -> StructureValue:
+                    return cast(StructureValue, run(argument, *held))
+
+                def _function(env: dict) -> CapturingFunction:
+                    return CapturingFunction(
+                        body=_compiled_function,
+                        held=tuple(
+                            cast(torch.Tensor, read(env)) for read in captured
+                        ),
+                    )
+
+                return _function
 
             def _call(env: dict):
                 # Higher-order combinators come first; they consume
