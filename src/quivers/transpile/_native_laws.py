@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous.declared_laws import support_constraint
 from quivers.qiec.bijectors import BijectorContract, registered_bijectors
 from quivers.qiec.builtins import RANDOM, RANDOM_SAMPLE
@@ -52,7 +52,7 @@ from quivers.transpile.ir import IRNativeLaw, from_constraint
 from quivers.transpile.qiec_ir import IRQiecNamedComputation, _convert
 
 
-class NativePushforward(dx.Model):
+class NativePushforward(ValueModel):
     """A closed law and the program values fed to its parameters."""
 
     law: IRNativeLaw

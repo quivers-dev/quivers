@@ -30,7 +30,7 @@ from quivers.continuous.chain_draws import (
     gaussian_draw,
     gaussian_path,
 )
-from quivers._values import OPAQUE_BY_IDENTITY
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.kalman import (
     SpreadForm,
     covariance_of,
@@ -46,7 +46,7 @@ type Compiled = Callable[[Env], torch.Tensor]
 """A compiled expression of the cell, read from the values in scope."""
 
 
-class CompiledGaussianTerm(dx.Model):
+class CompiledGaussianTerm(ValueModel):
     """A draw's compiled location and spread.
 
     Parameters
@@ -68,7 +68,7 @@ class CompiledGaussianTerm(dx.Model):
     form: SpreadForm
 
 
-class CompiledObservation(dx.Model):
+class CompiledObservation(ValueModel):
     """One compiled observation of the block.
 
     Parameters
@@ -88,7 +88,7 @@ class CompiledObservation(dx.Model):
     )
 
 
-class GaussianChainProgram(dx.Model):
+class GaussianChainProgram(ValueModel):
     """Everything the log marginal of one Gaussian chain reads.
 
     Parameters
@@ -156,7 +156,7 @@ class GaussianChainProgram(dx.Model):
     observation_varies: bool
 
 
-class _Coefficients(dx.Model):
+class _Coefficients(ValueModel):
     """An affine map's matrix and offset, and a spread's covariance."""
 
     matrix: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -335,7 +335,7 @@ def _filtered(program: GaussianChainProgram, outer: Env) -> torch.Tensor:
     return total.reshape(1)
 
 
-class _Run(dx.Model):
+class _Run(ValueModel):
     """One run's values as a chain reads them."""
 
     env: dict[str, torch.Tensor] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)

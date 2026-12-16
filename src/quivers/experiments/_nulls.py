@@ -34,7 +34,7 @@ from typing import Protocol, cast
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 from quivers.dsl.ast_nodes import (
     LetExprProjection,
@@ -66,7 +66,7 @@ from quivers.qiec.types import (
 )
 
 
-class PlannedNull(dx.Model):
+class PlannedNull(ValueModel):
     """One checked ``null`` clause.
 
     Parameters
@@ -196,7 +196,7 @@ def _numeric(type_: TypeExpr) -> bool:
     return shape is not None and shape[0] in (REAL, INT)
 
 
-class GroupShape(dx.Model):
+class GroupShape(ValueModel):
     """What a group's type says about its elements.
 
     Parameters
@@ -346,7 +346,7 @@ def _observed(clause: ExperimentNull) -> QiecComputation:
     )
 
 
-class NullLowering(dx.Model):
+class NullLowering(ValueModel):
     """The computations of the null clauses and their plans.
 
     Parameters

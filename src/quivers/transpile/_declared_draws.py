@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous.declared_laws import support_constraint
 from quivers.qiec.declared_families import DeclaredFamily
 from quivers.qiec.module import NamedComputation, QiecModule
@@ -44,7 +44,7 @@ from quivers.transpile.ir import IRNativeLaw, from_constraint
 from quivers.transpile.qiec_ir import IRQiecModule
 
 
-class BaseLaw(dx.Model):
+class BaseLaw(ValueModel):
     """The registered law a latent declared draw is drawn from before its score.
 
     Parameters

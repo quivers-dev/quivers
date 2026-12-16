@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.qiec.bijectors import registered_bijectors
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.declared_families import DeclaredBijector
@@ -58,7 +58,7 @@ type PointMap = Callable[[Value, Mapping[str, Value]], Value]
 """A map of a bijection at a point, given the bijection's arguments by name."""
 
 
-class BijectorMaps(dx.Model):
+class BijectorMaps(ValueModel):
     """A scalar bijection's maps, as expressions over a point.
 
     Parameters
@@ -340,7 +340,7 @@ def pushforward_parts(
     return base, tuple(link for link in links if isinstance(link, BijectorValue))
 
 
-class LinkMaps(dx.Model):
+class LinkMaps(ValueModel):
     """One bijection of a chain, its arguments bound.
 
     Parameters

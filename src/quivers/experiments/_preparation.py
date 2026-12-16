@@ -11,7 +11,7 @@ from typing import cast
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 from quivers.dsl.ast_nodes import (
     Module,
@@ -260,7 +260,7 @@ class _Bindings:
         )
 
 
-class ExperimentScope(dx.Model):
+class ExperimentScope(ValueModel):
     """The checked computations an experiment adds to its module.
 
     Parameters

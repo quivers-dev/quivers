@@ -34,7 +34,7 @@ from typing import Literal
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape, tensor_type
 from quivers.qiec.kernel_functions import KernelFunction, StructureValue
@@ -230,7 +230,7 @@ class KernelCall(QiecModel):
     options: Mapping[str, HostOption] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
-class KernelSpelling(dx.TaggedUnion, discriminator="kind"):
+class KernelSpelling(dx.TaggedUnion, ValueModel, discriminator="kind"):
     """How one transpile target spells one kernel."""
 
 

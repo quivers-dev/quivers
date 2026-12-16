@@ -25,7 +25,7 @@ from typing import Protocol, cast
 import didactic.api as dx
 from torch import Tensor
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.qiec._models import validate_shape
 from quivers.qiec.canonical import BIJECTION_CONSTRUCTOR
 from quivers.qiec.families import FamilyParameter, SupportKind
@@ -143,7 +143,7 @@ def bijection_chain(
     return chain[0][0], chain[0][1], chain[-1][2]
 
 
-class BijectorContract(dx.Model):
+class BijectorContract(ValueModel):
     """What a program knows of a bijector it names.
 
     Parameters
@@ -310,7 +310,7 @@ type BijectorFactory = Callable[..., BijectorImplementation]
 """Builds a bijector from its parameters, as tensors or integers, by name."""
 
 
-class BijectorEntry(dx.Model):
+class BijectorEntry(ValueModel):
     """A registered bijector: its contract, its constructor, its shape rule.
 
     Parameters

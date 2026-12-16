@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.dsl.ast_nodes import DrawArg, LetExprNode
 from quivers.qiec.bijectors import BijectorEntry, bijection_type, bijector_entry
 from quivers.qiec.canonical import tensor_shape
@@ -30,7 +30,7 @@ type RawArgument = DrawArg | LetExprNode | str | float
 argument or a pure definition's expression. Only its lowering reads it."""
 
 
-class BijectorLink(dx.Model):
+class BijectorLink(ValueModel):
     """One bijector applied in a chain, as the source writes it.
 
     Parameters
@@ -52,7 +52,7 @@ class BijectionError(ValueError):
     """A chain names an unknown bijector, misapplies one, or breaks a shape."""
 
 
-class ChainLowering(dx.Model):
+class ChainLowering(ValueModel):
     """How one surface lowers and types the arguments of a chain.
 
     Parameters
@@ -70,7 +70,7 @@ class ChainLowering(dx.Model):
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     value_type: Callable[[Value], TypeExpr] = dx.field(
-        opaque=True, extras=OPAQUE_BY_VALUE
+        opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     bijectors: Mapping[str, BijectorEntry] = dx.field(
         opaque=True, extras=OPAQUE_BY_IDENTITY
