@@ -383,6 +383,18 @@ def _canonical(
     """
 
     def canonical(typing: KernelTyping) -> Mapping[str, KernelOptionValue]:
+        """Canonicalize the transform axis and an implicit length.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The signal axes and the transform’s axis and length options.
+
+        Returns
+        -------
+        Mapping[str, KernelOptionValue]
+            The resolved options with a negative axis and a known implicit length when available.
+        """
         _, axes = split_tensor(kernel, "the signal", typing.operands[index], rank=1)
         position = _position(kernel, typing.options["axis"], len(axes))
         options = {**typing.options, "axis": position - len(axes)}
@@ -416,6 +428,18 @@ def _transform_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a complex Fourier transform along one axis.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The signal axes and the optional transform length.
+
+        Returns
+        -------
+        TypeExpr
+            Complex coefficients with the requested length on the transformed axis.
+        """
         _, axes, position = _signal(kernel, typing, 0)
         n = _positive(kernel, "n", typing.options["n"], zero=True)
         axis = axes[position] if n == 0 else _length_axis(axes[position], n)
@@ -490,6 +514,23 @@ def _frequencies_rule(kernel: str, half: bool) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a Fourier frequency grid.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The transform length and sample spacing options.
+
+        Returns
+        -------
+        TypeExpr
+            The real frequency vector, with only nonnegative-frequency bins for a half grid.
+
+        Raises
+        ------
+        KernelTypeError
+            If the length is not an index or the spacing is not positive.
+        """
         length = typing.options["n"]
         if not isinstance(length, IndexTerm.__value__):
             raise KernelTypeError(f"kernel:{kernel}:n", f"{kernel} takes n an index")
@@ -548,6 +589,18 @@ def _convolution_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a convolution on a selected signal axis.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The signal and convolution kernel types, output mode and axis.
+
+        Returns
+        -------
+        TypeExpr
+            The promoted element type with that axis sized by the convolution mode.
+        """
         element, axes, position = _signal(kernel, typing, 0)
         other, width = _aligned(
             kernel, "the kernel", typing.operands[1], axes, position
@@ -678,6 +731,11 @@ def _lfilter_zi_rule(typing: KernelTyping) -> TypeExpr:
     -------
     TypeExpr
         The result type.
+
+    Raises
+    ------
+    KernelTypeError
+        If either filter coefficient operand has more than one axis.
     """
     lengths: list[int] = []
     elements: list[TypeExpr] = []
@@ -738,6 +796,18 @@ def _sosfilt_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type filtering through second-order sections.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The section coefficients, input signal and padding option.
+
+        Returns
+        -------
+        TypeExpr
+            The signal shape with the element type promoted against the coefficients.
+        """
         element, axes, _ = _signal(kernel, typing, 1)
         sections = _sections(kernel, typing.operands[0])
         if "padlen" in typing.options:
@@ -759,6 +829,11 @@ def _resample_rule(typing: KernelTyping) -> TypeExpr:
     -------
     TypeExpr
         The result type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the filter taps do not form one vector.
     """
     element, axes, position = _signal("resample_poly", typing, 0)
     taps, own = split_tensor("resample_poly", "the taps", typing.operands[1], rank=1)
@@ -886,6 +961,23 @@ def _guarded(
     """
 
     def run(call: KernelCall) -> KernelOutput:
+        """Run the signal kernel within the QIEC error interface.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The kernel’s operands and validated options.
+
+        Returns
+        -------
+        KernelOutput
+            The value produced by the signal implementation.
+
+        Raises
+        ------
+        KernelAbort
+            If the signal implementation refuses the input.
+        """
         try:
             return function(call)
         except S.SignalError as error:

@@ -68,7 +68,17 @@ type _Implementation = Callable[[KernelCall], tuple[torch.Tensor, ...]]
 
 
 class _Shapes:
-    """The element, batch axes, and trailing axes of a call's operands."""
+    """The element, batch axes, and trailing axes of a call's operands.
+
+    Parameters
+    ----------
+    kernel : str
+        The kernel whose operand shapes are being checked.
+    names : tuple[str, ...]
+        The operand names in argument order.
+    typing : KernelTyping
+        The operand types and checked options.
+    """
 
     def __init__(self, kernel: str, names: tuple[str, ...], typing: KernelTyping):
         self.kernel = kernel
@@ -207,6 +217,18 @@ def _predict_rule(kernel: str, names: tuple[str, ...], spread: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a linear Gaussian state prediction.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The state mean and spread, transition, offset and innovation spread.
+
+        Returns
+        -------
+        TypeExpr
+            The predicted mean and spread on the transition’s row axis with a common batch shape.
+        """
         shapes = _Shapes(kernel, names, typing)
         state = shapes.vector(0)
         shapes.square(1, state)
@@ -249,6 +271,18 @@ def _update_rule(kernel: str, names: tuple[str, ...], spread: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type the Gaussian update and its evidence.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The state, observation, loading, offset, observation spread and weight.
+
+        Returns
+        -------
+        TypeExpr
+            The updated mean and spread on the state axis and one log evidence per batch member.
+        """
         shapes = _Shapes(kernel, names, typing)
         state = shapes.vector(0)
         shapes.square(1, state)

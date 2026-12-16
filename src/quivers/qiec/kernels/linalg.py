@@ -198,6 +198,18 @@ def _same_type(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a square-matrix function.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The field, matrix dimensions and batch axes of the operand.
+
+        Returns
+        -------
+        TypeExpr
+            Square results on the same field and batch axes.
+        """
         field, batch, axis = _square(kernel, "a", typing.operands[0])
         return tensor(field, (*batch, axis, axis))
 
@@ -268,6 +280,18 @@ def _square_solve_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a linear solve with square coefficients.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The coefficient and right-hand-side types.
+
+        Returns
+        -------
+        TypeExpr
+            The broadcast batch of solutions on the column axis of the coefficient matrix.
+        """
         field, batch, axis = _square(kernel, "a", typing.operands[0])
         return _solution(kernel, field, batch, axis, axis, typing.operands[1])
 
@@ -436,6 +460,18 @@ def _scalar_rule(kernel: str, real: bool) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a matrix statistic with scalar results.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The coefficient field and matrix batch axes.
+
+        Returns
+        -------
+        TypeExpr
+            One scalar on each batch position, real when the statistic returns a norm.
+        """
         field, batch, _ = _square(kernel, "a", typing.operands[0])
         return tensor(REAL if real else field, batch)
 
@@ -637,6 +673,11 @@ def _vector_norm_rule(typing: KernelTyping) -> TypeExpr:
     -------
     TypeExpr
         The norms' type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the order of the vector norm is NaN.
     """
     _, batch, _ = _vectors("vector_norm", "v", typing.operands[0])
     if math.isnan(_order("vector_norm", typing.options["ord"])):
@@ -993,6 +1034,20 @@ def _solve(call: KernelCall) -> torch.Tensor:
     matrix, rhs = _floating(_operand(call, 0), _operand(call, 1))
 
     def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        """Solve a square system and check its factorization status.
+
+        Parameters
+        ----------
+        a : torch.Tensor
+            The coefficient matrices.
+        b : torch.Tensor
+            The right-hand sides.
+
+        Returns
+        -------
+        torch.Tensor
+            The solution of each batch member.
+        """
         return _factored(torch.linalg.solve_ex, "solve", "the matrix is singular", a, b)
 
     return _finite(
@@ -1050,6 +1105,20 @@ def _triangular_solve(call: KernelCall) -> torch.Tensor:
     upper = not bool(call.options["lower"])
 
     def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        """Solve a triangular system.
+
+        Parameters
+        ----------
+        a : torch.Tensor
+            The coefficient matrices.
+        b : torch.Tensor
+            The right-hand sides.
+
+        Returns
+        -------
+        torch.Tensor
+            The solutions under the selected triangle and diagonal convention.
+        """
         return torch.linalg.solve_triangular(a, b, upper=upper, unitriangular=unit)
 
     return _finite(
@@ -1076,6 +1145,20 @@ def _broadcast_matrices(
     """
 
     def broadcast(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        """Solve with an explicit broadcast of matrix batch dimensions.
+
+        Parameters
+        ----------
+        a : torch.Tensor
+            The coefficient matrices.
+        b : torch.Tensor
+            The right-hand sides.
+
+        Returns
+        -------
+        torch.Tensor
+            The solutions on the common batch shape.
+        """
         batch = torch.broadcast_shapes(a.shape[:-2], b.shape[:-2])
         return solve(a.expand(*batch, *a.shape[-2:]), b.expand(*batch, *b.shape[-2:]))
 
@@ -1106,6 +1189,20 @@ def _cholesky_solve(call: KernelCall) -> torch.Tensor:
     upper = not bool(call.options["lower"])
 
     def solve(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        """Solve a linear system from its Cholesky factor.
+
+        Parameters
+        ----------
+        a : torch.Tensor
+            The Cholesky factors in the selected triangle.
+        b : torch.Tensor
+            The right-hand sides.
+
+        Returns
+        -------
+        torch.Tensor
+            The solutions for the matrices represented by the factors.
+        """
         return torch.cholesky_solve(b, a, upper=upper)
 
     return _finite(
@@ -1601,6 +1698,23 @@ def _spectral_kernel(kind: str) -> _Implementation:
     """
 
     def implementation(call: KernelCall) -> torch.Tensor:
+        """Evaluate the matrix function using a positive spectrum.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The matrix and the scalar exponent for a matrix power.
+
+        Returns
+        -------
+        torch.Tensor
+            The matrix after applying the function to its eigenvalues.
+
+        Raises
+        ------
+        SingularSystem
+            If the eigenvalue iteration fails or the matrix is not positive definite.
+        """
         (matrix,) = _floating(_operand(call, 0))
         exponent = (
             _parameter(call, 1, matrix)

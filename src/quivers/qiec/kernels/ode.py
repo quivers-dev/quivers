@@ -443,6 +443,22 @@ def _ode(call: KernelCall) -> KernelOutput:
     def solve(
         start: torch.Tensor, at: torch.Tensor, *held: torch.Tensor
     ) -> torch.Tensor:
+        """Integrate the checked field over the requested times.
+
+        Parameters
+        ----------
+        start : torch.Tensor
+            The initial state in the flattened state space.
+        at : torch.Tensor
+            The strictly increasing evaluation times.
+        held : torch.Tensor
+            The field parameters, held fixed over time.
+
+        Returns
+        -------
+        torch.Tensor
+            The state trajectory in the flattened coordinates.
+        """
         return integrate_ode(field, start, at, tuple(held), method)
 
     rows = opaque_call(solve, flat, times, *parameters)
@@ -647,11 +663,43 @@ def _sde(call: KernelCall) -> KernelOutput:
     def drift_of(
         time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
     ) -> torch.Tensor:
+        """Evaluate the drift with its share of the held parameters.
+
+        Parameters
+        ----------
+        time : torch.Tensor
+            The time at which to evaluate the field.
+        state : torch.Tensor
+            The current flattened state.
+        parameters : torch.Tensor
+            ('tuple[torch.Tensor, ...]', 'The drift parameters followed by the diffusion parameters.')
+
+        Returns
+        -------
+        torch.Tensor
+            The instantaneous change of the flattened state.
+        """
         return drift_field(time, state, parameters[:drift_count])
 
     def spread_of(
         time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
     ) -> torch.Tensor:
+        """Evaluate the diffusion in the solver’s noise layout.
+
+        Parameters
+        ----------
+        time : torch.Tensor
+            The time at which to evaluate the field.
+        state : torch.Tensor
+            The current flattened state.
+        parameters : torch.Tensor
+            ('tuple[torch.Tensor, ...]', 'The drift parameters followed by the diffusion parameters.')
+
+        Returns
+        -------
+        torch.Tensor
+            The diagonal coefficients or the matrix from noise coordinates to state coordinates.
+        """
         value = spread_field(time, state, parameters[drift_count:])
         if noise == "diagonal":
             return value
@@ -671,6 +719,24 @@ def _sde(call: KernelCall) -> KernelOutput:
         normals: torch.Tensor,
         *held: torch.Tensor,
     ) -> torch.Tensor:
+        """Integrate the checked stochastic fields along the supplied noise path.
+
+        Parameters
+        ----------
+        start : torch.Tensor
+            The initial state in the flattened state space.
+        at : torch.Tensor
+            The strictly increasing evaluation times.
+        held : torch.Tensor
+            The field parameters, held fixed over time.
+        normals : torch.Tensor
+            The independent standard-normal increments before time scaling.
+
+        Returns
+        -------
+        torch.Tensor
+            The state trajectory at the requested times.
+        """
         return integrate_sde(
             drift_of, spread_of, start, at, normals, tuple(held), method
         )

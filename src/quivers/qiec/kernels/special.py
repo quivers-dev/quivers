@@ -351,10 +351,34 @@ def _domain(kernel: str, apply: Callable[[], KernelOutput]) -> KernelOutput:
 
 
 def _legendre_rule(typing: KernelTyping) -> TypeExpr:
+    """Type the Legendre table at each input point.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The real evaluation points and the number of polynomial degrees.
+
+    Returns
+    -------
+    TypeExpr
+        The input axes followed by one degree axis.
+    """
     return tensor(REAL, (*_real("legendre_table", "x", typing, 0), _size(typing)))
 
 
 def _legendre(call: KernelCall) -> KernelOutput:
+    """Evaluate Legendre polynomials at all input points.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The evaluation points and the number of degrees.
+
+    Returns
+    -------
+    KernelOutput
+        The table of polynomial values ordered by degree.
+    """
     return _domain(
         "legendre_table",
         lambda: S.legendre_table(_operand(call, 0), _integer(call, "size")),
@@ -362,11 +386,35 @@ def _legendre(call: KernelCall) -> KernelOutput:
 
 
 def _assoc_rule(typing: KernelTyping) -> TypeExpr:
+    """Type the associated Legendre table.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The real evaluation points and the shared order and degree extent.
+
+    Returns
+    -------
+    TypeExpr
+        The input axes followed by the degree and order axes.
+    """
     size = _size(typing)
     return tensor(REAL, (*_real("assoc_legendre_table", "x", typing, 0), size, size))
 
 
 def _assoc(call: KernelCall) -> KernelOutput:
+    """Evaluate associated Legendre functions.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The evaluation points, table size and normalization option.
+
+    Returns
+    -------
+    KernelOutput
+        The value of each degree and order at each point.
+    """
     normalized = call.options["normalized"]
     return _domain(
         "assoc_legendre_table",
@@ -377,6 +425,18 @@ def _assoc(call: KernelCall) -> KernelOutput:
 
 
 def _harmonic_rule(typing: KernelTyping) -> TypeExpr:
+    """Type a real spherical-harmonic table.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The polar and azimuthal angle types and the number of degrees.
+
+    Returns
+    -------
+    TypeExpr
+        The broadcast angle axes followed by the flattened degree and order axis.
+    """
     batch = broadcast_batch(
         "sph_harm_real_table",
         _real("sph_harm_real_table", "theta", typing, 0),
@@ -387,6 +447,18 @@ def _harmonic_rule(typing: KernelTyping) -> TypeExpr:
 
 
 def _harmonic(call: KernelCall) -> KernelOutput:
+    """Evaluate real spherical harmonics.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The polar and azimuthal angles and the number of degrees.
+
+    Returns
+    -------
+    KernelOutput
+        The flattened harmonic values at every pair of angles.
+    """
     return _domain(
         "sph_harm_real_table",
         lambda: S.sph_harm_real_table(
@@ -417,6 +489,18 @@ def _spline_rule(kernel: str, removed: Callable[[int], int]) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a knot-based spline design.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The evaluation points, knot vector type and basis degree.
+
+        Returns
+        -------
+        TypeExpr
+            The point axes followed by one column per basis function.
+        """
         points = _real(kernel, "x", typing, 0)
         knots = _vector(kernel, "knots", typing, 1)
         columns = _knot_columns(kernel, knots, removed(_degree(typing, kernel)))
@@ -444,6 +528,18 @@ def _spline(
     """
 
     def implementation(call: KernelCall) -> KernelOutput:
+        """Evaluate the configured spline basis on one knot vector.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The evaluation points, shared knots and degree options.
+
+        Returns
+        -------
+        KernelOutput
+            The design matrix with one column for each basis function.
+        """
         knots = _one_knot_vector(kernel, _operand(call, 1))
         return _domain(kernel, lambda: basis(_operand(call, 0), knots, call))
 
@@ -451,6 +547,23 @@ def _spline(
 
 
 def _natural_rule(typing: KernelTyping) -> TypeExpr:
+    """Type a natural spline design.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The points, two boundary knots, interior knots and intercept option.
+
+    Returns
+    -------
+    TypeExpr
+        The point axes followed by the natural spline basis columns.
+
+    Raises
+    ------
+    KernelTypeError
+        If the boundary vector does not contain exactly two knots.
+    """
     kernel = "natural_spline_basis"
     points = _real(kernel, "x", typing, 0)
     boundary = literal_extent(_vector(kernel, "boundary", typing, 1))
@@ -467,6 +580,18 @@ def _natural_rule(typing: KernelTyping) -> TypeExpr:
 
 
 def _natural(call: KernelCall) -> KernelOutput:
+    """Evaluate a natural spline basis.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The points, boundary and interior knots, and intercept option.
+
+    Returns
+    -------
+    KernelOutput
+        The basis values at each input point.
+    """
     kernel = "natural_spline_basis"
     boundary = _one_knot_vector(kernel, _operand(call, 1))
     interior = _one_knot_vector(kernel, _operand(call, 2))
@@ -496,6 +621,18 @@ def _sized_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a finite basis at each input point.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The real points and the specified basis size.
+
+        Returns
+        -------
+        TypeExpr
+            The point axes followed by the basis-function axis.
+        """
         points = _real(kernel, "x", typing, 0)
         return tensor(REAL, (*points, _size(typing)))
 
@@ -503,6 +640,18 @@ def _sized_rule(kernel: str) -> _Rule:
 
 
 def _fourier(call: KernelCall) -> KernelOutput:
+    """Evaluate the finite Fourier basis.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The points, period and number of basis columns.
+
+    Returns
+    -------
+    KernelOutput
+        The Fourier basis values at each point.
+    """
     return _domain(
         "fourier_basis",
         lambda: S.fourier_basis(
@@ -512,6 +661,18 @@ def _fourier(call: KernelCall) -> KernelOutput:
 
 
 def _bernstein(call: KernelCall) -> KernelOutput:
+    """Evaluate the Bernstein basis.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The real points and number of basis columns.
+
+    Returns
+    -------
+    KernelOutput
+        The Bernstein polynomial values at each point.
+    """
     return _domain(
         "bernstein_basis",
         lambda: S.bernstein_basis(_operand(call, 0), _integer(call, "size")),
@@ -543,10 +704,34 @@ def _rule_record(axes: tuple[IndexTerm, ...], size: IndexTerm) -> TypeExpr:
 
 
 def _fixed_rule(typing: KernelTyping) -> TypeExpr:
+    """Type a quadrature rule with no parameter batch.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The requested node count.
+
+    Returns
+    -------
+    TypeExpr
+        The record containing one vector of nodes and one vector of weights.
+    """
     return _rule_record((), _size(typing))
 
 
 def _legendre_rule_nodes(call: KernelCall) -> KernelOutput:
+    """Build Gauss–Legendre quadrature nodes and weights.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The requested number of quadrature points.
+
+    Returns
+    -------
+    KernelOutput
+        The nodes and weights on the unit-weight interval.
+    """
     return _domain(
         "gauss_legendre",
         lambda: S.gauss_legendre(_integer(call, "size"), dtype=torch.float64),
@@ -554,6 +739,23 @@ def _legendre_rule_nodes(call: KernelCall) -> KernelOutput:
 
 
 def _hermite_nodes(call: KernelCall) -> KernelOutput:
+    """Build Gauss–Hermite quadrature nodes and weights.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The node count and the physicists’ or probabilists’ weight convention.
+
+    Returns
+    -------
+    KernelOutput
+        The resulting nodes and weights.
+
+    Raises
+    ------
+    ValueError
+        If the weight convention is neither physicists nor probabilists.
+    """
     kind = call.options["kind"]
     if kind not in ("physicists", "probabilists"):
         raise ValueError(f"a Gauss-Hermite rule has no kind {kind!r}")
@@ -564,10 +766,34 @@ def _hermite_nodes(call: KernelCall) -> KernelOutput:
 
 
 def _laguerre_rule(typing: KernelTyping) -> TypeExpr:
+    """Type a batch of Gauss–Laguerre rules.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The laguerre weight parameter type and node count.
+
+    Returns
+    -------
+    TypeExpr
+        The node and weight vectors for each weight parameter.
+    """
     return _rule_record(_real("gauss_laguerre", "alpha", typing, 0), _size(typing))
 
 
 def _laguerre_nodes(call: KernelCall) -> KernelOutput:
+    """Build generalized Gauss–Laguerre quadrature.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The node count and the exponent of the Laguerre weight.
+
+    Returns
+    -------
+    KernelOutput
+        The nodes and weights for each exponent.
+    """
     return _domain(
         "gauss_laguerre",
         lambda: S.gauss_laguerre(_integer(call, "size"), _operand(call, 0)),
@@ -575,6 +801,18 @@ def _laguerre_nodes(call: KernelCall) -> KernelOutput:
 
 
 def _jacobi_rule(typing: KernelTyping) -> TypeExpr:
+    """Type a batch of Gauss–Jacobi rules.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The two Jacobi weight parameter types and node count.
+
+    Returns
+    -------
+    TypeExpr
+        The node and weight vectors over the broadcast parameter axes.
+    """
     batch = broadcast_batch(
         "gauss_jacobi",
         _real("gauss_jacobi", "alpha", typing, 0),
@@ -584,6 +822,18 @@ def _jacobi_rule(typing: KernelTyping) -> TypeExpr:
 
 
 def _jacobi_nodes(call: KernelCall) -> KernelOutput:
+    """Build Gauss–Jacobi quadrature.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The node count and both exponents of the Jacobi weight.
+
+    Returns
+    -------
+    KernelOutput
+        The nodes and weights at each broadcast pair of exponents.
+    """
     return _domain(
         "gauss_jacobi",
         lambda: S.gauss_jacobi(

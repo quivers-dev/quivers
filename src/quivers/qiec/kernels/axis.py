@@ -195,6 +195,18 @@ def _canonical_axis(
     """
 
     def canonical(typing: KernelTyping) -> Mapping[str, KernelOptionValue]:
+        """Express the selected axis as an offset from the end.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The operand type and authored axis option.
+
+        Returns
+        -------
+        Mapping[str, KernelOptionValue]
+            The checked options with a canonical negative axis.
+        """
         _, axes = split_tensor(kernel, "x", typing.operands[index], rank=1)
         rank = len(axes)
         position = _position(kernel, typing.options["axis"], rank)
@@ -624,6 +636,23 @@ def _reduction_rule(operator: str, kernel: str) -> Callable[[KernelTyping], Type
     admitted, result = _REDUCTION_ELEMENTS[operator]
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type an axis reduction.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The element type, shape, and selected reduction axis.
+
+        Returns
+        -------
+        TypeExpr
+            The operand shape with that axis removed and the reduction element type.
+
+        Raises
+        ------
+        KernelTypeError
+            If an axis is empty and the chosen reduction has no result there.
+        """
         element, axes, position = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
         if operator in _NONEMPTY and (literal_extent(axes[position]) == 0):
@@ -651,6 +680,18 @@ def _reduction_implementation(operator: str) -> Callable[[KernelCall], KernelOut
     """
 
     def implementation(call: KernelCall) -> KernelOutput:
+        """Reduce the selected tensor axis.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The tensor, axis, and variance correction when applicable.
+
+        Returns
+        -------
+        KernelOutput
+            One result per position in the unreduced axes.
+        """
         value = _operand(call, 0)
         dim = _dim(call)
         if operator in ("var", "std"):
@@ -688,6 +729,18 @@ def _scan_rule(operator: str, kernel: str) -> Callable[[KernelTyping], TypeExpr]
     admitted, result = _SCAN_ELEMENTS[operator]
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a scan without removing its scanned axis.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The operand element type and the axis to scan.
+
+        Returns
+        -------
+        TypeExpr
+            A tensor with the same axes and the scan result element type.
+        """
         element, axes, _ = _axis_of(kernel, typing)
         _elements(kernel, "x", element, admitted)
         return tensor(result or element, axes)
@@ -710,6 +763,18 @@ def _scan_implementation(operator: str) -> Callable[[KernelCall], KernelOutput]:
     """
 
     def implementation(call: KernelCall) -> KernelOutput:
+        """Apply the operation along the selected tensor axis.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The input tensor, axis and scan direction when applicable.
+
+        Returns
+        -------
+        KernelOutput
+            The transformed tensor with the same axis lengths.
+        """
         value = _operand(call, 0)
         dim = _dim(call)
         if operator == "flip":
@@ -1156,6 +1221,23 @@ def _segment_rule(operator: str) -> Callable[[KernelTyping], TypeExpr]:
     kernel = f"segment_{operator}"
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Replace one axis by its segment index space.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The values, segment-ID vector, and number of segments.
+
+        Returns
+        -------
+        TypeExpr
+            A tensor with one entry per segment along the selected axis.
+
+        Raises
+        ------
+        KernelTypeError
+            If the segment IDs are not a single vector with one entry per axis position.
+        """
         element, axes, position = _axis_of(kernel, typing, "values")
         _elements(kernel, "values", element, _NUMBERS)
         id_element, id_axes = split_tensor(kernel, "ids", typing.operands[1], rank=1)
@@ -1186,6 +1268,18 @@ def _segment_implementation(operator: str) -> Callable[[KernelCall], KernelOutpu
     """
 
     def implementation(call: KernelCall) -> KernelOutput:
+        """Reduce groups of entries identified by segment IDs.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The values, the IDs along one axis, and the number of segments.
+
+        Returns
+        -------
+        KernelOutput
+            The reduced values along the segment axis.
+        """
         return K.segment_reduce(
             cast(K.SegmentReduction, operator),
             _operand(call, 0),
