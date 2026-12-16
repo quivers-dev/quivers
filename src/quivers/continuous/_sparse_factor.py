@@ -37,6 +37,7 @@ from threading import RLock
 
 import didactic.api as dx
 import numpy as np
+import scipy.linalg as scipy_dense
 import scipy.sparse as scipy_sparse
 import scipy.sparse.linalg as scipy_linalg
 import torch
@@ -726,6 +727,22 @@ class _PermutedSparseSolve:
         return self.factor.solve(rhs[self.inverse], trans=trans)[self.permutation]
 
 
+@dataclass(frozen=True)
+class _DenseSymmetricSolve:
+    """A small symmetric factor whose transpose uses the same solve."""
+
+    factor: tuple[np.ndarray, bool]
+
+    def solve(self, rhs: np.ndarray, trans: Literal["N", "T"] = "N") -> np.ndarray:
+        """Solve against the positive-definite matrix in either orientation."""
+        return scipy_dense.cho_solve(self.factor, rhs, check_finite=False)
+
+
+# At this order a float64 dense matrix fits in eight KiB. Direct LAPACK
+# factorization avoids constructing sparse metadata and extracting pivots.
+_DENSE_SOLVE_ORDER = 32
+
+
 _SOLVE_ORDERINGS: OrderedDict[int, _SparseSolveOrdering] = OrderedDict()
 _SOLVE_ORDERINGS_LOCK = RLock()
 
@@ -734,6 +751,21 @@ def _symmetric_solve_factor(pattern: SparsePattern, values: np.ndarray) -> _Solv
     """Reuse the symbolic ordering while factoring each numeric matrix anew."""
     if not np.all(np.isfinite(values)):
         raise NotPositiveDefinite("sparse matrix has non-finite entries")
+    n = pattern.n_rows
+    if 0 < n <= _DENSE_SOLVE_ORDER:
+        dense = np.zeros((n, n), dtype=np.float64, order="F")
+        dense[np.asarray(pattern.rows), np.asarray(pattern.cols)] = values
+        # A Cholesky factor reads one triangle. Use it only when the two
+        # triangles agree, and preserve the sparse diagnostic on failure.
+        if np.array_equal(dense, dense.T):
+            try:
+                factor = scipy_dense.cho_factor(
+                    dense, lower=True, overwrite_a=True, check_finite=False
+                )
+            except np.linalg.LinAlgError:
+                pass
+            else:
+                return _DenseSymmetricSolve(factor)
     key = id(pattern)
     with _SOLVE_ORDERINGS_LOCK:
         ordering = _SOLVE_ORDERINGS.get(key)
