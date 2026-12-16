@@ -240,7 +240,9 @@ class _Frame:
             lead with the position axis.
         """
         if not self.explicit:
-            self.add(_Check(valid=valid.all(), defect=defect))
+            self.add(
+                _Check(valid=valid if valid.ndim == 0 else valid.all(), defect=defect)
+            )
             return
         if valid.dim() == 0 or int(valid.shape[0]) != self.count:
             raise PositionLayoutError(
@@ -391,8 +393,8 @@ def reject_unless(valid: torch.Tensor, error: Callable[[], Exception]) -> None:
     if owner is not None:
         owner.record(valid, None)
         return
-    frame = _FRAME.get()
-    if not bool(valid.all()):
+    if not bool(valid if valid.ndim == 0 else valid.all()):
+        frame = _FRAME.get()
         if frame is not None:
             if frame.explicit:
                 raise _unread()
@@ -475,7 +477,7 @@ def demand(valid: torch.Tensor, error: Callable[[], Exception]) -> None:
     if owner is not None:
         owner.record(valid, error())
         return
-    if not bool(valid.all()):
+    if not bool(valid if valid.ndim == 0 else valid.all()):
         raise error()
 
 

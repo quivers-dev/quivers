@@ -62,6 +62,52 @@ def _rows(*values: float) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("check", [demand, reject_unless])
+def test_a_scalar_check_passes_or_raises(
+    check: Callable[[torch.Tensor, Callable[[], Exception]], None],
+) -> None:
+    """Preserve the result of a scalar check without reducing its tensor.
+
+    Parameters
+    ----------
+    check
+        The kind of check, a demand or a position refusal.
+    """
+    check(torch.tensor(True), lambda: ValueError("scalar check"))
+    with pytest.raises(ValueError, match="scalar check"):
+        check(torch.tensor(False), lambda: ValueError("scalar check"))
+
+
+def test_a_scalar_demand_is_checked_at_each_position() -> None:
+    """A scalar predicate can fail at one position in a mapped call."""
+
+    def checked(z: torch.Tensor) -> torch.Tensor:
+        """Read the coordinate once its position passes the demand.
+
+        Parameters
+        ----------
+        z
+            The coordinate as a length-one row.
+
+        Returns
+        -------
+        torch.Tensor
+            The coordinate.
+
+        Raises
+        ------
+        ArithmeticError
+            If the coordinate is nonpositive.
+        """
+        value = z[0]
+        demand(value > 0, lambda: ArithmeticError("nonpositive coordinate"))
+        return value
+
+    assert map_positions(checked, _rows(1.0, 2.0)).values.tolist() == [1.0, 2.0]
+    with pytest.raises(ArithmeticError, match="nonpositive coordinate"):
+        map_positions(checked, _rows(1.0, 0.0, 2.0))
+
+
 def test_a_rejected_position_is_marked_and_the_others_run() -> None:
     def density(z: torch.Tensor) -> torch.Tensor:
         reject_unless(z > 0, lambda: ValueError("not positive"))
