@@ -94,6 +94,18 @@ def test_aliased_import_reaches_public_names_by_qualified_path() -> None:
     assert _value(program, "go", 1.5) == pytest.approx(6.0, abs=0.0)
 
 
+def test_an_alias_keeps_its_computation_when_a_local_shadows_the_module_root() -> None:
+    program = loads(
+        "import arith.basic as A\n\n"
+        "define go(x : Real) : Real !{} =\n"
+        "    let arith = x + 1.0\n"
+        "    let y <- A.quad(arith)\n"
+        "    return y\n",
+        modules={"arith.basic": ARITH},
+    )
+    assert _value(program, "go", 1.5) == 10.0
+
+
 def test_unaliased_import_reaches_names_by_full_path() -> None:
     program = loads(
         "import arith.basic\n\n"

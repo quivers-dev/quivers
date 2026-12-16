@@ -91,6 +91,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- Calls through an import alias resolve to the imported computation when a local value shares the module root name.
 - A computation defined in the module takes precedence over a builtin of the same name in [computation calls](../reference/qvr/computations.md#calls-and-row-propagation), including direct operands. A pure expression reads its result through a computation binding.
 - `MixtureNormal` and `Mixture` share one component index among their weights, locations, scales, and components, so a number for `loc` or `scale` is the constant vector over the components the weights fix, and parameters over different numbers of components are refused when the module is checked.
 - The compiled runtime builds literal family parameters at the precision of the scored value when it is Float64. This keeps, for instance, the log normalizer of `HalfNormal(scale=1.0)` at Float64 precision, where casting `log 2` to Float32 would shift it by approximately `1.9e-9`. Other literal priors can differ by up to `1e-7` under that cast. Literal list parameters are read at the same working precision.

@@ -1554,6 +1554,10 @@ class _RowElaboration:
             The value and its function type, or None when the name is not
             a function in scope.
         """
+        # Resolution has already expanded an imported computation to
+        # its canonical module-qualified name.
+        if ":" in name and name in self.computation_signatures:
+            return None
         resolved = self._member_value(name, context)
         if resolved is None:
             return None
