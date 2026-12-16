@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from itertools import product
-from typing import Literal
+from typing import Literal, cast
 
 import torch
 import torch.nn.functional as F
@@ -307,6 +307,50 @@ def _interpolated_order_statistics(
     return result.movedim(-1, position)
 
 
+class _CumulativeSum(torch.autograd.Function):
+    """Cumulative sum with a compact adjoint for a broadcast cotangent."""
+
+    generate_vmap_rule = True
+
+    @staticmethod
+    def forward(value: torch.Tensor, dim: int) -> torch.Tensor:
+        """Use the native inclusive cumulative sum."""
+        return torch.cumsum(value, dim=dim)
+
+    @staticmethod
+    def setup_context(
+        ctx: torch.autograd.function.FunctionCtx,
+        inputs: tuple[torch.Tensor, int],
+        output: torch.Tensor,
+    ) -> None:
+        """Retain only the scan axis for both derivatives."""
+        ctx.dim = inputs[1]  # type: ignore[attr-defined]
+
+    @staticmethod
+    def backward(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx, grad: torch.Tensor
+    ) -> tuple[torch.Tensor, None]:
+        """Return the suffix sum of the cotangent."""
+        dim: int = ctx.dim  # type: ignore[attr-defined]
+        size = grad.shape[dim]
+        if size > 1 and grad.stride(dim) == 0:
+            # Each suffix repeats one value. Form it with one multiplication
+            # and a count per position, without reversing and scanning the data.
+            shape = [1] * grad.ndim
+            shape[dim] = size
+            counts = torch.arange(size, 0, -1, dtype=grad.dtype, device=grad.device)
+            return grad.narrow(dim, 0, 1) * counts.reshape(shape), None
+        return grad.flip(dim).cumsum(dim).flip(dim), None
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: torch.autograd.function.FunctionCtx, tangent: torch.Tensor, _dim: None
+    ) -> torch.Tensor:
+        """Cumulatively sum the tangent along the same axis."""
+        dim: int = ctx.dim  # type: ignore[attr-defined]
+        return torch.cumsum(tangent, dim=dim)
+
+
 def scan_axis(
     operator: AxisScan, value: torch.Tensor, dim: int, *, descending: bool = False
 ) -> torch.Tensor:
@@ -339,6 +383,13 @@ def scan_axis(
     if descending and operator not in ("sort", "argsort"):
         raise ValueError(f"{operator} has no order to reverse")
     if operator == "cumsum":
+        if (
+            value.dtype == torch.float64
+            and value.device.type == "cpu"
+            and value.requires_grad
+            and torch.is_grad_enabled()
+        ):
+            return cast("torch.Tensor", _CumulativeSum.apply(value, dim))
         return torch.cumsum(value, dim=dim)
     if operator == "cumprod":
         return torch.cumprod(value, dim=dim)

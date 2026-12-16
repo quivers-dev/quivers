@@ -9,6 +9,7 @@ import pytest
 import scipy.ndimage
 from scipy.special import logsumexp
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
 
 from quivers._positions import map_positions
 from quivers.qiec import axis_kernels as K
@@ -109,6 +110,60 @@ def test_scans_match_numpy(dim):
     _close(
         K.scan_axis("softmax", value, dim),
         shifted / shifted.sum(axis=dim, keepdims=True),
+    )
+
+
+@pytest.mark.parametrize("dim", [-1, -2])
+def test_cumsum_adjoint_for_reduced_axis_uses_one_dense_multiply(dim):
+    value = _data(3, 4, 9).requires_grad_()
+    compact = _data(*value.sum(dim, keepdim=True).shape, seed=6).requires_grad_()
+    cotangent = compact.expand_as(value)
+    result = K.scan_axis("cumsum", value, dim)
+    oracle = value.cumsum(dim)
+    torch.testing.assert_close(result, oracle, atol=0.0, rtol=0.0)
+    operations = []
+
+    class Observe(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            operations.append(func)
+            return func(*args, **(kwargs or {}))
+
+    with Observe():
+        (gradient,) = torch.autograd.grad(result, value, cotangent, create_graph=True)
+    (expected,) = torch.autograd.grad(oracle, value, cotangent, create_graph=True)
+    assert torch.ops.aten.mul.Tensor in operations
+    assert torch.ops.aten.flip.default not in operations
+    assert torch.ops.aten.cumsum.default not in operations
+    torch.testing.assert_close(gradient, expected, atol=ATOL, rtol=ATOL)
+    derivative = torch.autograd.grad(gradient.square().sum(), compact)
+    reference = torch.autograd.grad(expected.square().sum(), compact)
+    torch.testing.assert_close(derivative, reference, atol=ATOL, rtol=ATOL)
+
+
+def test_cumsum_adjoint_accepts_dense_cotangents_and_function_transforms():
+    value = _data(3, 4, 9).requires_grad_()
+    tangent = _data(3, 4, 9, seed=6)
+
+    def scan(v):
+        return K.scan_axis("cumsum", v, -1)
+
+    torch.testing.assert_close(
+        torch.autograd.grad(scan(value), value, tangent),
+        torch.autograd.grad(value.cumsum(-1), value, tangent),
+        atol=0.0,
+        rtol=0.0,
+    )
+    torch.testing.assert_close(
+        torch.func.jvp(scan, (value,), (tangent,)),
+        torch.func.jvp(lambda v: v.cumsum(-1), (value,), (tangent,)),
+        atol=0.0,
+        rtol=0.0,
+    )
+    torch.testing.assert_close(
+        torch.vmap(torch.func.grad(lambda v: scan(v).sum()))(value),
+        torch.vmap(torch.func.grad(lambda v: v.cumsum(-1).sum()))(value),
+        atol=0.0,
+        rtol=0.0,
     )
 
 
