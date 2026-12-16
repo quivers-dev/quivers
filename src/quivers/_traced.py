@@ -51,6 +51,7 @@ import threading
 import weakref
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from itertools import groupby
 from typing import Protocol, TypeVar, cast
 
 import torch
@@ -2337,6 +2338,44 @@ def _split(
     return steady, rest, bound
 
 
+def _changed_steady_lines(
+    lines: Sequence[_Line], read: Sequence[str], origin: Mapping[int, int]
+) -> list[tuple[str, int | None]]:
+    """Run each sequence of steady lines when any of its inputs changed.
+
+    Parameters
+    ----------
+    lines : Sequence[_Line]
+        The steady lines in order, without in-place updates.
+    read : Sequence[str]
+        The argument names the lines read. Bit ``i + 1`` of ``_dirty``
+        records a change to argument ``i``, and bit zero marks a cold cache.
+    origin : Mapping[int, int]
+        The position of each line in the recorded run, by identity.
+
+    Returns
+    -------
+    list[tuple[str, int | None]]
+        Lines of the generated cache miss branch in their original order.
+    """
+    dependencies = {name: 1 << (index + 1) for index, name in enumerate(read)}
+    masks: list[int] = []
+    for line in lines:
+        mask = 1
+        for name in line.uses:
+            mask |= dependencies[name]
+        assert line.target is not None
+        dependencies[line.target] = mask
+        masks.append(mask)
+    body: list[tuple[str, int | None]] = []
+    for mask, group in groupby(
+        zip(masks, lines, strict=True), key=lambda pair: pair[0]
+    ):
+        body.append((f"    if _dirty & {mask}:", None))
+        body.extend((f"        {line.code}", origin[id(line)]) for _, line in group)
+    return body
+
+
 def _steady_block(
     recorder: _Recorder,
     steady: Sequence[_Line],
@@ -2370,25 +2409,52 @@ def _steady_block(
     cell = recorder.constant([None])
     ref = recorder.constant(weakref.ref)
     targets = ", ".join(names) + ("," if len(names) == 1 else "")
-    same = (
-        " and ".join(
-            f"_h[{2 * index}]() is {name} and _h[{2 * index + 1}] == {name}._version"
-            for index, name in enumerate(read)
-        )
-        or "True"
+    same = tuple(
+        f"_h[{2 * index}]() is {name} and _h[{2 * index + 1}] == {name}._version"
+        for index, name in enumerate(read)
     )
     record = ", ".join(f"{ref}({name}), {name}._version" for name in read)
     truths = [(name, value) for name, value in recorder.truths if name in stores]
     guards = [(name, value) for name, value in recorder.guards if _base(name) in stores]
+    # An enclosing capture needs to see how these values depend on the
+    # inputs. A cached result would be recorded as a constant.
+    capture = recorder.constant(torch._C._len_torch_dispatch_stack)
     block: list[tuple[str, int | None]] = [
-        (f"_h = {cell}[0]", None),
-        (f"if _h is not None and {same}:", None),
-        (f"    {targets} = _h[-1]", None),
-        ("else:", None),
-        *((f"    {line.code}", origin[id(line)]) for line in steady),
-        *((f"    {line}", None) for line in _checks(recorder, truths, guards)),
-        (f"    {cell}[0] = ({record}{', ' if record else ''}({targets}))", None),
+        (f"_capturing = {capture}()", None),
+        (f"_h = None if _capturing else {cell}[0]", None),
     ]
+    if len(read) > 1 and all(line.writes is None for line in steady):
+        # In-place updates can affect several cached names through aliases.
+        # Leave those runs in one block so all of their writes replay together.
+        changed = " | ".join(
+            f"((not ({condition})) << {index + 1})"
+            for index, condition in enumerate(same)
+        )
+        cold = (1 << (len(read) + 1)) - 1
+        block.extend(
+            [
+                (f"_dirty = {cold} if _h is None else {changed}", None),
+                ("if _h is not None:", None),
+                (f"    {targets} = _h[-1]", None),
+                ("if _dirty:", None),
+            ]
+        )
+        block.extend(_changed_steady_lines(steady, read, origin))
+    else:
+        unchanged = " and ".join(same) or "True"
+        block.extend(
+            [
+                (f"if _h is not None and {unchanged}:", None),
+                (f"    {targets} = _h[-1]", None),
+                ("else:", None),
+                *((f"    {line.code}", origin[id(line)]) for line in steady),
+            ]
+        )
+    block.extend((f"    {line}", None) for line in _checks(recorder, truths, guards))
+    block.append(("    if not _capturing:", None))
+    block.append(
+        (f"        {cell}[0] = ({record}{', ' if record else ''}({targets}))", None)
+    )
     return block
 
 

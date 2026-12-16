@@ -602,6 +602,76 @@ class _Calls(TorchFunctionMode):
         return func(*args, **(kwargs or {}))
 
 
+def test_steady_lines_reuse_only_unchanged_dependencies() -> None:
+    """Replay reuses independent values and checks when another input changes."""
+
+    def score(
+        data: torch.Tensor, scale: torch.Tensor, offset: torch.Tensor
+    ) -> torch.Tensor:
+        totals = data.cumsum(0)
+        if bool(totals[-1] < 0):
+            raise ValueError("the final cumulative sum is negative")
+        return ((totals + offset) * scale.square()).sum()
+
+    cache, owner = GraphCache(), _Owner()
+    data = torch.arange(1.0, 4.0, dtype=torch.float64)
+    scale = torch.tensor(2.0, dtype=torch.float64)
+    offset = torch.ones_like(data, requires_grad=True)
+    _call(cache, owner, score, data, scale, offset)
+    _call(cache, owner, score, data, scale, offset)
+    new_scale = scale + 1.0
+    with _Calls() as calls:
+        replay = _call(cache, owner, score, data, new_scale, offset)
+    assert "cumsum" not in calls.names
+    assert "square" in calls.names
+    assert torch.equal(replay, score(data, new_scale, offset))
+    (gradient,) = torch.autograd.grad(replay, offset)
+    assert torch.equal(gradient, new_scale.square().expand_as(data))
+
+    data.add_(1.0)
+    with _Calls() as calls:
+        replay = _call(cache, owner, score, data, new_scale, offset)
+    assert "cumsum" in calls.names
+    assert "square" not in calls.names
+    assert torch.equal(replay, score(data, new_scale, offset))
+
+    replacement = torch.full_like(data, 4.0)
+    assert torch.equal(
+        _call(cache, owner, score, replacement, new_scale, offset),
+        score(replacement, new_scale, offset),
+    )
+    with pytest.raises(ValueError, match="final cumulative sum"):
+        _call(cache, owner, score, -replacement, new_scale, offset)
+    assert torch.equal(
+        _call(cache, owner, score, replacement, new_scale, offset),
+        score(replacement, new_scale, offset),
+    )
+
+
+def test_an_enclosing_trace_records_cached_dependencies() -> None:
+    """Replaying an inner graph under capture exposes each input dependency."""
+    inner_cache, inner_owner = GraphCache(), _Owner()
+
+    def inner(data: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        return (data.cumsum(0) * scale.square()).sum()
+
+    def outer(data: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        return _call(inner_cache, inner_owner, inner, data, scale) + 1.0
+
+    data = torch.arange(1.0, 4.0, dtype=torch.float64)
+    scale = torch.tensor(2.0, dtype=torch.float64)
+    outer(data, scale)
+    outer(data, scale)
+    varied_scale = scale + 1.0
+    _, graph = trace(outer, (data, varied_scale))
+    assert isinstance(graph, TracedGraph)
+    replacement = torch.full_like(data, 5.0)
+    assert torch.equal(
+        cast(torch.Tensor, graph.replay((replacement, varied_scale))),
+        inner(replacement, varied_scale) + 1.0,
+    )
+
+
 def _packed(loc: torch.Tensor, scale: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     """A squared standardized value read from a buffer its parameters fill."""
     buffer = torch.empty(loc.shape + (2,), dtype=loc.dtype)
