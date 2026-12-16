@@ -572,6 +572,35 @@ def blocked_scan(
     return states.reshape(blocks * length, -1)[:count]
 
 
+def constant_scalar_fold(
+    initial: torch.Tensor, weight: torch.Tensor | float, offsets: torch.Tensor
+) -> torch.Tensor:
+    """Fold the checked steps ``state -> weight * state + offsets[i]``.
+
+    Parameters
+    ----------
+    initial
+        The initial scalar.
+    weight
+        The multiplier shared by every step.
+    offsets
+        The offsets in iteration order.
+
+    Returns
+    -------
+    torch.Tensor
+        The final scalar, with gradients to the initial value, weight,
+        and offsets.
+    """
+    multiplier = (
+        weight if isinstance(weight, torch.Tensor) else offsets.new_tensor(weight)
+    )
+    maps = (multiplier.expand_as(offsets).unsqueeze(-1), offsets.unsqueeze(-1))
+    return blocked_scan("diagonal", maps, initial.reshape(1), collect=False).reshape(
+        initial.shape
+    )
+
+
 def run_recurrence(
     kind: RecurrenceKind,
     step: Callable[..., torch.Tensor],

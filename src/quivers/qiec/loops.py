@@ -50,12 +50,18 @@ from typing import Literal, cast
 import torch
 
 from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
+from quivers.qiec._affine_field import affine_field_locals
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.numbers import NumberDomain, decide
 from quivers.qiec.primitives import IMPLEMENTATIONS
-from quivers.qiec.recurrences import recurrence_kind, run_recurrence, scan_pays
+from quivers.qiec.recurrences import (
+    constant_scalar_fold,
+    recurrence_kind,
+    run_recurrence,
+    scan_pays,
+)
 from quivers.qiec.elimination import nodes
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.tabulation import reads
@@ -658,6 +664,7 @@ class _Compiler:
             "_DOMAIN": _DOMAIN,
             "_scan_pays": scan_pays,
             "_run_recurrence": run_recurrence,
+            "_constant_scalar_fold": constant_scalar_fold,
         }
         self.constants: dict[int, str] = {}
         self.pre: list[str] = []
@@ -2011,7 +2018,12 @@ class _Compiler:
             iterated.append("i")
             sources.append("_arange(extent).unbind(0)")
         result = self.operand(code) if code.literal is not None else code.text
-        lines.extend(self.recurrence(body, result, iterated, sources, collect))
+        direct = self.scalar_fold(len(body) + 1)
+        lines.extend(
+            direct
+            if direct
+            else self.recurrence(body, result, iterated, sources, collect)
+        )
         if collect:
             lines.append("ss = []")
         if not iterated:
@@ -2035,6 +2047,53 @@ class _Compiler:
             f"    {line}" for line in lines
         )
         return source, tuple(self.free_order)
+
+    def scalar_fold(self, step_calls: int) -> list[str]:
+        """Emit a direct fold over a scalar multiplier and indexed offsets.
+
+        Parameters
+        ----------
+        step_calls
+            Calls made in one iteration of the ordinary loop.
+
+        Returns
+        -------
+        list[str]
+            A guarded direct call when the exact coefficient and offset
+            operands are already present in the checked expression.
+        """
+        if not isinstance(self.loop, IndexFold) or self.state is None:
+            return []
+        if self.state.type != REAL or len(self.slices) != 1:
+            return []
+        match self.loop.body:
+            case PrimitiveApplication(
+                name="add_real",
+                arguments=(
+                    PrimitiveApplication(
+                        name="mul_real", arguments=(Var(local=left), Var(local=right))
+                    ),
+                    Gather(value=Var(), index=Var(local=at)),
+                ),
+            ) if at == self.index:
+                if left == self.state:
+                    factor = right
+                elif right == self.state:
+                    factor = left
+                else:
+                    return []
+            case _:
+                return []
+        weight = self.free.get(factor.name)
+        if weight is None or factor == self.state or factor.type != REAL:
+            return []
+        _, offsets = self.slices[0]
+        values = offsets.removesuffix(".unbind(0)")
+        return [
+            f"if s.is_floating_point() and _scan_pays('diagonal', extent, "
+            f"1, {step_calls}, False):",
+            f"    return _constant_scalar_fold(s, {weight}, {values})",
+        ]
 
     def recurrence(
         self,
@@ -2551,16 +2610,24 @@ class CompiledValue:
         ``run`` takes them.
     source : str
         The generated source, for inspection.
+    affine_parameters : tuple[int, int] or None
+        The capture positions of an affine field's matrix and offset,
+        when both are identified in the checked function body.
     """
 
-    __slots__ = ("run", "free", "source")
+    __slots__ = ("run", "free", "source", "affine_parameters")
 
     def __init__(
-        self, run: Callable[..., object], free: tuple[str, ...], source: str
+        self,
+        run: Callable[..., object],
+        free: tuple[str, ...],
+        source: str,
+        affine_parameters: tuple[int, int] | None = None,
     ) -> None:
         self.run = run
         self.free = free
         self.source = source
+        self.affine_parameters = affine_parameters
 
 
 def compile_value(term: Value) -> CompiledValue:
@@ -2646,4 +2713,8 @@ def _compiled_value(text: str) -> CompiledValue:
     namespace = dict(compiler.namespace)
     exec(compile(source, "<compiled value>", "exec"), namespace)  # noqa: S102
     run = cast(Callable[..., object], namespace["run"])
-    return CompiledValue(run, free, source)
+    affine = affine_field_locals(cast(Value, body), parameter) if parameter else None
+    positions = None
+    if affine is not None and all(name in free for name in affine):
+        positions = (free.index(affine[0]), free.index(affine[1]))
+    return CompiledValue(run, free, source, positions)

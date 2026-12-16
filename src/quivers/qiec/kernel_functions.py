@@ -27,7 +27,7 @@ from typing import Protocol, cast
 import didactic.api as dx
 import torch
 
-from quivers._traced import GraphCache
+from quivers._traced import GraphCache, tensor_layout
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 
@@ -428,9 +428,9 @@ class FlatField(QiecModel):
             The packed result, of the output layout's size.
         """
         key = (
-            _layout_key(time),
-            _layout_key(state),
-            tuple(_layout_key(parameter) for parameter in parameters),
+            tensor_layout(time),
+            tensor_layout(state),
+            tuple(tensor_layout(parameter) for parameter in parameters),
             torch.is_grad_enabled(),
         )
         return _TRACED.call_flat(self, key, self._evaluate, (time, state, *parameters))
@@ -456,24 +456,6 @@ class FlatField(QiecModel):
         """
         result = self.function((time, self.layout.rebuild(state)), tuple(parameters))
         return self.output.pack(result)
-
-
-def _layout_key(
-    tensor: torch.Tensor,
-) -> tuple[tuple[int, ...], torch.dtype, torch.device, bool]:
-    """What a traced graph's validity depends on in one tensor.
-
-    Parameters
-    ----------
-    tensor : torch.Tensor
-        The tensor.
-
-    Returns
-    -------
-    tuple[tuple[int, ...], torch.dtype, torch.device, bool]
-        Its shape, dtype, device, and whether it requires a gradient.
-    """
-    return (tuple(tensor.shape), tensor.dtype, tensor.device, tensor.requires_grad)
 
 
 def output_layout(
@@ -535,12 +517,18 @@ class PythonFunction(QiecModel):
         The function.
     held
         The parameters' current values.
+    affine_parameters
+        Optional capture positions of the matrix and offset of a
+        checked time-independent affine field.
     """
 
     body: Callable[[StructureValue, tuple[torch.Tensor, ...]], StructureValue] = (
         dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     )
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    affine_parameters: tuple[int, int] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     @property
     def parameters(self) -> tuple[torch.Tensor, ...]:
@@ -587,12 +575,18 @@ class CapturingFunction(QiecModel):
         The function of the captured tensors and the argument.
     held
         The captured tensors' current values.
+    affine_parameters
+        Optional capture positions of the matrix and offset of a
+        checked time-independent affine field.
     """
 
     body: Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue] = (
         dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     )
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    affine_parameters: tuple[int, int] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     def __call__(self, argument: StructureValue) -> StructureValue:
         """Apply the function at its captured tensors.
@@ -617,7 +611,9 @@ class CapturingFunction(QiecModel):
         KernelFunction
             The function of the argument and the captured tensors.
         """
-        return PythonFunction(body=self._applied, held=self.held)
+        return PythonFunction(
+            body=self._applied, held=self.held, affine_parameters=self.affine_parameters
+        )
 
     def _applied(
         self, argument: StructureValue, parameters: tuple[torch.Tensor, ...]

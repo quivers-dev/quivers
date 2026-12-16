@@ -247,7 +247,7 @@ def test_a_scan_differentiates_as_the_sequential_loop(
 def test_only_a_recognized_step_runs_as_a_scan(module: QiecModule) -> None:
     for name, kind in KINDS.items():
         source = compile_loop(_loop(module, name)).source
-        assert ("_run_recurrence" in source) == (kind is not None), name
+        assert ("_scan_pays(" in source) == (kind is not None), name
 
 
 FAMILIES: tuple[RecurrenceKind, ...] = ("diagonal", "dense", "log")

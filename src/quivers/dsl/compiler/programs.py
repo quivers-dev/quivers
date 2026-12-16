@@ -10129,6 +10129,7 @@ class _ProgramsMixin:
                     return CapturingFunction(
                         body=_compiled_function,
                         held=tuple(cast(torch.Tensor, read(env)) for read in captured),
+                        affine_parameters=compiled.affine_parameters,
                     )
 
                 return _function

@@ -39,10 +39,13 @@ from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.kernel_functions import (
     FlatField,
     KernelFunction,
+    PythonFunction,
     StructureValue,
     flatten,
     output_layout,
 )
+from quivers.qiec.kernels._affine_ode import affine_rk4
+from quivers.qiec.recurrences import scan_pays
 from quivers.qiec.terms import KernelOptionValue
 from quivers.qiec.tensor_kernels import (
     KernelCall,
@@ -427,6 +430,18 @@ def _ode(call: KernelCall) -> KernelOutput:
         field = DelayedField(field=field)
         parameters = (*parameters, _tensor(delays, "delays").to(flat.dtype))
     options = call.options
+    affine_parameters = (
+        function.affine_parameters
+        if isinstance(function, PythonFunction)
+        and delays is None
+        and options["method"] == "rk4"
+        and not options["adaptive"]
+        and options["substeps"] == 1
+        and options["gradient"] == "direct"
+        and isinstance(initial, torch.Tensor)
+        and initial.ndim == 1
+        else None
+    )
     method = Method(
         tableau=tableau_named(str(options["method"])),
         adaptive=bool(options["adaptive"]),
@@ -459,6 +474,25 @@ def _ode(call: KernelCall) -> KernelOutput:
         torch.Tensor
             The state trajectory in the flattened coordinates.
         """
+        if affine_parameters is not None:
+            matrix = held[affine_parameters[0]]
+            offset = held[affine_parameters[1]]
+            width = start.numel()
+            intervals = at.numel() - 1
+            if (
+                width > 0
+                and matrix.shape == (width, width)
+                and offset.shape == (width,)
+                and matrix.layout == offset.layout == start.layout == torch.strided
+                and matrix.dtype == offset.dtype == start.dtype
+                and matrix.device == offset.device == start.device
+                # The scan materializes a stack of matrices as well as states.
+                and intervals * width * width <= 2**20
+                and scan_pays("dense", intervals, width, step_calls=24, collect=True)
+            ):
+                rows = affine_rk4(start, at, matrix, offset)
+                if rows is not None:
+                    return rows
         return integrate_ode(field, start, at, tuple(held), method)
 
     rows = opaque_call(solve, flat, times, *parameters)
