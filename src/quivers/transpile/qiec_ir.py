@@ -1065,6 +1065,30 @@ class IRQiecDistributionValue(IRQiecValue):
     kind: Literal["distribution"] = "distribution"
 
 
+class IRQiecBijectorValue(IRQiecValue):
+    """A bijection of a registered or declared bijector.
+
+    Parameters
+    ----------
+    bijector
+        The bijector's name.
+    arguments
+        The named parameters, in source order.
+    inverted
+        Whether the value is the bijector's inverse.
+    result_type
+        The ``Bijection`` type constructed.
+    kind
+        The discriminator; always ``"bijector"``.
+    """
+
+    bijector: str
+    arguments: tuple[IRQiecNamedArgument, ...]
+    inverted: bool
+    result_type: IRQiecStatic
+    kind: Literal["bijector"] = "bijector"
+
+
 class IRQiecConditionalValue(IRQiecValue):
     """One lazily selected pure value with a shared checked result type.
 
@@ -2421,7 +2445,9 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return value
     if isinstance(value, tuple):
         return tuple(_convert(item) for item in value)
-    if isinstance(value, DistributionFamily):
+    if isinstance(value, DistributionFamily | DeclaredFamily | DeclaredBijector):
+        # Contracts and declarations are already structural: the plan reads
+        # a declaration's members by their computation identities.
         return value
     if isinstance(value, ids.SourceOrigin):
         return IRQiecSourceOrigin(
@@ -2639,6 +2665,16 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             result_type=cast(IRQiecStatic, _convert(value.result_type)),
             origin=cast(IRQiecSourceOrigin, _convert(value.origin)),
             plate=cast(IRQiecPlateShape, _convert(value.plate)),
+        )
+    if isinstance(value, tm.BijectorValue):
+        return IRQiecBijectorValue(
+            bijector=value.bijector,
+            arguments=tuple(
+                IRQiecNamedArgument(name=name, value=cast(IRQiecValue, _convert(item)))
+                for name, item in value.arguments
+            ),
+            inverted=value.inverted,
+            result_type=cast(IRQiecStatic, _convert(value.result_type)),
         )
     if isinstance(value, tm.ConditionalValue):
         return IRQiecConditionalValue(
@@ -3275,6 +3311,7 @@ type QiecFeature = Literal[
     "tensor",
     "distribution",
     "native-family",
+    "bijection",
     "plate",
     "log-density",
     "log-mass",
@@ -3648,6 +3685,10 @@ def _body_features(node: IRQiecComputation) -> set[QiecFeature]:
                 required.add("native-family")
             if item.plate.batch or item.plate.event:
                 required.add("plate")
+            for argument in item.arguments:
+                value(argument.value)
+        elif isinstance(item, IRQiecBijectorValue):
+            required.add("bijection")
             for argument in item.arguments:
                 value(argument.value)
         elif isinstance(item, IRQiecConditionalValue):
@@ -4692,6 +4733,7 @@ __all__ = [
     "IRQiecDistributionValue",
     "IRQiecLogDensity",
     "IRQiecLogMass",
+    "IRQiecBijectorValue",
     "IRQiecConditionalValue",
     "IRQiecGather",
     "IRQiecWeightSum",
