@@ -102,15 +102,13 @@ def _components_rule(typing: KernelTyping) -> TypeExpr:
     return tensor(INT, (*batch, mask_axes[-1]))
 
 
-def _shared_active_edges(
+def _shared_active_endpoints(
     mask: torch.Tensor, source: torch.Tensor, target: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """The edges between masked nodes, in each row, of a graph every row shares.
+    """The endpoints of active edges in a graph shared by every row.
 
-    The edges are read from the masked nodes: each masked node's edges
-    leaving it, through the edges ordered by their source, are kept where
-    their target is masked too. The work is in the masked nodes and their
-    degrees rather than in every edge of every row.
+    The edges are ordered by source. Each masked node reads its outgoing
+    edges, and one selection keeps the edges whose targets are masked too.
 
     Parameters
     ----------
@@ -122,22 +120,24 @@ def _shared_active_edges(
     Returns
     -------
     tuple[torch.Tensor, torch.Tensor]
-        The row and the edge index of every edge whose ends are both masked
-        in that row.
+        The endpoints in the disjoint union, where node ``n`` in row
+        ``r`` has index ``r * N + n``.
     """
     nodes = int(mask.shape[1])
     order = torch.argsort(source, stable=True)
     degree = torch.bincount(source, minlength=nodes)
-    start = torch.cumsum(degree, 0) - degree
+    start = degree.cumsum(0) - degree
     row, node = mask.nonzero(as_tuple=True)
     leaving = degree[node]
-    owner = torch.repeat_interleave(torch.arange(int(node.shape[0])), leaving)
-    before = torch.cumsum(leaving, 0) - leaving
-    step = torch.arange(int(owner.shape[0])) - before[owner]
-    edge = order[start[node[owner]] + step]
-    row = row[owner]
-    kept = mask[row, target[edge]]
-    return row[kept], edge[kept]
+    owner = torch.repeat_interleave(leaving)
+    # Shift each active node's consecutive slots to its span in the sorted edges.
+    shift = start[node] + leaving - leaving.cumsum(0)
+    edge = order[torch.arange(owner.numel(), device=owner.device) + shift[owner]]
+    destination = target[edge]
+    kept = mask[row[owner], destination].nonzero().squeeze(1)
+    kept_owner = owner[kept]
+    offset = row[kept_owner] * nodes
+    return offset + node[kept_owner], offset + destination[kept]
 
 
 def label_components(
@@ -180,27 +180,24 @@ def label_components(
             "cluster:edge-range",
             f"connected_components takes edges between the {nodes} nodes of the mask",
         )
-    # the rows' graphs are one disjoint union over rows * nodes nodes, row r
-    # holding nodes r * nodes to r * nodes + nodes - 1, so the least index of
-    # a component, less its row's offset, is its least node index in the row
-    offsets = torch.arange(rows, dtype=torch.int64) * nodes
     # every node labels itself until a component gives it a lesser label
     labels = torch.arange(nodes, dtype=torch.int64).repeat(rows)
     if edges == 0 or nodes == 0:
         return labels.reshape(*batch, nodes)
     mask = mask.expand(*batch, nodes).reshape(rows, nodes)
+    # Join every row's graph in one disjoint union. The least index of a
+    # component, less its row's offset, is its least node index in that row.
     if source.dim() == 1 and target.dim() == 1:
-        row, edge = _shared_active_edges(mask, source, target)
-        first = offsets[row] + source[edge]
-        second = offsets[row] + target[edge]
+        first, second = _shared_active_endpoints(mask, source, target)
     else:
         source = source.expand(*batch, edges).reshape(rows, edges)
         target = target.expand(*batch, edges).reshape(rows, edges)
         row, edge = (mask.gather(1, source) & mask.gather(1, target)).nonzero(
             as_tuple=True
         )
-        first = offsets[row] + source[row, edge]
-        second = offsets[row] + target[row, edge]
+        offset = row * nodes
+        first = offset + source[row, edge]
+        second = offset + target[row, edge]
     # only the edges between masked nodes join anything, so the rounds run
     # over them and the nodes they touch, numbered in increasing order so
     # that the least number in a component is its least node's

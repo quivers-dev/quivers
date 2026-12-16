@@ -93,6 +93,25 @@ def test_components_match_ndimage_on_a_grid() -> None:
     assert len(pairs) == count == len({b for _, b in pairs})
 
 
+def test_shared_components_with_strided_masks_and_repeated_edges() -> None:
+    source = np.array([4, 1, 4, 2, 1, 4, 6, 2, 2, 4, 6])
+    target = np.array([1, 0, 1, 2, 2, 3, 5, 6, 1, 7, 3])
+    mask = np.array(
+        [
+            [False, False, False, False, False, False, False, False],
+            [True, False, False, False, False, True, False, False],
+            [True, True, True, True, True, True, True, True],
+            [True, False, True, False, True, True, True, False],
+        ]
+    )
+    strided = torch.from_numpy(np.asfortranarray(mask))
+    labels = label_components(
+        strided, torch.from_numpy(source), torch.from_numpy(target)
+    )
+    expected = np.stack([_least_index_labels(row, source, target) for row in mask])
+    np.testing.assert_array_equal(labels.numpy(), expected)
+
+
 def test_components_batch_edges_with_the_mask() -> None:
     mask = torch.tensor([[True, True, True], [True, True, True]])
     source = torch.tensor([[0], [1]])
