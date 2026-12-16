@@ -837,7 +837,8 @@ def _profile_forward(
     Parameters
     ----------
     case : str
-        The case's name. ``QUIVERS_PARITY_PROFILE`` selects names by glob.
+        The case's name. ``QUIVERS_PARITY_PROFILE`` accepts
+        space-separated globs selecting cases to profile.
     qvr, reference : Computation
         The same computations as in the failed forward timing.
     inputs : Inputs
@@ -845,9 +846,9 @@ def _profile_forward(
     varying : Sequence[str]
         Which inputs are fresh at each call.
     """
-    pattern = os.environ.get("QUIVERS_PARITY_PROFILE")
+    patterns = os.environ.get("QUIVERS_PARITY_PROFILE", "").split()
     directory = os.environ.get("QUIVERS_PARITY_REPORT")
-    if not pattern or not directory or not fnmatchcase(case, pattern):
+    if not directory or not any(fnmatchcase(case, pattern) for pattern in patterns):
         return
 
     lines = []
@@ -1065,9 +1066,9 @@ class ParityRecorder:
         failures = [
             timing.describe(case) for timing in result.timings if not timing.passed
         ]
+        if result.timings[0].estimate.verdict != "pass":
+            _profile_forward(case, qvr, reference, inputs, varying)
         if failures:
-            if not result.timings[0].passed:
-                _profile_forward(case, qvr, reference, inputs, varying)
             raise ParityFailure(
                 "QVR is slower than its reference beyond measurement noise:\n"
                 + "\n".join(failures)

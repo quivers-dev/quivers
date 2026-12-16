@@ -384,7 +384,7 @@ jobs:
           QUIVERS_SKIP_DOCKER: "1"
           QUIVERS_PARITY_THREADS: "1"
           QUIVERS_PARITY_REPORT: parity-report
-          QUIVERS_PARITY_PROFILE: "regression_forward_*"
+          QUIVERS_PARITY_PROFILE: "regression_forward_* eight_schools_svi_step"
           VERIFICATION_REPORTS: reports-of-this-job
       - name: Summarize the measurements
         if: always()
