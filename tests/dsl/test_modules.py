@@ -373,7 +373,10 @@ def test_unknown_selected_name_and_unknown_module_are_refused_with_near_misses()
     )
     module = _refusal("import arith.basci\n", {"arith.basic": ARITH})
     assert module.code == "module-unknown"
-    assert module.diagnostic.suggestions == ("arith.basic",)
+    # The transposition ranks first (similarity 0.91); std.basis meets the
+    # 0.6 cutoff exactly, its last component one transposition and one
+    # letter from "basci".
+    assert module.diagnostic.suggestions == ("arith.basic", "std.basis")
     assert (module.diagnostic.location.line, module.diagnostic.location.column) == (
         1,
         7,
