@@ -867,6 +867,36 @@ class _SymmetricLogDet(torch.autograd.Function):
         return grad[..., None] * inverse, None
 
 
+def _solve_member(
+    factor: _Solver, rhs: np.ndarray, positive_definite: bool
+) -> np.ndarray:
+    """Solve one system and reject a nonfinite general solution.
+
+    Parameters
+    ----------
+    factor : _Solver
+        The factorization of this member.
+    rhs : numpy.ndarray
+        Its right-hand sides.
+    positive_definite : bool
+        Whether the factor was checked as positive definite.
+
+    Returns
+    -------
+    numpy.ndarray
+        The solved right-hand sides.
+
+    Raises
+    ------
+    SingularSparseSystem
+        If the pivoting solver gives a nonfinite solution.
+    """
+    result = factor.solve(np.ascontiguousarray(rhs))
+    if not positive_definite and not np.all(np.isfinite(result)):
+        raise SingularSparseSystem("sparse system is numerically singular")
+    return result
+
+
 class _SparseSolve(torch.autograd.Function):
     """``A^{-1} b`` for sparse ``A``, differentiable in its values and ``b``."""
 
@@ -903,20 +933,22 @@ class _SparseSolve(torch.autograd.Function):
         rows, _ = _batch_values(values)
         right = rhs.detach().to(device="cpu", dtype=torch.float64).numpy()
         right = right.reshape(-1, *rhs.shape[-2:])
-        solutions = np.empty_like(right)
+        factorize = _symmetric_solve_factor if positive_definite else _general_lu
         factors: list[_Solver] = []
-        for member, row in enumerate(rows):
-            if positive_definite:
-                # A solve and its adjoint need the factorization alone, not
-                # the lower factor that selected inversion reads.
-                factor = _symmetric_solve_factor(pattern, row)
-                solutions[member] = factor.solve(np.ascontiguousarray(right[member]))
-            else:
-                factor = _general_lu(pattern, row)
-                solutions[member] = factor.solve(np.ascontiguousarray(right[member]))
-                if not np.all(np.isfinite(solutions[member])):
-                    raise SingularSparseSystem("sparse system is numerically singular")
+        if rhs.ndim == 2 and rhs.shape[-1] == 1:
+            # Both solvers already allocate a vector for a single right-hand
+            # side. Pass that result through directly to the adjoint state.
+            factor = factorize(pattern, rows[0])
+            solutions = _solve_member(factor, right[0], positive_definite)
             factors.append(factor)
+        else:
+            solutions = np.empty_like(right)
+            for member, row in enumerate(rows):
+                factor = factorize(pattern, row)
+                solutions[member] = _solve_member(
+                    factor, right[member], positive_definite
+                )
+                factors.append(factor)
         result = torch.as_tensor(solutions, dtype=rhs.dtype, device=rhs.device).reshape(
             rhs.shape
         )
