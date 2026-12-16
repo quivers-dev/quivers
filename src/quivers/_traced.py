@@ -417,7 +417,7 @@ class _Recorder(TorchFunctionMode):
         self.keep: list[object] = []
         self.constants: dict[int, str] = {}
         self.guards: list[tuple[str, object]] = []
-        self.truths: list[tuple[str, bool]] = []
+        self.truths: list[tuple[str, bool, bool]] = []
         self.read_at: dict[str, int] = {}
         self.produced: dict[int, torch.Tensor] = {}
         self.opaque = 0
@@ -1050,8 +1050,13 @@ class _Recorder(TorchFunctionMode):
                     and truth.dtype == torch.bool
                     and id(truth) in self.names
                 ):
-                    # Checked with the run's other truths in one read.
-                    self.truths.append((self.names[id(truth)], bool(result)))
+                    self.truths.append(
+                        (
+                            self.names[id(truth)],
+                            bool(result),
+                            truth.device.type == "cpu",
+                        )
+                    )
                     self.read_at[self.names[id(truth)]] = len(self.lines)
                 else:
                     name = self.fresh("g")
@@ -1889,7 +1894,9 @@ def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
         # An operand may be an item of a call's results (``r3[0]``); the
         # line reads the name that binds them.
         line.uses = {_base(renamed.get(name, name)) for name in line.uses}
-    recorder.truths = [(swap(name), value) for name, value in recorder.truths]
+    recorder.truths = [
+        (swap(name), value, host) for name, value, host in recorder.truths
+    ]
     recorder.guards = [(swap(name), value) for name, value in recorder.guards]
     recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
 
@@ -1963,7 +1970,9 @@ def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
         line.code = "pass"
         line.uses = set()
     if renamed:
-        recorder.truths = [(swap(name), value) for name, value in recorder.truths]
+        recorder.truths = [
+            (swap(name), value, host) for name, value, host in recorder.truths
+        ]
         recorder.guards = [(swap(name), value) for name, value in recorder.guards]
         recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
 
@@ -2190,7 +2199,7 @@ def trace(
     roots = (
         set(recorder.uses)
         | {_base(name) for name, _ in recorder.guards}
-        | {_base(name) for name, _ in recorder.truths}
+        | {_base(name) for name, _, _ in recorder.truths}
     )
     lines = _live(recorder.lines, roots)
     steady, rest = _steady(
@@ -2199,7 +2208,7 @@ def trace(
         set(recorder.uses),
         _memories(pytree.tree_leaves(result)),
         _memories(list(recorder.namespace.values())),
-        {name for name, _ in recorder.truths}
+        {name for name, _, _ in recorder.truths}
         | {_base(name) for name, _ in recorder.guards},
     )
     origin = {id(line): index for index, line in enumerate(recorder.lines)}
@@ -2219,7 +2228,9 @@ def trace(
     if steady:
         stores = {name for name in held if name is not None}
         body += _steady_block(recorder, steady, stores, origin)
-    truths = [(name, value) for name, value in recorder.truths if name not in held]
+    truths = [
+        (name, value, host) for name, value, host in recorder.truths if name not in held
+    ]
     guards = [
         (name, value) for name, value in recorder.guards if _base(name) not in held
     ]
@@ -2243,7 +2254,8 @@ def trace(
         if index is not None
     }
     reads = tuple(
-        (name, value, True, recorder.read_at[name]) for name, value in recorder.truths
+        (name, value, True, recorder.read_at[name])
+        for name, value, _ in recorder.truths
     ) + tuple(
         (name, value, False, recorder.read_at[name]) for name, value in recorder.guards
     )
@@ -2465,7 +2477,9 @@ def _steady_block(
         for index, name in enumerate(read)
     )
     record = ", ".join(f"{ref}({name}), {name}._version" for name in read)
-    truths = [(name, value) for name, value in recorder.truths if name in stores]
+    truths = [
+        (name, value, host) for name, value, host in recorder.truths if name in stores
+    ]
     guards = [(name, value) for name, value in recorder.guards if _base(name) in stores]
     # An enclosing capture needs to see how these values depend on the
     # inputs. A cached result would be recorded as a constant.
@@ -2511,7 +2525,7 @@ def _steady_block(
 
 def _checks(
     recorder: _Recorder,
-    truths: Sequence[tuple[str, bool]],
+    truths: Sequence[tuple[str, bool, bool]],
     guards: Sequence[tuple[str, object]],
 ) -> list[str]:
     """The source that compares a graph's reads of data with the trace's.
@@ -2520,8 +2534,8 @@ def _checks(
     ----------
     recorder : _Recorder
         The recorder, for the graph's constants.
-    truths : Sequence[tuple[str, bool]]
-        Boolean tensors and the truth each had.
+    truths : Sequence[tuple[str, bool, bool]]
+        Scalar Boolean tensors, their observed truths, and whether they are on CPU.
     guards : Sequence[tuple[str, object]]
         Other read values and the value each had.
 
@@ -2532,14 +2546,20 @@ def _checks(
     """
     checks: list[str] = []
     if truths:
-        if len(truths) == 1:
-            name, expected = truths[0]
-            checks.append(f"if {'not ' if expected else ''}{name}:")
+        if len(truths) == 1 or (
+            len(truths) <= 8 and all(host for _, _, host in truths)
+        ):
+            # A few scalar reads on CPU cost less than packing and reducing
+            # them. On an accelerator, one read avoids repeated synchronization.
+            mismatches = (
+                f"{'not ' if expected else ''}{name}" for name, expected, _ in truths
+            )
+            checks.append(f"if {' or '.join(mismatches)}:")
         else:
             # Keep the comparison as a Boolean tensor until one scalar read
             # so an enclosing ATen graph can guard the same truth.
-            names = ", ".join(dict.fromkeys(name for name, _ in truths))
-            values = [value for _, value in truths]
+            names = ", ".join(dict.fromkeys(name for name, _, _ in truths))
+            values = [value for _, value, _ in truths]
             if all(values):
                 checks.append(
                     f"if not {recorder.constant(torch.all)}("
@@ -2551,7 +2571,7 @@ def _checks(
                     f"{recorder.constant(torch.stack)}([{names}])):"
                 )
             else:
-                stacked = ", ".join(name for name, _ in truths)
+                stacked = ", ".join(name for name, _, _ in truths)
                 expected_values = torch.tensor(values)
                 checks.append(
                     f"if not {recorder.constant(torch.all)}("
