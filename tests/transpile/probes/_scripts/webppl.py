@@ -59,6 +59,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import resource
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -86,7 +87,26 @@ _WEBPPL_BIN = shutil.which("webppl")
 # default 984KB stack during compilation. The interpreter itself is
 # plain Node, so invoking it through `node --stack-size` lifts the
 # limit without changing any semantics.
-_NODE_STACK_SIZE = "40000"
+_NODE_STACK_KIB = 40_000
+_STACK_HEADROOM_KIB = 8 * 1024
+_CALLS_PATH = "/io/driver-points.json"
+
+
+def _node_stack_size() -> int:
+    """Give V8 a compiler stack that fits its process stack.
+
+    Returns
+    -------
+    int
+        The V8 stack size in KiB.
+    """
+    required = (_NODE_STACK_KIB + _STACK_HEADROOM_KIB) * 1024
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    available = required if hard == resource.RLIM_INFINITY else min(required, hard)
+    if soft != resource.RLIM_INFINITY and soft < available:
+        resource.setrlimit(resource.RLIMIT_STACK, (available, hard))
+    margin = min(_STACK_HEADROOM_KIB, available // 8192)
+    return min(_NODE_STACK_KIB, available // 1024 - margin)
 
 
 def _find_matching(source: str, open_idx: int) -> int:
@@ -709,7 +729,7 @@ def _model_parameter_names(source: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in raw.split(","))
 
 
-def _build_driver(rendered: str, points: list[Point]) -> str:
+def _build_driver(rendered: str, parameter_names: tuple[str, ...]) -> str:
     """Build one driver that scores each clamped point in sequence.
 
     The rendered program and score helpers occur once, so WebPPL
@@ -720,8 +740,8 @@ def _build_driver(rendered: str, points: list[Point]) -> str:
     ----------
     rendered : str
         The rendered model source.
-    points : list of Point
-        The points with data and clamped parameters in target layout.
+    parameter_names : tuple of str
+        The model's formal parameters in declaration order.
 
     Returns
     -------
@@ -737,14 +757,9 @@ def _build_driver(rendered: str, points: list[Point]) -> str:
     rewritten = _rewrite_observe(rewritten, grafted)
     rewritten = _rewrite_factor(rewritten)
     _assert_fully_lifted(rewritten)
-    names = _model_parameter_names(rendered)
     call_args = ", ".join(
-        f"__qvr_probe_point[1][{index}]" for index in range(len(names))
+        f"__qvr_probe_point[1][{index}]" for index in range(len(parameter_names))
     )
-    calls = [
-        (point.get("params", {}), [point.get("data", {}).get(name) for name in names])
-        for point in points
-    ]
     return (
         "var __qvr_probe_eval = function (__qvr_probe_point) {\n"
         "globalStore.lp = 0;\n"
@@ -755,7 +770,8 @@ def _build_driver(rendered: str, points: list[Point]) -> str:
         "console.log(JSON.stringify({log_density: globalStore.lp, "
         "exported: __qvr_exported}));\n"
         "};\n"
-        f"map(__qvr_probe_eval, {json.dumps(calls)});\n"
+        f'var __qvr_probe_points = JSON.parse(fs.readFileSync("{_CALLS_PATH}", "utf8"));\n'
+        "map(__qvr_probe_eval, __qvr_probe_points);\n"
     )
 
 
@@ -773,12 +789,26 @@ def main() -> None:
     export_names = load_export_names(io)
     log_densities: list[float] = []
     exports: list[list[NestedNumber]] = []
-    reshaped = [reshape_point(point, shapes, dtypes) for point in points]
-    driver = _build_driver(source, reshaped)
+    names = _model_parameter_names(source)
+    reshaped: list[Point] = [reshape_point(point, shapes, dtypes) for point in points]
+    calls = [
+        (point.get("params", {}), [point.get("data", {}).get(name) for name in names])
+        for point in reshaped
+    ]
+    # Keep tensors out of the CPS-transformed syntax tree.
+    pathlib.Path(_CALLS_PATH).write_text(json.dumps(calls, allow_nan=False))
+    driver = _build_driver(source, names)
     wppl_path = io / "driver.wppl"
     wppl_path.write_text(driver)
     completed = subprocess.run(
-        ["node", f"--stack-size={_NODE_STACK_SIZE}", _WEBPPL_BIN, str(wppl_path)],
+        [
+            "node",
+            f"--stack-size={_node_stack_size()}",
+            _WEBPPL_BIN,
+            str(wppl_path),
+            "--require",
+            "fs",
+        ],
         capture_output=True,
         timeout=120,
     )
