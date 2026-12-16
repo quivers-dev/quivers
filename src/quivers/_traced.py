@@ -390,10 +390,13 @@ class _Recorder(TorchFunctionMode):
     ----------
     inputs : Sequence[torch.Tensor]
         The argument tensors, which the generated function takes in order.
+    physical : bool
+        Whether the recorded calls are the operations below transforms.
     """
 
-    def __init__(self, inputs: Sequence[torch.Tensor]) -> None:
+    def __init__(self, inputs: Sequence[torch.Tensor], physical: bool) -> None:
         super().__init__()
+        self.physical = physical
         self.lines: list[_Line] = []
         self.uses: set[str] = set()
         self.folded: dict[int, torch.Tensor] = {}
@@ -557,6 +560,18 @@ class _Recorder(TorchFunctionMode):
         """
         parts = [self.text(arg) for arg in args]
         parts += [f"{key}={self.text(value)}" for key, value in kwargs.items()]
+        if (
+            self.physical
+            and type(function) is OpOverload
+            and function._schema.name.startswith("aten::")
+            and getattr(function, "_pyobj_dispatcher", False) is None
+        ):
+            # A vanilla overload's Python entry calls the same dispatcher
+            # binding. Keep the wrapper when an overload has a Python
+            # dispatcher or this PyTorch version does not expose the flag.
+            direct = getattr(function, "_op", None)
+            if callable(direct):
+                function = direct
         return f"{self.constant(function)}({', '.join(parts)})"
 
     def fact(self, value: torch.Tensor) -> str | None:
@@ -2186,7 +2201,7 @@ def trace(
         index for index, leaf in enumerate(leaves) if isinstance(leaf, torch.Tensor)
     )
     inputs = [cast(torch.Tensor, leaves[index]) for index in positions]
-    recorder = _Recorder(inputs)
+    recorder = _Recorder(inputs, physical)
     with _recording(recorder, physical):
         result = fn(*args)
     if recorder.refusal is not None:
