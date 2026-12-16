@@ -110,6 +110,18 @@ from quivers.qiec.terms import (
 #: accumulator folds it.
 _ADD = cast(Callable[[object, object], object], operator.add)
 
+#: Instance-level overrides of PyTorch's registered module and tensor views.
+_STATE_VIEWS = frozenset(
+    (
+        "modules",
+        "named_modules",
+        "parameters",
+        "named_parameters",
+        "buffers",
+        "named_buffers",
+    )
+)
+
 type TensorLayout = tuple[tuple[int, ...], torch.dtype, torch.device]
 """The shape, dtype, and device of one tensor."""
 
@@ -1082,6 +1094,8 @@ class JointPlan:
         self._instructions = tuple(instructions)
         self._slots = slots
         self._signature = signature
+        self._value_names = tuple(name for name, _ in signature[1])
+        self._fixed_names = tuple(name for name, _ in signature[2])
         self._sites = sites
         self._supplied = supplied
         self._axis = axis
@@ -1105,11 +1119,48 @@ class JointPlan:
             buffers, in traversal order.
         """
         program = self._program
+        if type(program) is MonadicProgram and vars(program).keys().isdisjoint(
+            _STATE_VIEWS
+        ):
+            modules = tuple(program.modules())
+            parameters = dict.fromkeys(
+                id(parameter)
+                for module in modules
+                for parameter in module._parameters.values()
+                if parameter is not None
+            )
+            buffers = dict.fromkeys(
+                id(buffer)
+                for module in modules
+                for buffer in module._buffers.values()
+                if buffer is not None
+            )
+            return (*map(id, modules), *parameters, *buffers)
         return (
             *(id(module) for module in program.modules()),
             *(id(tensor) for tensor in program.parameters()),
             *(id(tensor) for tensor in program.buffers()),
         )
+
+    def _flat_score(self, x: torch.Tensor, *tensors: torch.Tensor) -> torch.Tensor:
+        """Score the prepared layout from its tensors in signature order.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The program input.
+        *tensors : torch.Tensor
+            The site values and host data, followed by the fixed sites.
+
+        Returns
+        -------
+        torch.Tensor
+            The joint log density for each input run.
+        """
+        count = len(self._value_names)
+        values = dict(zip(self._value_names, tensors[:count], strict=True))
+        fixed = dict(zip(self._fixed_names, tensors[count:], strict=True))
+        return self.score(x, values, fixed)[1]
 
     def evaluate(
         self, x: torch.Tensor, values: Mapping[str, torch.Tensor]
@@ -1684,7 +1735,7 @@ the reason a layout is scored on the reference machine in place of a plan."""
 
 def _named_values(
     program: MonadicProgram, intermediates: Mapping[str, torch.Tensor]
-) -> dict[str, torch.Tensor]:
+) -> Mapping[str, torch.Tensor]:
     """The values of a scoring call, a return label read as its variable.
 
     Parameters
@@ -1696,17 +1747,16 @@ def _named_values(
 
     Returns
     -------
-    dict[str, torch.Tensor]
+    Mapping[str, torch.Tensor]
         The values, with each return variable given under its label also
         given under its name.
     """
+    if not program._return_labels:
+        return intermediates
     values = dict(intermediates)
-    if program._return_labels:
-        for label, name in zip(
-            program._return_labels, program._return_vars, strict=True
-        ):
-            if label in values and name not in values:
-                values[name] = values[label]
+    for label, name in zip(program._return_labels, program._return_vars, strict=True):
+        if label in values and name not in values:
+            values[name] = values[label]
     return values
 
 
@@ -1828,58 +1878,20 @@ class _CompiledEvaluator:
         if evaluating():
             # Values carry a position axis the graph's guards cannot read.
             return plan.score(x, values, fixed)[1]
-        names = tuple(values)
-        fixed_names = tuple(fixed)
-        tensors = (x, *values.values(), *fixed.values())
+        tensors = (x, *values.values(), *(fixed[name] for name in plan._fixed_names))
+        # The plan's signature already fixes the names, shapes, dtypes,
+        # and devices. Gradients and the program's parameters can vary.
         key = (
-            names,
-            fixed_names,
-            tuple(
-                (tensor.shape, tensor.dtype, tensor.device, tensor.requires_grad)
-                for tensor in tensors
-            ),
             torch.is_grad_enabled(),
             torch.get_default_dtype(),
+            tuple(tensor.requires_grad for tensor in tensors),
             plan.state(),
         )
-        return _JOINT_GRAPHS.call_flat(
-            plan, key, _flat_joint(plan, names, fixed_names), tensors
-        )
+        return _JOINT_GRAPHS.call_flat(plan, key, plan._flat_score, tensors)
 
 
 #: The traced graph of each plan's scoring run, by layout and program state.
 _JOINT_GRAPHS = GraphCache()
-
-
-def _flat_joint(
-    plan: JointPlan, names: tuple[str, ...], fixed: tuple[str, ...]
-) -> Callable[..., torch.Tensor]:
-    """A plan's joint as a function of its tensors alone, which graphs trace.
-
-    Parameters
-    ----------
-    plan : JointPlan
-        The plan.
-    names : tuple[str, ...]
-        The names of the values, in the order the tensors give them.
-    fixed : tuple[str, ...]
-        The names of the sites the handlers on the stack fix, in the
-        order the tensors give their values after the values.
-
-    Returns
-    -------
-    Callable[..., torch.Tensor]
-        The joint, shape ``(1,)``, of the program input, then the values,
-        then the fixed sites' values.
-    """
-    count = len(names)
-
-    def joint(x: torch.Tensor, *tensors: torch.Tensor) -> torch.Tensor:
-        values = dict(zip(names, tensors[:count], strict=True))
-        held = dict(zip(fixed, tensors[count:], strict=True))
-        return plan.score(x, values, held)[1]
-
-    return joint
 
 
 _FORWARD_MODULE = "quivers.effects.forward_plan"
