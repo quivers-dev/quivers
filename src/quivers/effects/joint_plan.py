@@ -1134,23 +1134,30 @@ class JointPlan:
             parameters: dict[int, None] = {}
             buffers: dict[int, None] = {}
             pending: list[torch.nn.Module | None] = [program]
+            standard_named_modules = torch.nn.Module.named_modules
+            standard_access = torch.nn.Module.__getattribute__
             while pending:
                 module = pending.pop()
-                if module is None or id(module) in modules:
+                identity = id(module)
+                if module is None or identity in modules:
                     continue
+                attributes = vars(module)
+                kind = type(module)
                 if (
-                    type(module).named_modules is not torch.nn.Module.named_modules
-                    or "named_modules" in vars(module)
+                    kind.named_modules is not standard_named_modules
+                    or kind.__getattribute__ is not standard_access
+                    or "named_modules" in attributes
                 ):
                     break
-                modules[id(module)] = None
-                for parameter in module._parameters.values():
+                modules[identity] = None
+                for parameter in attributes["_parameters"].values():
                     if parameter is not None:
                         parameters[id(parameter)] = None
-                for buffer in module._buffers.values():
+                for buffer in attributes["_buffers"].values():
                     if buffer is not None:
                         buffers[id(buffer)] = None
-                pending.extend(reversed(module._modules.values()))
+                if children := attributes["_modules"]:
+                    pending.extend(reversed(children.values()))
             else:
                 return (*modules, *parameters, *buffers)
         return (
