@@ -206,6 +206,67 @@ define restarted(x : Real[Fin 3], first : Bool[Fin 3]) : Real[Fin 3] !{} =
     assert unbroken.tolist() == [1.0, 3.0, 5.0]
 
 
+def test_compiled_squared_rows_preserve_rounding_and_gradients(monkeypatch):
+    program = _program("""
+object One : FinSet 1
+object Row : FinSet 9
+program energy(x : Real[Fin Row, Fin 14001]) : One -> One
+    let m = sum(x * x)
+    observe y : Row <- Normal(loc=m, scale=1.0)
+    return y
+export energy
+""")
+    rows = torch.linspace(-2.0, 3.0, 9 * 14008, dtype=torch.float64).reshape(9, -1)[
+        :, :14001
+    ]
+    extremes = rows.clone()
+    extremes[0] = -0.0
+    extremes[1] *= torch.finfo(rows.dtype).tiny ** 0.5
+    extremes[2] *= (torch.finfo(rows.dtype).max / 14001) ** 0.5
+    extremes[3, 0] = float("nan")
+    extremes[4, 0] = float("inf")
+    with torch.no_grad():
+        reduced = signal._tiled_squared_row_sum(extremes)
+    torch.testing.assert_close(
+        reduced, (extremes * extremes).sum(-1), rtol=0.0, atol=0.0, equal_nan=True
+    )
+
+    observed = []
+    square_sum_rows = signal._square_sum_rows
+
+    def recording(value):
+        observed.append(value.stride())
+        return square_sum_rows(value)
+
+    monkeypatch.setattr(signal, "_square_sum_rows", recording)
+    run = torch.zeros(1, 1, dtype=torch.long)
+    y = torch.zeros(9, dtype=torch.float64)
+
+    def score(value):
+        return program.log_joint(run, {"x": value, "y": y})
+
+    def reference(value):
+        mean = (value * value).sum(-1)
+        return torch.distributions.Normal(mean, 1.0).log_prob(y).sum().reshape(1)
+
+    with torch.no_grad():
+        for _ in range(3):
+            torch.autograd.graph.increment_version(rows)
+            torch.testing.assert_close(score(rows), reference(rows), rtol=1e-14, atol=0)
+    assert observed == [rows.stride()] * 3
+
+    finite = rows.requires_grad_()
+    (gradient,) = torch.autograd.grad(score(finite).sum(), finite, create_graph=True)
+    (curvature,) = torch.autograd.grad(gradient.sum(), finite)
+    (expected_gradient,) = torch.autograd.grad(
+        reference(finite).sum(), finite, create_graph=True
+    )
+    (expected_curvature,) = torch.autograd.grad(expected_gradient.sum(), finite)
+    torch.testing.assert_close(gradient, expected_gradient, rtol=1e-14, atol=0.0)
+    torch.testing.assert_close(curvature, expected_curvature, rtol=1e-14, atol=0.0)
+    assert len(observed) == 3
+
+
 def test_compiled_program_agrees_and_differentiates():
     source = f"""object One : FinSet 1
 define power(x : Real[Fin 32]) : Real !{{}} =

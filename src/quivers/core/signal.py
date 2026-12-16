@@ -42,6 +42,7 @@ import math
 from typing import TYPE_CHECKING, Literal, cast
 
 import torch
+from torch._C._functorch import is_functorch_wrapped_tensor
 
 from quivers._lazy import lazy_module
 from quivers._positions import demand, lift
@@ -646,6 +647,62 @@ def _tiled_direct_window(
     return blocks[0] if len(blocks) == 1 else torch.cat(blocks, dim=0)
 
 
+def _zero_pad_fft_tail(value: torch.Tensor, size: int) -> torch.Tensor:
+    """Copy samples into an FFT workspace and clear its unused tail.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        Samples along the last axis.
+    size : int
+        The padded length, at least the input length.
+
+    Returns
+    -------
+    torch.Tensor
+        The samples zero-padded to the requested length.
+    """
+    width = value.shape[-1]
+    if width == size:
+        return value
+    padded = value.new_empty((*value.shape[:-1], size))
+    padded[..., :width].copy_(value)
+    padded[..., width:].zero_()
+    return padded
+
+
+def _real_fft_shared_forward(
+    signal: torch.Tensor, kernel: torch.Tensor, size: int, total: int
+) -> torch.Tensor:
+    """Convolve real rows with one kernel, reusing the fresh spectrum.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        The input rows.
+    kernel : torch.Tensor
+        One shared kernel vector.
+    size : int
+        Length of the Fourier transforms.
+    total : int
+        Length of the linear convolution.
+
+    Returns
+    -------
+    torch.Tensor
+        The full convolution.
+    """
+    if (
+        torch.autograd.forward_ad.unpack_dual(signal).tangent is not None
+        or torch.autograd.forward_ad.unpack_dual(kernel).tangent is not None
+    ):
+        product = torch.fft.rfft(signal, n=size) * torch.fft.rfft(kernel, n=size)
+    else:
+        product = torch.fft.rfft(_zero_pad_fft_tail(signal, size))
+        product.mul_(torch.fft.rfft(_zero_pad_fft_tail(kernel, size)))
+    return torch.fft.irfft(product, n=size)[..., :total]
+
+
 def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     """Full linear convolution along the last axis through the FFT.
 
@@ -666,6 +723,20 @@ def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     if signal.is_complex() or kernel.is_complex():
         product = torch.fft.fft(signal, n=size) * torch.fft.fft(kernel, n=size)
         return torch.fft.ifft(product)[..., :total]
+    if (
+        not torch.is_grad_enabled()
+        and signal.ndim > 1
+        and kernel.ndim == 1
+        and signal.device.type == "cpu"
+        and kernel.device == signal.device
+        and signal.dtype == torch.float64
+        and signal.numel() >= 1 << 16
+        and type(signal) is torch.Tensor
+        and type(kernel) is torch.Tensor
+        and not is_functorch_wrapped_tensor(signal)
+        and not is_functorch_wrapped_tensor(kernel)
+    ):
+        return opaque_call(_real_fft_shared_forward, signal, kernel, size, total)
     product = torch.fft.rfft(signal, n=size) * torch.fft.rfft(kernel, n=size)
     return torch.fft.irfft(product, n=size)[..., :total]
 
@@ -879,6 +950,71 @@ def correlate(
     if reversed_kernel.is_complex():
         reversed_kernel = reversed_kernel.conj()
     return convolve(signal, reversed_kernel, position, mode, method)
+
+
+_SQUARE_SUM_TILE_ENTRIES = 1 << 16
+
+
+def _square_sum_rows(value: torch.Tensor) -> torch.Tensor:
+    """Reduce squared rows through a reused scratch buffer.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The two-dimensional real CPU operand with contiguous row entries.
+
+    Returns
+    -------
+    torch.Tensor
+        The sum of squares of each row.
+    """
+    if torch.autograd.forward_ad.unpack_dual(value).tangent is not None:
+        return (value * value).sum(-1)
+    rows, width = value.shape
+    block = max(2, _SQUARE_SUM_TILE_ENTRIES // width)
+    # Keep at least two rows in every call to retain Torch's row reduction.
+    scratch = value.new_empty((block + (rows % block == 1), width))
+    result = value.new_empty(rows)
+    for start in range(0, rows - 1, block):
+        stop = min(start + block, rows)
+        stop += rows - stop == 1
+        chunk = value[start:stop]
+        squares = scratch[: stop - start]
+        torch.mul(chunk, chunk, out=squares)
+        torch.sum(squares, dim=-1, out=result[start:stop])
+    return result
+
+
+def _tiled_squared_row_sum(value: object) -> torch.Tensor | None:
+    """Use bounded scratch for the forward sum of a real CPU row squared.
+
+    Parameters
+    ----------
+    value : object
+        The operand before multiplication.
+
+    Returns
+    -------
+    torch.Tensor or None
+        The reduced squares for a supported layout, or None to retain
+        ordinary evaluation.
+    """
+    if (
+        torch.is_grad_enabled()
+        or type(value) is not torch.Tensor
+        or value.layout != torch.strided
+        or value.is_nested
+        or value.device.type != "cpu"
+        or value.dtype != torch.float64
+        or value.ndim != 2
+        or value.shape[0] < 4
+        or value.shape[1] < 1024
+        or value.numel() <= _SQUARE_SUM_TILE_ENTRIES
+        or value.stride(-1) != 1
+        or is_functorch_wrapped_tensor(value)
+    ):
+        return None
+    return opaque_call(_square_sum_rows, value)
 
 
 # ---------------------------------------------------------------------------

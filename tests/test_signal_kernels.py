@@ -52,6 +52,33 @@ def test_convolve_and_correlate_match_scipy(mode, method, complex_):
     )
 
 
+def test_shared_real_fft_preserves_values_and_forward_derivatives(monkeypatch):
+    signal = _t(_RNG.standard_normal((9, 8000)))[:, 2:]
+    kernel = _t(_RNG.standard_normal(1027))
+    reference = S.convolve(signal, kernel, method="fft")
+    calls = []
+    fft = S._real_fft_shared_forward
+
+    def recording(*operands):
+        calls.append(operands[0].stride())
+        return fft(*operands)
+
+    monkeypatch.setattr(S, "_real_fft_shared_forward", recording)
+    with torch.no_grad():
+        actual = S.convolve(signal, kernel, method="fft")
+        with torch.autograd.forward_ad.dual_level():
+            signal_dual = torch.autograd.forward_ad.make_dual(
+                signal, torch.ones_like(signal)
+            )
+            result = S.convolve(signal_dual, kernel, method="fft")
+            primal, tangent = torch.autograd.forward_ad.unpack_dual(result)
+    expected_tangent = S.convolve(torch.ones_like(signal), kernel, method="fft")
+    torch.testing.assert_close(actual, reference, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(primal, reference, rtol=0.0, atol=0.0)
+    torch.testing.assert_close(tangent, expected_tangent, rtol=0.0, atol=0.0)
+    assert calls == [signal.stride(), signal.stride()]
+
+
 @pytest.mark.parametrize("mode", ["full", "same", "valid"])
 @pytest.mark.parametrize("longer_kernel", [False, True])
 def test_tiled_direct_convolution_preserves_windows_and_gradients(

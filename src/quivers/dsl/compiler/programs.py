@@ -49,6 +49,7 @@ from quivers.continuous.morphisms import (
 )
 from quivers.core.algebras import CompositionRule
 from quivers.core.morphisms import Morphism, ObservedMorphism
+from quivers.core.signal import _tiled_squared_row_sum
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
 from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
 from quivers.dsl.program_elaboration import (
@@ -10075,9 +10076,28 @@ class _ProgramsMixin:
             ):
                 # A builtin the call reaches directly: resolved here, once,
                 # so a call evaluates its arguments and applies it.
-                return _builtin_applied(
+                builtin = _builtin_applied(
                     func_name, _TENSOR_BUILTINS[func_name], tuple(arg_fns)
                 )
+                if (
+                    func_name == "sum"
+                    and len(node.args) == 1
+                    and isinstance(product := node.args[0], LetExprBinOp)
+                    and product.op == "*"
+                    and isinstance(product.left, LetExprVar)
+                    and isinstance(product.right, LetExprVar)
+                    and product.left.name == product.right.name
+                ):
+                    operand = _ProgramsMixin._compile_let_expr(
+                        product.left, globals_=globals_
+                    )
+
+                    def _sum_squares(env: dict) -> LetValue:
+                        squares = _tiled_squared_row_sum(operand(env))
+                        return builtin(env) if squares is None else squares
+
+                    return _sum_squares
+                return builtin
 
             if func_name == LOOP_CALL:
                 # A pure loop compiled once to torch code: its step runs
