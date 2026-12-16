@@ -461,16 +461,18 @@ def test_shared_vector_and_scalar_group_coordinates_survive_new_group_replay():
     }
     fitted = _fixed_posterior(fitted, values, draws=5)
     new = pd.DataFrame({"g": ["v", "u", "fresh", "fresh"]})
-    expected_free = torch.tensor([[0.6, -0.3], [0.2, -0.1]])
+    # Real vector-response inputs set the replay precision to Float64.
+    expected_free = values["z_g_Intercept"].reshape(2, 2).flip(0).double()
     linear = fitted.posterior_linpred(new_data=new, allow_new_levels=True, seed=83)
     torch.testing.assert_close(linear[0, 0, :2][:, [0, 2]], expected_free)
     torch.testing.assert_close(linear[..., 2, :], linear[..., 3, :])
     phi = fitted.posterior_linpred(
         parameter="phi", new_data=new, allow_new_levels=True, seed=83
     )
-    torch.testing.assert_close(phi[..., :2], torch.tensor([1.2, 0.4]).expand(1, 5, 2))
+    expected_phi = values["dpar_phi_z_g_Intercept"].flip(0)
+    torch.testing.assert_close(phi[..., :2], expected_phi.expand(1, 5, 2))
     # The donor is shared across all coordinates and auxiliary predictors.
-    torch.testing.assert_close(phi[..., 2], 2 * linear[..., 2, 0])
+    torch.testing.assert_close(phi[..., 2].double(), 2 * linear[..., 2, 0])
     assert fitted.random_effects()["g"]["Intercept"].shape == (1, 5, 2, 2)
     assert fitted.random_effects(parameter="phi")["g"]["Intercept"].shape == (1, 5, 2)
     mean = fitted.posterior_epred(new_data=new, allow_new_levels=True, seed=83)
