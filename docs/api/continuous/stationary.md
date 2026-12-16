@@ -13,3 +13,9 @@ ARMA covariance from the same functions.
 ::: quivers.formulas._residual_dependence.ResidualResponse
     options:
       heading_level: 3
+
+## Learned-parameter kernels
+
+::: quivers.continuous._structured_conditionals
+    options:
+      heading_level: 3
