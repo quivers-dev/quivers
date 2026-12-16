@@ -63,8 +63,10 @@ def _rows(*values: float) -> torch.Tensor:
 
 
 @pytest.mark.parametrize("check", [demand, reject_unless])
+@pytest.mark.parametrize("shape", [(), (1,), (1, 1)])
 def test_a_scalar_check_passes_or_raises(
     check: Callable[[torch.Tensor, Callable[[], Exception]], None],
+    shape: tuple[int, ...],
 ) -> None:
     """Preserve the result of a scalar check without reducing its tensor.
 
@@ -72,10 +74,12 @@ def test_a_scalar_check_passes_or_raises(
     ----------
     check
         The kind of check, a demand or a position refusal.
+    shape : tuple of int
+        A shape with exactly one entry.
     """
-    check(torch.tensor(True), lambda: ValueError("scalar check"))
+    check(torch.full(shape, True), lambda: ValueError("scalar check"))
     with pytest.raises(ValueError, match="scalar check"):
-        check(torch.tensor(False), lambda: ValueError("scalar check"))
+        check(torch.full(shape, False), lambda: ValueError("scalar check"))
 
 
 def test_a_scalar_demand_is_checked_at_each_position() -> None:

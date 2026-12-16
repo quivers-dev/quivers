@@ -394,7 +394,12 @@ def reject_unless(valid: torch.Tensor, error: Callable[[], Exception]) -> None:
     if owner is not None:
         owner.record(valid, None)
         return
-    if not bool(valid if valid.ndim == 0 else valid.all()):
+    single = valid.ndim == 0 or (
+        type(valid) is torch.Tensor
+        and valid.numel() == 1
+        and valid.layout == torch.strided
+    )
+    if not bool(valid if single else valid.all()):
         frame = _FRAME.get()
         if frame is not None:
             if frame.explicit:
@@ -478,7 +483,12 @@ def demand(valid: torch.Tensor, error: Callable[[], Exception]) -> None:
     if owner is not None:
         owner.record(valid, error())
         return
-    if not bool(valid if valid.ndim == 0 else valid.all()):
+    single = valid.ndim == 0 or (
+        type(valid) is torch.Tensor
+        and valid.numel() == 1
+        and valid.layout == torch.strided
+    )
+    if not bool(valid if single else valid.all()):
         raise error()
 
 
