@@ -1781,8 +1781,7 @@ def test_a_scan_recurs_over_a_sequence() -> None:
     assert run.log_joint == pytest.approx(float(closed), rel=1e-5)
     assert host_value(run.value) == _nested(states[3])
     compiled = monadic.log_joint(
-        inputs.unsqueeze(0),
-        {f"h@{position}": states[position : position + 1] for position in range(4)},
+        inputs.unsqueeze(0), {"h": states.unsqueeze(0)}
     ).detach()
     assert run.log_joint == pytest.approx(float(compiled.sum()), rel=1e-5)
 

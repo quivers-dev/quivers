@@ -114,10 +114,11 @@ def test_a_scan_step_may_return_a_list_of_numbers_as_its_state() -> None:
     program = loads(_SCAN)
     tokens = torch.tensor([[1, 4, 2], [0, 3, 3]])
     recorded = trace(program.morphism, tokens, observations={})
-    level = torch.zeros(2)
-    for position in range(3):
-        embedded = recorded.sites[f"s$x_in@{position}"].value
-        state = recorded.sites[f"packed@{position}"].value
-        assert tuple(state.shape) == (2, 2)
-        level = embedded[:, 0] + level
-        torch.testing.assert_close(state, torch.stack([level, torch.ones(2)], dim=1))
+    embedded = recorded.sites["s$x_in"].value
+    state = recorded.sites["packed"].value
+    assert tuple(embedded.shape) == (2, 3, 1)
+    assert tuple(state.shape) == (2, 3, 2)
+    level = embedded[..., 0].cumsum(dim=1)
+    torch.testing.assert_close(
+        state, torch.stack([level, torch.ones_like(level)], dim=-1)
+    )

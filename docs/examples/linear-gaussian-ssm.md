@@ -63,7 +63,7 @@ o_t &= C s_t + c + r\, f_t, & f_t &\sim \mathcal{N}(0, I),
 \end{aligned}
 $$
 
-with half-Normal priors on the scales $q$ and $r$. The transition reads the concatenation $[u_t; s_{t-1}]$, so the learned weight of `transition` is the block matrix $[B\ A]$ and its bias is $b$. The weight and bias of `emission` are $C$ and $c$. Each input row is one run: a sequence of drivers, with the state path drawn at the stacked site `s`, of shape `(runs, T, 2)`, and the observations `o` scored at every position. The checked module that [`Program.run`][quivers.program.Program.run] replays addresses the state at position $t$ as `s@t`.
+with half-Normal priors on the scales $q$ and $r$. The transition reads the concatenation $[u_t; s_{t-1}]$, so the learned weight of `transition` is the block matrix $[B\ A]$ and its bias is $b$. The weight and bias of `emission` are $C$ and $c$. Each input row is one run: a sequence of drivers, with the state path drawn at the stacked site `s`, of shape `(runs, T, 2)`, and the observations `o` scored at every position. Pass the trajectory to [`Program.run`][quivers.program.Program.run] as `s`, with shape `(T, 2)` for a single run. The reference machine also accepts individual states under the keys `s@0`, …, `s@{T-1}`.
 
 The process noise is isotropic, $Q = q^2 I$, and so is the observation noise, $R = r^2 I$. With $A$, $B$, $b$, $C$, $c$, $q$, and $r$ fixed, the state path's posterior given the observations is Gaussian, and the smoother gives its means exactly. That is the check below: the program's posterior, sampled by [NUTS](../guides/inference-mcmc.md) (No-U-Turn Sampler), against the smoother.
 
@@ -176,7 +176,7 @@ wrong = oracle(Q, R, u, s, o, swap_scales=True)
 run = program.run(
     "ssm",
     data={"driver": host(u), "o": host(o), **{k: host(v) for k, v in weights.items()}},
-    sites={"q": Q, "r": R, **{f"s@{t}": host(s[t]) for t in range(LENGTH)}},
+    sites={"q": Q, "r": R, "s": host(s)},
     seed=0,
 )
 print(f"compiled {got:.6f}, reference {run.log_joint:.9f}, oracle {expected:.9f}; scales swapped {wrong:.6f}")

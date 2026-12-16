@@ -427,8 +427,25 @@ def test_a_nested_fold_refuses_an_extra_inner_occurrence() -> None:
         trace(program, x, values)
 
 
-def test_an_occurrence_label_for_a_scanned_site_is_refused() -> None:
-    """A scanned site is given as one stacked value, never per occurrence."""
+def test_reference_replay_accepts_legacy_occurrence_labels() -> None:
+    """Reference replay accepts explicit keys in nested loop visit order."""
+    program = loads(_GRID)
+    data = {"uss": [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]}
+    shocks = [[0.1, 0.4, -0.2], [0.8, 0.3, 0.2]]
+    explicit = {
+        f"shock@{i}": value
+        for i, value in enumerate(value for row in shocks for value in row)
+    }
+    stacked_run = program.run(
+        "grid", data=data, sites={"shock": shocks, "w": 0.4}, seed=0
+    )
+    explicit_run = program.run("grid", data=data, sites={**explicit, "w": 0.4}, seed=0)
+    torch.testing.assert_close(explicit_run.value, stacked_run.value)
+    torch.testing.assert_close(explicit_run.log_joint, stacked_run.log_joint)
+
+
+def test_an_occurrence_label_for_a_compiled_scanned_site_is_refused() -> None:
+    """A compiled scanned site is given as one stacked value."""
     program = _walk()
     x = torch.randn(1, 3, 1)
     with pytest.raises(ValueError, match="stacked"):

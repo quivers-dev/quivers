@@ -2153,12 +2153,12 @@ def replay_handler(
 
     A sample request at a site in ``values`` resumes with the recorded
     value; a request at any other site is forwarded to an outer handler.
-    A site reached more than once, as a recurrence reaches the sites of
-    its step at every position, replays the value keyed ``"<site>@<n>"``
-    at its ``n``-th occurrence, counted from zero. A value keyed by the
-    site alone replays a site reached once; given for a site reached
-    more than once, it is refused rather than replayed at every
-    occurrence.
+    A site inside a loop takes its values from leading occurrence axes
+    of the stacked value keyed by its label. Replay also accepts a
+    value keyed ``"<site>@<n>"`` for the ``n``-th visit to the site,
+    counted from zero. Repeated calls outside loops use these explicit
+    keys. A value keyed by the site alone outside a loop replays a site
+    reached once.
 
     Parameters
     ----------
@@ -2239,6 +2239,7 @@ def replay_handler(
         """
         seen: set[object] = set()
         occurrences = SiteOccurrences()
+        visit_counts: dict[str, int] = {}
 
         def sample(
             request: RuntimeRequest,
@@ -2275,6 +2276,13 @@ def replay_handler(
             site, sampleable = _site_and_sampleable(request, definition.name)
             occurrence = occurrences.at(site, request.iterations, "replay")
             given = _given(site, occurrence, values, sampleable, "replay")
+            if isinstance(occurrence, tuple) and isinstance(site, str):
+                ordinal = visit_counts.get(site, 0)
+                visit_counts[site] = ordinal + 1
+                if given is None:
+                    key_at = f"{site}@{ordinal}"
+                    if key_at in values:
+                        given = (key_at, values[key_at])
             if given is None:
                 return Forward()
             site_key, value = given
