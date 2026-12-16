@@ -700,6 +700,7 @@ def test_steady_lines_reuse_only_unchanged_dependencies() -> None:
         replay = _call(cache, owner, score, data, new_scale, offset)
     assert "cumsum" not in calls.names
     assert "square" in calls.names
+    assert "__bool__" not in calls.names
     assert torch.equal(replay, score(data, new_scale, offset))
     (gradient,) = torch.autograd.grad(replay, offset)
     assert torch.equal(gradient, new_scale.square().expand_as(data))
@@ -709,6 +710,7 @@ def test_steady_lines_reuse_only_unchanged_dependencies() -> None:
         replay = _call(cache, owner, score, data, new_scale, offset)
     assert "cumsum" in calls.names
     assert "square" not in calls.names
+    assert "__bool__" in calls.names
     assert torch.equal(replay, score(data, new_scale, offset))
 
     replacement = torch.full_like(data, 4.0)

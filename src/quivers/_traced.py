@@ -2597,7 +2597,20 @@ def _steady_block(
                 *((f"    {line.code}", origin[id(line)]) for line in steady),
             ]
         )
-    block.extend((f"    {line}", None) for line in _checks(recorder, truths, guards))
+    # A steady guard was checked before its value entered the cache.
+    truth_masks = (
+        {
+            line.target: mask
+            for line, mask in zip(steady, masks, strict=True)
+            if line.target is not None
+        }
+        if partial
+        else {}
+    )
+    block.extend(
+        (f"    {line}", None)
+        for line in _checks(recorder, truths, guards, truth_masks=truth_masks)
+    )
     block.append(("    if not _capturing:", None))
     block.append(
         (f"        {cell}[0] = ({record}{', ' if record else ''}({targets}))", None)
@@ -2609,6 +2622,8 @@ def _checks(
     recorder: _Recorder,
     truths: Sequence[tuple[str, bool, bool]],
     guards: Sequence[tuple[str, object]],
+    *,
+    truth_masks: Mapping[str, int] | None = None,
 ) -> list[str]:
     """The source that compares a graph's reads of data with the trace's.
 
@@ -2620,6 +2635,8 @@ def _checks(
         Scalar Boolean tensors, their observed truths, and whether they are on CPU.
     guards : Sequence[tuple[str, object]]
         Other read values and the value each had.
+    truth_masks : Mapping[str, int] or None
+        The existing cache invalidation mask for each immutable steady truth.
 
     Returns
     -------
@@ -2633,9 +2650,12 @@ def _checks(
         ):
             # A few scalar reads on CPU cost less than packing and reducing
             # them. On an accelerator, one read avoids repeated synchronization.
-            mismatches = (
-                f"{'not ' if expected else ''}{name}" for name, expected, _ in truths
-            )
+            mismatches = []
+            for name, expected, _ in truths:
+                mismatch = f"{'not ' if expected else ''}{name}"
+                if truth_masks and (mask := truth_masks.get(name)):
+                    mismatch = f"(_dirty & {mask} and {mismatch})"
+                mismatches.append(mismatch)
             checks.append(f"if {' or '.join(mismatches)}:")
         else:
             # Keep the comparison as a Boolean tensor until one scalar read
