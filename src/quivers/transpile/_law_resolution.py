@@ -40,11 +40,13 @@ from quivers.qiec.terms import (
     Local,
     Return,
     Traverse,
+    TupleValue,
     Value,
     Var,
 )
 from quivers.qiec._models import QiecModel
 from quivers.qiec.types import IndexTerm, TypeExpr
+from quivers.transpile._pushforwards import pushforward_parts
 from quivers.transpile._pure_calls import (
     CallNotLowered,
     Callees,
@@ -382,39 +384,129 @@ class _Resolver:
             body = _reduced(replace_locals(body.body, replacements))
         if not isinstance(body, DistributionValue):
             return None
-        family = self.families.get(body.name)
-        if (
-            family is None
-            or family.compositional
-            or body.plate.batch
-            or body.plate.event
-        ):
+        law = self.unit_law(body, axes, bindings, value.result_type)
+        if law is None:
             return None
-        arguments: list[tuple[str, Value]] = []
-        for name, argument in body.arguments:
+        return law.with_(
+            plate=value.plate,
+            result_type=value.result_type,
+            origin=value.origin,
+        )
+
+    def unit_law(
+        self,
+        body: DistributionValue,
+        axes: list[tuple[Local, IndexTerm]],
+        bindings: list[tuple[Local, Value]],
+        result_type: TypeExpr,
+    ) -> DistributionValue | None:
+        """A law of total mass one, its arguments lifted out of the axes.
+
+        A non-compositional family's law has unit mass, and so does the
+        pushforward of a law of unit mass through bijections.
+
+        Parameters
+        ----------
+        body : DistributionValue
+            The law at one position of the axes.
+        axes : list[tuple[Local, IndexTerm]]
+            The normalization's batch axes, by binder.
+        bindings : list[tuple[Local, Value]]
+            The bindings the lifted arguments need, which this extends.
+        result_type : TypeExpr
+            The normalization's type, for an argument whose own type is
+            not recorded.
+
+        Returns
+        -------
+        DistributionValue | None
+            The law, each argument read whole along the axes; ``None``
+            when the law's mass is not known to be one or an argument
+            does not lift.
+        """
+        if body.plate.batch or body.plate.event:
+            return None
+        parts = pushforward_parts(body, self.families)
+        if parts is not None:
+            base, links = parts
+            lifted_base = self.unit_law(base, axes, bindings, result_type)
+            if lifted_base is None:
+                return None
+            lifted_links: list[Value] = []
+            for link in links:
+                arguments = self.lifted_arguments(
+                    link.arguments, axes, bindings, result_type
+                )
+                if arguments is None:
+                    return None
+                lifted_links.append(link.with_(arguments=arguments))
+            base_name, chain_name = (name for name, _ in body.arguments)
+            chain = dict(body.arguments)[chain_name]
+            return body.with_(
+                arguments=(
+                    (base_name, lifted_base),
+                    (
+                        chain_name,
+                        chain.with_(items=tuple(lifted_links))
+                        if isinstance(chain, TupleValue)
+                        else lifted_links[0],
+                    ),
+                )
+            )
+        family = self.families.get(body.name)
+        if family is None or family.compositional:
+            return None
+        arguments = self.lifted_arguments(body.arguments, axes, bindings, result_type)
+        if arguments is None:
+            return None
+        return body.with_(arguments=arguments)
+
+    def lifted_arguments(
+        self,
+        arguments: tuple[tuple[str, Value], ...],
+        axes: list[tuple[Local, IndexTerm]],
+        bindings: list[tuple[Local, Value]],
+        result_type: TypeExpr,
+    ) -> tuple[tuple[str, Value], ...] | None:
+        """Arguments read whole along a normalization's axes.
+
+        Parameters
+        ----------
+        arguments : tuple[tuple[str, Value], ...]
+            The arguments at one position, by name.
+        axes : list[tuple[Local, IndexTerm]]
+            The batch axes, by binder.
+        bindings : list[tuple[Local, Value]]
+            The bindings the lifted arguments need, which this extends.
+        result_type : TypeExpr
+            The type for an argument whose own type is not recorded.
+
+        Returns
+        -------
+        tuple[tuple[str, Value], ...] | None
+            Each argument constant along the axes, a whole variable, or a
+            fresh binding of its lift; ``None`` if one does not lift.
+        """
+        lifted: list[tuple[str, Value]] = []
+        for name, argument in arguments:
             if not any(binder.name in free_local_names(argument) for binder, _ in axes):
-                arguments.append((name, argument))
+                lifted.append((name, argument))
                 continue
             whole = _whole(argument, axes)
             if whole is not None:
-                arguments.append((name, whole))
+                lifted.append((name, whole))
                 continue
             shared = self.lifted(
                 argument,
-                Local(name=f"{name}_law", type=_type_of(argument) or value.result_type),
+                Local(name=f"{name}_law", type=_type_of(argument) or result_type),
                 axes,
             )
             if shared is None:
                 return None
             bound, _ = shared
             bindings.append(bound)
-            arguments.append((name, Var(local=bound[0])))
-        return body.with_(
-            arguments=tuple(arguments),
-            plate=value.plate,
-            result_type=value.result_type,
-            origin=value.origin,
-        )
+            lifted.append((name, Var(local=bound[0])))
+        return tuple(lifted)
 
     def lifted(
         self, value: Value, binder: Local, axes: list[tuple[Local, IndexTerm]]

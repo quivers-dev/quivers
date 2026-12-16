@@ -1096,6 +1096,40 @@ def ir_uses_family(body: tuple[IRNode, ...], family: str) -> bool:
     return False
 
 
+def refuse_computed_observations(ir: IRProgram, target: str) -> None:
+    """Refuse an observation of a value the model computes.
+
+    A target whose observed nodes are only the data it is given cannot
+    condition on a value the model binds from its own nodes: the binding
+    and the observation would both define the node.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The program.
+    target : str
+        The target, for the refusal.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If an observation, at any depth, names a value that is not one of
+        the program's data inputs.
+    """
+    inputs = {item.name for item in ir.inputs}
+
+    def visit(body: tuple[IRNode, ...]) -> None:
+        for node in body:
+            if isinstance(node, IRObserve) and node.name not in inputs:
+                raise UnsupportedConstruct(
+                    f"qvr-{target}", [f"observe:computed:{node.family}:{node.name}"]
+                )
+            if isinstance(node, IRMarginalize):
+                visit(node.scope)
+
+    visit(ir.body)
+
+
 # ---------------------------------------------------------------------------
 # Host integer inputs (used by index-aware renderers to identify the
 # integer-typed data inputs a program subscripts a plate with).
