@@ -2502,7 +2502,7 @@ Every program below renders on at least one other backend and is refused here.
 
 **`arg:list-literal`**
 
-Refused for: `let_expressions/let_row_gather_drawn`, `steps/observe_gather_event_vector`, `steps/observe_gather_matrix_row`, `steps/sample_mvn_factor`, `steps/sample_onehot_sampled_probs`.
+Refused for: `let_expressions/let_row_gather_drawn`, `steps/observe_gather_event_vector`, `steps/observe_gather_matrix_row`, `steps/sample_onehot_sampled_probs`.
 
 Renders on: `edward2`, `numpyro`, `pyro`.
 
@@ -2520,7 +2520,7 @@ jags cannot take a list literal `[a, b, c]` in a distribution-argument position.
 
 **`arg:matrix-literal`**
 
-Refused for: `steps/sample_mvn_covariance`, `steps/sample_mvn_host_loc`, `steps/sample_mvn_precision`, `steps/sample_mvn_sampled_loc`, `steps/sample_wishart_covariance`, `steps/sample_wishart_factor`, `steps/sample_wishart_precision`.
+Refused for: `steps/sample_mvn_precision`, `steps/sample_wishart_covariance`, `steps/sample_wishart_factor`, `steps/sample_wishart_precision`.
 
 Renders on: `numpyro`, `pymc`, `pyro`, `stan`, `turing`.
 
@@ -2530,7 +2530,7 @@ Reported kinds:
 arg:matrix-literal
 ```
 
-`jags` on `steps/sample_mvn_covariance` reports:
+`jags` on `steps/sample_mvn_precision` reports:
 
 ```text
 jags cannot take a matrix literal `[[a, b], ...]` in a distribution-argument position. Bind the matrix as a data input instead.
@@ -2642,6 +2642,24 @@ family:Geometric:logits: jags has no Geometric parameterized by its logits; writ
 
 ```text
 jags cannot score a draw from `Geometric`: jags has no Geometric parameterized by its logits; write the probability the logits name as probs
+```
+
+**`family:MultivariateNormal:non-ref-covariance`**
+
+Refused for: `steps/sample_mvn_covariance`, `steps/sample_mvn_factor`, `steps/sample_mvn_host_loc`, `steps/sample_mvn_sampled_loc`.
+
+Renders on: `edward2`, `gen`, `numpyro`, `pymc`, `pyro`, `stan`, `turing`, `webppl`.
+
+Reported kinds:
+
+```text
+family:MultivariateNormal:non-ref-covariance: `dmnorm.vcov` reads an array reference in its covariance slot, so declare the covariance as a named matrix input
+```
+
+`jags` on `steps/sample_mvn_covariance` reports:
+
+```text
+jags cannot score a draw from `MultivariateNormal`: `dmnorm.vcov` reads an array reference in its covariance slot, so declare the covariance as a named matrix input
 ```
 
 **`family:MultivariateNormal:scale_tril`**
