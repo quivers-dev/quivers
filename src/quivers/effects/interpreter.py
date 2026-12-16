@@ -2664,6 +2664,7 @@ def run_program(
     per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, observations or {})
+    program._check_domain_input(x)
     if runs <= 1:
         run_sites = {
             label: _run_slice(kernel, label, value, 1, 0)
@@ -2731,6 +2732,7 @@ def run_repeated(
     per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
     _check_sequence_layouts(kernel, observations or {})
+    program._check_domain_input(x)
     return _run_mapped(
         program, kernel, x, sites, supplied, data, per_run_data, repeats, by_run
     )

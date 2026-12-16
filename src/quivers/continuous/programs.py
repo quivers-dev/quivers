@@ -729,6 +729,16 @@ class MonadicProgram(ContinuousMorphism):
 
         return [isinstance(space, ContinuousSpace)]
 
+    def _check_domain_input(self, x: torch.Tensor) -> None:
+        """Check the input before the reference run maps over its rows."""
+        if not isinstance(self.domain, FinSet):
+            return
+        for step in self._steps:
+            if not isinstance(step, Draw | Observe) or step.args is not None:
+                continue
+            if not isinstance(step, Observe) or step.law is None:
+                self._check_domain_element(step, x)
+
     def _check_domain_element(self, spec: Draw | Observe, x: torch.Tensor) -> None:
         """Check that a step reading the program's input gets one element.
 
