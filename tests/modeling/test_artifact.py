@@ -217,7 +217,7 @@ export prior
     assert restored.sample_prior == "only"
 
 
-def test_scan_guide_reconstructs_every_dynamic_address_without_sampling(
+def test_scan_guide_reconstructs_every_stacked_position_without_sampling(
     tmp_path, monkeypatch
 ):
     from tests.dsl.test_scan_program_cells import STATE_SPACE
@@ -240,7 +240,8 @@ def test_scan_guide_reconstructs_every_dynamic_address_without_sampling(
     _no_inference(monkeypatch)
     restored = load_fit(path)
     assert restored.posterior.registry.names == guide.registry.names
-    assert set(guide.registry.names) == {"s@0", "s@1", "s@2"}
+    assert set(guide.registry.names) == {"s"}
+    assert guide.registry.sites["s"].constrained_shape[-2:] == (3, 3)
     for name, site in guide.registry.sites.items():
         replacement = restored.posterior.registry.sites[name]
         assert site.constrained_shape == replacement.constrained_shape
@@ -249,7 +250,7 @@ def test_scan_guide_reconstructs_every_dynamic_address_without_sampling(
         torch.equal(value, restored.posterior.state_dict()[name])
         for name, value in guide.state_dict().items()
     )
-    anchors = {name: torch.zeros(1, 3) for name in guide.registry.names}
+    anchors = {"s": torch.arange(9, dtype=torch.float32).reshape(1, 3, 3) * 0.1}
     torch.testing.assert_close(
         restored.model.trace(anchors).log_joint, fitted.model.trace(anchors).log_joint
     )
