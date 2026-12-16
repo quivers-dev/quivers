@@ -20,7 +20,7 @@ from typing import Literal
 import didactic.api as dx
 import torch
 
-from quivers._positions import demand
+from quivers._positions import demand, depends_on_position
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.core._directed_tree import directed_tree_log_partition
 from quivers.core._dpp import dpp_log_prob
@@ -84,6 +84,16 @@ def _tensor_matmul(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     ):
         dtype = torch.promote_types(left.dtype, right.dtype)
         left, right = left.to(dtype=dtype), right.to(dtype=dtype)
+    if (
+        left.ndim == 2
+        and right.ndim == 1
+        and left.layout == right.layout == torch.strided
+        and depends_on_position(right)
+        and not depends_on_position(left)
+    ):
+        # Each mapped vector is one row of the product. Its entries stay
+        # contiguous when the next operation reads them.
+        return torch.matmul(right, left.mT)
     return torch.matmul(left, right)
 
 

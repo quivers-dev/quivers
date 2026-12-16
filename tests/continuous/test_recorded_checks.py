@@ -18,6 +18,7 @@ import torch
 import torch.distributions as D
 from torch.distributions import constraints
 
+from quivers._positions import RefusedRunError, map_runs
 import quivers.continuous.param_transforms as parameter_domains
 from quivers.continuous import inline
 from quivers.continuous.inline import _normal_builder, _validated_build
@@ -65,6 +66,22 @@ def test_an_unchecked_parameter_is_still_checked() -> None:
         _validated_build(builder, [_float(0.0, 1.0), _float(-1.0)])
     with pytest.raises(ValueError, match="Expected parameter loc"):
         _validated_build(builder, [_float(float("nan")), _float(1.0)])
+
+
+def test_a_mapped_real_parameter_distinguishes_nan_and_infinity() -> None:
+    """A vector location refuses only the position containing NaN."""
+
+    def check(location: torch.Tensor) -> torch.Tensor:
+        dist = _validated_build(_normal_builder, [location, _float(1.0)])
+        assert isinstance(dist, D.Normal)
+        return dist.loc
+
+    locations = torch.stack([_float(-math.inf, math.inf), _float(1.0, 2.0)])
+    torch.testing.assert_close(map_runs(check, locations), locations)
+    locations[1, 1] = math.nan
+    with pytest.raises(RefusedRunError) as refusal:
+        map_runs(check, locations)
+    assert refusal.value.position == 1
 
 
 def test_a_covered_parameter_is_not_checked_again() -> None:

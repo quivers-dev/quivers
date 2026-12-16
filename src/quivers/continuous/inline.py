@@ -2203,8 +2203,23 @@ def _check_argument(
     ValueError
         With torch's message, if an entry violates the constraint.
     """
+    entries = parameter_domains.distinct_entries(value)
+    if (
+        constraint is _constraints.real
+        and entries.dtype
+        in (torch.float16, torch.bfloat16, torch.float32, torch.float64)
+        and entries.layout == torch.strided
+        and entries.numel() > 1
+        and depends_on_position(entries)
+    ):
+        # A minimum propagates NaN within each position and accepts both
+        # infinities. It checks a vector without allocating its full mask.
+        minimum = entries.detach().amin()
+        valid = minimum == minimum
+    else:
+        valid = constraint.check(entries)
     reject_unless(
-        constraint.check(parameter_domains.distinct_entries(value)),
+        valid,
         lambda: ValueError(
             f"Expected parameter {name} of distribution "
             f"{type(dist).__name__} to satisfy the constraint "
