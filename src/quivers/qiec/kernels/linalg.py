@@ -940,6 +940,13 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
     if result.numel() == 0:
         return result
     values = result.detach()
+    # LAPACK commonly returns column-major matrices. The CPU all-axis
+    # aminmax would copy their strided views before reading them. An
+    # extrema check can read the transpose in storage order instead.
+    if values.device.type == "cpu" and values.ndim >= 2 and not values.is_contiguous():
+        transposed = values.transpose(-2, -1)
+        if transposed.is_contiguous():
+            values = transposed
     real = torch.view_as_real(values) if values.is_complex() else values
     least, greatest = torch.aminmax(real)
     _require((least > -math.inf) & (greatest < math.inf), kernel, detail)

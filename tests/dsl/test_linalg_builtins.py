@@ -213,6 +213,44 @@ def test_a_singular_system_aborts_the_run_on_both_machines():
     assert raised.value.code == "linalg:singular-system"
 
 
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -float("inf")])
+def test_triangular_solve_checks_column_major_results_on_replay(invalid):
+    source = """
+object Resp : FinSet 2
+
+program model(a : Real[Fin 2, Fin 2], b : Real[Fin 2, Fin 2]) : Resp -> Resp
+    let solved = triangular_solve(a, transpose(b), lower=true)
+    let m = sum(solved * solved)
+    observe y : Resp <- Normal(loc=m, scale=1.0)
+    return y
+
+export model
+"""
+    program = _compiled(loads(source))
+    run = torch.zeros(1, dtype=torch.long)
+    lower = torch.eye(2, dtype=torch.float64)
+    rhs = torch.tensor([[1.0, 2.0], [3.0, 4.0]], dtype=torch.float64)
+    observed = torch.zeros(2, dtype=torch.float64)
+    values = {"a": lower, "b": rhs, "y": observed}
+    solved = torch.linalg.solve_triangular(lower, rhs.T, upper=False)
+    assert solved.T.is_contiguous() and not solved.is_contiguous()
+    expected = (
+        torch.distributions.Normal((solved * solved).sum(-1), 1.0)
+        .log_prob(observed)
+        .sum()
+        .reshape(1)
+    )
+
+    with torch.no_grad():
+        torch.testing.assert_close(program.log_joint(run, values), expected)
+        torch.testing.assert_close(program.log_joint(run, values), expected)
+        rhs[-1, -1] = invalid
+        with pytest.raises(SingularSystem, match="triangular_solve"):
+            program.log_joint(run, values)
+        rhs[-1, -1] = 4.0
+        torch.testing.assert_close(program.log_joint(run, values), expected)
+
+
 _TRANSPILED = """
 object Resp : FinSet 3
 
