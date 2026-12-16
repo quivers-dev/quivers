@@ -2727,6 +2727,21 @@ def run_repeated(
     ValueError
         If a value is refused as `run_program` refuses it.
     """
+    if isinstance(program, CheckedProgram):
+        rows = x if x.dim() else x.reshape(1)
+        runs = rows.shape[0]
+        given = dict(observations or {})
+        if repeats != 1:
+            per_run = values_per_run(program, given, runs)
+            given = {
+                name: value.repeat(repeats, *([1] * (value.dim() - 1)))
+                if per_run[name]
+                else value
+                for name, value in given.items()
+            }
+            rows = rows.repeat(repeats, *([1] * (rows.dim() - 1)))
+        output = program.rsample(rows, observations=given)
+        return output if by_run else output.reshape(repeats, runs, *output.shape[1:])
     sites, supplied, data = _split_observations(program, observations or {})
     runs = int(x.shape[0]) if x.dim() else 1
     per_run_data = check_host_data(program, data, runs=runs if x.dim() else None)
@@ -2767,6 +2782,10 @@ def values_per_run(
     TypeError
         If host data have the wrong element type.
     """
+    if isinstance(program, CheckedProgram):
+        return {
+            name: program._per_run(name, value, runs) for name, value in values.items()
+        }
     sites, supplied, data = _split_observations(program, values)
     per_run_data = check_host_data(program, data, runs=runs)
     kernel = _cached_kernel(program, tuple(sorted(data)))
