@@ -443,9 +443,19 @@ def _svi(program: MonadicProgram, objective: ELBO) -> tuple[SVI, AutoNormalGuide
     return SVI(program, guide, optimizer, objective), guide
 
 
+@pytest.mark.parametrize("prewarm_joint", [False, True])
 def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, prewarm_joint: bool
 ) -> None:
+    """Match interpreted SVI through cold and prewarmed model graphs.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Counts executions of the objective's original Python path.
+    prewarm_joint : bool
+        Whether a model log-joint graph already exists before the first step.
+    """
     program = loads(_SOURCE).morphism
     assert isinstance(program, MonadicProgram)
     generator = torch.Generator().manual_seed(12)
@@ -454,6 +464,11 @@ def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
     x = torch.zeros(1, 1)
     graphed, graphed_guide = _svi(program, ELBO())
     exact, exact_guide = _svi(program, _InterpretedELBO())
+    assert graphed.optim is not None and exact.optim is not None
+    if prewarm_joint:
+        with torch.random.fork_rng(devices=[]):
+            latent = graphed_guide.rsample(x)
+            program.log_joint(x, {**latent, **observations})
     drawn: list[int] = []
     original = objectives._draw_particles
 
@@ -474,8 +489,10 @@ def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
         torch.manual_seed(step)
         graph_loss = graphed.step(x, observations)
         assert len(drawn) == (1 if step == 0 else 0)
+        replayed_state = torch.get_rng_state()
         torch.manual_seed(step)
         exact_loss = exact.step(x, observations)
+        assert torch.equal(replayed_state, torch.get_rng_state())
         drawn.clear()
         assert graph_loss == exact_loss
         for ours, theirs in zip(
@@ -484,6 +501,13 @@ def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
             assert torch.equal(ours, theirs)
             assert ours.grad is not None and theirs.grad is not None
             assert torch.equal(ours.grad, theirs.grad)
+            ours_state = graphed.optim.state[ours]
+            theirs_state = exact.optim.state[theirs]
+            assert ours_state.keys() == theirs_state.keys()
+            for name, value in ours_state.items():
+                torch.testing.assert_close(
+                    value, theirs_state[name], atol=0.0, rtol=0.0
+                )
 
 
 @pytest.mark.parametrize("jacobian", [True, False])

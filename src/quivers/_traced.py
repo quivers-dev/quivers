@@ -2415,13 +2415,20 @@ def _checks(
     """
     checks: list[str] = []
     if truths:
-        stacked = ", ".join(name for name, _ in truths)
-        expected = torch.tensor([value for _, value in truths])
-        checks.append(
-            f"if not {recorder.constant(torch.equal)}("
-            f"{recorder.constant(torch.stack)}([{stacked}]), "
-            f"{recorder.constant(expected)}):"
-        )
+        if len(truths) == 1:
+            name, expected = truths[0]
+            checks.append(f"if {'not ' if expected else ''}{name}:")
+        else:
+            # Keep equality as a Boolean tensor until it is reduced to one
+            # scalar read so an enclosing ATen graph can guard the same truth.
+            stacked = ", ".join(name for name, _ in truths)
+            expected_values = torch.tensor([value for _, value in truths])
+            checks.append(
+                f"if not {recorder.constant(torch.all)}("
+                f"{recorder.constant(torch.eq)}("
+                f"{recorder.constant(torch.stack)}([{stacked}]), "
+                f"{recorder.constant(expected_values)})):"
+            )
         checks.append("    raise _GuardFailed()")
     if guards:
         observed = ", ".join(name for name, _ in guards)
