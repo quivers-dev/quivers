@@ -186,9 +186,11 @@ def test_a_second_observation_conditions_the_named_response() -> None:
     normal = torch.distributions.Normal(location, scale)
     y = torch.tensor(rows["y"].to_numpy())
     y2 = torch.tensor(rows["y2"].to_numpy())
-    prior = torch.distributions.Normal(0.0, 5.0).log_prob(location) + (
-        torch.distributions.HalfNormal(1.0).log_prob(scale)
+    intercept_prior = torch.distributions.Normal(
+        location.new_zeros(()), location.new_full((), 5.0)
     )
+    scale_prior = torch.distributions.HalfNormal(scale.new_ones(()))
+    prior = intercept_prior.log_prob(location) + scale_prior.log_prob(scale)
     first = torch.distributions.Normal(y2, scale).log_prob(y)
     joint = log_joint(run(fitted, values))
     assert joint == pytest.approx(
