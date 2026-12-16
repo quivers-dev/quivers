@@ -247,6 +247,30 @@ def test_a_regression_runs_through_its_plan(
     assert not any(isinstance(entry, str) for entry in graphs.values())
 
 
+def test_recent_one_run_layout_reads_current_data(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """A warm sampling call reads changed data and revalidates a changed shape."""
+    program, x, data = regression
+    design = data["design"]
+    with torch.no_grad():
+        program.rsample(x, observations=data)
+        design.mul_(-0.75)
+        expected = _runs(
+            lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), data),
+            5,
+            2,
+        )
+        actual = _runs(lambda: program.rsample(x, observations=data), 5, 2)
+    assert not isinstance(expected, Exception)
+    assert not isinstance(actual, Exception)
+    assert all(_same(a, b) for a, b in zip(expected, actual, strict=True))
+
+    design.resize_(2, 3)
+    with torch.no_grad(), pytest.raises(ValueError, match="design"):
+        program.rsample(x, observations=data)
+
+
 @pytest.mark.parametrize("sample_shape", [torch.Size(), torch.Size([3])])
 def test_a_forward_plan_specializes_for_argument_gradients(
     regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],

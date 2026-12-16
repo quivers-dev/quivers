@@ -1080,9 +1080,52 @@ def prepare_forward(
 #: it the least recently run layout is dropped.
 LAYOUTS_PER_PROGRAM = 16
 
-_PREPARED: weakref.WeakKeyDictionary[
-    MonadicProgram, dict[JointSignature, ForwardPlan | str]
-] = weakref.WeakKeyDictionary()
+
+class _SingleRunReplay:
+    """The latest prepared graph layout, with no values held across calls."""
+
+    def __init__(self, plan: ForwardPlan, tensors: tuple[torch.Tensor, ...]) -> None:
+        self.plan = plan
+        layouts = (plan.signature[0], *(layout for _, layout in plan.signature[1]))
+        replay = tuple(map(replay_layout, tensors))
+        self.layouts = tuple(zip(layouts, replay, strict=True))
+        self.key = (torch.is_grad_enabled(), torch.get_default_dtype(), replay)
+
+    def arguments(
+        self, x: torch.Tensor, values: dict[str, torch.Tensor]
+    ) -> tuple[torch.Tensor, ...] | None:
+        """Return the live tensors when each still matches the graph layout."""
+        if (
+            tuple(values) != self.plan._names
+            or torch.is_grad_enabled() != self.key[0]
+            or torch.get_default_dtype() != self.key[1]
+        ):
+            return None
+        tensors = (x, *values.values())
+        for value, layout in zip(tensors, self.layouts, strict=True):
+            (shape, dtype, device), (stride, requires_grad) = layout
+            if (
+                type(value) is not torch.Tensor
+                or value.layout != torch.strided
+                or value.shape != shape
+                or value.dtype != dtype
+                or value.device != device
+                or value.stride() != stride
+                or value.requires_grad != requires_grad
+            ):
+                return None
+        return tensors
+
+
+class _PreparedForwardPlans(dict[JointSignature, ForwardPlan | str]):
+    """A program's prepared layouts and the most recent single-run replay."""
+
+    replay: _SingleRunReplay | None = None
+
+
+_PREPARED: weakref.WeakKeyDictionary[MonadicProgram, _PreparedForwardPlans] = (
+    weakref.WeakKeyDictionary()
+)
 """The forward plans prepared, by program and layout, with the reason a
 layout runs on the reference machine in place of a plan."""
 
@@ -1136,9 +1179,11 @@ def compiled_forward(
     )
     prepared = _PREPARED.get(program)
     if prepared is None:
-        prepared = {}
+        prepared = _PreparedForwardPlans()
         _PREPARED[program] = prepared
     plan = prepared.pop(signature, None)
+    if prepared.replay is not None and prepared.replay.plan is not plan:
+        prepared.replay = None
     if plan is None:
         plan = prepare_forward(program, x, values)
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
@@ -1174,9 +1219,36 @@ def sample_program(
     values = dict(observations or {})
     runs = int(x.shape[0]) if x.dim() else 1
     if not sample_shape and runs == 1:
+        prepared = _PREPARED.get(program)
+        replay = prepared.replay if prepared is not None else None
+        if (
+            replay is not None
+            and not _handler_stack()
+            and not evaluating()
+            and _program_obstacle(program) is None
+        ):
+            tensors = replay.arguments(x, values)
+            if tensors is not None:
+                return _GRAPHS.call_flat(
+                    replay.plan, replay.key, replay.plan._flat, tensors
+                )[0]
         plan = compiled_forward(program, x, values)
         if isinstance(plan, ForwardPlan):
-            return plan.run(x, values)[0]
+            output = plan.run(x, values)[0]
+            if not plan._fixed and not _handler_stack() and not evaluating():
+                tensors = (x, *values.values())
+                if all(
+                    type(value) is torch.Tensor and value.layout == torch.strided
+                    for value in tensors
+                ):
+                    recent = _SingleRunReplay(plan, tensors)
+                    prepared = _PREPARED.get(program)
+                    if (
+                        prepared is not None
+                        and next(reversed(prepared.values()), None) is plan
+                    ):
+                        prepared.replay = recent
+            return output
     elif x.dim():
         count = math.prod(int(extent) for extent in sample_shape)
         layout = _mapped_layout(program, x, values)
