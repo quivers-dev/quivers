@@ -8,6 +8,8 @@ them is refused and the function runs as it is.
 
 from __future__ import annotations
 
+import ast
+import builtins
 import sys
 from types import FrameType
 
@@ -796,6 +798,58 @@ def test_exact_identities_read_their_operand() -> None:
     (graph,) = cache.entries(owner).values()
     assert isinstance(graph, TracedGraph)
     assert graph.calls == 2
+
+
+def _unbound(graph: TracedGraph) -> set[str]:
+    """The names a graph's source reads without binding them."""
+    (function,) = ast.parse(graph.source).body
+    assert isinstance(function, ast.FunctionDef)
+    bound = {argument.arg for argument in function.args.args}
+    bound |= {
+        node.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    }
+    bound |= set(graph.graph.__globals__) | set(dir(builtins))
+    return {
+        node.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name)
+        and isinstance(node.ctx, ast.Load)
+        and node.id not in bound
+    }
+
+
+def _branched_peaks(value: torch.Tensor) -> torch.Tensor:
+    """Branch on the column peaks of a value, read through a scale by one."""
+    peaks = torch.max(value, 0).values * 1.0
+    if bool(peaks.sum() > 0):
+        return peaks.exp() * 2.0
+    return peaks.exp() - 1.0
+
+
+def test_identities_on_items_of_results_keep_the_call_that_binds_them() -> None:
+    """A graph whose identity reads an item of a call's results binds the call.
+
+    Each path of the key is recorded, replayed, and every name its source
+    reads is one it binds, takes as an argument, or holds as a constant.
+    """
+    cache, owner = GraphCache(), _Owner()
+    values = (
+        torch.tensor([[1.0, -2.0], [0.5, 3.0]]),
+        torch.tensor([[-1.0, -2.0], [-0.5, -3.0]]),
+    )
+    for _ in range(2):
+        for value in values:
+            assert torch.equal(
+                _call(cache, owner, _branched_peaks, value), _branched_peaks(value)
+            )
+    graphs = cache.paths(owner, signature((values[0],)))
+    assert len(graphs) == 2
+    for graph in graphs:
+        assert isinstance(graph, TracedGraph)
+        assert graph.calls < 6
+        assert _unbound(graph) == set()
 
 
 def _less_negative_zero(value: torch.Tensor) -> torch.Tensor:

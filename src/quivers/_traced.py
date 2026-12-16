@@ -1767,7 +1767,7 @@ def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
         memories = line.memories | frozenset(
             memory
             for earlier in lines[:index]
-            if earlier.target == source
+            if earlier.target == _base(source)
             for memory in earlier.memories
         )
         if any(other.writes is not None for other in later) and (
@@ -1791,7 +1791,9 @@ def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
             line.code = "pass"
             continue
         line.code = swap(line.code)
-        line.uses = {renamed.get(name, name) for name in line.uses}
+        # An operand may be an item of a call's results (``r3[0]``); the
+        # line reads the name that binds them.
+        line.uses = {_base(renamed.get(name, name)) for name in line.uses}
     recorder.truths = [(swap(name), value) for name, value in recorder.truths]
     recorder.guards = [(swap(name), value) for name, value in recorder.guards]
     recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
