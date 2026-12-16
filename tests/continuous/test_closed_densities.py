@@ -108,11 +108,6 @@ def _lower(generator: torch.Generator, *batch: int, size: int = 3) -> torch.Tens
     return torch.linalg.cholesky(covariance)
 
 
-def _covariance(generator: torch.Generator, *batch: int, size: int = 3) -> torch.Tensor:
-    lower = _lower(generator, *batch, size=size)
-    return lower @ lower.mT
-
-
 def _two_positive(name: str) -> Draw:
     def draw(
         generator: torch.Generator,
@@ -200,7 +195,6 @@ DRAWS: dict[str, Draw] = {
     ),
     "LogNormal": _sampling("LogNormal", lambda g: (_real(g, 7), _positive(g, 6, 1))),
     "VonMises": _sampling("VonMises", lambda g: (_real(g, 7), _positive(g, 6, 1))),
-    "Bernoulli": _sampling("Bernoulli", lambda g: (_unit(g, 6, 1),)),
     "Geometric": _sampling("Geometric", lambda g: (_unit(g, 6, 1),)),
     "Poisson": _sampling("Poisson", lambda g: (_positive(g, 6, 1),)),
     "Binomial": _sampling(
@@ -230,10 +224,6 @@ DRAWS: dict[str, Draw] = {
     "LowRankMVN": _sampling(
         "LowRankMVN",
         lambda g: (_real(g, 7, 3), _real(g, 3, 2), _positive(g, 6, 1, 3)),
-    ),
-    "MatrixNormal": _sampling(
-        "MatrixNormal",
-        lambda g: (_real(g, 3, 2), _covariance(g, size=3), _covariance(g, 6, size=2)),
     ),
     "Wishart": _sampling(
         "Wishart", lambda g: (torch.tensor(5.0, dtype=torch.float64), _lower(g, 6))
@@ -399,6 +389,9 @@ def _float_points(*values: float) -> torch.Tensor:
 
 
 UNDECLARED: dict[str, str] = {
+    "Bernoulli": "its scorer uses authored logits even when probabilities round "
+    "to an endpoint",
+    "MatrixNormal": "its scorer reuses the row and column covariance factors",
     "Categorical": "its constructor renormalizes the probabilities it stores, so "
     "rebuilding it from them is not exact",
     "OneHotCategorical": "its constructor renormalizes the logits it stores",

@@ -4661,9 +4661,6 @@ _register_family(
     FamilySpec(
         name="MatrixNormal",
         dist_class=MatrixNormal,
-        log_density=distribution_log_density(
-            MatrixNormal, ("loc", "row_covariance", "col_covariance")
-        ),
         nan_propagating=frozenset({"loc"}),
         params=(
             ParamSpec(name="loc", transform="id"),
