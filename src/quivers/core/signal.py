@@ -1167,7 +1167,11 @@ def _mean_squared_product(
         if not torch.is_grad_enabled() or not (
             rows.requires_grad or weights.requires_grad
         ):
-            if not rows.is_neg() and not weights.is_neg():
+            if (
+                rows.layout == weights.layout == torch.strided
+                and not rows.is_neg()
+                and not weights.is_neg()
+            ):
                 native = _native_squared_product_operator()
                 if native is not None:
                     return opaque_call(native, rows, weights, _SQUARE_SUM_TILE_ENTRIES)
