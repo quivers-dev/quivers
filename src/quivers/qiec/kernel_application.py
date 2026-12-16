@@ -198,6 +198,26 @@ def _arity_error(
     )
 
 
+def check_kernel_arity(spec: TensorKernelSpec, count: int) -> None:
+    """Check how many operands a call gives before reading their slots.
+
+    Parameters
+    ----------
+    spec : TensorKernelSpec
+        The kernel's declaration.
+    count : int
+        The number of operands given.
+
+    Raises
+    ------
+    KernelTypeError
+        If the operand count is outside the declared arities.
+    """
+    arities = spec.arities
+    if count not in arities:
+        raise _arity_error(spec, arities, count)
+
+
 def kernel_result_type(
     name: str,
     operands: tuple[TypeExpr, ...],
@@ -226,9 +246,7 @@ def kernel_result_type(
         options are not the normalized declared ones, or the rule refuses.
     """
     spec = kernel_spec(name)
-    arities = spec.arities
-    if len(operands) not in arities:
-        raise _arity_error(spec, arities, len(operands))
+    check_kernel_arity(spec, len(operands))
     normalized = normalize_options(
         spec, {option.name: option.value for option in options}
     )
@@ -709,6 +727,7 @@ __all__ = [
     "HostOperand",
     "KernelResult",
     "bound_kernel",
+    "check_kernel_arity",
     "checked_options",
     "eager_kernel",
     "host_options",

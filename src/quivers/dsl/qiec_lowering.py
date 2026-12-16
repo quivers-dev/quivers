@@ -153,6 +153,7 @@ from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
 from quivers.qiec.kernel_application import (
+    check_kernel_arity,
     checked_options,
     kernel_result_type,
     normalize_options,
@@ -7461,8 +7462,8 @@ class _Elaborator(
         Raises
         ------
         QiecDiagnosticError
-            If an argument is repeated, an option is not static, or the
-            kernel's rule refuses the call, with the rule's code.
+            If an argument is repeated, the operand count is invalid, an
+            option is not static, or the kernel's rule refuses the call.
         """
         applied = authored.func if kernel is None else kernel
         spec = TENSOR_KERNELS[applied]
@@ -7509,6 +7510,10 @@ class _Elaborator(
                 f"{authored.func} is missing its operand {missing!r}",
                 code=f"kernel:{authored.func}:arity",
             )
+        try:
+            check_kernel_arity(spec, len(operands))
+        except KernelTypeError as error:
+            self._fail(authored, error.message, code=error.code)
         # Every other operand is lowered first: a function operand is then
         # elaborated at the type its declaration derives from their types.
         lowered: dict[int, Value] = {}

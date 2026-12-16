@@ -11,6 +11,7 @@ import torch
 
 from quivers.dsl import loads, parse
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY, EAGER_BUILTINS
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kinds import NAT
 from quivers.qiec.types import IndexLiteral
@@ -145,16 +146,20 @@ def test_compiled_density_equals_the_reference_machine_and_a_closed_form():
 
 
 @pytest.mark.parametrize(
-    ("let", "message"),
+    ("call", "code", "message"),
     [
-        ("cholesky(z)", "at least 2 axes"),
-        ("cholesky(left, left)", "takes 1 operands"),
+        ("cholesky(z)", "kernel:cholesky:rank", "at least 2 axes"),
+        ("cholesky()", "kernel:cholesky:arity", "takes 1 operands .* not 0"),
+        ("cholesky(left, left)", "kernel:cholesky:arity", "takes 1 operands .* not 2"),
+        ("solve(left)", "kernel:solve:arity", "takes 2 operands .* not 1"),
+        ("solve(b=left)", "kernel:solve:arity", "missing its operand 'a'"),
     ],
 )
-def test_checked_lowering_refuses_non_matrices(let, message):
-    source = _SOURCE.replace("cholesky(covariance)", let)
-    with pytest.raises(Exception, match=message):
+def test_checked_lowering_refuses_invalid_linear_algebra_calls(call, code, message):
+    source = _SOURCE.replace("cholesky(covariance)", call)
+    with pytest.raises(QiecDiagnosticError, match=message) as caught:
         loads(source)
+    assert caught.value.code == code
 
 
 def test_the_checked_term_serializes_and_reads_back_as_the_builtin():
@@ -184,4 +189,4 @@ def test_each_target_spells_the_factorization_as_declared_or_refuses_it():
         with pytest.raises(UnsupportedConstruct) as refusal:
             transpile(module, target=target)
         assert any("cholesky" in kind for kind in refusal.value.kinds), target
-    assert spelled == {"edward2", "numpyro", "pyro"}
+    assert spelled == {"edward2", "numpyro", "pymc", "pyro", "stan", "turing"}
