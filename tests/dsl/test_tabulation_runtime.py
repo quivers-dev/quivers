@@ -69,14 +69,28 @@ def test_float64_data_give_a_float64_joint(run_dtype: torch.dtype) -> None:
     torch.testing.assert_close(joint, _oracle(_X, _TAPERS), rtol=1e-13, atol=0.0)
 
 
-def test_float32_data_and_run_compute_in_float32() -> None:
+@pytest.mark.parametrize("default_dtype", [torch.float32, torch.float64])
+def test_float32_data_and_run_compute_in_float32(default_dtype: torch.dtype) -> None:
+    """Keep the configured input precision under either ambient default.
+
+    Parameters
+    ----------
+    default_dtype : torch.dtype
+        The ambient default when the program builds and runs.
+    """
     given = {
         "x": _X.float(),
         "tapers": _TAPERS.float(),
         "s": _S.float(),
         "w": _W.float(),
     }
-    joint = _model().log_joint(torch.zeros(1, 1), given).sum()
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(default_dtype)
+    try:
+        run = torch.zeros(1, 1, dtype=torch.float32)
+        joint = _model().log_joint(run, given).sum()
+    finally:
+        torch.set_default_dtype(previous)
     assert joint.dtype == torch.float32
     torch.testing.assert_close(joint, _oracle(_X, _TAPERS).float(), rtol=1e-5, atol=0.0)
 

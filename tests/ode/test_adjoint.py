@@ -19,8 +19,6 @@ import torch
 from quivers.ode.adjoint import _JointField, odeint
 from quivers.ode.solvers import IntegrationAbort, Method, StepControl, tableau_named
 
-torch.set_default_dtype(torch.float64)
-
 
 def _field(
     time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
@@ -46,7 +44,7 @@ def _gradients(method: Method, weights: torch.Tensor) -> tuple[torch.Tensor, ...
     return torch.autograd.grad(loss, (rate, coupling, initial, times))
 
 
-_WEIGHTS = torch.arange(1.0, 7.0).unsqueeze(-1)
+_WEIGHTS = torch.arange(1.0, 7.0, dtype=torch.float64).unsqueeze(-1)
 
 
 _TIMES = (0.2, 3.0)

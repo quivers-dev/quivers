@@ -20,8 +20,6 @@ import torch
 from quivers.ode.sde import SCHEMES, StochasticMethod, sdeint
 from quivers.ode.solvers import IntegrationAbort
 
-torch.set_default_dtype(torch.float64)
-
 _PATHS = 2000
 _FINE = 1024
 
@@ -288,7 +286,9 @@ def test_gradient_through_the_path() -> None:
     )
     (gradient,) = torch.autograd.grad(path[:, -1].sum(), rate)
     # d/dmu exp(mu + sigma W) = exp(mu + sigma W) at T = 1.
-    assert math.isclose(float(gradient), float(path[:, -1].detach().sum()), rel_tol=2e-2)
+    assert math.isclose(
+        float(gradient), float(path[:, -1].detach().sum()), rel_tol=2e-2
+    )
 
 
 def _abort(**changes: object) -> str:

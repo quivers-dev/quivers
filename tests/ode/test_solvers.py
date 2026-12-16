@@ -26,9 +26,10 @@ from quivers.ode.solvers import (
 )
 from quivers.ode.tableaus import EXPLICIT_TABLEAUS, ROSENBROCK_TABLEAUS
 
-torch.set_default_dtype(torch.float64)
-
-_PARAMETERS = (torch.tensor(1.3), torch.tensor([0.4, 0.2]))
+_PARAMETERS = (
+    torch.tensor(1.3, dtype=torch.float64),
+    torch.tensor([0.4, 0.2], dtype=torch.float64),
+)
 
 
 def _field(
