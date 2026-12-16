@@ -114,6 +114,21 @@ class Package(dx.Model):
         """
         return Path(self.directory) / self.manifest.source
 
+    def contains_module(self, path: tuple[str, ...]) -> bool:
+        """Whether a path belongs to this package before checking its source file.
+
+        A nested manifest starts its own project, even under this package's
+        namespace directory.
+        """
+        if not path or path[0] != self.name:
+            return False
+        directory = self.module_root()
+        for name in path[:-1]:
+            directory /= name
+            if (directory / MANIFEST_NAME).is_file():
+                return False
+        return ".".join(path) not in self.manifest.disabled_modules
+
     def module_paths(self) -> tuple[str, ...]:
         """Every QVR and literate QVR module in the package namespace.
 
@@ -127,8 +142,13 @@ class Package(dx.Model):
         found: set[str] = set()
         candidates = [root / (self.name + suffix) for suffix in MODULE_SUFFIXES]
         if namespace.is_dir():
-            for suffix in MODULE_SUFFIXES:
-                candidates.extend(namespace.rglob("*" + suffix))
+            for directory, children, names in namespace.walk():
+                if MANIFEST_NAME in names and (directory / MANIFEST_NAME).is_file():
+                    children.clear()
+                    continue
+                candidates.extend(
+                    directory / name for name in names if name.endswith(MODULE_SUFFIXES)
+                )
 
         for file in candidates:
             if not file.is_file():

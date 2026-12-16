@@ -189,7 +189,7 @@ class PackageLoader:
             provides it.
         """
         package = self.package_of(path)
-        if package is None or ".".join(path) in package.manifest.disabled_modules:
+        if package is None or not package.contains_module(path):
             return ()
         return self._loaders[package.name].find(path)
 
