@@ -27,6 +27,7 @@ from quivers.dsl.ast_nodes import (
     LetExprBool,
     LetExprCall,
     LetExprFactor,
+    LetExprImaginary,
     LetExprIndex,
     LetExprLambda,
     LetExprList,
@@ -40,6 +41,10 @@ from quivers.dsl.ast_nodes import (
 from quivers.dsl.ast_nodes.let_expressions import LetFactorBinder
 from quivers.dsl.ast_nodes.objects import TypeName
 from quivers.dsl.pure_builtins import EAGER_BUILTIN_NAMES
+from quivers.dsl.let_expr_traversal import let_expr_children
+from quivers.qiec.names import target_identifier
+from quivers.transpile._pure_calls import INDEX_FOLD_CALL, NATIVE_LOOP_TARGETS
+from quivers.transpile.renderers._let_expr_traversal import AFFINE_EXPRESSION
 from quivers.transpile._python_calls import LET_CALL_SYMBOLS
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.family_meta import FAMILY_META, marginalize_support
@@ -101,6 +106,10 @@ class PyCtx:
     ) -> None:
         self._sb = sb
         self._n = 0
+        # The index parameters of the native loops being rendered: each
+        # is a symbolic tensor of the target, so a subscript by one
+        # indexes a target tensor rather than a host array.
+        self.loop_indices: set[str] = set()
         self.cards: dict[str, int] = dict(cards or {})
         # The concrete Python backend ("pyro" / "numpyro" / "pymc" /
         # "edward2"); selects the per-target builtin symbol table when a
@@ -490,29 +499,74 @@ _POINTWISE_OPERAND_SYMBOLS: dict[str, tuple[str, ...]] = {
 _PYMC_TENSOR: tuple[str, ...] = ("pymc", "pytensorf", "pt", "as_tensor_variable")
 
 
-def _symbolic_index(expr: LetExprNode) -> bool:
-    """Whether an index expression calls a builtin, so PyMC builds it as a tensor.
+def _symbolic_index(expr: LetExprNode, loop_indices: set[str]) -> bool:
+    """Whether an index expression is a target tensor rather than a host value.
 
     Parameters
     ----------
     expr : LetExprNode
         The index expression.
+    loop_indices : set[str]
+        The index parameters of the native loops in scope.
 
     Returns
     -------
     bool
-        ``True`` if a call occurs anywhere in it.
+        ``True`` if a call or a native loop's index occurs anywhere in it,
+        so PyMC builds it as a tensor.
     """
     if isinstance(expr, LetExprCall):
         return True
+    if isinstance(expr, LetExprVar):
+        return expr.name in loop_indices
     if isinstance(expr, LetExprBinOp):
-        return _symbolic_index(expr.left) or _symbolic_index(expr.right)
-    if isinstance(expr, LetExprUnaryOp):
-        return _symbolic_index(expr.operand)
-    if isinstance(expr, LetExprIndex):
-        return _symbolic_index(expr.array) or any(
-            _symbolic_index(index) for index in expr.indices
+        return _symbolic_index(expr.left, loop_indices) or _symbolic_index(
+            expr.right, loop_indices
         )
+    if isinstance(expr, LetExprUnaryOp):
+        return _symbolic_index(expr.operand, loop_indices)
+    if isinstance(expr, LetExprIndex):
+        return _symbolic_index(expr.array, loop_indices) or any(
+            _symbolic_index(index, loop_indices) for index in expr.indices
+        )
+    return False
+
+
+#: The index fold's callee as a spelled plan names it: the plan spells every
+#: ``$`` of a name, so the runtime's ``$index_fold`` arrives escaped.
+SPELLED_INDEX_FOLD: str = target_identifier(INDEX_FOLD_CALL)
+
+
+def folds_natively(body: tuple[IRNode, ...]) -> bool:
+    """Whether a deterministic or score expression runs a loop.
+
+    Parameters
+    ----------
+    body : tuple[IRNode, ...]
+        The statements, nested marginalization scopes included.
+
+    Returns
+    -------
+    bool
+        True when an expression calls ``$index_fold``, which the module
+        spells with its grafted ``_qvr_index_fold`` helper.
+    """
+    pending: list[LetExprNode] = []
+    nodes = list(body)
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, IRMarginalize):
+            nodes.extend(node.scope)
+        elif isinstance(node, IRDeterministic | IRScore):
+            pending.append(node.expr)
+    while pending:
+        expression = pending.pop()
+        if (
+            isinstance(expression, LetExprCall)
+            and expression.func == SPELLED_INDEX_FOLD
+        ):
+            return True
+        pending.extend(let_expr_children(expression, extension=AFFINE_EXPRESSION))
     return False
 
 
@@ -663,7 +717,9 @@ def _render_kernel_call(ctx: PyCtx, expr: LetExprCall) -> str:
     for name, argument in zip(names, expr.args, strict=True):
         rendered = _render_kernel_argument(ctx, argument)
         if not name:
-            if convert is not None and isinstance(argument, LetExprList | LetExprLiteral):
+            if convert is not None and isinstance(
+                argument, LetExprList | LetExprLiteral
+            ):
                 rendered = call(ctx, attribute(ctx, convert), positional=(rendered,))
             positional.append(rendered)
         else:
@@ -890,6 +946,11 @@ def render_let_expr_python(
         v = ctx.v(ctx.fresh("lit"), "float")
         ctx.literal(v, str(expr.value))
         return v
+    if isinstance(expr, LetExprImaginary):
+        # Python's imaginary literal: a finite float with a ``j`` suffix.
+        v = ctx.v(ctx.fresh("lit"), "float")
+        ctx.literal(v, f"{float(expr.value)!r}j")
+        return v
     if isinstance(expr, LetExprVar):
         v = ctx.v(ctx.fresh("id"), "identifier")
         ctx.literal(v, expr.name)
@@ -982,6 +1043,36 @@ def render_let_expr_python(
     if isinstance(expr, LetExprCall):
         if expr.func in TENSOR_KERNELS:
             return _render_kernel_call(ctx, expr)
+        if expr.func == SPELLED_INDEX_FOLD:
+            if ctx.target not in NATIVE_LOOP_TARGETS:
+                raise UnsupportedConstruct(
+                    f"qvr-{ctx.target}",
+                    [f"let-expr:{INDEX_FOLD_CALL}:{ctx.target}: no native loop"],
+                )
+            # The grafted helper runs the curried step as the target's own
+            # loop primitive (`jax.lax.scan`, `pytensor.scan`), whose index
+            # is a target tensor inside the step.
+            step = expr.args[2]
+            if not (
+                isinstance(step, LetExprLambda) and isinstance(step.body, LetExprLambda)
+            ):
+                raise UnsupportedConstruct(
+                    f"qvr-{ctx.target}",
+                    [
+                        f"let-expr:{INDEX_FOLD_CALL}: the step is not state -> index -> body"
+                    ],
+                )
+            index = step.body.param
+            scoped = index not in ctx.loop_indices
+            ctx.loop_indices.add(index)
+            try:
+                rendered = tuple(
+                    render_let_expr_python(ctx, argument) for argument in expr.args
+                )
+            finally:
+                if scoped:
+                    ctx.loop_indices.discard(index)
+            return call(ctx, identifier(ctx, "_qvr_index_fold"), positional=rendered)
         if (
             ctx.target == "pyro"
             and expr.func in {"min", "max"}
@@ -1125,7 +1216,9 @@ def render_let_expr_python(
                 )
                 current = s
             return current
-        if ctx.target == "pymc" and any(_symbolic_index(i) for i in expr.indices):
+        if ctx.target == "pymc" and any(
+            _symbolic_index(i, ctx.loop_indices) for i in expr.indices
+        ):
             array_vid = call(ctx, attribute(ctx, _PYMC_TENSOR), positional=(array_vid,))
         s = ctx.v(ctx.fresh("subs"), "subscript")
         ctx.e(s, array_vid, "value")
