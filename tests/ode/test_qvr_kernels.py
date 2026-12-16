@@ -16,15 +16,24 @@ import pytest
 import torch
 from torch.distributions import HalfNormal, Normal
 
+from quivers._traced import TracedGraph, trace
 from quivers.dsl import loads, parse
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.ode import SCHEMES, StochasticMethod, sdeint
 from quivers.ode.delays import DelayedField
-from quivers.ode.solvers import Method, integrate, tableau_named
+from quivers.ode.solvers import (
+    Method,
+    Parameters,
+    integrate,
+    integrate_fixed,
+    tableau_named,
+)
+from quivers.ode.tableaus import RK4
 from quivers.qiec import QiecModule, invoke_entry
 from quivers.qiec.entries import HostValue
 from quivers.qiec.evaluator import RuntimeRecord
+from quivers.qiec.kernel_functions import FlatField
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 
 _SOURCE = """
@@ -351,3 +360,65 @@ def test_every_target_refuses_an_integration(target: str) -> None:
     with pytest.raises(UnsupportedConstruct) as refusal:
         transpile(parse(_TRANSPILED), target=target)
     assert any("odeint" in kind for kind in refusal.value.kinds), refusal.value.kinds
+
+
+def test_fixed_rk4_replays_a_matrix_state_with_live_time_and_rate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = """
+export define path(rate : Real, ts : Real[Fin 4], x0 : Real[Fin 2, Fin 3]) : Real[Fin 4, Fin 2, Fin 3] !{} =
+    return odeint(field, x0, ts, method="rk4", adaptive=false)
+where
+    define field(t : Real, x : Real[Fin 2, Fin 3]) : Real[Fin 2, Fin 3] !{} =
+        return x * (rate - x) - t
+"""
+    checked = loads(source).qiec
+    assert checked is not None
+    field_call = FlatField.__call__
+    shapes: list[torch.Size] = []
+
+    def checked_field(
+        field: FlatField,
+        time: torch.Tensor,
+        state: torch.Tensor,
+        parameters: Parameters,
+    ) -> torch.Tensor:
+        shapes.append(state.shape)
+        return field_call(field, time, state, parameters)
+
+    monkeypatch.setattr(FlatField, "__call__", checked_field)
+
+    def path(
+        rate: torch.Tensor, times: torch.Tensor, initial: torch.Tensor
+    ) -> torch.Tensor:
+        return _value(checked, "path", rate, times, initial)
+
+    rate = torch.tensor(0.6, dtype=torch.float64, requires_grad=True)
+    times = torch.tensor([0.5, 0.2, 0.0, -0.1], dtype=torch.float64, requires_grad=True)
+    initial = (
+        torch.arange(6, dtype=torch.float64).reshape(3, 2).T / 16
+    ).requires_grad_()
+    _, graph = trace(path, (rate, times, initial))
+    assert isinstance(graph, TracedGraph), graph
+    rate = (rate.detach() + 0.1).requires_grad_()
+    times = (times.detach() - 0.1).requires_grad_()
+    arguments = (rate, times, initial)
+    actual = graph.replay(arguments)
+    assert isinstance(actual, torch.Tensor)
+    assert shapes and all(shape == (2, 3) for shape in shapes)
+
+    def field(
+        time: torch.Tensor, state: torch.Tensor, parameters: Parameters
+    ) -> torch.Tensor:
+        return state * (parameters[0] - state) - time
+
+    expected = integrate_fixed(field, initial.reshape(-1), times, (rate,), RK4).reshape(
+        4, 2, 3
+    )
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.square().sum(), arguments),
+        torch.autograd.grad(expected.square().sum(), arguments),
+        rtol=1e-13,
+        atol=1e-13,
+    )

@@ -1046,8 +1046,29 @@ def _integrate_rk4(
     initial: torch.Tensor,
     times: torch.Tensor,
     parameters: Parameters,
+    *,
+    stack_dim: int = -2,
 ) -> torch.Tensor:
-    """Integrate classical RK4 with one step per validated interval."""
+    """Integrate classical RK4 with one step per validated interval.
+
+    Parameters
+    ----------
+    field : Field
+        The vector field.
+    initial : torch.Tensor
+        The initial state.
+    times : torch.Tensor
+        The validated time grid.
+    parameters : Parameters
+        The field's captured parameters.
+    stack_dim : int
+        The axis that indexes the requested times in the result.
+
+    Returns
+    -------
+    torch.Tensor
+        The states in grid order.
+    """
     boundaries = times.unbind()
     starts = times[:-1]
     widths = times.diff()
@@ -1072,7 +1093,7 @@ def _integrate_rk4(
         state = state + (k1 * b1 + k2 * b2 + k3 * b3 + k4 * b4) * step
         _check_finite(state, stop)
         states.append(state)
-    return torch.stack(states, dim=-2)
+    return torch.stack(states, dim=stack_dim)
 
 
 def integrate_fixed(

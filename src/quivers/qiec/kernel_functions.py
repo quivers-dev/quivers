@@ -408,11 +408,14 @@ class FlatField(QiecModel):
     output
         The layout of the function's result, which may differ from the
         state's (a diffusion with several noise columns).
+    shaped
+        Whether a tensor state keeps its shape through the field call.
     """
 
     function: KernelFunction = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     layout: StructureLayout = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     output: StructureLayout = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    shaped: bool = dx.field(default=False, opaque=True, extras=OPAQUE_BY_VALUE)
 
     def __call__(
         self,
@@ -420,21 +423,21 @@ class FlatField(QiecModel):
         state: torch.Tensor,
         parameters: tuple[torch.Tensor, ...],
     ) -> torch.Tensor:
-        """The packed result at a time and packed state.
+        """The packed or shaped result at a time and state.
 
         Parameters
         ----------
         time : torch.Tensor
             The time, a scalar.
         state : torch.Tensor
-            The packed state, of shape ``(n,)``.
+            The state, flat unless the field preserves its shape.
         parameters : tuple[torch.Tensor, ...]
             Read in place of the function's own parameters.
 
         Returns
         -------
         torch.Tensor
-            The packed result, of the output layout's size.
+            The result in the same representation as the state.
         """
         key = (
             tensor_layout(time),
@@ -506,17 +509,23 @@ class FlatField(QiecModel):
         time : torch.Tensor
             The time.
         state : torch.Tensor
-            The packed state, of shape ``(n,)``.
+            The state, flat unless the field preserves its shape.
         *parameters : torch.Tensor
             The parameters.
 
         Returns
         -------
         torch.Tensor
-            The packed result.
+            The result in the same representation as the state.
         """
-        result = self.function((time, self.layout.rebuild(state)), tuple(parameters))
-        return self.output.pack(result)
+        argument = state if self.shaped else self.layout.rebuild(state)
+        result = self.function((time, argument), tuple(parameters))
+        if not self.shaped:
+            return self.output.pack(result)
+        shape = self.output.shapes[0]
+        if isinstance(result, torch.Tensor) and result.shape == shape:
+            return result
+        return self.output.pack(result).reshape(shape)
 
 
 def output_layout(

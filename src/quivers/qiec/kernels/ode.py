@@ -10,10 +10,12 @@ reals or a record or product of them; the result is ``S[Fin m]`` for
 [`quivers.ode`][quivers.ode], where the methods, their step control,
 dense output, adjoint gradients and stochastic schemes are documented.
 
-The state is packed into one axis of numbers for the integrator (records
-in label order, products in order, tensors in row-major order) and
-unpacked for each call of the field, which every runtime compiles to a
-replay of its torch calls after the first call. The whole integration is
+The state is usually packed into one axis of numbers for the integrator
+and unpacked for each field call. Records follow label order, products
+follow component order, and tensors follow row-major order. Direct fixed
+RK4 can keep the shape of a tensor state throughout the integration.
+The runtime compiles a field to a replay of its torch calls after the
+first call. The whole integration is
 one opaque call of a traced graph, whose replay integrates again on the
 replayed operands and the field's parameters, the tensors its closure
 holds.
@@ -34,7 +36,14 @@ from quivers.ode._scalar_rk4 import scalar_rk4
 from quivers.ode.adjoint import odeint as integrate_ode
 from quivers.ode.delays import DelayedField
 from quivers.ode.sde import SCHEMES, StochasticMethod, sdeint as integrate_sde
-from quivers.ode.solvers import Field, Method, StepControl, tableau_named
+from quivers.ode.solvers import (
+    Field,
+    Method,
+    StepControl,
+    _integrate_rk4,
+    check_times,
+    tableau_named,
+)
 from quivers.ode.tableaus import EXPLICIT_TABLEAUS, ROSENBROCK_TABLEAUS
 from quivers.qiec.axes import product_components
 from quivers.qiec.effects import EMPTY_ROW
@@ -426,12 +435,6 @@ def _ode(call: KernelCall) -> KernelOutput:
     assert initial is not None
     flat, layout = flatten(initial)  # type: ignore[arg-type]
     times = _tensor(times_operand, "times").to(flat.dtype)
-    flat_field = FlatField(function=function, layout=layout, output=layout)
-    field: Field = flat_field
-    parameters = tuple(function.parameters)
-    if delays is not None:
-        field = DelayedField(field=field)
-        parameters = (*parameters, _tensor(delays, "delays").to(flat.dtype))
     options = call.options
     direct_rk4 = (
         delays is None
@@ -440,7 +443,17 @@ def _ode(call: KernelCall) -> KernelOutput:
         and options["substeps"] == 1
         and options["gradient"] == "direct"
     )
-    if direct_rk4 and flat.device.type == "cpu":
+    direct_cpu_rk4 = direct_rk4 and flat.device.type == "cpu"
+    shaped = direct_cpu_rk4 and layout.is_tensor and len(layout.shapes[0]) > 1
+    flat_field = FlatField(
+        function=function, layout=layout, output=layout, shaped=shaped
+    )
+    field: Field = flat_field
+    parameters = tuple(function.parameters)
+    if delays is not None:
+        field = DelayedField(field=field)
+        parameters = (*parameters, _tensor(delays, "delays").to(flat.dtype))
+    if direct_cpu_rk4 and not shaped:
         field = flat_field.direct_tensor_field() or flat_field
     scalar_program = (
         function.scalar_program
@@ -510,10 +523,14 @@ def _ode(call: KernelCall) -> KernelOutput:
                 rows = affine_rk4(start, at, matrix, offset)
                 if rows is not None:
                     return rows
-        return integrate_ode(field, start, at, tuple(held), method)
+        if shaped:
+            check_times(at)
+            return _integrate_rk4(field, start, at, held, stack_dim=0)
+        return integrate_ode(field, start, at, held, method)
 
-    rows = opaque_call(solve, flat, times, *parameters)
-    return _structured(layout.rebuild_rows(rows))
+    start = flat.reshape(layout.shapes[0]) if shaped else flat
+    rows = opaque_call(solve, start, times, *parameters)
+    return rows if shaped else _structured(layout.rebuild_rows(rows))
 
 
 def _structured(value: StructureValue) -> KernelOutput:
