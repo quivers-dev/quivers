@@ -8,14 +8,17 @@ from typing import cast
 import torch
 from torch import Tensor
 from torch.distributions import (
+    Cauchy,
     Distribution,
     Independent,
     MixtureSameFamily,
+    Normal,
     TransformedDistribution,
     constraints,
 )
 
-from quivers._positions import demand
+from quivers._positions import demand, evaluating
+from quivers._traced import recorded_true
 
 
 def _family_metadata(distribution):
@@ -360,6 +363,18 @@ def safe_log_prob(
         coordinate_active = valid.reshape(valid.shape + (1,) * dimensions)
         scores = safe_log_prob(distribution.base_dist, point, active=coordinate_active)
         return scores.sum(tuple(range(scores.ndim - dimensions, scores.ndim)))
+    # A successful scalar guard makes both masks identities. Other paths
+    # still replace infeasible points before differentiating the density.
+    if (
+        active is not None
+        and type(distribution) in (Normal, Cauchy)
+        and valid.numel() == 1
+        and valid.shape == point.shape
+        and point.device.type == "cpu"
+        and not evaluating()
+        and recorded_true(valid)
+    ):
+        return distribution.log_prob(point)
     safe = _interior_point(distribution, point)
     point_valid = valid.reshape(valid.shape + (1,) * len(distribution.event_shape))
     if distribution.event_shape:

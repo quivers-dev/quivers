@@ -60,8 +60,11 @@ from torch._ops import OpOverload
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.autograd.function import Function
 from torch.distributions import constraints
-from torch.overrides import TorchFunctionMode
-from torch.utils._python_dispatch import TorchDispatchMode
+from torch.overrides import TorchFunctionMode, _get_current_function_mode
+from torch.utils._python_dispatch import (
+    TorchDispatchMode,
+    _get_current_dispatch_mode_stack,
+)
 
 from quivers._aten_graph import RefusedRuns
 
@@ -1588,6 +1591,33 @@ _PATCH = threading.RLock()
 its own graphs within the recording, on the same thread."""
 _ACTIVE: list[_Recorder] = []
 _ORIGINAL_APPLY = Function.__dict__["apply"]
+
+
+def recorded_true(value: torch.Tensor) -> bool:
+    """Take a scalar true branch only when the recorder can guard it.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        A single Boolean entry.
+
+    Returns
+    -------
+    bool
+        Whether the recorder read true and will check the same value on replay.
+    """
+    mode = _get_current_function_mode()
+    return (
+        isinstance(mode, _Recorder)
+        and not mode.opaque
+        and type(value) is torch.Tensor
+        and not is_functorch_wrapped_tensor(value)
+        and all(
+            isinstance(dispatch, _Provenance)
+            for dispatch in _get_current_dispatch_mode_stack()
+        )
+        and bool(value)
+    )
 
 
 def known_lower_cholesky(value: torch.Tensor) -> bool:
