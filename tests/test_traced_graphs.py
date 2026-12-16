@@ -68,6 +68,39 @@ def test_replay_matches_function_and_gradient() -> None:
         assert torch.equal(traced_grad, eager_grad)
 
 
+def test_joint_replay_uses_the_layout_of_live_scale() -> None:
+    """A broadcast scale does not specialize the graph for independent scales."""
+    checked = loads(
+        """
+object Row : FinSet 4
+
+program model(scale : Real[Fin Row]) : Row -> Row
+    observe y : Row <- Normal(loc=0.0, scale=scale)
+    return y
+
+export model
+"""
+    )
+    program = cast(MonadicProgram, checked.morphism)
+    run = torch.zeros(1, dtype=torch.long)
+    y = torch.tensor([0.0, 1.0, 2.0, 3.0], dtype=torch.float64)
+    expanded = torch.tensor(0.7, dtype=y.dtype, requires_grad=True).expand(4)
+    scale = torch.tensor([1.0, 2.0, 0.3, 0.8], dtype=y.dtype, requires_grad=True)
+
+    for value in (expanded, scale, expanded, scale):
+        values = {"scale": value, "y": y}
+        actual = program.log_joint(run, values)
+        plan = joint_plan.compiled_joint(program, run, values)
+        assert isinstance(plan, joint_plan.JointPlan)
+        expected = plan.evaluate(run, values)[1]
+        assert torch.equal(actual, expected)
+        actual_gradient = torch.autograd.grad(actual.sum(), value, retain_graph=True)
+        expected_gradient = torch.autograd.grad(
+            expected.sum(), value, retain_graph=True
+        )
+        torch.testing.assert_close(actual_gradient, expected_gradient, atol=0, rtol=0)
+
+
 def test_failed_guard_raises_function_error() -> None:
     """A value outside the support traced for raises the function's error."""
     cache, owner = GraphCache(), _Owner()

@@ -70,8 +70,11 @@ T = TypeVar("T")
 type Leaf = torch.Tensor | int | float | bool | str | None | torch.dtype | torch.device
 """A value a traced function takes or returns at a leaf of its arguments."""
 
-type Layout = tuple[tuple[int, ...], torch.dtype, torch.device, bool]
-"""A tensor's shape, dtype, device, and whether it requires a gradient."""
+type ReplayLayout = tuple[tuple[int, ...] | torch.layout, bool]
+"""The strides or non-strided layout of a tensor and its gradient flag."""
+
+type Layout = tuple[tuple[int, ...], torch.dtype, torch.device, ReplayLayout]
+"""The shape, dtype, device, storage layout, and gradient flag of a tensor."""
 
 
 class TraceRefused(Exception):
@@ -2485,16 +2488,29 @@ def _checks(
             name, expected = truths[0]
             checks.append(f"if {'not ' if expected else ''}{name}:")
         else:
-            # Keep equality as a Boolean tensor until it is reduced to one
-            # scalar read so an enclosing ATen graph can guard the same truth.
-            stacked = ", ".join(name for name, _ in truths)
-            expected_values = torch.tensor([value for _, value in truths])
-            checks.append(
-                f"if not {recorder.constant(torch.all)}("
-                f"{recorder.constant(torch.eq)}("
-                f"{recorder.constant(torch.stack)}([{stacked}]), "
-                f"{recorder.constant(expected_values)})):"
-            )
+            # Keep the comparison as a Boolean tensor until one scalar read
+            # so an enclosing ATen graph can guard the same truth.
+            names = ", ".join(dict.fromkeys(name for name, _ in truths))
+            values = [value for _, value in truths]
+            if all(values):
+                checks.append(
+                    f"if not {recorder.constant(torch.all)}("
+                    f"{recorder.constant(torch.stack)}([{names}])):"
+                )
+            elif not any(values):
+                checks.append(
+                    f"if {recorder.constant(torch.any)}("
+                    f"{recorder.constant(torch.stack)}([{names}])):"
+                )
+            else:
+                stacked = ", ".join(name for name, _ in truths)
+                expected_values = torch.tensor(values)
+                checks.append(
+                    f"if not {recorder.constant(torch.all)}("
+                    f"{recorder.constant(torch.eq)}("
+                    f"{recorder.constant(torch.stack)}([{stacked}]), "
+                    f"{recorder.constant(expected_values)})):"
+                )
         checks.append("    raise _GuardFailed()")
     if guards:
         observed = ", ".join(name for name, _ in guards)
@@ -2542,8 +2558,28 @@ def _aliased_constant(
     return None
 
 
-def _layout(value: torch.Tensor) -> Layout:
-    """A tensor's layout.
+def replay_layout(value: torch.Tensor) -> ReplayLayout:
+    """The properties a replay must fix when it already fixes shape and dtype.
+
+    A trace may specialize views and read one entry of a broadcast axis
+    based on its zero stride. Those operations can differ at the same shape.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The tensor.
+
+    Returns
+    -------
+    ReplayLayout
+        Its strides (or its non-strided layout) and gradient flag.
+    """
+    layout = value.layout
+    return (value.stride() if layout == torch.strided else layout, value.requires_grad)
+
+
+def tensor_layout(value: torch.Tensor) -> Layout:
+    """A tensor's layout for replay.
 
     Parameters
     ----------
@@ -2553,9 +2589,9 @@ def _layout(value: torch.Tensor) -> Layout:
     Returns
     -------
     Layout
-        Its shape, dtype, device, and whether it requires a gradient.
+        Its shape, dtype, device, storage layout, and gradient flag.
     """
-    return (tuple(value.shape), value.dtype, value.device, value.requires_grad)
+    return (tuple(value.shape), value.dtype, value.device, replay_layout(value))
 
 
 def signature(args: tuple[object, ...], extra: Hashable = ()) -> Hashable:
@@ -2579,7 +2615,9 @@ def signature(args: tuple[object, ...], extra: Hashable = ()) -> Hashable:
     return (
         tree,
         tuple(
-            _layout(leaf) if isinstance(leaf, torch.Tensor) else (type(leaf), leaf)
+            tensor_layout(leaf)
+            if isinstance(leaf, torch.Tensor)
+            else (type(leaf), leaf)
             for leaf in leaves
         ),
         torch.is_grad_enabled(),
@@ -2786,8 +2824,9 @@ class GraphCache:
                 output = graph.call(tensors)
             except _Diverged:
                 continue
-            graphs.remove(graph)
-            graphs.append(graph)
+            if graph is not graphs[-1]:
+                graphs.remove(graph)
+                graphs.append(graph)
             return output
         result, traced = trace(fn, args, physical)
         if isinstance(traced, str):

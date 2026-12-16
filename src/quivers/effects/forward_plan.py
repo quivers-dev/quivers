@@ -30,13 +30,13 @@ from __future__ import annotations
 
 import math
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from typing import cast
 
 import torch
 
 from quivers._positions import map_runs
-from quivers._traced import GraphCache
+from quivers._traced import GraphCache, replay_layout, tensor_layout
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     PartsScoring,
@@ -448,31 +448,6 @@ def _cuda_devices(x: torch.Tensor, values: Mapping[str, torch.Tensor]) -> list[i
     return devices
 
 
-def _tensor_layouts(
-    tensors: Sequence[torch.Tensor],
-) -> tuple[tuple[tuple[int, ...], torch.dtype, torch.device, bool], ...]:
-    """What a recorded graph's replay fixes of each tensor it reads.
-
-    A graph replays the shapes, dtypes and devices it was recorded at,
-    and records gradients only for tensors that required them, so its
-    key holds each of these.
-
-    Parameters
-    ----------
-    tensors : Sequence[torch.Tensor]
-        The tensors a call reads.
-
-    Returns
-    -------
-    tuple[tuple[tuple[int, ...], torch.dtype, torch.device, bool], ...]
-        Each tensor's shape, dtype, device and whether it requires grad.
-    """
-    return tuple(
-        (tuple(tensor.shape), tensor.dtype, tensor.device, tensor.requires_grad)
-        for tensor in tensors
-    )
-
-
 _GRAPHS = GraphCache()
 """The traced graphs of the forward plans, by plan and layout."""
 
@@ -584,11 +559,11 @@ class ForwardPlan:
             *(fixed[label] for label in self._fixed),
         )
         # The prepared signature fixes these tensors' shapes, dtypes
-        # and devices. Only their gradient flags can vary within it.
+        # and devices. Their strides and gradient flags may vary.
         key = (
             torch.is_grad_enabled(),
             torch.get_default_dtype(),
-            tuple(tensor.requires_grad for tensor in tensors),
+            tuple(map(replay_layout, tensors)),
         )
         output, sites, _ = _GRAPHS.call_flat(self, key, self._flat, tensors)
         return output, sites
@@ -746,7 +721,7 @@ class ForwardPlan:
             layout,
             torch.is_grad_enabled(),
             torch.get_default_dtype(),
-            _tensor_layouts(tensors),
+            tuple(map(tensor_layout, tensors)),
         )
         output, sites, densities = _GRAPHS.call_flat(
             self, key, mapped, tensors, physical=True

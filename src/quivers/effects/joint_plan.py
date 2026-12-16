@@ -46,7 +46,7 @@ from typing import cast
 import torch
 
 from quivers._positions import evaluating
-from quivers._traced import GraphCache
+from quivers._traced import GraphCache, replay_layout
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.parameter_parts import (
     ParameterParts,
@@ -1122,20 +1122,29 @@ class JointPlan:
         if type(program) is MonadicProgram and vars(program).keys().isdisjoint(
             _STATE_VIEWS
         ):
-            modules = tuple(program.modules())
-            parameters = dict.fromkeys(
-                id(parameter)
-                for module in modules
-                for parameter in module._parameters.values()
-                if parameter is not None
-            )
-            buffers = dict.fromkeys(
-                id(buffer)
-                for module in modules
-                for buffer in module._buffers.values()
-                if buffer is not None
-            )
-            return (*map(id, modules), *parameters, *buffers)
+            modules: dict[int, None] = {}
+            parameters: dict[int, None] = {}
+            buffers: dict[int, None] = {}
+            pending: list[torch.nn.Module | None] = [program]
+            while pending:
+                module = pending.pop()
+                if module is None or id(module) in modules:
+                    continue
+                if (
+                    type(module).named_modules is not torch.nn.Module.named_modules
+                    or "named_modules" in vars(module)
+                ):
+                    break
+                modules[id(module)] = None
+                for parameter in module._parameters.values():
+                    if parameter is not None:
+                        parameters[id(parameter)] = None
+                for buffer in module._buffers.values():
+                    if buffer is not None:
+                        buffers[id(buffer)] = None
+                pending.extend(reversed(module._modules.values()))
+            else:
+                return (*modules, *parameters, *buffers)
         return (
             *(id(module) for module in program.modules()),
             *(id(tensor) for tensor in program.parameters()),
@@ -1753,11 +1762,14 @@ def _named_values(
     """
     if not program._return_labels:
         return intermediates
-    values = dict(intermediates)
+    values = None
     for label, name in zip(program._return_labels, program._return_vars, strict=True):
-        if label in values and name not in values:
+        given = intermediates if values is None else values
+        if label in given and name not in given:
+            if values is None:
+                values = dict(intermediates)
             values[name] = values[label]
-    return values
+    return intermediates if values is None else values
 
 
 def compiled_joint(
@@ -1880,11 +1892,11 @@ class _CompiledEvaluator:
             return plan.score(x, values, fixed)[1]
         tensors = (x, *values.values(), *(fixed[name] for name in plan._fixed_names))
         # The plan's signature already fixes the names, shapes, dtypes,
-        # and devices. Gradients and the program's parameters can vary.
+        # and devices. Strides, gradients, and program state can vary.
         key = (
             torch.is_grad_enabled(),
             torch.get_default_dtype(),
-            tuple(tensor.requires_grad for tensor in tensors),
+            tuple(map(replay_layout, tensors)),
             plan.state(),
         )
         return _JOINT_GRAPHS.call_flat(plan, key, plan._flat_score, tensors)
