@@ -88,6 +88,28 @@ class ComplexConstraint(constraints.Constraint):
     is_discrete = False
 
 
+class _ComplexNumber(ComplexConstraint):
+    """Finite complex numbers, one at a time."""
+
+    symbol = "complex_number"
+    event_dim = 0
+
+    def check(self, value: Tensor) -> Tensor:
+        """Whether each entry is a finite complex number.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The numbers.
+
+        Returns
+        -------
+        torch.Tensor
+            One truth value per entry.
+        """
+        return torch.isfinite(value) & value.is_complex()
+
+
 class _ComplexVector(ComplexConstraint):
     """Complex vectors with finite entries."""
 
@@ -215,6 +237,8 @@ class _ComplexLowerCholesky(ComplexConstraint):
         return lower & positive
 
 
+#: Finite complex numbers.
+complex_number = _ComplexNumber()
 #: Finite complex vectors.
 complex_vector = _ComplexVector()
 #: Finite complex symmetric matrices, such as a pseudo-covariance.
@@ -995,6 +1019,7 @@ __all__ = [
     "ComplexWishart",
     "complex_lower_cholesky",
     "ComplexConstraint",
+    "complex_number",
     "complex_symmetric",
     "complex_vector",
     "hermitian_positive_definite",
