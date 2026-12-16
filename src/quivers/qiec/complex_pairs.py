@@ -1031,8 +1031,26 @@ class _Builder:
         return self.select(refused, self.literal(0.0), self.literal(1.0))
 
     def modulus(self, a: Value, b: Value) -> Value:
-        """``sqrt(a^2 + b^2)``, bound once."""
-        return self.share(self.apply("sqrt", self.add(self.square(a), self.square(b))))
+        """The Euclidean norm of the real and imaginary coordinates.
+
+        Guard the square root's input at the origin so eager branch
+        differentiation returns the same zero subgradient as complex abs.
+
+        Parameters
+        ----------
+        a, b : Value
+            The real and imaginary coordinates.
+
+        Returns
+        -------
+        Value
+            The norm, bound once.
+        """
+        squared = self.share(self.add(self.square(a), self.square(b)))
+        zero = self.literal(0.0)
+        origin = self.share(self.apply("eq_real", squared, zero))
+        safe = self.select(origin, self.literal(1.0), squared)
+        return self.share(self.select(origin, zero, self.apply("sqrt", safe)))
 
     def argument(self, a: Value, b: Value, r: Value) -> Value:
         """The principal argument ``atan2(b, a)`` of ``a + i b`` of modulus ``r``.
@@ -1091,12 +1109,15 @@ def _sqrt(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
     """
     zero = builder.literal(0.0)
     r = builder.modulus(a, b)
+    left = builder.share(builder.apply("lt_real", a, zero))
+    below = builder.share(builder.apply("lt_real", b, zero))
+    # The selected component formula determines the derivative at zero.
+    magnitude_a = builder.select(left, builder.neg(a), a)
+    magnitude_b = builder.select(below, builder.neg(b), b)
     t = builder.share(
         builder.apply(
             "sqrt",
-            builder.mul(
-                builder.literal(0.5), builder.add(r, builder.apply("abs_real", a))
-            ),
+            builder.mul(builder.literal(0.5), builder.add(r, magnitude_a)),
         )
     )
     twice = builder.share(
@@ -1105,10 +1126,9 @@ def _sqrt(builder: _Builder, a: Value, b: Value) -> tuple[Value, Value]:
             builder.select(builder.apply("eq_real", t, zero), builder.literal(1.0), t),
         )
     )
-    left = builder.share(builder.apply("lt_real", a, zero))
-    signed = builder.select(builder.apply("lt_real", b, zero), builder.neg(t), t)
+    signed = builder.select(below, builder.neg(t), t)
     return (
-        builder.select(left, builder.div(builder.apply("abs_real", b), twice), t),
+        builder.select(left, builder.div(magnitude_b, twice), t),
         builder.select(left, signed, builder.div(b, twice)),
     )
 

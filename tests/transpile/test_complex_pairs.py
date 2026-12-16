@@ -180,6 +180,28 @@ def test_pymc_scores_every_complex_primitive_as_the_runtime_does(a: float) -> No
 
 
 @pytest.mark.usefixtures("float64_default")
+def test_pymc_differentiates_the_square_root_on_its_branch_cut() -> None:
+    """Use the tensor runtime's derivative of the selected principal branch."""
+    source = """object One : FinSet 1
+object Val : Real 1
+program p : One -> Val
+    let a <- sample Normal(loc=0.0, scale=2.0)
+    let root = sqrt(complex(-2.0, a))
+    let m = re(root) + im(root)
+    observe y <- Normal(loc=m, scale=1.0)
+    return y
+export p
+"""
+    expected, expected_gradient = _runtime(
+        source,
+        {"a": torch.zeros(1, dtype=DTYPE), "y": torch.tensor([1.5], dtype=DTYPE)},
+    )
+    score, gradient = _pymc_latent_score(source, 0.0)
+    assert score == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    assert gradient == pytest.approx(float(expected_gradient), rel=1e-10, abs=1e-10)
+
+
+@pytest.mark.usefixtures("float64_default")
 @pytest.mark.parametrize("signal", [_SIGNAL, 0.5 * _SIGNAL.flip(0)])
 def test_pymc_scores_the_fourier_transforms_as_the_runtime_does(
     signal: torch.Tensor,
