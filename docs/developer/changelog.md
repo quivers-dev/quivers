@@ -87,6 +87,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- A computation defined in the module takes precedence over a builtin of the same name in [computation calls](../reference/qvr/computations.md#calls-and-row-propagation), including direct operands. A pure expression reads its result through a computation binding.
 - `MixtureNormal` and `Mixture` share one component index among their weights, locations, scales, and components, so a number for `loc` or `scale` is the constant vector over the components the weights fix, and parameters over different numbers of components are refused when the module is checked.
 - The compiled runtime scores a family whose parameters are literals at Float64 when the scored value is Float64. Its literals were built at the default dtype (float32), which moved, for instance, the log normalizer of `HalfNormal(scale=1.0)` by `float32(log 2) - log 2` (1.9e-9) and other literal priors by up to 1e-7. Literal list parameters are read exactly.
 - `VonMises` in the compiled runtime takes its log normalizer from the exponentially scaled Bessel function, so it agrees with the reference machine to Float64 rounding; `torch.distributions.VonMises` approximates it to about 1e-7.

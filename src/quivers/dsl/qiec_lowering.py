@@ -109,7 +109,6 @@ from quivers.dsl.pure_builtins import (
     OPTION_BUILTINS,
     NEGATIONS,
     NUMERIC_PROMOTIONS,
-    PURE_BUILTINS,
     promoted_overload,
     RMS_NORM_EPS,
     SHAPE_BUILTINS,
@@ -741,6 +740,8 @@ def _call_operand(
     computations: Container[str],
     distributions: Container[str],
     macros: Container[str] = (),
+    *,
+    context: CheckContext | None = None,
 ) -> surface.LetExprCall | None:
     """Resolve a direct operand while preserving the value namespace.
 
@@ -750,6 +751,8 @@ def _call_operand(
         An argument in computation-call position.
     computations, distributions, macros
         The checked computation, constructor and lexical macro names in scope.
+    context
+        The checked value bindings when a typing context is available.
 
     Returns
     -------
@@ -762,10 +765,9 @@ def _call_operand(
     name = value.func
     if (
         name in computations
-        and name not in PURE_BUILTINS
+        and (context is None or context.local_type(name) is None)
         and name not in distributions
         and name not in macros
-        and name not in ("site", "traverse")
     ):
         return value
     return None
@@ -5243,6 +5245,13 @@ class _Elaborator(
                 return self._lower_macro_application(
                     macro, authored, scope, context, static_bindings, path, expected
                 )
+            if authored.func in self.computation_signatures:
+                self._fail(
+                    authored,
+                    f"{authored.func!r} is a computation; bind its result "
+                    f"with `let x <- {authored.func}(...)` before using it as a value",
+                    code="qiec-primitive",
+                )
             if authored.func in KERNEL_BUILTINS:
                 return self._lower_kernel_application(
                     authored, scope, context, static_bindings, path
@@ -6049,6 +6058,7 @@ class _Elaborator(
                 ),
             )
         if last is not None:
+            assert count is not None
             accumulator_value = (
                 result
                 if isinstance(result, Var | LiteralValue)
@@ -7129,13 +7139,6 @@ class _Elaborator(
                     f"builtin {authored.func!r} is available only to native eager "
                     "execution and has no checked QIEC lowering",
                     code="qiec-builtin:host-only",
-                )
-            if authored.func in self.computation_signatures:
-                self._fail(
-                    authored,
-                    f"{authored.func!r} is a computation, not a builtin; call it "
-                    f"with `let x <- {authored.func}(...)`",
-                    code="qiec-primitive",
                 )
             self._fail(
                 authored,
@@ -9758,6 +9761,7 @@ class _Elaborator(
                     self.computation_signatures,
                     self.distribution_families,
                     self._lambda_macros,
+                    context=context,
                 )
                 argument_path = (*path, position)
                 if application is None:
@@ -9837,7 +9841,12 @@ class _Elaborator(
             If the callee is undeclared, or the static arguments do not
             instantiate its telescope.
         """
-        if authored.callee == "traverse":
+        signature = self.computation_signatures.get(authored.callee)
+        if (
+            signature is None
+            and authored.callee == "traverse"
+            and context.local_type(authored.callee) is None
+        ):
             return self._lower_traverse(authored, scope, context, path, static_bindings)
         if _is_loop_statement(authored, self.computation_signatures, context):
             return self._lower_loop(authored, scope, context, path, static_bindings)
@@ -9846,7 +9855,6 @@ class _Elaborator(
         )
         if owned is not None:
             return owned
-        signature = self.computation_signatures.get(authored.callee)
         if signature is None and authored.callee in _CONTEXTUAL_LIFTS:
             return self._lower_contextual_rule(
                 authored, scope, context, path, static_bindings
@@ -9907,6 +9915,7 @@ class _Elaborator(
                 self.computation_signatures,
                 self.distribution_families,
                 self._lambda_macros,
+                context=context,
             )
             for value in authored.arguments
         )
@@ -10243,6 +10252,7 @@ class _Elaborator(
                 self.computation_signatures,
                 self.distribution_families,
                 self._lambda_macros,
+                context=body_context,
             )
             if call is None and isinstance(body_expr, surface.LetExprCall):
                 if (

@@ -826,7 +826,10 @@ registry, and both operands must have the same type: `+` is integer or real addi
 concatenation, `%` is integer only, `==` and `!=` compare integers, reals, Booleans, or strings, and
 `&&`, `||`, and `not` take Booleans. Integer division and remainder truncate toward zero on every
 target. The builtins `real`, `int`, `exp`, `log`, `sqrt`, `pow`, `abs`, `min`, and `max` resolve the same
-way. A tuple `(a, b)` builds a finite product, and `t[i]` with an integer literal selects a component. A
+way when the module defines no computation of that name. A computation of the same name
+is called in computation position, including as a direct operand of a computation call.
+A pure expression can read the result of a computation through a binding with `<-`.
+A tuple `(a, b)` builds a finite product, and `t[i]` with an integer literal selects a component. A
 list literal `[a, b, c]` is a `Tensor` whose leading dimension is its number of entries and whose entries
 share one type, so `[[1.0, 2.0], [3.0, 4.0]]` is a `Real[Fin 2, Fin 2]`, and a numeric list with any
 fractional entry is real. A family application such as `Normal(loc=mu, scale=1.0)` or

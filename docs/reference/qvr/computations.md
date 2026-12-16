@@ -188,6 +188,9 @@ computation may make, and the body determines how many it makes and in what orde
 A named computation can take other calls as direct operands. Each operand is evaluated once,
 from left to right, and the results are passed to the outer computation in that order. The
 caller must account for the residual rows of the operand calls as well as the outer call.
+When a computation defined in the module shares a name with a builtin, a direct call or
+operand of that name selects the definition. Bind the result with `let x <- f(...)` to
+use it inside a pure expression.
 The outer call's parameter type can fix static arguments for an operand call. Use a separate
 `<-` binding to write an operand call's static arguments explicitly. Calls inside a pure operator
 or collection expression follow the rules for [values](#built-in-values-and-distributions).
