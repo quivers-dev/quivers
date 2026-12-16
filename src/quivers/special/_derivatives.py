@@ -58,6 +58,12 @@ type BoundaryRule = Callable[
     [tuple[torch.Tensor, ...], MultiIndex], tuple[torch.Tensor, torch.Tensor]
 ]
 
+type NativeEvaluation = Callable[
+    [tuple[torch.Tensor, ...], bool], tuple[torch.Tensor, torch.Tensor | None]
+]
+"""A native value evaluator, optionally returning the first point derivative."""
+
+
 type Derivative = Callable[
     [MultiIndex, tuple[torch.Tensor, ...], torch.Tensor | None], torch.Tensor
 ]
@@ -148,7 +154,7 @@ def _interior_derivatives(
     if not differentiated:
         with torch.no_grad():
             base = (value or kernel)(arguments)
-            known = {zero: base}
+            known: dict[MultiIndex, torch.Tensor] = {zero: base}
             for index in needed:
                 known[index] = closed[index](arguments, base)
         return {index: known[index].detach() for index in indices}
@@ -170,10 +176,10 @@ def _interior_derivatives(
                     axis, parent = _parent(index)
                     groups.setdefault(parent, []).append((axis, index))
             for parent, children in groups.items():
-                value = known[parent]
-                if value.requires_grad:
+                parent_value = known[parent]
+                if parent_value.requires_grad:
                     gradients = torch.autograd.grad(
-                        value.sum(),
+                        parent_value.sum(),
                         [leaves[axis] for axis, _ in children],
                         create_graph=depth < deepest,
                         retain_graph=True,
@@ -181,7 +187,7 @@ def _interior_derivatives(
                         materialize_grads=True,
                     )
                 else:
-                    gradients = tuple(torch.zeros_like(value) for _ in children)
+                    gradients = tuple(torch.zeros_like(parent_value) for _ in children)
                 for (_, index), gradient in zip(children, gradients, strict=True):
                     known[index] = gradient
     return {index: known[index].detach() for index in indices}
@@ -256,6 +262,7 @@ def make_derivative_function(
     *,
     value: Kernel | None = None,
     closed: Mapping[MultiIndex, ClosedPartial] = _NO_CLOSED,
+    native_cpu: NativeEvaluation | None = None,
 ) -> Derivative:
     """Build the differentiable evaluator of every partial derivative.
 
@@ -286,6 +293,41 @@ def make_derivative_function(
         already computed.
     """
 
+    zero = (0,) * arity
+    point = (*zero[:-1], 1)
+
+    def evaluate(
+        indices: tuple[MultiIndex, ...], arguments: tuple[torch.Tensor, ...]
+    ) -> tuple[torch.Tensor, ...]:
+        """Evaluate one or more derivatives on the arguments' device.
+
+        Parameters
+        ----------
+        indices : tuple[MultiIndex, ...]
+            The derivative orders.
+        arguments : tuple[torch.Tensor, ...]
+            The broadcast arguments.
+
+        Returns
+        -------
+        tuple[torch.Tensor, ...]
+            One value for each requested order.
+        """
+        if (
+            native_cpu is not None
+            and arguments[0].device.type == "cpu"
+            and (indices == (zero,) or indices == (zero, point))
+        ):
+            dtype = arguments[0].dtype
+            arguments64 = tuple(
+                argument.detach().to(torch.float64) for argument in arguments
+            )
+            result, slope = native_cpu(arguments64, len(indices) == 2)
+            if slope is None:
+                return (result.to(dtype),)
+            return result.to(dtype), slope.to(dtype)
+        return evaluate_derivatives(kernel, boundary, indices, arguments, value, closed)
+
     def derivative(
         index: MultiIndex,
         arguments: tuple[torch.Tensor, ...],
@@ -296,9 +338,7 @@ def make_derivative_function(
         ):
             if known is not None:
                 return known
-            return evaluate_derivatives(
-                kernel, boundary, (index,), arguments, value, closed
-            )[0]
+            return evaluate((index,), arguments)[0]
         result: torch.Tensor = _Derivative.apply(index, known, *arguments)  # pyright: ignore[reportAssignmentType]
         return result
 
@@ -322,9 +362,7 @@ def make_derivative_function(
                 requested = (index,) + tuple(
                     _successor(index, position) for position in needed
                 )
-                values = evaluate_derivatives(
-                    kernel, boundary, requested, arguments, value, closed
-                )
+                values = evaluate(requested, arguments)
                 result = values[0] if known is None else known
                 following = dict(zip(needed, values[1:], strict=True))
             ctx.index = index  # type: ignore[attr-defined]

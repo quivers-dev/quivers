@@ -3,17 +3,18 @@
 Every function here broadcasts its arguments, evaluates in binary64 whatever
 the argument dtype, returns the arguments' promoted floating dtype, and has
 derivatives of every order in every argument. Arguments outside the domain
-give NaN, as in [`scipy.special`](https://docs.scipy.org/doc/scipy/reference/special.html);
-the checked QIEC primitives refuse them before evaluation.
+give NaN, as in [`scipy.special`](https://docs.scipy.org/doc/scipy/reference/special.html).
+The CPU dispatch kernels evaluate the value and its first point derivative
+in a single pass. The tensor expansions provide shape derivatives and
+higher derivatives on the input device.
 """
 
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 import torch
-
-from typing import Literal
 
 from quivers.special._beta import log_incomplete_beta
 from quivers.special._beta import log_prefactor as beta_log_prefactor
@@ -22,6 +23,7 @@ from quivers.special._derivatives import (
     ClosedPartial,
     Kernel,
     MultiIndex,
+    NativeEvaluation,
     make_derivative_function,
 )
 from quivers.special._elementary import log1mexp
@@ -31,12 +33,65 @@ from quivers.special._gamma import (
     log_incomplete_gamma,
 )
 from quivers.special._gamma import log_prefactor as gamma_log_prefactor
+from quivers.special._iterate import NonConvergence
+from quivers.special._native_incomplete import SpecialOperator, beta_cpu, gamma_cpu
 
 type GammaKind = Literal["p", "q", "log_p", "log_q"]
 """Which incomplete gamma function: ``P``, ``Q``, or a logarithm of one."""
 
 type BetaKind = Literal["i", "ic", "log_i", "log_ic"]
 """Which incomplete beta function: ``I``, ``1 - I``, or a logarithm of one."""
+
+
+def _native_evaluation(
+    operator: SpecialOperator, *, upper: bool, logarithm: bool
+) -> NativeEvaluation:
+    """Bind one tail of an incomplete function to the CPU evaluator.
+
+    Parameters
+    ----------
+    operator : SpecialOperator
+        The function's Torch dispatcher operation.
+    upper, logarithm : bool
+        Whether to evaluate the upper tail and whether to return a logarithm.
+
+    Returns
+    -------
+    NativeEvaluation
+        A CPU value and point-derivative evaluator.
+    """
+
+    def evaluate(
+        arguments: tuple[torch.Tensor, ...], density: bool
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Dispatch the selected tail on broadcast binary64 operands.
+
+        Parameters
+        ----------
+        arguments : tuple[torch.Tensor, ...]
+            The broadcast binary64 arguments.
+        density : bool
+            Whether the point derivative is requested.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor | None]
+            The value and, if requested, its point derivative.
+
+        Raises
+        ------
+        NonConvergence
+            If a native series or continued fraction does not converge.
+        """
+        try:
+            return operator(*arguments, upper, logarithm, density)
+        except RuntimeError as error:
+            prefix = "quivers special-function nonconvergence: "
+            if str(error).startswith(prefix):
+                raise NonConvergence(str(error).removeprefix(prefix)) from error
+            raise
+
+    return evaluate
 
 
 def _from_native(
@@ -288,6 +343,9 @@ _GAMMA = {
         2,
         value=_gamma_value(kind),
         closed={(0, 1): _gamma_density(kind)},
+        native_cpu=_native_evaluation(
+            gamma_cpu, upper=kind in ("q", "log_q"), logarithm=kind.startswith("log_")
+        ),
     )
     for kind in ("p", "q", "log_p", "log_q")
 }
@@ -471,6 +529,9 @@ _BETA = {
         _beta_boundary(kind),
         3,
         closed={(0, 0, 1): _beta_density(kind)},
+        native_cpu=_native_evaluation(
+            beta_cpu, upper=kind in ("ic", "log_ic"), logarithm=kind.startswith("log_")
+        ),
     )
     for kind in ("i", "ic", "log_i", "log_ic")
 }

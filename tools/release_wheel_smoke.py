@@ -1,4 +1,4 @@
-"""Exercise an installed Quivers wheel without parser compiler fallbacks."""
+"""Exercise the native assets of an installed Quivers wheel."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from quivers.dsl import Compiler
 from quivers.qiec import invoke_entry
 from quivers.qiec.numbers import host_value
 from quivers.modeling import Model
+from quivers.special import betainc, gammainc
 from quivers.transpile import available_targets, transpile
 
 
@@ -53,6 +54,12 @@ def main() -> None:
     if package.is_relative_to(project / "src"):
         raise SystemExit(f"smoke test imported the source checkout: {package}")
     _check_dependency_versions()
+    shape = torch.tensor(1.0, dtype=torch.float64)
+    point = torch.tensor([0.1, 0.5, 0.9], dtype=torch.float64)
+    torch.testing.assert_close(betainc(shape, shape, point), point, rtol=2e-15, atol=0)
+    torch.testing.assert_close(
+        gammainc(shape, point), -torch.expm1(-point), rtol=2e-15, atol=0
+    )
 
     def no_current_compiler() -> str:
         raise AssertionError("current parser attempted a source build")
