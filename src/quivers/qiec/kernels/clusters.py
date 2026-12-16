@@ -184,9 +184,10 @@ def label_components(
     # holding nodes r * nodes to r * nodes + nodes - 1, so the least index of
     # a component, less its row's offset, is its least node index in the row
     offsets = torch.arange(rows, dtype=torch.int64) * nodes
-    labels = torch.arange(rows * nodes, dtype=torch.int64)
+    # every node labels itself until a component gives it a lesser label
+    labels = torch.arange(nodes, dtype=torch.int64).repeat(rows)
     if edges == 0 or nodes == 0:
-        return (labels.reshape(rows, nodes) - offsets[:, None]).reshape(*batch, nodes)
+        return labels.reshape(*batch, nodes)
     mask = mask.expand(*batch, nodes).reshape(rows, nodes)
     if source.dim() == 1 and target.dim() == 1:
         row, edge = _shared_active_edges(mask, source, target)
@@ -203,13 +204,9 @@ def label_components(
     # only the edges between masked nodes join anything, so the rounds run
     # over them and the nodes they touch, numbered in increasing order so
     # that the least number in a component is its least node's
-    touched = torch.zeros(rows * nodes, dtype=torch.bool)
-    touched[first] = True
-    touched[second] = True
-    involved = touched.nonzero().squeeze(1)
-    number = torch.zeros(rows * nodes, dtype=torch.int64)
-    number[involved] = torch.arange(int(involved.shape[0]), dtype=torch.int64)
-    first, second = number[first], number[second]
+    involved = torch.unique(torch.cat((first, second)))
+    first = torch.searchsorted(involved, first)
+    second = torch.searchsorted(involved, second)
     least = torch.arange(int(involved.shape[0]), dtype=torch.int64)
     for _ in range(nodes + 1):
         ends = (least[first], least[second])
@@ -222,10 +219,8 @@ def label_components(
                 break
             hooked = jumped
         if torch.equal(hooked, least):
-            labels[involved] = involved[least]
-            return (labels.reshape(rows, nodes) - offsets[:, None]).reshape(
-                *batch, nodes
-            )
+            labels[involved] = involved[least] - involved // nodes * nodes
+            return labels.reshape(*batch, nodes)
         least = hooked
     raise KernelAbort(
         "cluster:iterations",
