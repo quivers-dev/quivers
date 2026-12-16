@@ -531,6 +531,7 @@ nav:
       - Scan: api/continuous/scan.md
       - Boundaries: api/continuous/boundaries.md
       - Flows: api/continuous/flows.md
+    - Special functions: api/special.md
     - DSL:
       - Overview: api/dsl/index.md
       - Parser: api/dsl/parser.md

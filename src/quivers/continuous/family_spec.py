@@ -74,10 +74,6 @@ _RAW_TRANSFORMS: dict[str, Callable[[torch.Tensor], torch.Tensor]] = {
 
 
 type ParamKind = Literal["scalar", "vector", "integer"]
-
-type LogDensity = Callable[..., torch.Tensor]
-"""A closed-form log density, ``(dist, value, *params) -> Tensor``, see
-`FamilySpec.log_density`."""
 """Per-parameter shape contract on the inline call side.
 
 * ``"scalar"`` — broadcasts across the codomain's last axis
@@ -90,6 +86,11 @@ type LogDensity = Callable[..., torch.Tensor]
   ``Binomial`` / ``NegativeBinomial`` / ``Multinomial``); the
   fixed-factory accepts a Python ``int``.
 """
+
+
+type LogDensity = Callable[..., torch.Tensor]
+"""A closed-form log density, ``(dist, value, *params) -> Tensor``, see
+`FamilySpec.log_density`."""
 
 
 def _validate_transform(value: str | Bijector) -> str | Bijector:
