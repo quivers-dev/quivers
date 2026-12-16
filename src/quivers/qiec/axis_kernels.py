@@ -314,7 +314,20 @@ class _CumulativeSum(torch.autograd.Function):
 
     @staticmethod
     def forward(value: torch.Tensor, dim: int) -> torch.Tensor:
-        """Use the native inclusive cumulative sum."""
+        """Use the native inclusive cumulative sum.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The operands of the cumulative sum.
+        dim : int
+            The axis of the sum, counted from the end.
+
+        Returns
+        -------
+        torch.Tensor
+            The inclusive cumulative sums along that axis.
+        """
         return torch.cumsum(value, dim=dim)
 
     @staticmethod
@@ -323,14 +336,37 @@ class _CumulativeSum(torch.autograd.Function):
         inputs: tuple[torch.Tensor, int],
         output: torch.Tensor,
     ) -> None:
-        """Retain only the scan axis for both derivatives."""
+        """Retain only the scan axis for both derivatives.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context used by the derivatives.
+        inputs : tuple of (torch.Tensor, int)
+            The operand and its scan axis.
+        output : torch.Tensor
+            The cumulative sums, unused by the derivatives.
+        """
         ctx.dim = inputs[1]  # type: ignore[attr-defined]
 
     @staticmethod
     def backward(  # type: ignore[override]
         ctx: torch.autograd.function.FunctionCtx, grad: torch.Tensor
     ) -> tuple[torch.Tensor, None]:
-        """Return the suffix sum of the cotangent."""
+        """Return the suffix sum of the cotangent.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding the scan axis.
+        grad : torch.Tensor
+            The incoming cotangent.
+
+        Returns
+        -------
+        tuple of (torch.Tensor, None)
+            The suffix sums and the absent derivative of the axis.
+        """
         dim: int = ctx.dim  # type: ignore[attr-defined]
         size = grad.shape[dim]
         if size > 1 and grad.stride(dim) == 0:
@@ -346,7 +382,22 @@ class _CumulativeSum(torch.autograd.Function):
     def jvp(  # type: ignore[override]
         ctx: torch.autograd.function.FunctionCtx, tangent: torch.Tensor, _dim: None
     ) -> torch.Tensor:
-        """Cumulatively sum the tangent along the same axis."""
+        """Cumulatively sum the tangent along the same axis.
+
+        Parameters
+        ----------
+        ctx : FunctionCtx
+            The context holding the scan axis.
+        tangent : torch.Tensor
+            The direction in the operand.
+        _dim : None
+            The absent direction in the axis.
+
+        Returns
+        -------
+        torch.Tensor
+            The inclusive cumulative sums of the direction.
+        """
         dim: int = ctx.dim  # type: ignore[attr-defined]
         return torch.cumsum(tangent, dim=dim)
 
