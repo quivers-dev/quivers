@@ -567,8 +567,6 @@ class PythonFunction(QiecModel):
         checked time-independent affine field.
     body_is_compiled
         Whether the runtime compiled the body to Torch operations.
-    diagonal_affine
-        Whether the compiled field body admits bounded diagonal-affine evaluation.
     """
 
     body: Callable[[StructureValue, tuple[torch.Tensor, ...]], StructureValue] = (
@@ -581,7 +579,6 @@ class PythonFunction(QiecModel):
     body_is_compiled: bool = dx.field(
         default=False, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    diagonal_affine: bool = dx.field(default=False, opaque=True, extras=OPAQUE_BY_VALUE)
 
     @property
     def parameters(self) -> tuple[torch.Tensor, ...]:
@@ -633,8 +630,6 @@ class CapturingFunction(QiecModel):
         checked time-independent affine field.
     body_is_compiled
         Whether the runtime compiled the body to Torch operations.
-    diagonal_affine
-        Whether the compiled field body admits bounded diagonal-affine evaluation.
     """
 
     body: Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue] = (
@@ -647,7 +642,6 @@ class CapturingFunction(QiecModel):
     body_is_compiled: bool = dx.field(
         default=False, opaque=True, extras=OPAQUE_BY_VALUE
     )
-    diagonal_affine: bool = dx.field(default=False, opaque=True, extras=OPAQUE_BY_VALUE)
 
     def __call__(self, argument: StructureValue) -> StructureValue:
         """Apply the function at its captured tensors.
@@ -677,7 +671,6 @@ class CapturingFunction(QiecModel):
             held=self.held,
             affine_parameters=self.affine_parameters,
             body_is_compiled=self.body_is_compiled,
-            diagonal_affine=self.diagonal_affine,
         )
 
     def _applied(

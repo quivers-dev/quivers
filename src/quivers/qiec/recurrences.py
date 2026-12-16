@@ -33,7 +33,6 @@ import torch
 from torch.func import jacfwd, jvp, vmap
 
 from quivers.qiec._models import QiecModel
-from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.terms import (
     Comprehension,
@@ -386,19 +385,6 @@ def recurrence_kind(body: Value, state: Local) -> RecurrenceKind | None:
     return None
 
 
-def diagonal_affine_field(body: Value, argument: Local) -> bool:
-    """Recognize an affine field in the rank-one state of ``(time, state)``."""
-    parts = product_components(argument.type)
-    if parts is None or len(parts) != 2 or parts[0] != REAL:
-        return False
-    state = Local(name=argument.name, type=parts[1])
-    classifier = _Classifier(state, log=False)
-    if classifier.rank != 1 or _rank(body) != 1:
-        return False
-    classifier.tuples[argument.name] = ("constant", "diagonal")
-    return classifier.of(body) in {"constant", "diagonal"}
-
-
 def scan_pays(
     kind: RecurrenceKind, extent: int, size: int, step_calls: int, collect: bool
 ) -> bool:
@@ -615,22 +601,6 @@ def constant_scalar_fold(
     )
 
 
-def diagonal_maps(
-    step: Callable[..., torch.Tensor],
-    zero: torch.Tensor,
-    wholes: tuple[torch.Tensor, ...],
-) -> _Map:
-    """Read each diagonal affine map's slope and intercept with a JVP."""
-
-    def tangent(*inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        pair = jvp(
-            lambda state: step(state, *inputs), (zero,), (torch.ones_like(zero),)
-        )
-        return cast(torch.Tensor, pair[1]), cast(torch.Tensor, pair[0])
-
-    return vmap(tangent)(*wholes)
-
-
 def run_recurrence(
     kind: RecurrenceKind,
     step: Callable[..., torch.Tensor],
@@ -686,7 +656,27 @@ def run_recurrence(
         "inputs": tuple(0 for _ in wholes),
     }
     if kind == "diagonal":
-        maps = diagonal_maps(flat, zero, wholes)
+
+        def tangent(*inputs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            """Compute the affine scalar step by differentiation at zero.
+
+            Parameters
+            ----------
+            *inputs : torch.Tensor
+                The non-state arguments for the current step.
+
+            Returns
+            -------
+            tuple[torch.Tensor, torch.Tensor]
+                The intercept and slope of the step.
+            """
+            pair = jvp(
+                lambda state: flat(state, *inputs), (zero,), (torch.ones_like(zero),)
+            )
+            return cast(torch.Tensor, pair[0]), cast(torch.Tensor, pair[1])
+
+        c, a = vmap(tangent, in_dims=batched["inputs"])(*wholes)
+        maps = (a, c)
     elif kind == "dense":
         a = vmap(jacfwd(flat), in_dims=batched["step"])(zero, *wholes)
         c = vmap(flat, in_dims=batched["step"])(zero, *wholes)

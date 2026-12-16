@@ -10131,7 +10131,6 @@ class _ProgramsMixin:
                         held=tuple(cast(torch.Tensor, read(env)) for read in captured),
                         affine_parameters=compiled.affine_parameters,
                         body_is_compiled=True,
-                        diagonal_affine=compiled.diagonal_affine,
                     )
 
                 return _function
