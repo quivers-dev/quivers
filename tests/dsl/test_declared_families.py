@@ -13,9 +13,13 @@ import statistics
 import pytest
 import torch
 
+from quivers._aten_graph import AtenGraph
+from quivers.continuous.programs import MonadicProgram
+from quivers.dsl import loads as load_qvr
 from quivers.dsl import lower_flat_to_qiec
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.effects.joint_plan import _JOINT_GRAPHS, JointPlan, compiled_joint
 from quivers.inference.prior import PriorDraws
 from quivers.modeling import Model
 from quivers.qiec import KernelError, QiecModule
@@ -160,6 +164,32 @@ def test_the_compiled_runtime_scores_a_declared_family_with_its_gradient() -> No
     assert float(gradient) == pytest.approx(
         -0.3 + sum(v - 0.3 for v in y) / 4.0, rel=1e-12
     )
+
+
+def test_the_compiled_runtime_replays_a_declared_family_on_its_plate() -> None:
+    """The declared density replays its mapped operations at fresh inputs."""
+    program = load_qvr(FAMILY + PROGRAMS.removesuffix("export draw\n")).morphism
+    assert isinstance(program, MonadicProgram)
+    y = torch.tensor([1.5, -0.25, 4.0], dtype=torch.float64)
+    x = torch.zeros(1, 1, dtype=torch.float64)
+    values = {"y": y, "mu": torch.zeros(1, dtype=torch.float64)}
+    with torch.no_grad():
+        plan = compiled_joint(program, x, values)
+        assert isinstance(plan, JointPlan)
+        for mu in (0.3, -0.2, 1.1):
+            values["mu"] = torch.tensor([mu], dtype=torch.float64)
+            actual = float(program.log_joint(x, values).sum())
+            expected = _normal(mu, 0.0, 1.0) + sum(
+                _normal(float(point), mu, 2.0) for point in y
+            )
+            assert actual == pytest.approx(expected, rel=1e-12)
+
+    (entry,) = _JOINT_GRAPHS.entries(plan).values()
+    assert isinstance(entry, str) and "maps a function over positions" in entry
+    replays = _JOINT_GRAPHS._refused.graphs(plan)
+    assert replays is not None
+    (graph,) = replays._graphs.values()
+    assert isinstance(graph, AtenGraph)
 
 
 def test_the_compiled_runtime_samples_a_declared_family_by_its_sampler() -> None:
