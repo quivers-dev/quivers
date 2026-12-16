@@ -171,6 +171,18 @@ def normalize_options(
     return tuple(KernelOption(name=name, value=values[name]) for name in sorted(values))
 
 
+def _arity_error(
+    spec: TensorKernelSpec, arities: frozenset[int], actual: int
+) -> KernelTypeError:
+    """The diagnostic for an operand count outside the kernel's arities."""
+    counts = " or ".join(str(count) for count in sorted(arities))
+    names = ", ".join(operand.name for operand in spec.operands)
+    return KernelTypeError(
+        f"kernel:{spec.name}:arity",
+        f"{spec.name} takes {counts} operands ({names}), not {actual}",
+    )
+
+
 def kernel_result_type(
     name: str,
     operands: tuple[TypeExpr, ...],
@@ -199,14 +211,9 @@ def kernel_result_type(
         options are not the normalized declared ones, or the rule refuses.
     """
     spec = kernel_spec(name)
-    if len(operands) not in spec.arities:
-        counts = " or ".join(str(count) for count in sorted(spec.arities))
-        raise KernelTypeError(
-            f"kernel:{name}:arity",
-            f"{name} takes {counts} operands "
-            f"({', '.join(operand.name for operand in spec.operands)}), not "
-            f"{len(operands)}",
-        )
+    arities = spec.arities
+    if len(operands) not in arities:
+        raise _arity_error(spec, arities, len(operands))
     normalized = normalize_options(
         spec, {option.name: option.value for option in options}
     )
@@ -409,7 +416,7 @@ def bound_kernel(
     settled here, once: the options are checked, completed with their
     defaults and read as host values, the implementation's call record is
     built and validated, and the order of the record outputs is fixed. The
-    returned function only fills the call record with the operands, runs
+    returned function checks the operand count, fills the call record, runs
     the implementation, and resolves conjugate and negative views. A kernel
     declared ``host`` runs through
     [`opaque_call`][quivers._traced.opaque_call], so a traced graph
@@ -426,7 +433,8 @@ def bound_kernel(
     -------
     Callable[..., KernelResult]
         A function of the operands, positionally in declared order, as
-        `run_kernel` returns.
+        `run_kernel` returns. It raises ``KernelTypeError`` when the
+        operand count is outside the declared arities.
 
     Raises
     ------
@@ -436,6 +444,7 @@ def bound_kernel(
     """
     spec = kernel_spec(name)
     options = host_options(normalize_options(spec, given), _literal_extent)
+    arities = spec.arities
     width = len(spec.operands)
     template = KernelCall(operands=(None,) * width, options=options)
     implementation = spec.implementation
@@ -449,16 +458,19 @@ def bound_kernel(
     kinds = tuple(operand.kind for operand in spec.operands)
 
     def call(*operands: HostOperand) -> KernelResult:
+        count = len(operands)
+        if count not in arities:
+            raise _arity_error(spec, arities, count)
         padded = tuple(
             _as_operand(operand)
             if kind == "tensor"
             else _as_function(operand)
             if kind == "function"
             else operand
-            for operand, kind in zip(operands, kinds, strict=False)
+            for operand, kind in zip(operands, kinds[:count], strict=True)
         )
-        if len(padded) < width:
-            padded = (*padded, *((None,) * (width - len(padded))))
+        if count < width:
+            padded = (*padded, *((None,) * (width - count)))
         # A kernel reading its operands on the host is one call of a traced
         # graph, replayed as a whole on the replayed operands.
         output = opaque_call(apply, *padded) if host else apply(*padded)

@@ -120,6 +120,26 @@ def test_bound_kernel_refuses_an_unknown_option_when_bound() -> None:
         bound_kernel("cholesky", {"upper": True})
 
 
+@pytest.mark.parametrize("count", (0, 2))
+def test_kernel_bindings_refuse_missing_or_surplus_operands(count: int) -> None:
+    operands = (torch.eye(2),) * count
+    for apply in (bound_kernel("cholesky", {}), eager_kernel("cholesky")):
+        with pytest.raises(
+            KernelTypeError, match=f"takes 1 operands .* not {count}"
+        ) as caught:
+            apply(*operands)
+        assert caught.value.code == "kernel:cholesky:arity"
+
+
+def test_bound_kernel_admits_an_omitted_optional_operand() -> None:
+    lfilter = bound_kernel("lfilter", {})
+    b = torch.tensor([0.5, 0.5], dtype=torch.float64)
+    a = torch.ones(1, dtype=torch.float64)
+    signal = torch.arange(5, dtype=torch.float64)
+    initial = torch.zeros(1, dtype=torch.float64)
+    torch.testing.assert_close(lfilter(b, a, signal), lfilter(b, a, signal, initial))
+
+
 def test_eager_kernel_reuses_one_binding_per_option_set() -> None:
     call = eager_kernel("triangular_solve")
     factor = torch.linalg.cholesky(_spd(3, 5))
