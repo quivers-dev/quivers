@@ -1099,11 +1099,13 @@ class Restrict(Measure):
             # side with probability one half whichever side it fell, so
             # the reflected base draw is a draw of the base conditioned on
             # the kept side. A restriction draws without gradient: the
-            # base's reparameterized draw is detached rather than made
-            # under a switch of the grad mode, which a recorded forward
-            # run would replay.
+            # base's reparameterized draw is detached, when it carries a
+            # gradient, rather than made under a switch of the grad mode,
+            # which a recorded forward run would replay.
             center, upward = fold
-            drawn = self.base.rsample(sample_shape).detach()
+            drawn = self.base.rsample(sample_shape)
+            if drawn.requires_grad:
+                drawn = drawn.detach()
             distance = (drawn - center.detach()).abs()
             return center.detach() + distance if upward else center.detach() - distance
         with torch.no_grad():
