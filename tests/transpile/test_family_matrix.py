@@ -204,6 +204,10 @@ def test_family_backend_cell(fixture: _load.Fixture, backend: str) -> None:
 
     if family == "Transformed":
         output = transpile(module, target=backend)
+        if backend == "pymc":
+            assert b"pymc.CustomDist(" in output
+            assert b"_jacobian" in output
+            return
         assert b"y_base" in output
         if backend == "stan":
             assert b"target+=sum(-log(y));" in b"".join(output.split())

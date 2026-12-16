@@ -57,6 +57,11 @@ def test_pushforward_observation_lowers_the_preimage_and_jacobian(
         assert caught.value.kinds == ["observe:computed:Normal:y_base"]
         return
     source = transpile(module, target=target).decode()
+    if target == "pymc":
+        assert "pymc.CustomDist(" in source
+        assert "_jacobian" in source
+        assert "y_base" not in source
+        return
     assert "y_base" in source
     if target == "stan":
         data = source.split("data {", 1)[1].split("}", 1)[0]

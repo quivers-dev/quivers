@@ -30,7 +30,7 @@ hole in it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from math import isfinite
 from typing import cast
 
@@ -152,11 +152,13 @@ from quivers.qiec.types import (
 )
 import didactic.api as dx
 
+from quivers.transpile._native_laws import native_pushforward_law
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._declared_draws import (
     BASE_LAWS,
     declared_family,
     declared_log_density,
+    native_declared_law,
 )
 from quivers.transpile._pushforwards import (
     LinkMaps,
@@ -205,6 +207,7 @@ from quivers.transpile.ir import (
     IRDataInput,
     IRDeterministic,
     IRMarginalize,
+    IRNativeLaw,
     IRNode,
     IRObserve,
     IRQiecValueExpr,
@@ -659,11 +662,21 @@ class _ProgramWalk:
         """
         declared = declared_family(self.planner.module, distribution.name)
         if declared is not None:
-            yield from self._declared_sample(declared, distribution, name, binder)
+            if self.planner.target == "pymc":
+                yield from self._native_declared_site(
+                    declared, distribution, name, binder
+                )
+            else:
+                yield from self._declared_sample(declared, distribution, name, binder)
             return
         parts = pushforward_parts(distribution, self.planner.families)
         if parts is not None:
-            yield from self._pushforward_sample(*parts, distribution, name, binder)
+            if self.planner.target == "pymc":
+                yield from self._native_pushforward_site(
+                    *parts, distribution, name, binder
+                )
+            else:
+                yield from self._pushforward_sample(*parts, distribution, name, binder)
             return
         family, args, arg_names, plate, constraint = self._distribution(
             distribution, name
@@ -730,6 +743,173 @@ class _ProgramWalk:
                 value=positions(point, self.planner.cards, self.planner.target),
                 integral=True,
             ),
+        )
+
+    def _native_declared_site(
+        self,
+        declared: DeclaredFamily,
+        distribution: DistributionValue,
+        name: str,
+        binder: Local | None,
+    ) -> Iterator[IRNode]:
+        """Keep a declared law intact for a target with native callbacks.
+
+        Parameters
+        ----------
+        declared : DeclaredFamily
+            The declaration that defines the law.
+        distribution : DistributionValue
+            The law's actual arguments and plate.
+        name : str
+            The sampled or observed name.
+        binder : Local | None
+            The local a latent binds, or no binder for an observation.
+
+        Yields
+        ------
+        IRNode
+            The argument bindings and the complete law at the site.
+        """
+        law = native_declared_law(
+            self.planner.preparation.projection, declared, self.planner.target
+        )
+        yield from self._native_site(
+            law,
+            distribution,
+            name,
+            binder,
+            dict(distribution.arguments),
+            declared.contract.parameter_names,
+        )
+
+    def _native_pushforward_site(
+        self,
+        base: DistributionValue,
+        links: tuple[BijectorValue, ...],
+        distribution: DistributionValue,
+        name: str,
+        binder: Local | None,
+    ) -> Iterator[IRNode]:
+        """Keep the forward map and exact change of variables of a law.
+
+        Parameters
+        ----------
+        base : DistributionValue
+            The base law.
+        links : tuple[BijectorValue, ...]
+            Its chain of bijections, in forward order.
+        distribution : DistributionValue
+            The construction of the outer law.
+        name : str
+            The sampled or observed site.
+        binder : Local | None
+            The local a latent binds, or no binder for an observation.
+
+        Yields
+        ------
+        IRNode
+            The argument bindings and target-native site.
+        """
+        planned = native_pushforward_law(
+            self.planner.module,
+            self.planner.families,
+            base,
+            links,
+            distribution,
+            self.floater.fresh(f"{name}_law"),
+            self.floater,
+            self.planner.callees,
+            self.planner.target,
+        )
+        names = tuple(f"parameter_{index}" for index in range(len(planned.arguments)))
+        yield from self._native_site(
+            planned.law,
+            distribution,
+            name,
+            binder,
+            dict(zip(names, planned.arguments, strict=True)),
+            names,
+        )
+
+    def _native_site(
+        self,
+        law: IRNativeLaw,
+        distribution: DistributionValue,
+        name: str,
+        binder: Local | None,
+        parameters: Mapping[str, Value],
+        names: tuple[str, ...],
+    ) -> Iterator[IRNode]:
+        """Bind arguments and retain a checked law at its target site.
+
+        Parameters
+        ----------
+        law : IRNativeLaw
+            Checked density, sampler and intrinsic parameter ranks.
+        distribution : DistributionValue
+            The outer QIEC construction, which fixes the plate.
+        name : str
+            The sampled or observed name.
+        binder : Local | None
+            The local a latent binds, or no binder for an observation.
+        parameters : Mapping[str, Value]
+            The values the helper receives.
+        names : tuple[str, ...]
+            The argument order.
+
+        Yields
+        ------
+        IRNode
+            The argument bindings followed by the target-native site.
+        """
+        explicit = tuple(_axis_dim(axis) for axis in distribution.plate.event)
+        event_rank = law.event_rank
+        promoted = len(explicit) - event_rank
+        event = explicit[promoted:] if promoted >= 0 else explicit
+        if len(event) != event_rank:
+            element = sampled_element(distribution.result_type)
+            if element is not None:
+                event = _typed_dims(element, ())[-event_rank:]
+        plate = self._broadcast_axes(
+            Plate(
+                event_dims=event,
+                batch_dims=(
+                    *(_axis_dim(axis) for axis in distribution.plate.batch),
+                    *explicit[: max(promoted, 0)],
+                ),
+            ),
+            distribution,
+        )
+        args = tuple(
+            self._arg(parameters[head], name, head, plate, "") for head in names
+        )
+        yield from self._flush_heads()
+        if binder is None:
+            yield IRObserve(
+                name=name,
+                family=distribution.name,
+                args=args,
+                arg_names=names,
+                constraint=law.support,
+                plate=plate,
+                via=None,
+                native_law=law,
+            )
+            return
+        self.bound_plates[name] = plate
+        self.ctx.bound_kinds[name] = "sample"
+        self.axes[name] = _dim_names(plate)
+        if binder.name != name:
+            self.bound_plates[binder.name] = plate
+            self.axes[binder.name] = self.axes[name]
+        yield IRSample(
+            name=name,
+            family=distribution.name,
+            args=args,
+            arg_names=names,
+            constraint=law.support,
+            plate=plate,
+            native_law=law,
         )
 
     def _declared_sample(
@@ -900,8 +1080,16 @@ class _ProgramWalk:
                 [f"declared-law:index-map:{sampleable.name}"],
             )
         if declared is not None:
+            if self.planner.target == "pymc":
+                return self._native_declared_site(
+                    declared, sampleable, value.local.name, None
+                )
             return self._declared_observation(declared, sampleable, value, binder)
         if parts is not None:
+            if self.planner.target == "pymc":
+                return self._native_pushforward_site(
+                    *parts, sampleable, value.local.name, None
+                )
             return self._pushforward_observation(*parts, sampleable, value, binder)
         return self._family_observation(sampleable, value, via)
 

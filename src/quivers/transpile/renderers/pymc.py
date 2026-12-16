@@ -59,6 +59,8 @@ from quivers.transpile.renderers._python_helpers import (
 )
 from quivers.transpile.family_meta import FAMILY_META, FamilyMeta
 from quivers.transpile.ir import (
+    CSPositive,
+    CSUnitInterval,
     ConstraintSpec,
     Dim,
     DimDynamic,
@@ -98,6 +100,7 @@ from quivers.transpile.renderers._base import (
 from quivers.transpile.renderers._qiec import (
     emit_call_python,
     graft_python_statements,
+    pymc_native_law_definitions,
     qiec_helper_families_used,
     render_computations_dynamic,
 )
@@ -271,6 +274,11 @@ class PyMCRenderer(RendererBase):
         py.e("mod", fn, "child_of")
 
         render_computations_dynamic(sb, ir, target=self.target, root="mod")
+        native_definitions = pymc_native_law_definitions(ir)
+        if native_definitions:
+            graft_python_statements(
+                sb, native_definitions, "mod", prefix="qvr_native_laws"
+            )
         return sb.build()
 
     # ----- coord dict construction -----
@@ -485,6 +493,9 @@ class PyMCRenderer(RendererBase):
             observed under a family PyMC spells through a helper with no
             unregistered form.
         """
+        if node.native_law is not None:
+            self._emit_native_law(ctx, node, observed_name)
+            return
         computed = observed_name is not None and observed_name not in {
             item.name for item in ctx.ir.inputs
         }
@@ -620,6 +631,87 @@ class PyMCRenderer(RendererBase):
             stmt = ctx.py.v(ctx.py.fresh("es"), "expression_statement")
             ctx.py.e(stmt, rhs, "child_of")
         ctx.py.e(ctx.with_body, stmt, "child_of")
+
+    def _emit_native_law(
+        self, ctx: _PyMCCtx, node: IRSample | IRObserve, observed_name: str | None
+    ) -> None:
+        """Register a law's exact density and declared symbolic sampler.
+
+        Parameters
+        ----------
+        ctx : _PyMCCtx
+            The renderer's schema and scope.
+        node : IRSample | IRObserve
+            The law's site and its applied parameters.
+        observed_name : str | None
+            The name of the data observed, or no name for a latent.
+
+        A computed observation contributes the checked density as a potential.
+        """
+        law = node.native_law
+        assert law is not None
+        py = ctx.py
+        name = law.helper_name
+        args = tuple(self._render_arg(ctx, argument) for argument in node.args)
+        if observed_name is not None and observed_name not in {
+            item.name for item in ctx.ir.inputs
+        }:
+            score = call(
+                py,
+                identifier(py, f"{name}_logp"),
+                positional=(identifier(py, observed_name), *args),
+            )
+            density = call(
+                py, attribute(py, ("pymc", "math", "sum")), positional=(score,)
+            )
+            potential = call(
+                py,
+                attribute(py, ("pymc", "Potential")),
+                positional=(string_literal(py, f"{node.name}_logp"), density),
+            )
+            statement = py.v(py.fresh("es"), "expression_statement")
+            py.e(statement, potential, "child_of")
+            py.e(ctx.with_body, statement, "child_of")
+            return
+        signature_args = []
+        for index, rank in enumerate(law.parameter_ranks):
+            axes = ",".join(f"p{index}_{axis}" for axis in range(rank))
+            signature_args.append(f"({axes})")
+        event = ",".join(f"e{axis}" for axis in range(law.event_rank))
+        signature = f"{','.join(signature_args)}->({event})"
+        keywords = [
+            ("logp", identifier(py, f"{name}_logp")),
+            ("signature", string_literal(py, signature)),
+        ]
+        if law.sampler is not None:
+            keywords.append(("dist", identifier(py, f"{name}_dist")))
+        if node.constraint.to_constraint().is_discrete:
+            keywords.append(("dtype", string_literal(py, "int64")))
+        dims = self._dims_tuple(py, node.plate)
+        if dims is not None:
+            keywords.append(("dims", dims))
+        if observed_name is not None:
+            keywords.append(("observed", identifier(py, observed_name)))
+        elif isinstance(law.support, CSPositive | CSUnitInterval):
+            transform = "log" if isinstance(law.support, CSPositive) else "logodds"
+            keywords.append(
+                (
+                    "transform",
+                    attribute(py, ("pymc", "distributions", "transforms", transform)),
+                )
+            )
+        value = call(
+            py,
+            attribute(py, ("pymc", "CustomDist")),
+            positional=(string_literal(py, node.name), *args),
+            keyword=tuple(keywords),
+        )
+        if observed_name is None:
+            statement = assignment(py, lhs_name=node.name, rhs=value)
+        else:
+            statement = py.v(py.fresh("es"), "expression_statement")
+            py.e(statement, value, "child_of")
+        py.e(ctx.with_body, statement, "child_of")
 
     def _emit_geometric(
         self,

@@ -40,7 +40,13 @@ from torch.distributions.constraints import Constraint
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprNode,
 )
-from quivers.transpile.qiec_ir import IRQiecId, IRQiecModule, IRQiecStatic, IRQiecValue
+from quivers.transpile.qiec_ir import (
+    IRQiecId,
+    IRQiecModule,
+    IRQiecNamedComputation,
+    IRQiecStatic,
+    IRQiecValue,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -1077,6 +1083,40 @@ class IRDataInput(IRNode):
     kind: Literal["data_input"] = "data_input"
 
 
+class IRNativeLaw(dx.Model):
+    """A law whose density and sampler are checked module computations.
+
+    Parameters
+    ----------
+    density : IRQiecNamedComputation
+        Takes the law's parameters followed by a point and returns its
+        log density at one point.
+    sampler : IRQiecNamedComputation | None
+        Takes the same parameters and draws one point, when the law
+        defines a sampling computation.
+    adjustment : IRQiecNamedComputation | None
+        The inverse log-Jacobian for a pushforward, at the point scored.
+    support : ConstraintSpec
+        The support of one point.
+    parameter_ranks : tuple[int, ...]
+        The intrinsic rank of each parameter, after any replication axes.
+    event_rank : int
+        The intrinsic rank of one point.
+    """
+
+    density: IRQiecNamedComputation
+    sampler: IRQiecNamedComputation | None = None
+    adjustment: IRQiecNamedComputation | None = None
+    support: ConstraintSpec
+    parameter_ranks: tuple[int, ...]
+    event_rank: int
+
+    @property
+    def helper_name(self) -> str:
+        """The collision-free prefix shared by the target's law functions."""
+        return f"qvr_law_{self.density.id.digest[:20]}"
+
+
 class IRSample(IRNode):
     """A latent draw."""
 
@@ -1086,6 +1126,7 @@ class IRSample(IRNode):
     arg_names: tuple[str, ...]
     constraint: ConstraintSpec
     plate: Plate
+    native_law: IRNativeLaw | None = None
     kind: Literal["sample"] = "sample"
 
 
@@ -1099,6 +1140,7 @@ class IRObserve(IRNode):
     constraint: ConstraintSpec
     plate: Plate
     via: str | None
+    native_law: IRNativeLaw | None = None
     kind: Literal["observe"] = "observe"
 
 
@@ -1203,6 +1245,29 @@ class IRProgram(dx.Model):
     cards: dict[str, int] = dx.Field(default_factory=dict)
 
 
+def native_laws(body: tuple[IRNode, ...]) -> tuple[IRNativeLaw, ...]:
+    """Find the distinct target-native laws a plan uses.
+
+    Parameters
+    ----------
+    body : tuple[IRNode, ...]
+        The plan, whose marginal scopes may contain native laws.
+
+    Returns
+    -------
+    tuple[IRNativeLaw, ...]
+        One law per helper name, in order of first use.
+    """
+    found: dict[str, IRNativeLaw] = {}
+    for node in body:
+        if isinstance(node, IRSample | IRObserve) and node.native_law is not None:
+            found.setdefault(node.native_law.helper_name, node.native_law)
+        elif isinstance(node, IRMarginalize):
+            for law in native_laws(node.scope):
+                found.setdefault(law.helper_name, law)
+    return tuple(found.values())
+
+
 __all__ = [
     "CSBoolean",
     "CSCorrCholesky",
@@ -1237,6 +1302,8 @@ __all__ = [
     "IRDataInput",
     "IRDeterministic",
     "IRMarginalize",
+    "IRNativeLaw",
+    "native_laws",
     "IRNode",
     "IRObserve",
     "IRProgram",

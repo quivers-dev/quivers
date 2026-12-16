@@ -43,11 +43,14 @@ from quivers.transpile._builtin_spellings import (
     spell_builtin,
 )
 from quivers.transpile.ir import (
+    CSPositive,
+    CSUnitInterval,
     IRCall,
     IRMarginalize,
     IRNode,
     IRProgram,
     IRQiecValueExpr,
+    native_laws,
 )
 from quivers.transpile.renderers._python_helpers import (
     PyCtx,
@@ -219,9 +222,17 @@ def render_computations_dynamic(
         If the target lacks a capability a computation needs.
     """
     module = ir.module
+    public_target = qiec_target_name(target)
+    if public_target == "pymc":
+        computations = {item.id.text: item for item in module.computations}
+        for law in native_laws(ir.body):
+            computations.setdefault(law.density.id.text, law.density)
+            for member in (law.sampler, law.adjustment):
+                if member is not None:
+                    computations.setdefault(member.id.text, member)
+        module = module.with_(computations=tuple(computations.values()))
     if not _runtime_computations(module):
         return
-    public_target = qiec_target_name(target)
     diagnostics = analyze_qiec_capabilities(module, public_target)
     if diagnostics:
         raise UnsupportedConstruct(
@@ -1648,6 +1659,10 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
 
     for named in _runtime_computations(module):
         computation(named.body)
+    for law in native_laws(ir.body):
+        for member in (law.density, law.sampler, law.adjustment):
+            if member is not None:
+                computation(member.body)
     for handler in module.handlers:
         if handler.implementation != "authored":
             continue
@@ -1891,6 +1906,69 @@ def _branch_static(rendered: str, identifier: str) -> str:
     if "_" in identifier:
         replacement = identifier.replace("static", "branch_static", 1)
     return re.sub(pattern, replacement, rendered)
+
+
+def pymc_native_law_definitions(ir: IRProgram) -> str:
+    """Define PyMC CustomDist callbacks that run the checked law members.
+
+    Parameters
+    ----------
+    ir : IRProgram
+        The plan and its canonical random operation.
+
+    Returns
+    -------
+    str
+        The density and optional symbolic sampler callbacks. The sampler
+        draws unregistered random variables and uses the size PyMC gives
+        the custom distribution.
+    """
+    definitions: list[str] = []
+    laws = native_laws(ir.body)
+    if any(law.sampler is not None for law in laws):
+        definitions.append(
+            "def qvr_native_law_draw(request, size):\n"
+            "    _, law = request['arguments']\n"
+            "    offset = None\n"
+            "    if isinstance(law, _QvrQiecShifted):\n"
+            "        law, offset = law.distribution, law.offset\n"
+            "    shape = pymc.distributions.shape_utils\n"
+            "    draw = law if shape.rv_size_is_none(size) else shape.change_dist_size(law, size)\n"
+            "    return draw if offset is None else draw - offset\n"
+        )
+    for law in laws:
+        name = law.helper_name
+        density = f"{_function_name(law.density)}(*params, value)"
+        if law.adjustment is not None:
+            density += f" + {_function_name(law.adjustment)}(*params, value)"
+        if isinstance(law.support, CSPositive):
+            comparison = ">" if law.support.strict else ">="
+            density = f"pymc.math.switch(value {comparison} 0, {density}, -np.inf)"
+        elif isinstance(law.support, CSUnitInterval):
+            density = (
+                f"pymc.math.switch((value >= 0) & (value <= 1), {density}, -np.inf)"
+            )
+        definitions.append(f"def {name}_logp(value, *params):\n    return {density}\n")
+        if law.sampler is not None:
+            sample_operation, _ = canonical_operations(ir.module)
+            instances = tuple(
+                entry.instance.text for entry in law.sampler.type.effects.entries
+            )
+            handlers = ", ".join(
+                f"{(instance, sample_operation)!r}: "
+                "lambda request: qvr_native_law_draw(request, size)"
+                for instance in instances
+            )
+            sampler = _function_name(law.sampler)
+            parameters = tuple(
+                f"parameter_{index}" for index in range(len(law.parameter_ranks))
+            )
+            arguments = "".join(f"{parameter}, " for parameter in parameters)
+            definitions.append(
+                f"def {name}_dist({', '.join((*parameters, 'size'))}):\n"
+                f"    return {sampler}({arguments}qiec_operations={{{handlers}}})\n"
+            )
+    return "\n".join(definitions)
 
 
 def _case_metadata(node: IRQiecCase) -> dict[str, object]:
@@ -3919,6 +3997,7 @@ __all__ = [
     "emit_call_python",
     "graft_python_statements",
     "python_call_source",
+    "pymc_native_law_definitions",
     "python_operations_source",
     "render_computations_dynamic",
     "render_computations_static",

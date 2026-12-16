@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping
 import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.continuous.declared_laws import support_constraint
 from quivers.qiec.declared_families import DeclaredFamily
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.terms import DistributionValue, LiteralValue, Local, Value
@@ -39,6 +40,8 @@ from quivers.transpile._pure_calls import (
     replace_locals,
 )
 from quivers.transpile._pushforwards import apply
+from quivers.transpile.ir import IRNativeLaw, from_constraint
+from quivers.transpile.qiec_ir import IRQiecModule
 
 
 class BaseLaw(dx.Model):
@@ -194,6 +197,51 @@ def _member(module: QiecModule, family: DeclaredFamily, role: str) -> NamedCompu
     return next(item for item in module.computations if item.id == identity)
 
 
+def native_declared_law(
+    module: IRQiecModule, family: DeclaredFamily, target: str
+) -> IRNativeLaw:
+    """Read the checked computations that implement a declared law.
+
+    Parameters
+    ----------
+    module : IRQiecModule
+        The module's structural IR.
+    family : DeclaredFamily
+        The declaration owning the computations.
+    target : str
+        The requesting target, for capability diagnostics.
+
+    Returns
+    -------
+    IRNativeLaw
+        Its density, optional sampler, and intrinsic ranks.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the target needs concrete static arguments for this law.
+    """
+    if family.telescope:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"declared-law:static-binders:{family.name}"]
+        )
+    members = {
+        computation.id.digest: computation for computation in module.computations
+    }
+    density = family.member("log_density")
+    assert density is not None
+    sampler = family.member("sample")
+    return IRNativeLaw(
+        density=members[density.digest],
+        support=from_constraint(support_constraint(family.contract.support)),
+        sampler=None if sampler is None else members[sampler.digest],
+        parameter_ranks=tuple(
+            parameter.rank for parameter in family.contract.parameters
+        ),
+        event_rank=family.contract.event_rank,
+    )
+
+
 def declared_log_density(
     module: QiecModule,
     family: DeclaredFamily,
@@ -264,4 +312,5 @@ __all__ = [
     "BaseLaw",
     "declared_family",
     "declared_log_density",
+    "native_declared_law",
 ]
