@@ -200,6 +200,25 @@ def test_swapped_branches_miss_the_pinned_joint() -> None:
     assert joint != pytest.approx(float(_joint(_V[0], _S[0], _Y[0])), rel=1e-3)
 
 
+def test_select_promotes_an_integer_branch_to_real() -> None:
+    """An integer branch broadcasts into the selected Real vector."""
+    source = """object Row : FinSet 1
+program p(v : Real[Fin 3]) : Row -> Row
+    let selected = select(v > 0.0, v, 0)
+    return selected
+export p
+"""
+    program = loads(source)
+    value = torch.tensor([-0.5, 1.0, -2.0])
+    expected = torch.where(value > 0, value, 0)
+    actual = program.morphism.rsample(torch.zeros(1, 1), observations={"v": value})
+    assert isinstance(actual, torch.Tensor)
+    torch.testing.assert_close(actual.reshape(expected.shape), expected, rtol=0, atol=0)
+    reference = program.run("p", data={"v": _nested(value)}).value
+    assert isinstance(reference, torch.Tensor) and reference.is_floating_point()
+    torch.testing.assert_close(reference, expected.to(reference), rtol=0, atol=0)
+
+
 _REFUSALS = """
 object Row : FinSet 1
 object H : FinSet 4
@@ -218,7 +237,6 @@ export p
     ("let", "fragment"),
     [
         ("let z = select(v, v, 0.0)", "not defined at (Real, Real, Real)"),
-        ("let z = select(v > 0.0, v, 0)", "not defined at (Bool, Real, Int)"),
         ("let z = select(v > 0.0, v)", "not defined at (Bool, Real)"),
         ("let z = select(v > 0.0, v, w)", "tensors of differing shapes"),
         ("let z = real(true, 1.0)", "not defined at (Bool, Real)"),

@@ -236,13 +236,13 @@ export p
     [
         (
             "let z = matmul(W, u)",
-            "of extent 3, against the first axis of its second, of extent 2",
+            "of extent 3, against its second argument's contracted axis, of extent 2",
             12,
         ),
         ("let z = matmul(W, s)", "takes a Real tensor at argument 2, not Real", 22),
         (
             "let z = matmul(x, W)",
-            "of extent 3, against the first axis of its second, of extent 2",
+            "of extent 3, against its second argument's contracted axis, of extent 2",
             12,
         ),
         ("let z = matmul(W)", "matmul(a, b)", 12),
