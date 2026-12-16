@@ -44,7 +44,18 @@ _scalar_adjoint = cast(
 
 
 def _ordinary(tensor: torch.Tensor) -> bool:
-    """Whether native reads see this tensor's logical binary64 coordinates."""
+    """Check whether native reads see a tensor's logical coordinates.
+
+    Parameters
+    ----------
+    tensor
+        The tensor the native operator would read.
+
+    Returns
+    -------
+    bool
+        Whether its coordinates are stored as ordinary CPU binary64 values.
+    """
     return (
         type(tensor) is torch.Tensor
         and tensor.device.type == "cpu"
@@ -55,7 +66,13 @@ def _ordinary(tensor: torch.Tensor) -> bool:
 
 
 def _native_modes() -> bool:
-    """Allow the ordinary runtime and its recorder around the opaque solve."""
+    """Check the active tensor modes around the opaque solve.
+
+    Returns
+    -------
+    bool
+        Whether only the ordinary runtime and its own recorder are active.
+    """
     return (
         not torch._C._are_functorch_transforms_active()
         and torch.autograd.forward_ad._current_level < 0
@@ -75,7 +92,31 @@ def _paths(
     parameters: Parameters,
     differentiate: bool,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Run a validated scalar field, reporting the original first failed step."""
+    """Integrate over a validated time grid.
+
+    Parameters
+    ----------
+    program
+        The checked arithmetic program.
+    initial
+        The starting state.
+    times
+        The evaluation grid.
+    parameters
+        The captured tensors.
+    differentiate
+        Whether to compute the local initial-state derivative of each step.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor | None]
+        The trajectory and the local derivatives, when available.
+
+    Raises
+    ------
+    IntegrationAbort
+        If the solution leaves the reals at a step boundary.
+    """
     path, slopes, failure = _scalar_path(
         initial,
         times,
@@ -95,6 +136,8 @@ def _paths(
 
 
 class _InitialStatePath(Function):
+    """A native path with a differentiable initial state."""
+
     @staticmethod
     def forward(  # type: ignore[override]
         ctx: FunctionCtx,
@@ -104,7 +147,28 @@ class _InitialStatePath(Function):
         parameters: Parameters,
         field: Field,
     ) -> torch.Tensor | None:
-        """Integrate the scalar states and save the derivative of each step."""
+        """Integrate the scalar states and save the derivative of each step.
+
+        Parameters
+        ----------
+        ctx
+            The autograd context.
+        program
+            The checked arithmetic program.
+        initial
+            The starting state.
+        times
+            The evaluation grid.
+        parameters
+            The captured tensors.
+        field
+            The same checked computation expressed over Torch tensors.
+
+        Returns
+        -------
+        torch.Tensor or None
+            The trajectory when its finite local derivatives are available.
+        """
         path, slopes = _paths(program, initial, times, parameters, True)
         if slopes is None:
             return None
@@ -116,7 +180,20 @@ class _InitialStatePath(Function):
     def backward(  # type: ignore[override]
         ctx: FunctionCtx, gradient: torch.Tensor
     ) -> tuple[None, torch.Tensor, None, None, None]:
-        """Propagate path cotangents or rebuild the differentiable Torch path."""
+        """Propagate path cotangents to the initial coordinate.
+
+        Parameters
+        ----------
+        ctx
+            The saved operands and local derivatives.
+        gradient
+            The cotangent at every evaluation time.
+
+        Returns
+        -------
+        tuple[None, torch.Tensor, None, None, None]
+            The initial-state gradient in the position of that argument.
+        """
         initial, times, slopes, *parameters = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
         higher = torch.is_grad_enabled()
         if not higher and _ordinary(gradient) and _native_modes():

@@ -26,7 +26,13 @@ _SOURCES = (
 
 
 def _extension() -> str:
-    """The platform's shared library suffix."""
+    """Choose the platform's shared library suffix.
+
+    Returns
+    -------
+    str
+        The filename extension, including its dot.
+    """
     if sys.platform == "darwin":
         return ".dylib"
     if sys.platform == "win32":
@@ -71,7 +77,13 @@ def _coefficients(
 
 
 def _coefficient_header() -> str:
-    """Form a C++ header from the coefficients shared with the tensor kernels."""
+    """Form a C++ header from the coefficients shared with the tensor kernels.
+
+    Returns
+    -------
+    str
+        The header with the incomplete-function coefficient arrays.
+    """
     temme = cast(
         tuple[tuple[float, ...], ...], _coefficients(_HERE / "_temme.py", "TEMME")
     )

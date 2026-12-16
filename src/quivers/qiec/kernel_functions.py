@@ -472,7 +472,22 @@ class FlatField(QiecModel):
             state: torch.Tensor,
             parameters: tuple[torch.Tensor, ...],
         ) -> torch.Tensor:
-            """Call the compiled body on a state and pack the checked result."""
+            """Call the compiled body on a state and pack the checked result.
+
+            Parameters
+            ----------
+            time
+                The time at which to evaluate the field.
+            state
+                The packed state.
+            parameters
+                The captured tensors to pass to the field.
+
+            Returns
+            -------
+            torch.Tensor
+                The field evaluated and packed into the declared output layout.
+            """
             shaped = state if state.shape == input_shape else state.reshape(input_shape)
             result = body((time, shaped), parameters)
             if isinstance(result, torch.Tensor) and result.shape == output_shape:

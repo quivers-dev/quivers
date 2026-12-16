@@ -89,21 +89,71 @@ def scalar_field_program(
     constants: list[float] = []
 
     def literal(value: float) -> int:
-        """Use a temporary negative position until every literal is known."""
+        """Use a temporary negative position for a constant.
+
+        Parameters
+        ----------
+        value
+            The literal value.
+
+        Returns
+        -------
+        int
+            Its temporary position, before the final register numbering.
+
+        Raises
+        ------
+        _UnsupportedScalarField
+            If the program exceeds the bound on the number of literals.
+        """
         if len(constants) == 64:
             raise _UnsupportedScalarField
         constants.append(value)
         return -len(constants)
 
     def emit(operation: int, left: int, right: int) -> int:
-        """Append one algebraic operation and return its result position."""
+        """Append one arithmetic operation to the program.
+
+        Parameters
+        ----------
+        operation
+            The operation code.
+        left, right
+            The operand positions.
+
+        Returns
+        -------
+        int
+            The temporary position of this operation's result.
+
+        Raises
+        ------
+        _UnsupportedScalarField
+            If the program exceeds the instruction bound.
+        """
         if len(statements) == 64:
             raise _UnsupportedScalarField
         statements.append((operation, left, right))
         return first_instruction + len(statements) - 1
 
     def operand(node: ast.expr) -> int:
-        """Read one generated arithmetic expression."""
+        """Read one generated arithmetic expression.
+
+        Parameters
+        ----------
+        node
+            The compiler's Python expression.
+
+        Returns
+        -------
+        int
+            The position that holds the resulting value.
+
+        Raises
+        ------
+        _UnsupportedScalarField
+            If the expression uses an operation outside the scalar fragment.
+        """
         match node:
             case ast.Name(id=name) if name in names:
                 return names[name]
@@ -142,7 +192,18 @@ def scalar_field_program(
         raise _UnsupportedScalarField
 
     def position(index: int) -> int:
-        """Move temporary positions into the time/state/capture/literal order."""
+        """Number the arithmetic program's operands.
+
+        Parameters
+        ----------
+        index
+            The temporary position of a value.
+
+        Returns
+        -------
+        int
+            The final position after moving the constants before the operations.
+        """
         if index < 0:
             return first_instruction - index - 1
         return index + len(constants) if index >= first_instruction else index
