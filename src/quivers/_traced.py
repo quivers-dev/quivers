@@ -53,7 +53,7 @@ from collections import Counter
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import groupby
-from typing import Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Protocol, TypeVar, cast
 
 import torch
 import torch.utils._pytree as pytree
@@ -68,6 +68,12 @@ from torch.utils._python_dispatch import (
 )
 
 from quivers._aten_graph import RefusedRuns
+from quivers._lazy import lazy_module
+
+if TYPE_CHECKING:
+    from quivers.core import signal as _signal
+else:
+    _signal = lazy_module("quivers.core.signal")
 
 T = TypeVar("T")
 
@@ -2138,9 +2144,7 @@ def _fuse_squared_product_means(
             )
         ):
             continue
-        from quivers.core.signal import _mean_squared_product
-
-        function = recorder.constant(_mean_squared_product)
+        function = recorder.constant(_signal._mean_squared_product)
         reduction.code = (
             f"{average[1]} = {function}({pair[3]}, {pair[4]}, {pair[2]}, {average[2]})"
         )

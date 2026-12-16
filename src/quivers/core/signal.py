@@ -55,7 +55,10 @@ if TYPE_CHECKING:
     import numpy as np
     import scipy.signal as scipy_signal
     import scipy.signal.windows as scipy_windows
+
+    from quivers.special import _native_library
 else:
+    _native_library = lazy_module("quivers.special._native_library")
     np = lazy_module("numpy")
     scipy_signal = lazy_module("scipy.signal")
     scipy_windows = lazy_module("scipy.signal.windows")
@@ -1033,11 +1036,9 @@ def _native_squared_product_operator() -> _NativeSquaredProduct | None:
         The stable-ABI CPU operator when the native library provides it.
     """
     try:
-        from quivers.special._native_library import native_operator
-
         return cast(
             _NativeSquaredProduct,
-            native_operator("quivers_signal", "squared_product_mean"),
+            _native_library.native_operator("quivers_signal", "squared_product_mean"),
         )
     except AttributeError, ImportError, OSError, RuntimeError:
         return None
@@ -1633,9 +1634,10 @@ def _native_fir_operator() -> _NativeFIR | None:
         The stable-ABI operator when the native library provides it.
     """
     try:
-        from quivers.special._native_library import native_operator
-
-        return cast(_NativeFIR, native_operator("quivers_signal", "segmented_fir"))
+        return cast(
+            _NativeFIR,
+            _native_library.native_operator("quivers_signal", "segmented_fir"),
+        )
     except AttributeError, ImportError, OSError, RuntimeError:
         return None
 

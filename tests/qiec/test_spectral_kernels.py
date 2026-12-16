@@ -20,6 +20,7 @@ from quivers.core import signal
 from quivers.dsl import loads, parse
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
+from quivers.effects.forward_plan import ForwardPlan, compiled_forward
 from quivers.inference.trace import trace
 from quivers.qiec import run_program
 from quivers.qiec.kernel_application import run_kernel
@@ -443,8 +444,6 @@ program monitored(x : Real[Fin 4], b : Real[Fin 2], starts : Bool[Fin 4]) : Inpu
 
 export monitored
 """
-    from quivers.effects.forward_plan import ForwardPlan, compiled_forward
-
     model = loads(code).morphism
     assert isinstance(model, MonadicProgram)
     run = torch.zeros((1, 1), dtype=torch.float64)
