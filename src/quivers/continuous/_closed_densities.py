@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from functools import partial
 
 import torch
 from torch.distributions import Distribution
@@ -27,7 +28,7 @@ _LOG_PI = math.log(math.pi)
 
 
 def _normal(
-    value: torch.Tensor, loc: torch.Tensor, scale: torch.Tensor
+    value: torch.Tensor, loc: torch.Tensor | None, scale: torch.Tensor
 ) -> torch.Tensor:
     """The Normal log density, as ``torch.distributions.Normal.log_prob``.
 
@@ -45,7 +46,8 @@ def _normal(
     """
     var = scale**2
     log_scale = scale.log()
-    return -((value - loc) ** 2) / (2 * var) - log_scale - _LOG_SQRT_TWO_PI
+    residual = value if loc is None else value - loc
+    return -(residual**2) / (2 * var) - log_scale - _LOG_SQRT_TWO_PI
 
 
 def _laplace(
@@ -69,7 +71,7 @@ def _laplace(
 
 
 def _cauchy(
-    value: torch.Tensor, loc: torch.Tensor, scale: torch.Tensor
+    value: torch.Tensor, loc: torch.Tensor | None, scale: torch.Tensor
 ) -> torch.Tensor:
     """The Cauchy log density, as ``torch.distributions.Cauchy.log_prob``.
 
@@ -85,7 +87,8 @@ def _cauchy(
     torch.Tensor
         ``-log(pi) - log(scale) - log1p(((value - loc) / scale)^2)``.
     """
-    return -_LOG_PI - scale.log() - (((value - loc) / scale) ** 2).log1p()
+    residual = value if loc is None else value - loc
+    return -_LOG_PI - scale.log() - ((residual / scale) ** 2).log1p()
 
 
 def _exponential(value: torch.Tensor, rate: torch.Tensor) -> torch.Tensor:
@@ -151,7 +154,9 @@ def _chi2(value: torch.Tensor, df: torch.Tensor) -> torch.Tensor:
     return _gamma(value, 0.5 * df, torch.full_like(df, 0.5))
 
 
-def _half_normal(value: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+def _half_normal(
+    value: torch.Tensor, scale: torch.Tensor, *, mask: bool = True
+) -> torch.Tensor:
     """The HalfNormal log density, as ``torch.distributions.HalfNormal.log_prob``.
 
     Parameters
@@ -167,11 +172,15 @@ def _half_normal(value: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
         The Normal log density at location zero plus ``log 2`` where
         ``value >= 0``, and ``-inf`` elsewhere.
     """
-    density = _normal(value, torch.zeros_like(scale), scale) + math.log(2)
-    return torch.where(value >= 0, density, -math.inf)
+    same_layout = value.dtype == scale.dtype and value.device == scale.device
+    loc = None if same_layout else torch.zeros_like(scale)
+    density = _normal(value, loc, scale) + math.log(2)
+    return torch.where(value >= 0, density, -math.inf) if mask else density
 
 
-def _half_cauchy(value: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+def _half_cauchy(
+    value: torch.Tensor, scale: torch.Tensor, *, mask: bool = True
+) -> torch.Tensor:
     """The HalfCauchy log density, as ``torch.distributions.HalfCauchy.log_prob``.
 
     Parameters
@@ -188,8 +197,8 @@ def _half_cauchy(value: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
         ``value >= 0``, and ``-inf`` elsewhere.
     """
     value = torch.as_tensor(value, dtype=scale.dtype, device=scale.device)
-    density = _cauchy(value, torch.zeros_like(scale), scale) + math.log(2)
-    return torch.where(value >= 0, density, -math.inf)
+    density = _cauchy(value, None, scale) + math.log(2)
+    return torch.where(value >= 0, density, -math.inf) if mask else density
 
 
 def _gumbel(
@@ -267,6 +276,8 @@ def _uniform(
 
 def formula_log_density(
     formula: Callable[..., torch.Tensor],
+    *,
+    supported: Callable[..., torch.Tensor] | None = None,
 ) -> Callable[..., torch.Tensor]:
     """A log density written out, validating its points as torch does.
 
@@ -275,6 +286,10 @@ def formula_log_density(
     formula : Callable[..., torch.Tensor]
         ``(value, *params) -> log density``, the operations of the
         distribution class's ``log_prob`` after its validation.
+
+    supported : Callable[..., torch.Tensor] or None
+        The same formula for values that have already passed the support
+        check, when that check lets the caller omit an output mask.
 
     Returns
     -------
@@ -311,6 +326,8 @@ def formula_log_density(
         """
         if dist._validate_args:  # pyright: ignore[reportPrivateUsage]
             dist._validate_sample(value)  # pyright: ignore[reportPrivateUsage]
+            if supported is not None:
+                return supported(value, *params)
         return formula(value, *params)
 
     return log_density
@@ -405,10 +422,14 @@ gamma_log_density = formula_log_density(_gamma)
 chi2_log_density = formula_log_density(_chi2)
 """The chi2 log density, validating as torch does."""
 
-half_normal_log_density = formula_log_density(_half_normal)
+half_normal_log_density = formula_log_density(
+    _half_normal, supported=partial(_half_normal, mask=False)
+)
 """The half normal log density, validating as torch does."""
 
-half_cauchy_log_density = formula_log_density(_half_cauchy)
+half_cauchy_log_density = formula_log_density(
+    _half_cauchy, supported=partial(_half_cauchy, mask=False)
+)
 """The half cauchy log density, validating as torch does."""
 
 gumbel_log_density = formula_log_density(_gumbel)
