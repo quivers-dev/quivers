@@ -15,7 +15,7 @@
     `UnsupportedConstruct`. The drift test compares a fresh
     measurement with the committed page.
 
-The matrix records whether `transpile(module, target=...)` returns source for each of the 11 backends. It covers 50 programs from the [examples gallery](examples/index.md) and 162 fixtures, each testing one QVR construct.
+The matrix records whether `transpile(module, target=...)` returns source for each of the 11 backends. It covers 50 programs from the [examples gallery](examples/index.md) and 167 fixtures, each testing one QVR construct.
 
 If every backend rejects a construct, reformulate the program before export. If the refusal is specific to a target, another backend may accept the program as written. Sections 2 and 3 list these cases. To look up a refusal, match its `UnsupportedConstruct.kinds` identifier prefix to a group heading.
 
@@ -35,17 +35,17 @@ For instance, `qiec:capability:search:lp_parser.run` identifies search as a capa
 
 | Backend                                               | Gallery programs | Constructs |
 |-------------------------------------------------------|------------------|------------|
-| [bugs](semantics/transpile-correctness/bugs.md)       | 16 / 50          | 74 / 162   |
-| [church](semantics/transpile-correctness/church.md)   | 18 / 50          | 95 / 162   |
-| [edward2](semantics/transpile-correctness/edward2.md) | 25 / 50          | 115 / 162  |
-| [gen](semantics/transpile-correctness/gen.md)         | 23 / 50          | 101 / 162  |
-| [jags](semantics/transpile-correctness/jags.md)       | 22 / 50          | 84 / 162   |
-| [numpyro](semantics/transpile-correctness/numpyro.md) | 26 / 50          | 129 / 162  |
-| [pymc](semantics/transpile-correctness/pymc.md)       | 25 / 50          | 111 / 162  |
-| [pyro](semantics/transpile-correctness/pyro.md)       | 26 / 50          | 132 / 162  |
-| [stan](semantics/transpile-correctness/stan.md)       | 25 / 50          | 101 / 162  |
-| [turing](semantics/transpile-correctness/turing.md)   | 23 / 50          | 105 / 162  |
-| [webppl](semantics/transpile-correctness/webppl.md)   | 25 / 50          | 106 / 162  |
+| [bugs](semantics/transpile-correctness/bugs.md)       | 16 / 50          | 74 / 167   |
+| [church](semantics/transpile-correctness/church.md)   | 18 / 50          | 95 / 167   |
+| [edward2](semantics/transpile-correctness/edward2.md) | 25 / 50          | 115 / 167  |
+| [gen](semantics/transpile-correctness/gen.md)         | 23 / 50          | 101 / 167  |
+| [jags](semantics/transpile-correctness/jags.md)       | 22 / 50          | 84 / 167   |
+| [numpyro](semantics/transpile-correctness/numpyro.md) | 26 / 50          | 129 / 167  |
+| [pymc](semantics/transpile-correctness/pymc.md)       | 25 / 50          | 111 / 167  |
+| [pyro](semantics/transpile-correctness/pyro.md)       | 26 / 50          | 132 / 167  |
+| [stan](semantics/transpile-correctness/stan.md)       | 25 / 50          | 101 / 167  |
+| [turing](semantics/transpile-correctness/turing.md)   | 23 / 50          | 105 / 167  |
+| [webppl](semantics/transpile-correctness/webppl.md)   | 25 / 50          | 106 / 167  |
 
 Each backend links to its transpilation-correctness page, which documents the structure it emits, the parameter conversions it applies, and the evidence exercised for it.
 
@@ -161,17 +161,21 @@ One minimal program per surface construct, so a `no` here isolates the construct
 | `steps/marginalize_shared_prior_scalar_let`      | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/marginalize_step`                         | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/observe_alr_reference`                    | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| `steps/observe_arma_series_optional`             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_bernoulli_logits`                 | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/observe_bernoulli_logits_rows`            | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/observe_bernstein_hazard_log_rate`        | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_binomial_logits`                  | no   | no     | yes     | no  | no   | yes     | yes  | yes  | yes  | yes    | no     |
 | `steps/observe_class_code`                       | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/observe_com_poisson_log_rate`             | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| `steps/observe_constrained_gaussian_markov`      | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_continuous_bernoulli_logits`      | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
+| `steps/observe_covariance_series_optional`       | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_dirichlet_multinomial`            | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_gather_event_vector`              | no   | yes    | yes     | yes | no   | yes     | yes  | yes  | no   | yes    | yes    |
 | `steps/observe_gather_matrix_row`                | no   | yes    | yes     | yes | no   | yes     | yes  | yes  | no   | no     | no     |
 | `steps/observe_geometric_logits`                 | no   | no     | yes     | no  | no   | yes     | no   | yes  | no   | no     | no     |
+| `steps/observe_intrinsic_gaussian_markov`        | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_logits_data`                      | no   | no     | yes     | no  | no   | yes     | no   | yes  | no   | no     | no     |
 | `steps/observe_matrix_normal_col_factor`         | no   | no     | yes     | yes | no   | yes     | no   | yes  | yes  | yes    | yes    |
 | `steps/observe_matrix_normal_row_factor`         | no   | no     | yes     | yes | no   | yes     | no   | yes  | yes  | yes    | yes    |
@@ -192,6 +196,7 @@ One minimal program per surface construct, so a `no` here isolates the construct
 | `steps/observe_probs_data`                       | no   | no     | yes     | no  | no   | yes     | no   | yes  | no   | no     | no     |
 | `steps/observe_relaxed_bernoulli_logits`         | no   | no     | yes     | no  | no   | yes     | no   | yes  | no   | no     | no     |
 | `steps/observe_relaxed_onehot_logits`            | no   | no     | yes     | no  | no   | no      | no   | yes  | no   | no     | no     |
+| `steps/observe_sar_series_optional`              | no   | no     | no      | no  | no   | no      | no   | no   | no   | no     | no     |
 | `steps/observe_shared_probs_vector`              | no   | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/observe_step`                             | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
 | `steps/observe_vector_location_latent`           | yes  | yes    | yes     | yes | yes  | yes     | yes  | yes  | yes  | yes    | yes    |
@@ -857,7 +862,7 @@ Every backend reports it in the same words. `bugs` on `stochastic_volatility` re
 
 ### Refused everywhere, for unrelated reasons
 
-No backend renders `steps/observe_alr_reference`, `steps/observe_bernstein_hazard_log_rate`, `steps/observe_com_poisson_log_rate`, `steps/observe_continuous_bernoulli_logits`, `steps/observe_dirichlet_multinomial`, `steps/observe_multinomial_logits`, `steps/observe_multivariate_student_covariance`, `steps/observe_multivariate_student_factor`, `steps/observe_multivariate_student_precision`, and no kind is reported by all of them, so the refusals are per-target limits that happen to overlap. Section 3 carries each backend's own reason.
+No backend renders `steps/observe_alr_reference`, `steps/observe_arma_series_optional`, `steps/observe_bernstein_hazard_log_rate`, `steps/observe_com_poisson_log_rate`, `steps/observe_constrained_gaussian_markov`, `steps/observe_continuous_bernoulli_logits`, `steps/observe_covariance_series_optional`, `steps/observe_dirichlet_multinomial`, `steps/observe_intrinsic_gaussian_markov`, `steps/observe_multinomial_logits`, `steps/observe_multivariate_student_covariance`, `steps/observe_multivariate_student_factor`, `steps/observe_multivariate_student_precision`, `steps/observe_sar_series_optional`, and no kind is reported by all of them, so the refusals are per-target limits that happen to overlap. Section 3 carries each backend's own reason.
 
 ## 3. What each backend alone refuses
 
@@ -3292,24 +3297,6 @@ data:per-row-vector-parameter:weights: the input fills a vector-valued family pa
 The data input `weights` fills a vector-valued family parameter (a mean vector, a concentration, a probability vector) with one vector per row of the draw's plate, so it is a matrix whose rows the plated draw reads one at a time. stan cannot hand a plated draw a different parameter vector at each row: its plated draw takes one parameter vector shared by every row. Pass one vector shared by every row, or transpile to edward2, numpyro or pyro, which take one vector per row.: the input fills a vector-valued family parameter with one vector per row of a plate, which stan has no rendering for
 ```
 
-**`declare:simplex:event-rank:0`**
-
-Refused for: `steps/sample_relaxed_onehot_probs`.
-
-Renders on: `edward2`, `pyro`.
-
-Reported kinds:
-
-```text
-declare:simplex:event-rank:0: Stan simplex requires exactly one event dim
-```
-
-`stan` on `steps/sample_relaxed_onehot_probs` reports:
-
-```text
-the declared shape of a `simplex` parameter has no Stan declaration form: event-rank:0. The site's axes do not say which of them are event axes. Name them with `[over=...]`, or draw from a family that fixes its own event shape.: Stan simplex requires exactly one event dim
-```
-
 **`family:Geometric:logits`**
 
 Refused for: `steps/observe_geometric_logits`.
@@ -3384,7 +3371,7 @@ stan has no `RelaxedBernoulli` distribution. Pick a family this target supports,
 
 **`family:no-stan-target:RelaxedOneHotCategorical`**
 
-Refused for: `steps/observe_relaxed_onehot_logits`.
+Refused for: `steps/observe_relaxed_onehot_logits`, `steps/sample_relaxed_onehot_probs`.
 
 Renders on: `edward2`, `pyro`.
 

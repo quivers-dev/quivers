@@ -157,6 +157,21 @@ space.
 **`return v`.** `<type> v_value = v;` in `generated quantities`, since Stan does not allow a parameter to be
 declared twice. It adds no term.
 
+## Pushforwards and declared families
+
+For a supported scalar law, the `functions` block defines a normalized
+`_lpdf` and defines an `_rng` when the law has a checked sampler that Stan
+can express. Model statements score declared measures through the `_lpdf`.
+For a pushforward this function scores the inverse image and adds the
+inverse log-Jacobian, checking the image of each step of a composed
+bijection. A declared family uses its checked `log_density` computation.
+
+The generated `_rng` for a pushforward draws the base and applies the
+forward bijector. For a declared family it evaluates the checked `sample`
+computation. Stan allows calling these functions in the blocks and user
+functions that permit random number generation.
+[Stan user-defined functions](https://mc-stan.org/docs/reference-manual/user-functions.html)
+
 ## Evidence
 
 - **Level 1.** Structural tests check the Stan blocks and the pipeline `Lower`, `StanRenderer`, and
