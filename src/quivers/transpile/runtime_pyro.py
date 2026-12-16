@@ -66,6 +66,20 @@ import pyro
 import torch
 
 
+def _qvr_index_fold(extent, state, step, collect):
+    # A pure step at every index as a Python loop: `step(state)(index)` is
+    # the next state; the states after every step stacked, or the last.
+    states = []
+    for index in range(extent):
+        state = step(state)(index)
+        states.append(torch.as_tensor(state))
+    if not collect:
+        return state
+    if not states:
+        return torch.as_tensor(state).unsqueeze(0)[:0]
+    return torch.stack(states)
+
+
 class Bernoulli(pyro.distributions.Bernoulli):
     """Score source probabilities directly throughout the closed interval.
 

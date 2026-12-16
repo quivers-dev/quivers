@@ -30,6 +30,7 @@ here keep this module directly importable and unit-testable.
 
 from __future__ import annotations
 
+import jax.lax as jlax
 import jax.numpy as jnp
 import jax.random as jrandom
 import jax.scipy.special as jss
@@ -405,3 +406,14 @@ __all__ = [
 
 # qvr-shared-probability:numpyro:start
 # qvr-shared-probability:numpyro:end
+
+
+def _qvr_index_fold(extent, state, step, collect):
+    # A pure step at every index as one `jax.lax.scan`: `step(state)(index)`
+    # is the next state; the states after every step stacked, or the last.
+    def advance(current, index):
+        following = step(current)(index)
+        return following, following
+
+    last, states = jlax.scan(advance, jnp.asarray(state), jnp.arange(extent))
+    return states if collect else last

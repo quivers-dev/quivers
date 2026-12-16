@@ -62,7 +62,12 @@ from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.effects import EffectRequest
-from quivers.qiec.loops import LoopRefused, loop_free_names
+from quivers.qiec.loops import (
+    LoopRefused,
+    compile_value,
+    compiled_type,
+    loop_free_names,
+)
 from quivers.qiec.serialization import dumps as serialized
 from quivers.qiec.substitution import (
     instantiate_telescope,
@@ -251,6 +256,16 @@ INDEX_FOLD_CALL = "$index_fold"
 #: serialized loop, compiled once to torch code by
 #: `quivers.qiec.loops`, and ``a0, a1, ...`` are the locals it reads.
 LOOP_CALL = "$loop"
+#: The internal let function the compiled runtime computes a compiled
+#: value with: ``$value(term, a0, a1, ...)``, where ``term`` is the
+#: serialized value, compiled once to torch code by
+#: `quivers.qiec.loops.compile_value`, and ``a0, a1, ...`` are the locals
+#: it reads.
+VALUE_CALL = "$value"
+#: The internal let function the compiled runtime builds a compiled
+#: function value with: ``$function(term, a0, a1, ...)``, where ``term`` is
+#: the serialized lambda and ``a0, a1, ...`` are the locals it captures.
+FUNCTION_CALL = "$function"
 
 
 #: Primitives that are conversions the target's arithmetic performs on
@@ -940,11 +955,11 @@ def _kernel_option(
     return LetExprLiteral(value=extent(value), integral=True)
 
 
-
 #: The targets whose renderers spell a fold or scan as the host library's
-#: own loop primitive (``jax.lax.scan``, ``pytensor.scan``), so a plan keeps
-#: the loop whole rather than unrolling it.
-NATIVE_LOOP_TARGETS: frozenset[str] = frozenset({"numpyro", "pymc"})
+#: own loop primitive (``jax.lax.scan``, ``pytensor.scan``, ``tf.scan``, a
+#: Python loop over PyTorch tensors), so a plan keeps the loop whole rather
+#: than unrolling it.
+NATIVE_LOOP_TARGETS: frozenset[str] = frozenset({"edward2", "numpyro", "pymc", "pyro"})
 
 
 def _host_binders(value: IndexFold | IndexScan) -> IndexFold | IndexScan:
@@ -1030,7 +1045,9 @@ def _index_fold_call(
                     ),
                 ),
             ),
-            LetExprLiteral(value=1 if isinstance(value, IndexScan) else 0, integral=True),
+            LetExprLiteral(
+                value=1 if isinstance(value, IndexScan) else 0, integral=True
+            ),
         ),
     )
 
@@ -1256,6 +1273,12 @@ def _expression(
                 else ()
             ),
         )
+    if (
+        isinstance(value, Comprehension)
+        and target == RUNTIME_TARGET
+        and compiled_type(value.result_type)
+    ):
+        return _compiled_call(VALUE_CALL, value, target, program)
     if isinstance(value, Comprehension):
         axis = _axis_name_of(value.extent, cards)
         binder = LetFactorBinder(var=value.binder.name, index=TypeName(name=axis))
@@ -1907,6 +1930,9 @@ def computation_value(
             # rest of the body applies it or passes it on: the binder
             # stands for the function, after the bindings it reads.
             prefix, function = known
+            prefix, function = _hoisted(
+                prefix, function, node.binder.name, bindings, node.then
+            )
             if free_local_names(function) & _bound_names(node.then):
                 raise CallNotLowered(
                     f"binds a function value in `{owner.name}` that reads a "
@@ -1919,6 +1945,62 @@ def computation_value(
     if not bindings:
         return result
     return LetValue(bindings=tuple(bindings), body=result, result_type=result_type)
+
+
+def _hoisted(
+    prefix: tuple[LetBinding, ...],
+    function: Value,
+    owner: str,
+    bindings: list[LetBinding],
+    rest: Computation | Value,
+) -> tuple[tuple[LetBinding, ...], Value]:
+    """A known function's bindings renamed apart before they are hoisted.
+
+    Two closures made by one computation bind its parameters under the
+    same locals; hoisted side by side, the second's bindings would shadow
+    the first's, and the first would read the second's captures. Each
+    hoisted binder is renamed to a name no binding so far, no binding of
+    the rest of the body, and no name the function reads takes.
+
+    Parameters
+    ----------
+    prefix : tuple[LetBinding, ...]
+        The bindings the function reads, outermost first.
+    function : Value
+        The function.
+    owner : str
+        The name of the binder the function is bound to, which the fresh
+        names carry.
+    bindings : list[LetBinding]
+        The bindings hoisted so far.
+    rest : Computation | Value
+        The rest of the body.
+
+    Returns
+    -------
+    tuple[tuple[LetBinding, ...], Value]
+        The renamed bindings and the function reading them.
+    """
+    taken = {binding.binder.name for binding in bindings} | _bound_names(rest)
+    taken |= free_local_names(function)
+    for binding in prefix:
+        taken |= free_local_names(binding.value)
+    renames: dict[Local, Value] = {}
+    renamed: list[LetBinding] = []
+    for binding in prefix:
+        base = f"{binding.binder.name}__{owner}"
+        name = base
+        serial = 0
+        while name in taken:
+            serial += 1
+            name = f"{base}_{serial}"
+        taken.add(name)
+        fresh = Local(name=name, type=binding.binder.type)
+        renamed.append(
+            LetBinding(binder=fresh, value=replace_locals(binding.value, renames))
+        )
+        renames[binding.binder] = Var(local=fresh)
+    return tuple(renamed), replace_locals(function, renames)
 
 
 def _tensor_rank(value: Value) -> int | None:
@@ -2006,7 +2088,9 @@ def _known_function(value: Value) -> tuple[tuple[LetBinding, ...], Value] | None
     -------
     tuple[tuple[LetBinding, ...], Value] | None
         The bindings, outermost first, and the closure they surround (see
-        `_is_closure`), or ``None`` when the value is not a closure.
+        `_is_closure`), or a tuple carrying closures whose other items
+        are bound among the bindings (see `_carries_function`); ``None``
+        when the value is neither.
     """
     prefix: list[LetBinding] = []
     while isinstance(value, LetValue):
@@ -2014,7 +2098,51 @@ def _known_function(value: Value) -> tuple[tuple[LetBinding, ...], Value] | None
         value = value.body
     if _is_closure(value):
         return tuple(prefix), value
+    if isinstance(value, TupleValue) and any(
+        _carries_function(item) for item in value.items
+    ):
+        # A tuple that carries a function, as a record of functions does
+        # after elimination: its other items are bound first, so the
+        # tuple is known item by item where it is projected.
+        items: list[Value] = []
+        for position, item in enumerate(value.items):
+            if _carries_function(item) or _is_static(item):
+                items.append(item)
+                continue
+            stated = annotated_type(item)
+            if stated is None:
+                return None
+            binder = Local(name=f"item{position}", type=stated)
+            prefix.append(LetBinding(binder=binder, value=item))
+            items.append(Var(local=binder))
+        return tuple(prefix), TupleValue(
+            items=tuple(items), result_type=value.result_type
+        )
     return None
+
+
+def _carries_function(value: Value) -> bool:
+    """Whether a value is a function, or a tuple holding one, known in place.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        True for a closure (see `_is_closure`) and for a tuple whose items
+        are closures, such tuples, or values known in place, at least one
+        of them carrying a function.
+    """
+    if _is_closure(value):
+        return True
+    if isinstance(value, TupleValue):
+        return any(_carries_function(item) for item in value.items) and all(
+            _carries_function(item) or _is_static(item) for item in value.items
+        )
+    return False
 
 
 def _case_value(
@@ -2134,6 +2262,12 @@ def _analyzed(
             ),
             result_type=result_type,
         )
+    if isinstance(scrutinee, Projection):
+        projected = _projected(scrutinee)
+        if projected is not None:
+            return _analyzed(
+                projected, term, replaced, result_type, owner, computations, active
+            )
     if not isinstance(scrutinee, ConstructorValue):
         raise CallNotLowered(
             f"branches on a family value with `case` in `{owner.name}`"
@@ -2171,6 +2305,63 @@ def _analyzed(
     if not bindings:
         return body
     return LetValue(bindings=tuple(bindings), body=body, result_type=result_type)
+
+
+def _projected(value: Projection) -> Value | None:
+    """A projection of a tuple known in place, reduced to its item.
+
+    Parameters
+    ----------
+    value : Projection
+        The projection.
+
+    Returns
+    -------
+    Value | None
+        The item, through any bindings and conditionals around the tuple,
+        or ``None`` when the projected value is not such a tuple.
+    """
+    inner = value.value
+    if isinstance(inner, Projection):
+        reduced = _projected(inner)
+        if reduced is None:
+            return None
+        inner = reduced
+    if isinstance(inner, TupleValue):
+        return inner.items[value.position]
+    if isinstance(inner, LetValue):
+        body = _projected(
+            Projection(
+                value=inner.body, position=value.position, result_type=value.result_type
+            )
+        )
+        if body is None:
+            return None
+        return LetValue(
+            bindings=inner.bindings, body=body, result_type=value.result_type
+        )
+    if isinstance(inner, ConditionalValue):
+        then = _projected(
+            Projection(
+                value=inner.then, position=value.position, result_type=value.result_type
+            )
+        )
+        otherwise = _projected(
+            Projection(
+                value=inner.otherwise,
+                position=value.position,
+                result_type=value.result_type,
+            )
+        )
+        if then is None or otherwise is None:
+            return None
+        return ConditionalValue(
+            condition=inner.condition,
+            then=then,
+            otherwise=otherwise,
+            result_type=value.result_type,
+        )
+    return None
 
 
 def _step_value(
@@ -2418,12 +2609,78 @@ def _kernel_function(
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"qiec:expression:Lambda:{program}"]
         )
+    if compiled_type(function.parameter.type) and compiled_type(
+        _value_type(function.body.value)
+    ):
+        return _compiled_call(FUNCTION_CALL, function, target, program)
     return LetExprLambda(
         param=function.parameter.name,
         body=_expression(
             function.body.value, cards, target, program, families=families
         ),
     )
+
+
+def _compiled_call(
+    call: str, term: Value, target: str, program: str
+) -> LetExprCall:
+    """A value or function the compiled runtime computes as compiled torch code.
+
+    Parameters
+    ----------
+    call : str
+        `VALUE_CALL` for a value, `FUNCTION_CALL` for a function value.
+    term : Value
+        The value, or the ``Lambda`` whose body returns one.
+    target : str
+        The target, for diagnostics.
+    program : str
+        The program's name, for diagnostics.
+
+    Returns
+    -------
+    LetExprCall
+        The call of the compiled term on the locals it reads.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the term has a construct the compiler has no form for.
+    """
+    try:
+        free = compile_value(term).free
+    except LoopRefused as refusal:
+        raise UnsupportedConstruct(
+            f"qvr-{target}",
+            [f"qiec:compiled-value:{type(term).__name__}:{program}: {refusal.reason}"],
+        ) from refusal
+    return LetExprCall(
+        func=call,
+        args=(
+            LetExprString(value=serialized(term)),
+            *(LetExprVar(name=name) for name in free),
+        ),
+    )
+
+
+def _value_type(value: Value) -> TypeExpr:
+    """The type of a value term.
+
+    Parameters
+    ----------
+    value : Value
+        The term.
+
+    Returns
+    -------
+    TypeExpr
+        Its type.
+    """
+    if isinstance(value, Var):
+        return value.local.type
+    if isinstance(value, LiteralValue):
+        return value.type
+    return value.result_type
 
 
 def _applied_value(

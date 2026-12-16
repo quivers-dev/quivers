@@ -96,6 +96,10 @@ from quivers.qiec.terms import (
     CaseBranch,
     CaseMotive,
     Comprehension,
+    IndexFold,
+    IndexScan,
+    Loop,
+    Traverse,
     Computation,
     ConstructorValue,
     FieldProjection,
@@ -507,8 +511,10 @@ def free_locals(term: object) -> tuple[Local, ...]:
             bound.update(node.fields)
         elif isinstance(node, LetBinding):
             bound.add(node.binder)
-        elif isinstance(node, Comprehension):
+        elif isinstance(node, Comprehension | Traverse):
             bound.add(node.binder)
+        elif isinstance(node, IndexFold | IndexScan | Loop):
+            bound.update(node.binders)
         elif isinstance(node, Lambda):
             bound.add(node.parameter)
         elif isinstance(node, RecursiveBinding):

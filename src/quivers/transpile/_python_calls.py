@@ -21,7 +21,8 @@ CallEntry = tuple[tuple[str, ...], "tuple[tuple[str, ...], str] | None"]
 
 
 #: ``target -> {reduction name -> lowering}`` for the one-argument
-#: reductions and ``softmax``. A one-argument ``max`` / ``min`` routes to
+#: reductions (``logsumexp`` over every entry, as the builtin is) and
+#: ``softmax``. A one-argument ``max`` / ``min`` routes to
 #: the reduction that returns a bare array (torch's ``amax`` / ``amin``
 #: rather than the ``(values, indices)`` pair).
 LET_CALL_SYMBOLS: dict[str, dict[str, CallEntry]] = {
@@ -40,6 +41,7 @@ LET_CALL_SYMBOLS: dict[str, dict[str, CallEntry]] = {
         "max": (("jnp", "max"), None),
         "min": (("jnp", "min"), None),
         "softmax": (("jnn", "softmax"), (("jax", "nn"), "jnn")),
+        "logsumexp": (("jsp", "logsumexp"), (("jax", "scipy", "special"), "jsp")),
     },
     "pymc": {
         "sum": (("pymc", "math", "sum"), None),
@@ -48,6 +50,7 @@ LET_CALL_SYMBOLS: dict[str, dict[str, CallEntry]] = {
         "max": (("pymc", "math", "max"), None),
         "min": (("pymc", "math", "min"), None),
         "softmax": (("pymc", "math", "softmax"), None),
+        "logsumexp": (("pymc", "pytensorf", "pt", "logsumexp"), None),
     },
     "edward2": {
         "sum": (("tf", "reduce_sum"), None),
@@ -56,6 +59,7 @@ LET_CALL_SYMBOLS: dict[str, dict[str, CallEntry]] = {
         "max": (("tf", "reduce_max"), None),
         "min": (("tf", "reduce_min"), None),
         "softmax": (("tf", "nn", "softmax"), None),
+        "logsumexp": (("tf", "reduce_logsumexp"), None),
     },
 }
 
