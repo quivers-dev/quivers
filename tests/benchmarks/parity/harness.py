@@ -1016,6 +1016,7 @@ class ParityRecorder:
                         ),
                     )
                 del actual_gradients, expected_gradients
+            progress = os.environ.get("QUIVERS_PARITY_PROGRESS") == "1"
             with torch.no_grad():
                 qvr_forward = _Cycle(qvr, _input_sets(inputs, varying, ()), varying)
                 reference_forward = _Cycle(
@@ -1033,6 +1034,8 @@ class ParityRecorder:
                         ),
                     )
                 ]
+                if progress:
+                    print(timings[0].describe(case), flush=True)
                 # Large fixtures need independent inputs for both sides of a
                 # pair. Their forward and backward cycles can live separately.
                 del qvr_forward, reference_forward
@@ -1059,6 +1062,8 @@ class ParityRecorder:
                         ),
                     )
                 )
+                if progress:
+                    print(timings[-1].describe(case), flush=True)
         result = ParityResult(
             case=case, sizes=sizes, threads=THREADS, timings=tuple(timings)
         )
