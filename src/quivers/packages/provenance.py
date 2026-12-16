@@ -925,10 +925,19 @@ def check_derivation(
             continue
         expected: Change | None = None
         if interfaces is not None:
-            expected = change_level(
-                computed[("source", pair.source.release)][pair.source.path],
-                computed[("target", pair.target.release)][pair.target.path],
+            source_symbol = computed[("source", pair.source.release)].get(
+                pair.source.path
             )
+            target_symbol = computed[("target", pair.target.release)].get(
+                pair.target.path
+            )
+            if (
+                source_symbol is not None
+                and target_symbol is not None
+                and Export.of(source_symbol) == pair.source.export
+                and Export.of(target_symbol) == pair.target.export
+            ):
+                expected = change_level(source_symbol, target_symbol)
         if pair.change is None or (expected is not None and pair.change != expected):
             problems.append(
                 Problem(

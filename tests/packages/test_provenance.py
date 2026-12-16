@@ -326,6 +326,19 @@ def test_unknown_symbol() -> None:
     assert _source_level(mutated) == ["provenance-unknown-symbol"]
 
 
+@pytest.mark.parametrize("path", ["noise.models.absent", "noise.models.noise"])
+def test_adapted_pair_requires_built_endpoints(path: str) -> None:
+    claim = _split()
+    index = _index_of(claim, "noise.models.predict")
+    pair = claim.pairs[index]
+    pairs = list(claim.pairs)
+    pairs[index] = pair.with_(
+        source=pair.source.with_(path="response_models.likelihood.noise"),
+        target=pair.target.with_(path=path),
+    )
+    assert "provenance-unknown-symbol" in _source_level(claim.with_(pairs=tuple(pairs)))
+
+
 def _relabel(
     claim: Derivation, index: int, relation: Relation, change: Change | None
 ) -> Derivation:
