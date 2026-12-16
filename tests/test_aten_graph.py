@@ -510,6 +510,41 @@ def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
                 )
 
 
+def test_a_nonfinite_replayed_loss_leaves_optimizer_state_unchanged() -> None:
+    """A warm SVI graph checks the scalar before writing gradients or updating."""
+
+    class WeightedObjective(ELBO):
+        calls = 0
+
+        def graph_state(self) -> type:
+            return type(self)
+
+        def forward(
+            self,
+            model: MonadicProgram,
+            guide: Guide,
+            x: torch.Tensor,
+            observations: dict[str, torch.Tensor],
+        ) -> torch.Tensor:
+            self.calls += 1
+            return next(guide.parameters()).square().sum() * observations["weight"]
+
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    objective = WeightedObjective()
+    svi, guide = _svi(program, objective)
+    assert svi.optim is not None
+    parameter = next(guide.parameters())
+    x = torch.zeros(1, 1)
+    svi.step(x, {"weight": torch.tensor(1.0)})
+    step = svi.optim.state[parameter]["step"].clone()
+    with pytest.raises(ValueError, match="nonfinite variational objective"):
+        svi.step(x, {"weight": torch.tensor(float("inf"))})
+    assert objective.calls == 1
+    assert parameter.grad is None
+    assert torch.equal(svi.optim.state[parameter]["step"], step)
+
+
 @pytest.mark.parametrize("jacobian", [True, False])
 def test_a_mode_objective_replays_its_graph_and_agrees_with_its_own_path(
     jacobian: bool,

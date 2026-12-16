@@ -9,6 +9,7 @@ parameter accepts any `Objective` subclass.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
+import math
 
 import torch
 
@@ -132,7 +133,8 @@ class SVI:
             recorded = self._graph_objective(x, observations)
             if recorded is not None:
                 loss, reached, gradients = recorded
-                if not bool(torch.isfinite(loss).all()):
+                value = loss.item()
+                if not math.isfinite(value):
                     raise _NonFiniteObjective("nonfinite variational objective")
                 for tensor, gradient in zip(reached, gradients, strict=True):
                     if tensor.grad is None:
@@ -140,7 +142,7 @@ class SVI:
                     else:
                         tensor.grad.add_(gradient)
                 self.optim.step()
-                return loss.item()
+                return value
         loss_val = self.objective(self.model, self.guide, x, observations)
         if not bool(torch.isfinite(loss_val).all()):
             raise _NonFiniteObjective("nonfinite variational objective")
@@ -225,6 +227,17 @@ class SVI:
             tuple(id(tensor) for tensor in trainable),
             torch.get_default_dtype(),
         )
+        inputs = (x, *values)
+        entry = self._graphs.entry(key)
+        if isinstance(entry, str):
+            return None
+        if isinstance(entry, AtenGraph):
+            produced = entry.run(inputs)
+            if produced is not None:
+                return produced[0], self._reached[key], produced[1:]
+            if not entry.stale:
+                return None
+
         names = tuple(observations)
         reached = self._reached
 
@@ -257,9 +270,7 @@ class SVI:
                     "and is not trainable"
                 )
 
-        produced = self._graphs.run(
-            key, objective_and_gradient, (x, *values), admit=admit
-        )
+        produced = self._graphs.run(key, objective_and_gradient, inputs, admit=admit)
         if produced is None:
             return None
         return produced[0], reached[key], produced[1:]
