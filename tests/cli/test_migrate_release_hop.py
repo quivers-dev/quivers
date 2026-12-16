@@ -859,6 +859,16 @@ def test_every_case_file_migrates_exactly() -> None:
     assert not _failures(checks), "\n".join(_failures(checks))
 
 
+def test_open_release_preserves_a_program_cell_scan() -> None:
+    """The stacked scan replay contract requires no change to QVR source."""
+    loops = next(feature for feature in open_hop.FEATURES if feature.name == "loops")
+    probe = next(item for item in loops.probes if item.name == "program-cell-scan")
+    before = parse_at(open_hop.SOURCE_REVISION, probe.source)
+    after = parse_at(open_hop.TARGET_REVISION, probe.source)
+    assert tree_signature(before) == tree_signature(after)
+    assert open_hop.migrate(probe.source) == probe.source
+
+
 def test_open_release_hop_targets_the_working_grammar() -> None:
     open_release = (open_hop.SOURCE_REVISION, open_hop.TARGET_REVISION)
     assert open_release == ("v0.89.0", "HEAD")

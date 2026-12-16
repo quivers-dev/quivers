@@ -34,7 +34,8 @@ FEATURE = Feature(
             name="program-cell-scan",
             source=b"""object Val : Real 1
 program cell(x, state) : Val * Val -> Val
-    let s <- sample Normal(loc=state + x, scale=1.0)
+    let location = state + x
+    let s <- sample Normal(loc=location, scale=1.0)
     return s
 
 define memory = scan(cell)
