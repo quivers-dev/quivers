@@ -713,7 +713,7 @@ export model
 _FLOAT64_PROGRAM = """
 object Resp : FinSet 3
 
-program model(mu : Number[Fin 3]) : Resp -> Resp
+program model(mu : Real[Fin 3]) : Resp -> Resp
     let s <- sample HalfNormal(scale=1.0)
     let t <- sample Gamma(concentration=2.3, rate=1.7)
     let sd = s * t + 0.05
