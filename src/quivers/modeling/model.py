@@ -92,6 +92,7 @@ from quivers.inference.prior import _prior_mode
 from quivers.inference._posterior import sample_count
 from quivers.inference.prior import prior_draws
 from quivers.inference.predictive import posterior_expectations
+from quivers.inference.trace import _replay_trace
 from quivers.inference._posterior import constrained_draws
 
 
@@ -1295,8 +1296,10 @@ class BoundModel(ValueModel):
         Parameters
         ----------
         sites : Mapping[str, torch.Tensor] or None
-            Latent values to condition on; external data come from the binding.
-            A scanned position can be addressed as ``name@position``.
+            Latent values to condition on. External data come from the binding.
+            A scanned site's stacked value includes its occurrence axes.
+            A leading run axis of length one is optional. Give a single
+            visit by its ``name@position`` address.
 
         Returns
         -------
@@ -1344,7 +1347,13 @@ class BoundModel(ValueModel):
                     unknown.add(name)
             if unknown:
                 raise ValueError(f"unknown latent sites: {sorted(unknown)}")
-            return trace(program, self.input, {**self.tensor_data(), **supplied})
+            return _replay_trace(
+                program,
+                self.input,
+                self.tensor_data(),
+                supplied,
+                retain_occurrences=False,
+            )
 
 
 class ModelFit(ValueModel):

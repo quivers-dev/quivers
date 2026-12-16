@@ -13,6 +13,7 @@ its accumulated `Trace`.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Mapping
 from typing import cast
 
 import torch
@@ -29,11 +30,14 @@ from quivers.qiec.distributions import RuntimeDistribution
 from quivers.qiec.structured_sampleables import FiniteSampleable
 from quivers.qiec.builtins import (
     COMPUTE_APPLY,
+    ExtraValuePolicy,
+    MissingValuePolicy,
     RANDOM,
     RANDOM_SAMPLE,
     SiteOccurrences,
     TraceEvent,
     TraceRecorder,
+    condition_handler,
     trace_handler,
 )
 
@@ -163,12 +167,26 @@ class TraceHandler(EffectHandler):
     site's ``log_prob`` holds one density per run, shape ``(B,)``, and
     its ``value`` holds one value per run (a plated site's rows after
     the run axis). A `TraceHandler` is single-use: run the program under
-    one instance, read `trace`, then discard. The handler takes no
-    configuration.
+    one instance, read its trace, then discard.
+
+    Parameters
+    ----------
+    occurrence_values : dict[str, torch.Tensor] or None
+        Explicitly addressed values to condition during single-run replay.
+    retain_occurrences : bool
+        Keep the separate laws and values of stacked sites for single-run
+        source replay.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        occurrence_values: dict[str, torch.Tensor] | None = None,
+        retain_occurrences: bool = False,
+    ) -> None:
         self.trace: Trace = Trace()
+        self._occurrence_values = {} if occurrence_values is None else occurrence_values
+        self._retain_occurrences = retain_occurrences
         self._recorder = TraceRecorder()
         self._steps: dict[object, HostStep] = {}
         self._run_sites: list[dict[str, SampleSite]] = []
@@ -209,6 +227,26 @@ class TraceHandler(EffectHandler):
                 ),
             )
         ]
+        if self._occurrence_values:
+            # The trace observer is installed inside this condition, so
+            # it records the conditioned answer and its score.
+            installations.insert(
+                0,
+                Installation(
+                    instance=kernel.random,
+                    runtime=condition_handler(
+                        cast(Mapping[object, object], self._occurrence_values),
+                        score_instance=kernel.score.entry.instance,
+                        result_validator=run.validator,
+                        missing=MissingValuePolicy.FORWARD,
+                        extra=ExtraValuePolicy.ERROR,
+                        answer_type=run.result_type,
+                        key=f"trace-condition-{id(self):x}",
+                        at_run=run.select_run,
+                        explicit_occurrences=True,
+                    ),
+                ),
+            )
         for step in kernel.steps:
             if step.kind not in ("let", "score"):
                 continue
@@ -350,6 +388,10 @@ class TraceHandler(EffectHandler):
         for name, group in groups.items():
             sites = [site for _, _, site in group]
             first = sites[0]
+            if self._retain_occurrences:
+                for ordinal, site in enumerate(sites):
+                    address = f"{name}@{ordinal}"
+                    self.trace.occurrences[address] = site.with_(name=address)
             value = stacked_occurrences(
                 name,
                 [index for index, _, _ in group],
@@ -499,6 +541,7 @@ class TraceHandler(EffectHandler):
                 units=units,
             )
         self._run_sites = []
+        self.trace.occurrences.clear()
         self._mapped_runs = positions
         self._positional_layout = []
 

@@ -20,7 +20,7 @@ from quivers.inference.forward import forward_runs
 from quivers.inference.guides import Guide
 from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.prior import PriorDraws
-from quivers.inference.trace import Trace, trace
+from quivers.inference.trace import Trace, _replay_trace
 from quivers.effects.observation_scoring import observation_scoring
 
 
@@ -41,7 +41,9 @@ def _require_replayed_sites(
     ValueError
         If a retained label is absent from the program's sample sites.
     """
-    if stray := sorted(set(latents) - set(recorded.sites)):
+    if stray := sorted(
+        set(latents) - recorded.sites.keys() - recorded.occurrences.keys()
+    ):
         raise ValueError(
             f"Predictive: the posterior holds draws of {stray}, which "
             "are not sample sites of the model"
@@ -99,7 +101,10 @@ def posterior_expectations(
         moments are invalid. No response-replication average is substituted
         for a native analytic expectation.
     """
-    from quivers.inference._likelihood import observation_sites
+    from quivers.inference._likelihood import (
+        _stack_response_occurrences,
+        observation_sites,
+    )
     from quivers.inference._posterior import (
         constrained_draws,
         draw_count,
@@ -166,7 +171,7 @@ def posterior_expectations(
                     latents = {
                         name: value[chain, draw] for name, value in draws.items()
                     }
-                    recorded = trace(model, x, values | latents)
+                    recorded = _replay_trace(model, x, values, latents)
                     _require_replayed_sites(recorded, latents)
                     grouped = observation_sites(recorded, set(names))
                     if missing := set(names) - set(grouped):
@@ -190,8 +195,8 @@ def posterior_expectations(
                                     f"response {name!r} changes its native category axis between draws"
                                 )
                             moments.append(mean)
-                        result[name] = (
-                            moments[0] if len(moments) == 1 else torch.stack(moments)
+                        result[name] = _stack_response_occurrences(
+                            recorded, name, moments
                         )
                     yield result
 

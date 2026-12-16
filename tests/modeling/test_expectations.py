@@ -267,6 +267,21 @@ def test_scan_expectations_share_occurrence_order_and_exact_selector_precedence(
     torch.testing.assert_close(before["o"], after["o"])
 
 
+def test_single_scanned_response_keeps_its_occurrence_axis():
+    from tests.dsl.test_scan_program_cells import STATE_SPACE
+
+    bound = Model(STATE_SPACE).bind(
+        {"o": torch.zeros(1, 2)}, input=torch.zeros(1, 1, 2)
+    )
+    posterior = PriorDraws(samples={"s": torch.zeros(1, 2, 1, 3)}, num_samples=2)
+    fitted = ModelFit(model=bound, posterior=posterior)
+    response = fitted.posterior_epred()["o"]
+    exact = fitted.posterior_epred(sites=("o@0",))["o@0"]
+    assert response.shape == (1, 2, 1, 1, 2)
+    torch.testing.assert_close(response[:, :, 0], exact)
+    assert fitted.log_likelihood()["o"].shape[:3] == (1, 2, 1)
+
+
 def test_lexically_computed_observation_uses_underlying_conditional_law():
     source = SOURCE.replace(", y : Real[Fin Row]", "").replace(
         "    observe y", "    let y = 2.0 * x\n    observe y"

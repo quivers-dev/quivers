@@ -120,7 +120,7 @@ def test_incomplete_retained_joint_is_refused_before_ordinary_replay(
     def unexpected_trace(*args, **kwargs):
         raise AssertionError("an incomplete static posterior must fail before replay")
 
-    monkeypatch.setattr("quivers.modeling._replay.trace", unexpected_trace)
+    monkeypatch.setattr("quivers.modeling._replay._replay_trace", unexpected_trace)
     for operation in (fitted.analysis, fitted.log_likelihood):
         with pytest.raises(ValueError, match="sites.*match"):
             operation()

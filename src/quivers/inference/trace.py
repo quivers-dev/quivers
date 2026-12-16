@@ -21,13 +21,17 @@ The `SampleSite` and `Trace` data types are defined in
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import cast
 
 import torch
 
 from quivers.continuous.programs import MonadicProgram
+from quivers.effects.interpreter import _cached_kernel, _split_observations
+from quivers.effects.program_module import scanned_sites
 from quivers.effects.trace_handler import TraceHandler
 from quivers.effects.trace_types import SampleSite, Trace
+from quivers.qiec.evaluator import UnusedObservationsError
 
 
 __all__ = ["SampleSite", "Trace", "trace"]
@@ -68,11 +72,109 @@ def trace(
         axis. A tensor site lays its value out on that axis. A finite
         structured site holds its typed value directly and requires one run.
     """
-    with TraceHandler() as handler:
+    return _trace_run(program, x, observations, TraceHandler())
+
+
+def _trace_run(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    observations: dict[str, object] | None,
+    handler: TraceHandler,
+) -> Trace:
+    """Record a forward run with the requested trace-handler configuration.
+
+    Parameters
+    ----------
+    program
+        The probabilistic program.
+    x
+        Input to the run.
+    observations
+        The program's data and supplied site values.
+    handler
+        A fresh trace handler.
+
+    Returns
+    -------
+    Trace
+        The completed trace, with the program's output and total score.
+    """
+    with handler:
         output = program.rsample(
             x, torch.Size(), cast(dict[str, torch.Tensor] | None, observations)
         )
-    handler.trace = handler.trace.with_(
+    return handler.trace.with_(
         output=output, log_joint=handler.total_log_joint(x.device)
     )
-    return handler.trace
+
+
+def _replay_trace(
+    program: MonadicProgram,
+    x: torch.Tensor,
+    observations: Mapping[str, object],
+    latents: Mapping[str, torch.Tensor],
+    *,
+    retain_occurrences: bool = True,
+) -> Trace:
+    """Trace a single source run with stacked or individually addressed values.
+
+    Parameters
+    ----------
+    program
+        The probabilistic program whose sites are replayed.
+    x
+        Input to one execution.
+    observations
+        Fixed model data and observations.
+    latents
+        Supplied latent values, including any individual scan occurrences.
+        A retained stacked draw can omit the single run axis.
+    retain_occurrences
+        Keep each occurrence's law and value for likelihood or prediction.
+
+    Returns
+    -------
+    Trace
+        One stacked trace with a separate occurrence map when requested.
+
+    Raises
+    ------
+    ValueError
+        If a stacked value is given alongside one of its occurrences or
+        if an explicitly addressed occurrence is never reached.
+    """
+    scanned = scanned_sites(program)
+    values = dict(observations)
+    occurrences = {}
+    stacked = {}
+    for name, value in latents.items():
+        label, separator, position = name.rpartition("@")
+        if separator and position.isdigit() and label in scanned:
+            if label in latents or label in observations:
+                raise ValueError(
+                    f"give either a stacked value for {label!r} or its "
+                    f"occurrences, such as {name!r}"
+                )
+            occurrences[name] = value
+        elif name in scanned:
+            stacked[name] = value
+        else:
+            values[name] = value
+    if stacked:
+        _, _, data = _split_observations(program, cast(dict[str, torch.Tensor], values))
+        kernel = _cached_kernel(program, tuple(sorted(data)))
+        for label, value in stacked.items():
+            rank = kernel.scan_depths[label] + len(kernel.site_events[label])
+            values[label] = value.unsqueeze(0) if value.ndim == rank else value
+    handler = TraceHandler(
+        occurrence_values=occurrences, retain_occurrences=retain_occurrences
+    )
+    try:
+        return _trace_run(program, x, values, handler)
+    except UnusedObservationsError as error:
+        if not occurrences:
+            raise
+        labels = ", ".join(repr(name) for name in error.names)
+        raise ValueError(
+            f"the trace never reached the supplied sites {labels}"
+        ) from error

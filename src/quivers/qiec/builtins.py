@@ -1813,6 +1813,7 @@ def _given(
     values: Mapping[object, object],
     sampleable: object,
     handler: str,
+    visit_counts: dict[str, int] | None = None,
 ) -> tuple[object, object] | None:
     """The key and value given for one occurrence of a site.
 
@@ -1828,6 +1829,9 @@ def _given(
         The site's sampleable.
     handler : str
         The handler, for the diagnostic.
+    visit_counts : dict[str, int] or None
+        Track explicit string keys for stacked sites when the handler
+        accepts them.
 
     Returns
     -------
@@ -1845,14 +1849,23 @@ def _given(
     if isinstance(occurrence, int):
         key = _occurrence_key(site, occurrence, values, handler)
         return None if key is None else (key, values[key])
+    explicit = None
+    if visit_counts is not None and isinstance(site, str):
+        ordinal = visit_counts.get(site, 0)
+        visit_counts[site] = ordinal + 1
+        explicit = f"{site}@{ordinal}"
     own = (site, occurrence)
     if own in values:
         # A value a run computes for one occurrence, as an observation
         # bound by an earlier step of a loop's body is.
         return own, values[own]
-    if site not in values:
-        return None
-    return site, occurrence_value(values[site], occurrence, sampleable, site, handler)
+    if site in values:
+        return site, occurrence_value(
+            values[site], occurrence, sampleable, site, handler
+        )
+    if explicit is not None and explicit in values:
+        return explicit, values[explicit]
+    return None
 
 
 def _occurrence_key(
@@ -1924,6 +1937,7 @@ def condition_handler(
     at_run: Callable[[object, object], object] | None = None,
     unscored: Collection[object] = (),
     forwarded: Mapping[object, object] | None = None,
+    explicit_occurrences: bool = False,
 ) -> RuntimeHandler:
     """Supply likelihood observations and emit their densities as Score.
 
@@ -1966,6 +1980,9 @@ def condition_handler(
         no observation here but a value there is forwarded outward even
         when ``missing`` rejects, since it is not missing. ``None`` gives
         none.
+    explicit_occurrences
+        Read an individual visit to a stacked site from a
+        ``"<label>@<n>"`` key.
 
     Returns
     -------
@@ -1999,6 +2016,7 @@ def condition_handler(
         """
         seen: set[object] = set()
         occurrences = SiteOccurrences()
+        visit_counts: dict[str, int] | None = {} if explicit_occurrences else None
 
         def sample(
             request: RuntimeRequest,
@@ -2033,7 +2051,9 @@ def condition_handler(
             """
             site, sampleable = _site_and_sampleable(request, definition.name)
             occurrence = occurrences.at(site, request.iterations, "observation")
-            given = _given(site, occurrence, observations, sampleable, "observation")
+            given = _given(
+                site, occurrence, observations, sampleable, "observation", visit_counts
+            )
             if given is None:
                 given_outside = (
                     _given(site, occurrence, outer, sampleable, "observation")
@@ -2275,14 +2295,7 @@ def replay_handler(
             """
             site, sampleable = _site_and_sampleable(request, definition.name)
             occurrence = occurrences.at(site, request.iterations, "replay")
-            given = _given(site, occurrence, values, sampleable, "replay")
-            if isinstance(occurrence, tuple) and isinstance(site, str):
-                ordinal = visit_counts.get(site, 0)
-                visit_counts[site] = ordinal + 1
-                if given is None:
-                    key_at = f"{site}@{ordinal}"
-                    if key_at in values:
-                        given = (key_at, values[key_at])
+            given = _given(site, occurrence, values, sampleable, "replay", visit_counts)
             if given is None:
                 return Forward()
             site_key, value = given

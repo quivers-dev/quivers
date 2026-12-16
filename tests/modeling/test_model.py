@@ -437,17 +437,19 @@ def test_scanned_observations_bind_at_checked_shape_and_fit_all_positions():
     bound = model.bind({"o": observations}, input=drivers)
     latents = {f"s@{t}": torch.full((1, 3), t * 0.1) for t in range(3)}
     actual = bound.trace(latents)
+    stacked = torch.stack(list(latents.values()), dim=1)
     expected = trace(
         bound.require_tensor_program(),
         drivers,
-        {"o": observations.unsqueeze(0), **latents},
+        {"o": observations.unsqueeze(0), "s": stacked},
     )
+    torch.testing.assert_close(actual.sites["s"].value, stacked)
     torch.testing.assert_close(actual.log_joint, expected.log_joint)
     assert bound.data["o"] is observations
     with pytest.raises(ValueError, match="never reached.*s@99"):
         bound.trace({"s@99": torch.zeros(1, 3)})
     fit = bound.infer(VariationalMethod(num_steps=2))
-    assert set(fit.draws(num_samples=2)) == {"s@0", "s@1", "s@2"}
+    assert set(fit.draws(num_samples=2)) == {"s"}
     assert len(fit.losses) == 2
 
 
