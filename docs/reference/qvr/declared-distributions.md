@@ -1,0 +1,152 @@
+# Declared distributions
+
+A `distribution` declaration gives a [family of distributions](https://en.wikipedia.org/wiki/Parametric_family)
+in QVR itself: its parameters, the type of its values, and the computations that score and draw
+them. A declared family is used as a registered one is. A sample or observe step draws from it,
+a `define` body builds one, and it can sit inside another construction, such as the base of a
+censored observation. Its name is exported with the module and may appear in signatures.
+
+<!-- compile: qiec -->
+```qvr
+instance random : Random
+
+distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
+    define log_density(y : Real) : Real !{} =
+        let z = (y - loc) / scale
+        return -0.5 * z * z - log(scale) - 0.9189385332046727
+    define log_cdf(y : Real) : Real !{} =
+        return log_ndtr((y - loc) / scale)
+    define log_ccdf(y : Real) : Real !{} =
+        return log_ndtr((loc - y) / scale)
+    define sample() : Real !{random} =
+        let e <- perform random.sample[Real](site("e"), Normal(loc=0.0, scale=1.0))
+        return loc + scale * e
+
+object Row : FinSet 3
+
+program fit(y : Real[Fin Row]) : Row -> Row
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- Shifted(loc=mu, scale=2.0)
+    return mu
+```
+
+## The declaration
+
+`distribution NAME[binders](parameters) [options] : TYPE` is followed by an indented block of
+`define` members. The binders are static, as a computation's are: `[n : Nat]` gives an extent
+that parameter and value types may use. The parameters are named and typed, and their order is
+the order a positional application supplies them in. The options give each parameter a
+constraint (`scale=positive`) and the family a support (`support=nonnegative_integer`); a
+family without a `support` option takes the whole carrier of its value type, the reals for
+`Real`, the integers for `Int`. `TYPE` is the type of one value.
+
+Each member is a computation that takes the declaration's binders and parameters before its own
+parameters, and the module holds it as `NAME.member`:
+
+| Member | Own parameters | Result | Row | Required |
+| --- | --- | --- | --- | --- |
+| `log_density` | the value | `Real` | `!{}` | yes |
+| `sample` | none | the value type | `!{random}` | no |
+| `log_cdf` | the value | `Real` | `!{}` | no |
+| `log_ccdf` | the value | `Real` | `!{}` | no |
+| `quantile` | a probability | the value type | `!{}` | no |
+| `mean`, `variance` | none | reals of the value's shape | `!{}` | no |
+
+`log_density` is the log density of a continuous family, or the log
+[mass function](https://en.wikipedia.org/wiki/Probability_mass_function) of a discrete one.
+`log_cdf` is $\log P(X \le y)$ and `log_ccdf` is $\log P(X > y)$. A declaration may give the
+tails together or not at all. A declaration without `sample` gives a family that can be
+observed and scored but not drawn from: a draw from it is refused when it runs, naming the
+missing member.
+
+## Checking
+
+The checker refuses a declaration, naming the member at fault, when:
+
+* `log_density` is missing, a member is given twice, or a member has a role outside the table;
+* a member's parameters, result, or row differ from its role's (only `sample` may perform, and
+  only on `Random`);
+* a member binds static binders of its own;
+* a binder is fixed by no parameter's or value's shape, so a law at given arguments would not
+  determine it;
+* an option names no parameter and is not `support`.
+
+Its contract, a [`DeclaredFamily`][quivers.qiec.declared_families.DeclaredFamily], enters the
+module's family registry, so the arguments of every draw are checked against its parameters and
+their shapes as a registered family's are. The declaration and each member are part of the
+module's content hash.
+
+## Running a declared family
+
+The reference machine scores a law of a declared family by running `log_density` at every
+position of the law's plate, and draws from it by running `sample` with its draws served by the
+reference generator. The sampler's own draws record no site: a declared draw is one site, scored
+by the declared density. Over floating numbers both run once over the whole plate, mapped over
+its positions.
+
+The compiled runtime builds a [`DeclaredTorchDistribution`][quivers.continuous.declared_laws.DeclaredTorchDistribution]
+for each declared draw. Its `log_prob` runs `log_density` and keeps its gradient in the
+parameters, and its `cdf`, `icdf`, `mean`, and `variance` run the corresponding members.
+
+A censored or truncated observation of a declared family is measured by `log_cdf` and `log_ccdf`
+on both runtimes, as the difference of whichever pair of tails is the larger. A declaration that
+gives no tails is measured by integrating its density, or summing its mass function, over each
+interval.
+
+## Generated consistency checks
+
+Nothing in a declaration forces its members to agree, so
+[`check_declared_family`][quivers.continuous.declared_checks.check_declared_family] tests them
+against one another at a parameter point, with a fixed seed and pinned thresholds:
+
+| Check | What it compares |
+| --- | --- |
+| `normalization` | the integral of the density, or the sum of the mass function, with one |
+| `sampler` | the sampler's draws with the density, by a [Kolmogorov-Smirnov](https://en.wikipedia.org/wiki/Kolmogorov%E2%80%93Smirnov_test) test for a scalar family and by their mean for a vector one |
+| `log_cdf`, `log_ccdf` | the declared tails with the integral of the density below and above a point |
+| `quantile` | the distribution function at `quantile(u)` with `u` |
+| `mean`, `variance` | the declared moments with the density's |
+
+A scalar continuous family is integrated by [Gauss-Legendre quadrature](https://en.wikipedia.org/wiki/Gauss%E2%80%93Legendre_quadrature)
+after a change of variables onto a bounded interval, a discrete family's mass is summed outward
+from its draws, and a family with real vector values is integrated by
+[importance sampling](https://en.wikipedia.org/wiki/Importance_sampling) from a Gaussian fitted
+to its draws. A sampler that draws from the wrong law fails `sampler`, and a density missing its
+normalizing constant fails `normalization`. A family without a sampler is checked without draws: its tails are
+probed at the density's own quantiles, a discrete family's mass is summed outward from its declared
+mean (or from zero), and a family with vector values, which has no draws to fit a proposal to, is
+refused.
+
+```python
+from quivers.continuous.declared_checks import check_declared_family
+
+report = check_declared_family(module, "Shifted", {"loc": 1.0, "scale": 2.0})
+report.raise_for_failures()
+```
+
+## Series families
+
+A declaration's value may be a series. The conditional
+[ARMA](https://en.wikipedia.org/wiki/Autoregressive%E2%80%93moving-average_model)(2, 1) family below
+filters the residuals into innovations with [`lfilter`](convolution-and-filtering.md#rational-filters)
+and scores them as independent normals. It gives the score of the conditional ARMA structure of
+[`ResidualResponse`][quivers.formulas._residual_dependence.ResidualResponse].
+
+<!-- compile: qiec -->
+```qvr
+instance random : Random
+
+define innovation(s : Real) : Real !{random} =
+    let e <- perform random.sample[Real](site("e"), Normal(loc=0.0, scale=s))
+    return e
+
+distribution Arma[n : Nat](loc : Real[Fin n], ar : Real[Fin 2], ma : Real[Fin 1], scale : Real) [scale=positive] : Real[Fin n]
+    define log_density(y : Real[Fin n]) : Real !{} =
+        let eps = lfilter(concat([1.0], 0.0 - ar), concat([1.0], ma), y - loc)
+        let z = eps / scale
+        return 0.0 - sum(0.5 * z * z + log(scale) + 0.9189385332046727)
+    define sample() : Real[Fin n] !{random} =
+        let eps <- traverse(loc, m -> innovation(scale))
+        return loc + lfilter(concat([1.0], ma), concat([1.0], 0.0 - ar), eps)
+```
+

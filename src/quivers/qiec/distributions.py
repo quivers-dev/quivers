@@ -30,6 +30,7 @@ import torch
 
 from quivers._positions import depends_on_position
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
+from quivers.qiec.hosted_laws import HostingBackend
 from quivers.qiec._models import QiecModel
 from quivers.qiec.host_bijectors import HostBijector
 from quivers.qiec.families import family as family_record
@@ -2542,6 +2543,8 @@ def _host_argument(value: object, family: str) -> object:
         a computation in host numbers cannot follow.
     """
     if isinstance(value, RuntimeDistribution):
+        if isinstance(value.backend, HostingBackend):
+            return value.backend.hosted(value)
         return _host_law(value)
     if isinstance(value, HostBijector):
         return value.hosted()

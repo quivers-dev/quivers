@@ -244,6 +244,7 @@ nav:
         - Effects and handlers: reference/qvr/effects-and-handlers.md
         - Probabilistic programs: reference/qvr/probabilistic-programs.md
         - Pushforwards and bijectors: reference/qvr/pushforwards.md
+        - Declared distributions: reference/qvr/declared-distributions.md
         - Generated computation graphs: reference/qvr/generated-computations.md
         - Relation declarations: reference/qvr/relation-declarations.qvr.md
       - Object languages:
@@ -519,6 +520,8 @@ nav:
       - Deterministic Morphisms: api/continuous/deterministic.md
       - Measure Algebra: api/continuous/measure.md
       - Bijectors: api/continuous/bijectors.md
+      - Declared Laws: api/continuous/declared_laws.md
+      - Parameter Transforms: api/continuous/param_transforms.md
       - Manifold Bijectors: api/continuous/manifold_bijectors.md
       - Sparse Matrices: api/continuous/sparse.md
       - Gaussian Markov Random Fields: api/continuous/gmrf.md
@@ -730,6 +733,9 @@ nav:
       - Canonical types: api/qiec/canonical.md
       - Families: api/qiec/families.md
       - Bijectors: api/qiec/bijectors.md
+      - Declared families: api/qiec/declared_families.md
+      - Declared family runtime: api/qiec/declared_runtime.md
+      - Hosted laws: api/qiec/hosted_laws.md
       - Chain messages: api/qiec/chain_messages.md
       - Primitives: api/qiec/primitives.md
       - Tensor kernels: api/qiec/tensor_kernels.md

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import torch
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import cast
 from torch import Tensor
 from torch.distributions import (
@@ -74,7 +74,17 @@ def _reference(base: Distribution) -> Tensor:
         if id(current) in visited:
             continue
         visited.add(id(current))
-        values = tuple(vars(current).values())
+        values = tuple(
+            item
+            for value in vars(current).values()
+            for item in (
+                value.values()
+                if isinstance(value, Mapping)
+                else value
+                if isinstance(value, tuple)
+                else (value,)
+            )
+        )
         for value in values:
             if isinstance(value, Tensor) and value.is_floating_point():
                 return value

@@ -21,7 +21,7 @@ from __future__ import annotations
 import itertools
 import random
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, overload
 
 import torch
 
@@ -31,6 +31,7 @@ from quivers._values import HeldValue
 from quivers.qiec.declared_families import DeclaredFamily, solve_binders
 from quivers.qiec.distributions import DistributionBackend, RuntimeDistribution
 from quivers.qiec.identifiers import ComputationId
+from quivers.qiec.numbers import host_value
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import IndexLiteral, TypeExpr
 
@@ -569,7 +570,8 @@ class DeclaredFamilyBackend:
         Raises
         ------
         ValueError
-            If the function refuses a position.
+            If a mapped argument is not a tensor, or the function refuses a
+            position.
         """
         if not any(mapped) and not every_position:
             single = torch.as_tensor(function(operands))
@@ -577,15 +579,30 @@ class DeclaredFamilyBackend:
         count = 1
         for extent in plate:
             count *= extent
-        index = torch.arange(count)
-        varying = (
-            index,
-            *(
-                operand
-                for operand, flag in zip(operands, mapped, strict=True)
-                if flag
-            ),
+        tensors = tuple(
+            operand
+            for operand, flag in zip(operands, mapped, strict=True)
+            if flag and isinstance(operand, torch.Tensor)
         )
+        if len(tensors) != sum(mapped):
+            raise ValueError(
+                f"a mapped argument of distribution {self.family.name!r} is not a "
+                "tensor"
+            )
+        if count == 1:
+            # One position: the member at it is the map over the plate.
+            firsts = iter(tensor[0] for tensor in tensors)
+            single = torch.as_tensor(
+                function(
+                    tuple(
+                        next(firsts) if flag else operand
+                        for operand, flag in zip(operands, mapped, strict=True)
+                    )
+                )
+            )
+            return single.reshape((*plate, *single.shape))
+        index = torch.arange(count)
+        varying = (index, *tensors)
 
         def at(position: tuple[torch.Tensor, ...]) -> torch.Tensor:
             supplied = iter(position[1:])
@@ -604,7 +621,9 @@ class DeclaredFamilyBackend:
         assert isinstance(results, torch.Tensor)
         return results.reshape((*plate, *results.shape[1:]))
 
-    def sample(self, distribution: RuntimeDistribution, rng: random.Random) -> HeldValue:
+    def sample(
+        self, distribution: RuntimeDistribution, rng: random.Random
+    ) -> HeldValue:
         """Draw at every position of the plate by running the sampler.
 
         Parameters
@@ -697,6 +716,26 @@ class DeclaredFamilyBackend:
         batch = len(distribution.batch)
         return scores.reshape(*scores.shape[:batch], -1).sum(-1)
 
+    def hosted(self, distribution: RuntimeDistribution) -> DeclaredHostLaw:
+        """The host form of a law, for the reference families that nest it.
+
+        Parameters
+        ----------
+        distribution : RuntimeDistribution
+            The law.
+
+        Returns
+        -------
+        DeclaredHostLaw
+            A tailed host law when the declaration gives both tails.
+        """
+        if (
+            self.family.member("log_cdf") is not None
+            and self.family.member("log_ccdf") is not None
+        ):
+            return TailedDeclaredHostLaw(self, distribution)
+        return DeclaredHostLaw(self, distribution)
+
     def log_mass(
         self, distribution: RuntimeDistribution, batch_axes: int
     ) -> torch.Tensor:
@@ -719,6 +758,265 @@ class DeclaredFamilyBackend:
             dtype=distribution.numbers.real_dtype,
             device=distribution.numbers.torch_device,
         )
+
+
+def _prefix_at(
+    value: HeldValue, position: tuple[int, ...], rank: int, plate_rank: int
+) -> HeldValue:
+    """A value with the plate's leading axes fixed at a position.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value, its plate axes the plate's trailing ones.
+    position : tuple[int, ...]
+        Indices of the plate's leading axes.
+    rank : int
+        The rank of one value at a full position.
+    plate_rank : int
+        The plate's rank.
+
+    Returns
+    -------
+    HeldValue
+        The value at the position, still carrying the plate's later axes.
+    """
+    if not isinstance(value, torch.Tensor):
+        return value
+    plated = value.ndim - rank
+    skipped = plate_rank - plated
+    index: list[int] = []
+    for axis, entry in enumerate(position):
+        if axis < skipped:
+            continue
+        extent = value.shape[axis - skipped]
+        index.append(0 if extent == 1 else entry)
+    return value[tuple(index)] if index else value
+
+
+class DeclaredHostLaw:
+    """A law of a declared family, as the reference backend computes with it.
+
+    Parameters
+    ----------
+    backend : DeclaredFamilyBackend
+        The family's backend.
+    law : RuntimeDistribution
+        The law.
+    """
+
+    def __init__(
+        self, backend: DeclaredFamilyBackend, law: RuntimeDistribution
+    ) -> None:
+        self._backend = backend
+        self._law = law
+
+    @property
+    def family(self) -> str:
+        """The family's name.
+
+        Returns
+        -------
+        str
+            The declaration's name.
+        """
+        return self._law.family
+
+    @property
+    def discrete(self) -> bool:
+        """Whether the declared family is discrete.
+
+        Returns
+        -------
+        bool
+            The contract's discreteness.
+        """
+        return self._backend.family.contract.discrete
+
+    @property
+    def batch(self) -> tuple[int, ...]:
+        """The batch extents.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The law's batch.
+        """
+        return tuple(self._law.batch)
+
+    @property
+    def event(self) -> tuple[int, ...]:
+        """The plate's event extents.
+
+        Returns
+        -------
+        tuple[int, ...]
+            The law's plate event.
+        """
+        return tuple(self._law.event)
+
+    @property
+    def plated(self) -> bool:
+        """Whether the law has plate axes.
+
+        Returns
+        -------
+        bool
+            True over a plate.
+        """
+        return bool((*self._law.batch, *self._law.event))
+
+    def _point(self, value: HeldValue) -> torch.Tensor:
+        """A host point as the members take it.
+
+        Parameters
+        ----------
+        value : HeldValue
+            Host numbers.
+
+        Returns
+        -------
+        torch.Tensor
+            The point, integral for a discrete family.
+        """
+        numbers = self._law.numbers
+        if self.discrete:
+            return torch.as_tensor(
+                value, dtype=torch.int64, device=numbers.torch_device
+            )
+        return torch.as_tensor(
+            value, dtype=numbers.real_dtype, device=numbers.torch_device
+        )
+
+    def at(self, position: tuple[int, ...]) -> DeclaredHostLaw:
+        """The law at leading plate indices.
+
+        Parameters
+        ----------
+        position : tuple[int, ...]
+            Indices of the plate's leading axes.
+
+        Returns
+        -------
+        DeclaredHostLaw
+            The law with those axes dropped.
+        """
+        plate = (*self._law.batch, *self._law.event)
+        ranks = dict(self._law.ranks)
+        arguments = {
+            name: _prefix_at(value, position, ranks.get(name, 0), len(plate))
+            for name, value in self._law.arguments.items()
+        }
+        remaining = len(position)
+        batch = tuple(self._law.batch[remaining:])
+        event = tuple(self._law.event[max(remaining - len(self._law.batch), 0) :])
+        return type(self)(
+            self._backend,
+            self._law.with_(arguments=arguments, batch=batch, event=event),
+        )
+
+    @overload
+    def log_prob(
+        self, value: HeldValue, keep_batch: Literal[False] = False
+    ) -> float: ...
+
+    @overload
+    def log_prob(self, value: HeldValue, keep_batch: bool) -> HeldValue: ...
+
+    def log_prob(self, value: HeldValue, keep_batch: bool = False) -> HeldValue:
+        """The declared log density at a host point.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The point.
+        keep_batch : bool
+            Whether to keep one density per batch position.
+
+        Returns
+        -------
+        HeldValue
+            A float, or nested tuples of floats over the batch.
+        """
+        return host_value(
+            self._backend.log_prob(self._law, self._point(value), keep_batch)
+        )
+
+    def sample(self, rng: random.Random | None = None) -> HeldValue:
+        """One draw from the declared sampler.
+
+        Parameters
+        ----------
+        rng : random.Random or None
+            The reference generator, which the sampler's run seeds itself.
+
+        Returns
+        -------
+        HeldValue
+            The draw as host numbers.
+        """
+        return host_value(self._backend.sample(self._law, rng or random.Random()))
+
+    def log_mass(self) -> float:
+        """The log total mass of a probability law.
+
+        Returns
+        -------
+        float
+            Zero.
+        """
+        return 0.0
+
+
+class TailedDeclaredHostLaw(DeclaredHostLaw):
+    """A hosted declared law whose declaration gives ``log_cdf`` and ``log_ccdf``."""
+
+    def _tail(self, role: str, value: float) -> float:
+        """A declared tail at a point.
+
+        Parameters
+        ----------
+        role : str
+            ``log_cdf`` or ``log_ccdf``.
+        value : float
+            The point.
+
+        Returns
+        -------
+        float
+            The log probability.
+        """
+        return float(self._backend.point_member(role, self._law, self._point(value)))
+
+    def log_cdf(self, value: float) -> float:
+        """The declared ``log P(X <= value)``.
+
+        Parameters
+        ----------
+        value : float
+            The point.
+
+        Returns
+        -------
+        float
+            The log probability.
+        """
+        return self._tail("log_cdf", value)
+
+    def log_ccdf(self, value: float) -> float:
+        """The declared ``log P(X > value)``.
+
+        Parameters
+        ----------
+        value : float
+            The point.
+
+        Returns
+        -------
+        float
+            The log probability.
+        """
+        return self._tail("log_ccdf", value)
 
 
 def declared_family_table(

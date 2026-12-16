@@ -11,7 +11,7 @@ record no site, seeded from torch's generator so a seeded run is
 reproducible.
 
 [`DeclaredLawFactory`][quivers.continuous.declared_laws.DeclaredLawFactory]
-is the implementation a [`FamilyCatalog`][quivers.FamilyCatalog] holds for a
+is the implementation a [`FamilyCatalog`][quivers.family_catalog.FamilyCatalog] holds for a
 declared family; unlike a parameter-only factory it receives the event
 shape the checked program gives the draw, since a declared value's extents
 may be fixed by no parameter.
@@ -23,6 +23,7 @@ import random
 from collections.abc import Mapping
 
 import torch
+from scipy.special import roots_legendre
 from torch.distributions import Distribution, constraints
 
 from quivers.continuous.tensor_backend import TensorBackend
@@ -48,6 +49,33 @@ _SUPPORTS: Mapping[str, constraints.Constraint] = {
 """The torch constraint of each support a declaration may name."""
 
 
+def support_constraint(support: str) -> constraints.Constraint:
+    """The torch constraint of a support a declaration names.
+
+    Parameters
+    ----------
+    support : str
+        The support, such as ``real`` or ``positive``.
+
+    Returns
+    -------
+    torch.distributions.constraints.Constraint
+        Its constraint, for one entry.
+
+    Raises
+    ------
+    ValueError
+        If the support has no torch constraint.
+    """
+    constraint = _SUPPORTS.get(support)
+    if constraint is None:
+        raise ValueError(
+            f"the support {support!r} has no constraint in the compiled runtime; "
+            f"the supports are {', '.join(sorted(_SUPPORTS))}"
+        )
+    return constraint
+
+
 def declared_support(family: DeclaredFamily) -> constraints.Constraint:
     """The torch support of a declared family.
 
@@ -66,12 +94,10 @@ def declared_support(family: DeclaredFamily) -> constraints.Constraint:
     ValueError
         If the declared support has no torch constraint.
     """
-    support = _SUPPORTS.get(family.contract.support)
-    if support is None:
-        raise ValueError(
-            f"distribution {family.name!r} declares the support "
-            f"{family.contract.support!r}, which the compiled runtime does not know"
-        )
+    try:
+        support = support_constraint(family.contract.support)
+    except ValueError as error:
+        raise ValueError(f"distribution {family.name!r}: {error}") from error
     rank = family.contract.event_rank
     return constraints.independent(support, rank) if rank else support
 
@@ -109,6 +135,66 @@ def _carried(family: DeclaredFamily, value: torch.Tensor) -> torch.Tensor:
             f"distribution {family.name!r} takes integral points, not {value}"
         )
     return value.to(torch.int64 if element == INT else torch.bool)
+
+
+INTERVAL_NODES = 256
+"""Gauss-Legendre nodes of an interval integral of a declared density."""
+
+
+def _endpoint(
+    value: torch.Tensor | float | None,
+    unbounded: float,
+    batch: torch.Size,
+    reference: torch.Tensor,
+) -> torch.Tensor:
+    """An interval endpoint laid over the batch.
+
+    Parameters
+    ----------
+    value : torch.Tensor or float or None
+        The endpoint; ``None`` is unbounded.
+    unbounded : float
+        The endpoint an absent one stands for.
+    batch : torch.Size
+        The batch.
+    reference : torch.Tensor
+        A tensor whose dtype and device the endpoint takes.
+
+    Returns
+    -------
+    torch.Tensor
+        The endpoint over the batch.
+    """
+    dtype = reference.dtype if reference.is_floating_point() else torch.float64
+    tensor = torch.as_tensor(
+        unbounded if value is None else value, dtype=dtype, device=reference.device
+    )
+    return tensor.expand(batch).clone()
+
+
+def _log_difference(larger: torch.Tensor, smaller: torch.Tensor) -> torch.Tensor:
+    """``log(exp(larger) - exp(smaller))``, exact zero kept.
+
+    Parameters
+    ----------
+    larger, smaller : torch.Tensor
+        Log masses.
+
+    Returns
+    -------
+    torch.Tensor
+        The log of their positive difference, or negative infinity.
+    """
+    positive = smaller < larger
+    safe_larger = torch.where(positive, larger, torch.zeros_like(larger))
+    safe_smaller = torch.where(positive, smaller, -torch.ones_like(smaller))
+    gap = safe_smaller - safe_larger
+    result = safe_larger + torch.where(
+        gap > -0.6931471805599453,
+        torch.log(-torch.expm1(gap)),
+        torch.log1p(-torch.exp(gap)),
+    )
+    return torch.where(positive, result, torch.full_like(result, -torch.inf))
 
 
 class DeclaredTorchDistribution(Distribution):
@@ -244,9 +330,7 @@ class DeclaredTorchDistribution(Distribution):
             family=self.family.name,
             arguments={
                 name: value.expand(
-                    torch.Size(
-                        (*batch_shape, *value.shape[value.ndim - ranks[name] :])
-                    )
+                    torch.Size((*batch_shape, *value.shape[value.ndim - ranks[name] :]))
                 )
                 for name, value in self.arguments.items()
             },
@@ -380,6 +464,231 @@ class DeclaredTorchDistribution(Distribution):
             The quantile at each probability.
         """
         return self._point("quantile", value, 0)
+
+    def log_interval_mass(
+        self,
+        low: torch.Tensor | float | None,
+        high: torch.Tensor | float | None,
+        *,
+        lower_closed: bool | torch.Tensor = True,
+        upper_closed: bool | torch.Tensor = True,
+    ) -> torch.Tensor:
+        """The log mass of an interval, per batch position.
+
+        A declaration that gives ``log_cdf`` and ``log_ccdf`` is measured by
+        them: each endpoint gives the log probability below and above it,
+        moved for a discrete family to the integer cutoff its closedness
+        names, and the mass is the difference of whichever pair is larger.
+        Otherwise a continuous family's density is integrated by
+        Gauss-Legendre quadrature and a discrete family's mass summed.
+
+        Parameters
+        ----------
+        low, high : torch.Tensor or float or None
+            The endpoints, broadcast over the batch; ``None`` is unbounded.
+        lower_closed, upper_closed : bool or torch.Tensor
+            Whether each endpoint belongs to the interval.
+
+        Returns
+        -------
+        torch.Tensor
+            The log mass, shaped like the batch.
+
+        Raises
+        ------
+        NotImplementedError
+            If the family's values are not scalars.
+        """
+        if self.event_shape:
+            raise NotImplementedError(
+                f"distribution {self.family.name!r} has vector values, whose "
+                "intervals need a joint rectangle probability"
+            )
+        reference = next(
+            (value for value in self.arguments.values() if value.is_floating_point()),
+            torch.zeros((), dtype=torch.float64),
+        )
+        shape = torch.broadcast_shapes(
+            self.batch_shape,
+            *(
+                torch.as_tensor(end).shape
+                for end in (low, high, lower_closed, upper_closed)
+                if end is not None
+            ),
+        )
+        lower = _endpoint(low, -torch.inf, shape, reference)
+        upper = _endpoint(high, torch.inf, shape, reference)
+        lower_open = ~torch.as_tensor(lower_closed, device=reference.device).expand(
+            shape
+        )
+        upper_in = torch.as_tensor(upper_closed, device=reference.device).expand(shape)
+        if self.has_member("log_cdf") and self.has_member("log_ccdf"):
+            low_cdf, low_sf = self._tails(lower, lower_open)
+            high_cdf, high_sf = self._tails(upper, upper_in)
+            return torch.where(
+                high_cdf < low_sf,
+                _log_difference(high_cdf, low_cdf),
+                _log_difference(low_sf, high_sf),
+            )
+        if self._support.is_discrete:
+            return self._summed(lower, upper, lower_open, upper_in)
+        return self._integrated(lower, upper)
+
+    def _tails(
+        self, value: torch.Tensor, closed: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Log probabilities at or below an endpoint's cutoff, and above it.
+
+        Parameters
+        ----------
+        value : torch.Tensor
+            The endpoints over the batch.
+        closed : torch.Tensor
+            Whether the lower half-line includes each endpoint.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor]
+            ``log P(X <= c)`` and ``log P(X > c)``.
+        """
+        cutoff = value
+        if self._support.is_discrete:
+            cutoff = torch.where(closed, value.floor(), value.ceil() - 1)
+        finite = torch.isfinite(cutoff)
+        safe = torch.where(finite, cutoff, torch.zeros_like(cutoff))
+        log_cdf = self.log_cdf(safe)
+        log_ccdf = self.log_ccdf(safe)
+        below = cutoff == -torch.inf
+        above = cutoff == torch.inf
+        zero = torch.zeros_like(log_cdf)
+        return (
+            torch.where(below, -torch.inf, torch.where(above, zero, log_cdf)),
+            torch.where(above, -torch.inf, torch.where(below, zero, log_ccdf)),
+        )
+
+    def _integrated(self, lower: torch.Tensor, upper: torch.Tensor) -> torch.Tensor:
+        """The log integral of the density over each position's interval.
+
+        Each finite end is kept and each infinite end is reached by the map
+        ``x = a + u / (1 - u)`` (or its reflection), so every rule runs on
+        ``(0, 1)``.
+
+        Parameters
+        ----------
+        lower, upper : torch.Tensor
+            The endpoints over the batch.
+
+        Returns
+        -------
+        torch.Tensor
+            The log mass over the batch.
+        """
+        t, w = roots_legendre(INTERVAL_NODES)
+        u = torch.as_tensor(0.5 * (t + 1.0), dtype=lower.dtype, device=lower.device)
+        weights = torch.as_tensor(0.5 * w, dtype=lower.dtype, device=lower.device)
+        shape = (INTERVAL_NODES, *([1] * lower.ndim))
+        u = u.reshape(shape)
+        weights = weights.reshape(shape)
+        both = torch.isfinite(lower) & torch.isfinite(upper)
+        left = ~torch.isfinite(lower) & torch.isfinite(upper)
+        right = torch.isfinite(lower) & ~torch.isfinite(upper)
+        anchor = torch.where(
+            torch.isfinite(lower), lower, torch.where(torch.isfinite(upper), upper, 0.0)
+        )
+        width = torch.where(both, upper - lower, torch.ones_like(lower))
+        stretch = u / (1.0 - u)
+        jacobian_open = 1.0 / (1.0 - u) ** 2
+        points = torch.where(
+            both,
+            lower + width * u,
+            torch.where(
+                left,
+                anchor - stretch,
+                torch.where(
+                    right,
+                    anchor + stretch,
+                    (2.0 * u - 1.0) / (1.0 - (2.0 * u - 1.0) ** 2),
+                ),
+            ),
+        )
+        line = 2.0 * u - 1.0
+        jacobian = torch.where(
+            both,
+            width.expand_as(points),
+            torch.where(
+                left | right,
+                jacobian_open.expand_as(points),
+                2.0 * (1.0 + line * line) / (1.0 - line * line) ** 2,
+            ),
+        )
+        density = self.log_prob(points).exp()
+        return torch.log((density * jacobian * weights).sum(0))
+
+    def _summed(
+        self,
+        lower: torch.Tensor,
+        upper: torch.Tensor,
+        lower_open: torch.Tensor,
+        upper_in: torch.Tensor,
+    ) -> torch.Tensor:
+        """The log mass of each position's integers in its interval.
+
+        The integers run from the least the interval holds, or from the
+        support's floor when it is unbounded below, upward until the
+        interval ends or the terms left are negligible.
+
+        Parameters
+        ----------
+        lower, upper : torch.Tensor
+            The endpoints over the batch.
+        lower_open : torch.Tensor
+            Whether each lower endpoint is excluded.
+        upper_in : torch.Tensor
+            Whether each upper endpoint is included.
+
+        Returns
+        -------
+        torch.Tensor
+            The log mass over the batch.
+
+        Raises
+        ------
+        NotImplementedError
+            If an interval is unbounded below on a support that is too.
+        """
+        start = torch.where(lower_open, lower.floor() + 1, lower.ceil())
+        stop = torch.where(upper_in, upper.floor(), upper.ceil() - 1)
+        floor = (
+            0.0
+            if self.family.contract.support in {"nonnegative_integer", "boolean"}
+            else None
+        )
+        if floor is None and bool((start == -torch.inf).any()):
+            raise NotImplementedError(
+                f"distribution {self.family.name!r} is integer-valued without a "
+                "lower bound; an interval unbounded below needs its log_cdf and "
+                "log_ccdf members"
+            )
+        start = torch.where(start == -torch.inf, torch.full_like(start, 0.0), start)
+        total = torch.full_like(start, -torch.inf)
+        count = start.clone()
+        for _ in range(100000):
+            active = count <= stop
+            if not bool(active.any()):
+                return total
+            term = self.log_prob(torch.where(active, count, start))
+            term = torch.where(active, term, -torch.inf)
+            total = torch.logaddexp(total, term)
+            if bool(
+                (~torch.isfinite(stop) & (term < total - 40)).all()
+                & (count - start > 50).all()
+            ):
+                return total
+            count = count + 1
+        raise ValueError(
+            f"the interval mass of distribution {self.family.name!r} exhausted "
+            "its summation budget"
+        )
 
     def _moment(self, role: str) -> torch.Tensor:
         """A declared moment over the batch.
@@ -521,4 +830,5 @@ __all__ = [
     "DeclaredLawFactory",
     "DeclaredTorchDistribution",
     "declared_support",
+    "support_constraint",
 ]

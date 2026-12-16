@@ -7,6 +7,7 @@ import math
 from quivers.qiec._beta_tails import log_beta_interval_mass
 from quivers.qiec._gamma_tails import _gamma_interval_log_mass
 from quivers._quadrature_constants import _NODES_8, _WEIGHTS_8
+from quivers.qiec.hosted_laws import HostedLaw, TailedLaw
 from quivers.qiec.primitives import _log1mexp, _log_ndtr
 from quivers.qiec.reference_support import DistributionError
 
@@ -121,6 +122,70 @@ def _local_interval(base, lower, upper, variation, *, maximum=1e-4):
     )
 
 
+def _tailed_interval_mass(
+    base: TailedLaw,
+    lower: float,
+    upper: float,
+    lower_closed: bool,
+    upper_closed: bool,
+) -> float:
+    """The log mass of an interval, read off a law's own tails.
+
+    Each endpoint gives the log probability below it and above it, and the
+    mass is the difference of whichever pair is the larger, so a far tail
+    keeps its precision. A discrete law's endpoint is first moved to the
+    integer cutoff its closedness names.
+
+    Parameters
+    ----------
+    base : TailedLaw
+        The law.
+    lower, upper : float
+        The interval's extended-real endpoints.
+    lower_closed, upper_closed : bool
+        Whether each endpoint belongs to the interval.
+
+    Returns
+    -------
+    float
+        The log mass.
+    """
+
+    def tails(value: float, closed: bool) -> tuple[float, float]:
+        """Log probabilities at or below a cutoff, and above it.
+
+        Parameters
+        ----------
+        value : float
+            The endpoint.
+        closed : bool
+            Whether the lower half-line includes the endpoint.
+
+        Returns
+        -------
+        tuple[float, float]
+            ``log P(X <= c)`` and ``log P(X > c)`` at the cutoff ``c``.
+        """
+        if value == -math.inf:
+            return -math.inf, 0.0
+        if value == math.inf:
+            return 0.0, -math.inf
+        cutoff = value
+        if base.discrete:
+            cutoff = float(math.floor(value) if closed else math.ceil(value) - 1)
+        return base.log_cdf(cutoff), base.log_ccdf(cutoff)
+
+    low_cdf, low_sf = tails(lower, not lower_closed)
+    high_cdf, high_sf = tails(upper, upper_closed)
+    if high_cdf == -math.inf or low_sf == -math.inf:
+        return -math.inf
+    return (
+        _difference(high_cdf, low_cdf)
+        if high_cdf < low_sf
+        else _difference(low_sf, high_sf)
+    )
+
+
 def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
     """Integrate a raw measure over an interval or independent rectangle.
 
@@ -159,7 +224,7 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
             base.log_mass()
         return -math.inf
 
-    if isinstance(base, HostLaw) and base.plated:
+    if isinstance(base, HostLaw | HostedLaw) and base.plated:
         return sum(
             log_interval_mass(
                 base.at(position),
@@ -172,6 +237,8 @@ def log_interval_mass(base, low, high, *, lower_closed=True, upper_closed=True):
                 *(range(extent) for extent in (*base.batch, *base.event))
             )
         )
+    if isinstance(base, TailedLaw):
+        return _tailed_interval_mass(base, lower, upper, lower_closed, upper_closed)
     if lower == upper and math.isfinite(lower):
         from quivers.qiec._atoms import log_atom_mass
 

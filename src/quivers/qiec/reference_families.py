@@ -40,6 +40,7 @@ from quivers.qiec._count_mixtures import (
 )
 from quivers.qiec.families import FAMILIES, GAUSSIAN_PROCESS_JITTER
 from quivers.qiec.host_bijectors import HostBijector, HostPoint
+from quivers.qiec.hosted_laws import HostedLaw
 from quivers.qiec.reference_support import (
     Density,
     DistributionError,
@@ -5033,9 +5034,12 @@ def _base_is_discrete(base: object) -> bool:
     Returns
     -------
     bool
-        The registry's discreteness of the family, false for a
-        distribution naming none.
+        The law's own discreteness for a hosted law, otherwise the
+        registry's discreteness of the family, false for a distribution
+        naming none.
     """
+    if isinstance(base, HostedLaw):
+        return base.discrete
     name = getattr(base, "family", None)
     if not isinstance(name, str) or name not in FAMILIES:
         return False
