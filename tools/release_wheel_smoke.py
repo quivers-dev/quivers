@@ -25,7 +25,7 @@ from quivers.transpile import available_targets, transpile
 
 
 _EXPECTED_DEPENDENCIES = {
-    "didactic": "0.18.2",
+    "didactic": "0.18.3",
     "panproto": "0.79.0",
     "panproto-grammars-all": "0.79.0",
 }

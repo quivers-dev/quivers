@@ -31,7 +31,7 @@ classifiers = [
 dependencies = [
     "torch>=2.11",
     "blake3>=1.0.11",
-    "didactic>=0.18.2",
+    "didactic>=0.18.3",
     "numpy",
     "packaging>=24",
     "panproto>=0.79.0",
