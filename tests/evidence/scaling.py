@@ -836,7 +836,7 @@ def records_per_run(rules: int) -> int:
 
 
 def potential_calls(calls: int) -> int:
-    """The records made by repeated calls of a prepared potential.
+    """The calls and validated records of a prepared potential.
 
     Parameters
     ----------
@@ -846,7 +846,7 @@ def potential_calls(calls: int) -> int:
     Returns
     -------
     int
-        Records validated by the calls.
+        The calls and the records validated during them.
     """
     problem = PROBLEMS["hmm"]
     with double_precision():
@@ -858,7 +858,9 @@ def potential_calls(calls: int) -> int:
         with CallCounter({"made": dx.Model._validate_instance}) as counter:
             for _ in range(calls):
                 potential.value_and_grad(position)
-    return counter.counts["made"]
+    # A fully prepared potential can validate zero records. Each call
+    # still does work, so the next-order control must include the calls.
+    return calls + counter.counts["made"]
 
 
 def retained(length: int) -> int:
