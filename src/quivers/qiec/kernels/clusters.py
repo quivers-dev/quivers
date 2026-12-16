@@ -30,6 +30,9 @@ a spelling.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import cast
+
 import torch
 
 from quivers._positions import demand, lift
@@ -45,7 +48,8 @@ from quivers.qiec.tensor_kernels import (
     split_tensor,
     tensor,
 )
-from quivers.qiec.types import BOOL, INT, IndexTerm, TypeExpr, render_static
+from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr, render_static
+from quivers.special._native_library import native_operator
 
 _FAMILY = "clusters"
 
@@ -283,6 +287,151 @@ def _components(call: KernelCall) -> KernelOutput:
     return lift(label_components, "connected_components", mask, source, target)
 
 
+def _cluster_t_rule(typing: KernelTyping) -> TypeExpr:
+    """Check the internal cluster maximum's subject and edge axes.
+
+    Parameters
+    ----------
+    typing : KernelTyping
+        The checked data, signs, threshold and endpoints.
+
+    Returns
+    -------
+    TypeExpr
+        The scalar real maximum at one sign vector.
+
+    Raises
+    ------
+    KernelTypeError
+        For a mismatched subject or edge axis or an operand of the wrong type.
+    """
+    name = "cluster_t_maximum"
+    data, axes = split_tensor(name, "data", typing.operands[0], rank=2)
+    signs, subject = split_tensor(name, "signs", typing.operands[1], rank=1)
+    source, edge = split_tensor(name, "source", typing.operands[3], rank=1)
+    target, other = split_tensor(name, "target", typing.operands[4], rank=1)
+    if (
+        data != REAL
+        or signs != REAL
+        or len(axes) != 2
+        or subject != axes[:1]
+        or typing.operands[2] != REAL
+        or source != INT
+        or target != INT
+        or len(edge) != 1
+        or edge != other
+    ):
+        raise KernelTypeError(
+            "kernel:cluster_t_maximum:operands",
+            "cluster t maximum takes real subject data and signs, a real "
+            "threshold, and integer endpoints on one edge axis",
+        )
+    return REAL
+
+
+type _ClusterMaximum = Callable[
+    [torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float, float],
+    torch.Tensor,
+]
+
+
+def _t_maximum_rows(
+    data: torch.Tensor,
+    signs: torch.Tensor,
+    threshold: torch.Tensor,
+    source: torch.Tensor,
+    target: torch.Tensor,
+) -> torch.Tensor:
+    """Stream cluster maxima from signed sums at one or many positions.
+
+    Parameters
+    ----------
+    data : torch.Tensor
+        Subject rows by graph node, shared across signs.
+    signs : torch.Tensor
+        One sign vector or one per mapped position.
+    threshold : torch.Tensor
+        The scalar threshold shared by the sign vectors.
+    source, target : torch.Tensor
+        Shared integer edge endpoints.
+
+    Returns
+    -------
+    torch.Tensor
+        The maximum at every position. NaNs decline the optimization and
+        leave diagnostics and edge behavior to the original checked null.
+    """
+    operands = (data, signs, threshold, source, target)
+    positions = next(
+        (
+            value.shape[0]
+            for value, rank in zip(operands, (2, 1, 0, 1, 1), strict=True)
+            if value.ndim > rank
+        ),
+        None,
+    )
+    if (
+        data.ndim != 2
+        or signs.ndim not in (1, 2)
+        or threshold.ndim != 0
+        or source.ndim != 1
+        or target.ndim != 1
+        or signs.shape[-1] < 2
+        or signs.shape[-1] != data.shape[0]
+        or data.shape[-1] == 0
+        or source.shape != target.shape
+        or any(
+            type(value) is not torch.Tensor
+            or value.device.type != "cpu"
+            or value.layout != torch.strided
+            or value.is_neg()
+            or value.requires_grad
+            for value in operands
+        )
+        or data.dtype != torch.float64
+        or signs.dtype != torch.float64
+        or threshold.dtype != torch.float64
+        or source.dtype != torch.int64
+        or target.dtype != torch.int64
+    ):
+        shape = () if positions is None else (positions,)
+        return torch.full(shape, float("nan"), dtype=torch.float64, device="cpu")
+
+    native = cast(_ClusterMaximum, native_operator("quivers_clusters", "t_maximum"))
+    sums = signs.reshape(-1, signs.shape[-1]) @ data
+    squares = data.square().sum(0)
+    maxima = native(
+        sums.contiguous(),
+        squares.contiguous(),
+        source.contiguous(),
+        target.contiguous(),
+        float(signs.shape[-1]),
+        float(threshold),
+    )
+    return maxima.reshape(signs.shape[:-1])
+
+
+def _cluster_t_maximum(call: KernelCall) -> KernelOutput:
+    """Run the internal cluster maximum underneath the position mapping.
+
+    Parameters
+    ----------
+    call : KernelCall
+        The checked cluster t operands.
+
+    Returns
+    -------
+    KernelOutput
+        One maximum per position, with a NaN requesting checked evaluation.
+    """
+    data, signs, threshold, source, target = (
+        _tensor(call, index) for index in range(5)
+    )
+    return lift(
+        _t_maximum_rows, "cluster_t_maximum", data, signs, threshold, source, target
+    )
+
+
 #: The graph kernels.
 KERNELS: tuple[TensorKernelSpec, ...] = (
     TensorKernelSpec(
@@ -298,6 +447,21 @@ KERNELS: tuple[TensorKernelSpec, ...] = (
         rule=_components_rule,
         implementation=_components,
         gradient="the labels are integers and carry no derivative",
+    ),
+    TensorKernelSpec(
+        name="cluster_t_maximum",
+        family=_FAMILY,
+        summary="streamed maximum cluster mass of a checked one-sample t statistic",
+        operands=(
+            OperandSpec(name="data"),
+            OperandSpec(name="signs"),
+            OperandSpec(name="threshold"),
+            OperandSpec(name="source"),
+            OperandSpec(name="target"),
+        ),
+        rule=_cluster_t_rule,
+        implementation=_cluster_t_maximum,
+        surface=False,
     ),
 )
 

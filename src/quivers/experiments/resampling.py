@@ -49,12 +49,14 @@ before the first pass, so the chunk size does not change the result.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 import math
 from typing import cast
 
 import torch
 
 from quivers._positions import map_positions
+from quivers.experiments._cluster_t import fused_cluster_null
 from quivers.experiments._nulls import INDEX_LOCAL, UNIFORM_LOCAL, PlannedNull
 from quivers.experiments.errors import ExperimentError
 from quivers.inference.pathfinder import stream
@@ -72,6 +74,20 @@ _TIE_EPSILONS = 100.0
 
 
 def _refuse(item: PlannedNull, message: str) -> ExperimentError:
+    """Diagnose an invalid null at its authored location.
+
+    Parameters
+    ----------
+    item : PlannedNull
+        The null whose evaluation failed.
+    message : str
+        The reason for the refusal.
+
+    Returns
+    -------
+    ExperimentError
+        The diagnostic with the source location of the null.
+    """
     return ExperimentError(
         "experiment-null",
         f"null {item.source.name}: {message}",
@@ -239,13 +255,15 @@ def _batched(
     # the same tensors at every position
     reader.arguments(entry, {name: positions[0]})
 
-    def at(position: torch.Tensor) -> torch.Tensor:
+    def at(position: torch.Tensor, *, execution: QiecModule = module) -> torch.Tensor:
         """The statistic at one position.
 
         Parameters
         ----------
         position : torch.Tensor
             An element index or a vector of variates.
+        execution : QiecModule
+            The module used for this evaluation.
 
         Returns
         -------
@@ -253,12 +271,21 @@ def _batched(
             The statistic, float64.
         """
         arguments = reader.arguments(entry, {name: position})
-        return _real(run_named(module, entry, arguments, record_trace=False).value)
+        return _real(run_named(execution, entry, arguments, record_trace=False).value)
 
+    fused = fused_cluster_null(module, entry)
+    evaluate = at if fused is None else partial(at, execution=fused)
     parts: list[torch.Tensor] = []
     for start in range(0, int(positions.shape[0]), chunk):
-        evaluated = map_positions(at, positions[start : start + chunk])
-        if not bool(evaluated.accepted.all()):
+        tile = positions[start : start + chunk]
+        evaluated = map_positions(evaluate, tile)
+        accepted = bool(evaluated.accepted.all())
+        if fused is not None and (
+            not accepted or not bool(torch.isfinite(evaluated.values).all())
+        ):
+            evaluated = map_positions(at, tile)
+            accepted = bool(evaluated.accepted.all())
+        if not accepted:
             raise _refuse(
                 item, "the statistic refuses an element of the group as a value"
             )

@@ -23,6 +23,7 @@ _SOURCES = (
     "_incomplete_dispatch.cpp",
     "../ode/_scalar_rk4.cpp",
     "../ode/_pointwise_euler.cpp",
+    "../qiec/kernels/_cluster_t.cpp",
 )
 _HEADERS = ("../ode/_pointwise_program.h",)
 
