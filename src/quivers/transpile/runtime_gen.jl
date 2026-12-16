@@ -276,10 +276,19 @@ Gen.has_argument_grads(::MatrixNormalDist) = (false, false, false)
 
 using LinearAlgebra
 
-function _qvr_rbf_kernel(x::AbstractVector, length_scale::Real, jitter::Real)
-    n = length(x)
-    K = [exp(-0.5 * (x[i] - x[j])^2 / length_scale^2) for i in 1:n, j in 1:n]
-    return K + jitter * Matrix{Float64}(I, n, n)
+# The squared-exponential covariance of a Gaussian process over its
+# input locations: one real per location, or one row of features per
+# location, `amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))` plus
+# `jitter` on the diagonal.
+_qvr_gp_locations(x::AbstractVector) = reshape(x, :, 1)
+_qvr_gp_locations(x::AbstractMatrix) = x
+_qvr_gp_locations(x::AbstractVector{<:AbstractVector}) = permutedims(reduce(hcat, x))
+
+function _qvr_rbf_kernel(x::AbstractArray, length_scale::Real, amplitude::Real, jitter::Real)
+    X = _qvr_gp_locations(x)
+    n = size(X, 1)
+    K = [amplitude^2 * exp(-0.5 * sum(abs2, view(X, i, :) .- view(X, j, :)) / length_scale^2) for i in 1:n, j in 1:n]
+    return K + jitter * I
 end
 
 struct QvrFactorDist <: Gen.Distribution{Float64} end

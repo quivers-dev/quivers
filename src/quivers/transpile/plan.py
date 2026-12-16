@@ -48,8 +48,10 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers.dsl.ast_nodes.let_expressions import (
+    LetExprBinOp,
     LetExprCall,
     LetExprFactor,
+    LetExprLiteral,
     LetExprNode,
     LetExprString,
     LetExprVar,
@@ -69,6 +71,7 @@ from quivers.qiec.programs import ProgramEntry, ProgramParameter
 from quivers.qiec.terms import (
     AffineMap,
     Bind,
+    BijectorValue,
     Call,
     CallAddress,
     Comprehension,
@@ -116,6 +119,9 @@ from quivers.dsl.structure_terms import (
     module_structure_layer,
     structured_module,
 )
+from quivers.qiec.closed_kernels import closed_kernel_literals
+from quivers.qiec.complex_laws import ComplexLawError, real_constructions
+from quivers.qiec.complex_pairs import ComplexPairError, real_pairs
 from quivers.qiec.elimination import (
     EliminationError,
     annotated_type,
@@ -130,7 +136,7 @@ from quivers.dsl.qiec_lowering import (
 )
 from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
-from quivers.qiec.families import FAMILIES, GAUSSIAN_PROCESS_JITTER
+from quivers.qiec.families import FAMILIES, GAUSSIAN_PROCESS_JITTER, DistributionFamily
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.tensor_kernels import KernelNative
 from quivers.qiec.types import (
@@ -147,8 +153,25 @@ from quivers.qiec.types import (
 import didactic.api as dx
 
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._declared_draws import (
+    BASE_LAWS,
+    declared_family,
+    declared_log_density,
+)
+from quivers.transpile._pushforwards import (
+    LinkMaps,
+    apply,
+    chain_forward,
+    chain_inverse,
+    link_maps,
+    positions,
+    pushforward_parts,
+    reads_axes,
+)
+from quivers.qiec.declared_families import DeclaredFamily
 from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
 from quivers.transpile.qiec_ir import (
+    capabilities_for_target,
     host_runtime_capability_diagnostics,
     outcome_target_scope,
 )
@@ -335,6 +358,10 @@ class _Planner:
         self.source = source
         self.target = preparation.target
         self.computations = {item.name: item for item in module.computations}
+        self.families: dict[str, DistributionFamily] = {
+            **FAMILIES,
+            **{item.name: item for item in module.distribution_families},
+        }
         self.callees = Callees(preparation.discharged, module)
         self.entries = {entry.name: entry for entry in module.entries}
         shapes = object_shapes(source)
@@ -581,7 +608,8 @@ class _ProgramWalk:
         if isinstance(node, Return):
             names = _returned_names(node.value)
             if names is not None:
-                emitted.append(IRReturn(names=names))
+                emitted.extend(self._returned_components(names))
+                emitted.append(IRReturn(names=self._component_names(names)))
                 yield from emitted
                 return
         raise UnsupportedConstruct(
@@ -610,7 +638,35 @@ class _ProgramWalk:
         site, distribution = _site_and_distribution(
             request, self.planner.target, resolve=self._resolved
         )
-        name = site.label
+        yield from self._sample_law(distribution, site.label, binder)
+
+    def _sample_law(
+        self, distribution: DistributionValue, name: str, binder: Local
+    ) -> Iterator[IRNode]:
+        """The nodes of a draw from a law.
+
+        Parameters
+        ----------
+        distribution : DistributionValue
+            The law.
+        name : str
+            The site.
+        binder : Local
+            The local the draw binds.
+
+        Yields
+        ------
+        IRNode
+            The head bindings of a parameter map, then the draw.
+        """
+        declared = declared_family(self.planner.module, distribution.name)
+        if declared is not None:
+            yield from self._declared_sample(declared, distribution, name, binder)
+            return
+        parts = pushforward_parts(distribution, self.planner.families)
+        if parts is not None:
+            yield from self._pushforward_sample(*parts, distribution, name, binder)
+            return
         family, args, arg_names, plate, constraint = self._distribution(
             distribution, name
         )
@@ -629,6 +685,360 @@ class _ProgramWalk:
         if binder.name != name:
             self.bound_plates[binder.name] = plate
             self.axes[binder.name] = self.axes[name]
+        yield node
+
+    def _total(self, value: Value, point: TypeExpr, event_rank: int) -> LetExprNode:
+        """A pointwise log density summed over the positions of its point.
+
+        Parameters
+        ----------
+        value : Value
+            The log density, pointwise over the point's axes beyond its
+            trailing ``event_rank`` ones.
+        point : TypeExpr
+            The type of the point scored.
+        event_rank : int
+            The number of trailing axes one value of the law has.
+
+        Returns
+        -------
+        LetExprNode
+            The total: the density itself at one value, its sum over the
+            positions where it carries the point's axes, and its product
+            with their number where it reads no axes and so is the same at
+            each.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the point holds several values of a law with axes, which a
+            pointwise expression cannot score one value at a time.
+        """
+        split = tensor_shape(point)
+        batch = (len(split[1]) if split is not None else 0) - event_rank
+        expression = self._expr(value)
+        if batch == 0:
+            return expression
+        if event_rank:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}", ["declared-law:batched-event"]
+            )
+        if reads_axes(value):
+            return LetExprCall(func="sum", args=(expression,))
+        return LetExprBinOp(
+            op="*",
+            left=expression,
+            right=LetExprLiteral(
+                value=positions(point, self.planner.cards, self.planner.target),
+                integral=True,
+            ),
+        )
+
+    def _declared_sample(
+        self,
+        declared: DeclaredFamily,
+        distribution: DistributionValue,
+        name: str,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """A latent draw from a declared family: a base draw and a score.
+
+        The draw is from the base law of the declared support, and the
+        score adds the declared log density less the base law's, so the
+        joint density at the draw is the declared one.
+
+        Parameters
+        ----------
+        declared : DeclaredFamily
+            The declaration.
+        distribution : DistributionValue
+            The construction drawn from.
+        name : str
+            The site.
+        binder : Local
+            The local the draw binds.
+
+        Yields
+        ------
+        IRNode
+            The head bindings, the base draw, and the score.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the declared support has no base law, or the family's
+            values have axes.
+        """
+        base = BASE_LAWS.get(declared.contract.support)
+        if base is None or declared.contract.event_rank:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [
+                    f"declared-law:latent:{declared.name}:"
+                    f"{declared.contract.support}:{declared.contract.event_rank}"
+                ],
+            )
+        drawn = distribution.with_(
+            family=FAMILIES[base.family].id,
+            name=base.family,
+            arguments=tuple(
+                (parameter, LiteralValue(value=number, type=REAL))
+                for parameter, number in base.arguments
+            ),
+        )
+        yield from self._sample_law(drawn, name, binder)
+        point = Var(local=binder)
+        density = declared_log_density(
+            self.planner.module,
+            declared,
+            distribution,
+            point,
+            self.floater,
+            self.planner.callees,
+            self.planner.target,
+        )
+        yield IRScore(
+            name=self.floater.fresh(f"{name}_declared"),
+            expr=self._total(
+                apply("sub_real", density, base.log_density(point)), binder.type, 0
+            ),
+        )
+
+    def _chain(self, links: tuple[BijectorValue, ...]) -> tuple[LinkMaps, ...]:
+        """The maps of a bijection chain.
+
+        Parameters
+        ----------
+        links : tuple[BijectorValue, ...]
+            The bijections in the order they apply.
+
+        Returns
+        -------
+        tuple[LinkMaps, ...]
+            Their maps.
+        """
+        return tuple(
+            link_maps(
+                self.planner.module,
+                link,
+                self.floater,
+                self.planner.callees,
+                self.planner.target,
+            )
+            for link in links
+        )
+
+    def _pushforward_sample(
+        self,
+        base: DistributionValue,
+        links: tuple[BijectorValue, ...],
+        distribution: DistributionValue,
+        name: str,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """A latent draw from a pushforward: a base draw and its image.
+
+        Parameters
+        ----------
+        base : DistributionValue
+            The base law.
+        links : tuple[BijectorValue, ...]
+            The bijections in the order they apply.
+        distribution : DistributionValue
+            The pushforward, whose positions the base draw takes.
+        name : str
+            The site, which the image binds.
+        binder : Local
+            The local the draw binds.
+
+        Yields
+        ------
+        IRNode
+            The base draw under a site of its own, then the image.
+        """
+        chain = self._chain(links)
+        drawn = Local(name=self.floater.fresh(f"{name}_base"), type=binder.type)
+        self.local_types[drawn.name] = drawn.type
+        yield from self._sample_law(_positioned(base, distribution), drawn.name, drawn)
+        yield from self._deterministic(
+            Local(name=name, type=binder.type), chain_forward(chain, Var(local=drawn))
+        )
+
+    def _observe_law(
+        self, sampleable: Value, value: Var, binder: Local, via: str | None
+    ) -> Iterator[IRNode] | None:
+        """The nodes of an observation of a value under a law.
+
+        Parameters
+        ----------
+        sampleable : Value
+            The law, resolved.
+        value : Var
+            The value observed.
+        binder : Local
+            The local the unit answer binds.
+        via : str | None
+            The index map the observation reads its rows through.
+
+        Returns
+        -------
+        Iterator[IRNode] | None
+            The nodes; ``None`` when the law is not a family construction,
+            so the observation is scored as a weight.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If a declared or pushed-forward law is observed through an
+            index map.
+        """
+        if not isinstance(sampleable, DistributionValue):
+            return None
+        declared = declared_family(self.planner.module, sampleable.name)
+        parts = pushforward_parts(sampleable, self.planner.families)
+        if (declared is not None or parts is not None) and via is not None:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"declared-law:index-map:{sampleable.name}"],
+            )
+        if declared is not None:
+            return self._declared_observation(declared, sampleable, value, binder)
+        if parts is not None:
+            return self._pushforward_observation(*parts, sampleable, value, binder)
+        return self._family_observation(sampleable, value, via)
+
+    def _declared_observation(
+        self,
+        declared: DeclaredFamily,
+        distribution: DistributionValue,
+        value: Var,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """An observation under a declared family: a score of its density.
+
+        Parameters
+        ----------
+        declared : DeclaredFamily
+            The declaration.
+        distribution : DistributionValue
+            The construction.
+        value : Var
+            The value observed.
+        binder : Local
+            The local the unit answer binds.
+
+        Yields
+        ------
+        IRNode
+            The head bindings, then the score.
+        """
+        density = declared_log_density(
+            self.planner.module,
+            declared,
+            distribution,
+            value,
+            self.floater,
+            self.planner.callees,
+            self.planner.target,
+        )
+        expression = self._total(
+            density, value.local.type, declared.contract.event_rank
+        )
+        yield from self._flush_heads()
+        yield IRScore(name=binder.name, expr=expression)
+
+    def _pushforward_observation(
+        self,
+        base: DistributionValue,
+        links: tuple[BijectorValue, ...],
+        distribution: DistributionValue,
+        value: Var,
+        binder: Local,
+    ) -> Iterator[IRNode]:
+        """An observation under a pushforward, pulled back to its base law.
+
+        The value's preimage is bound and observed under the base law, and
+        the log absolute Jacobian determinant of the inverse at the value
+        is scored, so the total is the pushforward's density at the value.
+
+        Parameters
+        ----------
+        base : DistributionValue
+            The base law.
+        links : tuple[BijectorValue, ...]
+            The bijections in the order they apply.
+        distribution : DistributionValue
+            The pushforward, whose positions the base observation takes.
+        value : Var
+            The value observed.
+        binder : Local
+            The local the unit answer binds.
+
+        Yields
+        ------
+        IRNode
+            The preimage, its observation, and the Jacobian score.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the base law is not a family construction.
+        """
+        preimage, log_det = chain_inverse(self._chain(links), value)
+        pulled = Local(
+            name=self.floater.fresh(f"{value.local.name}_base"), type=value.local.type
+        )
+        self.local_types[pulled.name] = pulled.type
+        yield from self._deterministic(pulled, preimage)
+        nodes = self._observe_law(
+            _positioned(base, distribution), Var(local=pulled), binder, None
+        )
+        if nodes is None:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"pushforward:base:{distribution.name}"],
+            )
+        yield from nodes
+        yield IRScore(
+            name=self.floater.fresh(f"{value.local.name}_jacobian"),
+            expr=self._total(log_det, value.local.type, 0),
+        )
+
+    def _family_observation(
+        self, sampleable: DistributionValue, value: Var, via: str | None
+    ) -> Iterator[IRNode]:
+        """An observation under a registered family.
+
+        Parameters
+        ----------
+        sampleable : DistributionValue
+            The construction.
+        value : Var
+            The value observed.
+        via : str | None
+            The index map the observation reads its rows through.
+
+        Yields
+        ------
+        IRNode
+            The head bindings, then the observation.
+        """
+        observation = value.local.name
+        family, args, arg_names, plate, constraint = self._distribution(
+            sampleable, observation, via=via
+        )
+        yield from self._flush_heads()
+        node = IRObserve(
+            name=observation,
+            family=family,
+            args=args,
+            arg_names=arg_names,
+            constraint=constraint,
+            plate=plate,
+            via=via,
+        )
+        self.observed[observation] = node
+        self.bound_plates[observation] = plate
         yield node
 
     def _score(
@@ -692,25 +1102,11 @@ class _ProgramWalk:
                 [f"qiec:weighted-observe:{self.program.name}"],
             )
         if isinstance(density, LogDensity) and isinstance(density.value, Var):
-            observation = density.value.local.name
-            sampleable = self._resolved(density.sampleable)
-            if isinstance(sampleable, DistributionValue):
-                family, args, arg_names, plate, constraint = self._distribution(
-                    sampleable, observation, via=via
-                )
-                yield from self._flush_heads()
-                node = IRObserve(
-                    name=observation,
-                    family=family,
-                    args=args,
-                    arg_names=arg_names,
-                    constraint=constraint,
-                    plate=plate,
-                    via=via,
-                )
-                self.observed[observation] = node
-                self.bound_plates[observation] = plate
-                yield node
+            observed = self._observe_law(
+                self._resolved(density.sampleable), density.value, binder, via
+            )
+            if observed is not None:
+                yield from observed
                 return
         if isinstance(weight, Var) and weight.local.name in pending_marginal:
             yield pending_marginal.pop(weight.local.name)
@@ -779,6 +1175,68 @@ class _ProgramWalk:
             constraint=scalar_carrier_constraint(binder.type),
             plate=plate,
         )
+
+    def _returned_components(self, names: tuple[str, ...]) -> Iterator[IRNode]:
+        """The bindings of the components of returned tuples.
+
+        A returned name bound to a tuple has no binding of its own, so each
+        component is bound as ``<name>_<k>``, a tuple component in turn by
+        its own components.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            The returned names.
+
+        Yields
+        ------
+        IRNode
+            The component bindings.
+        """
+        for name in names:
+            items = self.tuples.get(name)
+            if items is None:
+                continue
+            bound: list[Var] = []
+            for position, item in enumerate(items):
+                type_ = annotated_type(item)
+                assert type_ is not None
+                local = Local(name=f"{name}_{position}", type=type_)
+                self.local_types[local.name] = type_
+                if isinstance(item, Var) and item.local.name in self.tuples:
+                    self.tuples[local.name] = self.tuples[item.local.name]
+                    yield from self._returned_components((local.name,))
+                else:
+                    yield from self._deterministic(local, item)
+                bound.append(Var(local=local))
+            self.tuples[name] = tuple(bound)
+
+    def _component_names(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        """The returned names with each tuple's components in its place.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            The returned names, after `_returned_components` bound each
+            tuple's components to names.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The names a target exports.
+        """
+        flat: list[str] = []
+        for name in names:
+            items = self.tuples.get(name)
+            if items is None:
+                flat.append(name)
+                continue
+            flat.extend(
+                self._component_names(
+                    tuple(item.local.name for item in items if isinstance(item, Var))
+                )
+            )
+        return tuple(flat)
 
     def _taken_names(self) -> set[str]:
         """The names the plan binds so far.
@@ -2831,6 +3289,36 @@ def _collect_factor_axes(
             _collect_factor_axes(step.scope, out)
 
 
+def _positioned(
+    base: DistributionValue, pushforward: DistributionValue
+) -> DistributionValue:
+    """A pushforward's base law at the pushforward's positions.
+
+    Parameters
+    ----------
+    base : DistributionValue
+        The base law.
+    pushforward : DistributionValue
+        The pushforward.
+
+    Returns
+    -------
+    DistributionValue
+        The base law plated as the pushforward is, when the pushforward
+        carries the plate; the base law itself when it does.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If both carry a plate.
+    """
+    if pushforward.plate.empty:
+        return base
+    if not base.plate.empty:
+        raise UnsupportedConstruct("qvr-lower", [f"pushforward:plate:{base.name}"])
+    return base.with_(plate=pushforward.plate, result_type=pushforward.result_type)
+
+
 def _site_and_distribution(
     request: EffectRequest,
     target: str,
@@ -3602,7 +4090,7 @@ def checked_module(
             partial = lower_qvr_to_qiec(module, elaborate_programs=False)
             _check_theory_layer(module, partial)
             _refuse_holes(partial, target)
-            qiec_module = _first_order(partial, target)
+            qiec_module = _target_core(_first_order(partial, target), target)
             validate_module(qiec_module)
             return qiec_module.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
@@ -3614,7 +4102,7 @@ def checked_module(
     _refuse_holes(qiec_module, target)
     # a target draws from a family construction, so each pure law a
     # program draws from is stated as its construction
-    qiec_module = resolve_laws(_first_order(qiec_module, target))
+    qiec_module = _target_core(resolve_laws(_first_order(qiec_module, target)), target)
     validate_module(qiec_module)
     if require_target_runtime:
         _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
@@ -3729,6 +4217,75 @@ def _first_order(module: QiecModule, target: str) -> QiecModule:
     except EliminationError as error:
         raise UnsupportedConstruct(
             f"qvr-{target}", [f"first-order:{error.computation}"]
+        ) from error
+
+
+def _target_core(module: QiecModule, target: str) -> QiecModule:
+    """The first-order module in the numbers and kernels a target computes.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked first-order module.
+    target : str
+        The target.
+
+    Returns
+    -------
+    QiecModule
+        The module with each complex family drawn through the real family
+        its coordinates follow, its complex values pairs of reals where
+        the target has no complex numbers, and each kernel the target
+        does not compute that reads no operand folded to its literal
+        value.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If a complex family's real construction or a complex form's
+        lowering to pairs of reals cannot be stated, naming it.
+    """
+    try:
+        constructed = real_constructions(module)
+    except ComplexLawError as error:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"{error.kind}: {error.reason}"]
+        ) from error
+    return closed_kernel_literals(
+        _real_pairs(constructed, target),
+        lambda kernel: isinstance(TENSOR_KERNELS[kernel].spelling(target), KernelNative),
+    )
+
+
+def _real_pairs(module: QiecModule, target: str) -> QiecModule:
+    """The module a target reads, its complex values pairs of reals where
+    the target has no complex numbers.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The checked first-order module.
+    target : str
+        The target.
+
+    Returns
+    -------
+    QiecModule
+        The module itself for a target that declares complex numbers,
+        else its rewrite with every complex value a pair of reals.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If a complex form has no lowering to pairs of reals, naming it.
+    """
+    if capabilities_for_target(target).supports("complex"):
+        return module
+    try:
+        return real_pairs(module)
+    except ComplexPairError as error:
+        raise UnsupportedConstruct(
+            f"qvr-{target}", [f"{error.kind}: {error.reason}"]
         ) from error
 
 

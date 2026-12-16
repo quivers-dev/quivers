@@ -664,84 +664,6 @@ class WebPPLRenderer(RendererBase):
         self._binding_plates[name] = plate
         return rhs
 
-    def _emit_gp_block(
-        self,
-        ctx: RenderContext,
-        node,
-    ) -> None:
-        """Emit a Gaussian-process sample as three WebPPL var-decls:
-
-            var __gp_mean_<name> = _qvr_zeros(N);
-            var __gp_cov_<name>  = _qvr_rbf_kernel(x, length_scale, jitter);
-            var <name> = sample(MultivariateGaussian({mu: __gp_mean_<name>,
-                                                       cov: __gp_cov_<name>}));
-
-        The ``_qvr_rbf_kernel`` / ``_qvr_zeros`` helpers live in
-        [`runtime_webppl.js`][quivers.transpile.runtime_webppl] and
-        are grafted into the emit through the existing runtime-helper
-        graft path; GP is added to the helper-family set so the
-        helpers appear above the model body when the IR uses GP.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                "qvr-webppl",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-webppl",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # var __gp_mean_<name> = _qvr_zeros(N);
-        mean_rhs = self._call(
-            ctx,
-            self._ident(ctx, "_qvr_zeros"),
-            (self._number_literal(ctx, n),),
-        )
-        self._emit_var_decl(ctx, self._body_vid, mean_name, mean_rhs)
-        # var __gp_cov_<name> = _qvr_rbf_kernel(x, ls, jitter);
-        cov_rhs = self._call(
-            ctx,
-            self._ident(ctx, "_qvr_rbf_kernel"),
-            (
-                self._ident(ctx, x),
-                self._number_literal(ctx, ls),
-                self._number_literal(ctx, jitter),
-            ),
-        )
-        self._emit_var_decl(ctx, self._body_vid, cov_name, cov_rhs)
-        # var <name> = sample(MultivariateGaussian({mu, cov}));
-        params = self._object_literal(
-            ctx,
-            (
-                ("mu", self._ident(ctx, mean_name)),
-                ("cov", self._ident(ctx, cov_name)),
-            ),
-        )
-        dist_call = self._call(
-            ctx,
-            self._ident(ctx, "MultivariateGaussian"),
-            (params,),
-        )
-        sample_call = self._call(
-            ctx,
-            self._ident(ctx, "sample"),
-            (dist_call,),
-        )
-        self._emit_var_decl(
-            ctx,
-            self._body_vid,
-            node.name,
-            sample_call,
-        )
-
     def _emit_sample(
         self,
         ctx: RenderContext,
@@ -1444,9 +1366,6 @@ class WebPPLRenderer(RendererBase):
         whose binding plate matches the index map's group axis.
         """
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             self.declare(
                 ctx,
                 node.name,
@@ -2210,9 +2129,49 @@ class WebPPLRenderer(RendererBase):
             return self._render_matrix(ctx, arg)
         if isinstance(arg, IRArgFamilyRef):
             return self._render_family_ref(ctx, arg)
+        if isinstance(arg, IRArgKernel):
+            return self._render_kernel(ctx, arg)
         raise UnsupportedConstruct(
             "qvr-webppl",
             [f"arg:unknown:{type(arg).__name__}"],
+        )
+
+    def _render_kernel(self, ctx: RenderContext, arg: IRArgKernel) -> SchemaFragment:
+        """Render a kernel covariance as a call of the grafted builder.
+
+        The covariance is ``_qvr_rbf_kernel(inputs, length_scale,
+        amplitude, jitter)``, defined in
+        [`runtime_webppl.js`][quivers.transpile.runtime_webppl] over an
+        array of one-feature locations or an array of feature rows.
+
+        Parameters
+        ----------
+        ctx : RenderContext
+            The render state.
+        arg : IRArgKernel
+            The covariance argument.
+
+        Returns
+        -------
+        SchemaFragment
+            The call's vertex.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the kernel is not the squared-exponential one.
+        """
+        if arg.kernel != "rbf":
+            raise UnsupportedConstruct("qvr-webppl", [f"arg:kernel:{arg.kernel}"])
+        return self._call(
+            ctx,
+            self._ident(ctx, "_qvr_rbf_kernel"),
+            (
+                self._render_arg(ctx, arg.inputs),
+                self._render_arg(ctx, arg.length_scale),
+                self._render_arg(ctx, arg.amplitude),
+                self._number_literal(ctx, arg.jitter),
+            ),
         )
 
     def _render_reciprocal(self, ctx: RenderContext, arg: IRArg) -> SchemaFragment:
@@ -2264,7 +2223,7 @@ class WebPPLRenderer(RendererBase):
             return "call_expression"
         if isinstance(arg, (IRArgList, IRArgMatrix)):
             return "array"
-        if isinstance(arg, IRArgFamilyRef):
+        if isinstance(arg, IRArgFamilyRef | IRArgKernel):
             return "call_expression"
         raise UnsupportedConstruct(
             "qvr-webppl",
@@ -3165,6 +3124,7 @@ _WEBPPL_ARG_RECIPROCAL: dict[str, frozenset[str]] = {
 _WEBPPL_TENSOR_ARGS: dict[str, frozenset[str]] = {
     "Dirichlet": frozenset({"concentration"}),
     "MultivariateNormal": frozenset({"loc"}),
+    "GP": frozenset({"loc"}),
 }
 
 #: Argument slots whose WebPPL parameter type is a matrix tensor, keyed
@@ -3173,6 +3133,7 @@ _WEBPPL_TENSOR_ARGS: dict[str, frozenset[str]] = {
 #: the rendered value is wrapped in WebPPL's `Matrix(...)` constructor.
 _WEBPPL_MATRIX_ARGS: dict[str, frozenset[str]] = {
     "MultivariateNormal": frozenset({"covariance_matrix"}),
+    "GP": frozenset({"covariance_matrix"}),
 }
 
 

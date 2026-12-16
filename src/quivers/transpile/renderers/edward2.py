@@ -38,6 +38,7 @@ from quivers.transpile._pipeline import EmitPretty, target_protocol
 from quivers.transpile.renderers._ranks import name_rank_map
 from quivers.transpile.renderers._python_helpers import (
     MarginalizeBody,
+    folds_natively,
     PyCtx,
     assignment,
     attribute,
@@ -115,6 +116,7 @@ from quivers.transpile.renderers._base import (
     logit_weighted,
     mixture_normal_components,
 )
+from quivers.transpile.renderers._gp_python import ArrayLibrary, rbf_covariance
 from quivers.transpile.renderers._qiec import (
     emit_call_python,
     graft_python_statements,
@@ -126,6 +128,20 @@ from quivers.transpile.qiec_ir import IRQiecModule
 
 _TARGET = "edward2"
 _BACKEND_KEY = f"qvr-{_TARGET}"
+
+
+#: The TensorFlow functions a kernel covariance is spelled with; the
+#: inputs are read as `float32`, the dtype every other tensor of the
+#: emitted model carries.
+_TF_ARRAYS = ArrayLibrary(
+    convert=("tf", "cast"),
+    convert_extra=("tf", "float32"),
+    reshape=("tf", "reshape"),
+    total=("tf", "reduce_sum"),
+    axis_keyword="axis",
+    exp=("tf", "exp"),
+    eye=("tf", "eye"),
+)
 
 #: The factor helper grafted into a module whose plan scores or calls:
 #: a one-point distribution whose log density is the scored weight.
@@ -206,13 +222,12 @@ _EDWARD2_FLOAT_COUNT_ARGS: dict[str, frozenset[str]] = {
 
 #: Families whose TFP constructor takes a shape argument the generic
 #: keyword path does not supply (``MatrixNormal`` needs Cholesky
-#: ``LinearOperator``s, ``LKJCholesky`` a leading matrix dimension,
-#: ``GP`` a kernel). Each has a dedicated builder for the sample /
-#: observe path; none has one for a mixture component, so a
-#: `marginalize` over such a family raises rather than emit a call
-#: missing a required argument.
+#: ``LinearOperator``s, ``LKJCholesky`` a leading matrix dimension).
+#: Each has a dedicated builder for the sample / observe path; none has
+#: one for a mixture component, so a `marginalize` over such a family
+#: raises rather than emit a call missing a required argument.
 _NO_GENERIC_COMPONENT_FAMILIES: frozenset[str] = frozenset(
-    {"MatrixNormal", "LKJCholesky", "GP"}
+    {"MatrixNormal", "LKJCholesky"}
 )
 
 
@@ -296,15 +311,19 @@ class Edward2Renderer(RendererBase):
         # needs the factor helper, a TFP distribution.
         factors = _ir_has_factor(ir.body)
         probability = _probability_builtins_used(ir.body)
+        # A fold runs through the grafted `_qvr_index_fold`, which shares
+        # the factor helper's module.
+        folds = folds_natively(ir.body)
         if (
             _ir_has_marginalize(ir.body)
             or ir_uses_family(ir.body, "MixtureNormal")
             or qiec_families_used(ir)
             or factors
             or probability
+            or folds
         ):
             self._emit_tfp_import(py)
-        if factors or probability:
+        if factors or probability or folds:
             from quivers.transpile._runtime_sources import python_runtime_source
 
             graft_python_statements(
@@ -389,12 +408,6 @@ class Edward2Renderer(RendererBase):
             # to emit in the body.
             return
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(py, body_vid, node)
-                bindings[node.name] = _Binding(
-                    constraint=node.constraint, plate=node.plate
-                )
-                return
             rhs = self._dist_call(
                 py,
                 name=node.name,
@@ -460,142 +473,6 @@ class Edward2Renderer(RendererBase):
             self._emit_return_statement(py, body_vid, node.names)
             return
         raise UnsupportedConstruct(_BACKEND_KEY, [f"node:{type(node).__name__}"])
-
-    def _emit_gp_block(
-        self,
-        py: PyCtx,
-        body_vid: str,
-        node: IRSample,
-    ) -> None:
-        """Emit a Gaussian-process sample as three Edward2 statements:
-
-            __gp_mean_<name> = tf.zeros([N])
-            __gp_cov_<name>  = tf.exp(-0.5 * (diff)*(diff) / (ls*ls))
-                                + jitter * tf.eye(N)
-            <name> = edward2.MultivariateNormalFullCovariance(
-                        loc=__gp_mean_<name>,
-                        covariance_matrix=__gp_cov_<name>, name="<name>")
-
-        Uses tf.zeros / tf.exp / tf.eye math. The kernel matrix is
-        the squared-exponential covariance plus diagonal jitter.
-        Parens wrap the diff and squared-length-scale subexpressions
-        so the Python pretty-printer keeps operator precedence.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                _BACKEND_KEY,
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                _BACKEND_KEY,
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = tf.zeros([N])
-        mean_rhs = call(
-            py,
-            attribute(py, ("tf", "zeros")),
-            positional=(number_literal(py, n),),
-        )
-        py.e(
-            body_vid,
-            assignment(py, lhs_name=mean_name, rhs=mean_rhs),
-            "child_of",
-        )
-        # __gp_cov_<name> = tf.exp(-0.5 * (diff)*(diff) / (ls*ls))
-        #                    + jitter * tf.eye(N)
-        x_col = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (
-                _python_unary_minus(py, number_literal(py, 1)),
-                number_literal(py, 1),
-            ),
-        )
-        x_row = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (
-                number_literal(py, 1),
-                _python_unary_minus(py, number_literal(py, 1)),
-            ),
-        )
-        diff = _python_paren(
-            py,
-            _python_binary_op(py, "-", x_col, x_row),
-        )
-        diff_sq = _python_paren(
-            py,
-            _python_binary_op(py, "*", diff, diff),
-        )
-        ls_sq = _python_paren(
-            py,
-            _python_binary_op(
-                py,
-                "*",
-                number_literal(py, ls),
-                number_literal(py, ls),
-            ),
-        )
-        quotient = _python_binary_op(py, "/", diff_sq, ls_sq)
-        neg_half = _python_unary_minus(py, number_literal(py, 0.5))
-        exponent = _python_binary_op(py, "*", neg_half, quotient)
-        kernel_call = call(
-            py,
-            attribute(py, ("tf", "exp")),
-            positional=(exponent,),
-        )
-        eye_call = call(
-            py,
-            attribute(py, ("tf", "eye")),
-            positional=(number_literal(py, n),),
-        )
-        jitter_term = _python_binary_op(
-            py,
-            "*",
-            number_literal(py, jitter),
-            eye_call,
-        )
-        cov_rhs = _python_binary_op(
-            py,
-            "+",
-            kernel_call,
-            jitter_term,
-        )
-        py.e(
-            body_vid,
-            assignment(py, lhs_name=cov_name, rhs=cov_rhs),
-            "child_of",
-        )
-        # <name> = edward2.MultivariateNormalFullCovariance(
-        #     loc=__gp_mean_<name>, covariance_matrix=__gp_cov_<name>,
-        #     name="<name>")
-        mvn_call = call(
-            py,
-            attribute(
-                py,
-                ("edward2", "MultivariateNormalFullCovariance"),
-            ),
-            keyword=(
-                ("loc", identifier(py, mean_name)),
-                ("covariance_matrix", identifier(py, cov_name)),
-                ("name", string_literal(py, node.name)),
-            ),
-        )
-        py.e(
-            body_vid,
-            assignment(py, lhs_name=node.name, rhs=mvn_call),
-            "child_of",
-        )
 
     def _emit_score_node(self, py: PyCtx, body_vid: str, node: IRScore) -> None:
         """``<name> = <expr>; _qvr_qiec_factor("<name>", <name>)``.
@@ -1626,6 +1503,22 @@ class Edward2Renderer(RendererBase):
             return self._render_matrix(py, arg, input_specs, bindings)
         if isinstance(arg, IRArgFamilyRef):
             return self._render_family_ref(py, arg, input_specs, bindings)
+        if isinstance(arg, IRArgKernel):
+            return rbf_covariance(
+                py,
+                _TF_ARRAYS,
+                arg,
+                lambda item: self._render_arg(
+                    py,
+                    item,
+                    expected_arg_event=(),
+                    arg_name="",
+                    meta=meta,
+                    input_specs=input_specs,
+                    bindings=bindings,
+                ),
+                _BACKEND_KEY,
+            )
         raise UnsupportedConstruct(_BACKEND_KEY, [f"arg:{type(arg).__name__}"])
 
     def _maybe_broadcast_scalar(

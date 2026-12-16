@@ -736,19 +736,26 @@ var ContinuousBernoulli = function(params) {
   };
 };
 
-var _qvr_rbf_kernel = function(x, length_scale, jitter) {
+// The squared distance between two input locations of a Gaussian
+// process: two reals, or two equal-length rows of features.
+var _qvr_gp_squared_distance = function(a, b) {
+  return Array.isArray(a)
+    ? sum(map2(function(u, v) { return (u - v) * (u - v); }, a, b))
+    : (a - b) * (a - b);
+};
+
+// The squared-exponential covariance over the locations `x`,
+// `amplitude^2 exp(-|x_i - x_j|^2 / (2 length_scale^2))` plus `jitter`
+// on the diagonal.
+var _qvr_rbf_kernel = function(x, length_scale, amplitude, jitter) {
   var n = x.length;
   return mapN(function(i) {
     return mapN(function(j) {
-      var d = x[i] - x[j];
-      var v = Math.exp(-0.5 * d * d / (length_scale * length_scale));
+      var d2 = _qvr_gp_squared_distance(x[i], x[j]);
+      var v = amplitude * amplitude * Math.exp(-0.5 * d2 / (length_scale * length_scale));
       return i === j ? v + jitter : v;
     }, n);
   }, n);
-};
-
-var _qvr_zeros = function(n) {
-  return mapN(function(i) { return 0; }, n);
 };
 
 // The support of a Categorical over the classes its probability

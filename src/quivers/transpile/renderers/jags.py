@@ -32,7 +32,6 @@ from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._pipeline import target_protocol
 from quivers.transpile.family_meta import FAMILY_META, FamilyMeta
 from quivers.transpile.ir import (
-    CSPositiveDefinite,
     CSReal,
     ConstraintSpec,
     Dim,
@@ -41,7 +40,6 @@ from quivers.transpile.ir import (
     IRArg,
     IRArgBroadcast,
     IRArgFamilyRef,
-    IRArgKernel,
     IRArgList,
     IRArgMatrix,
     IRArgNumber,
@@ -59,6 +57,7 @@ from quivers.transpile.ir import (
     Plate,
 )
 from quivers.transpile.renderers._one_based import is_class_code_family
+from quivers.transpile.renderers._gp_bugslike import bind_kernels
 from quivers.transpile.renderers._bugs_helpers import (
     SQRT_TWO_PI,
     TRUNCATION_FINGERPRINT,
@@ -93,6 +92,7 @@ from quivers.transpile.renderers._python_helpers import (
     marginalize_index_map,
 )
 from quivers.transpile.renderers._base import (
+    refuse_computed_observations,
     refuse_ungrouped_row_marginalize,
     BlockKind,
     IRArgTransform,
@@ -423,6 +423,7 @@ class JAGSRenderer(RendererBase):
         # IRDeterministic nodes whose expressions reference plate-less
         # free data inputs into the plate of the first downstream
         # consumer, then re-index those references at emit time.
+        refuse_computed_observations(ir, "jags")
         ir = push_scalar_dets_into_loops(ir)
         proto = self.target_protocol()
         sb = proto.schema()
@@ -1126,10 +1127,16 @@ class JAGSRenderer(RendererBase):
         block."""
         if isinstance(node, IRDataInput):
             return
+        if isinstance(node, IRSample | IRObserve):
+            node = node.with_(
+                args=bind_kernels(
+                    node.name,
+                    node.args,
+                    _BACKEND,
+                    lambda relation: self._emit_matrix_relation(ctx, relation),
+                )
+            )
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, node)
-                return
             if _bernoulli_logits(node):
                 # A uniform draw over `{0, 1}` declares the node, and the
                 # zeros trick adds the mass read off the logits; the
@@ -1267,211 +1274,6 @@ class JAGSRenderer(RendererBase):
     # Sample / observe emission
     # ------------------------------------------------------------------
 
-    def _emit_gp_block(
-        self,
-        ctx: _JAGSCtx,
-        node: IRSample,
-    ) -> None:
-        """Emit a Gaussian-process sample as a sequence of JAGS
-        deterministic relations plus a multivariate-normal stochastic
-        relation:
-
-            for (i in 1:N) {
-              __gp_zeros_<name>[i] <- 0
-              for (j in 1:N) {
-                __gp_K_<name>[i, j] <- exp(-0.5 *
-                    pow(x[i] - x[j], 2) / pow(length_scale, 2)) +
-                    ifelse(equals(i, j), jitter, 0)
-              }
-            }
-            __gp_tau_<name> <- inverse(__gp_K_<name>)
-            <name> ~ dmnorm(__gp_zeros_<name>, __gp_tau_<name>)
-
-        JAGS's ``dmnorm`` parameterises by precision (the inverse of
-        the covariance), so the RBF kernel matrix is constructed in
-        a double loop and then inverted before being passed as the
-        precision argument.
-        """
-        if len(node.args) != 2 or not isinstance(node.args[1], IRArgKernel):
-            raise UnsupportedConstruct(
-                f"qvr-{_BACKEND}",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        kernel_arg = node.args[1]
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                f"qvr-{_BACKEND}",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf is implemented"],
-            )
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        # JAGS rejects identifiers starting with underscore; use a
-        # `gp_` prefix instead of `__gp_` for the synthesized names.
-        kmat_name = f"gp_K_{node.name}"
-        zeros_name = f"gp_zeros_{node.name}"
-        tau_name = f"gp_tau_{node.name}"
-        # Build the RBF entry expression as a LetExprNode using
-        # loop-var references "i" / "j" (JAGS loop variables) plus
-        # `x[i]`, `x[j]` lookups.
-        i_var = LetExprVar(name="i")
-        j_var = LetExprVar(name="j")
-        x_i = LetExprIndex(
-            array=LetExprVar(name=x),
-            indices=(i_var,),
-        )
-        x_j = LetExprIndex(
-            array=LetExprVar(name=x),
-            indices=(j_var,),
-        )
-        diff = LetExprBinOp(op="-", left=x_i, right=x_j)
-        diff_sq = LetExprCall(
-            func="pow",
-            args=(diff, LetExprLiteral(value=2.0)),
-        )
-        ls_sq = LetExprCall(
-            func="pow",
-            args=(
-                LetExprLiteral(value=ls),
-                LetExprLiteral(value=2.0),
-            ),
-        )
-        half = LetExprLiteral(value=0.5)
-        neg_half = LetExprUnaryOp(operand=half)
-        scaled = LetExprBinOp(
-            op="/",
-            left=LetExprBinOp(op="*", left=neg_half, right=diff_sq),
-            right=ls_sq,
-        )
-        exp_call = LetExprCall(func="exp", args=(scaled,))
-        eq_call = LetExprCall(func="equals", args=(i_var, j_var))
-        ifelse_call = LetExprCall(
-            func="ifelse",
-            args=(
-                eq_call,
-                LetExprLiteral(value=jitter),
-                LetExprLiteral(value=0.0),
-            ),
-        )
-        rbf_entry_expr = LetExprBinOp(
-            op="+",
-            left=exp_call,
-            right=ifelse_call,
-        )
-        # Build the K-matrix relation: K[i, j] <- <entry>, wrapped in
-        # for (j) inside for (i).
-        kij = _fresh(ctx, "kij", "deterministic_relation")
-        ctx.sb.constraint(kij, "chose-alt-fingerprint", "<-")
-        ctx.sb.constraint(kij, "ptrace-0", "Cindexed_variable")
-        ctx.sb.constraint(kij, "ptrace-1", "T<-")
-        lhs_kij = self._indexed_variable(
-            ctx,
-            kmat_name,
-            ("i", "j"),
-            (),
-        )
-        ctx.sb.edge(kij, lhs_kij, "variable")
-        let_ctx = _jags_let_ctx(ctx, self._cards)
-        kij_rhs = render_let_expr_bugs(
-            let_ctx,
-            rbf_entry_expr,
-            decl_plates=ctx.decl_plates,
-        )
-        ctx.sb.edge(kij, kij_rhs, "value")
-        # for (j in 1:N) { K[i, j] <- ... }
-        inner_dim = DimStatic(size=n, name="j")
-        inner_loop = self._wrap_in_for_loops(
-            ctx,
-            kij,
-            (inner_dim,),
-            override_var="j",
-        )
-        # zeros[i] <- 0 (one deterministic per i)
-        zi = _fresh(ctx, "zi", "deterministic_relation")
-        ctx.sb.constraint(zi, "chose-alt-fingerprint", "<-")
-        ctx.sb.constraint(zi, "ptrace-0", "Cindexed_variable")
-        ctx.sb.constraint(zi, "ptrace-1", "T<-")
-        lhs_zi = self._indexed_variable(ctx, zeros_name, ("i",), ())
-        ctx.sb.edge(zi, lhs_zi, "variable")
-        zi_rhs = render_let_expr_bugs(
-            let_ctx,
-            LetExprLiteral(value=0.0),
-            decl_plates=ctx.decl_plates,
-        )
-        ctx.sb.edge(zi, zi_rhs, "value")
-        # Build the outer i-block: { zeros[i] <- 0; <inner_loop> }
-        outer_block = _fresh(ctx, "blk", "block")
-        ctx.sb.constraint(outer_block, "chose-alt-fingerprint", "{ }")
-        ctx.sb.constraint(
-            outer_block,
-            "chose-alt-child-kinds",
-            "deterministic_relation for_loop",
-        )
-        ctx.sb.constraint(outer_block, "ptrace-0", "T{")
-        ctx.sb.constraint(
-            outer_block,
-            "ptrace-1",
-            "Cdeterministic_relation",
-        )
-        ctx.sb.constraint(outer_block, "ptrace-2", "Cfor_loop")
-        ctx.sb.constraint(outer_block, "ptrace-3", "T}")
-        ctx.sb.edge(outer_block, zi, "child_of")
-        ctx.sb.edge(outer_block, inner_loop, "child_of")
-        # for (i in 1:N) { zeros[i] <- 0 ; for (j in 1:N) {...} }
-        outer_loop = self._build_for_loop(
-            ctx,
-            "i",
-            n,
-            outer_block,
-        )
-        if ctx.current_block is not None:
-            ctx.sb.edge(ctx.current_block, outer_loop, "child_of")
-            ctx.block_children.setdefault(
-                ctx.current_block,
-                [],
-            ).append(_block_child_kind(ctx, outer_loop))
-        # tau <- inverse(K)
-        tau_dr = _fresh(ctx, "tdr", "deterministic_relation")
-        ctx.sb.constraint(tau_dr, "chose-alt-fingerprint", "<-")
-        ctx.sb.constraint(tau_dr, "ptrace-0", "Cidentifier")
-        ctx.sb.constraint(tau_dr, "ptrace-1", "T<-")
-        ctx.sb.edge(tau_dr, _identifier(ctx, tau_name), "variable")
-        tau_rhs = render_let_expr_bugs(
-            let_ctx,
-            LetExprCall(
-                func="inverse",
-                args=(LetExprVar(name=kmat_name),),
-            ),
-            decl_plates=ctx.decl_plates,
-        )
-        ctx.sb.edge(tau_dr, tau_rhs, "value")
-        if ctx.current_block is not None:
-            ctx.sb.edge(ctx.current_block, tau_dr, "child_of")
-            ctx.block_children.setdefault(
-                ctx.current_block,
-                [],
-            ).append(_block_child_kind(ctx, tau_dr))
-        # f ~ dmnorm(zeros, tau)
-        sr = _fresh(ctx, "sr", "stochastic_relation")
-        ctx.sb.constraint(sr, "chose-alt-fingerprint", "~")
-        ctx.sb.constraint(sr, "ptrace-0", "Cidentifier")
-        ctx.sb.constraint(sr, "ptrace-1", "T~")
-        ctx.sb.constraint(sr, "ptrace-2", "Cdistribution_call")
-        ctx.sb.edge(sr, _identifier(ctx, node.name), "variable")
-        dist_vid = self._build_dmnorm_dist(
-            ctx,
-            zeros_name,
-            tau_name,
-        )
-        ctx.sb.edge(sr, dist_vid, "distribution")
-        if ctx.current_block is not None:
-            ctx.sb.edge(ctx.current_block, sr, "child_of")
-            ctx.block_children.setdefault(
-                ctx.current_block,
-                [],
-            ).append(_block_child_kind(ctx, sr))
-
     def _build_for_loop(
         self,
         ctx: _JAGSCtx,
@@ -1537,17 +1339,16 @@ class JAGSRenderer(RendererBase):
         ctx.sb.edge(dc, al, "arguments")
         return dc
 
-    def _dmnorm_precision_args(
+    def _dmnorm_parameterization(
         self,
-        ctx: _JAGSCtx,
         *,
-        name: str,
+        target_name: str,
         family: str,
         args: tuple[IRArg, ...],
         arg_names: tuple[str, ...],
-    ) -> tuple[tuple[IRArg, ...], tuple[str, ...]]:
-        """Rewrite a ``MultivariateNormal`` site into ``dmnorm``'s
-        precision parameterisation.
+    ) -> tuple[str, tuple[IRArg, ...], tuple[str, ...]]:
+        """Choose the ``dmnorm`` form a multivariate-normal site's
+        arguments fill.
 
         JAGS' ``dmnorm(mu, Omega)`` reads its second argument as the
         precision, the inverse of the covariance: with
@@ -1555,75 +1356,67 @@ class JAGSRenderer(RendererBase):
         ``x = (.4, -.2)`` the engine scores -1.534577, which is
         ``torch.distributions.MultivariateNormal(mu,
         precision_matrix=Omega).log_prob(x)`` and not the
-        ``covariance_matrix=Omega`` reading (-2.486405). Emitting the
-        QVR ``covariance_matrix`` slot straight into that position
-        thus scores a different Gaussian at every point.
+        ``covariance_matrix=Omega`` reading (-2.486405). Its
+        ``dmnorm.vcov(mu, Sigma)`` reads the second argument as the
+        covariance, and scores the same point at -2.486405.
 
-        A site that already names ``precision_matrix`` passes through
-        untouched. A site naming ``covariance_matrix`` gains a
-        ``prec_<name> <- inverse(<covariance>)`` relation ahead of the
-        draw, which is the same idiom the GP block uses to invert its
-        kernel matrix. A ``scale_tril`` site raises: ``dmnorm`` has no
-        Cholesky slot, and reconstructing the precision from the
+        A site whose family JAGS spells ``dmnorm`` (a multivariate normal,
+        and a Gaussian process, whose covariance is bound by name before
+        the draw) is thus written ``dmnorm`` when it names a
+        ``precision_matrix`` and ``dmnorm.vcov`` when it names a
+        ``covariance_matrix``. A ``scale_tril`` site raises: neither form
+        has a Cholesky slot, and reconstructing the covariance from the
         factor would need a matrix product this renderer has no
         emission for.
+
+        Parameters
+        ----------
+        target_name : str
+            The family's JAGS spelling.
+        family : str
+            The family, for refusals.
+        args : tuple[IRArg, ...]
+            The site's arguments.
+        arg_names : tuple[str, ...]
+            Their names.
+
+        Returns
+        -------
+        tuple[str, tuple[IRArg, ...], tuple[str, ...]]
+            The distribution's spelling, its arguments and their names.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the site names no mean, or neither a precision nor a
+            covariance.
         """
-        if family != "MultivariateNormal":
-            return args, arg_names
+        if target_name != "dmnorm":
+            return target_name, args, arg_names
         by_name = dict(zip(arg_names, args, strict=True))
         if "loc" not in by_name:
             raise UnsupportedConstruct(
                 f"qvr-{_BACKEND}",
                 [
-                    f"family:MultivariateNormal:missing-arg:loc: "
+                    f"family:{family}:missing-arg:loc: "
                     f"`dmnorm(mu, Omega)` needs a mean vector; the "
                     f"site supplies {list(arg_names)}"
                 ],
             )
-        if "precision_matrix" in by_name:
-            return (
-                (by_name["loc"], by_name["precision_matrix"]),
-                ("loc", "precision_matrix"),
-            )
-        covariance = by_name.get("covariance_matrix")
-        if covariance is None:
-            raise UnsupportedConstruct(
-                f"qvr-{_BACKEND}",
-                [
-                    f"family:MultivariateNormal:no-scale-arg: "
-                    f"`dmnorm(mu, Omega)` takes a precision matrix, "
-                    f"which this renderer builds from a covariance or "
-                    f"reads directly from a precision; the site "
-                    f"supplies {list(arg_names)}"
-                ],
-            )
-        if not isinstance(covariance, IRArgRef) or covariance.indices:
-            raise UnsupportedConstruct(
-                f"qvr-{_BACKEND}",
-                [
-                    f"family:MultivariateNormal:non-ref-covariance: "
-                    f"the `inverse(...)` relation that turns the "
-                    f"covariance into `dmnorm`'s precision needs a "
-                    f"whole named matrix, and this slot carries a "
-                    f"{type(covariance).__name__}"
-                ],
-            )
-        precision_name = f"prec_{name}"
-        self._emit_deterministic(
-            ctx,
-            IRDeterministic(
-                name=precision_name,
-                expr=LetExprCall(
-                    func="inverse",
-                    args=(LetExprVar(name=covariance.name),),
-                ),
-                constraint=CSPositiveDefinite(),
-                plate=Plate(event_dims=(), batch_dims=()),
-            ),
-        )
-        return (
-            (by_name["loc"], IRArgRef(name=precision_name)),
-            ("loc", "precision_matrix"),
+        for scale, spelling in (
+            ("precision_matrix", "dmnorm"),
+            ("covariance_matrix", "dmnorm.vcov"),
+        ):
+            if scale in by_name:
+                return spelling, (by_name["loc"], by_name[scale]), ("loc", scale)
+        raise UnsupportedConstruct(
+            f"qvr-{_BACKEND}",
+            [
+                f"family:{family}:no-scale-arg: "
+                f"`dmnorm(mu, Omega)` takes a precision matrix and "
+                f"`dmnorm.vcov(mu, Sigma)` a covariance; the site "
+                f"supplies {list(arg_names)}"
+            ],
         )
 
     def _emit_sample(
@@ -1659,8 +1452,8 @@ class JAGSRenderer(RendererBase):
             args = (IRArgNumber(value=0.0), *args)
             arg_names = ("loc", *arg_names)
 
-        args, arg_names = self._dmnorm_precision_args(
-            ctx, name=name, family=family, args=args, arg_names=arg_names
+        target_name, args, arg_names = self._dmnorm_parameterization(
+            target_name=target_name, family=family, args=args, arg_names=arg_names
         )
 
         # TruncatedNormal lowers to `dnorm(loc, tau) T(low, high)`.
@@ -2596,6 +2389,44 @@ class JAGSRenderer(RendererBase):
         )
         for dim in node.plate.batch_dims:
             ctx.emitted_plate_names.add(_dim_name(dim))
+
+    def _emit_matrix_relation(self, ctx: _JAGSCtx, node: IRDeterministic) -> None:
+        """Bind a whole array entry by entry: ``name[m_a, ...] <- expr``.
+
+        The relation loops over the node's batch axes, with the
+        expression already written in their loop variables, and binds
+        one array a later relation reads whole, by its bare name. It
+        thus registers no plate for the name, unlike
+        `_emit_deterministic`, which threads a loop variable through
+        every later reference to a plated binding.
+
+        Parameters
+        ----------
+        ctx : _JAGSCtx
+            The render state.
+        node : IRDeterministic
+            The relation.
+        """
+        loop_var_names = tuple(f"m_{_dim_name(dim)}" for dim in node.plate.batch_dims)
+        dr = _fresh(ctx, "dr", "deterministic_relation")
+        ctx.sb.constraint(dr, "chose-alt-fingerprint", "<-")
+        ctx.sb.constraint(dr, "ptrace-0", "Cindexed_variable")
+        ctx.sb.constraint(dr, "ptrace-1", "T<-")
+        ctx.sb.edge(
+            dr, self._indexed_variable(ctx, node.name, loop_var_names, ()), "variable"
+        )
+        value = render_let_expr_bugs(
+            _jags_let_ctx(ctx, self._cards), node.expr, decl_plates=ctx.decl_plates
+        )
+        ctx.sb.edge(dr, value, "value")
+        wrapped = self._wrap_in_for_loops(
+            ctx, dr, node.plate.batch_dims, override_var=None
+        )
+        if ctx.current_block is not None:
+            ctx.sb.edge(ctx.current_block, wrapped, "child_of")
+            ctx.block_children.setdefault(ctx.current_block, []).append(
+                _block_child_kind(ctx, wrapped)
+            )
 
     def _emit_deterministic(self, ctx: _JAGSCtx, node: IRDeterministic) -> None:
         """JAGS deterministic relation ``<name> <- <expr>``.

@@ -157,7 +157,6 @@ from quivers.continuous.ordered import (
     ConditionalOrderedProbit,
 )
 from quivers.transpile.ir import (
-    DomainGridAxis,
     IRArg,
     IRArgNumber,
     OverOrCodomainAxes,
@@ -349,23 +348,42 @@ class _TruncatedNormal(Distribution):
 
 
 class _GaussianProcess(Distribution):
-    """Gaussian process realised at a finite collection of points."""
+    """Gaussian process realised at a finite collection of points.
+
+    The zero-mean multivariate normal whose covariance is the
+    squared-exponential kernel of ``length_scale`` and ``amplitude``
+    over the rows of ``inputs``, one row of features per location.
+
+    Parameters
+    ----------
+    length_scale : torch.Tensor
+        The positive length scale.
+    amplitude : torch.Tensor
+        The positive amplitude.
+    inputs : torch.Tensor
+        The input locations, shape ``(points, features)``.
+    validate_args : bool or None
+        Whether torch validates the arguments.
+    """
 
     arg_constraints: dict[str, c.Constraint] = {
-        "mean": c.real_vector,
-        "kernel": c.positive_definite,
+        "length_scale": c.positive,
+        "amplitude": c.positive,
+        "inputs": c.independent(c.real, 2),
     }
     support: c.Constraint = c.real_vector
     has_rsample: bool = True
 
     def __init__(
         self,
-        mean: torch.Tensor,
-        kernel: torch.Tensor,
+        length_scale: torch.Tensor,
+        amplitude: torch.Tensor,
+        inputs: torch.Tensor,
         validate_args: bool | None = None,
     ) -> None:
-        self.mean = mean
-        self.kernel = kernel
+        self.length_scale = length_scale
+        self.amplitude = amplitude
+        self.inputs = inputs
         super().__init__(validate_args=validate_args)
 
 
@@ -1299,15 +1317,22 @@ FAMILY_META: dict[str, FamilyMeta] = {
             "bugs": "dmnorm",
             "jags": "dmnorm",
         },
+        arg_aliases={
+            "pymc": {"loc": "mu", "covariance_matrix": "cov"},
+            "webppl": {"loc": "mu", "covariance_matrix": "cov"},
+        },
         structured_lowering=StructuredSampleLowering(
             args=(
-                StructuredZeroVectorArg(arg_name="mean"),
+                StructuredZeroVectorArg(arg_name="loc"),
                 StructuredKernelArg(
                     arg_name="covariance_matrix",
-                    x_input_name="x",
+                    kernel="rbf",
+                    length_scale="length_scale",
+                    amplitude="amplitude",
+                    inputs="inputs",
                 ),
             ),
-            event_axis_source=DomainGridAxis(),
+            event_axis_source=OverOrCodomainAxes(axis_count=1),
             sample_constraint_kind="real_vector",
             always_apply=True,
         ),

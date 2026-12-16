@@ -16,11 +16,11 @@ import torch.distributions.constraints as c
 
 from quivers.dsl.draw_args import atom_value, bind_family_arguments
 from quivers.transpile._builtin_spellings import _probability_builtins_used
-
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile.renderers._ranks import carries_event_dims, name_rank_map
 from quivers.transpile.renderers._python_helpers import (
     PyCtx,
+    folds_natively,
     arg_expr,
     attribute,
     call,
@@ -86,6 +86,7 @@ from quivers.transpile.renderers._base import (
     mixture_normal_components,
 )
 from quivers.transpile.qiec_ir import IRQiecModule
+from quivers.transpile.renderers._gp_python import ArrayLibrary, rbf_covariance
 from quivers.transpile.renderers._qiec import (
     emit_call_python,
     graft_python_statements,
@@ -98,6 +99,17 @@ from quivers.transpile.renderers._subtree import vertex_kinds
 #: The backend key used to look up `target_names` / `arg_aliases` in
 #: [`FAMILY_META`][quivers.transpile.family_meta.FAMILY_META].
 _BACKEND: str = "numpyro"
+
+
+#: The `jax.numpy` functions a kernel covariance is spelled with.
+_JAX_ARRAYS = ArrayLibrary(
+    convert=("jnp", "asarray"),
+    reshape=("jnp", "reshape"),
+    total=("jnp", "sum"),
+    axis_keyword="axis",
+    exp=("jnp", "exp"),
+    eye=("jnp", "eye"),
+)
 
 
 #: ``import jax.scipy.special as jsp``, which the marginalize
@@ -158,6 +170,7 @@ _NUMPYRO_HELPER_IMPORTS: dict[str, tuple[tuple[tuple[str, ...], str], ...]] = {
         (("jax", "scipy", "special"), "jss"),
         (("jax", "random"), "jrandom"),
     ),
+    "_qvr_index_fold": ((("jax", "lax"), "jlax"),),
 }
 
 
@@ -814,9 +827,6 @@ class NumPyroRenderer(RendererBase):
             # body emission. `render` already handled the header.
             return
         if isinstance(node, IRSample):
-            if node.family == "GP":
-                self._emit_gp_block(ctx, body_vid, node, observed=False)
-                return
             stmt = self._sample_statement(
                 ctx,
                 name=node.name,
@@ -860,138 +870,6 @@ class NumPyroRenderer(RendererBase):
             "qvr-numpyro",
             [f"node:{type(node).__name__}"],
         )
-
-    def _emit_gp_block(
-        self,
-        ctx: _NumPyroCtx,
-        body_vid: str,
-        node: IRSample,
-        *,
-        observed: bool,
-    ) -> None:
-        """Emit a Gaussian-process sample as a triple:
-        ``__gp_mean_<name> = jnp.zeros(N)``,
-        ``__gp_cov_<name>  = jnp.exp(...) + jitter * jnp.eye(N)``,
-        ``<name> = numpyro.sample("<name>",
-        numpyro.distributions.MultivariateNormal(loc=__gp_mean_<name>,
-        covariance_matrix=__gp_cov_<name>))``.
-
-        The kernel-covariance expression is built by hand using the
-        Python helper API plus explicit
-        `parenthesized_expression`
-        nodes, since the let-expression renderer drops
-        parenthesisation around nested
-        [`LetExprBinOp`][quivers.transpile.ir.LetExprBinOp] children
-        and would otherwise mis-group the exponent.
-        """
-        del observed  # GP samples are never observed in QVR.
-        py = ctx.py
-        _, kernel_arg = node.args
-        if not isinstance(kernel_arg, IRArgKernel):
-            raise UnsupportedConstruct(
-                "qvr-numpyro",
-                ["family:GP: expected IRArgKernel as second arg"],
-            )
-        if kernel_arg.kernel != "rbf":
-            raise UnsupportedConstruct(
-                "qvr-numpyro",
-                [f"family:GP:kernel:{kernel_arg.kernel}: only rbf supported"],
-            )
-        n = kernel_arg.grid_size
-        ls = kernel_arg.length_scale
-        jitter = kernel_arg.jitter
-        x = kernel_arg.x_name
-        mean_name = f"__gp_mean_{node.name}"
-        cov_name = f"__gp_cov_{node.name}"
-        # __gp_mean_<name> = jnp.zeros(N)
-        mean_rhs = call(
-            py,
-            attribute(py, ("jnp", "zeros")),
-            positional=(number_literal(py, n),),
-        )
-        mean_asn = self._assignment_statement(py, mean_name, mean_rhs)
-        py.e(body_vid, mean_asn, "child_of")
-        # __gp_cov_<name> = jnp.exp(-0.5 * (diff * diff) / (ls * ls)) + jitter * jnp.eye(N)
-        # where diff = x.reshape(-1, 1) - x.reshape(1, -1)
-        x_col = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (_python_unary_minus(py, number_literal(py, 1)), number_literal(py, 1)),
-        )
-        x_row = _python_method_call(
-            py,
-            identifier(py, x),
-            "reshape",
-            (number_literal(py, 1), _python_unary_minus(py, number_literal(py, 1))),
-        )
-        diff = _python_paren(
-            py,
-            _python_binary_op(py, "-", x_col, x_row),
-        )
-        diff_sq = _python_paren(
-            py,
-            _python_binary_op(py, "*", diff, diff),
-        )
-        ls_sq = _python_paren(
-            py,
-            _python_binary_op(
-                py,
-                "*",
-                number_literal(py, ls),
-                number_literal(py, ls),
-            ),
-        )
-        quotient = _python_binary_op(py, "/", diff_sq, ls_sq)
-        neg_half = _python_unary_minus(py, number_literal(py, 0.5))
-        exponent = _python_binary_op(py, "*", neg_half, quotient)
-        kernel_call = call(
-            py,
-            attribute(py, ("jnp", "exp")),
-            positional=(exponent,),
-        )
-        eye_call = call(
-            py,
-            attribute(py, ("jnp", "eye")),
-            positional=(number_literal(py, n),),
-        )
-        jitter_term = _python_binary_op(
-            py,
-            "*",
-            number_literal(py, jitter),
-            eye_call,
-        )
-        cov_rhs = _python_binary_op(
-            py,
-            "+",
-            kernel_call,
-            jitter_term,
-        )
-        cov_asn = self._assignment_statement(py, cov_name, cov_rhs)
-        py.e(body_vid, cov_asn, "child_of")
-        # sample call
-        mvn_call = call(
-            py,
-            attribute(
-                py,
-                ("numpyro", "distributions", "MultivariateNormal"),
-            ),
-            keyword=(
-                ("loc", identifier(py, mean_name)),
-                ("covariance_matrix", identifier(py, cov_name)),
-            ),
-        )
-        sample_call = call(
-            py,
-            attribute(py, ("numpyro", "sample")),
-            positional=(string_literal(py, node.name), mvn_call),
-        )
-        sample_stmt = self._assignment_statement(
-            py,
-            node.name,
-            sample_call,
-        )
-        py.e(body_vid, sample_stmt, "child_of")
 
     def _render_sample(
         self,
@@ -1828,6 +1706,14 @@ class NumPyroRenderer(RendererBase):
             if decl is None or decl.init_family is None:
                 return identifier(py, arg.name)
             return self._inner_morphism_call(ctx, decl)
+        if isinstance(arg, IRArgKernel):
+            return rbf_covariance(
+                py,
+                _JAX_ARRAYS,
+                arg,
+                lambda item: self._render_arg(ctx, item),
+                "qvr-numpyro",
+            )
         raise UnsupportedConstruct(
             "qvr-numpyro",
             [f"arg:unknown:{type(arg).__name__}"],
@@ -2048,6 +1934,8 @@ def _ir_helper_classes_used(body: tuple[IRNode, ...]) -> set[str]:
     """
     probability = _probability_builtins_used(body)
     used: set[str] = {"_qvr_" + name for name in probability}
+    if folds_natively(body):
+        used.add("_qvr_index_fold")
     if probability:
         used.add("_qvr_probability_check")
     for node in body:

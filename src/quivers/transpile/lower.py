@@ -78,7 +78,7 @@ from quivers.dsl.ast_nodes.objects import (
     TypeName,
 )
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.types import BOOL, INT, TypeExpr
+from quivers.qiec.types import BOOL, COMPLEX, INT, TypeExpr
 from quivers.qiec.families import FAMILIES
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.dsl.draw_args import (
@@ -94,6 +94,7 @@ from quivers.transpile.family_meta import (
 from quivers.transpile.ir import (
     CSInterval,
     CSBoolean,
+    CSComplex,
     CSInteger,
     CSPositive,
     CSPositiveDefinite,
@@ -1253,9 +1254,9 @@ def free_names_in_arg(arg: IRArg) -> list[str]:
                 out.append(a.name)
             return
         if isinstance(a, IRArgKernel):
-            if a.x_name not in seen:
-                seen.add(a.x_name)
-                out.append(a.x_name)
+            visit(a.length_scale)
+            visit(a.amplitude)
+            visit(a.inputs)
             return
         if isinstance(a, IRArgNumber):
             return
@@ -1275,7 +1276,7 @@ def scalar_carrier_constraint(type_: TypeExpr) -> ConstraintSpec:
     Returns
     -------
     ConstraintSpec
-        Its Boolean, unrestricted integer, or real scalar carrier.
+        Its Boolean, unrestricted integer, complex, or real scalar carrier.
     """
     shape = tensor_shape(type_)
     element = shape[0] if shape is not None else type_
@@ -1283,6 +1284,8 @@ def scalar_carrier_constraint(type_: TypeExpr) -> ConstraintSpec:
         return CSBoolean()
     if element == INT:
         return CSInteger()
+    if element == COMPLEX:
+        return CSComplex()
     return CSReal()
 
 

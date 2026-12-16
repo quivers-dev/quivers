@@ -29,6 +29,7 @@ from quivers.transpile.family_spelling import (
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprBinOp,
     LetExprCall,
+    LetExprImaginary,
     LetExprLiteral,
     LetExprNode,
     LetExprUnaryOp,
@@ -96,6 +97,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecKernelMatrix,
     IRQiecLogDensity,
     IRQiecLogMass,
+    IRQiecBijectorValue,
     IRQiecConditionalValue,
     IRQiecSegmentSum,
     IRQiecWeightSum,
@@ -1438,7 +1440,7 @@ def _free_runtime_capture(
         elif isinstance(item, IRQiecTensorValue):
             for entry in item.items:
                 value(entry, locally_bound)
-        elif isinstance(item, IRQiecDistributionValue):
+        elif isinstance(item, IRQiecDistributionValue | IRQiecBijectorValue):
             for argument in item.arguments:
                 value(argument.value, locally_bound)
         elif isinstance(item, IRQiecConditionalValue):
@@ -1550,6 +1552,9 @@ def qiec_families_used(ir: IRProgram) -> frozenset[str]:
     def value(item: IRQiecValue) -> None:
         if isinstance(item, IRQiecDistributionValue):
             found.add(item.name)
+            for argument in item.arguments:
+                value(argument.value)
+        elif isinstance(item, IRQiecBijectorValue):
             for argument in item.arguments:
                 value(argument.value)
         elif isinstance(item, IRQiecConditionalValue):
@@ -3341,6 +3346,8 @@ def _stan_type(type_: object) -> str:
         return "int"
     if name == "Real":
         return "real"
+    if name == "Complex":
+        return "complex"
     raise TypeError(
         f"the QIEC capability analyzer admitted unsupported Stan type {name}"
     )
@@ -3389,6 +3396,26 @@ _STAN_PRIMITIVES: dict[str, str] = {
     "bool_to_int": "({0} ? 1 : 0)",
     "select_real": "({0} ? {1} : {2})",
     "select_int": "({0} ? {1} : {2})",
+}
+
+
+#: Stan spellings of the complex primitives with no builtin of their own,
+#: and of the partial ones, whose helpers in ``runtime_stan_functions.stan``
+#: reject where the reference machine refuses.
+_STAN_COMPLEX_PRIMITIVES: dict[str, str] = {
+    "real_to_complex": "to_complex({0}, 0)",
+    "add_complex": "({0} + {1})",
+    "sub_complex": "({0} - {1})",
+    "mul_complex": "({0} * {1})",
+    "div_complex": "qvr_div_complex({0}, {1})",
+    "neg_complex": "(-{0})",
+    "eq_complex": "({0} == {1})",
+    "ne_complex": "({0} != {1})",
+    "select_complex": "({0} ? {1} : {2})",
+    "pow_complex": "qvr_pow_complex({0}, {1})",
+    "reciprocal_complex": "qvr_div_complex(to_complex(1, 0), {0})",
+    "square_complex": "({0} * {0})",
+    "polar": "qvr_polar({0}, {1})",
 }
 
 
@@ -3444,6 +3471,8 @@ def _stan_primitive(name: str, arguments: tuple[str, ...], computation: str) -> 
     UnsupportedConstruct
         If Stan has no declared implementation.
     """
+    if name in _STAN_COMPLEX_PRIMITIVES:
+        return _STAN_COMPLEX_PRIMITIVES[name].format(*arguments)
     builtin = PRIMITIVE_BUILTINS.get(name)
     spelling = (
         None if builtin is None else builtin_spelling("stan", builtin, len(arguments))
@@ -3525,8 +3554,12 @@ def _stan_text(expr: LetExprNode, arguments: dict[str, str]) -> str:
     """
     if isinstance(expr, LetExprVar):
         return arguments[expr.name]
+    if isinstance(expr, LetExprImaginary):
+        return f"to_complex(0, {float(expr.value)!r})"
     if isinstance(expr, LetExprLiteral):
-        return repr(float(expr.value))
+        # An integral literal stays an int: Stan's signatures, such as the
+        # order of a Bessel function, take an int where a real is refused.
+        return str(int(expr.value)) if expr.integral else repr(float(expr.value))
     if isinstance(expr, LetExprBinOp):
         return (
             f"({_stan_text(expr.left, arguments)} {expr.op} "
@@ -3534,6 +3567,12 @@ def _stan_text(expr: LetExprNode, arguments: dict[str, str]) -> str:
         )
     if isinstance(expr, LetExprUnaryOp):
         return f"(-{_stan_text(expr.operand, arguments)})"
+    if isinstance(expr, LetExprCall) and expr.func == "select" and len(expr.args) == 3:
+        # Stan has no select function; its conditional operator is one.
+        condition, then, otherwise = (
+            _stan_text(argument, arguments) for argument in expr.args
+        )
+        return f"({condition} ? {then} : {otherwise})"
     if isinstance(expr, LetExprCall):
         path = native_path("stan", expr.func, len(expr.args))
         name = (
