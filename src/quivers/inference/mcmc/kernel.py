@@ -26,6 +26,7 @@ import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 import didactic.api as dx
 import torch
@@ -40,6 +41,7 @@ from quivers._aten_graph import (
     inherits_behaviour,
     tensor_layout,
 )
+from quivers._lazy import lazy_module
 from quivers._positions import evaluating, map_positions, rejects_position
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.program_steps import Draw, Observe
@@ -55,6 +57,11 @@ from quivers.effects.joint_plan import (
 from quivers.effects.subsample import refuse_subsampling
 from quivers.inference.registry import LatentRegistry, _require_one_run
 from quivers.inference.trace import trace
+
+if TYPE_CHECKING:
+    from quivers.qiec import tensor_kernels
+else:
+    tensor_kernels = lazy_module("quivers.qiec.tensor_kernels")
 
 
 def _check_observed_support(
@@ -774,9 +781,7 @@ class PotentialFn:
         try:
             mapped = map_positions(self._joint_density, positions)
         except (ValueError, RuntimeError) as error:
-            from quivers.qiec.tensor_kernels import SingularSystem
-
-            if isinstance(error, SingularSystem):
+            if isinstance(error, tensor_kernels.SingularSystem):
                 return torch.stack(
                     [self.log_density(position) for position in positions]
                 )

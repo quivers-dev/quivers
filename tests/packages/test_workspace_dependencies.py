@@ -39,7 +39,7 @@ from quivers.packages.manifest import (  # noqa: E402
     parse_workspace_manifest,
     read_member_manifest,
 )
-from quivers.packages.release import ReleaseError, publish_record  # noqa: E402
+from quivers.packages.release import ReleaseError, _publishable_entry, publish_record  # noqa: E402
 from quivers.packages.resolve import ResolutionError  # noqa: E402
 from quivers.packages.versions import Version  # noqa: E402
 from quivers.packages.workspace import PackageError, Workspace  # noqa: E402
@@ -488,8 +488,6 @@ def test_published_version_lists_expansion(
 def test_a_git_index_version_cannot_use_a_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from quivers.packages.release import _publishable_entry
-
     isolate_git(monkeypatch, tmp_path)
     working = tmp_path / "w"
     write_package(

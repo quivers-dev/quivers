@@ -45,14 +45,13 @@ A program can draw a tuple from another program and destructure it::
 
 from __future__ import annotations
 
-import importlib
-
 from collections.abc import Callable, Mapping, Sequence
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import nn
 
+from quivers._lazy import lazy_module
 from quivers._positions import demand, largest
 from quivers.continuous._closed_probability import _check_trial_count_source
 from quivers.continuous.morphisms import (
@@ -417,10 +416,10 @@ class ProgramEvaluator(Protocol):
 
 _EVALUATOR: ProgramEvaluator | None = None
 
-_EVALUATOR_MODULE = "quivers.effects.joint_plan"
-"""The module whose import installs the compiled evaluator, which runs a
-program through plans compiled once per program and layout, and on the
-reference machine where the run needs it."""
+if TYPE_CHECKING:
+    from quivers.effects import joint_plan
+else:
+    joint_plan = lazy_module("quivers.effects.joint_plan")
 
 
 def install_evaluator(evaluator: ProgramEvaluator) -> None:
@@ -451,13 +450,11 @@ def _evaluator() -> ProgramEvaluator:
         If importing that module installs no evaluator.
     """
     if _EVALUATOR is None:
-        # the compiled evaluator installs itself when it is imported
-        importlib.import_module(_EVALUATOR_MODULE)
+        # The compiled evaluator registers itself while the module loads.
+        getattr(joint_plan, "COMPILED_EVALUATOR", None)
     installed = _EVALUATOR
     if installed is None:
-        raise RuntimeError(
-            f"importing {_EVALUATOR_MODULE} installed no program evaluator"
-        )
+        raise RuntimeError("quivers.effects.joint_plan installed no program evaluator")
     return installed
 
 

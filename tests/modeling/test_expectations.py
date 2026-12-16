@@ -7,6 +7,7 @@ from quivers.diagnostics import prediction_grid
 from quivers.inference import PriorDraws, posterior_expectations
 from quivers.inference.predictive import Predictive
 from quivers.modeling import Model, ModelFit, VariationalMethod
+from tests.dsl.test_scan_program_cells import STATE_SPACE, _linear, _EMISSION
 from tests.modeling.test_prediction import _fit, SOURCE
 
 
@@ -237,7 +238,6 @@ def test_generic_expectations_validate_budgets_and_sites():
 
 
 def test_scan_expectations_share_occurrence_order_and_exact_selector_precedence():
-    from tests.dsl.test_scan_program_cells import STATE_SPACE, _linear, _EMISSION
 
     bound = Model(STATE_SPACE).bind(
         {"o": torch.zeros(3, 2)}, input=torch.zeros(1, 3, 2)
@@ -268,7 +268,6 @@ def test_scan_expectations_share_occurrence_order_and_exact_selector_precedence(
 
 
 def test_single_scanned_response_keeps_its_occurrence_axis():
-    from tests.dsl.test_scan_program_cells import STATE_SPACE
 
     bound = Model(STATE_SPACE).bind(
         {"o": torch.zeros(1, 2)}, input=torch.zeros(1, 1, 2)

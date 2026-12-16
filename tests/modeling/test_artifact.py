@@ -30,6 +30,7 @@ from quivers.modeling import (
 )
 from quivers.incremental.fits import value_digest
 from quivers.modeling._artifact_codec import _Codec, _module_state, _restore_module
+from tests.dsl.test_scan_program_cells import STATE_SPACE
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
@@ -220,8 +221,6 @@ export prior
 def test_scan_guide_reconstructs_every_stacked_position_without_sampling(
     tmp_path, monkeypatch
 ):
-    from tests.dsl.test_scan_program_cells import STATE_SPACE
-
     bound = Model(STATE_SPACE).bind(
         {"o": torch.zeros(3, 2)}, input=torch.zeros(1, 3, 2), seed=3
     )

@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from types import CodeType, FrameType
-from typing import ParamSpec, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, ParamSpec, Protocol, TypeVar, cast
 
 import didactic.api as dx
 import torch
@@ -81,7 +81,13 @@ from torch.distributions.wishart import Wishart
 from torch.overrides import TorchFunctionMode
 from torch.utils import _pytree as pytree
 
+from quivers._lazy import lazy_module
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
+
+if TYPE_CHECKING:
+    from quivers.qiec import tensor_kernels
+else:
+    tensor_kernels = lazy_module("quivers.qiec.tensor_kernels")
 
 P = ParamSpec("P")
 Result = TypeVar("Result")
@@ -452,11 +458,10 @@ def rejects_position(error: BaseException) -> bool:
         return False
     if isinstance(error, torch.linalg.LinAlgError):
         return True
-    if isinstance(error.__cause__, torch.linalg.LinAlgError):
-        from quivers.qiec.tensor_kernels import SingularSystem
-
-        if isinstance(error, SingularSystem):
-            return True
+    if isinstance(error.__cause__, torch.linalg.LinAlgError) and isinstance(
+        error, tensor_kernels.SingularSystem
+    ):
+        return True
     if not isinstance(error, ValueError | RuntimeError):
         return False
     frame = error.__traceback__

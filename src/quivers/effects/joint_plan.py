@@ -36,16 +36,16 @@ machine, or by the override.
 
 from __future__ import annotations
 
-import importlib
 import operator
 import sys
 import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Mapping, Sequence
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._positions import evaluating
 from quivers._traced import GraphCache, replay_layout
 from quivers.continuous.morphisms import ContinuousMorphism
@@ -1896,8 +1896,7 @@ class _CompiledEvaluator:
         """
         forward = sys.modules.get(_FORWARD_MODULE)
         if forward is None or getattr(forward.__spec__, "_initializing", False):
-            # Importlib waits for another thread's first import to finish.
-            forward = importlib.import_module(_FORWARD_MODULE)
+            return forward_plan.sample_program(program, x, sample_shape, observations)
         return forward.sample_program(program, x, sample_shape, observations)
 
     def log_joint(
@@ -1950,6 +1949,11 @@ _JOINT_GRAPHS = GraphCache()
 
 _FORWARD_MODULE = "quivers.effects.forward_plan"
 """The module of the forward plans, which imports this one."""
+
+if TYPE_CHECKING:
+    from quivers.effects import forward_plan
+else:
+    forward_plan = lazy_module(_FORWARD_MODULE)
 
 
 #: The evaluator every program runs through once this module is imported.
