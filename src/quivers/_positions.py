@@ -1819,6 +1819,76 @@ type _Sampler = Callable[..., torch.Tensor]
 """A distribution's ``sample`` or ``rsample``."""
 
 
+def _distribution_beneath(
+    distribution: Distribution, frame: _Frame, *, share: bool = False
+) -> tuple[Distribution, bool]:
+    """Expose the mapped batch on a distribution and its component laws.
+
+    Parameters
+    ----------
+    distribution : Distribution
+        The distribution at one mapped position.
+    frame : _Frame
+        The active position axis.
+    share : bool
+        Give a wholly shared component the position axis of its parent.
+
+    Returns
+    -------
+    tuple[Distribution, bool]
+        The distribution beneath the mapping and whether a parameter or
+        component varies at the positions. A wholly shared outer law still
+        draws its position axis through the sample shape.
+    """
+    parameters: dict[str, object] = {}
+    nested: dict[str, tuple[tuple[Distribution, bool], ...]] = {}
+    varies = False
+    values = vars(distribution)
+    for name, value in values.items():
+        if isinstance(value, torch.Tensor):
+            physical, axis = _unwrap_batched(value, frame.level)
+            if axis is not None:
+                parameters[name] = physical.movedim(axis, 0)
+                varies = True
+        elif isinstance(value, Distribution):
+            nested[name] = (_distribution_beneath(value, frame),)
+        elif (
+            isinstance(value, tuple | list)
+            and value
+            and all(isinstance(member, Distribution) for member in value)
+        ):
+            nested[name] = tuple(
+                _distribution_beneath(member, frame) for member in value
+            )
+    varies |= any(changed for members in nested.values() for _, changed in members)
+    if not varies and not share:
+        return distribution, False
+    batch = tuple(distribution.batch_shape)
+    for name, value in values.items():
+        if (
+            name not in parameters
+            and isinstance(value, torch.Tensor)
+            and tuple(value.shape[: len(batch)]) == batch
+        ):
+            parameters[name] = value.expand(frame.count, *value.shape)
+    for name, members in nested.items():
+        components = [
+            member if changed else _distribution_beneath(member, frame, share=True)[0]
+            for member, changed in members
+        ]
+        original = values[name]
+        if isinstance(original, tuple):
+            parameters[name] = tuple(components)
+        elif isinstance(original, list):
+            parameters[name] = components
+        else:
+            parameters[name] = components[0]
+    beneath = copy.copy(distribution)
+    beneath.__dict__.update(parameters)
+    beneath._batch_shape = torch.Size((frame.count, *batch))
+    return beneath, varies
+
+
 def _sampled_beneath(sampler: _Sampler) -> _Sampler:
     """A distribution's sampler that draws beneath the mapping when mapped.
 
@@ -1869,13 +1939,8 @@ def _sampled_beneath(sampler: _Sampler) -> _Sampler:
         frame = _FRAME.get()
         if frame is None or frame.explicit or maybe_current_level() != frame.level:
             return sampler(self, sample_shape, **options)
-        lifted: dict[str, torch.Tensor] = {}
-        for name, value in vars(self).items():
-            if isinstance(value, torch.Tensor):
-                physical, axis = _unwrap_batched(value, frame.level)
-                if axis is not None:
-                    lifted[name] = physical.movedim(axis, 0)
-        if not lifted:
+        beneath, varies = _distribution_beneath(self, frame)
+        if not varies:
             # Every position shares the distribution, and draws its own
             # value of it: the positions lead the sample shape.
             with _beneath():
@@ -1883,20 +1948,6 @@ def _sampled_beneath(sampler: _Sampler) -> _Sampler:
                     self, torch.Size((frame.count, *sample_shape)), **options
                 )
             return _add_batch_dim(drawn, 0, frame.level)
-        # A parameter laid out over the batch that no position varies is
-        # shared: beneath, every position holds it.
-        batch = tuple(self.batch_shape)
-        for name, value in vars(self).items():
-            if (
-                name not in lifted
-                and isinstance(value, torch.Tensor)
-                and tuple(value.shape[: len(batch)]) == batch
-                and value.dim() >= len(batch)
-            ):
-                lifted[name] = value.expand(frame.count, *value.shape)
-        beneath = copy.copy(self)
-        beneath.__dict__.update(lifted)
-        beneath._batch_shape = torch.Size((frame.count, *self.batch_shape))
         lead = len(torch.Size(sample_shape))
         with _beneath():
             drawn = sampler(beneath, torch.Size(sample_shape), **options)
