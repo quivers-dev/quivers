@@ -3699,13 +3699,14 @@ class StanRenderer(RendererBase):
             return
         if isinstance(node, IRObserve):
             _stan_family_name(node.family)
-            self.declare(
-                ctx,
-                node.name,
-                node.constraint,
-                node.plate,
-                block="data",
-            )
+            if node.name not in self._declared_shapes:
+                self.declare(
+                    ctx,
+                    node.name,
+                    node.constraint,
+                    node.plate,
+                    block="data",
+                )
             self.sample(
                 ctx,
                 node.name,

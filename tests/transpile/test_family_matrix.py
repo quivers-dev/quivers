@@ -161,7 +161,11 @@ _EXPECTED_REFUSALS: dict[tuple[str, str], str] = {
     **{
         (backend, family.lower()): f"nested-distribution-arg:{family}:"
         for backend in _BACKENDS
-        for family in ("Mixture", "Transformed", "Independent")
+        for family in ("Mixture", "Independent")
+    },
+    **{
+        (backend, "transformed"): "observe:computed:Normal:y_base"
+        for backend in ("bugs", "jags")
     },
 }
 
@@ -196,6 +200,15 @@ def test_family_backend_cell(fixture: _load.Fixture, backend: str) -> None:
             f"The cell pins an explicit capability boundary; if that "
             f"gap closed, remove this row and exercise the rendered model."
         )
+        return
+
+    if family == "Transformed":
+        output = transpile(module, target=backend)
+        assert b"y_base" in output
+        if backend == "stan":
+            assert b"target+=sum(-log(y));" in b"".join(output.split())
+        else:
+            assert b"y_jacobian" in output
         return
 
     if family in _LONGHAND_FAMILIES.get(backend, frozenset()):

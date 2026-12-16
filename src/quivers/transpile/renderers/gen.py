@@ -340,6 +340,32 @@ def _call(gx: _GenCtx, callee_vid: str, args: tuple[str, ...]) -> str:
     return c
 
 
+def _distribution_call(
+    gx: _GenCtx, distribution: str, args: tuple[str, ...], density_at: str | None
+) -> str:
+    """Emit a Gen distribution call or evaluate its log density.
+
+    Parameters
+    ----------
+    gx : _GenCtx
+        The render context.
+    distribution : str
+        The vertex for a Gen distribution object.
+    args : tuple[str, ...]
+        The parameter vertices in Gen's argument order.
+    density_at : str or None
+        The point to score, or None for a draw.
+
+    Returns
+    -------
+    str
+        The call's vertex.
+    """
+    if density_at is None:
+        return _call(gx, distribution, args)
+    return _call(gx, _ident(gx, "Gen.logpdf"), (distribution, density_at, *args))
+
+
 def _index_into(gx: _GenCtx, base: str, indices: tuple[str, ...]) -> str:
     """`base[i1, i2, ...]` as `index_expression(base, vector_expression(...))`.
 
@@ -1186,6 +1212,37 @@ def _trace_call(
     return _macro_call_parens(gx, "trace", (dist_vid, addr))
 
 
+def _trace_density(
+    gx: _GenCtx, density: str, name: str, loop_indices: tuple[str, ...]
+) -> str:
+    """Trace a computed observation's density as a factor.
+
+    Parameters
+    ----------
+    gx : _GenCtx
+        The render context.
+    density : str
+        The call that evaluates the observation's log density.
+    name : str
+        The observed binding's name.
+    loop_indices : tuple[str, ...]
+        The plate indices that identify the observation.
+
+    Returns
+    -------
+    str
+        The factor trace's vertex.
+    """
+    factor = _call(gx, _ident(gx, "_qvr_qiec_factor"), (density,))
+    address = _gen_binary_expr(
+        gx,
+        _quote_sym(gx, _FACTOR_NAMESPACE),
+        "=>",
+        _trace_address(gx, name, loop_indices),
+    )
+    return _macro_call_parens(gx, "trace", (factor, address))
+
+
 def _macro_call_parens(gx: _GenCtx, macro_name: str, args: tuple[str, ...]) -> str:
     """`@<macro_name>(arg1, arg2, ...)` (parenthesised macro args).
 
@@ -1413,10 +1470,9 @@ class GenRenderer(RendererBase):
         batch dims, allocates `Vector{T}(undef, B)` then emits nested
         for-loops that fill the storage element-wise via `@trace`.
 
-        `observed=True` skips the per-step storage allocation (the
-        observed value is supplied externally via the function
-        signature) and drops the `name[m] = ...` LHS so the trace
-        macro emits as a bare statement.
+        An observation uses an existing binding. Model inputs are
+        constrained by the caller's choice map. Values computed inside
+        the model contribute their log densities through factors.
         """
         gx = self._gx
         # Split the site's event dims into the trailing ones the
@@ -1451,13 +1507,18 @@ class GenRenderer(RendererBase):
 
     def _emit_scalar_sample(self, node: IRSample, *, observed: bool) -> None:
         gx = self._gx
+        computed = observed and node.name not in gx.inputs_by_name
         dist_vid = self._build_dist_call(
             family=node.family,
             args=node.args,
             arg_names=node.arg_names,
             event_dims=node.plate.event_dims,
             arg_ctx=_ArgCtx(),
+            density_at=_ident(gx, node.name) if computed else None,
         )
+        if computed:
+            gx.place(_trace_density(gx, dist_vid, node.name, ()))
+            return
         trace = _trace_call(gx, dist_vid=dist_vid, name=node.name, loop_indices=())
         if observed:
             gx.place(trace)
@@ -1519,24 +1580,29 @@ class GenRenderer(RendererBase):
                 str(dim.name): lv for dim, lv in zip(loop_dims, loop_names, strict=True)
             },
         )
+        computed = observed and node.name not in gx.inputs_by_name
         dist_vid = self._build_dist_call(
             family=node.family,
             args=node.args,
             arg_names=node.arg_names,
             event_dims=own_event,
             arg_ctx=arg_ctx,
+            density_at=self._build_indexed_lhs(node.name, loop_names)
+            if computed
+            else None,
         )
-        trace = _trace_call(
-            gx,
-            dist_vid=dist_vid,
-            name=node.name,
-            loop_indices=loop_names,
-        )
-        if observed:
-            inner_stmt = trace
+        if computed:
+            inner_stmt = _trace_density(gx, dist_vid, node.name, loop_names)
         else:
-            lhs = self._build_indexed_lhs(node.name, loop_names)
-            inner_stmt = _assignment(gx, lhs, trace)
+            inner_stmt = _trace_call(
+                gx,
+                dist_vid=dist_vid,
+                name=node.name,
+                loop_indices=loop_names,
+            )
+            if not observed:
+                lhs = self._build_indexed_lhs(node.name, loop_names)
+                inner_stmt = _assignment(gx, lhs, inner_stmt)
 
         current_stmts: tuple[str, ...] = (inner_stmt,)
         for dim, loop_var in zip(
@@ -1576,6 +1642,7 @@ class GenRenderer(RendererBase):
         arg_names: tuple[str, ...],
         event_dims: tuple[Dim, ...],
         arg_ctx: _ArgCtx,
+        density_at: str | None,
     ) -> str:
         """Build the distribution call vertex for one element draw.
 
@@ -1586,6 +1653,10 @@ class GenRenderer(RendererBase):
         a vector / matrix.
         """
         if family in _WRAPPER_BUILDERS:
+            if density_at is not None:
+                raise UnsupportedConstruct(
+                    "qvr-gen", [f"observe:computed:{family}:no Gen.jl density builder"]
+                )
             return _build_wrapper_call(
                 self._gx,
                 family=family,
@@ -1594,7 +1665,7 @@ class GenRenderer(RendererBase):
             )
         gx = self._gx
         if family == "MixtureNormal":
-            return self._mixture_normal_call(args, arg_names, arg_ctx)
+            return self._mixture_normal_call(args, arg_names, arg_ctx, density_at)
         callee_name = _LOGIT_CALLEES.get((family, tuple(arg_names)))
         if callee_name is None:
             callee_name = _gen_target_name(family)
@@ -1620,13 +1691,16 @@ class GenRenderer(RendererBase):
         if prefix is not None:
             _, location = prefix
             arg_vids.insert(0, _number(gx, float(location)))
-        return _call(gx, _ident(gx, callee_name), tuple(arg_vids))
+        return _distribution_call(
+            gx, _ident(gx, callee_name), tuple(arg_vids), density_at
+        )
 
     def _mixture_normal_call(
         self,
         args: tuple[IRArg, ...],
         arg_names: tuple[str, ...],
         arg_ctx: _ArgCtx,
+        density_at: str | None,
     ) -> str:
         """Build `HomogeneousMixture(normal, [0, 0])(w, mu, sigma)`.
 
@@ -1654,12 +1728,13 @@ class GenRenderer(RendererBase):
             _ident(gx, _gen_target_name("MixtureNormal")),
             (_ident(gx, "normal"), dims),
         )
-        return _call(
+        return _distribution_call(
             gx,
             mixture,
             tuple(
                 _render_arg(gx, arg, arg_ctx=arg_ctx) for arg in (weights, loc, scale)
             ),
+            density_at,
         )
 
     # ------------------------------------------------------------------

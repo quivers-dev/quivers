@@ -316,5 +316,7 @@ def test_an_ill_shaped_manifold_map_is_refused(case: str) -> None:
 def test_every_target_refuses_a_manifold_pushforward(case: str, target: str) -> None:
     """No transpile target renders a pushforward through a manifold map."""
     transform, value_type, _, _ = CASES[case]
-    with pytest.raises(UnsupportedConstruct, match="Transformed"):
+    with pytest.raises(UnsupportedConstruct) as caught:
         transpile(parse(_source(transform, value_type)), target=target)
+    (kind,) = caught.value.kinds
+    assert kind.startswith("pushforward:event-bijector:")
