@@ -424,20 +424,26 @@ def _ode(call: KernelCall) -> KernelOutput:
     assert initial is not None
     flat, layout = flatten(initial)  # type: ignore[arg-type]
     times = _tensor(times_operand, "times").to(flat.dtype)
-    field: Field = FlatField(function=function, layout=layout, output=layout)
+    flat_field = FlatField(function=function, layout=layout, output=layout)
+    field: Field = flat_field
     parameters = tuple(function.parameters)
     if delays is not None:
         field = DelayedField(field=field)
         parameters = (*parameters, _tensor(delays, "delays").to(flat.dtype))
     options = call.options
-    affine_parameters = (
-        function.affine_parameters
-        if isinstance(function, PythonFunction)
-        and delays is None
+    direct_rk4 = (
+        delays is None
         and options["method"] == "rk4"
         and not options["adaptive"]
         and options["substeps"] == 1
         and options["gradient"] == "direct"
+    )
+    if direct_rk4 and flat.device.type == "cpu":
+        field = flat_field.direct_tensor_field() or flat_field
+    affine_parameters = (
+        function.affine_parameters
+        if direct_rk4
+        and isinstance(function, PythonFunction)
         and isinstance(initial, torch.Tensor)
         and initial.ndim == 1
         else None

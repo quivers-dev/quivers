@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import didactic.api as dx
 import torch
@@ -30,6 +30,9 @@ import torch
 from quivers._traced import GraphCache, tensor_layout
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+
+if TYPE_CHECKING:
+    from quivers.ode.solvers import Field
 
 
 class RecordValue(Protocol):
@@ -440,6 +443,43 @@ class FlatField(QiecModel):
         )
         return _TRACED.call_flat(self, key, self._evaluate, (time, state, *parameters))
 
+    def direct_tensor_field(self) -> Field | None:
+        """Prepare an already-compiled field with one-dimensional tensor layouts.
+
+        Returns
+        -------
+        Callable or None
+            The direct field with the original shape checks, when both the
+            argument and result are flat tensors and the body is compiled.
+        """
+        function = self.function
+        if not (
+            isinstance(function, PythonFunction)
+            and function.body_is_compiled
+            and self.layout.is_tensor
+            and self.output.is_tensor
+            and len(self.layout.shapes[0]) == len(self.output.shapes[0]) == 1
+        ):
+            return None
+        input_shape = self.layout.shapes[0]
+        output_shape = self.output.shapes[0]
+        pack = self.output.pack
+        body = function.body
+
+        def evaluate(
+            time: torch.Tensor,
+            state: torch.Tensor,
+            parameters: tuple[torch.Tensor, ...],
+        ) -> torch.Tensor:
+            """Call the compiled body on a state and pack the checked result."""
+            shaped = state if state.shape == input_shape else state.reshape(input_shape)
+            result = body((time, shaped), parameters)
+            if isinstance(result, torch.Tensor) and result.shape == output_shape:
+                return result
+            return pack(result)
+
+        return evaluate
+
     def _evaluate(
         self, time: torch.Tensor, state: torch.Tensor, *parameters: torch.Tensor
     ) -> torch.Tensor:
@@ -525,6 +565,8 @@ class PythonFunction(QiecModel):
     affine_parameters
         Optional capture positions of the matrix and offset of a
         checked time-independent affine field.
+    body_is_compiled
+        Whether the runtime compiled the body to Torch operations.
     """
 
     body: Callable[[StructureValue, tuple[torch.Tensor, ...]], StructureValue] = (
@@ -533,6 +575,9 @@ class PythonFunction(QiecModel):
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     affine_parameters: tuple[int, int] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    body_is_compiled: bool = dx.field(
+        default=False, opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @property
@@ -583,6 +628,8 @@ class CapturingFunction(QiecModel):
     affine_parameters
         Optional capture positions of the matrix and offset of a
         checked time-independent affine field.
+    body_is_compiled
+        Whether the runtime compiled the body to Torch operations.
     """
 
     body: Callable[[tuple[torch.Tensor, ...], StructureValue], StructureValue] = (
@@ -591,6 +638,9 @@ class CapturingFunction(QiecModel):
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     affine_parameters: tuple[int, int] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    body_is_compiled: bool = dx.field(
+        default=False, opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     def __call__(self, argument: StructureValue) -> StructureValue:
@@ -617,7 +667,10 @@ class CapturingFunction(QiecModel):
             The function of the argument and the captured tensors.
         """
         return PythonFunction(
-            body=self._applied, held=self.held, affine_parameters=self.affine_parameters
+            body=self._applied,
+            held=self.held,
+            affine_parameters=self.affine_parameters,
+            body_is_compiled=self.body_is_compiled,
         )
 
     def _applied(
