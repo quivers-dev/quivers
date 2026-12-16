@@ -8,10 +8,8 @@ from typing import cast
 import torch
 from torch.autograd import Function
 from torch.autograd.function import FunctionCtx
-from torch.overrides import _get_current_function_mode_stack
-from torch.utils._python_dispatch import _get_current_dispatch_mode_stack
 
-from quivers._traced import _Provenance, _Recorder
+from quivers.ode._native import native_modes, ordinary_binary64
 from quivers.ode.solvers import (
     Field,
     IntegrationAbort,
@@ -41,48 +39,6 @@ _scalar_path = cast(NativePath, native_operator("quivers_ode", "scalar_rk4"))
 _scalar_adjoint = cast(
     NativeAdjoint, native_operator("quivers_ode", "scalar_rk4_adjoint")
 )
-
-
-def _ordinary(tensor: torch.Tensor) -> bool:
-    """Check whether native reads see a tensor's logical coordinates.
-
-    Parameters
-    ----------
-    tensor
-        The tensor the native operator would read.
-
-    Returns
-    -------
-    bool
-        Whether its coordinates are stored as ordinary CPU binary64 values.
-    """
-    return (
-        type(tensor) is torch.Tensor
-        and tensor.device.type == "cpu"
-        and tensor.layout == torch.strided
-        and tensor.dtype == torch.float64
-        and not tensor.is_neg()
-    )
-
-
-def _native_modes() -> bool:
-    """Check the active tensor modes around the opaque solve.
-
-    Returns
-    -------
-    bool
-        Whether only the ordinary runtime and its own recorder are active.
-    """
-    return (
-        not torch._C._are_functorch_transforms_active()
-        and torch.autograd.forward_ad._current_level < 0
-        and all(
-            isinstance(mode, _Provenance) for mode in _get_current_dispatch_mode_stack()
-        )
-        and all(
-            isinstance(mode, _Recorder) for mode in _get_current_function_mode_stack()
-        )
-    )
 
 
 def _paths(
@@ -196,7 +152,7 @@ class _InitialStatePath(Function):
         """
         initial, times, slopes, *parameters = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
         higher = torch.is_grad_enabled()
-        if not higher and _ordinary(gradient) and _native_modes():
+        if not higher and ordinary_binary64(gradient) and native_modes():
             derivative = _scalar_adjoint(slopes, gradient)
         else:
             with torch.enable_grad():
@@ -243,9 +199,11 @@ def scalar_rk4(
     """
     if (
         initial.shape != (1,)
-        or not all(_ordinary(tensor) for tensor in (initial, times, *parameters))
+        or not all(
+            ordinary_binary64(tensor) for tensor in (initial, times, *parameters)
+        )
         or any(value.shape not in ((), (1,)) for value in parameters)
-        or not _native_modes()
+        or not native_modes()
     ):
         return None
     grad = torch.is_grad_enabled()

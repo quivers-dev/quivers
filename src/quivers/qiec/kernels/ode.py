@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping
 import torch
 
 from quivers._traced import opaque_call
+from quivers.ode._pointwise_euler import EulerFields, pointwise_euler
 from quivers.ode._scalar_rk4 import scalar_rk4
 from quivers.ode.adjoint import odeint as integrate_ode
 from quivers.ode.delays import DelayedField
@@ -775,11 +776,27 @@ def _sde(call: KernelCall) -> KernelOutput:
         substeps=int(options["substeps"]),
     )
 
-    def solve(
+    native_fields = None
+    if (
+        direct_drift is not None
+        and direct_spread is not None
+        and isinstance(drift, PythonFunction)
+        and isinstance(diffusion, PythonFunction)
+        and drift.scalar_program is not None
+        and diffusion.scalar_program is not None
+    ):
+        native_fields = EulerFields(
+            drift.scalar_program,
+            diffusion.scalar_program,
+            drift_count,
+            len(diffusion.parameters),
+        )
+
+    def sequential(
         start: torch.Tensor,
         at: torch.Tensor,
         normals: torch.Tensor,
-        *held: torch.Tensor,
+        held: tuple[torch.Tensor, ...],
     ) -> torch.Tensor:
         """Integrate the checked stochastic fields along the supplied noise path.
 
@@ -805,10 +822,42 @@ def _sde(call: KernelCall) -> KernelOutput:
             start,
             at,
             normals,
-            tuple(held),
+            held,
             method,
             _batch_increments=direct_drift is not None and direct_spread is not None,
         )
+
+    def solve(
+        start: torch.Tensor,
+        at: torch.Tensor,
+        normals: torch.Tensor,
+        *held: torch.Tensor,
+    ) -> torch.Tensor:
+        """Integrate the fields along the supplied noise path.
+
+        Parameters
+        ----------
+        start
+            The packed initial state.
+        at
+            The evaluation grid.
+        normals
+            The given standard normals.
+        held
+            The captured tensors in the two fields' order.
+
+        Returns
+        -------
+        torch.Tensor
+            The path as one row per evaluation time.
+        """
+        if native_fields is not None:
+            native = pointwise_euler(
+                native_fields, start, at, normals, held, sequential
+            )
+            if native is not None:
+                return native
+        return sequential(start, at, normals, held)
 
     rows = opaque_call(
         solve, flat, times, innovations, *drift.parameters, *diffusion.parameters

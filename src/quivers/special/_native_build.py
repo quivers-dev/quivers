@@ -22,7 +22,9 @@ _SOURCES = (
     "_incomplete_native.cpp",
     "_incomplete_dispatch.cpp",
     "../ode/_scalar_rk4.cpp",
+    "../ode/_pointwise_euler.cpp",
 )
+_HEADERS = ("../ode/_pointwise_program.h",)
 
 
 def _extension() -> str:
@@ -247,7 +249,10 @@ def native_library() -> Path:
     digest = hashlib.sha256()
     digest.update(platform.machine().encode())
     digest.update(_coefficient_header().encode())
-    for path in (Path(__file__), *(_HERE / source for source in _SOURCES)):
+    for path in (
+        Path(__file__),
+        *(_HERE / source for source in (*_SOURCES, *_HEADERS)),
+    ):
         digest.update(path.read_bytes())
     cache_root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     library = cache_root / "quivers" / "special" / digest.hexdigest() / filename

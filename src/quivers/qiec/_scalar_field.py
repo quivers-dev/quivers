@@ -10,7 +10,7 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.types import REAL, IndexLiteral, TypeExpr
+from quivers.qiec.types import REAL, TypeExpr
 
 
 class ScalarFieldProgram(QiecModel):
@@ -53,7 +53,7 @@ def scalar_field_program(
     ----------
     source
         The compiler's Python lowering of a checked function with a pair
-        of time and width-one state, followed by its explicit captures.
+        of time and a real vector state, followed by its explicit captures.
     parameter_type
         The checked type of the function's argument.
 
@@ -68,13 +68,8 @@ def scalar_field_program(
     if components is None or len(components) != 2 or components[0] != REAL:
         return None
     state = tensor_shape(components[1])
-    if state is None or state[0] != REAL:
+    if state is None or state[0] != REAL or len(state[1]) != 1:
         return None
-    match state[1]:
-        case (IndexLiteral(value=1),):
-            pass
-        case _:
-            return None
 
     (function,) = ast.parse(source).body
     if not isinstance(function, ast.FunctionDef):

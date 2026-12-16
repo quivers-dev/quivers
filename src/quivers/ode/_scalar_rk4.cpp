@@ -11,6 +11,8 @@
 #include <torch/csrc/stable/ops.h>
 #include <torch/csrc/stable/tensor.h>
 
+#include "_pointwise_program.h"
+
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #elif defined(_MSC_VER)
@@ -24,13 +26,9 @@ using torch::headeronly::HeaderOnlyArrayRef;
 using torch::stable::Tensor;
 using Output = std::tuple<Tensor, std::optional<Tensor>, int64_t>;
 
-enum class Operation : int64_t { add, subtract, multiply, negate };
-
-struct Instruction {
-    Operation operation;
-    int64_t left;
-    int64_t right;
-};
+using quivers::ode::Instruction;
+using quivers::ode::Operation;
+using quivers::ode::instructions;
 
 struct Dual {
     double value;
@@ -141,28 +139,6 @@ void check_operand(const Tensor& tensor) {
 Tensor contiguous_input(const Tensor& values) {
     return values.is_contiguous() ? values
         : torch::stable::contiguous(values, torch::headeronly::MemoryFormat::Contiguous);
-}
-
-std::vector<Instruction> instructions(
-    HeaderOnlyArrayRef<int64_t> encoded, int64_t input_count, int64_t result
-) {
-    if (encoded.size() % 3 != 0 || encoded.size() > 3 * 64
-        || result < 0 || result >= input_count + static_cast<int64_t>(encoded.size() / 3)) {
-        throw std::invalid_argument("invalid scalar field instructions");
-    }
-    std::vector<Instruction> code;
-    for (size_t offset = 0; offset < encoded.size(); offset += 3) {
-        const int64_t operation = encoded[offset];
-        const int64_t left = encoded[offset + 1];
-        const int64_t right = encoded[offset + 2];
-        const int64_t available = input_count + static_cast<int64_t>(offset / 3);
-        if (operation < 0 || operation > static_cast<int64_t>(Operation::negate)
-            || left < 0 || left >= available || right < 0 || right >= available) {
-            throw std::invalid_argument("invalid scalar field instruction");
-        }
-        code.push_back({static_cast<Operation>(operation), left, right});
-    }
-    return code;
 }
 
 Output scalar_rk4(
