@@ -4,13 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import cache
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch.overrides import _get_current_function_mode_stack
 from torch.utils._python_dispatch import _get_current_dispatch_mode_stack
 
+from quivers._lazy import lazy_module
 from quivers._traced import _Provenance, _Recorder
+
+if TYPE_CHECKING:
+    from quivers.special import _native_library
+else:
+    _native_library = lazy_module("quivers.special._native_library")
 
 
 def ordinary_binary64(tensor: torch.Tensor) -> bool:
@@ -74,9 +80,9 @@ def finite_state_cpu() -> FiniteState:
         Whether all coordinates are finite. Other layouts and dtypes
         return ``None`` so the solver can use its tensor predicate.
     """
-    from quivers.special._native_library import native_operator
-
-    return cast(FiniteState, native_operator("quivers_ode", "finite_state"))
+    return cast(
+        FiniteState, _native_library.native_operator("quivers_ode", "finite_state")
+    )
 
 
 @cache
@@ -89,6 +95,7 @@ def small_error_ratio_cpu() -> SmallErrorRatio:
         The error ratio, a nonfinite value when the step must be rejected,
         or ``None`` when the solver must use the tensor calculation.
     """
-    from quivers.special._native_library import native_operator
-
-    return cast(SmallErrorRatio, native_operator("quivers_ode", "small_error_ratio"))
+    return cast(
+        SmallErrorRatio,
+        _native_library.native_operator("quivers_ode", "small_error_ratio"),
+    )

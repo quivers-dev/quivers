@@ -10,9 +10,11 @@ predictive draws of every site.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import torch
 
+from quivers._lazy import lazy_module
 from quivers.continuous.programs import MonadicProgram
 from quivers.inference._posterior import sample_count
 from quivers.effects.interpreter import values_per_run
@@ -22,6 +24,11 @@ from quivers.inference.mcmc.driver import MCMCResult
 from quivers.inference.prior import PriorDraws
 from quivers.inference.trace import Trace, _replay_trace
 from quivers.effects.observation_scoring import observation_scoring
+
+if TYPE_CHECKING:
+    from quivers.inference import _likelihood
+else:
+    _likelihood = lazy_module("quivers.inference._likelihood")
 
 
 def _require_replayed_sites(
@@ -101,10 +108,6 @@ def posterior_expectations(
         moments are invalid. No response-replication average is substituted
         for a native analytic expectation.
     """
-    from quivers.inference._likelihood import (
-        _stack_response_occurrences,
-        observation_sites,
-    )
     from quivers.inference._posterior import (
         constrained_draws,
         draw_count,
@@ -173,7 +176,7 @@ def posterior_expectations(
                     }
                     recorded = _replay_trace(model, x, values, latents)
                     _require_replayed_sites(recorded, latents)
-                    grouped = observation_sites(recorded, set(names))
+                    grouped = _likelihood.observation_sites(recorded, set(names))
                     if missing := set(names) - set(grouped):
                         raise TypeError(
                             f"response sites {sorted(missing)} expose no native conditional distribution"
@@ -195,7 +198,7 @@ def posterior_expectations(
                                     f"response {name!r} changes its native category axis between draws"
                                 )
                             moments.append(mean)
-                        result[name] = _stack_response_occurrences(
+                        result[name] = _likelihood._stack_response_occurrences(
                             recorded, name, moments
                         )
                     yield result

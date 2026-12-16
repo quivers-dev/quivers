@@ -43,6 +43,7 @@ from collections.abc import Callable
 
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._traced import opaque_call
 from quivers.continuous.gmrf import GaussianMarkov
 from quivers.continuous.stationary import (
@@ -75,8 +76,14 @@ from quivers.qiec.tensor_kernels import (
 from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr, render_static
 
 if TYPE_CHECKING:
-    from quivers.continuous.sparse import SparseMatrix
     import numpy as np
+
+    from quivers.continuous import _sparse_factor
+    from quivers.continuous import sparse as _sparse
+    from quivers.continuous.sparse import SparseMatrix
+else:
+    _sparse = lazy_module("quivers.continuous.sparse")
+    _sparse_factor = lazy_module("quivers.continuous._sparse_factor")
 
 type _Rule = Callable[[KernelTyping], TypeExpr]
 type _Implementation = Callable[[KernelCall], KernelOutput]
@@ -717,12 +724,10 @@ def _coordinate_matrix(
     KernelAbort
         If coordinates or their value layout do not describe the matrix.
     """
-    from quivers.continuous.sparse import SparseStructureError
-    from quivers.continuous import sparse as sp
-
+    sparse_coo = _sparse.sparse_coo
     try:
-        return sp.sparse_coo(rows, cols, values, order, order)
-    except (SparseStructureError, TypeError) as error:
+        return sparse_coo(rows, cols, values, order, order)
+    except (_sparse.SparseStructureError, TypeError) as error:
         raise KernelAbort("sparse:index", f"{kernel}: {error}") from error
 
 
@@ -747,16 +752,15 @@ def _guarded(kernel: str, compute: Callable[[], torch.Tensor]) -> torch.Tensor:
         If a factorization fails.
     """
 
-    from quivers.continuous._sparse_factor import NotPositiveDefinite
-    from quivers.continuous._sparse_factor import SingularSparseSystem
-
+    not_positive_definite = _sparse_factor.NotPositiveDefinite
+    singular_sparse_system = _sparse_factor.SingularSparseSystem
     try:
         return compute()
-    except NotPositiveDefinite as error:
+    except not_positive_definite as error:
         raise SingularSystem(
             kernel, f"the matrix is not positive definite: {error}"
         ) from error
-    except SingularSparseSystem as error:
+    except singular_sparse_system as error:
         raise SingularSystem(kernel, f"the matrix is singular: {error}") from error
 
 
@@ -774,10 +778,8 @@ def _matvec(call: KernelCall) -> torch.Tensor:
         The products.
     """
 
-    from quivers.continuous import sparse as sp
-
     vector = _real_operand(call, 3)
-    return sp.matvec(_matrix("sparse_matvec", call, 0, vector.shape[-1]), vector)
+    return _sparse.matvec(_matrix("sparse_matvec", call, 0, vector.shape[-1]), vector)
 
 
 def _quadratic(call: KernelCall) -> torch.Tensor:
@@ -794,11 +796,9 @@ def _quadratic(call: KernelCall) -> torch.Tensor:
         The quadratic forms.
     """
 
-    from quivers.continuous import sparse as sp
-
     vector = _real_operand(call, 3)
     matrix = _matrix("sparse_quadratic_form", call, 0, vector.shape[-1])
-    return sp.quadratic_form(matrix, vector)
+    return _sparse.quadratic_form(matrix, vector)
 
 
 def _solve(call: KernelCall) -> torch.Tensor:
@@ -850,8 +850,7 @@ def _solve_coordinates(
     torch.Tensor
         The solution vectors.
     """
-    from quivers.continuous._sparse_factor import solve as sparse_solve
-
+    sparse_solve = _sparse_factor.solve
     matrix = _coordinate_matrix("sparse_solve", rows, cols, values, rhs.shape[-1])
     return _guarded(
         "sparse_solve", lambda: sparse_solve(matrix, rhs, positive_definite=positive)
@@ -872,8 +871,7 @@ def _logdet(call: KernelCall) -> torch.Tensor:
         The log determinants.
     """
 
-    from quivers.continuous._sparse_factor import logdet as sparse_logdet
-
+    sparse_logdet = _sparse_factor.logdet
     matrix = _matrix("sparse_logdet", call, 0, int(call.options["order"]))
     return _guarded("sparse_logdet", lambda: sparse_logdet(matrix))
 

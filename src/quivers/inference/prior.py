@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from itertools import chain
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import didactic.api as dx
 import torch
 
+from quivers._lazy import lazy_module
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.programs import MonadicProgram
 from quivers.effects.checked_program import CheckedProgram
@@ -16,6 +17,11 @@ from quivers.effects.interpreter import run_repeated
 from quivers.effects.observation_scoring import observation_scoring
 from quivers.effects.trace_handler import TraceHandler
 from quivers.inference.mcmc.driver import MCMC, MCMCResult
+
+if TYPE_CHECKING:
+    from quivers.inference import _posterior
+else:
+    _posterior = lazy_module("quivers.inference._posterior")
 
 
 type PriorMode = Literal["no", "yes", "only"]
@@ -173,7 +179,6 @@ def prior_draws(
     TypeError
         If an unsupported sampling method is requested.
     """
-    from quivers.inference._posterior import sample_count
     from quivers.inference._prior_projection import project_prior_sites
     from quivers.inference._response import response_rng
     from quivers.inference.mcmc.driver import MCMC
@@ -186,7 +191,7 @@ def prior_draws(
     with observation_scoring(False):
         if isinstance(method, MCMC):
             return method.run(project_prior_sites(model), input, data)
-        count = sample_count(num_samples)
+        count = _posterior.sample_count(num_samples)
         projected = _ancestral_program(model)
         with (
             response_rng(
