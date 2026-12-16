@@ -150,9 +150,8 @@ class PyCtx:
         # target's axis keyword even when no axis is an event axis.
         self.name_rank: dict[str, int] = dict(name_rank or {})
         # Imports a lowered ``LetExprCall`` symbol requires, as
-        # ``(dotted-chain, alias)`` pairs. Only NumPyro emits an import
-        # block, so only it drains this; the other backends assume their
-        # framework runtime is already in scope.
+        # ``(dotted-chain, alias)`` pairs. NumPyro and PyMC emit these
+        # imports after rendering the model body.
         self.required_imports: set[tuple[tuple[str, ...], str]] = set()
         self.imported_modules: set[tuple[tuple[str, ...], str | None]] = set()
 

@@ -20,9 +20,8 @@ from quivers.transpile._builtin_spellings import native_path
 CallEntry = tuple[tuple[str, ...], "tuple[tuple[str, ...], str] | None"]
 
 
-#: ``target -> {reduction name -> lowering}`` for the one-argument
-#: reductions (``logsumexp`` over every entry, as the builtin is) and
-#: ``softmax``. A one-argument ``max`` / ``min`` routes to
+#: Per-target spellings for reductions, ``softmax`` and host string
+#: comparisons. A one-argument ``max`` / ``min`` routes to
 #: the reduction that returns a bare array (torch's ``amax`` / ``amin``
 #: rather than the ``(values, indices)`` pair).
 LET_CALL_SYMBOLS: dict[str, dict[str, CallEntry]] = {
@@ -51,6 +50,8 @@ LET_CALL_SYMBOLS: dict[str, dict[str, CallEntry]] = {
         "min": (("pymc", "math", "min"), None),
         "softmax": (("pymc", "math", "softmax"), None),
         "logsumexp": (("pymc", "pytensorf", "pt", "logsumexp"), None),
+        "eq_string": (("_qvr_operator", "eq"), (("operator",), "_qvr_operator")),
+        "ne_string": (("_qvr_operator", "ne"), (("operator",), "_qvr_operator")),
     },
     "edward2": {
         "sum": (("tf", "reduce_sum"), None),

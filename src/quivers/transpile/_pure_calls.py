@@ -1128,6 +1128,16 @@ def _expression(
             # These checked weight operations retain canonical runtime
             # semantics; they are not unchecked target math-library calls.
             return IRQiecValueExpr(value=cast(IRQiecValue, _convert(value)))
+        if target == "pymc" and value.name in {"eq_string", "ne_string"}:
+            # PyTensor comparisons accept only tensor carriers. The checked
+            # string primitive compares the host strings directly.
+            return LetExprCall(
+                func=value.name,
+                args=tuple(
+                    _expression(argument, cards, target, program, families=families)
+                    for argument in value.arguments
+                ),
+            )
         if value.name == "int_to_real" and target in _INTEGRAL_ARITHMETIC_TARGETS:
             return LetExprBinOp(
                 op="*",

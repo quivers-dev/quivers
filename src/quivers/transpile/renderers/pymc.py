@@ -40,6 +40,7 @@ from quivers.transpile.renderers._python_helpers import (
     float_literal,
     function_def,
     identifier,
+    import_module,
     marginal_support_size,
     marginal_weight_probs,
     marginalize_body,
@@ -237,6 +238,8 @@ class PyMCRenderer(RendererBase):
             py.e(with_body, noop, "child_of")
         for node in ir.body:
             self._dispatch_pymc(bag, node)
+        for path, alias in sorted(py.required_imports):
+            import_module(py, path, alias)
 
         # Graft runtime helpers for families PyMC does not ship, once,
         # as top-level definitions preceding `build_model`.
