@@ -819,6 +819,8 @@ def sdeint(
     innovations: torch.Tensor,
     parameters: Parameters,
     method: StochasticMethod,
+    *,
+    _batch_increments: bool = False,
 ) -> torch.Tensor:
     """Integrate a stochastic differential equation driven by given innovations.
 
@@ -840,6 +842,8 @@ def sdeint(
         Every tensor the coefficients depend on.
     method : StochasticMethod
         The scheme, the noise and the calculus.
+    _batch_increments : bool
+        Whether the checked runtime can batch the input-only Euler increments.
 
     Returns
     -------
@@ -898,12 +902,31 @@ def sdeint(
     if method.substeps != 1:
         widths = widths / method.substeps
     single_euler = scheme.kind == "euler_maruyama" and method.substeps == 1
-    root_widths = widths.sqrt().unbind() if single_euler else ()
-    step_normals = normals[..., 0, :].unbind(-2) if single_euler else ()
+    increments: tuple[torch.Tensor, ...] | None = None
+    root_widths: tuple[torch.Tensor, ...] = ()
+    step_normals: tuple[torch.Tensor, ...] = ()
+    if single_euler:
+        roots = widths.sqrt()
+        noise_rows = normals[..., 0, :]
+        # A scalar width and a vector width can promote differently.
+        if (
+            _batch_increments
+            and roots.dtype == noise_rows.dtype
+            and roots.device == noise_rows.device
+            and noise_rows.numel() <= 2**20
+        ):
+            increments = (roots.unsqueeze(-1) * noise_rows).unbind(-2)
+        else:
+            root_widths = roots.unbind()
+            step_normals = noise_rows.unbind(-2)
     intervals = zip(boundaries[:-1], boundaries[1:], widths.unbind(), strict=True)
     for index, (start, stop, step) in enumerate(intervals):
         if single_euler:
-            increment = root_widths[index] * step_normals[index]
+            increment = (
+                increments[index]
+                if increments is not None
+                else root_widths[index] * step_normals[index]
+            )
             slope = native(start, state, parameters)
             spread = diffusion(start, state, parameters)
             state = state + step * slope + _noise(spread, increment, method.noise)

@@ -333,3 +333,36 @@ def test_rejections() -> None:
         _abort(method=StochasticMethod(scheme=SCHEMES["euler_maruyama"], substeps=0))
         == "sde:options"
     )
+
+
+def test_batched_euler_increments_keep_time_and_noise_gradients() -> None:
+    times = torch.tensor([0.0, 0.1, 0.35, 0.6, 1.0], requires_grad=True)
+    innovations = torch.randn(
+        2, 4, 3, generator=torch.Generator().manual_seed(62), requires_grad=True
+    )
+    initial = torch.full((2, 3), 0.2, requires_grad=True)
+    rate = torch.tensor(0.4, requires_grad=True)
+    scale = torch.tensor(0.6, requires_grad=True)
+    coordinates = (times, innovations, initial, rate, scale)
+    method = StochasticMethod(scheme=SCHEMES["euler_maruyama"])
+    reference = sdeint(
+        _gbm_drift, _gbm_diffusion, initial, times, innovations, (rate, scale), method
+    )
+    batched = sdeint(
+        _gbm_drift,
+        _gbm_diffusion,
+        initial,
+        times,
+        innovations,
+        (rate, scale),
+        method,
+        _batch_increments=True,
+    )
+
+    torch.testing.assert_close(batched, reference, rtol=0, atol=0)
+    torch.testing.assert_close(
+        torch.autograd.grad(batched.square().sum(), coordinates),
+        torch.autograd.grad(reference.square().sum(), coordinates),
+        rtol=1e-13,
+        atol=1e-13,
+    )
