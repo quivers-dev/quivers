@@ -87,6 +87,10 @@ class _GuardFailed(Exception):
     """A replay read a value from tensor data that differs from the trace's."""
 
 
+class _Diverged(Exception):
+    """A run takes another path than the one a graph recorded."""
+
+
 #: Calls that read tensor data into Python: their results become guards.
 _GUARDS: frozenset[Callable[..., object]] = frozenset(
     {
@@ -203,9 +207,21 @@ class _Line:
     updates : bool
         Whether its only effect is that update: it draws nothing and
         changes no autograd state.
+    autograd : bool
+        Whether it changes autograd state of tensors (a backward pass,
+        or marking a tensor to carry gradients).
     """
 
-    __slots__ = ("target", "code", "uses", "effect", "memories", "writes", "updates")
+    __slots__ = (
+        "target",
+        "code",
+        "uses",
+        "effect",
+        "memories",
+        "writes",
+        "updates",
+        "autograd",
+    )
 
     def __init__(
         self, target: str | None, code: str, uses: set[str], effect: bool
@@ -217,6 +233,7 @@ class _Line:
         self.memories: frozenset[int] = frozenset()
         self.writes: int | None = None
         self.updates = False
+        self.autograd = False
 
 
 def _base(name: str) -> str:
@@ -384,6 +401,7 @@ class _Recorder(TorchFunctionMode):
         self.constants: dict[int, str] = {}
         self.guards: list[tuple[str, object]] = []
         self.truths: list[tuple[str, bool]] = []
+        self.read_at: dict[str, int] = {}
         self.produced: dict[int, torch.Tensor] = {}
         self.opaque = 0
         self.dynamic = False
@@ -632,13 +650,15 @@ class _Recorder(TorchFunctionMode):
             Its keyword arguments.
         """
         line = self.lines[-1]
-        line.writes = _written(args, kwargs)
+        updating = _in_place(func, kwargs) or func is torch.Tensor.__setitem__
+        line.writes = _written(args, kwargs) if updating else None
         line.updates = (
             line.writes is not None
             and not self.seeded
             and func not in (torch._C._set_grad_enabled, torch.Tensor.backward)
             and func is not torch.Tensor.requires_grad_
         )
+        line.autograd = func in (torch.Tensor.backward, torch.Tensor.requires_grad_)
 
     def forget_writes(self, target: torch.Tensor) -> None:
         """Forget the facts of memory a call is about to update.
@@ -877,6 +897,7 @@ class _Recorder(TorchFunctionMode):
             self.keep.append(result)
             if self.dynamic:
                 self.guards.append((f"{name}.shape", tuple(result.shape)))
+                self.read_at[f"{name}.shape"] = len(self.lines)
             return
         name = self.fresh("r")
         self.lines.append(_Line(name, f"{name} = {expression}", self.uses, effect))
@@ -889,6 +910,7 @@ class _Recorder(TorchFunctionMode):
                 self.keep.append(leaf)
                 if self.dynamic:
                     self.guards.append((f"{path}.shape", tuple(leaf.shape)))
+                    self.read_at[f"{path}.shape"] = len(self.lines)
         self.keep.append(result)
 
     def record(
@@ -988,11 +1010,13 @@ class _Recorder(TorchFunctionMode):
                 ):
                     # Checked with the run's other truths in one read.
                     self.truths.append((self.names[id(truth)], bool(result)))
+                    self.read_at[self.names[id(truth)]] = len(self.lines)
                 else:
                     name = self.fresh("g")
                     code = f"{name} = {self.call_text(func, args, kwargs)}"
                     self.lines.append(_Line(name, code, self.uses, False))
                     self.guards.append((name, result))
+                    self.read_at[name] = len(self.lines)
             elif (
                 func in _IDENTITIES
                 and not effect
@@ -1488,7 +1512,9 @@ def _settled_check(
     return check
 
 
-_PATCH = threading.Lock()
+_PATCH = threading.RLock()
+"""Held while a run is recorded; a run that an opaque call makes may record
+its own graphs within the recording, on the same thread."""
 _ACTIVE: list[_Recorder] = []
 _ORIGINAL_APPLY = Function.__dict__["apply"]
 
@@ -1622,12 +1648,27 @@ class TracedGraph:
     calls : int
         How many torch calls the graph makes.
     generators : tuple[torch.Generator, ...]
-        The generators the graph draws from, whose states a call saves
-        so that a run handed back to the function draws what it would
-        have drawn without the graph.
+        The generators the graph draws from, whose states a call that
+        takes another path restores.
+    origins : Mapping[int, int]
+        The position in the recorded run of the call each line of the
+        source makes, by line number.
+    reads : tuple[tuple[str, object, bool, int], ...]
+        Each read of tensor data the run made: the expression the graph
+        computes it by, the value it had, whether it is a truth, and how
+        many calls the run had recorded when it read it.
     """
 
-    __slots__ = ("graph", "tree", "tensors", "source", "calls", "generators")
+    __slots__ = (
+        "graph",
+        "tree",
+        "tensors",
+        "source",
+        "calls",
+        "generators",
+        "origins",
+        "reads",
+    )
 
     def __init__(
         self,
@@ -1637,6 +1678,8 @@ class TracedGraph:
         source: str,
         calls: int,
         generators: tuple[torch.Generator, ...],
+        origins: Mapping[int, int],
+        reads: tuple[tuple[str, object, bool, int], ...],
     ) -> None:
         self.generators = generators
         self.graph = graph
@@ -1644,6 +1687,8 @@ class TracedGraph:
         self.tensors = tensors
         self.source = source
         self.calls = calls
+        self.origins = origins
+        self.reads = reads
 
     def replay(self, args: tuple[object, ...]) -> object:
         """Run the graph on new arguments of the traced key.
@@ -1660,50 +1705,101 @@ class TracedGraph:
 
         Raises
         ------
-        _GuardFailed
-            If a value read from tensor data differs from the trace's.
+        _Diverged
+            If the run takes another path than the recorded one.
+        Exception
+            The error a replayed call raises where the run reaches it.
         """
         leaves = pytree.tree_leaves(args)
-        return self.graph(*(leaves[position] for position in self.tensors))
+        return self.call([cast(torch.Tensor, leaves[index]) for index in self.tensors])
 
-    def call(
-        self,
-        tensors: Sequence[torch.Tensor],
-        fn: Callable[..., T],
-        args: tuple[object, ...],
-    ) -> T:
-        """Run the graph, or the function where the graph's run would differ.
+    def call(self, tensors: Sequence[torch.Tensor]) -> object:
+        """Run the graph on the tensors of new arguments of the traced key.
+
+        A replay that ends early leaves the grad mode it began in. When a
+        read of tensor data differs from the recorded run's, the run takes
+        another path: the generators are restored and `_Diverged` is
+        raised, for the caller to record that path. When a replayed call
+        raises and every read before it agrees with the recorded run's,
+        the run reaches that call with the same values, so its error is
+        the run's own and is raised as it is.
 
         Parameters
         ----------
         tensors : Sequence[torch.Tensor]
             The tensors among the arguments, in order.
-        fn : Callable[..., T]
-            The function the graph was traced from.
-        args : tuple[object, ...]
-            Its arguments, of which ``tensors`` are the tensors.
 
         Returns
         -------
-        T
-            What ``fn(*args)`` returns.
+        object
+            What the function returns.
 
         Raises
         ------
+        _Diverged
+            If the run takes another path than the recorded one.
         Exception
-            Whatever ``fn(*args)`` raises.
+            The error a replayed call raises where the run reaches it.
         """
         generators = self.generators
         states = [generator.get_state() for generator in generators]
+        enabled = torch.is_grad_enabled()
         try:
-            return cast(T, self.graph(*tensors))
-        except Exception:  # noqa: BLE001
-            # A guard differs or a replayed call raises: the function takes
-            # the path the graph did not, or raises its error, drawing
-            # from the generators as they were before the graph drew.
+            return self.graph(*tensors)
+        except _GuardFailed:
+            torch._C._set_grad_enabled(enabled)
             for generator, state in zip(generators, states, strict=True):
                 generator.set_state(state)
-            return fn(*args)
+            raise _Diverged() from None
+        except Exception as error:
+            torch._C._set_grad_enabled(enabled)
+            if not self._reached(error):
+                for generator, state in zip(generators, states, strict=True):
+                    generator.set_state(state)
+                raise _Diverged() from error
+            raise
+        except BaseException:
+            torch._C._set_grad_enabled(enabled)
+            raise
+
+    def _reached(self, error: Exception) -> bool:
+        """Whether the run reaches the call that raised, by the recorded path.
+
+        Parameters
+        ----------
+        error : Exception
+            What a replay raised.
+
+        Returns
+        -------
+        bool
+            Whether the raising line is a recorded call and every read of
+            tensor data the run made before recording it holds the value
+            it had; ``False`` when that cannot be established.
+        """
+        trace_back = error.__traceback__
+        frame = None
+        line = None
+        while trace_back is not None:
+            if trace_back.tb_frame.f_code is self.graph.__code__:
+                frame = trace_back.tb_frame
+                line = trace_back.tb_lineno
+            trace_back = trace_back.tb_next
+        if frame is None or line is None or line not in self.origins:
+            return False
+        position = self.origins[line]
+        scope = self.graph.__globals__
+        for expression, expected, truth, read in self.reads:
+            if read > position:
+                continue
+            try:
+                value = eval(expression, scope, dict(frame.f_locals))  # noqa: S307
+                holds = bool(value) == expected if truth else value == expected
+            except Exception:  # noqa: BLE001
+                return False
+            if not holds:
+                return False
+        return True
 
 
 def trace(
@@ -1767,26 +1863,59 @@ def trace(
         {name for name, _ in recorder.truths}
         | {_base(name) for name, _ in recorder.guards},
     )
+    origin = {id(line): index for index, line in enumerate(recorder.lines)}
+    outside = _memories(inputs) | _memories(list(recorder.namespace.values()))
+    external = [
+        origin[id(line)]
+        for line in lines
+        if line.autograd or (line.writes is not None and line.writes in outside)
+    ]
+    if external and any(read > external[0] for read in recorder.read_at.values()):
+        return result, (
+            "the run reads tensor data after updating memory it did not make, "
+            "so another path could not be taken without that update"
+        )
     held = {line.target for line in steady}
-    body: list[str] = []
+    body: list[tuple[str, int | None]] = []
     if steady:
         stores = {name for name in held if name is not None}
-        body += _steady_block(recorder, steady, stores)
-    body += [line.code for line in rest]
+        body += _steady_block(recorder, steady, stores, origin)
     truths = [(name, value) for name, value in recorder.truths if name not in held]
     guards = [
         (name, value) for name, value in recorder.guards if _base(name) not in held
     ]
-    body += _checks(recorder, truths, guards)
-    body.append(f"return {output}")
+    checks = [(line, None) for line in _checks(recorder, truths, guards)]
+    for line in rest:
+        if external and origin[id(line)] == external[0]:
+            # Every read precedes the first update of memory the run did
+            # not make, so a run on another path stops before making it.
+            body += checks
+            checks = []
+        body.append((line.code, origin[id(line)]))
+    body += checks
+    body.append((f"return {output}", None))
     parameters = ", ".join(f"a{position}" for position in range(len(inputs)))
-    source = f"def graph({parameters}):\n" + "\n".join(f"    {line}" for line in body)
+    source = f"def graph({parameters}):\n" + "\n".join(
+        f"    {line}" for line, _ in body
+    )
+    origins = {
+        number: index
+        for number, (_, index) in enumerate(body, start=2)
+        if index is not None
+    }
+    reads = tuple(
+        (name, value, True, recorder.read_at[name]) for name, value in recorder.truths
+    ) + tuple(
+        (name, value, False, recorder.read_at[name]) for name, value in recorder.guards
+    )
     namespace = dict(recorder.namespace)
     exec(compile(source, "<traced graph>", "exec"), namespace)  # noqa: S102
     graph = cast(Callable[..., object], namespace["graph"])
     calls = len(lines)
     generators = tuple(recorder.generators.values())
-    return result, TracedGraph(graph, tree, positions, source, calls, generators)
+    return result, TracedGraph(
+        graph, tree, positions, source, calls, generators, origins, reads
+    )
 
 
 def _steady(
@@ -1925,7 +2054,8 @@ def _steady_block(
     recorder: _Recorder,
     steady: Sequence[_Line],
     stores: set[str],
-) -> list[str]:
+    origin: Mapping[int, int],
+) -> list[tuple[str, int | None]]:
     """The source that reuses or recomputes a graph's steady lines.
 
     Parameters
@@ -1936,11 +2066,14 @@ def _steady_block(
         The steady lines, in order.
     stores : set[str]
         The names they bind.
+    origin : Mapping[int, int]
+        The position of each line in the recorded run, by identity.
 
     Returns
     -------
-    list[str]
-        Lines of the graph's body.
+    list[tuple[str, int | None]]
+        Lines of the graph's body, each with the position of the call it
+        makes in the recorded run, if it makes one.
     """
     read = sorted(
         {name for line in steady for name in line.uses if name.startswith("a")},
@@ -1960,14 +2093,14 @@ def _steady_block(
     record = ", ".join(f"{ref}({name}), {name}._version" for name in read)
     truths = [(name, value) for name, value in recorder.truths if name in stores]
     guards = [(name, value) for name, value in recorder.guards if _base(name) in stores]
-    block = [
-        f"_h = {cell}[0]",
-        f"if _h is not None and {same}:",
-        f"    {targets} = _h[-1]",
-        "else:",
-        *(f"    {line.code}" for line in steady),
-        *(f"    {line}" for line in _checks(recorder, truths, guards)),
-        f"    {cell}[0] = ({record}{', ' if record else ''}({targets}))",
+    block: list[tuple[str, int | None]] = [
+        (f"_h = {cell}[0]", None),
+        (f"if _h is not None and {same}:", None),
+        (f"    {targets} = _h[-1]", None),
+        ("else:", None),
+        *((f"    {line.code}", origin[id(line)]) for line in steady),
+        *((f"    {line}", None) for line in _checks(recorder, truths, guards)),
+        (f"    {cell}[0] = ({record}{', ' if record else ''}({targets}))", None),
     ]
     return block
 
@@ -2109,8 +2242,18 @@ class _Owner(Protocol):
         ...
 
 
+_PATHS = 4
+"""The most paths a key keeps graphs of; past it the least recently run is dropped."""
+
+
 class GraphCache:
     """Traced graphs by owner and key.
+
+    A key holds one graph per path its runs have taken through their reads
+    of tensor data, at most four. A run replays the graph of its path; a
+    run that takes a path no graph of its key records is recorded, and its
+    graph kept in place of the key's least recently run one when the key
+    holds four. No run of a key is run eagerly once it is recorded.
 
     Parameters
     ----------
@@ -2122,11 +2265,11 @@ class GraphCache:
     def __init__(self, capacity: int = 16) -> None:
         self.capacity = capacity
         self._graphs: weakref.WeakKeyDictionary[
-            _Owner, dict[Hashable, TracedGraph | str]
+            _Owner, dict[Hashable, list[TracedGraph] | str]
         ] = weakref.WeakKeyDictionary()
 
     def entries(self, owner: _Owner) -> Mapping[Hashable, TracedGraph | str]:
-        """The graphs and refusals kept for an owner.
+        """The latest graph, or the refusal, of each key kept for an owner.
 
         Parameters
         ----------
@@ -2136,9 +2279,31 @@ class GraphCache:
         Returns
         -------
         Mapping[Hashable, TracedGraph | str]
-            Each key's graph, or the reason it is not traced.
+            Each key's most recently recorded graph, or the reason it is
+            not traced.
         """
-        return dict(self._graphs.get(owner, {}))
+        return {
+            key: entry if isinstance(entry, str) else entry[-1]
+            for key, entry in self._graphs.get(owner, {}).items()
+        }
+
+    def paths(self, owner: _Owner, key: Hashable) -> tuple[TracedGraph, ...]:
+        """The graphs kept for a key, one per path its runs have taken.
+
+        Parameters
+        ----------
+        owner : _Owner
+            The owner.
+        key : Hashable
+            The key.
+
+        Returns
+        -------
+        tuple[TracedGraph, ...]
+            The graphs, oldest first; empty for a key not traced.
+        """
+        entry = self._graphs.get(owner, {}).get(key)
+        return () if entry is None or isinstance(entry, str) else tuple(entry)
 
     def call(
         self,
@@ -2148,11 +2313,11 @@ class GraphCache:
         args: tuple[object, ...],
         physical: bool = False,
     ) -> T:
-        """Call a function through the graph of its key.
+        """Call a function through the graphs of its key.
 
         The first call with a key runs the function under the recorder and
-        keeps the graph; later calls run the graph. A call whose guard
-        fails, or whose replay raises, runs the function itself.
+        keeps the graph; later calls run the graph of their path, and a
+        call on a path not yet recorded is recorded.
 
         Parameters
         ----------
@@ -2177,15 +2342,9 @@ class GraphCache:
         Exception
             Whatever ``fn(*args)`` raises.
         """
-        entry = self._entry(owner, key)
-        if entry is None:
-            result, traced = trace(fn, args, physical)
-            self._graphs[owner][key] = traced
-            return result
-        if isinstance(entry, str):
-            return fn(*args)
         leaves = pytree.tree_leaves(args)
-        return entry.call([leaves[index] for index in entry.tensors], fn, args)
+        tensors = [leaf for leaf in leaves if isinstance(leaf, torch.Tensor)]
+        return cast(T, self._run(owner, key, fn, args, tensors, physical))
 
     def call_flat(
         self,
@@ -2195,7 +2354,7 @@ class GraphCache:
         tensors: tuple[torch.Tensor, ...],
         physical: bool = False,
     ) -> T:
-        """Call a function of tensors alone through the graph of its key.
+        """Call a function of tensors alone through the graphs of its key.
 
         `call` for a function whose arguments are all tensors, without
         flattening them; the caller's key must fix everything else the
@@ -2224,17 +2383,62 @@ class GraphCache:
         Exception
             Whatever ``fn(*tensors)`` raises.
         """
-        entry = self._entry(owner, key)
-        if entry is None:
-            result, traced = trace(fn, tensors, physical)
-            self._graphs[owner][key] = traced
-            return result
-        if isinstance(entry, str):
-            return fn(*tensors)
-        return entry.call(tensors, fn, tensors)
+        return cast(T, self._run(owner, key, fn, tensors, tensors, physical))
 
-    def _entry(self, owner: _Owner, key: Hashable) -> TracedGraph | str | None:
-        """The graph or refusal of a key, made most recent, or room for one.
+    def _run(
+        self,
+        owner: _Owner,
+        key: Hashable,
+        fn: Callable[..., object],
+        args: tuple[object, ...],
+        tensors: Sequence[torch.Tensor],
+        physical: bool,
+    ) -> object:
+        """Run the graph of a call's path, recording the path when it has none.
+
+        Parameters
+        ----------
+        owner : _Owner
+            The owner.
+        key : Hashable
+            The key.
+        fn : Callable[..., object]
+            The function.
+        args : tuple[object, ...]
+            Its arguments.
+        tensors : Sequence[torch.Tensor]
+            The tensors among them, in order.
+        physical : bool
+            Record the operations beneath every transform.
+
+        Returns
+        -------
+        object
+            What ``fn(*args)`` returns.
+        """
+        entry = self._entry(owner, key)
+        if isinstance(entry, str):
+            # The key's run cannot be recorded: the function runs itself.
+            return fn(*args)
+        graphs = [] if entry is None else entry
+        for graph in reversed(graphs):
+            try:
+                output = graph.call(tensors)
+            except _Diverged:
+                continue
+            graphs.remove(graph)
+            graphs.append(graph)
+            return output
+        result, traced = trace(fn, args, physical)
+        if isinstance(traced, str):
+            if not graphs:
+                self._graphs[owner][key] = traced
+            return result
+        self._graphs[owner][key] = [*graphs, traced][-_PATHS:]
+        return result
+
+    def _entry(self, owner: _Owner, key: Hashable) -> list[TracedGraph] | str | None:
+        """The graphs or refusal of a key, made most recent, or room for one.
 
         Parameters
         ----------
@@ -2245,7 +2449,7 @@ class GraphCache:
 
         Returns
         -------
-        TracedGraph | str | None
+        list[TracedGraph] | str | None
             The entry, or ``None`` when the key has none yet, in which
             case the least recently used key is dropped if the owner is
             at capacity.

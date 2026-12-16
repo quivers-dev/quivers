@@ -633,3 +633,146 @@ def test_steady_buffers_reuse_their_updates() -> None:
     assert torch.equal(
         _call(cache, owner, _packed, loc, other, x), _packed(loc, other, x)
     )
+
+
+def _factored_without_grad(covariance: torch.Tensor) -> torch.Tensor:
+    """A sum whose factorization runs with gradients off."""
+    with torch.no_grad():
+        lower = torch.linalg.cholesky(covariance * 2.0)
+    return covariance.sum() + lower.sum()
+
+
+def test_failed_replays_leave_the_grad_mode_they_began_in() -> None:
+    """A replay that raises inside a no-grad region restores the grad mode."""
+    cache, owner = GraphCache(), _Owner()
+    covariance = torch.eye(3, dtype=torch.float64, requires_grad=True)
+    _call(cache, owner, _factored_without_grad, covariance)
+    assert torch.is_grad_enabled()
+    indefinite = -torch.eye(3, dtype=torch.float64, requires_grad=True)
+    with pytest.raises(torch.linalg.LinAlgError):
+        _call(cache, owner, _factored_without_grad, indefinite)
+    assert torch.is_grad_enabled()
+    traced = _call(cache, owner, _factored_without_grad, covariance)
+    (grad,) = torch.autograd.grad(traced, covariance)
+    assert torch.equal(grad, torch.ones(3, 3, dtype=torch.float64))
+
+
+class _Counted:
+    """A function that counts the runs of its Python body."""
+
+    def __init__(self, fn: Callable[..., torch.Tensor]) -> None:
+        self.fn = fn
+        self.runs = 0
+
+    def __call__(self, *args: torch.Tensor) -> torch.Tensor:
+        self.runs += 1
+        return self.fn(*args)
+
+
+def _branch(value: torch.Tensor) -> torch.Tensor:
+    """Double a value of positive sum, or step it down."""
+    if bool(value.sum() > 0):
+        return value * 2.0
+    return value - 1.0
+
+
+def test_each_path_of_a_key_is_recorded_once() -> None:
+    """Runs on another path record a graph of it, then replay it."""
+    cache, owner = GraphCache(), _Owner()
+    counted = _Counted(_branch)
+    for value in (torch.ones(2), -torch.ones(2), 3 * torch.ones(2), -2 * torch.ones(2)):
+        assert torch.equal(_call(cache, owner, counted, value), _branch(value))
+    assert counted.runs == 2
+    assert len(cache.paths(owner, signature((torch.ones(2),)))) == 2
+
+
+def test_errors_on_the_recorded_path_are_raised_without_rerunning() -> None:
+    """A replayed call that raises on the recorded path raises its own error."""
+    cache, owner = GraphCache(), _Owner()
+    counted = _Counted(_factored_without_grad)
+    covariance = torch.eye(3, dtype=torch.float64, requires_grad=True)
+    _call(cache, owner, counted, covariance)
+    indefinite = -torch.eye(3, dtype=torch.float64, requires_grad=True)
+    with pytest.raises(torch.linalg.LinAlgError):
+        _call(cache, owner, counted, indefinite)
+    assert counted.runs == 1
+    assert torch.is_grad_enabled()
+
+
+def _scaled_by_count(value: torch.Tensor) -> torch.Tensor:
+    """Scale a value by its sum read as an integer: one path per sum."""
+    return value * int(value.sum().item())
+
+
+def test_a_fifth_path_replaces_the_least_recently_run() -> None:
+    """A key keeps four paths; a new one replaces the least recently run."""
+    cache, owner = GraphCache(), _Owner()
+    counted = _Counted(_scaled_by_count)
+    key = signature((torch.ones(2),))
+
+    def run(total: float) -> None:
+        value = torch.tensor([total, 0.0])
+        assert torch.equal(_call(cache, owner, counted, value), value * int(total))
+
+    for total in (0.0, 1.0, 2.0, 3.0):
+        run(total)
+    run(0.0)
+    assert counted.runs == 4
+    run(4.0)
+    assert counted.runs == 5
+    assert len(cache.paths(owner, key)) == 4
+    run(0.0)
+    assert counted.runs == 5
+    run(1.0)
+    assert counted.runs == 6
+    assert len(cache.paths(owner, key)) == 4
+
+
+def _noisy_branch(value: torch.Tensor) -> torch.Tensor:
+    """A draw at constant parameters, then a branch on the argument."""
+    noise = torch.normal(torch.zeros(1), torch.ones(1))
+    if bool(value.sum() > 0):
+        return value + noise
+    return value - noise
+
+
+def test_draws_at_constants_update_no_memory() -> None:
+    """An out-of-place draw at constant parameters lets later reads be traced."""
+    cache, owner = GraphCache(), _Owner()
+    torch.manual_seed(0)
+    first = _call(cache, owner, _noisy_branch, torch.ones(2))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    torch.manual_seed(0)
+    assert torch.equal(_call(cache, owner, _noisy_branch, torch.ones(2)), first)
+
+
+def _inner(value: torch.Tensor) -> torch.Tensor:
+    """A function traced on its own, inside another's opaque call."""
+    return value.exp() + 1.0
+
+
+_INNER = GraphCache()
+
+
+def _outer(value: torch.Tensor) -> torch.Tensor:
+    """A traced function whose opaque call runs another traced function."""
+    owner = _INNER_OWNER
+    inner = opaque_call(
+        lambda entry: _INNER.call_flat(owner, signature((entry,)), _inner, (entry,)),
+        value,
+    )
+    return inner * 2.0
+
+
+_INNER_OWNER = _Owner()
+
+
+def test_graphs_record_inside_an_opaque_call() -> None:
+    """A function an opaque call runs records its own graph within the recording."""
+    cache, owner = GraphCache(), _Owner()
+    for scale in (1.0, 2.0, 3.0):
+        value = torch.full((3,), scale)
+        assert torch.equal(_call(cache, owner, _outer, value), _outer(value))
+    (graph,) = _INNER.entries(_INNER_OWNER).values()
+    assert isinstance(graph, TracedGraph)
