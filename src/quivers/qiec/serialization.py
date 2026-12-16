@@ -928,6 +928,13 @@ _NODES: dict[str, type[dx.Model]] = {
 }
 
 
+_OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
+    RationalRelationSpec: frozenset({"constants"}),
+    QiecModule: frozenset({"declared_families", "declared_bijectors"}),
+}
+"""Default-empty additions that do not change older records' wire identities."""
+
+
 def _encode(value: object) -> JsonValue:
     """Encode one stable QIEC value.
 
@@ -985,6 +992,7 @@ def _encode(value: object) -> JsonValue:
             raise SerializationError(
                 f"runtime or unregistered model cannot enter stable QIEC: {tag!r}"
             )
+        omitted = _OMIT_EMPTY_FIELDS.get(type(value), ())
         return {
             "$type": tag,
             "fields": [
@@ -997,36 +1005,12 @@ def _encode(value: object) -> JsonValue:
                     ),
                 }
                 for name in type(value).__field_specs__
-                if not _omitted(value, name)
+                if name not in omitted or getattr(value, name)
             ],
         }
     raise SerializationError(
         f"runtime or unregistered value of type {type(value).__module__}.{type(value).__qualname__} "
         "cannot enter stable QIEC"
-    )
-
-
-def _omitted(value: object, name: str) -> bool:
-    """Whether a field is left out of a node's encoding.
-
-    Parameters
-    ----------
-    value : object
-        The node.
-    name : str
-        One of its fields.
-
-    Returns
-    -------
-    bool
-        True for the empty ``constants`` of a relation specification, which
-        keeps every specification without constants encoded, and hashed,
-        as before the field existed.
-    """
-    return (
-        isinstance(value, RationalRelationSpec)
-        and name == "constants"
-        and not value.constants
     )
 
 
@@ -1157,10 +1141,10 @@ def _decode(value: JsonValue) -> object:
                 raise SerializationError(f"duplicate kernel field {name!r}")
             actual_names.append(name)
             arguments[name] = _decode(encoded_field["value"])
-        if class_ is RationalRelationSpec and "constants" not in actual_names:
-            # a specification without constants is encoded as before they
-            # existed, so its content identity is unchanged
-            expected_names = [name for name in expected_names if name != "constants"]
+        omitted = _OMIT_EMPTY_FIELDS.get(class_, ())
+        expected_names = [
+            name for name in expected_names if name not in omitted or name in arguments
+        ]
         if actual_names != expected_names:
             raise SerializationError(
                 f"fields for {tag!r} must be {expected_names!r}, got {actual_names!r}"
