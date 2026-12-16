@@ -378,7 +378,8 @@ def _host_data(program: Program) -> dict[str, torch.Tensor]:
     dict[str, torch.Tensor]
         For each real ``data`` parameter of a static shape, evenly spaced
         values of that shape, so that locations a law reads never
-        coincide.
+        coincide. A covariance is formed from those values as a Gram
+        matrix with a positive diagonal adjustment.
     """
     host: dict[str, torch.Tensor] = {}
     for entry in program.qiec.entries:
@@ -396,9 +397,10 @@ def _host_data(program: Program) -> dict[str, torch.Tensor]:
                 int(dim.value) for dim in dims if isinstance(dim, IndexLiteral)
             )
             count = math.prod(extents)
-            host[parameter.name] = torch.linspace(0.0, 1.0, max(count, 1)).reshape(
-                extents
-            )
+            value = torch.linspace(0.0, 1.0, max(count, 1)).reshape(extents)
+            if parameter.name == "covariance" and len(extents) == 2:
+                value = value @ value.T + torch.eye(extents[0], dtype=value.dtype)
+            host[parameter.name] = value
     return host
 
 
