@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import gc
+import weakref
 
 import pytest
 import torch
@@ -384,6 +386,24 @@ def _taper_table() -> Comprehension:
         _for(_C, 4, _for(_N, 5, entry, _tensor(5)), _tensor(4, 5)),
         _tensor(3, 4, 5),
     )
+
+
+def test_a_table_releases_its_input_scope_before_cyclic_collection() -> None:
+    x = _DATA.clone()
+    reference = weakref.ref(x)
+    tapers = torch.ones(3, 5, dtype=torch.float64)
+    collection_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        table = _run(_taper_table(), x=x, tapers=tapers)
+        del x
+        assert reference() is None
+    finally:
+        if collection_was_enabled:
+            gc.enable()
+
+    expected = _DATA.unsqueeze(0).expand(3, 4, 5)
+    torch.testing.assert_close(table, expected, rtol=0.0, atol=0.0)
 
 
 def test_a_table_of_selections_allocates_only_its_entries() -> None:

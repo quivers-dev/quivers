@@ -287,7 +287,11 @@ def hoist_tables(
     tables: list[HoistedTable] = []
     readable = set(indices)
 
-    def hoisted(node: Comprehension, lets: tuple[LetBinding, ...]) -> Value:
+    def hoisted(
+        node: Comprehension,
+        lets: tuple[LetBinding, ...],
+        contains: Callable[[Local], bool],
+    ) -> Value:
         """A comprehension, replaced by its table's entry when it is one.
 
         Parameters
@@ -297,6 +301,8 @@ def hoist_tables(
         lets : tuple[LetBinding, ...]
             The ``let`` bindings of the body in scope where it occurs,
             outermost first.
+        contains : Callable[[Local], bool]
+            Whether a local is bound in the surrounding scope.
 
         Returns
         -------
@@ -312,7 +318,7 @@ def hoist_tables(
         if not isinstance(candidate, Comprehension):
             return node
         free = reads(candidate)
-        if not all(local in readable or in_scope(local) for local in free):
+        if not all(local in readable or contains(local) for local in free):
             return node
         read = tuple(index for index in indices if index in free)
         local = Local(
@@ -327,7 +333,9 @@ def hoist_tables(
             )
         return selected
 
-    def visit(node: object, lets: tuple[LetBinding, ...]) -> object:
+    def visit(
+        node: object, lets: tuple[LetBinding, ...], contains: Callable[[Local], bool]
+    ) -> object:
         """Rewrite a part of the body.
 
         Parameters
@@ -336,6 +344,8 @@ def hoist_tables(
             The part.
         lets : tuple[LetBinding, ...]
             The ``let`` bindings in scope, outermost first.
+        contains : Callable[[Local], bool]
+            Whether a local is bound in the surrounding scope.
 
         Returns
         -------
@@ -343,11 +353,11 @@ def hoist_tables(
             The rewritten part.
         """
         if isinstance(node, Comprehension):
-            return hoisted(node, lets)
+            return hoisted(node, lets, contains)
         if isinstance(node, _DEFERRED):
             return node
         if isinstance(node, ConditionalValue):
-            condition = visit(node.condition, lets)
+            condition = visit(node.condition, lets, contains)
             if condition is node.condition:
                 return node
             return node.with_(condition=condition)
@@ -355,25 +365,27 @@ def hoist_tables(
             bindings: list[LetBinding] = []
             scope = lets
             for binding in node.bindings:
-                value = visit(binding.value, scope)
+                value = visit(binding.value, scope, contains)
                 rebound = (
                     binding if value is binding.value else binding.with_(value=value)
                 )
                 bindings.append(rebound)
                 scope = (*scope, rebound)
-            rest = visit(node.body, scope)
+            rest = visit(node.body, scope, contains)
             if rest is node.body and all(
                 new is old for new, old in zip(bindings, node.bindings, strict=True)
             ):
                 return node
             return node.with_(bindings=tuple(bindings), body=rest)
         if isinstance(node, tuple):
-            return _parts(node, lambda part: visit(part, lets))
+            return _parts(node, lambda part: visit(part, lets, contains))
         if isinstance(node, QiecModel):
-            return _rebuilt(node, lambda part: visit(part, lets))
+            return _rebuilt(node, lambda part: visit(part, lets, contains))
         return node
 
-    rewritten = visit(body, ())
+    # Pass scope membership as an argument so the recursive visitor's closure
+    # cannot retain the evaluator's tensors until cyclic GC runs.
+    rewritten = visit(body, (), in_scope)
     return rewritten, tuple(tables)  # type: ignore[return-value]
 
 
@@ -403,13 +415,15 @@ def slice_selections(
     index_set = frozenset(indices)
     selections: dict[Local, SlicedSelection] = {}
 
-    def visit(node: object) -> object:
+    def visit(node: object, contains: Callable[[Local], bool]) -> object:
         """Rewrite a part of the body.
 
         Parameters
         ----------
         node : object
             The part.
+        contains : Callable[[Local], bool]
+            Whether a local is bound in the surrounding scope.
 
         Returns
         -------
@@ -419,14 +433,14 @@ def slice_selections(
         if isinstance(node, _DEFERRED):
             return node
         if isinstance(node, Gather):
-            source = visit(node.value)
+            source = visit(node.value, contains)
             index = node.index
             if (
                 isinstance(index, Var)
                 and index.local in index_set
                 and number_kind(node.result_type) is not None
             ):
-                extended = _extended(source, index.local)
+                extended = _extended(source, index.local, contains)
                 if extended is not None:
                     local = Local(
                         name=f"%slice.{len(selections)}", type=node.result_type
@@ -435,18 +449,18 @@ def slice_selections(
                         local=local, source=extended[0], indices=extended[1]
                     )
                     return Var(local=local)
-            rewritten = visit(index)
+            rewritten = visit(index, contains)
             if source is node.value and rewritten is index:
                 return node
             return node.with_(value=source, index=rewritten)
         if isinstance(node, tuple):
-            return _parts(node, visit)
+            return _parts(node, lambda part: visit(part, contains))
         if isinstance(node, QiecModel):
-            return _rebuilt(node, visit)
+            return _rebuilt(node, lambda part: visit(part, contains))
         return node
 
     def _extended(
-        source: object, index: Local
+        source: object, index: Local, contains: Callable[[Local], bool]
     ) -> tuple[Value, tuple[Local, ...]] | None:
         """The selection a source and one more index make, if it is one.
 
@@ -456,6 +470,8 @@ def slice_selections(
             The rewritten source of the selection.
         index : Local
             The index selecting from it.
+        contains : Callable[[Local], bool]
+            Whether a local is bound in the surrounding scope.
 
         Returns
         -------
@@ -472,11 +488,11 @@ def slice_selections(
         if not isinstance(source, QiecModel):
             return None
         free = reads(source)
-        if free & index_set or not all(in_scope(local) for local in free):
+        if free & index_set or not all(contains(local) for local in free):
             return None
         return source, (index,)  # type: ignore[return-value]
 
-    rewritten = visit(body)
+    rewritten = visit(body, in_scope)
     read = reads(rewritten)
     return rewritten, tuple(  # type: ignore[return-value]
         selection for local, selection in selections.items() if local in read
