@@ -9,14 +9,14 @@ observed plate's leading batch axis.
 from __future__ import annotations
 
 from collections.abc import Hashable, Mapping
+from typing import cast
 import torch
 import torch.distributions as D
 import torch.nn as nn
 
 from quivers._aten_graph import inherits_behaviour
-from quivers.inference.guides.base import _site_attribute
 from quivers.continuous.programs import MonadicProgram
-from quivers.inference.guides.base import Guide
+from quivers.inference.guides.base import Guide, GuideDraw, _site_attribute
 from quivers.inference.registry import LatentRegistry, LatentSite
 
 
@@ -127,11 +127,14 @@ class AutoNormalGuide(Guide):
         for site in self._registry.sites.values():
             self.register_parameter(
                 _site_attribute("loc_", site.name),
-                nn.Parameter(torch.zeros(site.unconstrained_shape)),
+                cast(nn.Parameter, nn.Parameter(torch.zeros(site.unconstrained_shape))),
             )
             self.register_parameter(
                 _site_attribute("log_scale_", site.name),
-                nn.Parameter(torch.full(site.unconstrained_shape, init_log_scale)),
+                cast(
+                    nn.Parameter,
+                    nn.Parameter(torch.full(site.unconstrained_shape, init_log_scale)),
+                ),
             )
         if initial_values:
             from quivers.inference._initialization import unconstrained_initial_values
@@ -212,8 +215,34 @@ class AutoNormalGuide(Guide):
     # Sampling
     # ------------------------------------------------------------------
 
+    def _sampling_normal(self, site: LatentSite, batch: int) -> D.Normal:
+        """The checked Normal over a site's unconstrained draw.
+
+        Parameters
+        ----------
+        site : LatentSite
+            Checked support and site geometry.
+        batch : int
+            Number of execution runs.
+
+        Returns
+        -------
+        torch.distributions.Normal
+            The sampling distribution with its execution run axis, if any.
+        """
+        loc = self._loc(site.name)
+        scale = self._scale(site.name)
+        if not site.is_plate:
+            loc = loc.unsqueeze(0).expand(batch, *site.unconstrained_shape)
+            scale = scale.unsqueeze(0).expand(batch, *site.unconstrained_shape)
+        return D.Normal(loc, scale)
+
     def _sample_site(
-        self, site: LatentSite, batch: int
+        self,
+        site: LatentSite,
+        batch: int,
+        *,
+        distribution: D.Normal | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Draw one site's unconstrained and constrained values.
 
@@ -223,21 +252,19 @@ class AutoNormalGuide(Guide):
             Checked support and declared site geometry.
         batch : int
             Number of execution runs.
+        distribution : torch.distributions.Normal | None
+            The checked sampling distribution when the same call scores
+            the draw.
 
         Returns
         -------
         tuple[torch.Tensor, torch.Tensor]
             Unconstrained Normal sample and its constrained image.
         """
-        loc = self._loc(site.name)
-        scale = self._scale(site.name)
-        if site.is_plate:
-            z = D.Normal(loc, scale).rsample()
-        else:
-            # Broadcast against the particle / batch axis.
-            loc_b = loc.unsqueeze(0).expand(batch, *site.unconstrained_shape)
-            scale_b = scale.unsqueeze(0).expand(batch, *site.unconstrained_shape)
-            z = D.Normal(loc_b, scale_b).rsample()
+        normal = (
+            self._sampling_normal(site, batch) if distribution is None else distribution
+        )
+        z = normal.rsample()
         v, _ = site.constrain(z)
         return z, v
 
@@ -260,6 +287,50 @@ class AutoNormalGuide(Guide):
             _, v = self._sample_site(site, batch)
             result[site.name] = v
         return result
+
+    def rsample_strata(self, x: torch.Tensor) -> tuple[GuideDraw, ...]:
+        """Score a single draw with the Normals that produced it.
+
+        The score follows the support inverse and validates its resulting
+        unconstrained value, as an independent scoring call does. Each
+        Normal's parameters were checked when sampling, so the score can
+        read the same parameters without checking them again.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Execution input carrying the leading run axis.
+
+        Returns
+        -------
+        tuple[GuideDraw, ...]
+            One draw and its constrained-space density.
+        """
+        runs = int(x.shape[0])
+        if (
+            runs == 0
+            or not inherits_behaviour(type(self), AutoNormalGuide)
+            or any(
+                name in vars(self) for name in ("rsample", "log_prob", "_sample_site")
+            )
+        ):
+            return super().rsample_strata(x)
+        sites: dict[str, torch.Tensor] = {}
+        distributions: dict[str, D.Normal] = {}
+        for site in self._registry.sites.values():
+            distribution = self._sampling_normal(site, runs)
+            _, sites[site.name] = self._sample_site(
+                site, runs, distribution=distribution
+            )
+            distributions[site.name] = distribution
+        log_density = self._score_sites(x, sites, distributions)
+        return (
+            GuideDraw(
+                sites=sites,
+                log_density=log_density,
+                log_weight=torch.zeros((), device=x.device, dtype=log_density.dtype),
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Log-density
@@ -302,12 +373,49 @@ class AutoNormalGuide(Guide):
         ValueError
             If a value is neither one per run nor one the runs share.
         """
+        return self._score_sites(x, sites)
+
+    def _score_sites(
+        self,
+        x: torch.Tensor,
+        sites: dict[str, torch.Tensor],
+        distributions: Mapping[str, D.Normal] | None = None,
+    ) -> torch.Tensor:
+        """Score the guide's sites after mapping them to unconstrained space.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Execution input carrying the leading run axis.
+        sites : dict[str, torch.Tensor]
+            The constrained site values.
+        distributions : Mapping[str, torch.distributions.Normal] | None
+            Normals checked during the draw, when it and the score share
+            a call.
+
+        Returns
+        -------
+        torch.Tensor
+            The constrained-space density for each run.
+
+        Raises
+        ------
+        KeyError
+            If a site is missing.
+        ValueError
+            If a site does not match the run layout or support.
+        """
         runs = int(x.shape[0])
         coordinates = self._registry.unconstrain_runs(sites, runs)
         total = torch.zeros(runs, device=x.device)
         for site in self._registry.sites.values():
             z = coordinates.unconstrained[site.name]
-            log_q_z = D.Normal(self._loc(site.name), self._scale(site.name)).log_prob(z)
+            normal = (
+                D.Normal(self._loc(site.name), self._scale(site.name))
+                if distributions is None
+                else distributions[site.name]
+            )
+            log_q_z = normal.log_prob(z)
             terms = log_q_z.sum(-1) + coordinates.log_abs_det[site.name]
             if site.is_plate:
                 terms = self._plate_run_totals(site, terms)

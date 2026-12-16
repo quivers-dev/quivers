@@ -1198,6 +1198,55 @@ def test_a_run_axis_of_another_length_is_refused(kind: str) -> None:
             guide.log_prob(runs.input(), {**runs.sites, "theta": theta})
 
 
+def test_normal_stratum_preserves_the_separate_draw_and_score() -> None:
+    """A draw gives the same values and score across multiple execution runs."""
+    model = _model()
+    guide = AutoNormalGuide(model, {"r"})
+    x = _runs(5).input()
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(1234)
+        state = torch.random.get_rng_state()
+        expected_sites = guide.rsample(x)
+        expected_density = guide.log_prob(x, expected_sites)
+        after_draw = torch.random.get_rng_state()
+        torch.random.set_rng_state(state)
+        (draw,) = guide.rsample_strata(x)
+        assert torch.equal(torch.random.get_rng_state(), after_draw)
+    assert draw.sites.keys() == expected_sites.keys()
+    for name, value in draw.sites.items():
+        assert torch.equal(value, expected_sites[name])
+    assert torch.equal(draw.log_density, expected_density)
+
+
+class _OffsetNormalGuide(AutoNormalGuide):
+    """A guide with a scoring method that changes its draw's reported density."""
+
+    def log_prob(self, x: torch.Tensor, sites: dict[str, torch.Tensor]) -> torch.Tensor:
+        """Add a sentinel to the base guide's density.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The execution input.
+        sites : dict[str, torch.Tensor]
+            The latent values being scored.
+
+        Returns
+        -------
+        torch.Tensor
+            The density with a fixed offset marking this implementation.
+        """
+        return super().log_prob(x, sites) + 2.0
+
+
+def test_normal_stratum_respects_a_subclass_scoring_method() -> None:
+    """Scoring a subclass's draw uses its own public method."""
+    guide = _OffsetNormalGuide(_model(), {"r"})
+    x = _runs(2).input()
+    (draw,) = guide.rsample_strata(x)
+    assert torch.equal(draw.log_density, guide.log_prob(x, draw.sites))
+
+
 @pytest.mark.parametrize("count", _RUN_COUNTS)
 def test_dais_refuses_a_density_at_given_values(count: int) -> None:
     model = _model()
