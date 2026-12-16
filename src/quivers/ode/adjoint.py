@@ -49,6 +49,7 @@ import didactic.api as dx
 import torch
 from torch.autograd.function import FunctionCtx
 
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.ode.solvers import (
     ExplicitTableau,
     Field,
@@ -64,7 +65,7 @@ from quivers.ode.solvers import (
 from quivers.ode.tableaus import ROS34PW3
 
 
-class Problem(dx.Model):
+class Problem(ValueModel):
     """What an adjoint integration holds besides its tensors.
 
     Parameters
@@ -78,9 +79,11 @@ class Problem(dx.Model):
         exact Jacobian.
     """
 
-    field: Field = dx.field(opaque=True)
-    method: Method = dx.field(opaque=True)
-    linearization: Linearization | None = dx.field(default=None, opaque=True)
+    field: Field = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    method: Method = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    linearization: Linearization | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 class _Layout(dx.Model):
@@ -169,7 +172,7 @@ class _Layout(dx.Model):
         return state, adjoint, tuple(parts)
 
 
-class _JointField(dx.Model):
+class _JointField(ValueModel):
     """The field of the state, its adjoint and the parameter integrals.
 
     Parameters
@@ -184,9 +187,9 @@ class _JointField(dx.Model):
         The positions of the parameters whose integrals are carried.
     """
 
-    field: Field = dx.field(opaque=True)
-    layout: _Layout = dx.field(opaque=True)
-    parameters: Parameters = dx.field(opaque=True)
+    field: Field = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    layout: _Layout = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    parameters: Parameters = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     differentiated: tuple[int, ...]
 
     def __call__(
@@ -231,7 +234,7 @@ class _JointField(dx.Model):
         )
 
 
-class _JointLinearization(dx.Model):
+class _JointLinearization(ValueModel):
     """The block-diagonal linearization of the joint backward system.
 
     Parameters
@@ -240,7 +243,7 @@ class _JointLinearization(dx.Model):
         The joint field.
     """
 
-    joint: _JointField = dx.field(opaque=True)
+    joint: _JointField = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
     def __call__(
         self,

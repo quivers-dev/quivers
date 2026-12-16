@@ -40,7 +40,7 @@ from fractions import Fraction
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, ValueModel
 
 type Row = tuple[float, ...]
 """One row of coefficients."""
@@ -56,7 +56,7 @@ class TableauError(ValueError):
     """
 
 
-class ExplicitTableau(dx.Model):
+class ExplicitTableau(ValueModel):
     """The Butcher tableau of an explicit Runge-Kutta method.
 
     Parameters
@@ -134,7 +134,7 @@ class ExplicitTableau(dx.Model):
         )
 
 
-class RosenbrockTableau(dx.Model):
+class RosenbrockTableau(ValueModel):
     """The coefficients of a Rosenbrock method in Hairer and Wanner's form.
 
     Parameters

@@ -39,6 +39,7 @@ from typing import Literal, Protocol, cast
 import didactic.api as dx
 import torch
 
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.ode.tableaus import (
     EXPLICIT_TABLEAUS,
     RK4,
@@ -314,7 +315,7 @@ def _combine(
     return scaled if base is None else base + scaled
 
 
-class ExplicitStep(dx.Model):
+class ExplicitStep(ValueModel):
     """One step of an explicit method.
 
     Parameters
@@ -330,10 +331,14 @@ class ExplicitStep(dx.Model):
         there, else ``None``.
     """
 
-    state: torch.Tensor = dx.field(opaque=True)
-    stages: tuple[torch.Tensor, ...] = dx.field(opaque=True)
-    error: torch.Tensor | None = dx.field(default=None, opaque=True)
-    end_slope: torch.Tensor | None = dx.field(default=None, opaque=True)
+    state: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    stages: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    error: torch.Tensor | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    end_slope: torch.Tensor | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 def explicit_step(
@@ -389,7 +394,7 @@ def explicit_step(
     )
 
 
-class RosenbrockStep(dx.Model):
+class RosenbrockStep(ValueModel):
     """One step of a Rosenbrock method.
 
     Parameters
@@ -404,10 +409,10 @@ class RosenbrockStep(dx.Model):
         The field at the step's start.
     """
 
-    state: torch.Tensor = dx.field(opaque=True)
-    stages: tuple[torch.Tensor, ...] = dx.field(opaque=True)
-    error: torch.Tensor = dx.field(opaque=True)
-    start_slope: torch.Tensor = dx.field(opaque=True)
+    state: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    stages: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    error: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    start_slope: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
 
 def field_jacobian(
@@ -629,7 +634,7 @@ class _Linearized(torch.autograd.Function):
         return (None, *gradients)
 
 
-class Linearized(dx.Model):
+class Linearized(ValueModel):
     """A field linearized at the start of a Rosenbrock step.
 
     Parameters
@@ -643,9 +648,11 @@ class Linearized(dx.Model):
         Jacobian there (or, for a W-method, an approximation of it).
     """
 
-    slope: torch.Tensor = dx.field(opaque=True)
-    time_slope: torch.Tensor = dx.field(opaque=True)
-    solve: Callable[[torch.Tensor], torch.Tensor] = dx.field(opaque=True)
+    slope: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    time_slope: torch.Tensor = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    solve: Callable[[torch.Tensor], torch.Tensor] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 class Linearization(Protocol):
@@ -717,7 +724,7 @@ def lu_solver(
     return solve
 
 
-class DenseLinearization(dx.Model):
+class DenseLinearization(ValueModel):
     """The exact Jacobian, by automatic differentiation or in closed form.
 
     Parameters
@@ -726,7 +733,9 @@ class DenseLinearization(dx.Model):
         The Jacobian in closed form, or ``None`` to differentiate the field.
     """
 
-    jacobian: Jacobian | None = dx.field(default=None, opaque=True)
+    jacobian: Jacobian | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     def __call__(
         self,
@@ -1392,7 +1401,7 @@ def integrate_adaptive(
     return torch.stack(outputs, dim=-2)
 
 
-class Method(dx.Model):
+class Method(ValueModel):
     """A complete choice of integrator.
 
     Parameters
@@ -1413,10 +1422,12 @@ class Method(dx.Model):
         memory independent of the number of steps.
     """
 
-    tableau: Tableau = dx.field(opaque=True)
+    tableau: Tableau = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     adaptive: bool = True
     substeps: int = 1
-    control: StepControl = dx.field(default_factory=StepControl, opaque=True)
+    control: StepControl = dx.field(
+        default_factory=StepControl, opaque=True, extras=OPAQUE_BY_VALUE
+    )
     gradient: Literal["direct", "adjoint"] = "direct"
 
 

@@ -32,10 +32,11 @@ from __future__ import annotations
 import didactic.api as dx
 import torch
 
+from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.ode.solvers import Field, IntegrationAbort, Parameters, field_jacobian
 
 
-class DelayedField(dx.Model):
+class DelayedField(ValueModel):
     """A field with delayed coupling, by the first-order delay approximation.
 
     The delays are the field's last parameter, so a gradient with respect
@@ -48,7 +49,7 @@ class DelayedField(dx.Model):
         but the last of this field's.
     """
 
-    field: Field = dx.field(opaque=True)
+    field: Field = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
 
     def __call__(
         self, time: torch.Tensor, state: torch.Tensor, parameters: Parameters

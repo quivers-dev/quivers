@@ -62,7 +62,7 @@ from typing import Literal, Protocol
 import didactic.api as dx
 import torch
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.ode.solvers import IntegrationAbort, Parameters, _all_finite, check_times
 
 type Calculus = Literal["ito", "stratonovich"]
@@ -102,7 +102,7 @@ type Matrix = tuple[tuple[float, ...], ...]
 """A table of coefficients, row ``i`` for stage ``i``."""
 
 
-class StochasticTableau(dx.Model):
+class StochasticTableau(ValueModel):
     """A tableau of Rößler's SRI (diagonal or scalar noise) or SRA (additive) family.
 
     The stages are ``H^{(0)}_i = y + h \\sum_j A^{(0)}_{ij} a_j + \\sum_j
@@ -254,7 +254,7 @@ SRA1 = StochasticTableau(
 """Rößler's SRA1: strong order 1.5 for additive noise."""
 
 
-class Scheme(dx.Model):
+class Scheme(ValueModel):
     """A stochastic scheme and the properties that decide where it applies.
 
     Parameters
@@ -287,7 +287,9 @@ class Scheme(dx.Model):
     noises: frozenset[Literal["diagonal", "scalar", "general"]]
     additive_only: bool = False
     strong_order: float
-    tableau: StochasticTableau | None = dx.field(default=None, opaque=True)
+    tableau: StochasticTableau | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 SCHEMES: dict[str, Scheme] = {
@@ -350,7 +352,7 @@ SCHEMES: dict[str, Scheme] = {
 """The catalogue of schemes by name."""
 
 
-class StochasticMethod(dx.Model):
+class StochasticMethod(ValueModel):
     """A complete choice of stochastic integrator.
 
     Parameters
@@ -367,7 +369,7 @@ class StochasticMethod(dx.Model):
         The number of equal steps between requested times.
     """
 
-    scheme: Scheme = dx.field(opaque=True)
+    scheme: Scheme = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     noise: NoiseKind = "diagonal"
     calculus: Calculus = "ito"
     additive: bool = False
@@ -568,7 +570,7 @@ def _correction(
     return 0.5 * total
 
 
-class _Drift(dx.Model):
+class _Drift(ValueModel):
     """The drift of the scheme's native calculus.
 
     Parameters
@@ -584,8 +586,8 @@ class _Drift(dx.Model):
         The diffusion's shape.
     """
 
-    drift: Coefficient = dx.field(opaque=True)
-    diffusion: Coefficient = dx.field(opaque=True)
+    drift: Coefficient = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    diffusion: Coefficient = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     sign: int
     noise: NoiseKind
 
