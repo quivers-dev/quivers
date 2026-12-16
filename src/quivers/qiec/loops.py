@@ -53,6 +53,7 @@ from quivers.dsl.pure_builtins import EAGER_BUILTINS, PRIMITIVE_BUILTINS
 from quivers.qiec._affine_field import affine_field_locals
 from quivers.qiec._models import QiecModel
 from quivers.qiec._scalar_field import ScalarFieldProgram, scalar_field_program
+from quivers.qiec.axes import product_components
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.kernel_application import bound_kernel
 from quivers.qiec.numbers import NumberDomain, decide
@@ -663,6 +664,8 @@ class _Compiler:
         self.free: dict[str, str] = {}
         self.free_order: list[str] = []
         self.slices: list[tuple[str, str]] = []
+        self.field_rows: str | None = None
+        self.field_row_indices: set[int] = set()
         self.count = 0
         self.names: dict[int, frozenset[str]] = {}
         self.axis_codes: dict[Local, _Code] = {}
@@ -1353,6 +1356,9 @@ class _Compiler:
             text = f"{source.text}[{selector.literal}]"
             if source.items is not None:
                 raise LoopRefused("a compiled loop selects from a product by index")
+            if self.field_rows is not None and source.text == "p[1]":
+                self.field_row_indices.add(selector.literal)
+                text = f"{self.field_rows}[{selector.literal}]"
             return _Code(self.bind(text, level, ctx), level, rank=rank)
         text = f"_select({source.text}, {selector.text})"
         return _Code(self.bind(text, level, ctx), level, rank=rank)
@@ -1941,12 +1947,22 @@ class _Compiler:
         """
         lines: list[str] = []
         env: dict[Local, _Code] = {}
+        field_rows = _small_field_rows(parameter) if parameter is not None else None
         if parameter is not None:
             table = _product_table(parameter.type)
             if table is not None:
                 self.entry.append(f"p = _fields(p, {table[0]})")
             env[parameter] = _held("p", parameter.type, _STATEFUL)
+            if field_rows is not None:
+                self.field_rows = self.fresh("rows")
         code = self.value(body, _Context(lines, False, env))
+        if field_rows is not None and self.field_row_indices:
+            # Infer coverage from the lowered reads so aliases of the
+            # state are counted. One unbind stacks their adjoints.
+            rows = "p[1]"
+            if self.field_row_indices == set(range(field_rows)):
+                rows += ".unbind(0)"
+            self.entry.append(f"{self.field_rows} = {rows}")
         result = self.operand(code) if code.literal is not None else code.text
         if code.items is not None and code.table:
             result = f"_entries({result}, {code.table})"
@@ -2138,6 +2154,35 @@ class _Compiler:
             f"({''.join(f'{whole}, ' for whole in wholes)}), {collect})"
         )
         return lines
+
+
+def _small_field_rows(parameter: Local) -> int | None:
+    """The leading extent of a small checked tensor field's state.
+
+    Parameters
+    ----------
+    parameter : Local
+        The function argument, a time and the tensor state.
+
+    Returns
+    -------
+    int or None
+        The row count of a small tensor with at least two axes.
+    """
+    operands = product_components(parameter.type)
+    if operands is None or len(operands) != 2 or operands[0] != REAL:
+        return None
+    state = tensor_shape(operands[1])
+    if state is None or state[0] != REAL or len(state[1]) < 2:
+        return None
+    count = state[1][0]
+    if (
+        isinstance(count, IndexLiteral)
+        and type(count.value) is int
+        and 2 <= count.value <= 16
+    ):
+        return count.value
+    return None
 
 
 def _leading_extent(value: Value) -> str | None:
