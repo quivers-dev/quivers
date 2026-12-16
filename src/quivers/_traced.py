@@ -2983,10 +2983,14 @@ class GraphCache:
     capacity : int
         The most keys kept per owner; past it the least recently used key
         is dropped.
+    aten_fallback : bool
+        Whether a refusal to record a logical graph allows recording its
+        ATen calls. With false, a refused layout runs through its callable.
     """
 
-    def __init__(self, capacity: int = 16) -> None:
+    def __init__(self, capacity: int = 16, *, aten_fallback: bool = True) -> None:
         self.capacity = capacity
+        self._aten_fallback = aten_fallback
         self._refused = RefusedRuns[_Owner](capacity)
         self._graphs: weakref.WeakKeyDictionary[
             _Owner, dict[Hashable, list[TracedGraph] | str]
@@ -3142,7 +3146,9 @@ class GraphCache:
         """
         entry = self._entry(owner, key)
         if isinstance(entry, str):
-            return self._refused.call(owner, key, fn, args, tensors)
+            if self._aten_fallback:
+                return self._refused.call(owner, key, fn, args, tensors)
+            return fn(*args)
         graphs = [] if entry is None else entry
         for graph in reversed(graphs):
             try:

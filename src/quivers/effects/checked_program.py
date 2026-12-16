@@ -72,6 +72,7 @@ from quivers.qiec.builtins import (
 )
 from quivers.qiec.checking import KernelRegistry
 from quivers.qiec.effects import (
+    EMPTY_ROW,
     ComputationType,
     EffectRow,
     instantiate_effect,
@@ -285,6 +286,9 @@ def _instance(module: QiecModule, effect: str) -> NamedEffectInstance | None:
             return instance
     return None
 
+
+_FORWARD_GRAPHS = GraphCache(aten_fallback=False)
+"""Replay of pure one-run checked forwards over ordinary CPU tensors."""
 
 _SCORE_GRAPHS = GraphCache()
 """Replay of checked scores over tensors with no installed host handlers."""
@@ -1285,6 +1289,10 @@ class CheckedProgram(MonadicProgram):
             If the program returns a value that is not a tensor.
         """
         given = dict(observations or {})
+        if not sample_shape:
+            replayed = self._pure_forward(x, given)
+            if replayed is not None:
+                return replayed
         # Draws differ between the runs of one pass, so the runs of a call
         # are one pass unless a handler on the stack may watch each run.
         apart = OBSERVED_APART if _handler_stack() else None
@@ -1296,6 +1304,93 @@ class CheckedProgram(MonadicProgram):
         if not sample_shape:
             return stacked[0]
         return stacked.reshape((*sample_shape, *stacked.shape[1:]))
+
+    def _pure_forward(
+        self, x: torch.Tensor, given: dict[str, object]
+    ) -> torch.Tensor | None:
+        """Replay an eligible pure one-run forward at its current inputs.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            The input to the checked program.
+        given : dict[str, object]
+            The values given under its parameter and site names.
+
+        Returns
+        -------
+        torch.Tensor or None
+            The forward value, or ``None`` when the call needs its ordinary
+            execution path.
+        """
+        if (
+            self._computation.type.effects != EMPTY_ROW
+            or self._entry.sites
+            or (x.ndim != 0 and x.shape[0] != 1)
+            or _handler_stack()
+            or self.weights
+            or self._foreign.options.get("handlers")
+            or evaluating()
+            or torch.compiler.is_compiling()
+            or torch._C._len_torch_dispatch_stack()
+            or torch.is_inference_mode_enabled()
+            or torch.is_autocast_enabled("cpu")
+        ):
+            return None
+        operands = (x, *given.values())
+        grad = torch.is_grad_enabled()
+        if any(
+            type(value) is not torch.Tensor
+            or value.device.type != "cpu"
+            or value.layout != torch.strided
+            or (grad and value.requires_grad)
+            or value.is_inference()
+            or value.is_conj()
+            or value.is_neg()
+            or is_functorch_wrapped_tensor(value)
+            for value in operands
+        ):
+            return None
+        if len({id(value) for value in operands}) != len(operands):
+            return None
+        tensors = cast(tuple[torch.Tensor, ...], operands)
+        names = tuple(given)
+        key = (
+            names,
+            tuple(map(tensor_layout, tensors)),
+            grad,
+            torch.get_default_dtype(),
+            torch.get_float32_matmul_precision(),
+            torch.get_num_threads(),
+            torch.are_deterministic_algorithms_enabled(),
+        )
+        output = _FORWARD_GRAPHS.call_flat(
+            self, key, partial(self._forward_flat, names), tensors
+        )
+        self._report(passes=1, obstacle=None)
+        return output
+
+    def _forward_flat(
+        self, names: tuple[str, ...], x: torch.Tensor, *values: torch.Tensor
+    ) -> torch.Tensor:
+        """Execute a pure forward over its ordered tensor values.
+
+        Parameters
+        ----------
+        names : tuple[str, ...]
+            Names of the values after the program input.
+        x : torch.Tensor
+            The input to one program run.
+        values : torch.Tensor
+            Values in the named order.
+
+        Returns
+        -------
+        torch.Tensor
+            The value at the usual single-sample layout.
+        """
+        given = dict(zip(names, values, strict=True))
+        return torch.stack((self._calls(x, given, joint=False, apart=None),))[0]
 
     def has_conditional_density(self) -> bool:
         """No: a program's density at its output marginalizes its draws.
