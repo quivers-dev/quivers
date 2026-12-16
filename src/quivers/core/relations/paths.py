@@ -1152,7 +1152,44 @@ class _PathWalks:
             raise FloatingPointError(
                 "path entropy right action exceeds float64 precision"
             )
+        # Reconstruct an exact zero only when the live law is stationary.
+        # The bound selects when to try the certificate, which is exact.
+        residual = abs(float(tangent.detach()))
+        if 0 < residual <= 4 * torch.finfo(weights.dtype).eps:
+            if self._common_path_rate(weights, direction):
+                tangent = tangent - tangent.detach()
         return PathStatisticRightAction(value, tangent)
+
+    def _common_path_rate(self, weights: torch.Tensor, direction: torch.Tensor) -> bool:
+        """Certify equal relative first-order weight changes on all live paths.
+
+        Each occurrence contributes its direction divided by its positive
+        weight to the path's relative rate. A common path rate cancels
+        when the path weights are normalized. Here first-order support
+        openings have already been ruled out.
+        """
+        walks = self._live(weights, MARKOV)
+        rates = {
+            slot: Fraction(delta) / Fraction(weight)
+            for slot, (weight, delta) in enumerate(
+                zip(weights.detach().tolist(), direction.detach().tolist(), strict=True)
+            )
+            if weight
+        }
+        suffix: dict[int, Fraction] = {}
+        for state in reversed(walks._order):
+            alternatives = [
+                rates[walks._topology.arcs[arc_id].weight] + suffix[target]
+                for target, arc_id in walks._arcs[state]
+            ]
+            if (slot := walks._final.get(state)) is not None:
+                alternatives.append(rates[slot])
+            first = alternatives[0]
+            if any(rate != first for rate in alternatives[1:]):
+                return False
+            suffix[state] = first
+        starts = [rates[slot] + suffix[state] for state, slot in walks._initial]
+        return all(rate == starts[0] for rate in starts[1:])
 
     def counts(self, weights: torch.Tensor, algebra: Semiring) -> ArcCounts:
         algebra = _probability_algebra(weights, algebra)
