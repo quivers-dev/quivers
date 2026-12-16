@@ -6,9 +6,11 @@ fit only when the callee's body can be stated as such a chain at the
 call. Three forms are:
 
 * a pure callee, whose body (with every pure computation it calls, and
-  every ``if`` between pure branches as ``select``) is one value: its
-  bindings become let steps, by the analysis the transpile planner
-  shares (`inline_call`);
+  every ``if`` between pure branches as ``select``) is one value. A
+  checked call can instantiate static binders and analyze a known
+  constructor before lowering. The transpile planner's `inline_call`
+  analysis rewrites the body as this value, whose bindings become
+  let steps.
 * a callee whose only requests are the program's own ``Random`` and
   ``Score``: it runs in place, as a draw from a program does, with each
   site it draws named by the call's binder, ``y$label``, and each score
@@ -70,6 +72,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.discharge import discharge_module
+from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.kinds import NAT
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.terms import (
@@ -80,6 +83,7 @@ from quivers.qiec.terms import (
     Comprehension,
     Computation,
     ConditionalValue,
+    ConstructorValue,
     DistributionValue,
     Gather,
     Handle,
@@ -2244,15 +2248,35 @@ class CallLowering:
             raise CallNotLowered(
                 f"names `{step.call.callee}`, which is not a computation of the module"
             )
-        if step.call.static_arguments or callee.telescope:
-            raise CallNotLowered(
-                f"passes static arguments to `{callee.name}`, which the "
-                f"compiled runtime does not instantiate in a call"
-            )
         if len(step.call.arguments) != len(callee.parameters):
             raise CallNotLowered(
                 f"passes {len(step.call.arguments)} argument(s) to "
                 f"`{callee.name}`, which takes {len(callee.parameters)}"
+            )
+        binding = self.bindings.get(step.name)
+        checked = binding[1] if binding is not None else None
+        has_statics = bool(step.call.static_arguments or callee.telescope)
+        # A closed owner leaves no outer static arguments to substitute.
+        specialized_call = (
+            checked
+            if isinstance(checked, Call)
+            and checked.callee == callee.id
+            and checked.effects == EMPTY_ROW
+            and self.owner is not None
+            and not self.owner.telescope
+            and (
+                has_statics
+                or any(
+                    isinstance(argument, ConstructorValue) and not argument.fields
+                    for argument in checked.arguments
+                )
+            )
+            else None
+        )
+        if has_statics and specialized_call is None:
+            raise CallNotLowered(
+                f"passes static arguments to `{callee.name}` outside a closed, "
+                "checked pure call"
             )
         lowering = _Lowering(
             self.computations,
@@ -2265,49 +2289,58 @@ class CallLowering:
             self.extents,
             families=self.families,
         )
-        arguments: list[Value] = []
-        checked = self.bindings.get(step.name)
-        for position, (parameter, argument) in enumerate(
-            zip(callee.parameters, step.call.arguments, strict=True)
-        ):
-            if _reads_records(argument, self.heads):
-                # a record argument, or a field of one, is the checked
-                # call's argument, which reads the record's product
-                if (
-                    checked is None
-                    or not isinstance(checked[1], Call)
-                    or checked[1].name != callee.name
-                ):
-                    raise CallNotLowered(
-                        f"passes a record or a field of one to `{callee.name}`, "
-                        "and the checked call is unavailable"
+        if specialized_call is not None:
+            # Passing checked arguments keeps a known constructor visible to
+            # the inliner's case analysis and preserves instantiated types.
+            result_type = specialized_call.result_type
+            result = inline_call(
+                callee,
+                tuple(
+                    replace_locals(argument, self.sampleables)
+                    for argument in specialized_call.arguments
+                ),
+                result_type,
+                self.computations,
+                static_arguments=specialized_call.static_arguments,
+            )
+        else:
+            arguments: list[Value] = []
+            for position, (parameter, argument) in enumerate(
+                zip(callee.parameters, step.call.arguments, strict=True)
+            ):
+                if _reads_records(argument, self.heads):
+                    # a record argument, or a field of one, is the checked
+                    # call's argument, which reads the record's product
+                    if not isinstance(checked, Call) or checked.name != callee.name:
+                        raise CallNotLowered(
+                            f"passes a record or a field of one to `{callee.name}`, "
+                            "and the checked call is unavailable"
+                        )
+                    arguments.append(
+                        replace_locals(checked.arguments[position], self.sampleables)
                     )
-                arguments.append(
-                    replace_locals(checked[1].arguments[position], self.sampleables)
-                )
-                continue
-            if isinstance(argument, LetExprVar):
-                name = argument.name
-            else:
-                name = _fresh(f"{step.name}_{parameter.name}", self.occupied)
-                lowering.steps.append(
-                    LetStep(name=name, value=argument, line=step.line, col=step.col)
-                )
-            actual = Var(local=Local(name=name, type=parameter.type))
-            arguments.append(replace_locals(actual, self.sampleables))
-        result = lowering.call(
-            callee, tuple(arguments), callee.type.result, step.name, ()
-        )
-        if sampled_element(callee.type.result) is not None:
+                    continue
+                if isinstance(argument, LetExprVar):
+                    name = argument.name
+                else:
+                    name = _fresh(f"{step.name}_{parameter.name}", self.occupied)
+                    lowering.steps.append(
+                        LetStep(name=name, value=argument, line=step.line, col=step.col)
+                    )
+                actual = Var(local=Local(name=name, type=parameter.type))
+                arguments.append(replace_locals(actual, self.sampleables))
+            result_type = callee.type.result
+            result = lowering.call(callee, tuple(arguments), result_type, step.name, ())
+        if sampled_element(result_type) is not None:
             # a law is held as its construction, which each draw from it
             # and each density of it reads in place
-            local = checked[0] if checked is not None else None
+            local = binding[0] if binding is not None else None
             if local is None:
-                local = Local(name=step.name, type=callee.type.result)
+                local = Local(name=step.name, type=result_type)
             self.sampleables[local] = result
             self.laws[step.name] = result
             return tuple(lowering.steps)
-        lowering.let(step.name, result, callee.type.result)
+        lowering.let(step.name, result, result_type)
         return tuple(lowering.steps)
 
     def traverse(self, step: CallStep) -> tuple[ProgramStep, ...]:
