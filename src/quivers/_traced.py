@@ -214,6 +214,8 @@ class _Line:
     identity : str | None
         The name of the operand the line's call returns unchanged, when
         the call is an exact identity on it (see `_identity_operand`).
+    drawn : bool
+        Whether its effect is a draw from a generator.
     """
 
     __slots__ = (
@@ -226,6 +228,7 @@ class _Line:
         "updates",
         "autograd",
         "identity",
+        "drawn",
     )
 
     def __init__(
@@ -240,6 +243,7 @@ class _Line:
         self.updates = False
         self.autograd = False
         self.identity: str | None = None
+        self.drawn = False
 
 
 def _base(name: str) -> str:
@@ -665,6 +669,7 @@ class _Recorder(TorchFunctionMode):
             and func is not torch.Tensor.requires_grad_
         )
         line.autograd = func in (torch.Tensor.backward, torch.Tensor.requires_grad_)
+        line.drawn = self.seeded
 
     def forget_writes(self, target: torch.Tensor) -> None:
         """Forget the facts of memory a call is about to update.
@@ -1644,6 +1649,24 @@ def _recording(recorder: _Recorder, physical: bool) -> Iterator[None]:
 _SUBTRACTIONS = frozenset({"sub", "__sub__", "subtract"})
 _PRODUCTS = frozenset({"mul", "__mul__", "__rmul__", "multiply"})
 _QUOTIENTS = frozenset({"div", "__truediv__", "divide", "true_divide"})
+_VIEWS = frozenset(
+    {
+        "view",
+        "reshape",
+        "expand",
+        "_unsafe_view",
+        "view_as",
+        "expand_as",
+        "permute",
+        "transpose",
+        "t",
+        "squeeze",
+        "unsqueeze",
+        "narrow",
+        "slice",
+        "alias",
+    }
+)
 
 
 def _neutral(value: object, unit: float, recorder: _Recorder) -> bool:
@@ -1689,8 +1712,10 @@ def _identity_operand(
     Subtracting positive zero, multiplying by one, and dividing by one
     return every entry of the other operand exactly, negative zero,
     infinities, and NaN included, and pass its gradient through
-    unchanged. The call qualifies when the result has the operand's
-    shape, strides, dtype, device, and gradient flag.
+    unchanged; a view, reshape, or expansion to the operand's own layout
+    reads the operand's memory as the operand does. The call qualifies
+    when the result has the operand's shape, strides, dtype, device, and
+    gradient flag.
 
     Parameters
     ----------
@@ -1710,12 +1735,27 @@ def _identity_operand(
     torch.Tensor | None
         The operand, or ``None``.
     """
-    if kwargs or len(args) != 2:
-        return None
-    name = getattr(func, "__name__", "")
-    left, right = args
+    name = (
+        func.overloadpacket.__name__
+        if isinstance(func, OpOverload)
+        else getattr(func, "__name__", "")
+    )
     operand: object = None
-    if name in _SUBTRACTIONS and _neutral(right, 0.0, recorder):
+    if name in _VIEWS and args:
+        operand = args[0]
+        with torch._C.DisableTorchFunction():
+            if not (
+                isinstance(operand, torch.Tensor)
+                and operand.storage_offset() == result.storage_offset()
+                and _memory(operand) == _memory(result)
+            ):
+                return None
+    elif kwargs or len(args) != 2:
+        return None
+    left, right = args[0], args[-1]
+    if operand is not None:
+        pass
+    elif name in _SUBTRACTIONS and _neutral(right, 0.0, recorder):
         operand = left
     elif name in _QUOTIENTS and _neutral(right, 1.0, recorder):
         operand = left
@@ -1797,6 +1837,80 @@ def _without_identities(recorder: _Recorder, returned: set[str]) -> None:
     recorder.truths = [(swap(name), value) for name, value in recorder.truths]
     recorder.guards = [(swap(name), value) for name, value in recorder.guards]
     recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
+
+
+def _shared_calls(recorder: _Recorder, returned: set[str]) -> None:
+    """Read the first result of a call the run makes again on the same values.
+
+    A call without effects whose source, after earlier sharing, repeats
+    an earlier call's, with no update or effect between them, computes
+    the same value; the later one is dropped and its readers read the
+    earlier result, provided neither result is returned or written.
+
+    Parameters
+    ----------
+    recorder : _Recorder
+        The recorder, whose lines, guards, and truths are rewritten.
+    returned : set[str]
+        The names the graph's result reads.
+    """
+    lines = recorder.lines
+    written = {line.writes for line in lines if line.writes is not None}
+    renamed: dict[str, str] = {}
+    pattern: re.Pattern[str] | None = None
+
+    def swap(text: str) -> str:
+        if pattern is None:
+            return text
+        return pattern.sub(lambda match: renamed[match.group(1)], text)
+
+    seen: dict[str, tuple[str, frozenset[int]]] = {}
+    made: dict[str, frozenset[int]] = {}
+    for line in lines:
+        line.code = swap(line.code)
+        line.uses = {renamed.get(name, name) for name in line.uses}
+        produced = frozenset().union(*made.values())
+        if line.writes in produced and not line.autograd:
+            # An update of memory the run made changes the calls that
+            # read it or hold it, and no other.
+            memory = line.writes
+            seen = {
+                call: entry for call, entry in seen.items() if memory not in entry[1]
+            }
+        elif line.writes is not None or (line.effect and not line.drawn):
+            # An update of other memory, or a switch of autograd state,
+            # can change what any call computes next.
+            seen.clear()
+        if line.target is not None:
+            made[line.target] = line.memories
+        if line.effect:
+            continue
+        target = line.target
+        prefix = f"{target} = "
+        if target is None or not line.code.startswith(prefix):
+            continue
+        call = line.code[len(prefix) :]
+        earlier = seen.get(call)
+        reads = line.memories.union(
+            *(made.get(name, frozenset()) for name in line.uses)
+        )
+        if (
+            earlier is None
+            or target in returned
+            or earlier[0] in returned
+            or (line.memories | earlier[1]) & written
+        ):
+            seen.setdefault(call, (target, reads))
+            continue
+        renamed[target] = earlier[0]
+        pattern = re.compile(r"\b(" + "|".join(map(re.escape, renamed)) + r")\b")
+        line.target = None
+        line.code = "pass"
+        line.uses = set()
+    if renamed:
+        recorder.truths = [(swap(name), value) for name, value in recorder.truths]
+        recorder.guards = [(swap(name), value) for name, value in recorder.guards]
+        recorder.read_at = {swap(name): at for name, at in recorder.read_at.items()}
 
 
 class TracedGraph:
@@ -2017,6 +2131,7 @@ def trace(
     if held is not None:
         return result, held
     _without_identities(recorder, set(recorder.uses))
+    _shared_calls(recorder, set(recorder.uses))
     roots = (
         set(recorder.uses)
         | {_base(name) for name, _ in recorder.guards}

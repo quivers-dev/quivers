@@ -852,6 +852,70 @@ def test_identities_on_items_of_results_keep_the_call_that_binds_them() -> None:
         assert _unbound(graph) == set()
 
 
+def _shifted_scaled_and_reshaped(value: torch.Tensor) -> torch.Tensor:
+    """A sum whose shift by zero, scale by one, and reshape change nothing."""
+    centred = (value - torch.zeros(3)) * torch.ones(3)
+    return (centred.reshape(3) / 1.0).exp().sum()
+
+
+def test_exact_identities_read_their_operand_beneath_transforms() -> None:
+    """Graphs of the operations beneath transforms drop identities too."""
+    cache, owner = GraphCache(), _Owner()
+    for value in (torch.tensor([-0.0, 1.0, -2.0]), torch.tensor([0.5, -0.0, 4.0])):
+        arguments = (value,)
+        replayed = cache.call(
+            owner,
+            signature(arguments),
+            _shifted_scaled_and_reshaped,
+            arguments,
+            physical=True,
+        )
+        assert torch.equal(replayed, _shifted_scaled_and_reshaped(value))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls == 2
+
+
+def _twice_exponentiated(value: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    """A sum that exponentiates and transposes the same value twice."""
+    first = (value.exp().t() * weight).sum()
+    second = (value.exp().t() * 2.0).sum()
+    return first + second
+
+
+def test_repeated_calls_on_the_same_values_are_made_once() -> None:
+    """A call the run repeats on unchanged values reads its first result."""
+    cache, owner = GraphCache(), _Owner()
+    weight = torch.tensor([[1.0, 2.0]], requires_grad=True)
+    for value in (torch.tensor([[0.5], [-1.0]]), torch.tensor([[2.0], [0.0]])):
+        traced = _call(cache, owner, _twice_exponentiated, value, weight)
+        assert torch.equal(traced, _twice_exponentiated(value, weight))
+        (grad,) = torch.autograd.grad(traced, weight)
+        assert torch.equal(grad, value.exp().t())
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls == 7
+
+
+def _summed_around_an_update(value: torch.Tensor) -> torch.Tensor:
+    """Sum a made tensor, double it in place, and sum it again."""
+    made = value.exp()
+    before = made.sum()
+    made.mul_(2.0)
+    return before + made.sum()
+
+
+def test_calls_after_an_update_of_what_they_read_are_made_again() -> None:
+    """A call repeated after an update of the memory it reads is replayed."""
+    cache, owner = GraphCache(), _Owner()
+    for value in (torch.tensor([0.5, -1.0]), torch.tensor([2.0, 0.0])):
+        traced = _call(cache, owner, _summed_around_an_update, value)
+        assert torch.equal(traced, _summed_around_an_update(value))
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    assert graph.calls == 5
+
+
 def _less_negative_zero(value: torch.Tensor) -> torch.Tensor:
     """Subtract a negative zero, which turns a negative-zero entry positive."""
     return value - torch.tensor([-0.0])
