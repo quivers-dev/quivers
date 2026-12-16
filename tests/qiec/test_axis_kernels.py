@@ -346,6 +346,16 @@ def test_interpolation_refuses_bad_coordinates():
         K.interpolate(_data(3), torch.tensor(1.0), padding="zeros")
 
 
+def test_interpolation_at_one_point_of_a_scalar_grid_returns_a_scalar() -> None:
+    grid = torch.tensor([1.0, 3.0], dtype=torch.float64)
+    point = torch.tensor([0.25], dtype=torch.float64, requires_grad=True)
+    actual = K.interpolate(grid, point, padding="border")
+    assert actual.shape == ()
+    assert actual.item() == 1.5
+    (gradient,) = torch.autograd.grad(actual, point)
+    assert gradient.tolist() == [2.0]
+
+
 def test_compact_equals_python_filter_on_random_masks():
     generator = torch.Generator().manual_seed(5)
     for _ in range(25):

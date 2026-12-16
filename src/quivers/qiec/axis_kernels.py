@@ -647,10 +647,11 @@ def window(
         f"on an axis of {extent}",
     )
     position = value.dim() + dim
-    offsets = torch.arange(length, device=value.device, dtype=start.dtype)
-    rows = (first.unsqueeze(-1) + offsets).long()
-    taken = value.movedim(position, 0)[rows]
-    return taken.movedim(start.dim(), start.dim() + position)
+    offsets = torch.arange(length, device=value.device, dtype=torch.long)
+    rows = first.unsqueeze(-1) + offsets
+    if position == 0:
+        return value[rows]
+    return value.movedim(position, 0)[rows].movedim(start.dim(), start.dim() + position)
 
 
 def concat(parts: Sequence[torch.Tensor], dim: int) -> torch.Tensor:
@@ -843,23 +844,34 @@ def _fused_linear(
             sampled = torch.cat((sampled, beside), dim=axis)
             widened[axis] = 2
     width = math.prod(channels)
-    planes = sampled.reshape(*widened, width).movedim(-1, 0)
-    scale = points.new_tensor([2.0 / (extent - 1) for extent in widened])
-    normalized = (points * scale - 1.0).flip(-1).reshape(-1, rank)
+    spatial = (1, *widened) if rank == 1 else tuple(widened)
+    planes = (
+        sampled.reshape(1, 1, *spatial)
+        if width == 1
+        else sampled.reshape(*spatial, width).movedim(-1, 0).unsqueeze(0)
+    )
+    if all(extent == widened[0] for extent in widened):
+        normalized = (points.flip(-1) * (2.0 / (widened[0] - 1)) - 1.0).reshape(
+            -1, rank
+        )
+    else:
+        scale = points.new_tensor([2.0 / (extent - 1) for extent in widened])
+        normalized = (points * scale - 1.0).flip(-1).reshape(-1, rank)
     count = int(normalized.shape[0])
     if rank == 1:
-        planes = planes.unsqueeze(1)
         normalized = torch.cat((normalized, -torch.ones_like(normalized)), dim=-1)
     layout = (1,) * (max(rank, 2) - 1)
     read = F.grid_sample(
-        planes.unsqueeze(0),
+        planes,
         normalized.reshape(1, *layout, count, max(rank, 2)),
         mode="bilinear",
         padding_mode=padding,
         align_corners=True,
     )
-    values = read.reshape(width, count).transpose(0, 1)
-    return values.reshape(*points.shape[:-1], *channels)
+    result_shape = (*points.shape[:-1], *channels)
+    if width == 1:
+        return read.reshape(result_shape)
+    return read.reshape(width, count).transpose(0, 1).reshape(result_shape)
 
 
 def compact(
@@ -921,30 +933,35 @@ def compact(
     # length is made but the result.
     slot = torch.cumsum(mask, dim=-1)
     kept = slot[..., -1].clone()
-    _abort_unless(
-        kept <= capacity,
-        "tensor-compact:capacity",
-        f"more entries are kept than a capacity of {capacity} holds",
-    )
+    if capacity < entries:
+        _abort_unless(
+            kept <= capacity,
+            "tensor-compact:capacity",
+            f"more entries are kept than a capacity of {capacity} holds",
+        )
+        if depends_on_position(slot):
+            slot.clamp_(max=capacity + 1)
     slot.sub_(1).masked_fill_(~mask, capacity)
-    if depends_on_position(slot):
-        slot = slot.clamp(max=capacity)
     rows = math.prod(leading)
-    flat_slot = slot.reshape(rows * entries)
     if rows > 1:
         # Row r's slots follow the capacity + 1 slots of the rows before it.
-        flat_slot = (
-            flat_slot.view(rows, entries)
-            .add_(torch.arange(rows, device=mask.device).unsqueeze(-1) * (capacity + 1))
-            .view(rows * entries)
+        slot.view(rows, entries).add_(
+            torch.arange(rows, device=mask.device).unsqueeze(-1) * (capacity + 1)
         )
-    flat = values.reshape(rows * entries, *trailing)
-    placed = flat.new_zeros((rows * (capacity + 1), *trailing)).index_add_(
+    flat = values.reshape(rows * entries, *trailing) if leading else values
+    flat_slot = slot.reshape(rows * entries) if leading else slot
+    if trailing:
+        flat_slot = flat_slot.reshape(rows * entries, *(1 for _ in trailing)).expand_as(
+            flat
+        )
+    # Retained entries have distinct destinations. Only the unseen spill
+    # slot receives multiple writes, so they do not need a reduction.
+    placed = flat.new_zeros((rows * (capacity + 1), *trailing)).scatter(
         0, flat_slot, flat
     )
-    result = placed.view(rows, capacity + 1, *trailing).narrow(1, 0, capacity)
+    placed = placed.view(*leading, capacity + 1, *trailing) if leading else placed
     return (
-        result.reshape(*leading, capacity, *trailing),
+        placed.narrow(len(leading), 0, capacity),
         kept,
         slots < kept.unsqueeze(-1),
     )
