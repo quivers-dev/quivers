@@ -2011,6 +2011,42 @@ def event_loop_view(
     return looped, view
 
 
+def argument_event_plate(
+    declared: Plate, rank: int, loop_axes: frozenset[str]
+) -> Plate:
+    """Read a constructed array's trailing axes as a family argument.
+
+    A factor or list defines one scalar relation per cell, so its
+    storage plate has batch axes. A distribution parameter can read the
+    whole array or a row of it, with the remaining axes belonging to
+    the parameter's event.
+
+    Parameters
+    ----------
+    declared : Plate
+        The reference's storage plate.
+    rank : int
+        The event rank of the parameter receiving it.
+    loop_axes : frozenset[str]
+        Axes already visited by the distribution's surrounding loops.
+
+    Returns
+    -------
+    Plate
+        The reference's axes as read by the parameter.
+    """
+    added = rank - len(declared.event_dims)
+    if not 0 < added <= len(declared.batch_dims):
+        return declared
+    batch = declared.batch_dims[:-added]
+    event = declared.batch_dims[-added:]
+    if not all(str(axis.name) in loop_axes for axis in batch) or any(
+        str(axis.name) in loop_axes for axis in event
+    ):
+        return declared
+    return Plate(batch_dims=batch, event_dims=(*event, *declared.event_dims))
+
+
 def index_letexpr_refs(
     expr: LetExprNode,
     decl_plates: dict[str, Plate],
@@ -2179,6 +2215,7 @@ def _index_letexpr_refs_inner(
 
 
 __all__ = [
+    "argument_event_plate",
     "hoist_list_operands",
     "axis_rank",
     "build_decl_plates",

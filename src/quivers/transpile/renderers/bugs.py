@@ -84,6 +84,7 @@ from quivers.transpile.renderers._gp_bugslike import bind_kernels
 from quivers.transpile.renderers._bugs_helpers import (
     TRUNCATION_FINGERPRINT,
     CategoricalMixture,
+    argument_event_plate,
     categorical_mixture,
     factor_axis_sizes,
     factor_cells,
@@ -2229,6 +2230,13 @@ class BUGSRenderer(RendererBase):
            event dim).
         """
         decl_plate = ctx.decl_plates.get(ref.name)
+        if decl_plate is not None and not ref.indices and receiver_event_rank > 0:
+            enclosing = ctx.enclosing_plate
+            loop_dims = () if enclosing is None else enclosing.batch_dims
+            loop_axes = frozenset(str(dim.name) for dim in loop_dims)
+            decl_plate = argument_event_plate(
+                decl_plate, receiver_event_rank, loop_axes
+            )
         # Decide whether the reference is "scalar-into-vector" (the
         # referenced var has no declared event_dims AND no
         # batch_dims; the receiver expects a vector). Emit

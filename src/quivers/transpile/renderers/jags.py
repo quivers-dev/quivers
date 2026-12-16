@@ -61,6 +61,7 @@ from quivers.transpile.renderers._gp_bugslike import bind_kernels
 from quivers.transpile.renderers._bugs_helpers import (
     SQRT_TWO_PI,
     TRUNCATION_FINGERPRINT,
+    argument_event_plate,
     beta_binomial_log_pmf,
     build_decl_plates,
     bernoulli_logit_log_pmf,
@@ -109,7 +110,7 @@ from quivers.transpile.renderers._base import (
     reorder_weibull_args,
 )
 from quivers.transpile.renderers._qiec import render_computations_static
-from quivers.transpile.renderers._rows import scalar_parameter, visited_position
+from quivers.transpile.renderers._rows import parameter_rank, visited_position
 
 
 #: The backend key consulted in
@@ -1523,20 +1524,18 @@ class JAGSRenderer(RendererBase):
             **meta.arg_aliases.get(_BACKEND, {}),
             **_FAMILY_ALIAS_OVERRIDE.get(family, {}),
         }
-        renamed_pairs: list[tuple[str, IRArg]] = []
-        scalar_slots: list[bool] = []
+        renamed: list[tuple[str, IRArg, int | None]] = []
         for arg_name, arg in zip(arg_names, args, strict=False):
             emitted_name = aliases.get(arg_name, arg_name)
             transform = _alias_transform_for(family, emitted_name)
             if transform is not None and emitted_name != arg_name:
                 arg = IRArgTransform(inner=arg, transform=transform)
-            renamed_pairs.append((emitted_name, arg))
-            scalar_slots.append(scalar_parameter(family, arg_name))
+            renamed.append((emitted_name, arg, parameter_rank(family, arg_name)))
 
         # Append the trailing `df` argument for families whose JAGS
         # target is `dt(mu, tau, k)`. Cauchy / HalfCauchy fix k = 1.
         if family in _APPEND_DF_ONE:
-            renamed_pairs.append(("df", IRArgNumber(value=1.0)))
+            renamed.append(("df", IRArgNumber(value=1.0), None))
 
         # Split the site's event dims into the family's own event
         # shape and the residual axes that merely replicate it. A
@@ -1574,17 +1573,18 @@ class JAGSRenderer(RendererBase):
         # (the appended event-range sentinels are not themselves latents).
         rewritten_args = tuple(
             (
-                n,
+                parameter,
                 _rewrite_arg(
                     ctx,
-                    a,
+                    arg,
                     batch_loop_names,
                     axis_to_lv,
                     via,
-                    scalar_slot=position < len(scalar_slots) and scalar_slots[position],
+                    scalar_slot=rank == 0,
+                    receiver_event_rank=rank or 0,
                 ),
             )
-            for position, (n, a) in enumerate(renamed_pairs)
+            for parameter, arg, rank in renamed
         )
 
         sr = self._build_stochastic_relation(
@@ -3268,6 +3268,7 @@ def _rewrite_arg(
     via: str | None,
     *,
     scalar_slot: bool = False,
+    receiver_event_rank: int = 0,
 ) -> IRArg:
     """Thread latent loop-vars + event ranges + via index map through
     every ref nested inside `arg`.
@@ -3305,6 +3306,8 @@ def _rewrite_arg(
         The index map the site reads its groups through, if any.
     scalar_slot : bool
         Whether the argument fills a rank-0 family parameter.
+    receiver_event_rank : int
+        The event rank the family parameter consumes.
 
     Returns
     -------
@@ -3328,6 +3331,21 @@ def _rewrite_arg(
             return IRArgRef(name=arg.name, indices=new_indices)
         fallback_lv, event_dims, axes = info
         declared = ctx.decl_plates.get(arg.name)
+        if not arg.indices and declared is not None and receiver_event_rank:
+            event_plate = argument_event_plate(
+                declared, receiver_event_rank, frozenset(axis_to_lv)
+            )
+            if event_plate is not declared:
+                return IRArgRef(
+                    name=arg.name,
+                    indices=(
+                        *(
+                            IRArgRef(name=axis_to_lv[str(dim.name)])
+                            for dim in event_plate.batch_dims
+                        ),
+                        *(_event_range_ir(dim) for dim in event_plate.event_dims),
+                    ),
+                )
         if not arg.indices and declared is not None and len(axes) > 1:
             # A table over several axes: the axes the surrounding loop
             # iterates are read at its row, and the trailing ones it
