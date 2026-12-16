@@ -1377,12 +1377,20 @@ def test_rejects_position_recognises_torch_validators_by_raising_frame() -> None
     """Pinned to the installed torch: its parameter and value
     validators are `Distribution.__init__` and
     `Distribution._validate_sample`."""
-    assert rejects_position(_raised(lambda: Normal(0.0, -1.0)))
+    assert rejects_position(_raised(lambda: Normal(0.0, -1.0, validate_args=True)))
     assert rejects_position(
-        _raised(lambda: Normal(0.0, 1.0).log_prob(torch.tensor(float("nan"))))
+        _raised(
+            lambda: Normal(0.0, 1.0, validate_args=True).log_prob(
+                torch.tensor(float("nan"))
+            )
+        )
     )
     assert rejects_position(
-        _raised(lambda: Normal(torch.zeros(3), 1.0).log_prob(torch.zeros(4)))
+        _raised(
+            lambda: Normal(torch.zeros(3), 1.0, validate_args=True).log_prob(
+                torch.zeros(4)
+            )
+        )
     )
     assert rejects_position(
         _raised(lambda: torch.linalg.cholesky(torch.tensor([[1.0, 2.0], [2.0, 1.0]])))
