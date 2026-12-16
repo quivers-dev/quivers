@@ -28,6 +28,7 @@ _SOURCES = (
     "../core/_squared_product.cpp",
     "../qiec/kernels/_slope_medians.cpp",
     "../qiec/kernels/_dense_finite.cpp",
+    "../qiec/kernels/_window_indices.cpp",
 )
 _HEADERS = ("../ode/_pointwise_program.h",)
 

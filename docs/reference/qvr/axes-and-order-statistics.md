@@ -89,6 +89,24 @@ A segment reduction groups the entries of one axis by an id computed at run time
 
 `slice(x, start, length, axis=k)` keeps `length` consecutive entries from `start`. The length is static. The start is an `Int` computed at run time, or a tensor of starts of shape $S$, which yields one window per start with $S$ leading the result. `concat(a, b, ..., axis=k)` joins two to sixty-four tensors whose other extents agree, and the extents along the axis add. A `slice` whose bounds are both integer literals, and a `concat` without `axis`, keep the terms they have always had.
 
+### Ordered window reductions
+
+`ordered_window_sum(starts, stops, weights, queries, scale, low, high, held, initial, basis)` takes three real vectors over one event axis, a real query vector, three real scalars, a Boolean mode, and a real initial vector over a basis axis. The pure function `basis` maps one real lag to a vector over that basis axis. The result has the query axis followed by the basis axis.
+
+For each query $q$ and event $i$, let $u_i = (q - \mathrm{starts}_i)\times\mathrm{scale}$. In point mode (`held=false`), an event contributes $\mathrm{weights}_i\,\mathrm{basis}(u_i)$ when $\mathrm{low}\le u_i\le\mathrm{high}$. The stop column only fixes the event axis in this mode. In held mode (`held=true`), let $l_i = (q - \mathrm{stops}_i)\times\mathrm{scale}$. If $u_i > \mathrm{low}$ and $l_i < \mathrm{high}$, the event contributes its weight times the difference between `basis` at $\min(u_i,\mathrm{high})$ and at $\max(l_i,\mathrm{low})$. Pass the antiderivative as `basis` to integrate a response over a held interval. For nonnegative scale, callers can check that starts precede stops and that the support bounds are ordered before invoking the reduction.
+
+Each query starts at `initial` and adds contributions in event-axis order. The callback runs only on supported point lags or clipped held endpoints. A query with no supported events returns `initial`. The floating-point runtime differentiates the gathered values and the callback over the selected support. At a support boundary the discrete selection can change. The exact rational runtime and transpile targets refuse this builtin.
+
+```qvr
+define counts() : Real[Fin 2, Fin 1] !{} =
+    let starts = [0.0, 1.0]
+    let queries = [0.5, 1.5]
+    let constant = lag -> [1.0]
+    return ordered_window_sum(starts, starts, [2.0, 3.0], queries, 1.0, 0.0, 1.0, false, [0.0], constant)
+```
+
+`counts()` returns `[[2.0], [3.0]]`.
+
 ### Interpolation
 
 `interpolate(grid, coords, padding=p, order="linear")` reads a grid at real coordinates. The grid's first $d$ axes are sampled, where $d$ is the extent of the coordinates' last axis, and its remaining axes are carried as channels: `grid : Real[A_1, ..., A_d, C...]` and `coords : Real[P..., Fin d]` give `Real[P..., C...]`. A coordinate counts in index units, so $k$ is the $k$-th grid point. The `linear` order is the tensor-product ([multilinear](https://en.wikipedia.org/wiki/Multilinear_interpolation)) rule: with $u = \lfloor c \rfloor$ and $t = c - u$ at a point $c$,

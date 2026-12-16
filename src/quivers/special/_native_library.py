@@ -19,6 +19,17 @@ if sys.platform != "win32":
     torch_cpu = Path(torch.__file__).resolve().parent / "lib" / f"libtorch_cpu{suffix}"
     ctypes.CDLL(str(torch_cpu), mode=ctypes.RTLD_GLOBAL)
 
+
+# The stable C++ schema API first accepts tags in Torch 2.12. Define this
+# schema from Python so a Torch 2.11 recorder can still reject baking in
+# the support's data-dependent cardinality.
+torch.library.define(
+    "quivers_axis::window_indices",
+    "(Tensor starts, Tensor stops, Tensor queries, Tensor scale, Tensor low, "
+    "Tensor high, bool held) -> (Tensor, Tensor)",
+    tags=(torch.Tag.dynamic_output_shape,),
+)
+
 torch.ops.load_library(str(native_library()))
 
 

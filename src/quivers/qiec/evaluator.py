@@ -21,6 +21,7 @@ handler boundary.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from functools import cached_property, lru_cache
 from types import MappingProxyType
 import weakref
@@ -169,6 +170,7 @@ from quivers.qiec.distributions import (
 from quivers.qiec.families import FAMILIES, DistributionFamily, family
 from quivers.qiec.declared_families import DeclaredFamily
 from quivers.qiec.declared_runtime import DeclaredFamilyBackend, declared_family_table
+from quivers.qiec.elimination import free_locals
 from quivers.qiec.scope import Scope
 from quivers.qiec.tabulation import (
     SlicedSelection,
@@ -2893,8 +2895,19 @@ def _rowwise(operator: str, value: torch.Tensor) -> torch.Tensor:
     return value / value.sum(dim=-1, keepdim=True)
 
 
+@lru_cache(maxsize=128)
+def _kernel_free_locals(
+    function: Lambda, group: tuple[RecursiveBinding, ...]
+) -> frozenset[Local]:
+    """Read the captures of a function and the recursive group it can call."""
+    return frozenset(free_locals((function, *group)))
+
+
 def _map_tensors(
-    value: HeldValue, replace: Callable[[torch.Tensor], torch.Tensor]
+    value: HeldValue,
+    replace: Callable[[torch.Tensor], torch.Tensor],
+    *,
+    all_tensors: bool = False,
 ) -> HeldValue:
     """A machine value with every real or complex tensor it holds replaced.
 
@@ -2915,29 +2928,50 @@ def _map_tensors(
         The value with the replacements.
     """
     if isinstance(value, torch.Tensor):
-        if value.is_floating_point() or value.is_complex():
+        if all_tensors or value.is_floating_point() or value.is_complex():
             return replace(value)
         return value
     if isinstance(value, tuple):
-        return tuple(_map_tensors(item, replace) for item in value)
+        return tuple(
+            _map_tensors(item, replace, all_tensors=all_tensors) for item in value
+        )
     if isinstance(value, RuntimeRecord):
         return value.rebound(
-            values=tuple(_map_tensors(item, replace) for item in value.values)
+            values=tuple(
+                _map_tensors(item, replace, all_tensors=all_tensors)
+                for item in value.values
+            )
         )
     if isinstance(value, RuntimeVariant):
-        return value.rebound(payload=_map_tensors(value.payload, replace))
+        return value.rebound(
+            payload=_map_tensors(value.payload, replace, all_tensors=all_tensors)
+        )
     if isinstance(value, RuntimeConstructor):
         return value.rebound(
-            fields=tuple(_map_tensors(item, replace) for item in value.fields)
+            fields=tuple(
+                _map_tensors(item, replace, all_tensors=all_tensors)
+                for item in value.fields
+            )
         )
     if isinstance(value, RuntimeClosure):
+        environment = value.environment
+        if all_tensors:
+            free = _kernel_free_locals(value.function, value.group)
+            environment = {
+                local: item for local, item in environment.items() if local in free
+            }
         return value.rebound(
             environment={
-                local: _map_tensors(item, replace)
-                for local, item in value.environment.items()
+                local: _map_tensors(item, replace, all_tensors=all_tensors)
+                for local, item in environment.items()
             }
         )
     return value
+
+
+_CALLBACK_LITERALS: ContextVar[tuple[Evaluator, dict[LiteralValue, object]] | None] = (
+    ContextVar("qiec_callback_literals", default=None)
+)
 
 
 class _MachineFunction(QiecModel):
@@ -2957,6 +2991,7 @@ class _MachineFunction(QiecModel):
     machine: Evaluator = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     closure: RuntimeClosure = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
     held: tuple[torch.Tensor, ...] = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    all_tensors: bool = False
 
     @property
     def parameters(self) -> tuple[torch.Tensor, ...]:
@@ -2996,13 +3031,22 @@ class _MachineFunction(QiecModel):
             replacement = {
                 id(old): new for old, new in zip(self.held, parameters, strict=True)
             }
-            rebound = _map_tensors(closure, lambda tensor: replacement[id(tensor)])
+            rebound = _map_tensors(
+                closure,
+                lambda tensor: replacement[id(tensor)],
+                all_tensors=self.all_tensors,
+            )
             assert isinstance(rebound, RuntimeClosure)
             closure = rebound
         environment = closure.bindings().bind(closure.function.parameter, argument)
-        result = self.machine._drive_computation(
-            closure.function.body, environment, [], ()
-        )
+        token = _CALLBACK_LITERALS.set((self.machine, {})) if self.all_tensors else None
+        try:
+            result = self.machine._drive_computation(
+                closure.function.body, environment, [], ()
+            )
+        finally:
+            if token is not None:
+                _CALLBACK_LITERALS.reset(token)
         if not isinstance(result, torch.Tensor | tuple | RuntimeRecord):
             raise EvaluationError(
                 f"the function {closure.function.name!r} returns a value that is "
@@ -3011,7 +3055,9 @@ class _MachineFunction(QiecModel):
         return result
 
 
-def machine_function(machine: Evaluator, closure: RuntimeClosure) -> KernelFunction:
+def machine_function(
+    machine: Evaluator, closure: RuntimeClosure, *, all_tensors: bool = False
+) -> KernelFunction:
     """A closure of the machine as a kernel's function operand.
 
     Parameters
@@ -3020,6 +3066,8 @@ def machine_function(machine: Evaluator, closure: RuntimeClosure) -> KernelFunct
         The machine.
     closure : RuntimeClosure
         The function value.
+    all_tensors : bool
+        Include nonfloating captures for callbacks that replay on new inputs.
 
     Returns
     -------
@@ -3044,9 +3092,12 @@ def machine_function(machine: Evaluator, closure: RuntimeClosure) -> KernelFunct
         found.setdefault(id(tensor), tensor)
         return tensor
 
-    _map_tensors(closure, note)
+    _map_tensors(closure, note, all_tensors=all_tensors)
     return _MachineFunction(
-        machine=machine, closure=closure, held=tuple(found.values())
+        machine=machine,
+        closure=closure,
+        held=tuple(found.values()),
+        all_tensors=all_tensors,
     )
 
 
@@ -4349,7 +4400,13 @@ class Evaluator:
             return _kernel_value(
                 value,
                 tuple(
-                    self._kernel_operand(value.kernel, spec.kind, argument, environment)
+                    self._kernel_operand(
+                        value.kernel,
+                        spec.kind,
+                        argument,
+                        environment,
+                        capture_all_tensors=spec.capture_all_tensors,
+                    )
                     for spec, argument in zip(
                         kernel_spec(value.kernel).operands,
                         value.arguments,
@@ -4607,6 +4664,8 @@ class Evaluator:
         kind: str,
         argument: Value,
         environment: Mapping[Local, object],
+        *,
+        capture_all_tensors: bool = False,
     ) -> KernelOperand:
         """Evaluate one operand of a tensor kernel as its declaration reads it.
 
@@ -4621,6 +4680,8 @@ class Evaluator:
             The operand.
         environment : Mapping[Local, object]
             Values in scope.
+        capture_all_tensors : bool
+            Include nonfloating tensor captures when preparing a function.
 
         Returns
         -------
@@ -4637,7 +4698,7 @@ class Evaluator:
         if kind == "function":
             if not isinstance(held, RuntimeClosure):
                 raise EvaluationError(f"{kernel} takes a function value here")
-            return machine_function(self, held)
+            return machine_function(self, held, all_tensors=capture_all_tensors)
         if kind == "structure":
             if not isinstance(held, torch.Tensor | tuple | RuntimeRecord):
                 raise EvaluationError(
@@ -5557,10 +5618,12 @@ class Evaluator:
         """
         if number_kind(value.type) is None:
             return value.value
-        cached = self._literals.get(value)
+        scope = _CALLBACK_LITERALS.get()
+        cache = scope[1] if scope is not None and scope[0] is self else self._literals
+        cached = cache.get(value)
         if cached is None:
             cached = machine_value(value.type, value.value, self.numbers)
-            self._literals[value] = cached
+            cache[value] = cached
         return cached
 
     def _validate_handler_manifest(self, manifest: HandlerManifest) -> None:

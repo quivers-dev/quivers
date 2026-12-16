@@ -23,6 +23,7 @@ from quivers.qiec.kernels import (
     spectral,
     statespace,
     structured,
+    windows,
 )
 from quivers.qiec.kernels.axis import AXIS_FORMS, axis_kernel_name
 from quivers.qiec.kernels.clusters import label_components
@@ -38,6 +39,7 @@ _CATALOGUES: tuple[tuple[TensorKernelSpec, ...], ...] = (
     spectral.KERNELS,
     statespace.KERNELS,
     structured.KERNELS,
+    windows.KERNELS,
 )
 
 

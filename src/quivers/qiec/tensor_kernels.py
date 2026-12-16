@@ -146,6 +146,8 @@ class OperandSpec(QiecModel):
         [`KernelFunction`][quivers.qiec.kernel_functions.KernelFunction];
         or a value of any first-order type, a tensor or a record or
         product of them (``"structure"``), as the runtime holds it.
+    capture_all_tensors
+        Whether the callback names nonfloating captures as replay inputs too.
     expects
         For a function operand, the function type the call needs, given
         the call's typing: the types of the other operands in declared
@@ -160,6 +162,7 @@ class OperandSpec(QiecModel):
     name: str
     optional: bool = False
     kind: OperandKind = "tensor"
+    capture_all_tensors: bool = False
     expects: Callable[[KernelTyping], TypeExpr] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
