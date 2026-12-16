@@ -145,6 +145,7 @@ BINDER_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("let_factor_binder", "var"),
         ("let_axis_binder", "name"),
         ("program_decl", "params"),
+        ("experiment_null", "element"),
         ("program_spec", "params"),
         ("typed_program_param", "name"),
         ("sample_step", "vars"),
@@ -244,6 +245,8 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("experiment_fix", "value"),
         ("experiment_sweep", "name"),
         ("experiment_infer", "method"),
+        ("experiment_evidence", "estimator"),
+        ("experiment_null", "name"),
         # A typed hole's name names the hole, not anything in scope.
         ("let_hole", "name"),
         ("qiec_type_hole", "name"),
@@ -595,6 +598,7 @@ TREE_SCOPES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "object_term_abstraction": (frozenset({"names"}), frozenset({"body"})),
     "qiec_binder_pattern": (frozenset({"binders"}), frozenset({"body"})),
     "marginalize_step": (frozenset({"var"}), frozenset({"scope"})),
+    "experiment_null": (frozenset({"element"}), frozenset({"value", "first"})),
 }
 """Nodes whose binders (found in the first fields) are visible in the subtrees
 of the second fields only."""
@@ -1532,6 +1536,8 @@ class _Walk:
                 if self.tree.kind(child) == "experiment_let":
                     self.visit(child, running, exported=exported)
                     running |= self.field_binders(child, frozenset({"binder"}))
+                elif self.tree.kind(child) == "experiment_null":
+                    self.visit(child, running, exported=exported)
                 else:
                     self.visit(child, env, exported=exported)
             return
