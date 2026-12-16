@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import cache
+from typing import cast
+
 import torch
 from torch.overrides import _get_current_function_mode_stack
 from torch.utils._python_dispatch import _get_current_dispatch_mode_stack
@@ -49,3 +53,42 @@ def native_modes() -> bool:
             isinstance(mode, _Recorder) for mode in _get_current_function_mode_stack()
         )
     )
+
+
+type FiniteState = Callable[[torch.Tensor], bool | None]
+"""A CPU finiteness predicate, or ``None`` for an unsupported operand."""
+
+type SmallErrorRatio = Callable[
+    [torch.Tensor, torch.Tensor, torch.Tensor, float, float], float | None
+]
+"""A CPU scaled RMS error, or ``None`` for an unsupported operand."""
+
+
+@cache
+def finite_state_cpu() -> FiniteState:
+    """Return the stable-ABI CPU predicate for a contiguous binary64 state.
+
+    Returns
+    -------
+    FiniteState
+        Whether all coordinates are finite. Other layouts and dtypes
+        return ``None`` so the solver can use its tensor predicate.
+    """
+    from quivers.special._native_library import native_operator
+
+    return cast(FiniteState, native_operator("quivers_ode", "finite_state"))
+
+
+@cache
+def small_error_ratio_cpu() -> SmallErrorRatio:
+    """Return the CPU scaled RMS error of one or two binary64 coordinates.
+
+    Returns
+    -------
+    SmallErrorRatio
+        The error ratio, a nonfinite value when the step must be rejected,
+        or ``None`` when the solver must use the tensor calculation.
+    """
+    from quivers.special._native_library import native_operator
+
+    return cast(SmallErrorRatio, native_operator("quivers_ode", "small_error_ratio"))

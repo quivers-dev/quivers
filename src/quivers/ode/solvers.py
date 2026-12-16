@@ -40,6 +40,12 @@ import didactic.api as dx
 import torch
 
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
+from quivers.ode._native import (
+    finite_state_cpu,
+    native_modes,
+    ordinary_binary64,
+    small_error_ratio_cpu,
+)
 from quivers.ode.tableaus import (
     EXPLICIT_TABLEAUS,
     RK4,
@@ -1076,6 +1082,11 @@ def _integrate_rk4(
     # Use the integrator's computed endpoint, including its rounding.
     endpoints = (starts + widths).unbind()
     b1, b2, b3, b4 = RK4.b
+    finite = (
+        finite_state_cpu()
+        if initial.numel() <= 256 and ordinary_binary64(initial) and native_modes()
+        else None
+    )
     state = initial
     states = [initial]
     for time, midpoint, endpoint, stop, step in zip(
@@ -1091,7 +1102,13 @@ def _integrate_rk4(
         k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
         k4 = field(endpoint, state + k3 * step, parameters)
         state = state + (k1 * b1 + k2 * b2 + k3 * b3 + k4 * b4) * step
-        _check_finite(state, stop)
+        if (
+            finite is None
+            or type(state) is not torch.Tensor
+            or state.device.type != "cpu"
+            or finite(state) is not True
+        ):
+            _check_finite(state, stop)
         states.append(state)
     return torch.stack(states, dim=stack_dim)
 
@@ -1309,6 +1326,11 @@ def integrate_adaptive(
     outputs: list[torch.Tensor] = [initial]
     if count == 1:
         return initial.unsqueeze(-2)
+    small_error_ratio = (
+        small_error_ratio_cpu()
+        if initial.numel() in (1, 2) and ordinary_binary64(initial) and native_modes()
+        else None
+    )
     host_times = [float(value) for value in times.detach()]
     end = host_times[-1]
     time = host_times[0]
@@ -1372,12 +1394,21 @@ def integrate_adaptive(
             error = implicit.error
             taken = implicit
         new = taken.state
-        with torch.no_grad():
-            scale = control.atol + control.rtol * torch.maximum(
-                state.detach().abs(), new.detach().abs()
-            )
-            ratio = _norm(error.detach() / scale)
-        if not math.isfinite(ratio) or not _all_finite(new):
+        ratio: float | None = None
+        if small_error_ratio is not None and all(
+            type(tensor) is torch.Tensor and tensor.device.type == "cpu"
+            for tensor in (state, new, error)
+        ):
+            ratio = small_error_ratio(state, new, error, control.rtol, control.atol)
+        if ratio is None:
+            with torch.no_grad():
+                scale = control.atol + control.rtol * torch.maximum(
+                    state.detach().abs(), new.detach().abs()
+                )
+                ratio = _norm(error.detach() / scale)
+            if math.isfinite(ratio) and not _all_finite(new):
+                ratio = math.nan
+        if not math.isfinite(ratio):
             size = magnitude * control.min_factor
             continue
         if ratio > 1.0:

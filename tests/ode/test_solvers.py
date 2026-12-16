@@ -16,6 +16,7 @@ import pytest
 import scipy.integrate
 import torch
 
+from quivers.ode import solvers as solver_runtime
 from quivers.ode.solvers import (
     DenseLinearization,
     IntegrationAbort,
@@ -493,3 +494,74 @@ def test_singular_linearization_is_refused() -> None:
 
     method = Method(tableau=tableau, adaptive=False, substeps=1)
     assert _code(lambda: _run([0.0, 1.0], method, linear, [1.0])) == "ode:singular"
+
+
+def test_native_rk4_aborts_at_the_first_invalid_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    native = solver_runtime.finite_state_cpu()
+    checked: list[bool | None] = []
+
+    def finite(state: torch.Tensor) -> bool | None:
+        answer = native(state)
+        checked.append(answer)
+        return answer
+
+    def field(
+        time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
+    ) -> torch.Tensor:
+        fill = 0.0 if float(time) < 0.5 else math.nan
+        return torch.full_like(state, fill)
+
+    monkeypatch.setattr(solver_runtime, "finite_state_cpu", lambda: finite)
+    initial = torch.ones(2, dtype=torch.float64)
+    times = torch.tensor([0.0, 0.25, 0.5, 1.0], dtype=torch.float64)
+    method = Method(tableau=EXPLICIT_TABLEAUS["rk4"], adaptive=False)
+    with pytest.raises(IntegrationAbort, match="not finite at t = 0.5") as caught:
+        integrate(field, initial, times, (), method)
+    assert caught.value.code == "ode:non-finite"
+    assert checked == [True, False]
+
+
+@pytest.mark.parametrize("width", [1, 2])
+def test_native_adaptive_checks_preserve_trajectory_and_derivatives(
+    monkeypatch: pytest.MonkeyPatch, width: int
+) -> None:
+    native = solver_runtime.small_error_ratio_cpu()
+    calls: list[float | None] = []
+
+    def error_ratio(
+        before: torch.Tensor,
+        after: torch.Tensor,
+        error: torch.Tensor,
+        rtol: float,
+        atol: float,
+    ) -> float | None:
+        ratio = native(before, after, error, rtol, atol)
+        calls.append(ratio)
+        return ratio
+
+    def field(
+        time: torch.Tensor, state: torch.Tensor, parameters: tuple[torch.Tensor, ...]
+    ) -> torch.Tensor:
+        return time + state * (parameters[0] - state)
+
+    monkeypatch.setattr(solver_runtime, "small_error_ratio_cpu", lambda: error_ratio)
+    initial = torch.linspace(0.2, 0.3, width, dtype=torch.float64, requires_grad=True)
+    times = torch.tensor(
+        [0.5, 0.24, 0.11, -0.12], dtype=torch.float64, requires_grad=True
+    )
+    rate = torch.tensor(1.2, dtype=torch.float64, requires_grad=True)
+    method = Method(tableau=EXPLICIT_TABLEAUS["dopri5"], control=StepControl(rtol=1e-9))
+    actual = integrate(field, initial, times, (rate,), method)
+    assert calls and all(ratio is not None for ratio in calls)
+    monkeypatch.setattr(solver_runtime, "native_modes", lambda: False)
+    expected = integrate(field, initial, times, (rate,), method)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    operands = (initial, times, rate)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.square().sum(), operands),
+        torch.autograd.grad(expected.square().sum(), operands),
+        rtol=0,
+        atol=0,
+    )

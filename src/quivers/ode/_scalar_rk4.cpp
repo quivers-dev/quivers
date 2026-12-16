@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
@@ -226,14 +228,68 @@ Tensor scalar_rk4_adjoint(const Tensor& slopes, const Tensor& gradient) {
     *static_cast<double*>(result.mutable_data_ptr()) = total;
     return result;
 }
+
+bool contiguous_double(const Tensor& tensor) {
+    return tensor.scalar_type() == torch::headeronly::ScalarType::Double
+        && tensor.is_contiguous();
+}
+
+std::optional<bool> finite_state(const Tensor& state) {
+    if (!contiguous_double(state)) {
+        return std::nullopt;
+    }
+    const auto* data = state.const_data_ptr<double>();
+    const auto count = state.numel();
+    for (int64_t i = 0; i < count; ++i) {
+        if (!std::isfinite(data[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<double> small_error_ratio(
+    const Tensor& before, const Tensor& after, const Tensor& error, double rtol, double atol
+) {
+    // One or two coordinates have the same reduction order in Torch.
+    const auto count = before.numel();
+    const auto shape = before.sizes();
+    const auto compatible = [&](const Tensor& value) {
+        const auto sizes = value.sizes();
+        return contiguous_double(value)
+            && std::equal(shape.begin(), shape.end(), sizes.begin(), sizes.end());
+    };
+    if ((count != 1 && count != 2) || !contiguous_double(before)
+        || !compatible(after) || !compatible(error)) {
+        return std::nullopt;
+    }
+    const auto* start = before.const_data_ptr<double>();
+    const auto* stop = after.const_data_ptr<double>();
+    const auto* estimate = error.const_data_ptr<double>();
+    double squares = 0.0;
+    for (int64_t i = 0; i < count; ++i) {
+        if (!std::isfinite(stop[i]) || std::isnan(start[i])) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+        const double magnitude = std::max(std::abs(start[i]), std::abs(stop[i]));
+        const double scale = atol + rtol * magnitude;
+        const double scaled = estimate[i] / scale;
+        squares += scaled * scaled;
+    }
+    return std::sqrt(squares / static_cast<double>(count));
+}
 }  // namespace
 
 STABLE_TORCH_LIBRARY(quivers_ode, library) {
     library.def("scalar_rk4(Tensor initial, Tensor times, Tensor[] captures, int[] program, float[] constants, int result, float[] weights, bool differentiate) -> (Tensor, Tensor?, int)");
     library.def("scalar_rk4_adjoint(Tensor slopes, Tensor gradient) -> Tensor");
+    library.def("finite_state(Tensor state) -> bool?");
+    library.def("small_error_ratio(Tensor before, Tensor after, Tensor error, float rtol, float atol) -> float?");
 }
 
 STABLE_TORCH_LIBRARY_IMPL(quivers_ode, CPU, library) {
     library.impl("scalar_rk4", TORCH_BOX(&scalar_rk4));
     library.impl("scalar_rk4_adjoint", TORCH_BOX(&scalar_rk4_adjoint));
+    library.impl("finite_state", TORCH_BOX(&finite_state));
+    library.impl("small_error_ratio", TORCH_BOX(&small_error_ratio));
 }
