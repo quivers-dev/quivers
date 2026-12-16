@@ -30,13 +30,14 @@ import hashlib
 import math
 from collections import OrderedDict
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 import didactic.api as dx
 import numpy as np
-import scipy.sparse as scipy_sparse
 import torch
 from torch import Tensor
 
+from quivers._lazy import lazy_module
 from quivers._values import (
     OPAQUE_BY_IDENTITY,
     OPAQUE_BY_VALUE,
@@ -44,6 +45,11 @@ from quivers._values import (
     opaque_by_value,
 )
 from quivers.core.relations.engine.interchange import array_freezer
+
+if TYPE_CHECKING:
+    import scipy.sparse as scipy_sparse
+else:
+    scipy_sparse = lazy_module("scipy.sparse")
 
 
 class SparseStructureError(ValueError):
