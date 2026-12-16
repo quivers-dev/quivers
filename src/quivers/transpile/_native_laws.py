@@ -208,6 +208,12 @@ def native_pushforward_law(
     while (parts := pushforward_parts(base, families)) is not None:
         base, inner = parts
         links = (*inner, *links)
+    contracts = tuple(_contract(module, link) for link in links)
+    for link, contract in zip(links, contracts, strict=True):
+        if contract.event_rank:
+            raise UnsupportedConstruct(
+                f"qvr-{target}", [f"pushforward:event-bijector:{link.bijector}"]
+            )
     base_contract = families[base.name]
     if base_contract.event_rank or base_contract.support in {
         "boolean",
@@ -228,7 +234,6 @@ def native_pushforward_law(
         result_type=sampleable_type(REAL),
         plate=PlateShape(),
     )
-    contracts = tuple(_contract(module, link) for link in links)
     formal_links = tuple(
         link.with_(
             arguments=_parameters(
