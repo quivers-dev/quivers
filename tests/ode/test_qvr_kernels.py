@@ -461,10 +461,33 @@ where
         atol=1e-13,
     )
 
+    call_count = len(shapes)
     with torch.no_grad():
-        forward = path(rate, times, initial)
+        forward, forward_graph = trace(path, arguments)
+        assert isinstance(forward_graph, TracedGraph), forward_graph
+        new_arguments = (rate * 0.7, times + 0.1, initial - 0.1)
+        recorded = forward_graph.replay(new_arguments)
+        assert isinstance(recorded, torch.Tensor)
+        direct = path(*new_arguments)
+    assert len(shapes) > call_count
     assert grouped[-1] is False
     torch.testing.assert_close(forward, expected, rtol=0, atol=0)
+    torch.testing.assert_close(recorded, direct, rtol=0, atol=0)
+
+    call_count = len(shapes)
+    with torch.no_grad(), torch.autograd.forward_ad.dual_level():
+        dual_rate = torch.autograd.forward_ad.make_dual(rate, torch.ones_like(rate))
+        actual_dual = path(dual_rate, times, initial)
+        expected_dual = integrate_fixed(
+            field, initial.reshape(-1), times, (dual_rate,), RK4
+        ).reshape(4, 2, 3)
+        torch.testing.assert_close(
+            torch.autograd.forward_ad.unpack_dual(actual_dual),
+            torch.autograd.forward_ad.unpack_dual(expected_dual),
+            rtol=0,
+            atol=0,
+        )
+    assert len(shapes) > call_count
 
     strided_times = torch.stack((times, times), dim=1)[:, 0]
     assert not strided_times.is_contiguous()

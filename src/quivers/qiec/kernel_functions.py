@@ -451,13 +451,14 @@ class FlatField(QiecModel):
         return _TRACED.call_flat(self, key, self._evaluate, (time, state, *parameters))
 
     def direct_tensor_field(self) -> solvers.Field | None:
-        """Prepare an already-compiled field with one-dimensional tensor layouts.
+        """Prepare an already-compiled field with compatible tensor layouts.
 
         Returns
         -------
         Callable or None
-            The direct field with the original shape checks, when both the
-            argument and result are flat tensors and the body is compiled.
+            The direct field with the original shape checks. The body
+            must be compiled, and the tensors must be flat or retain their
+            original shapes through the field call.
         """
         function = self.function
         if not (
@@ -465,12 +466,16 @@ class FlatField(QiecModel):
             and function.body_is_compiled
             and self.layout.is_tensor
             and self.output.is_tensor
-            and len(self.layout.shapes[0]) == len(self.output.shapes[0]) == 1
+            and (
+                self.shaped
+                or len(self.layout.shapes[0]) == len(self.output.shapes[0]) == 1
+            )
         ):
             return None
         input_shape = self.layout.shapes[0]
         output_shape = self.output.shapes[0]
         pack = self.output.pack
+        preserve_shape = self.shaped
         body = function.body
 
         def evaluate(
@@ -498,7 +503,8 @@ class FlatField(QiecModel):
             result = body((time, shaped), parameters)
             if isinstance(result, torch.Tensor) and result.shape == output_shape:
                 return result
-            return pack(result)
+            packed = pack(result)
+            return packed.reshape(output_shape) if preserve_shape else packed
 
         return evaluate
 

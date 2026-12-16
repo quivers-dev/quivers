@@ -538,8 +538,16 @@ def _ode(call: KernelCall) -> KernelOutput:
         )
         if shaped or group_weights:
             check_times(at)
+            stepping_field = field
+            if (
+                shaped
+                and start.numel() <= 32
+                and not torch.is_grad_enabled()
+                and native_modes()
+            ):
+                stepping_field = flat_field.direct_tensor_field() or field
             return _integrate_rk4(
-                field,
+                stepping_field,
                 start,
                 at,
                 held,
