@@ -23,7 +23,6 @@ import random
 from collections.abc import Mapping
 
 import torch
-from scipy.special import roots_legendre
 from torch.distributions import Distribution, constraints
 
 from quivers.continuous.tensor_backend import TensorBackend
@@ -583,6 +582,9 @@ class DeclaredTorchDistribution(Distribution):
         torch.Tensor
             The log mass over the batch.
         """
+
+        from scipy.special import roots_legendre
+
         t, w = roots_legendre(INTERVAL_NODES)
         u = torch.as_tensor(0.5 * (t + 1.0), dtype=lower.dtype, device=lower.device)
         weights = torch.as_tensor(0.5 * w, dtype=lower.dtype, device=lower.device)

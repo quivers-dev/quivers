@@ -38,20 +38,12 @@ refuses these kernels by name.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from collections.abc import Callable
 
-import numpy as np
 import torch
 
-from quivers.continuous import sparse as sp
-from quivers.continuous._sparse_factor import (
-    NotPositiveDefinite,
-    SingularSparseSystem,
-)
-from quivers.continuous._sparse_factor import logdet as sparse_logdet
-from quivers.continuous._sparse_factor import solve as sparse_solve
 from quivers.continuous.gmrf import GaussianMarkov
-from quivers.continuous.sparse import SparseMatrix, SparseStructureError
 from quivers.continuous.stationary import (
     ArmaSeries,
     CovarianceSeries,
@@ -80,6 +72,10 @@ from quivers.qiec.tensor_kernels import (
     tensor,
 )
 from quivers.qiec.types import BOOL, INT, REAL, IndexTerm, TypeExpr, render_static
+
+if TYPE_CHECKING:
+    from quivers.continuous.sparse import SparseMatrix
+    import numpy as np
 
 type _Rule = Callable[[KernelTyping], TypeExpr]
 type _Implementation = Callable[[KernelCall], KernelOutput]
@@ -227,6 +223,18 @@ def _matvec_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a sparse matrix operation on a vector.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The sparse pattern, weights and right-hand-side vector.
+
+        Returns
+        -------
+        TypeExpr
+            One real vector per broadcast pair of weights and input vectors.
+        """
         batch, _ = _pattern(kernel, typing, 0)
         vector_batch, (axis,) = _real(kernel, "x", typing.operands[3], 1)
         return tensor(REAL, (*broadcast_batch(kernel, batch, vector_batch), axis))
@@ -319,6 +327,18 @@ def _same_rule(kernel: str) -> _Rule:
     """
 
     def rule(typing: KernelTyping) -> TypeExpr:
+        """Type a transformation of autoregressive coefficients.
+
+        Parameters
+        ----------
+        typing : KernelTyping
+            The batch of real coefficient vectors.
+
+        Returns
+        -------
+        TypeExpr
+            The same coefficient type and axes.
+        """
         _real(kernel, "coefficients", typing.operands[0], 1)
         operand = typing.operands[0]
         assert operand is not None
@@ -460,6 +480,11 @@ def _sar_density_rule(typing: KernelTyping) -> TypeExpr:
     -------
     TypeExpr
         The log densities' type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the spatial weight matrix carries batch axes.
     """
     kernel = "sar_log_density"
     batch, (axis,) = _real(kernel, "residual", typing.operands[0], 1)
@@ -521,6 +546,11 @@ def _spectral_rule(typing: KernelTyping) -> TypeExpr:
     -------
     TypeExpr
         The log spectral densities' type.
+
+    Raises
+    ------
+    KernelTypeError
+        If the frequencies are a batch of vectors instead of one vector.
     """
     kernel = "arma_log_spectral_density"
     batch = _arma_batch(kernel, typing, 0)
@@ -646,6 +676,10 @@ def _matrix(kernel: str, call: KernelCall, first: int, order: int) -> SparseMatr
     KernelAbort
         If an index is outside the matrix or not a whole number.
     """
+
+    from quivers.continuous.sparse import SparseStructureError
+    from quivers.continuous import sparse as sp
+
     values = _real_operand(call, first + 2)
     try:
         return sp.sparse_coo(
@@ -675,6 +709,10 @@ def _guarded(kernel: str, compute: Callable[[], torch.Tensor]) -> torch.Tensor:
     SingularSystem
         If a factorization fails.
     """
+
+    from quivers.continuous._sparse_factor import NotPositiveDefinite
+    from quivers.continuous._sparse_factor import SingularSparseSystem
+
     try:
         return compute()
     except NotPositiveDefinite as error:
@@ -698,6 +736,9 @@ def _matvec(call: KernelCall) -> torch.Tensor:
     torch.Tensor
         The products.
     """
+
+    from quivers.continuous import sparse as sp
+
     vector = _real_operand(call, 3)
     return sp.matvec(_matrix("sparse_matvec", call, 0, vector.shape[-1]), vector)
 
@@ -715,6 +756,9 @@ def _quadratic(call: KernelCall) -> torch.Tensor:
     torch.Tensor
         The quadratic forms.
     """
+
+    from quivers.continuous import sparse as sp
+
     vector = _real_operand(call, 3)
     matrix = _matrix("sparse_quadratic_form", call, 0, vector.shape[-1])
     return sp.quadratic_form(matrix, vector)
@@ -733,6 +777,9 @@ def _solve(call: KernelCall) -> torch.Tensor:
     torch.Tensor
         The solutions.
     """
+
+    from quivers.continuous._sparse_factor import solve as sparse_solve
+
     rhs = _real_operand(call, 3)
     matrix = _matrix("sparse_solve", call, 0, rhs.shape[-1])
     positive = bool(call.options["positive_definite"])
@@ -754,6 +801,9 @@ def _logdet(call: KernelCall) -> torch.Tensor:
     torch.Tensor
         The log determinants.
     """
+
+    from quivers.continuous._sparse_factor import logdet as sparse_logdet
+
     matrix = _matrix("sparse_logdet", call, 0, int(call.options["order"]))
     return _guarded("sparse_logdet", lambda: sparse_logdet(matrix))
 
@@ -894,6 +944,18 @@ def _unary(function: Callable[[torch.Tensor], torch.Tensor]) -> _Implementation:
     """
 
     def implementation(call: KernelCall) -> torch.Tensor:
+        """Apply the structured transform along the coefficient axis.
+
+        Parameters
+        ----------
+        call : KernelCall
+            The real input coefficient vectors.
+
+        Returns
+        -------
+        torch.Tensor
+            The transformed coefficients at each batch position.
+        """
         return function(_real_operand(call, 0))
 
     return implementation

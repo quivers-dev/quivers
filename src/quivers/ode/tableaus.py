@@ -39,7 +39,6 @@ from __future__ import annotations
 from fractions import Fraction
 
 import didactic.api as dx
-import numpy as np
 
 from quivers._values import OPAQUE_BY_VALUE
 
@@ -440,9 +439,10 @@ def _quartic_interpolant(
         # a2 + a3 + a4 = end - a1
         # 2 a2 + 3 a3 + 4 a4 = end_slope - a1
         # a2 / 4 + a3 / 8 + a4 / 16 = middle - a1 / 2
-        system = np.array(
-            [[1, 1, 1], [2, 3, 4], [Fraction(1, 4), Fraction(1, 8), Fraction(1, 16)]],
-            dtype=object,
+        system = (
+            (1, 1, 1),
+            (2, 3, 4),
+            (Fraction(1, 4), Fraction(1, 8), Fraction(1, 16)),
         )
         rhs = [end - start_slope, end_slope - start_slope, middle - start_slope / 2]
         solution = _solve_exact(system, rhs)
@@ -450,13 +450,15 @@ def _quartic_interpolant(
     return rows
 
 
-def _solve_exact(system: np.ndarray, rhs: list[Fraction]) -> list[Fraction]:
+def _solve_exact(
+    system: tuple[tuple[int | Fraction, ...], ...], rhs: list[Fraction]
+) -> list[Fraction]:
     """Solve a small square system exactly by Gauss-Jordan elimination.
 
     Parameters
     ----------
-    system : np.ndarray
-        The coefficients, an object array of fractions or integers.
+    system : tuple[tuple[int | Fraction, ...], ...]
+        Rows of exact coefficients.
     rhs : list[Fraction]
         The right-hand side.
 
@@ -555,10 +557,16 @@ def _expanded(*factors: list[float]) -> list[float]:
     list[float]
         The product's coefficients, constant term first.
     """
-    product = np.array([1.0])
+    product = [1.0]
     for factor in factors:
-        product = np.polynomial.polynomial.polymul(product, np.array(factor))
-    return [float(value) for value in product]
+        coefficients = [0.0] * (len(product) + len(factor) - 1)
+        for left_degree, left in enumerate(product):
+            for right_degree, right in enumerate(factor):
+                coefficients[left_degree + right_degree] += left * right
+        while len(coefficients) > 1 and coefficients[-1] == 0.0:
+            coefficients.pop()
+        product = coefficients
+    return product
 
 
 def _tsit5_interpolant() -> list[list[float]]:

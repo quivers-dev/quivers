@@ -66,21 +66,21 @@ $I(\\omega) = |\\sum_t y_t e^{-i\\omega t}|^2 / (2\\pi n)$.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 import math
 from abc import abstractmethod
 from collections.abc import Callable
 from functools import cached_property
 
-import numpy as np
 import torch
 from torch import Tensor
 from torch.distributions import Chi2, Distribution, constraints
 
-from quivers.continuous import sparse as sp
-from quivers.continuous._host_laws import LawArgument, host_log_prob, host_sample
-from quivers.continuous._sparse_factor import logdet as sparse_logdet
-from quivers.continuous._sparse_factor import solve as sparse_solve
-from quivers.continuous.sparse import SparseMatrix
+
+if TYPE_CHECKING:
+    from quivers.continuous._host_laws import LawArgument
+    from quivers.continuous.sparse import SparseMatrix
+    import numpy as np
 
 __all__ = [
     "ArmaSeries",
@@ -441,6 +441,9 @@ def segments(length: int, first: Tensor | np.ndarray | None) -> np.ndarray:
     ValueError
         If ``first`` is not of length ``n``.
     """
+
+    import numpy as np
+
     if first is None:
         return np.zeros(length, dtype=np.int64)
     marks = np.asarray(
@@ -638,6 +641,9 @@ def _segment_counts(observed: np.ndarray, segment: np.ndarray) -> Tensor:
     torch.Tensor
         Counts ``(S,)``.
     """
+
+    import numpy as np
+
     return torch.as_tensor(
         np.bincount(segment[observed], minlength=int(segment[-1]) + 1)
     )
@@ -725,6 +731,9 @@ class _SeriesLaw(Distribution):
             Per distinct ``(observed, first)`` row, the observed mask, the
             segment indices and the flat batch members having it.
         """
+
+        import numpy as np
+
         n = self.length
         rows = (
             torch.cat([self.observed, self.first], -1).reshape(-1, 2 * n).cpu().numpy()
@@ -862,6 +871,9 @@ class _SeriesLaw(Distribution):
         torch.Tensor
             The pieces concatenated along axis 1 in flat batch order.
         """
+
+        import numpy as np
+
         if len(self._patterns) == 1:
             observed, segment, member = self._patterns[0]
             index = torch.as_tensor(member, device=device)
@@ -895,6 +907,9 @@ class _SeriesLaw(Distribution):
         ValueError
             If the series has the wrong length.
         """
+
+        from quivers.continuous._host_laws import host_log_prob
+
         n = self.length
         if value.dim() < 1 or value.shape[-1] != n:
             raise ValueError(
@@ -952,6 +967,9 @@ class _SeriesLaw(Distribution):
         torch.Tensor
             ``(*sample_shape, *batch, n)``.
         """
+
+        from quivers.continuous._host_laws import host_sample
+
         return host_sample(type(self), self._arguments, torch.Size(sample_shape))
 
     def _host_sample(self, sample_shape: torch.Size) -> Tensor:
@@ -1009,6 +1027,9 @@ def _autoregressive_terms(
     tuple[torch.Tensor, torch.Tensor]
         ``log det Sigma_s`` and ``delta_s``, each ``(count, b, S)``.
     """
+
+    import numpy as np
+
     p = ar.shape[-1]
     n, device = segment.size, value.device
     segment_count = int(segment[-1]) + 1
@@ -1091,6 +1112,9 @@ def _kalman_terms(
     tuple[torch.Tensor, torch.Tensor]
         ``log det Sigma_s`` and ``delta_s``, each ``(count, b, S)``.
     """
+
+    import numpy as np
+
     transition, loading = _state_space(ar, ma, scale)
     stationary = stationary_state_covariance(ar, ma, scale)
     noise = loading[..., :, None] * loading[..., None, :]
@@ -1323,6 +1347,9 @@ class ArmaSeries(_SeriesLaw):
         ValueError
             If a member's parameters are invalid.
         """
+
+        import numpy as np
+
         if not bool(parameters["valid"].all()):
             raise ValueError("cannot sample an ARMA law with invalid parameters")
         ar, ma, scale = parameters["ar"], parameters["ma"], parameters["scale"]
@@ -1506,6 +1533,9 @@ class CovarianceSeries(_SeriesLaw):
             ``(count, b)``; minus infinity where a block is not positive
             definite.
         """
+
+        import numpy as np
+
         covariance = parameters["covariance"]
         batch = residual.shape[:-1]
         log_dets, quadratics = [], []
@@ -1557,6 +1587,9 @@ class CovarianceSeries(_SeriesLaw):
         torch.Tensor
             ``(count, b, n)``.
         """
+
+        import numpy as np
+
         covariance = parameters["covariance"]
         shape = (count, covariance.shape[0])
         draws = covariance.new_zeros(*shape, segment.size)
@@ -1683,6 +1716,9 @@ class SarSeries(_SeriesLaw):
         SparseMatrix
             ``W`` with values ``(*batch, nnz)``.
         """
+
+        from quivers.continuous import sparse as sp
+
         weights = self._given_weights
         if weights is None:
             rows, cols, values = self._triples
@@ -1748,6 +1784,12 @@ class SarSeries(_SeriesLaw):
         torch.Tensor
             ``(count, b)``.
         """
+
+        import numpy as np
+        from quivers.continuous import sparse as sp
+        from quivers.continuous._sparse_factor import logdet as sparse_logdet
+        from quivers.continuous._sparse_factor import solve as sparse_solve
+
         weights = self.weights.with_values(parameters["weights"])
         precision = _sar_precision(weights, parameters["rho"], parameters["scale"])
         if bool(observed.all()):
@@ -1791,6 +1833,9 @@ class SarSeries(_SeriesLaw):
         torch.Tensor
             ``(count, b, n)``.
         """
+
+        from quivers.continuous._sparse_factor import solve as sparse_solve
+
         weights = self.weights.with_values(parameters["weights"])
         scale = parameters["scale"]
         noise = torch.randn(
@@ -1816,6 +1861,9 @@ def _sar_operator(weights: SparseMatrix, rho: Tensor) -> SparseMatrix:
     SparseMatrix
         The operator.
     """
+
+    from quivers.continuous import sparse as sp
+
     return sp.add_diagonal(sp.scale(weights, -rho), 1.0)
 
 
@@ -1834,6 +1882,9 @@ def _sar_precision(weights: SparseMatrix, rho: Tensor, scale: Tensor) -> SparseM
     SparseMatrix
         The precision.
     """
+
+    from quivers.continuous import sparse as sp
+
     operator = _sar_operator(weights, rho)
     product = sp.sparse_product(sp.transpose(operator), operator)
     return sp.scale(product, scale.square().reciprocal())

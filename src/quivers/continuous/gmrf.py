@@ -56,24 +56,17 @@ from __future__ import annotations
 
 import math
 from functools import cached_property
-from typing import cast
+from typing import cast, TYPE_CHECKING
 
-import numpy as np
-import scipy.linalg as scipy_dense
 import torch
 import torch.distributions as D
 from torch import Tensor
 from torch.distributions import constraints
 
-from quivers.continuous import sparse as sp
-from quivers.continuous._host_laws import LawArgument, host_log_prob, host_sample
-from quivers.continuous._sparse_factor import (
-    factor_symmetric,
-    logdet,
-    solve,
-    solve_columns,
-)
-from quivers.continuous.sparse import SparseMatrix, SparseStructureError
+
+if TYPE_CHECKING:
+    from quivers.continuous._host_laws import LawArgument
+    from quivers.continuous.sparse import SparseMatrix
 
 _LOG_2PI = math.log(2.0 * math.pi)
 
@@ -100,6 +93,10 @@ def _pivot_indices(null_space: Tensor) -> tuple[int, ...]:
     ValueError
         If the basis does not have full column rank.
     """
+
+    import numpy as np
+    import scipy.linalg as scipy_dense
+
     basis = null_space.detach().to(device="cpu", dtype=torch.float64).numpy()
     _, triangular, pivots = cast(
         "tuple[np.ndarray, np.ndarray, np.ndarray]",
@@ -220,6 +217,8 @@ class GaussianMarkov(D.Distribution):
         values: Tensor | None = None,
         validate_args: bool | None = None,
     ) -> None:
+        from quivers.continuous.sparse import SparseStructureError
+
         n = loc.shape[-1]
         self._arguments: dict[str, LawArgument] = {
             "loc": loc,
@@ -316,6 +315,9 @@ class GaussianMarkov(D.Distribution):
         ValueError
             If the precision was given in neither form.
         """
+
+        from quivers.continuous import sparse as sp
+
         if self._given_precision is not None:
             return self._given_precision
         rows, cols, values = self._triples
@@ -345,6 +347,9 @@ class GaussianMarkov(D.Distribution):
             If the basis does not have full column rank or, under argument
             validation, the precision does not annihilate it.
         """
+
+        from quivers.continuous import sparse as sp
+
         loc = self.loc
         if self.null_space is None:
             return None, loc.new_zeros(())
@@ -441,6 +446,9 @@ class GaussianMarkov(D.Distribution):
         GaussianMarkov
             The proper field.
         """
+
+        from quivers.continuous._sparse_factor import solve
+
         return cls(
             solve(precision, shift, positive_definite=True),
             precision,
@@ -486,6 +494,10 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             Log (pseudo-)determinants of the precision batch.
         """
+
+        from quivers.continuous._sparse_factor import logdet
+        from quivers.continuous import sparse as sp
+
         if self._kept is None:
             return logdet(self.precision)
         return logdet(sp.principal_submatrix(self.precision, self._kept)) + (
@@ -505,6 +517,9 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             Log densities of shape ``(*sample, *batch)``.
         """
+
+        from quivers.continuous._host_laws import host_log_prob
+
         if self._validate_args:
             self._validate_sample(value)
         return host_log_prob(type(self), self._arguments, value)
@@ -522,6 +537,10 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             Log densities of shape ``(*sample, *batch)``.
         """
+
+        from quivers.continuous._sparse_factor import solve_columns
+        from quivers.continuous import sparse as sp
+
         residual = value - self.loc
         quadratic = sp.quadratic_form(self.precision, residual)
         # The unconditioned density of a constrained field has full rank; the
@@ -561,6 +580,9 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             ``x - Q^{-1} A^T (A Q^{-1} A^T)^{-1} (A x - e)``.
         """
+
+        from quivers.continuous._sparse_factor import solve_columns
+
         matrix = self.constraint_matrix
         value = self.constraint_value
         if matrix is None or value is None:
@@ -587,6 +609,9 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             Draws of shape ``(*sample_shape, *batch, n)``, without gradient.
         """
+
+        from quivers.continuous._host_laws import host_sample
+
         return host_sample(type(self), self._arguments, torch.Size(sample_shape))
 
     def _host_sample(self, sample_shape: torch.Size) -> Tensor:
@@ -602,6 +627,11 @@ class GaussianMarkov(D.Distribution):
         torch.Tensor
             Draws of shape ``(*sample_shape, *batch, n)``, without gradient.
         """
+
+        from quivers.continuous._sparse_factor import factor_symmetric
+        import numpy as np
+        from quivers.continuous import sparse as sp
+
         n = self.event_shape[0]
         count = int(math.prod(sample_shape))
         precision = self.precision
@@ -649,6 +679,9 @@ class GaussianMarkov(D.Distribution):
             ``S = A Q^{-1} A^T``, the pseudo-determinant of the conditional
             covariance is ``det(A A^T) / (det Q det S)``.
         """
+
+        from quivers.continuous._sparse_factor import solve_columns
+
         base = 0.5 * self.rank * (1.0 + _LOG_2PI) - 0.5 * self.log_determinant()
         if self.constraint_matrix is None:
             return base
