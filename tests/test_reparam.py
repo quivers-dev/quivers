@@ -24,7 +24,6 @@ from quivers.effects.reparam import (
     ConjugateReparam,
     LocScaleReparam,
     NeuTraReparam,
-    Reparam,
     ReparamOrchestrator,
     SiteRequest,
     TransformReparam,
@@ -91,12 +90,9 @@ class TestLocScaleReparam:
         # reparam should score z under Normal(loc, scale) directly.
         torch.manual_seed(1)
 
-        class _Preset(Reparam):
-            def apply(self, site: SiteRequest) -> tuple[torch.Tensor, torch.Tensor]:
-                return LocScaleReparam().apply(site.with_value(z_val))
-
-        with reparam({"z": _Preset()}):
-            tr_rep = trace(prog, x)
+        with reparam({"z": LocScaleReparam()}):
+            tr_rep = trace(prog, x, observations={"z": z_val})
+        torch.testing.assert_close(tr_rep.sites["z"].value, z_val)
 
         # Both should equal `morph.log_prob(x, z_val)` for the prior.
         prior = tr_ref.sites["z"].morphism

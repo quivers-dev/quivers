@@ -93,12 +93,13 @@ class LocScaleReparam(Reparam):
         # non-centred rewrite.
         effective = scale.pow(self.centered)
         base_scale = scale / effective
-        if site.given is None:
+        given = site.given if site.given is not None else site.observation
+        if given is None:
             eps = torch.randn_like(loc)
             y_raw = effective * eps
             y = loc + base_scale * y_raw
         else:
-            y = site.given
+            y = given
         residual = (y - loc) / scale
         log_p = -0.5 * residual.pow(2) - scale.log() - 0.5 * math.log(2 * math.pi)
         return y, log_p.sum(dim=-1)
