@@ -19,7 +19,6 @@ import inspect
 import math
 import re
 from collections.abc import Callable
-from typing import Literal
 
 import didactic.api as dx
 import torch
@@ -217,53 +216,9 @@ _BRACKET_INDICES_RE = re.compile(r"\[([^\]]+)\]")
 # ---------------------------------------------------------------------------
 
 
-class _ParamHead(dx.Model):
-    """One family argument read off a row of the parameter map.
-
-    Head `k` of a family whose codomain is `d` wide reads columns
-    ``k * d .. k * d + d`` of the map's output row. `transform` names
-    what the runtime applies to the raw column before the family sees
-    it:
-
-    * ``identity``: the column is the argument
-      (`ConditionalNormal`'s `loc`).
-    * ``exp_floor``: the column is a log-parameter, exponentiated and
-      floored at [`EPS`][quivers.core._util.EPS]
-      (`ConditionalNormal`'s `scale`, whose runtime spelling is
-      ``log_sigma.exp().clamp(min=EPS)``).
-    """
-
-    arg_name: str
-    transform: Literal["identity", "exp_floor"]
-
-
-#: Families whose conditional runtime class reads its arguments off a
-#: parameter-map row, in the family's canonical argument order. A
-#: family absent from this table keeps whatever arguments its
-#: declaration and option block supply, which is what the emission has
-#: always done; see the module note above for why the table is not
-#: simply every conditional family.
-_CONDITIONAL_HEADS: dict[str, tuple[_ParamHead, ...]] = {
-    "Normal": (
-        _ParamHead(arg_name="loc", transform="identity"),
-        _ParamHead(arg_name="scale", transform="exp_floor"),
-    ),
-}
-
-
 def _param_map_weight_name(morphism: str) -> str:
     """Wire name of a morphism's parameter-map weight."""
     return f"{morphism}_param_weight"
-
-
-def _head_binding_name(site: str, head: _ParamHead) -> str:
-    """Wire name of the deterministic binding carrying one head."""
-    return f"{site}_{head.arg_name}"
-
-
-def _head_raw_binding_name(site: str, head: _ParamHead) -> str:
-    """Wire name of the pre-floor binding of an ``exp_floor`` head."""
-    return f"{site}_{head.arg_name}_raw"
 
 
 def _collect_step_names(steps: tuple[ProgramStep, ...], names: set[str]) -> None:
@@ -1441,8 +1396,21 @@ def _make_sentinel(
     if key in ctx.sentinel_cache:
         return ctx.sentinel_cache[key]
     expected_shapes = _expected_arg_shapes(meta, len(args), arg_names)
+    record = FAMILIES.get(meta.qvr_name)
+    positive = (
+        frozenset(p.name for p in record.parameters if p.constraint == "positive")
+        if record is not None
+        else frozenset()
+    )
+    parameters = arg_names or _ctor_param_names(meta.distribution_class)
     sentinel_args = tuple(
-        _arg_to_tensor(a, ctx, expected_shapes[i]) for i, a in enumerate(args)
+        _arg_to_tensor(
+            arg,
+            ctx,
+            expected_shapes[index],
+            positive_scalar=index < len(parameters) and parameters[index] in positive,
+        )
+        for index, arg in enumerate(args)
     )
     try:
         if arg_names:
@@ -1662,7 +1630,11 @@ def _constraint_default_shape(constraint: Constraint) -> tuple[int, ...]:
 
 
 def _arg_to_tensor(
-    arg: IRArg, ctx: _LowerCtx, expected_shape: tuple[int, ...]
+    arg: IRArg,
+    ctx: _LowerCtx,
+    expected_shape: tuple[int, ...],
+    *,
+    positive_scalar: bool = False,
 ) -> torch.Tensor | torch.distributions.Distribution:
     """Materialise a placeholder argument for one IR arg.
 
@@ -1671,6 +1643,28 @@ def _arg_to_tensor(
     `torch.distributions.Distribution` so wrapper families that
     accept a base distribution (e.g. `Truncated(base, ...)`) get a
     valid first positional.
+
+    Parameters
+    ----------
+    arg
+        The argument to represent.
+    ctx
+        The morphisms and distribution sentinels available to the lowerer.
+    expected_shape
+        The representation's default tensor shape.
+    positive_scalar
+        Whether the family constrains a scalar reference to be positive.
+
+    Returns
+    -------
+    torch.Tensor or torch.distributions.Distribution
+        The literal or a placeholder that lets the constructor report its
+        support and argument constraints.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the argument has no sentinel representation.
     """
     if isinstance(arg, IRArgNumber):
         if expected_shape:
@@ -1681,7 +1675,7 @@ def _arg_to_tensor(
             # For simplex-shaped expectations pad with a uniform mass
             # so the constraint check succeeds.
             return _shape_default_tensor(expected_shape)
-        return torch.zeros((), dtype=torch.float32)
+        return torch.tensor(1.0 if positive_scalar else 0.0, dtype=torch.float32)
     if isinstance(arg, IRArgBroadcast):
         return torch.zeros(arg.target_shape, dtype=torch.float32)
     if isinstance(arg, IRArgList):

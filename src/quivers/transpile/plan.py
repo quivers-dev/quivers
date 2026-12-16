@@ -188,6 +188,7 @@ from quivers.transpile.ir import (
     CSIntegerInterval,
     CSNonnegativeInteger,
     CSPositive,
+    CSPositiveDefinite,
     CSReal,
     ConstraintSpec,
     Dim,
@@ -222,15 +223,12 @@ from quivers.transpile.ir import (
 from quivers.transpile.lower import (
     _DATA_CONSTRAINT_FACTORY,
     _LowerCtx,
-    _ParamHead,
     _apply_declared_bounds,
     _arg_names_for,
     _codomain_alphabet,
     _wrap_for_constraint,
     axis_shape,
     _floor_expr,
-    _head_binding_name,
-    _head_raw_binding_name,
     _resolve_arg_constraints,
     _resolve_support,
     _retarget_alphabet_arg,
@@ -2005,7 +2003,8 @@ class _ProgramWalk:
         )
         named = {name: value for name, value in distribution.arguments}
         self.via = via
-        if meta.structured_lowering is not None and _structured(distribution, meta):
+        lowering = meta.structured_lowering
+        if lowering is not None and lowering.always_apply:
             args, arg_names = self._structured_args(distribution, site, plate)
         else:
             args, arg_names = self._arguments(distribution, site, plate, meta, morphism)
@@ -2147,7 +2146,7 @@ class _ProgramWalk:
         for name, value in distribution.arguments:
             pre.append(self._arg(value, site, name, plate, morphism))
             names.append(name)
-            self._tensor_parameter_input(distribution.name, name, value)
+            self._tensor_parameter_input(meta, name, value, plate)
         if distribution.name in _FACTOR_FAMILIES and "scale_tril" in names:
             self._factor_scale(distribution.name, pre, names)
         if distribution.name == "MatrixNormal":
@@ -2265,7 +2264,7 @@ class _ProgramWalk:
         return args, arg_names
 
     def _tensor_parameter_input(
-        self, family: str, parameter: str, value: Value
+        self, meta: FamilyMeta, parameter: str, value: Value, plate: Plate
     ) -> None:
         """Declare a host tensor filling a family's whole tensor parameter.
 
@@ -2276,14 +2275,16 @@ class _ProgramWalk:
 
         Parameters
         ----------
-        family : str
-            The family.
+        meta : FamilyMeta
+            The family's transpile metadata.
         parameter : str
             The family parameter the value fills.
         value : Value
             The value.
+        plate : Plate
+            The sample's axes, including any explicit event axes.
         """
-        record = FAMILIES.get(family)
+        record = FAMILIES.get(meta.qvr_name)
         if not isinstance(value, Var) or record is None:
             return
         datum = self.data_parameters.get(value.local.name)
@@ -2297,9 +2298,29 @@ class _ProgramWalk:
         dims = _typed_dims(datum.type, datum.axes)
         if len(dims) != record.parameter(parameter).rank:
             return
-        self.structured_inputs.setdefault(
-            datum.name, (CSReal(), Plate(event_dims=dims, batch_dims=()))
+        lowering = meta.structured_lowering
+        declared = next(
+            (
+                spec
+                for spec in (() if lowering is None else lowering.args)
+                if isinstance(spec, StructuredDataArg) and spec.arg_name == parameter
+            ),
+            None,
         )
+        if declared is None:
+            self.structured_inputs.setdefault(
+                datum.name, (CSReal(), Plate(event_dims=dims, batch_dims=()))
+            )
+            return
+        if meta.event_rank and len(plate.event_dims) >= meta.event_rank:
+            axes = plate.event_dims[-meta.event_rank :]
+            dims = tuple(axes[position] for position in declared.axis_indices)
+        existing = self.structured_inputs.get(datum.name)
+        if existing is None or not isinstance(existing[0], CSPositiveDefinite):
+            self.structured_inputs[datum.name] = (
+                _DATA_CONSTRAINT_FACTORY[declared.constraint_kind](),
+                Plate(event_dims=dims, batch_dims=()),
+            )
 
     def _inverse_wishart_scale(self, pre: list[IRArg], names: list[str]) -> None:
         """Hand an inverse Wishart's scale to the target as it reads it.
@@ -2725,11 +2746,7 @@ class _ProgramWalk:
                 batch_dims=(_dim(bias_shape[1][0], f"{morphism}_param_row"),),
             )
         transform = value.transform
-        param_head = _ParamHead(
-            arg_name=head,
-            transform="exp_floor" if transform == "exp_floor" else "identity",
-        )
-        name = _head_binding_name(site, param_head)
+        name = f"{site}_{head}"
         if transform == "identity":
             self.head_nodes.append(
                 IRDeterministic(
@@ -2752,7 +2769,7 @@ class _ProgramWalk:
                 f"qvr-{self.planner.target}",
                 [f"param-source:linear:transform:{transform}:{morphism}"],
             )
-        raw = _head_raw_binding_name(site, param_head)
+        raw = f"{name}_raw"
         axis = plate.batch_dims[-1] if plate.batch_dims else None
         axis_name = axis.name if isinstance(axis, DimStatic) else morphism
         self.head_nodes.append(
@@ -2794,12 +2811,7 @@ class _ProgramWalk:
     def _structured_args(
         self, distribution: DistributionValue, site: str, plate: Plate
     ) -> tuple[tuple[IRArg, ...], tuple[str, ...]]:
-        """The wire arguments of a structured family.
-
-        A Gaussian process reads its mean as one literal and its
-        covariance as a kernel argument; a multivariate or matrix
-        normal reads its location and its scale factors as references
-        to the inputs the construction names.
+        """Build the wire arguments a family's structured recipe declares.
 
         Parameters
         ----------
@@ -2838,12 +2850,8 @@ class _ProgramWalk:
                     [f"family:{distribution.name}:structured_arg:{arg_name}"],
                 )
             arg = self._arg(value, site, arg_name, plate, "")
-            if isinstance(spec, StructuredDataArg) and isinstance(arg, IRArgRef):
-                dims = tuple(plate.event_dims[i] for i in spec.axis_indices)
-                self.structured_inputs[arg.name] = (
-                    _DATA_CONSTRAINT_FACTORY[spec.constraint_kind](),
-                    Plate(event_dims=dims, batch_dims=()),
-                )
+            if isinstance(spec, StructuredDataArg):
+                self._tensor_parameter_input(meta, arg_name, value, plate)
             args.append(arg)
             names.append(arg_name)
         return tuple(args), tuple(names)
@@ -3786,46 +3794,6 @@ def _unit_axis_source(value: Value) -> Value:
 _SAMPLE_EVENT_FAMILIES: frozenset[str] = frozenset(
     {"MultivariateNormal", "LowRankMVN", "Wishart", "GP"}
 )
-
-
-def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
-    """Whether a construction is a structured family's.
-
-    A Gaussian process builds its covariance as a kernel argument from
-    its length scale, amplitude and inputs, so its lowering always
-    applies; a multivariate or matrix normal drawn through a morphism reads its
-    location and scale from inputs the elaboration names after the
-    family's structured arguments. A multivariate normal whose source
-    writes its own arguments under another parameterization, such as a
-    ``scale_tril`` factor, is an ordinary family call.
-
-    Parameters
-    ----------
-    distribution : DistributionValue
-        The construction.
-    meta : FamilyMeta
-        The family's transpile metadata.
-
-    Returns
-    -------
-    bool
-        ``True`` when the family's lowering always applies, or the
-        family reads its factors structurally and the construction
-        supplies every structured argument by name.
-    """
-    lowering = meta.structured_lowering
-    if lowering is None:
-        return False
-    if lowering.always_apply:
-        return True
-    if distribution.name not in ("MultivariateNormal", "MatrixNormal"):
-        return False
-    supplied = {name for name, _ in distribution.arguments}
-    return all(
-        str(spec.arg_name) in supplied
-        for spec in lowering.args
-        if isinstance(spec, StructuredDataArg)
-    )
 
 
 def _reads_affine_map(value: Value) -> bool:

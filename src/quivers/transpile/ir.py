@@ -952,25 +952,17 @@ class IRArgKernel(IRArg):
 # ---------------------------------------------------------------------------
 # Structured-args lowering metadata.
 #
-# A family whose `~ Family` clause carries no explicit arguments
-# (today: MultivariateNormal, MatrixNormal, GP) declares a
-# `StructuredSampleLowering` on its `FamilyMeta`. `Lower` walks the
-# declared `args` tuple in order, synthesising the appropriate IRArg
-# variant per spec and deriving every data-input plate from the
-# sample's event axes. The result: one uniform code path replaces
-# the per-family `_lower_sample_<family>` methods, and the
-# per-sample data-input shapes flow from declarative metadata
-# rather than family-name branches in `Lower._structured_input_specs`.
+# A family declares how its arguments map to typed inputs or
+# synthesized wire arguments in `FamilyMeta.structured_lowering`.
 # ---------------------------------------------------------------------------
 
 
 class StructuredArgSpec(dx.TaggedUnion, discriminator="kind"):
-    """One arg position in a family's structured no-args lowering."""
+    """One parameter in a family's structured argument lowering."""
 
 
 class StructuredDataArg(StructuredArgSpec):
-    """A data-input arg whose name is synthesised per sample site as
-    ``<sample_name>_<arg_name>``.
+    """The shape and constraint of a supplied tensor parameter.
 
     `axis_indices` indexes into the family's event-axis tuple to
     build the data-input plate: ``(0, 1)`` for an `event_axis_0 x
@@ -1046,18 +1038,18 @@ class OverOrCodomainAxes(EventAxisSource):
 
 
 class StructuredSampleLowering(dx.Model):
-    """How `Lower` constructs IR for a no-args `~ Family` sample.
+    """How the planner lays out the structured arguments of a family.
 
     `args` is the ordered tuple of per-position specs (each one of
     :class:`StructuredDataArg`, :class:`StructuredZeroVectorArg`, or
     :class:`StructuredKernelArg`). `event_axis_source` declares how
     to recover the sample's event axes. `sample_constraint_kind`
     selects the IR constraint on the sample itself
-    (``"real_matrix"`` or ``"real_vector"``). `always_apply` means
-    every construction of the family takes this lowering, as a family
-    whose wire arguments are built from its construction's arguments
-    needs: a Gaussian process's covariance is built from its length
-    scale, amplitude and inputs.
+    (``"real_matrix"`` or ``"real_vector"``). With `always_apply`,
+    the specification builds the wire arguments for every construction.
+    For instance, a Gaussian process's covariance is built from its
+    length scale, amplitude, and inputs. Otherwise the specification
+    constrains the tensor inputs of the selected parameterization.
     """
 
     args: tuple[StructuredArgSpec, ...]

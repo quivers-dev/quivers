@@ -448,12 +448,15 @@ _VECTOR_SOURCES: dict[str, str] = {
     ),
     "MatrixNormal": (
         "# Hand-written MatrixNormal fixture (matrix family; Kronecker covariance).\n"
-        "# ``over=[Row, Col]`` binds the two event axes to the Kronecker factors.\n"
+        "# ``over=[Row, Col]`` binds the two event axes to the Kronecker factors;\n"
+        "# the mean and the two covariance factors are the program's inputs.\n"
         "object Row : FinSet 3\n"
         "object Col : FinSet 4\n"
-        "morphism mn_kernel : Row * Col -> Row * Col [role=kernel, over=[Row, Col]] ~ MatrixNormal\n"
-        "program matrixnormal_fixture : Row * Col -> Row * Col\n"
-        "    let m <- sample mn_kernel\n"
+        "program matrixnormal_fixture(m_loc : Real[Fin Row, Fin Col], "
+        "m_row_covariance : Real[Fin Row, Fin Row], "
+        "m_col_covariance : Real[Fin Col, Fin Col]) : Row * Col -> Row * Col\n"
+        "    let m <- sample MatrixNormal(loc=m_loc, row_covariance=m_row_covariance, "
+        "col_covariance=m_col_covariance) [over=[Row, Col]]\n"
         "    return m\n"
         "export matrixnormal_fixture\n"
     ),
@@ -461,9 +464,10 @@ _VECTOR_SOURCES: dict[str, str] = {
         "# Hand-written MultivariateNormal fixture (vector family).\n"
         "object Dim : FinSet 4\n"
         "object Obs : Real 4\n"
-        "morphism mvn_kernel : Obs -> Obs [role=kernel] ~ MultivariateNormal\n"
-        "program multivariatenormal_fixture : Obs -> Obs\n"
-        "    let x <- sample mvn_kernel\n"
+        "program multivariatenormal_fixture(loc : Real[Fin Dim], "
+        "covariance : Real[Fin Dim, Fin Dim]) : Obs -> Obs\n"
+        "    let x <- sample MultivariateNormal(loc=loc, covariance_matrix=covariance) "
+        "[over=Dim]\n"
         "    return x\n"
         "export multivariatenormal_fixture\n"
     ),
