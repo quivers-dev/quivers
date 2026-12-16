@@ -9919,6 +9919,13 @@ class _ProgramsMixin:
                     l = _real_tensor(l, r)
                 if not isinstance(r, torch.Tensor):
                     r = _real_tensor(r, l)
+                # Broadcast mixed-dtype tensor scalars before the operation so
+                # PyTorch preserves their precision when it promotes the operands.
+                if l.dtype != r.dtype:
+                    if l.ndim == 0 < r.ndim:
+                        l = l.unsqueeze(0)
+                    elif r.ndim == 0 < l.ndim:
+                        r = r.unsqueeze(0)
                 return apply_operator(l, r)
 
             return _binop
