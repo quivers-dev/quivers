@@ -276,7 +276,9 @@ class ExperimentScope(ValueModel):
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     stages: tuple[PlannedPreparation, ...] = ()
-    nulls: tuple[PlannedNull, ...] = ()
+    nulls: tuple[PlannedNull, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 def check_experiment_bindings(

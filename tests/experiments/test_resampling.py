@@ -28,6 +28,7 @@ from quivers.experiments import ExperimentError, plan_experiment, run_experiment
 from quivers.incremental.store import ArtifactStore
 from quivers.inference.pathfinder import stream
 from quivers.qiec.serialization import JsonValue
+from quivers.qiec.types import REAL
 from quivers.testing.runner import run_module
 
 HEADER = """import std.resampling
@@ -318,7 +319,19 @@ experiment flipped
         {"y": [1.0, 2.0, 3.0], "z": [3.0, 2.0, 1.0]},
         {"y": "Real[Fin 3]", "z": "Real[Fin 3]"},
     )
-    first = plan_experiment(module).points[0].hash
+    plan = plan_experiment(module)
+    first = plan.points[0].hash
+    (null,) = plan.nulls
+    assert null.statistic == REAL
+    assert null.digest
+    equivalent = null.with_()
+    assert equivalent is not null and equivalent == null
+    same_plan = plan.with_(nulls=(equivalent,))
+    assert same_plan == plan and hash(same_plan) == hash(plan)
+    changed = null.with_(digest=null.digest + "updated")
+    assert changed.statistic == REAL and changed != null
+    assert plan.with_(nulls=(changed,)).nulls == (changed,)
+    assert plan.nulls == (null,)
     assert _nulls(module)["t"]["p"] == 0.125
     module.write_text(
         module.read_text().replace("null t over", "null t(draws = 7) over")

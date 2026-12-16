@@ -458,7 +458,9 @@ class ExperimentPlan(ValueModel):
         default=(), opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     evidence: tuple[PlannedEvidence, ...] = ()
-    nulls: tuple[PlannedNull, ...] = ()
+    nulls: tuple[PlannedNull, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
     def option_values(self) -> dict[str, OptionValue]:
         """The method's options as values.

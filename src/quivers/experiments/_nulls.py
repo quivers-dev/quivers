@@ -360,7 +360,7 @@ class NullLowering(ValueModel):
     computations: tuple[NamedComputation, ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
-    nulls: tuple[PlannedNull, ...]
+    nulls: tuple[PlannedNull, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
 
 class BindingLowerer(Protocol):
