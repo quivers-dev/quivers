@@ -55,6 +55,7 @@ from tests.packages._support import (  # noqa: E402
     bare_clone,
     cache_at,
     commit_all,
+    isolate_git,
     package_manifest,
     push,
     write_package,
@@ -484,9 +485,12 @@ def test_published_version_lists_expansion(
         Workspace(app).lock()
 
 
-def test_a_git_index_version_cannot_use_a_workspace(tmp_path: Path) -> None:
+def test_a_git_index_version_cannot_use_a_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from quivers.packages.release import _publishable_entry
 
+    isolate_git(monkeypatch, tmp_path)
     working = tmp_path / "w"
     write_package(
         working,
