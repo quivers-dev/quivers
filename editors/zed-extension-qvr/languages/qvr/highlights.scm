@@ -541,6 +541,7 @@
     "observation_status"
     "observation_weight"
     "odeint"
+    "ordered_window_sum"
     "outer"
     "pacf_to_ar"
     "pacf_to_ma"
