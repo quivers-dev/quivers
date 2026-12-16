@@ -210,6 +210,10 @@ program normal(mu : Complex[Fin Dim]) : One -> One
 program wishart(scale : Complex[Fin Row, Fin Col]) : One -> One
     let w <- sample ComplexWishart(df=3.5, covariance_matrix=scale) [over=[Row, Col]]
     return w
+
+program wishart_factor(scale : Complex[Fin Row, Fin Col]) : One -> One
+    let w <- sample ComplexWishart(df=3.5, scale_tril=scale) [over=[Row, Col]]
+    return w
 export normal
 """
 
@@ -251,6 +255,22 @@ def _host(value: torch.Tensor) -> tuple[_Host, ...]:
         (
             "wishart",
             {"scale": torch.tensor(_SCALE, dtype=torch.complex128)},
+            "w",
+            torch.tensor(
+                ((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5)), dtype=torch.complex128
+            ),
+            lambda: ComplexWishart(
+                torch.tensor(3.5, dtype=torch.float64),
+                covariance_matrix=torch.tensor(_SCALE, dtype=torch.complex128),
+            ),
+        ),
+        (
+            "wishart_factor",
+            {
+                "scale": torch.linalg.cholesky(
+                    torch.tensor(_SCALE, dtype=torch.complex128)
+                )
+            },
             "w",
             torch.tensor(
                 ((3.0, 0.4 + 1.1j), (0.4 - 1.1j, 2.5)), dtype=torch.complex128

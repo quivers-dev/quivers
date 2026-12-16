@@ -1,0 +1,9 @@
+object Unit : FinSet 1
+object Feature : FinSet 4
+program model : Unit -> Unit
+    let loc = [0.0, 0.0, 0.0, 0.0]
+    let observed = [true, false, true, true]
+    let first = [true, false, false, true]
+    observe z <- ArmaSeries(loc=loc, scale=1.0, ar=[0.5], ma=[0.25], white=0.5, observed=observed, first=first, df=5.0) [over=Feature]
+    return z
+export model
