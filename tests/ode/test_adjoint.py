@@ -2,7 +2,10 @@
 
 The adjoint method solves a continuous equation for the gradient, so it
 agrees with differentiating through the integrator's steps up to the
-integration tolerance; the bounds below are pinned at tight tolerances.
+integration error. The bound on their disagreement is derived from the
+tolerance (or the step) and from how much the forward and the adjoint
+flows amplify an error, measured by the Jacobian's logarithmic norms
+along the solution.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ import numpy as np
 import pytest
 import torch
 
-from quivers.ode.adjoint import odeint
+from quivers.ode.adjoint import _JointField, odeint
 from quivers.ode.solvers import IntegrationAbort, Method, StepControl, tableau_named
 
 torch.set_default_dtype(torch.float64)
@@ -46,44 +49,120 @@ def _gradients(method: Method, weights: torch.Tensor) -> tuple[torch.Tensor, ...
 _WEIGHTS = torch.arange(1.0, 7.0).unsqueeze(-1)
 
 
+_TIMES = (0.2, 3.0)
+_SUBSTEPS = 40
+_RTOL = 1e-9
+
+
+def _amplification() -> float:
+    """How much the forward and the adjoint flows grow a perturbation.
+
+    A perturbation of a solution grows at most as ``exp(mu T)`` over a
+    span ``T``, for ``mu`` the largest logarithmic norm (the top
+    eigenvalue of the symmetric part) of the Jacobian along the solution,
+    and the adjoint's at most as ``exp(mu' T)``, for ``mu'`` that of the
+    negated transpose. Both are taken over the reference solution.
+    """
+    rate, coupling = torch.tensor(2.0), torch.tensor([1.1, 0.2])
+    times = torch.linspace(*_TIMES, 400)
+    states = odeint(
+        _field,
+        torch.tensor([[1.0, 0.0], [0.5, 0.3]]),
+        times,
+        (rate, coupling),
+        Method(tableau=tableau_named("dopri5"), control=StepControl(rtol=1e-10)),
+    )
+    worst_forward = worst_adjoint = -math.inf
+    # The solution has the problems first and the times next.
+    for position, time in enumerate(times):
+        for state in states[..., position, :]:
+            jacobian = torch.autograd.functional.jacobian(
+                lambda point: _field(time, point, (rate, coupling)), state
+            )
+            symmetric = 0.5 * (jacobian + jacobian.T)
+            eigenvalues = torch.linalg.eigvalsh(symmetric)
+            worst_forward = max(worst_forward, float(eigenvalues.max()))
+            worst_adjoint = max(worst_adjoint, float(-eigenvalues.min()))
+    span = _TIMES[1] - _TIMES[0]
+    return math.exp(worst_forward * span) + math.exp(worst_adjoint * span)
+
+
+_AMPLIFICATION = _amplification()
+
+
+def _bound(adaptive: bool, gradient: torch.Tensor) -> float:
+    """The largest disagreement the integration error allows.
+
+    Each gradient is the exact one plus the global error of the solves it
+    takes: the forward solve and, for the adjoint, the backward one. A
+    local error of relative size ``e`` grows by at most the flows'
+    amplification, so each gradient is within ``A e |g|`` of the exact
+    one, for ``|g|`` the gradient's size; ``e`` is the relative tolerance
+    for an adaptive method and ``h^4`` for the classical method at step
+    ``h``.
+    """
+    if adaptive:
+        error = _RTOL
+    else:
+        step = (_TIMES[1] - _TIMES[0]) / 5 / _SUBSTEPS
+        error = step**4
+    return _AMPLIFICATION * error * float(gradient.abs().max())
+
+
+def _method(name: str, adaptive: bool, gradient: str) -> Method:
+    return Method(
+        tableau=tableau_named(name),
+        adaptive=adaptive,
+        substeps=_SUBSTEPS,
+        control=StepControl(rtol=_RTOL, atol=_RTOL * 1e-2),
+        gradient="adjoint" if gradient == "adjoint" else "direct",
+    )
+
+
 @pytest.mark.parametrize(
-    ("name", "adaptive", "rtol", "bound"),
+    ("name", "adaptive"),
     [
-        ("dopri5", True, 1e-9, 2e-6),
-        ("tsit5", True, 1e-9, 2e-6),
-        ("rk4", False, 1e-9, 1e-5),
-        ("rodas5p", True, 1e-9, 2e-6),
-        # A third-order method takes many more steps to a tolerance, each
-        # a linear solve the direct gradient differentiates through.
-        ("ros34pw3", True, 1e-7, 2e-6),
+        ("dopri5", True),
+        ("tsit5", True),
+        ("rk4", False),
+        ("rodas5p", True),
+        ("ros34pw3", True),
     ],
 )
-def test_adjoint_agrees_with_direct(
-    name: str, adaptive: bool, rtol: float, bound: float
-) -> None:
-    control = StepControl(rtol=rtol, atol=rtol * 1e-2)
-    direct = _gradients(
-        Method(
-            tableau=tableau_named(name), adaptive=adaptive, substeps=40, control=control
-        ),
-        _WEIGHTS,
-    )
-    adjoint = _gradients(
-        Method(
-            tableau=tableau_named(name),
-            adaptive=adaptive,
-            substeps=40,
-            control=control,
-            gradient="adjoint",
-        ),
-        _WEIGHTS,
-    )
-    # The state and parameter gradients agree to the tolerance; the time
-    # gradients of the direct method differentiate the dense output at
-    # fixed steps, so they agree to the interpolant's accuracy.
+def test_adjoint_agrees_with_direct(name: str, adaptive: bool) -> None:
+    direct = _gradients(_method(name, adaptive, "direct"), _WEIGHTS)
+    adjoint = _gradients(_method(name, adaptive, "adjoint"), _WEIGHTS)
+    # The state and parameter gradients agree to the integration error;
+    # the time gradients of the direct method differentiate the dense
+    # output at fixed steps, so they agree to the interpolant's accuracy.
     for left, right in zip(direct[:3], adjoint[:3], strict=True):
-        torch.testing.assert_close(left, right, atol=bound, rtol=0.0)
+        torch.testing.assert_close(left, right, atol=_bound(adaptive, left), rtol=0.0)
     torch.testing.assert_close(direct[3], adjoint[3], atol=2e-3, rtol=0.0)
+
+
+def test_a_dropped_jacobian_transpose_term_fails_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bound rejects an adjoint that omits ``-a^T df/dy``."""
+    original = _JointField.__call__
+
+    def mutated(
+        self: _JointField,
+        time: torch.Tensor,
+        joint: torch.Tensor,
+        unused: tuple[torch.Tensor, ...],
+    ) -> torch.Tensor:
+        derivative = original(self, time, joint, unused)
+        state, adjoint, parts = self.layout.unpack(derivative)
+        return self.layout.pack(state, torch.zeros_like(adjoint), parts)
+
+    direct = _gradients(_method("dopri5", True, "direct"), _WEIGHTS)
+    monkeypatch.setattr(_JointField, "__call__", mutated)
+    adjoint = _gradients(_method("dopri5", True, "adjoint"), _WEIGHTS)
+    assert any(
+        float((left - right).abs().max()) > _bound(True, left)
+        for left, right in zip(direct[:3], adjoint[:3], strict=True)
+    )
 
 
 def test_adjoint_time_gradient_is_the_exact_derivative() -> None:

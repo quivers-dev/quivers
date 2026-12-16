@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 import didactic.api as dx
 import torch
@@ -422,9 +422,17 @@ def field_jacobian(
     a coordinate summed over them gives each problem's row of the Jacobian
     (one batched reverse pass). The time is shared by the problems, so its
     derivative is taken in forward mode, by the double reverse-pass
-    identity, which keeps each problem's own. When gradients are being
-    recorded the results keep their graph, so that a Rosenbrock solution
-    differentiates through its Jacobian.
+    identity, which keeps each problem's own.
+
+    When gradients are being recorded the results are differentiable in
+    the time, the state and the parameters, so that a Rosenbrock solution
+    differentiates through its Jacobian. They are computed on detached
+    copies of those inputs and joined to the recorded graph by one node
+    (`_Linearized`) whose backward pass differentiates that local
+    computation. A reverse pass from the field's value walks every node
+    it can reach, so differentiating at the recorded state itself would
+    walk the whole solution so far at every step, and a solution of ``N``
+    steps would cost ``O(N^2)``.
 
     Parameters
     ----------
@@ -450,16 +458,56 @@ def field_jacobian(
         or time.requires_grad
         or any(parameter.requires_grad for parameter in parameters)
     )
-    with torch.enable_grad():
-        point = (
-            state
-            if (record and state.requires_grad)
-            else state.detach().requires_grad_(True)
+    if not record:
+        value, jacobian, in_time = _linearize(
+            field, time, state.detach().requires_grad_(True), parameters, closed_form
         )
+        return value.detach(), jacobian.detach(), in_time.detach()
+
+    def linearize(
+        *inputs: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return _linearize(field, inputs[0], inputs[1], inputs[2:], closed_form)
+
+    linearized = _Linearized.apply(linearize, time, state, *parameters)
+    return cast(tuple[torch.Tensor, torch.Tensor, torch.Tensor], linearized)
+
+
+def _linearize(
+    field: Field,
+    time: torch.Tensor,
+    state: torch.Tensor,
+    parameters: Parameters,
+    closed_form: Jacobian | None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The field, its Jacobian and its time derivative at a state that is a leaf.
+
+    The results keep their graph back to the state, the time and the
+    parameters.
+
+    Parameters
+    ----------
+    field : Field
+        The vector field.
+    time : torch.Tensor
+        The time.
+    state : torch.Tensor
+        The state, a tensor that requires its gradient.
+    parameters : Parameters
+        The field's parameters.
+    closed_form : Jacobian | None
+        The Jacobian in closed form, used instead of differentiating.
+
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+        The field, the Jacobian and the time derivative.
+    """
+    with torch.enable_grad():
         shift = torch.zeros(
             (), dtype=state.dtype, device=state.device, requires_grad=True
         )
-        value = field(time + shift, point, parameters)
+        value = field(time + shift, state, parameters)
         if closed_form is None:
             size = value.shape[-1]
             basis = torch.eye(size, dtype=value.dtype, device=value.device)
@@ -468,11 +516,11 @@ def field_jacobian(
             )
             (rows,) = torch.autograd.grad(
                 value,
-                point,
+                state,
                 grad_outputs=directions,
                 is_grads_batched=True,
                 retain_graph=True,
-                create_graph=record,
+                create_graph=True,
                 materialize_grads=True,
             )
             jacobian = rows.movedim(0, -2)
@@ -490,12 +538,94 @@ def field_jacobian(
             inner,
             cotangent,
             grad_outputs=torch.ones_like(inner),
-            create_graph=record,
+            create_graph=True,
             materialize_grads=True,
         )
-    if not record:
-        return value.detach(), jacobian, in_time
     return value, jacobian, in_time
+
+
+class _Linearized(torch.autograd.Function):
+    """A field's linearization joined to the recorded graph by one node.
+
+    The forward pass computes the linearization on detached copies of the
+    time, the state and the parameters, keeping that local graph; the
+    backward pass differentiates it, so a reverse pass through a step
+    walks one step's graph.
+    """
+
+    @staticmethod
+    def forward(
+        ctx: torch.autograd.function.FunctionCtx,
+        linearize: Callable[..., tuple[torch.Tensor, torch.Tensor, torch.Tensor]],
+        *inputs: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Linearize at detached copies of the inputs.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            The node's context, which keeps the local graph.
+        linearize : Callable[..., tuple[torch.Tensor, torch.Tensor, torch.Tensor]]
+            The linearization of the time, the state and the parameters.
+        *inputs : torch.Tensor
+            The time, the state and the parameters.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+            The field, the Jacobian and the time derivative.
+        """
+        leaves = tuple(
+            item.detach().requires_grad_(position == 1 or item.requires_grad)
+            for position, item in enumerate(inputs)
+        )
+        with torch.enable_grad():
+            outputs = linearize(*leaves)
+        setattr(ctx, "leaves", leaves)
+        setattr(ctx, "outputs", outputs)
+        value, jacobian, in_time = outputs
+        return value.detach(), jacobian.detach(), in_time.detach()
+
+    @staticmethod
+    def backward(
+        ctx: torch.autograd.function.FunctionCtx, *cotangents: torch.Tensor
+    ) -> tuple[torch.Tensor | None, ...]:
+        """Differentiate the local linearization.
+
+        Parameters
+        ----------
+        ctx : torch.autograd.function.FunctionCtx
+            The node's context.
+        *cotangents : torch.Tensor
+            The cotangents of the field, the Jacobian and the time
+            derivative.
+
+        Returns
+        -------
+        tuple[torch.Tensor | None, ...]
+            ``None`` for the linearization, then the cotangent of each
+            input, ``None`` for one that takes no gradient.
+        """
+        leaves: tuple[torch.Tensor, ...] = getattr(ctx, "leaves")
+        outputs: tuple[torch.Tensor, ...] = getattr(ctx, "outputs")
+        wanted = [
+            position
+            for position, needed in enumerate(
+                cast(tuple[bool, ...], getattr(ctx, "needs_input_grad"))[1:]
+            )
+            if needed
+        ]
+        found = torch.autograd.grad(
+            outputs,
+            [leaves[position] for position in wanted],
+            grad_outputs=cotangents,
+            allow_unused=True,
+            materialize_grads=True,
+        )
+        gradients: list[torch.Tensor | None] = [None] * len(leaves)
+        for position, gradient in zip(wanted, found, strict=True):
+            gradients[position] = gradient
+        return (None, *gradients)
 
 
 class Linearized(dx.Model):
