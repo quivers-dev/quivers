@@ -44,6 +44,12 @@ def test_every_declared_builtin_is_a_builtin_or_a_spectral_kernel() -> None:
     assert {keyword.policy for keyword in _FEATURE.keywords} == {"contextual"}
 
 
+def test_a_computation_named_segmented_fir_is_still_called() -> None:
+    source = _PROBES["computation-named-segmented-fir"].source + b"export use\n"
+    value = loads(release.migrate(source).decode()).run("use", 2.0).value
+    assert float(value) == 3.0
+
+
 def test_the_imaginary_literal_did_not_parse_at_the_released_revision() -> None:
     source = b"""define f(x : Real) : Complex !{} =
     return 2.5i * x

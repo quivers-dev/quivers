@@ -13,7 +13,8 @@ axis by default, as their v0.89.0 implementations did, and now also check.
 
 The new builtin names are ``median``, ``quantile``, ``topk``, ``argsort``,
 ``gather``, ``scatter_add``, ``segment_sum``, ``segment_max``,
-``segment_min``, ``interpolate``, ``compact``, and ``runs``. Builtin names
+``segment_min``, ``interpolate``, ``compact``, ``runs``, and
+``pairwise_slope_medians``. Builtin names
 resolve after every name the source binds: a computation of one of these
 names is still called by ``<-`` as before, and a local binding or lambda
 parameter of the name still shadows the builtin in value position. A value
@@ -37,6 +38,7 @@ _NEW_BUILTINS = (
     "gather",
     "interpolate",
     "median",
+    "pairwise_slope_medians",
     "quantile",
     "runs",
     "scatter_add",
@@ -94,6 +96,13 @@ export model
     let sum = item -> item * 2.0
     let median = item -> item + 1.0
     return median(sum(v))
+""",
+        ),
+        IdentityProbe(
+            name="local-function-named-like-slope-medians",
+            source=b"""define use(value : Real) : Real !{} =
+    let pairwise_slope_medians = item -> item * 2.0
+    return pairwise_slope_medians(value)
 """,
         ),
         IdentityProbe(

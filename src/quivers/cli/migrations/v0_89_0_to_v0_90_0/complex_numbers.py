@@ -15,7 +15,8 @@ The release adds the builtin type ``Complex`` and the builtins ``complex``,
 ``polar``, ``cis``, ``re``, ``im``, ``conj`` and ``arg``, the Fourier
 transforms ``dft``, ``idft``, ``rdft``, ``irdft``, ``dft_frequencies``,
 ``rdft_frequencies`` and ``analytic``, and the filtering builtins
-``convolve``, ``correlate``, ``lfilter``, ``lfilter_zi``, ``filtfilt``,
+``convolve``, ``correlate``, ``segmented_fir``, ``lfilter``, ``lfilter_zi``,
+``filtfilt``,
 ``sosfilt``, ``sosfiltfilt``, ``resample_poly``, ``taper``,
 ``kaiser_taper`` and ``dpss``. Builtin names resolve after every name the
 source binds, so a computation, parameter or local with one of these names
@@ -48,6 +49,7 @@ BUILTIN_NAMES: tuple[str, ...] = (
     "analytic",
     "convolve",
     "correlate",
+    "segmented_fir",
     "lfilter",
     "lfilter_zi",
     "filtfilt",
@@ -95,6 +97,16 @@ FEATURE = Feature(
 define use(x : Real) : Real !{} =
     let c <- convolve(x, 2.0)
     return c
+""",
+        ),
+        IdentityProbe(
+            name="computation-named-segmented-fir",
+            source=b"""define segmented_fir(value : Real) : Real !{} =
+    return value + 1.0
+
+define use(value : Real) : Real !{} =
+    let result <- segmented_fir(value)
+    return result
 """,
         ),
         IdentityProbe(

@@ -79,6 +79,12 @@ def test_local_functions_named_like_option_builtins_are_applied() -> None:
     torch.testing.assert_close(value, torch.tensor([3.0, 5.0, 7.0], dtype=value.dtype))
 
 
+def test_a_local_function_named_like_slope_medians_is_applied() -> None:
+    source = _PROBES["local-function-named-like-slope-medians"].source + b"export use\n"
+    value = loads(release.migrate(source).decode()).run("use", 2.0).value
+    assert float(value) == 4.0
+
+
 def test_last_axis_calls_keep_their_values() -> None:
     source = _PROBES["last-axis-builtins"].source.decode() + "export use\n"
     v = tuple(float(item) for item in (5, 3, 8, 1, 9, 2, 7, 4))
