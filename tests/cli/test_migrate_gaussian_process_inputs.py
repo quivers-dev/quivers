@@ -13,8 +13,14 @@ import torch
 
 from quivers.cli.migrations import v0_89_0_to_v0_90_0 as release
 from quivers.cli.migrations._common import MigrationError
-from quivers.cli.migrations._features import Cut, IdentityProbe, tree_signature
+from quivers.cli.migrations._features import (
+    Cut,
+    IdentityProbe,
+    RewriteExample,
+    tree_signature,
+)
 from quivers.dsl import loads
+from quivers.qiec import RuntimeDistribution
 
 from tests.cli._migration_support import parse_at
 
@@ -65,3 +71,68 @@ def test_the_inline_probe_draws_its_named_locations() -> None:
     reference = program.run("model", data={"x": inputs}, sites={"f": values})
     assert reference.log_joint is not None
     assert torch.isfinite(torch.as_tensor(reference.log_joint))
+
+
+@pytest.mark.parametrize("example", _FEATURE.rewrites, ids=lambda item: item.name)
+def test_a_materialized_gp_retains_its_covariance_and_source_trivia(
+    example: RewriteExample,
+) -> None:
+    migrated = release.migrate(example.source)
+    assert migrated == example.expected
+    law = loads(migrated).run("law").value
+    assert isinstance(law, RuntimeDistribution)
+    mean = torch.tensor([0.1, -0.4], dtype=torch.float64)
+    covariance = torch.tensor([[1.0, 0.2], [0.2, 2.0]], dtype=torch.float64)
+    points = torch.tensor(
+        [[0.0, 0.0], [1.25, -0.4], [-0.125, 0.75]], dtype=torch.float64
+    )
+    reference = torch.distributions.MultivariateNormal(
+        mean, covariance_matrix=covariance
+    )
+    actual = torch.tensor(
+        [float(law.log_prob(point)) for point in points], dtype=points.dtype
+    )
+    torch.testing.assert_close(
+        actual, reference.log_prob(points), rtol=1e-12, atol=1e-12
+    )
+
+
+def test_qualified_laws_and_explicit_computations_keep_their_names() -> None:
+    source = b"""import example.laws as Law
+define local() : Sampleable[Real] !{} =
+    return Law.GP(mean=0.0, kernel=1.0)
+
+define GP(mean : Real, kernel : Real) : Real !{} =
+    return mean + kernel
+
+define caller() : Real !{} =
+    GP(2.0, 3.0)
+"""
+    assert release.migrate(source) == source
+
+
+@pytest.mark.parametrize(
+    "imports",
+    [b"import example.laws as Law\nopen Law (GP)\n", b"import example.laws (GP)\n"],
+    ids=["open", "import"],
+)
+def test_a_family_brought_into_scope_keeps_its_name(imports: bytes) -> None:
+    source = (
+        imports
+        + b"""define local() : Sampleable[Real] !{} =
+    return GP(mean=0.0, kernel=1.0)
+"""
+    )
+    assert release.migrate(source) == source
+
+
+def test_the_replacement_cannot_capture_a_source_name() -> None:
+    source = b"""import example.laws as Law
+open Law (MultivariateNormal)
+define local() : Sampleable[Real[Fin 2]] !{} =
+    return GP(mean=[0.0, 0.0], kernel=[[1.0, 0.0], [0.0, 1.0]])
+"""
+    with pytest.raises(
+        MigrationError, match="replacement would resolve to a source name"
+    ):
+        release.migrate(source)
