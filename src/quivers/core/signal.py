@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Literal, cast
 import torch
 
 from quivers._lazy import lazy_module
+from quivers._positions import demand, lift
 
 if TYPE_CHECKING:
     import numpy as np
@@ -792,8 +793,10 @@ def _normalized(
         raise SignalError("filter coefficients are vectors along their last axis")
     if numerator.shape[-1] == 0 or denominator.shape[-1] == 0:
         raise SignalError("filter coefficients are nonempty")
-    if bool((denominator[..., 0] == 0).any()):
-        raise SignalError("the leading denominator coefficient a[0] must be nonzero")
+    demand(
+        denominator[..., 0] != 0,
+        lambda: SignalError("the leading denominator coefficient a[0] must be nonzero"),
+    )
     order = max(numerator.shape[-1], denominator.shape[-1])
     dtype = _dtype_of(numerator, denominator)
     b, a = numerator.to(dtype), denominator.to(dtype)
@@ -1023,7 +1026,58 @@ def _recursive_filter(
     torch.Tensor
         ``(R, T)`` outputs.
     """
-    return cast("torch.Tensor", _RecursiveFilter.apply(b, a, rows, initial))
+    return cast(
+        "torch.Tensor",
+        lift(_filter_positions, "lfilter", b, a, rows, initial),
+    )
+
+
+def _filter_positions(
+    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor
+) -> torch.Tensor:
+    """Apply `_RecursiveFilter` with an explicit leading position axis.
+
+    Each operand is ``(1 or R, n)``, ``(R, T)`` or ``(R, n - 1)`` at one
+    position; under `lift`, an operand that depends on the position has
+    a third axis, of ``P`` positions, leading. The positions are folded
+    into the rows, ``P R`` of them, filtered as one batch, and unfolded.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        ``(1, n)`` or ``(R, n)`` normalized coefficients, or with ``P``
+        leading.
+    rows : torch.Tensor
+        ``(R, T)`` samples, or ``(P, R, T)``.
+    initial : torch.Tensor
+        ``(R, n - 1)`` initial states, or ``(P, R, n - 1)``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(R, T)`` outputs, or ``(P, R, T)`` when an operand carries the
+        positions.
+    """
+    operands = (b, a, rows, initial)
+    positions = next((item.shape[0] for item in operands if item.dim() == 3), None)
+    if positions is None:
+        return cast("torch.Tensor", _RecursiveFilter.apply(b, a, rows, initial))
+    count, length = rows.shape[-2:]
+
+    def folded(item: torch.Tensor, width: int) -> torch.Tensor:
+        """``(P, R, width)`` rows of an operand, flattened to ``(P R, width)``."""
+        if item.dim() == 2:
+            item = item.unsqueeze(0)
+        return item.expand(positions, count, width).reshape(positions * count, width)
+
+    order = b.shape[-1]
+    out = _RecursiveFilter.apply(
+        folded(b, order),
+        folded(a, order),
+        folded(rows, length),
+        folded(initial, order - 1),
+    )
+    return cast("torch.Tensor", out).reshape(positions, count, length)
 
 
 def _coefficient_rows(
@@ -1227,8 +1281,10 @@ def _steady_state(b: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
     state, drive = _state_space(b, a)
     system = torch.eye(order, dtype=b.dtype, device=b.device) - state
     solution, info = torch.linalg.solve_ex(system, drive)
-    if bool((info != 0).any()):
-        raise SignalError("the filter has a pole at z = 1 and no step steady state")
+    demand(
+        info == 0,
+        lambda: SignalError("the filter has a pole at z = 1 and no step steady state"),
+    )
     return solution
 
 
