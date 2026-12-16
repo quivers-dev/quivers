@@ -11,7 +11,6 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.checked_program import CheckedProgram
 from quivers.inference import MCMC, NUTSKernel
 from quivers.modeling import MCMCMethod, Model, VariationalMethod
-from quivers.modeling import model as model_module
 
 SOURCE = """object Row : FinSet _
 object Out : Real 1
@@ -136,13 +135,14 @@ export m
 """
     bound = Model(source).bind({"external": torch.ones(3)})
     seen: list[str | None] = []
-    original = model_module.trace
+    program = bound.require_tensor_program()
+    original = program.rsample
 
     def spy(*arguments, **keywords):
         seen.append(current_options().evaluations)
         return original(*arguments, **keywords)
 
-    monkeypatch.setattr(model_module, "trace", spy)
+    monkeypatch.setattr(program, "rsample", spy)
     with engine_options(evaluations=declared):
         torch.testing.assert_close(bound.trace().output, torch.tensor(3.0))
         assert current_options().evaluations == declared
