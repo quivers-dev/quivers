@@ -3,8 +3,8 @@
 Oracle: the log joint of the issue's approximate-numeral program written out
 in torch, at float64. A ``marginalize`` without ``over=`` draws one reading
 for every row, so the rows' likelihoods multiply before the reading is summed
-out (-5.647981643676758 on the six rows below); the grouped form
-``[over=Trial]`` sums out one reading per row (-5.0164475440979). The formulas
+out (-5.647980093284014 on the six rows below); the grouped form
+``[over=Trial]`` sums out one reading per row (-5.016446249491281). The formulas
 never choose between them: a parameter that varies over the rows cannot feed
 the law of a reading the rows share, and the refusal says how to state the
 per-row model.
@@ -56,9 +56,10 @@ def _row_terms() -> torch.Tensor:
 
 
 def _prior() -> torch.Tensor:
-    return torch.distributions.Normal(0.0, 1.0).log_prob(
-        RES_LOGITS
-    ).sum() + torch.distributions.Beta(1.0, 20.0).log_prob(NOISE)
+    # Beta(1, b) has density b * (1 - noise) ** (b - 1).
+    concentration = NOISE.new_tensor(20.0)
+    noise = concentration.log() + (concentration - 1.0) * torch.log1p(-NOISE)
+    return torch.distributions.Normal(0.0, 1.0).log_prob(RES_LOGITS).sum() + noise
 
 
 def _weights() -> torch.Tensor:
@@ -81,8 +82,8 @@ def _fit(source: str, parameters: dict[str, str] | None = None):
 def test_the_two_readings_differ() -> None:
     shared = torch.logsumexp(_weights() + _row_terms().sum(0), -1) + _prior()
     per_row = torch.logsumexp(_weights() + _row_terms(), -1).sum() + _prior()
-    assert float(shared) == pytest.approx(-5.647981643676758, abs=1e-6)
-    assert float(per_row) == pytest.approx(-5.0164475440979, abs=1e-6)
+    assert float(shared) == pytest.approx(-5.647980093284014, abs=1e-6)
+    assert float(per_row) == pytest.approx(-5.016446249491281, abs=1e-6)
     assert abs(float(shared - per_row)) > 0.5
 
 
