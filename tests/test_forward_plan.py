@@ -330,13 +330,21 @@ def test_other_handlers_run_on_the_machine(
     assert torch.equal(value, expected)
 
 
-def test_a_scan_is_declined_with_its_reason() -> None:
-    """A program whose body is no bind chain is run on the machine."""
+def test_a_reversed_scan_compiles_and_runs_in_visit_order() -> None:
+    """The compiled scan returns the reference output at the same seed."""
     path = _ROOT / "tests/transpile/fixtures/steps/scan_reverse.qvr"
     program = _program(path.read_text())
-    reason = compiled_forward(program, _input(program), {})
-    assert isinstance(reason, str)
-    assert "scan" in reason
+    x = torch.tensor([[[0.1], [-0.2], [0.4]]])
+    plan = compiled_forward(program, x, {})
+    assert isinstance(plan, ForwardPlan), plan
+    actual = _runs(lambda: program.rsample(x), 7, 2)
+    reference = _runs(
+        lambda: REFERENCE_EVALUATOR.sample_program(program, x, torch.Size(), None),
+        7,
+        2,
+    )
+    assert isinstance(actual, list) and isinstance(reference, list)
+    assert all(_same(a, b) for a, b in zip(actual, reference, strict=True))
 
 
 def test_a_draw_its_family_refuses_is_refused() -> None:

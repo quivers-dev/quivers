@@ -274,6 +274,8 @@ class TraceHandler(EffectHandler):
             self._run_axes[site.name] = self._run_axes[original.name]
             sites[site.name] = site
         for name, group in pending.items():
+            if name in sites:
+                continue
             first = group[0][1]
             sites[name] = SampleSite(
                 name=name,
@@ -354,6 +356,9 @@ class TraceHandler(EffectHandler):
                 [site.value for site in sites],
                 self._run_axes[name],
             )
+            occurrence_axis = int(self._run_axes[name])
+            occurrence_rank = len(group[0][0])
+            assert isinstance(value, torch.Tensor)
             addresses = {event.address for _, event, _ in group}
             weights = [
                 item.weight for item in run.contributions if item.key in addresses
@@ -371,6 +376,9 @@ class TraceHandler(EffectHandler):
                 sampleable=None,
                 address=first.address,
                 metadata=dict(first.metadata),
+                occurrence_shape=tuple(
+                    value.shape[occurrence_axis : occurrence_axis + occurrence_rank]
+                ),
             )
         return plain, stacked
 
@@ -576,6 +584,7 @@ class TraceHandler(EffectHandler):
                 address=first.address,
                 metadata=dict(first.metadata),
                 units=tuple(item for site in per_run for item in site.units),
+                occurrence_shape=first.occurrence_shape,
             )
 
     def _record_site(self, run: RunContext, event: TraceEvent) -> SampleSite:

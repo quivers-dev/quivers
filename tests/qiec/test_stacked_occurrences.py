@@ -209,6 +209,39 @@ def test_scanned_walk_agrees_on_every_machine(steps: int) -> None:
         torch.testing.assert_close(slope, oracle_slope, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_batch_observes_stacked_trajectories(shared: bool) -> None:
+    """Each run reads its own trajectory or the single shared trajectory.
+
+    Parameters
+    ----------
+    shared : bool
+        Whether the same trajectory is conditioned on in both runs.
+    """
+    program = _walk()
+    x = torch.tensor([[[0.1], [0.5], [-0.3]], [[1.3], [-0.2], [0.7]]])
+    h = torch.tensor([[[0.0], [-0.2], [1.0]], [[0.7], [0.8], [-0.6]]])
+    if shared:
+        h = h[:1]
+    recorded = trace(program, x, {"h": h})
+    expected = h.expand_as(x)
+    torch.testing.assert_close(recorded.sites["h"].value, expected)
+    oracle = torch.stack(
+        [_walk_oracle(x_run[None], h_run[None]) for x_run, h_run in zip(x, expected)]
+    )
+    torch.testing.assert_close(recorded.sites["h"].log_prob, oracle)
+    torch.testing.assert_close(program.log_joint(x, {"h": h}), oracle)
+
+
+def test_a_stacked_trajectory_refuses_an_incompatible_run_axis() -> None:
+    """Three trajectories cannot condition two runs."""
+    program = _walk()
+    x = torch.zeros(2, 4, 1)
+    h = torch.zeros(3, 4, 1)
+    with pytest.raises(ValueError, match="leading run axis of length 1 or 2"):
+        trace(program, x, {"h": h})
+
+
 def test_a_scan_records_stacked_sites_and_bindings() -> None:
     """A scanned site and a scanned let are each one stacked entry."""
     x = torch.randn(1, 4, 1)

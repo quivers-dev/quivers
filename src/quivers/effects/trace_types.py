@@ -58,6 +58,9 @@ class SampleSite(ValueModel):
     units : tuple[SiteUnits, ...]
         For a score step that declares a factorization, its units in each
         of the runs the trace holds; empty for any other site.
+    occurrence_shape : tuple[int, ...]
+        Extents of the enclosing loops or traversals for a stacked
+        tensor site, in outermost-first order.
     """
 
     name: str
@@ -80,6 +83,8 @@ class SampleSite(ValueModel):
     units: tuple[SiteUnits, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    occurrence_shape: tuple[int, ...] = ()
 
     @dx.model_validator()
     def _validate_runtime_fields(self) -> None:

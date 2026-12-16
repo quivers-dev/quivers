@@ -1485,15 +1485,23 @@ class _Builder:
                 ),
                 result_type=carry_type,
             )
+        if gathered is not None:
+            initial = self._bind(
+                frame,
+                f"__scan_initial_carry_{spec.name}",
+                carry_type,
+                Return(
+                    value=TupleValue(
+                        items=(Var(local=initial), Var(local=gathered)),
+                        result_type=carry_type,
+                    )
+                ),
+            )
         loop = Loop(
             binders=(carry, position),
             extent=None,
             count=Var(local=length),
-            initial=Var(local=initial)
-            if gathered is None
-            else TupleValue(
-                items=(Var(local=initial), Var(local=gathered)), result_type=carry_type
-            ),
+            initial=Var(local=initial),
             body=_chain(body.binds, Return(value=following)),
             collect=False,
             result_type=carry_type,

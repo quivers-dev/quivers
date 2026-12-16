@@ -2959,6 +2959,16 @@ def _given_per_run(
     """
     morphism = _site_morphism(kernel, label)
     leading = runs > 1 and value.dim() >= 1 and int(value.shape[0]) == runs
+    if label in kernel.scanned:
+        if leading:
+            return True
+        if value.dim() >= 2 and value.shape[0] == 1:
+            return False
+        raise ValueError(
+            f"stacked site {label!r} has shape {tuple(value.shape)}; "
+            f"give a leading run axis of length 1 or {runs} before its "
+            "occurrences"
+        )
     if isinstance(morphism, MarginalizedFactor):
         # The rows a marginalized block observes, which the block's
         # integrated score reads: one set per run along a leading axis
@@ -3015,6 +3025,8 @@ def _run_value(
     torch.Tensor
         The run's value.
     """
+    if label in kernel.scanned:
+        return value.unsqueeze(0) if per_run else value
     morphism = _site_morphism(kernel, label)
     if isinstance(morphism, MarginalizedFactor):
         return value
@@ -3086,6 +3098,8 @@ def _site_carries(kernel: ProgramKernel, label: str, value: torch.Tensor) -> boo
         along rows, whose element count is not one draw's; ``True`` for
         one draw led by the run axis.
     """
+    if label in kernel.scanned:
+        return True
     morphism = _site_morphism(kernel, label)
     if _plated(morphism):
         return False

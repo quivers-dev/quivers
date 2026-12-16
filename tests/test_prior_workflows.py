@@ -219,8 +219,8 @@ def test_prior_projection_preserves_scan_sites_and_feedback_without_its_downstre
         params=None,
     )
     result = prior_draws(program, torch.ones(1, 3, 1), num_samples=7, seed=3)
-    assert set(result.samples) == {"noise@0", "noise@1", "noise@2"}
-    assert all(value.shape == (1, 7) for value in result.samples.values())
+    assert set(result.samples) == {"noise"}
+    assert result.samples["noise"].shape == (1, 7, 3, 1)
 
 
 def test_prior_container_validates_draw_axes_and_discrete_summaries_do_not_claim_chains():

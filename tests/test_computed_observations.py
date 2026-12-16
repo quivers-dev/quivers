@@ -93,12 +93,13 @@ def test_scanned_observation_recomputes_each_position_and_each_run():
     expected_values = inputs * 2
     total = torch.zeros(2, dtype=torch.float64)
     previous = torch.zeros(2, 1, dtype=torch.float64)
+    response = recorded.sites["y"]
+    assert response.is_observed
+    torch.testing.assert_close(response.value, expected_values)
     for position in range(3):
-        response = recorded.sites[f"y@{position}"]
-        assert response.is_observed
         value = expected_values[:, position]
-        torch.testing.assert_close(response.value, value)
         total += torch.distributions.Normal(previous, 1.0).log_prob(value).sum(-1)
         previous = value
+    torch.testing.assert_close(response.log_prob.reshape(-1), total)
     torch.testing.assert_close(recorded.log_joint.reshape(-1), total)
     assert not LatentRegistry.from_trace(program, recorded).names

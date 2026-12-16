@@ -628,10 +628,8 @@ export p
     assert potential._plans.prepared == 2
 
 
-def test_a_scan_is_scored_on_the_machine() -> None:
-    """A scan's sites depend on its input's length and its recursion on the
-    sequence, so the potential scores it the general way, and correctly at
-    every length."""
+def test_a_scan_scores_on_a_compiled_plan() -> None:
+    """A compiled scan has the reference density at each input length."""
     model = loads(_SCAN).morphism
     for length in (3, 5):
         u = torch.randn(1, length, 2, generator=torch.Generator().manual_seed(length))
@@ -639,18 +637,20 @@ def test_a_scan_is_scored_on_the_machine() -> None:
             torch.manual_seed(0)
             recorded = trace(model, u)
         registry = LatentRegistry.from_trace(model, recorded)
-        assert registry.names == tuple(f"s@{t}" for t in range(length))
+        assert registry.names == ("s",)
+        assert registry["s"].constrained_shape == (length, 3)
         potential = PotentialFn(model, registry, u, {})
         z = torch.randn(
             registry.total_unconstrained_dim, generator=torch.Generator().manual_seed(9)
         )
         trace_side, log_det = potential._trace_side(z)
-        reason = potential._plans.plan(trace_side)
-        assert isinstance(reason, str) and "scan" in reason
+        plan = potential._plans.plan(trace_side)
+        assert isinstance(plan, JointPlan), plan
         with _counting(interpreter, "Evaluator") as machines:
             value = potential.log_density(z)
-        assert machines[0] == 1
-        assert torch.equal(value, model.log_joint(u, trace_side).sum() + log_det)
+        assert machines[0] == 0
+        reference = interpreter.log_joint(model, u, trace_side)
+        assert torch.equal(value, reference.sum() + log_det)
 
 
 def test_handlers_and_overrides_decline_the_plan() -> None:
