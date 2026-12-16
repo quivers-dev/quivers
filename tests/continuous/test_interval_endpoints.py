@@ -52,6 +52,40 @@ def test_nested_restriction_intersects_bounds_and_endpoint_flags():
     assert second.log_prob(torch.tensor(3.0)).isneginf()
 
 
+@pytest.mark.parametrize("rounded_zero", [False, True])
+def test_folded_normal_redraws_only_rounded_zero_entries(
+    rounded_zero: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stock stream is preserved unless a required value rounds to zero."""
+    normal = Normal(torch.tensor(0.0, dtype=torch.float32), 1.0)
+    half = Restrict(normal, 0, None)
+    shape = torch.Size([4])
+    stock_rsample = Normal.rsample
+    calls = 0
+
+    def draw(base: Normal, sample_shape: torch.Size = torch.Size()) -> torch.Tensor:
+        nonlocal calls
+        result = stock_rsample(base, sample_shape)
+        calls += 1
+        if rounded_zero and calls == 1:
+            result[1] = -0.0
+        return result
+
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(2027)
+        expected = normal.rsample(shape).abs()
+        if rounded_zero:
+            expected[1] = normal.rsample(shape).abs()[1]
+        state = torch.get_rng_state()
+        torch.manual_seed(2027)
+        monkeypatch.setattr(Normal, "rsample", draw)
+        actual = half.sample(shape)
+        assert torch.equal(torch.get_rng_state(), state)
+    assert calls == 1 + rounded_zero
+    assert (actual > 0).all()
+    assert torch.equal(actual, expected)
+
+
 def test_mixture_raw_event_mass_normalizes_exactly_once():
     base = Normal(torch.tensor(0.0, dtype=torch.float64), 1.0)
     half = Restrict(base, 0, None)

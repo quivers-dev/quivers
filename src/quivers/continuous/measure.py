@@ -1106,6 +1106,14 @@ class Restrict(Measure):
             drawn = self.base.rsample(sample_shape)
             if drawn.requires_grad:
                 drawn = drawn.detach()
+            if (
+                upward
+                and type(self.base) is torch.distributions.Normal
+                and drawn.dtype == torch.float32
+                and drawn.device.type == "cpu"
+                and everywhere(center == 0)
+            ):
+                return _positive_folded_draw(self.base, drawn, sample_shape, active)
             distance = (drawn - center.detach()).abs()
             return center.detach() + distance if upward else center.detach() - distance
         with torch.no_grad():
@@ -2675,6 +2683,54 @@ def _symmetric_fold_log_normalizer(
     if _symmetric_fold(base, low, high) is None:
         return None
     return torch.full_like(loc, -math.log(2.0))
+
+
+def _positive_folded_draw(
+    base: torch.distributions.Normal,
+    initial: Tensor,
+    sample_shape: torch.Size,
+    active: Tensor,
+) -> Tensor:
+    """Fold the Normal draw, redrawing rounded zeros at required entries.
+
+    The continuous law assigns zero probability to the centre. A float32
+    Normal generator can return the centre exactly, which would make a
+    sampled positive scale invalid. The first draw uses the stock stream.
+
+    Parameters
+    ----------
+    base : torch.distributions.Normal
+        The zero-centred Normal beneath the restriction.
+    initial : Tensor
+        The sample already drawn from it, without gradients.
+    sample_shape : torch.Size
+        The leading sample dimensions.
+    active : Tensor
+        Batch entries whose values the caller needs.
+
+    Returns
+    -------
+    Tensor
+        Positive folded draws at all active entries.
+
+    Raises
+    ------
+    RuntimeError
+        If an active entry still rounds to zero after the redraw budget.
+    """
+    result = initial.abs()
+    if int(result.count_nonzero()) == result.numel():
+        return result
+    missing = (result == 0) & active
+    for _ in range(_REJECTION_ROUNDS):
+        if not bool(missing.any()):
+            return result
+        replacement = base.rsample(sample_shape).detach().abs()
+        result = torch.where(missing, replacement, result)
+        missing = missing & (replacement == 0)
+    if bool(missing.any()):
+        raise RuntimeError("Restrict sampling could not draw a positive folded Normal")
+    return result
 
 
 def _symmetric_fold(
