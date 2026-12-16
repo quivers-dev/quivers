@@ -897,22 +897,30 @@ def sdeint(
     widths = times.diff()
     if method.substeps != 1:
         widths = widths / method.substeps
-    for start, stop, step in zip(
-        boundaries[:-1], boundaries[1:], widths.unbind(), strict=True
-    ):
-        for sub in range(method.substeps):
-            time = start + sub * step if sub else start
-            state = _step(
-                method,
-                native,
-                diffusion,
-                time,
-                state,
-                step,
-                normals[..., position, :, :],
-                parameters,
-            )
-            position += 1
+    single_euler = scheme.kind == "euler_maruyama" and method.substeps == 1
+    root_widths = widths.sqrt().unbind() if single_euler else ()
+    step_normals = normals[..., 0, :].unbind(-2) if single_euler else ()
+    intervals = zip(boundaries[:-1], boundaries[1:], widths.unbind(), strict=True)
+    for index, (start, stop, step) in enumerate(intervals):
+        if single_euler:
+            increment = root_widths[index] * step_normals[index]
+            slope = native(start, state, parameters)
+            spread = diffusion(start, state, parameters)
+            state = state + step * slope + _noise(spread, increment, method.noise)
+        else:
+            for sub in range(method.substeps):
+                time = start + sub * step if sub else start
+                state = _step(
+                    method,
+                    native,
+                    diffusion,
+                    time,
+                    state,
+                    step,
+                    normals[..., position, :, :],
+                    parameters,
+                )
+                position += 1
         if not bool(torch.isfinite(state.detach()).all()):
             raise IntegrationAbort(
                 "ode:non-finite",

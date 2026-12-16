@@ -41,6 +41,7 @@ import torch
 
 from quivers.ode.tableaus import (
     EXPLICIT_TABLEAUS,
+    RK4,
     ROSENBROCK_TABLEAUS,
     ExplicitTableau,
     RosenbrockTableau,
@@ -1011,6 +1012,23 @@ def _check_finite(state: torch.Tensor, time: torch.Tensor) -> None:
         )
 
 
+def _rk4_state(
+    field: Field,
+    time: torch.Tensor,
+    state: torch.Tensor,
+    step: torch.Tensor,
+    parameters: Parameters,
+) -> torch.Tensor:
+    """Advance the classical RK4 state, reusing the two stages' midpoint."""
+    midpoint = time + 0.5 * step
+    k1 = field(time, state, parameters)
+    k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
+    k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
+    k4 = field(time + step, state + k3 * step, parameters)
+    b1, b2, b3, b4 = RK4.b
+    return state + (k1 * b1 + k2 * b2 + k3 * b3 + k4 * b4) * step
+
+
 def integrate_fixed(
     field: Field,
     initial: torch.Tensor,
@@ -1066,21 +1084,25 @@ def integrate_fixed(
     widths = times.diff()
     if substeps != 1:
         widths = widths / substeps
+    single_rk4 = tableau is RK4 and substeps == 1
     for start, stop, step in zip(
         boundaries[:-1], boundaries[1:], widths.unbind(), strict=True
     ):
-        for sub in range(substeps):
-            time = start + sub * step if sub else start
-            if isinstance(tableau, ExplicitTableau):
-                taken = explicit_step(
-                    field, tableau, time, state, step, parameters, slope
-                )
-                state = taken.state
-                slope = taken.end_slope
-            else:
-                state = rosenbrock_step(
-                    field, tableau, time, state, step, parameters, linear
-                ).state
+        if single_rk4:
+            state = _rk4_state(field, start, state, step, parameters)
+        else:
+            for sub in range(substeps):
+                time = start + sub * step if sub else start
+                if isinstance(tableau, ExplicitTableau):
+                    taken = explicit_step(
+                        field, tableau, time, state, step, parameters, slope
+                    )
+                    state = taken.state
+                    slope = taken.end_slope
+                else:
+                    state = rosenbrock_step(
+                        field, tableau, time, state, step, parameters, linear
+                    ).state
         _check_finite(state, stop)
         states.append(state)
     return torch.stack(states, dim=-2)
