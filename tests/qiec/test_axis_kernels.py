@@ -13,6 +13,7 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from quivers._positions import map_positions
+from quivers._traced import TracedGraph, trace
 from quivers.core.exact import RationalTensor
 from quivers.qiec import axis_kernels as K
 
@@ -63,6 +64,24 @@ def test_logsumexp_matches_scipy_and_has_zero_gradient_on_empty_mass():
     total.sum().backward()
     assert dead.grad is not None
     assert torch.equal(dead.grad, torch.zeros_like(dead))
+
+
+def test_logsumexp_forward_replay_preserves_empty_mass_tangents() -> None:
+    weights = torch.tensor([[0.0, 0.0], [-torch.inf, -torch.inf]])
+    with torch.no_grad():
+        total, graph = trace(
+            lambda value: K.reduce_axis("logsumexp", value, -1), (weights,)
+        )
+        assert isinstance(graph, TracedGraph)
+        torch.testing.assert_close(total, torch.logsumexp(weights, dim=-1))
+        with torch.autograd.forward_ad.dual_level():
+            direction = torch.tensor([[2.0, 4.0], [1.0, 1.0]])
+            dual = torch.autograd.forward_ad.make_dual(weights, direction)
+            replayed = graph.replay((dual,))
+            assert isinstance(replayed, torch.Tensor)
+            primal, tangent = torch.autograd.forward_ad.unpack_dual(replayed)
+            torch.testing.assert_close(primal, total)
+            torch.testing.assert_close(tangent, torch.tensor([3.0, 0.0]))
 
 
 def test_median_of_even_axis_is_mean_of_middle_entries():

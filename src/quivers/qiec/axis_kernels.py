@@ -177,6 +177,34 @@ def _within(
     return index
 
 
+def _axis_logsumexp(value: torch.Tensor, dim: int) -> torch.Tensor:
+    """Reduce log weights, using the native forward call for plain values.
+
+    Parameters
+    ----------
+    value : torch.Tensor
+        The log weights.
+    dim : int
+        The axis to reduce, checked by the caller.
+
+    Returns
+    -------
+    torch.Tensor
+        The log of the summed weights, with zero derivatives on empty mass.
+    """
+    if (
+        not torch.is_grad_enabled()
+        and type(value) is torch.Tensor
+        and value.is_floating_point()
+        and value.shape[dim] != 0
+        and not torch.compiler.is_compiling()
+        and not is_functorch_wrapped_tensor(value)
+        and torch.autograd.forward_ad.unpack_dual(value).tangent is None
+    ):
+        return torch.logsumexp(value, dim=dim)
+    return LOG_PROB.join(value, dim)
+
+
 def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch.Tensor:
     """Reduce one axis of a tensor.
 
@@ -209,7 +237,8 @@ def reduce_axis(operator: AxisReduction, value: torch.Tensor, dim: int) -> torch
     if operator == "prod":
         return value.prod(dim)
     if operator == "logsumexp":
-        return LOG_PROB.join(value, dim)
+        # Replay must read the current derivative mode, including forward AD.
+        return opaque_call(_axis_logsumexp, value, dim)
     extent = int(value.shape[dim])
     if extent == 0:
         raise ValueError(f"{operator} of an empty axis")
