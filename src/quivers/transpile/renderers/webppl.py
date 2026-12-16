@@ -1622,13 +1622,8 @@ class WebPPLRenderer(RendererBase):
         loop-index access when the call site is index-dependent.
         """
         alias_map = meta.arg_aliases.get("webppl", {})
-        # Pull the per-arg constraint table for broadcast detection.
         cls_attr = getattr(meta.distribution_class, "arg_constraints", None)
-        per_arg_constraints: tuple[object, ...]
-        if isinstance(cls_attr, dict):
-            per_arg_constraints = tuple(cls_attr.values())
-        else:
-            per_arg_constraints = ()
+        constraints = cls_attr if isinstance(cls_attr, dict) else {}
         if len(args) != len(arg_names):
             # The IR contract is parallel arrays; a mismatch is a
             # genuine bug rather than a renderer concern.
@@ -1640,17 +1635,16 @@ class WebPPLRenderer(RendererBase):
                 ],
             )
         out: list[tuple[str, str]] = []
-        for idx, (arg, raw_name) in enumerate(zip(args, arg_names, strict=True)):
+        for arg, raw_name in zip(args, arg_names, strict=True):
             keyword = alias_map.get(raw_name, raw_name)
-            expected = (
-                per_arg_constraints[idx] if idx < len(per_arg_constraints) else None
-            )
-            broadcasted = self._maybe_broadcast(arg, expected, plate)
             substituted = self._substitute_for_indexing(
-                broadcasted, plate, loop_name, index_dependent
+                arg, plate, loop_name, index_dependent
             )
             if loop_name is not None and scalar_parameter(meta.qvr_name, raw_name):
                 substituted = self._read_at_position(substituted, plate, loop_name)
+            substituted = self._maybe_broadcast(
+                substituted, constraints.get(raw_name), plate
+            )
             reciprocal = raw_name in _WEBPPL_ARG_RECIPROCAL.get(
                 meta.qvr_name, frozenset()
             )
@@ -1776,8 +1770,9 @@ class WebPPLRenderer(RendererBase):
         The expected event rank is read from the family's
         `arg_constraints` entry's `event_dim`; the target shape is
         taken from the surrounding sample's `plate.event_dims`.
-        Refs whose binding plate is already vector-shaped pass
-        through unchanged.
+        A reference with any unselected axis already reads an array.
+        This includes arrays constructed cell by cell, whose storage
+        plate declares their axes as batch dimensions.
         """
         if expected_constraint is None:
             return arg
@@ -1800,8 +1795,10 @@ class WebPPLRenderer(RendererBase):
         # shape.
         if isinstance(arg, IRArgRef):
             decl_plate = self._binding_plates.get(arg.name)
-            if decl_plate is not None and decl_plate.event_dims:
-                return arg
+            if decl_plate is not None:
+                rank = len(decl_plate.batch_dims) + len(decl_plate.event_dims)
+                if rank > len(arg.indices):
+                    return arg
         # Compute the target shape from the surrounding plate's
         # event dims (first `expected_rank` entries).
         sizes: list[int] = []
