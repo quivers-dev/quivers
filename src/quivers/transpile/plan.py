@@ -662,7 +662,7 @@ class _ProgramWalk:
         """
         declared = declared_family(self.planner.module, distribution.name)
         if declared is not None:
-            if self.planner.target == "pymc":
+            if self.planner.target in {"pymc", "stan"}:
                 yield from self._native_declared_site(
                     declared, distribution, name, binder
                 )
@@ -671,7 +671,7 @@ class _ProgramWalk:
             return
         parts = pushforward_parts(distribution, self.planner.families)
         if parts is not None:
-            if self.planner.target == "pymc":
+            if self.planner.target in {"pymc", "stan"}:
                 yield from self._native_pushforward_site(
                     *parts, distribution, name, binder
                 )
@@ -1080,13 +1080,13 @@ class _ProgramWalk:
                 [f"declared-law:index-map:{sampleable.name}"],
             )
         if declared is not None:
-            if self.planner.target == "pymc":
+            if self.planner.target in {"pymc", "stan"}:
                 return self._native_declared_site(
                     declared, sampleable, value.local.name, None
                 )
             return self._declared_observation(declared, sampleable, value, binder)
         if parts is not None:
-            if self.planner.target == "pymc":
+            if self.planner.target in {"pymc", "stan"}:
                 return self._native_pushforward_site(
                     *parts, sampleable, value.local.name, None
                 )

@@ -62,14 +62,16 @@ def test_pushforward_observation_lowers_the_preimage_and_jacobian(
         assert "_jacobian" in source
         assert "y_base" not in source
         return
-    assert "y_base" in source
     if target == "stan":
-        data = source.split("data {", 1)[1].split("}", 1)[0]
-        assert "y_base" not in data
-        weight = "sum(-log(y))" if plated else "-log(y)"
-        assert f"target+={weight};" in "".join(source.split())
-    else:
-        assert "y_jacobian" in source
+        assert "qvr_law_" in source
+        assert "_lpdf(" in source
+        assert "_rng(" in source
+        variate = "y[m_Row]" if plated else "y"
+        assert f"_lpdf({variate}|" in "".join(source.split())
+        assert "y_base" not in source
+        return
+    assert "y_base" in source
+    assert "y_jacobian" in source
     if target == "gen":
         point = "y_base[" if plated else "y_base,"
         assert f"_qvr_qiec_factor(Gen.logpdf(normal, {point}" in source

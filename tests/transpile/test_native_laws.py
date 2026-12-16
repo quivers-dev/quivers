@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+import re
+import subprocess
+from pathlib import Path
 from types import FunctionType
 
 import numpy as np
@@ -11,6 +14,7 @@ import pytest
 
 from quivers.dsl import parse
 from quivers.transpile import transpile
+from tests.transpile._tools import require_tool
 
 _PUSHFORWARD = """
 object Row : FinSet 3
@@ -29,7 +33,7 @@ distribution Shifted(loc : Real, scale : Real) [scale=positive] : Real
         let z = (y - loc) / scale
         return -0.5 * z * z - log(scale) - 0.9189385332046727
     define sample() : Real !{random} =
-        let e <- perform random.sample[Real](site("e"), Normal(loc=0.0, scale=1.0))
+        let e <- perform random.sample[Real](site("e"), Normal(scale=1.0, loc=0.0))
         return loc + scale * e
 
 object Row : FinSet 3
@@ -138,3 +142,53 @@ def test_pymc_pushforward_is_zero_outside_its_image() -> None:
     model = _pymc_model(_PUSHFORWARD, np.asarray([-0.4, 2.8, 4.3], dtype=np.float64))
     evaluate = model.compile_logp(jacobian=False)
     assert evaluate({"x_log__": 0.0}) == -np.inf
+
+
+def test_pymc_composed_pushforward_checks_intermediate_image() -> None:
+    """An affine map after Exp still requires a positive Exp image."""
+    source = _PUSHFORWARD.replace(
+        "scale=x), bijector=Exp)",
+        "scale=x), bijector=[Exp, Affine(loc=1.0, scale=2.0)])",
+    )
+    points = np.asarray([1.6, 2.8, 4.3], dtype=np.float64)
+    preimage = (points - 1.0) / 2.0
+    model = _pymc_model(source, points)
+    score = model.compile_logp(jacobian=False)
+    expected = (
+        _normal(0.0, 0.0, 0.25)
+        + (_normal(np.log(preimage), 0.0, 1.0) - np.log(preimage) - math.log(2.0)).sum()
+    )
+    assert float(score({"x_log__": 0.0})) == pytest.approx(float(expected), abs=2e-12)
+
+    invalid = _pymc_model(source, _VALUES).compile_logp(jacobian=False)
+    assert invalid({"x_log__": 0.0}) == -np.inf
+
+
+@pytest.mark.parametrize(
+    ("source", "site", "arguments"),
+    [(_DECLARED, "mu", "2.0, 0.25"), (_PUSHFORWARD, "x", "0.0, 0.25")],
+    ids=["declared", "pushforward"],
+)
+def test_stan_compiles_native_density_and_sample_functions(
+    source: str, site: str, arguments: str, tmp_path: Path
+) -> None:
+    """The probability function scores the original site and its RNG is callable."""
+    emitted = transpile(parse(source), target="stan").decode()
+    match = re.search(rf"target\s*\+=\s*(qvr_law_[0-9a-f]+)_lpdf\({site}\s*\|", emitted)
+    assert match is not None
+    law = match[1]
+    assert f"real {law}_rng(" in emitted
+    assert f"{site}_base" not in emitted
+    program = tmp_path / "native_law.stan"
+    augmented, count = re.subn(
+        r"(generated\s+quantities\s*\{)",
+        rf"\1\nreal prior_draw = {law}_rng({arguments});",
+        emitted,
+    )
+    assert count == 1
+    program.write_text(augmented, encoding="utf-8")
+    subprocess.run(
+        [require_tool("stanc"), "--print-cpp", str(program)],
+        check=True,
+        capture_output=True,
+    )

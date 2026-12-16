@@ -1098,6 +1098,8 @@ class IRNativeLaw(dx.Model):
         The inverse log-Jacobian for a pushforward, at the point scored.
     support : ConstraintSpec
         The support of one point.
+    guards : tuple[IRQiecNamedComputation, ...]
+        Conditions that keep inverse maps within their domains.
     parameter_ranks : tuple[int, ...]
         The intrinsic rank of each parameter, after any replication axes.
     event_rank : int
@@ -1108,6 +1110,7 @@ class IRNativeLaw(dx.Model):
     sampler: IRQiecNamedComputation | None = None
     adjustment: IRQiecNamedComputation | None = None
     support: ConstraintSpec
+    guards: tuple[IRQiecNamedComputation, ...] = ()
     parameter_ranks: tuple[int, ...]
     event_rank: int
 

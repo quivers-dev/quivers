@@ -208,11 +208,13 @@ def test_family_backend_cell(fixture: _load.Fixture, backend: str) -> None:
             assert b"pymc.CustomDist(" in output
             assert b"_jacobian" in output
             return
-        assert b"y_base" in output
         if backend == "stan":
-            assert b"target+=sum(-log(y));" in b"".join(output.split())
-        else:
-            assert b"y_jacobian" in output
+            assert b"target+=qvr_law_" in b"".join(output.split())
+            assert b"_lpdf(y[m_Obs]|" in b"".join(output.split())
+            assert b"_rng(" in output
+            return
+        assert b"y_base" in output
+        assert b"y_jacobian" in output
         return
 
     if family in _LONGHAND_FAMILIES.get(backend, frozenset()):

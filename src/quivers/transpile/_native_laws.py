@@ -18,7 +18,7 @@ from quivers.qiec.canonical import (
     tensor_type,
 )
 from quivers.qiec.effects import ComputationType, EffectRequest, EffectRow
-from quivers.qiec.families import DistributionFamily, FamilyParameter
+from quivers.qiec.families import DistributionFamily, FamilyParameter, SupportKind
 from quivers.qiec.identifiers import ComputationId, SiteProvenance
 from quivers.qiec.module import NamedComputation, QiecModule
 from quivers.qiec.terms import (
@@ -36,11 +36,13 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.types import REAL
+from quivers.qiec.types import BOOL, REAL
 from quivers.transpile._api import UnsupportedConstruct
 from quivers.transpile._declared_draws import declared_family, declared_log_density
 from quivers.transpile._pure_calls import Callees, _LetFloater, _value_type
 from quivers.transpile._pushforwards import (
+    _real,
+    apply,
     chain_forward,
     chain_inverse,
     link_maps,
@@ -129,6 +131,31 @@ def _contract(module: QiecModule, link: BijectorValue) -> BijectorContract:
     )
 
 
+def _range_guards(support: SupportKind, point: Value) -> tuple[Value, ...]:
+    """The scalar tests an inverse map needs before it reads a point.
+
+    Parameters
+    ----------
+    support : SupportKind
+        The real-valued range the current point must lie in.
+    point : Value
+        The point to compare to its boundaries.
+
+    Returns
+    -------
+    tuple[Value, ...]
+        The nontrivial conditions, in boundary order.
+    """
+    if support == "positive":
+        return (apply("gt_real", point, _real(0.0)).with_(result_type=BOOL),)
+    if support == "unit_interval":
+        return (
+            apply("gt_real", point, _real(0.0)).with_(result_type=BOOL),
+            apply("lt_real", point, _real(1.0)).with_(result_type=BOOL),
+        )
+    return ()
+
+
 def native_pushforward_law(
     module: QiecModule,
     families: Mapping[str, DistributionFamily],
@@ -189,7 +216,7 @@ def native_pushforward_law(
         "nonnegative_integer",
     }:
         raise UnsupportedConstruct(
-            f"qvr-{target}", [f"pushforward:base-event:{base.name}"]
+            f"qvr-{target}", [f"qiec:capability:law-base-event:{base.name}"]
         )
     inputs: list[Value] = []
     formals: list[Local] = []
@@ -215,7 +242,17 @@ def native_pushforward_law(
     )
     origin = distribution.origin
     point = Local(name="point", type=REAL)
-    preimage, adjustment = chain_inverse(maps, Var(local=point))
+    score_point = Var(local=point)
+    preimage, adjustment = chain_inverse(maps, score_point)
+    conditions: list[Value] = []
+    intermediate: Value = score_point
+    for link, contract, mapping in reversed(
+        tuple(zip(formal_links, contracts, maps, strict=True))
+    ):
+        inverse_domain = contract.domain if link.inverted else contract.codomain
+        conditions.extend(_range_guards(inverse_domain, intermediate))
+        intermediate = mapping.inverse(intermediate)
+    conditions.extend(_range_guards(base_contract.support, preimage))
     declared = declared_family(module, base.name)
     if declared is None:
         score: Value = LogDensity(sampleable=law, value=preimage, origin=origin)
@@ -237,7 +274,7 @@ def native_pushforward_law(
     )
     jacobian = density.with_(
         id=ComputationId.derive(module.module, "native-law", name, "jacobian"),
-        name=f"{name}_jacobian",
+        name=f"{name}_jacobian_value",
         body=Return(value=adjustment),
         type=ComputationType(result=REAL, effects=EffectRow()),
     )
@@ -256,7 +293,8 @@ def native_pushforward_law(
             )
             if entry is None:
                 raise UnsupportedConstruct(
-                    f"qvr-{target}", ["pushforward:random-instance"]
+                    f"qvr-{target}",
+                    [f"qiec:capability:law-random-instance:{base.name}"],
                 )
             effects = EffectRow(entries=(entry,))
             draw: Computation = Perform(
@@ -307,6 +345,19 @@ def native_pushforward_law(
         projected = _convert(computation)
         assert isinstance(projected, IRQiecNamedComputation)
         sampler = projected
+    guards: list[IRQiecNamedComputation] = []
+    for index, condition in enumerate(conditions):
+        role = f"guard_{index}"
+        guard = _convert(
+            density.with_(
+                id=ComputationId.derive(module.module, "native-law", name, role),
+                name=f"{name}_{role}",
+                body=Return(value=condition),
+                type=ComputationType(result=BOOL, effects=EffectRow()),
+            )
+        )
+        assert isinstance(guard, IRQiecNamedComputation)
+        guards.append(guard)
     density_ir = _convert(density)
     jacobian_ir = _convert(jacobian)
     assert isinstance(density_ir, IRQiecNamedComputation)
@@ -318,6 +369,7 @@ def native_pushforward_law(
             density=density_ir,
             sampler=sampler,
             adjustment=jacobian_ir,
+            guards=tuple(guards),
             support=from_constraint(support_constraint(support)),
             parameter_ranks=tuple(ranks),
             event_rank=0,
