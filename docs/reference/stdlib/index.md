@@ -8,6 +8,7 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 
 | Module | Contents |
 | --- | --- |
+| [`std.basis`](basis.qvr.md) | Knot vectors and design rows for the basis kernels. |
 | [`std.clusters`](clusters.qvr.md) | Cluster statistics over graphs, for cluster-based permutation tests. |
 | [`std.data`](data.qvr.md) | Data families for lists, options, results, and finite maps and sets. |
 | [`std.fn`](fn.qvr.md) | Identity, constant functions, composition, and function combinators. |
@@ -16,10 +17,11 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 | [`std.grammar.lambek`](grammar/lambek.qvr.md) | Chart rules for the associative [Lambek calculus](https://ncatlab.org/nlab/show/Lambek+calculus) L under the categorial interface of std.grammar.ccg. |
 | [`std.layers`](layers.qvr.md) | Records in a portable Layers snapshot. An experiment binds a pinned `.layers.json` file as `Snapshot` after validating its records. |
 | [`std.learning`](learning.qvr.md) | A checked plan for the finite edit/proof learning provider. |
-| [`std.math`](math.qvr.md) | Mathematical constants as pure computations returning a Real. |
-| [`std.ode`](ode.qvr.md) | Fixed-step integrators of ordinary differential equations. |
+| [`std.math`](math.qvr.md) | Mathematical constants, and sums of quantities held as logarithms. |
+| [`std.ode`](ode.qvr.md) | Integrators of ordinary differential equations. |
+| [`std.quadrature`](quadrature.qvr.md) | Gauss quadrature: integrals over an interval and expectations under a normal distribution. |
 | [`std.resampling`](resampling.qvr.md) | Finite groups for resampling tests. |
-| [`std.sde`](sde.qvr.md) | Fixed-step integrators of Ito stochastic differential equations. |
+| [`std.sde`](sde.qvr.md) | Integrators of stochastic differential equations. |
 | [`std.semiring`](semiring.qvr.md) | Semiring theories and the instances used to evaluate deductions. |
 | [`std.statespace`](statespace.qvr.md) | Linear-Gaussian state-space models: the Kalman filter, its log likelihood, and the Rauch-Tung-Striebel smoother. |
 | [`std.strings`](strings.qvr.md) | Limits of the generated queries of relations over strings. |

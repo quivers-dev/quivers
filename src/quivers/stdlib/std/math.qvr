@@ -1,7 +1,13 @@
-# Mathematical constants as pure computations returning a Real.
+# Mathematical constants, and sums of quantities held as logarithms.
 #
 # Import std.math as M and call M.pi() for the ratio of a circle's
 # circumference to its diameter. Finite constants use binary64 precision.
+# `log_add` and `log_sum` add numbers given by their logarithms without
+# leaving the logarithmic scale, so neither overflows at `1e308` nor
+# underflows where every term is far below the smallest number; negative
+# infinity stands for zero.
+
+import std.data as D
 
 #! The ratio of a circle's circumference to its diameter.
 #! example "pi as a real number" [numbers=float64]:
@@ -58,3 +64,33 @@ export define inf() : Real !{} =
 export define nan() : Real !{} =
     let infinity <- inf()
     return infinity - infinity
+
+#! Whether `x` is neither infinite nor NaN.
+#! example "finite and infinite values" [numbers=float64]:
+#!     expect finite(x=1e308)
+#!     expect not finite(x=inf())
+#!     expect not finite(x=nan())
+export define finite(x : Real) : Bool !{} =
+    return x - x == 0.0
+
+#! `log(exp(x) + exp(y))`: the logarithm of a sum of two numbers given by
+#! their logarithms, negative infinity when both are.
+#! example "the sum of two halves" [numbers=float64]:
+#!     expect log_add(x=-0.6931471805599453, y=-0.6931471805599453) == 0.0 within 1e-16
+#! example "two zeros" [numbers=float64]:
+#!     expect log_add(x=-inf(), y=-inf()) < -1e308
+#! example "no overflow near the largest number" [numbers=float64]:
+#!     expect log_add(x=1e308, y=1e308) == 1e308 within 0.0
+export define log_add(x : Real, y : Real) : Real !{} =
+    return select(x == y, x + 0.6931471805599453, max(x, y) + log1pexp(-abs(x - y)))
+
+#! `log(sum(exp(xs)))`: the logarithm of a sum of numbers given by their
+#! logarithms, negative infinity for the empty list.
+#! example "three equal terms" [numbers=float64]:
+#!     expect log_sum(xs=D.Cons(0.0, D.Cons(0.0, D.Cons(0.0, D.Nil)))) == 1.0986122886681098 within 1e-15
+#! example "the empty sum" [numbers=float64]:
+#!     expect log_sum(xs=D.Nil) < -1e308
+export define log_sum(xs : D.List[Real]) : Real !{} =
+    let zero <- inf()
+    let total <- D.fold_left[Real, Real](log_add, -zero, xs)
+    return total
