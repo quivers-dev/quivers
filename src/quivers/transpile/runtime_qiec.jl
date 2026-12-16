@@ -107,6 +107,16 @@ end
 
 _qvr_qiec_string_compare(left, right) = Int(cmp(codeunits(String(left)), codeunits(String(right))))
 
+# The principal complex power, refused at zero to a non-positive real part.
+function _qvr_qiec_complex_power(base, exponent)
+    if iszero(base)
+        iszero(exponent) && return complex(1.0, 0.0)
+        real(exponent) > 0 && return complex(0.0, 0.0)
+        error("pow_complex raises zero to an exponent whose real part is not positive")
+    end
+    return base ^ exponent
+end
+
 const _qvr_qiec_primitives = Dict{String, Any}(
     "add_int" => (a, b) -> a + b,
     "sub_int" => (a, b) -> a - b,
@@ -211,6 +221,35 @@ const _qvr_qiec_primitives = Dict{String, Any}(
     "observation_weight" => a ->
         a isa Real && !(a isa Bool) && isfinite(a) && a >= 0 ? a :
         error("observation weights must be finite and nonnegative"),
+    "real_to_complex" => a -> complex(Float64(a), 0.0),
+    "complex" => (a, b) -> complex(Float64(a), Float64(b)),
+    "polar" => (r, t) -> r < 0 ? error("polar takes a nonnegative modulus") : r * cis(t),
+    "cis" => cis,
+    "re" => real,
+    "im" => imag,
+    "conj" => conj,
+    "abs_complex" => abs,
+    "arg" => angle,
+    "add_complex" => (a, b) -> a + b,
+    "sub_complex" => (a, b) -> a - b,
+    "mul_complex" => (a, b) -> a * b,
+    "div_complex" => (a, b) -> iszero(b) ? error("div_complex divides by zero") : a / b,
+    "neg_complex" => a -> -a,
+    "eq_complex" => (a, b) -> a == b,
+    "ne_complex" => (a, b) -> a != b,
+    "select_complex" => (c, a, b) -> ifelse(c, a, b),
+    "pow_complex" => _qvr_qiec_complex_power,
+    "exp_complex" => exp,
+    "log_complex" => a -> iszero(a) ? complex(-Inf, 0.0) : log(a),
+    "sqrt_complex" => sqrt,
+    "square_complex" => a -> a * a,
+    "reciprocal_complex" => a -> iszero(a) ? error("reciprocal_complex divides by zero") : 1 / a,
+    "sin_complex" => sin,
+    "cos_complex" => cos,
+    "tan_complex" => tan,
+    "sinh_complex" => sinh,
+    "cosh_complex" => cosh,
+    "tanh_complex" => tanh,
 )
 _qvr_qiec_sigmoid(value) = value >= 0.0 ? 1.0 / (1.0 + exp(-value)) : exp(value) / (1.0 + exp(value))
 _qvr_qiec_softplus(value) = max(value, 0.0) + log1p(exp(-abs(value)))

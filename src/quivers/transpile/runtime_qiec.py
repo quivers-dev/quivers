@@ -6,6 +6,7 @@ override checked coverage, grades, or types.
 """
 
 import contextvars as _qvr_qiec_contextvars
+import cmath as _qvr_qiec_cmath
 import math as _qvr_qiec_math
 
 
@@ -160,7 +161,7 @@ def _qvr_qiec_is_host(value):
     # A value of the host library rather than of Python: a tensor or a
     # symbolic variable, which the host's own functions operate on.
     return value is not None and not isinstance(
-        value, (bool, int, float, str, tuple, list, dict, bytes)
+        value, (bool, int, float, complex, str, tuple, list, dict, bytes)
     )
 
 
@@ -307,6 +308,38 @@ def _qvr_qiec_string_compare(left, right):
     return (a > b) - (a < b)
 
 
+def _qvr_qiec_complex_nonzero(name, value):
+    """``value``, refused with ZeroDivisionError when it is zero."""
+    if value == 0:
+        raise ZeroDivisionError(f"{name} divides by zero")
+    return value
+
+
+def _qvr_qiec_complex_power(base, exponent):
+    """The principal power, refused at zero to a non-positive real part."""
+    if base == 0 and not (exponent.real > 0 or exponent == 0):
+        raise ZeroDivisionError(
+            "pow_complex raises zero to an exponent whose real part is not positive"
+        )
+    if base == 0:
+        return complex(1.0, 0.0) if exponent == 0 else complex(0.0, 0.0)
+    return _qvr_qiec_cmath.exp(exponent * _qvr_qiec_cmath.log(base))
+
+
+def _qvr_qiec_complex_log(value):
+    """The principal logarithm, ``-inf`` at zero as the reference gives it."""
+    if value == 0:
+        return complex(-_qvr_qiec_math.inf, 0.0)
+    return _qvr_qiec_cmath.log(value)
+
+
+def _qvr_qiec_polar(modulus, angle):
+    """The complex number of a nonnegative modulus and an argument."""
+    if modulus < 0:
+        raise ValueError("polar takes a nonnegative modulus")
+    return _qvr_qiec_cmath.rect(modulus, angle)
+
+
 _qvr_qiec_primitives = {
     "positive_parameter": _qvr_qiec_positive_parameter,
     "observation_status": _qvr_qiec_observation_status,
@@ -414,6 +447,37 @@ _qvr_qiec_primitives = {
     "add_weight": lambda a, b: a + b,
     "scale_weight": lambda a, b: 0.0 if a == 0 else a * b,
     "observation_weight": lambda a: _qvr_qiec_observation_weight(a),
+    "real_to_complex": lambda a: complex(a, 0.0),
+    "complex": lambda a, b: complex(a, b),
+    "polar": _qvr_qiec_polar,
+    "cis": lambda a: _qvr_qiec_cmath.rect(1.0, a),
+    "re": lambda z: z.real,
+    "im": lambda z: z.imag,
+    "conj": lambda z: z.conjugate(),
+    "abs_complex": abs,
+    "arg": _qvr_qiec_cmath.phase,
+    "add_complex": lambda a, b: a + b,
+    "sub_complex": lambda a, b: a - b,
+    "mul_complex": lambda a, b: a * b,
+    "div_complex": lambda a, b: a / _qvr_qiec_complex_nonzero("div_complex", b),
+    "neg_complex": lambda a: -a,
+    "eq_complex": lambda a, b: a == b,
+    "ne_complex": lambda a, b: a != b,
+    "select_complex": lambda c, a, b: a if c else b,
+    "pow_complex": _qvr_qiec_complex_power,
+    "exp_complex": _qvr_qiec_cmath.exp,
+    "log_complex": _qvr_qiec_complex_log,
+    "sqrt_complex": _qvr_qiec_cmath.sqrt,
+    "square_complex": lambda a: a * a,
+    "reciprocal_complex": lambda a: (
+        1.0 / _qvr_qiec_complex_nonzero("reciprocal_complex", a)
+    ),
+    "sin_complex": _qvr_qiec_cmath.sin,
+    "cos_complex": _qvr_qiec_cmath.cos,
+    "tan_complex": _qvr_qiec_cmath.tan,
+    "sinh_complex": _qvr_qiec_cmath.sinh,
+    "cosh_complex": _qvr_qiec_cmath.cosh,
+    "tanh_complex": _qvr_qiec_cmath.tanh,
 }
 
 

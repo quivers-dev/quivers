@@ -288,3 +288,78 @@ _qvr_qiec_host_math.update(
         "interval_upper": _qvr_interval_upper,
     }
 )
+
+
+def _qvr_qiec_torch_complex(real, imaginary):
+    # Both parts at their common floating dtype, so a Python number beside
+    # a float64 tensor neither truncates it nor mismatches it.
+    real = _qvr_qiec_torch_module.as_tensor(real)
+    imaginary = _qvr_qiec_torch_module.as_tensor(imaginary)
+    dtype = _qvr_qiec_torch_module.promote_types(
+        _qvr_qiec_torch_module.promote_types(real.dtype, imaginary.dtype),
+        _qvr_qiec_torch_module.get_default_dtype(),
+    )
+    real, imaginary = _qvr_qiec_torch_module.broadcast_tensors(
+        real.to(dtype), imaginary.to(dtype)
+    )
+    return _qvr_qiec_torch_module.complex(real, imaginary)
+
+
+def _qvr_qiec_torch_polar(modulus, angle):
+    if bool((_qvr_qiec_torch_module.as_tensor(modulus) < 0).any()):
+        raise ValueError("polar takes a nonnegative modulus")
+    return _qvr_qiec_torch_complex(
+        modulus * _qvr_qiec_torch_module.cos(_qvr_qiec_torch_module.as_tensor(angle)),
+        modulus * _qvr_qiec_torch_module.sin(_qvr_qiec_torch_module.as_tensor(angle)),
+    )
+
+
+def _qvr_qiec_torch_nonzero(name, value):
+    if bool((_qvr_qiec_torch_module.as_tensor(value) == 0).any()):
+        raise ZeroDivisionError(f"{name} divides by zero")
+    return value
+
+
+def _qvr_qiec_torch_complex_power(base, exponent):
+    base = _qvr_qiec_torch_module.as_tensor(base)
+    exponent = _qvr_qiec_torch_module.as_tensor(exponent)
+    if not bool(((base != 0) | (exponent.real > 0) | (exponent == 0)).all()):
+        raise ZeroDivisionError(
+            "pow_complex raises zero to an exponent whose real part is not positive"
+        )
+    return _qvr_qiec_torch_module.pow(base, exponent)
+
+
+# Complex numbers on torch tensors: the parts keep their gradients, and
+# the partial operations refuse where the reference machine refuses.
+_qvr_qiec_host_math.update(
+    {
+        "real_to_complex": lambda value: _qvr_qiec_torch_complex(value, 0.0),
+        "complex": _qvr_qiec_torch_complex,
+        "polar": _qvr_qiec_torch_polar,
+        "cis": lambda angle: _qvr_qiec_torch_polar(1.0, angle),
+        "re": _qvr_qiec_torch(_qvr_qiec_torch_module.real),
+        "im": _qvr_qiec_torch(_qvr_qiec_torch_module.imag),
+        "conj": _qvr_qiec_torch(_qvr_qiec_torch_module.conj_physical),
+        "abs_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.abs),
+        "arg": _qvr_qiec_torch(_qvr_qiec_torch_module.angle),
+        "div_complex": lambda left, right: (
+            left / _qvr_qiec_torch_nonzero("div_complex", right)
+        ),
+        "reciprocal_complex": lambda value: (
+            1.0 / _qvr_qiec_torch_nonzero("reciprocal_complex", value)
+        ),
+        "select_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.where),
+        "pow_complex": _qvr_qiec_torch_complex_power,
+        "exp_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.exp),
+        "log_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.log),
+        "sqrt_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.sqrt),
+        "square_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.square),
+        "sin_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.sin),
+        "cos_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.cos),
+        "tan_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.tan),
+        "sinh_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.sinh),
+        "cosh_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.cosh),
+        "tanh_complex": _qvr_qiec_torch(_qvr_qiec_torch_module.tanh),
+    }
+)
