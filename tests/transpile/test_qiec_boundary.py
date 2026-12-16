@@ -8,8 +8,9 @@ import pytest
 
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
+from quivers.qiec.names import source_name
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
-from quivers.transpile.plan import Lower
+from quivers.transpile.plan import Lower, target_name
 from quivers.transpile.qiec_ir import (
     IRQiecModule,
     IRQiecReturn,
@@ -232,3 +233,24 @@ def test_a_prefixed_site_is_spelled_with_the_target_separator(target: str) -> No
     assert "$" not in emitted
     assert "pair____a" in emitted
     assert "pair____b" in emitted
+
+
+def test_stan_reserved_input_is_distinct_from_its_authored_spelling() -> None:
+    reserved_spelling = target_name("target", target="stan")
+    program = parse(f"""
+object One : FinSet 1
+
+program names(target : Real, {reserved_spelling} : Real) : One -> One
+    let value = target + {reserved_spelling}
+    return value
+
+export names
+""")
+    lookalike_spelling = target_name(reserved_spelling, target="stan")
+    assert source_name(reserved_spelling) == "target"
+    assert source_name(lookalike_spelling) == reserved_spelling
+
+    output = transpile(program, target="stan").decode()
+    assert f"real {reserved_spelling};" in output
+    assert f"real {lookalike_spelling};" in output
+    assert "real target;" not in output

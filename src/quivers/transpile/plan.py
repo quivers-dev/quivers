@@ -198,6 +198,7 @@ from quivers.transpile.ir import (
     DimStatic,
     IRArg,
     IRArgBroadcast,
+    IRArgFamilyRef,
     IRArgKernel,
     IRArgList,
     IRArgMatrix,
@@ -260,6 +261,7 @@ from quivers.transpile._pure_calls import (
 from quivers.qiec.names import (
     MODULE_SEPARATOR,
     TARGET_DRAW_SEPARATOR,
+    TARGET_ESCAPE,
     split_module,
     target_identifier,
 )
@@ -435,13 +437,23 @@ class _Planner:
         walk = _ProgramWalk(self, entry, computation, program, ctx)
         body = walk.body()
         inputs = walk.inputs(body)
-        spelled = tuple(_spelled(item) for item in body)
+        spelled = tuple(_spelled(item, self.target) for item in body)
         return IRProgram(
             name=program.name,
-            inputs=tuple(_spelled(item) for item in inputs),
+            inputs=tuple(_spelled(item, self.target) for item in inputs),
             body=spelled,
             module=self.preparation.projection,
-            cards={**_literal_extents(spelled), **self.cards},
+            cards={
+                **_literal_extents(spelled),
+                **{
+                    (
+                        target_name(name, target=self.target)
+                        if self.target == "stan" and _stan_needs_escaping(name)
+                        else name
+                    ): extent
+                    for name, extent in self.cards.items()
+                },
+            },
         )
 
 
@@ -4634,60 +4646,93 @@ spell it ``theta____z``.
 """
 
 
-def target_name(name: str) -> str:
-    """A source name as every target spells it.
+def target_name(name: str, *, target: str | None = None) -> str:
+    """Spell a source name for a rendering target.
 
     Parameters
     ----------
     name : str
         The name, as the reference machine labels it.
+    target : str or None, optional
+        The rendering target. None uses the common spelling.
 
     Returns
     -------
     str
-        The injective spelling `quivers.qiec.names.target_identifier`
-        gives it: each ``$`` a program draw introduced is
-        ``TARGET_NAME_SEPARATOR``, and each qualifier of a generated or
-        imported declaration is spelled with underscores, so
-        `quivers.qiec.names.source_name` reads the name back.
+        An injective identifier that `quivers.qiec.names.source_name`
+        reads back. The common spelling encodes qualifiers and draw
+        separators. Stan also escapes a letter in its reserved ``target``
+        identifier.
     """
+    if target == "stan" and name == "target":
+        # The common encoding never escapes ASCII letters.
+        return f"t{TARGET_ESCAPE}U61Z{TARGET_ESCAPE}rget"
     return target_identifier(name)
 
 
-def _spelled[NodeT: dx.Model](node: NodeT) -> NodeT:
-    """A plan node with every name spelled as the targets spell it.
+def _stan_needs_escaping(name: str) -> bool:
+    """Whether a name is reserved or contains an authored escape delimiter."""
+    return name == "target" or TARGET_ESCAPE in name
+
+
+def _needs_spelling(name: str, stan_binding: bool) -> bool:
+    """Whether a plan field needs target spelling."""
+    return (
+        "$" in name
+        or MODULE_SEPARATOR in name
+        or (stan_binding and _stan_needs_escaping(name))
+    )
+
+
+def _spelled[NodeT: dx.Model](node: NodeT, target: str) -> NodeT:
+    """Spell names recursively while preserving string literals.
 
     Parameters
     ----------
     node : NodeT
-        The node.
+        The node to spell.
+    target : str
+        The rendering target.
 
     Returns
     -------
     NodeT
-        The node with ``$`` and the module qualifier ``:`` rewritten in
-        every string field and every nested node, a string literal's text
-        excepted.
+        The node with qualified, draw-renamed, and reserved names rewritten.
     """
     if isinstance(node, LetExprString):
         return node
     changes: dict[str, str | dx.Model | tuple[str | dx.Model, ...]] = {}
     for field in type(node).__field_specs__:
         current = getattr(node, field)
+        stan_binding = (
+            target == "stan"
+            and field
+            in {
+                "name",
+                "names",
+                "latent",
+                "via",
+                "param",
+                "var",
+                "size_name",
+                "length_scale",
+                "amplitude",
+                "inputs",
+            }
+            and not isinstance(node, IRArgFamilyRef)
+        )
         if isinstance(current, str):
-            if "$" in current or MODULE_SEPARATOR in current:
-                changes[field] = target_name(current)
+            if _needs_spelling(current, stan_binding):
+                changes[field] = target_name(current, target=target)
         elif isinstance(current, dx.Model):
-            spelled = _spelled(current)
+            spelled = _spelled(current, target)
             if spelled is not current:
                 changes[field] = spelled
         elif isinstance(current, tuple) and current:
             items = tuple(
-                target_name(item)
-                if isinstance(item, str) and ("$" in item or MODULE_SEPARATOR in item)
-                else item
-                if isinstance(item, str)
-                else _spelled(item)
+                target_name(item, target=target)
+                if isinstance(item, str) and _needs_spelling(item, stan_binding)
+                else _spelled(item, target)
                 if isinstance(item, dx.Model)
                 else item
                 for item in current

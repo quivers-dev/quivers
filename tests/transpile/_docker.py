@@ -294,13 +294,17 @@ def _probe_cache_key(
     return digest.hexdigest()
 
 
-def spelled_keys[ValueT](table: dict[str, ValueT]) -> dict[str, ValueT]:
+def spelled_keys[ValueT](
+    table: dict[str, ValueT], *, target: str | None = None
+) -> dict[str, ValueT]:
     """A name-keyed table under the targets' spelling of each name.
 
     Parameters
     ----------
     table : dict[str, ValueT]
         The table, keyed by names as the reference machine labels them.
+    target : str or None, optional
+        The rendering target. None uses the common spelling.
 
     Returns
     -------
@@ -310,16 +314,18 @@ def spelled_keys[ValueT](table: dict[str, ValueT]) -> dict[str, ValueT]:
         name, so a site a program draw renamed (``theta$z``) reaches
         the emitted program under the identifier it declares.
     """
-    return {target_name(name): value for name, value in table.items()}
+    return {target_name(name, target=target): value for name, value in table.items()}
 
 
-def spelled_points(points: list[dict]) -> list[dict]:
+def spelled_points(points: list[dict], *, target: str | None = None) -> list[dict]:
     """Points with their parameter and data names spelled for the targets.
 
     Parameters
     ----------
     points : list[dict]
         The points, each a ``params`` and a ``data`` table.
+    target : str or None, optional
+        The rendering target. None uses the common spelling.
 
     Returns
     -------
@@ -328,7 +334,9 @@ def spelled_points(points: list[dict]) -> list[dict]:
     """
     return [
         {
-            key: spelled_keys(value) if key in ("params", "data") else value
+            key: spelled_keys(value, target=target)
+            if key in ("params", "data")
+            else value
             for key, value in point.items()
         }
         for point in points
@@ -410,11 +418,18 @@ def run_probe(
     scratch.mkdir(parents=True, exist_ok=True)
     source_path = scratch / f"source.{source_ext}"
     source_path.write_bytes(source)
-    (scratch / "points.json").write_text(json.dumps(spelled_points(points)))
+    target = "stan" if source_ext == "stan" else None
+    (scratch / "points.json").write_text(
+        json.dumps(spelled_points(points, target=target))
+    )
     if shapes is not None:
-        (scratch / "shapes.json").write_text(json.dumps(spelled_keys(shapes)))
+        (scratch / "shapes.json").write_text(
+            json.dumps(spelled_keys(shapes, target=target))
+        )
     if dtypes is not None:
-        (scratch / "dtypes.json").write_text(json.dumps(spelled_keys(dtypes)))
+        (scratch / "dtypes.json").write_text(
+            json.dumps(spelled_keys(dtypes, target=target))
+        )
     (scratch / "probe.py").write_bytes(script.read_bytes())
     # The per-backend probe scripts import a shared reshape helper that
     # sits beside them in `_scripts/`: Python probes do `from _reshape
