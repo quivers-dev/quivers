@@ -241,9 +241,17 @@ class _Frame:
             lead with the position axis.
         """
         if not self.explicit:
-            self.add(
-                _Check(valid=valid if valid.ndim == 0 else valid.all(), defect=defect)
-            )
+            if valid.ndim and (
+                type(valid) is torch.Tensor
+                and valid.dtype == torch.bool
+                and valid.layout == torch.strided
+                and valid.numel() == 1
+            ):
+                # Reshape the logical singleton at each mapped position.
+                valid = valid.reshape(())
+            elif valid.ndim:
+                valid = valid.all()
+            self.add(_Check(valid=valid, defect=defect))
             return
         if valid.dim() == 0 or int(valid.shape[0]) != self.count:
             raise PositionLayoutError(
@@ -2140,12 +2148,25 @@ def map_runs(function: Callable[[Positions], Values], positions: Positions) -> V
         raise
     finally:
         _FRAME.reset(token)
-    accepted = torch.ones(count, dtype=torch.bool, device=leading.device)
+    accepted = None
     for check, valid in zip(frame.checks, outcomes, strict=True):
+        if accepted is None:
+            if (
+                type(valid) is torch.Tensor
+                and valid.dtype == torch.bool
+                and valid.layout == torch.strided
+                and valid.device == leading.device
+                and valid.shape == (count,)
+            ):
+                if check.defect is not None and not bool(valid.all()):
+                    raise check.defect
+                accepted = valid
+                continue
+            accepted = torch.ones(count, dtype=torch.bool, device=leading.device)
         if check.defect is not None and bool((accepted & ~valid).any()):
             raise check.defect
         accepted = accepted & valid
-    if frame.checks and not bool(accepted.all()):
+    if accepted is not None and not bool(accepted.all()):
         refused = int(torch.nonzero(~accepted)[0, 0])
         raise RefusedRunError(refused, count)
     return values

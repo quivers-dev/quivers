@@ -567,7 +567,7 @@ class ForwardPlan:
             Any error a host step, a draw, or a given value's density
             raises.
         """
-        fixed = fixed_site_values() or {}
+        fixed = (fixed_site_values() or {}) if self._fixed or _handler_stack() else {}
         if not self._checked:
             # The machine scores every draw, which refuses a draw whose
             # layout its family's density does not accept. The layout is
@@ -1124,13 +1124,16 @@ def compiled_forward(
     TypeError
         If host data has the wrong element type.
     """
-    reason = _machine_obstacle(program)
+    handlers = _handler_stack()
+    reason = _machine_obstacle(program) if handlers else _program_obstacle(program)
     if reason is not None:
         return reason
     for name, value in values.items():
         if not isinstance(value, torch.Tensor):
             return f"{name!r} is a {type(value).__name__}, not a tensor"
-    signature = joint_signature(x, values)
+    signature = (
+        joint_signature(x, values) if handlers else _joint_signature(x, values, {})
+    )
     prepared = _PREPARED.get(program)
     if prepared is None:
         prepared = {}
