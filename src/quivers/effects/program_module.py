@@ -40,6 +40,7 @@ from quivers.continuous.program_steps import (
     reads_of,
 )
 
+from quivers.continuous.inline import MixedInlineDistribution
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.morphisms import ContinuousMorphism
 from quivers.continuous.spaces import ContinuousSpace, ProductSpace
@@ -212,8 +213,12 @@ class ProgramKernel(QiecModel):
     site_morphisms
         The morphism each site draws from, by label.
     site_events
-        The event shape of one value of each site, by label: ``(dim,)``
-        for a continuous codomain, ``()`` otherwise.
+        One value's event shape by label. An extent of ``None`` is set
+        by a parameter whose width is available only at runtime.
+    scan_depths
+        The number of enclosing scan axes by stacked site label.
+    reversed_observation_axes
+        The axes of supplied observations whose scans visit them right to left.
     """
 
     module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -235,9 +240,41 @@ class ProgramKernel(QiecModel):
     site_morphisms: dict[str, ContinuousMorphism] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
-    site_events: dict[str, tuple[int, ...]] = dx.field(
+    site_events: dict[str, tuple[int | None, ...]] = dx.field(
         default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    scan_depths: dict[str, int] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    reversed_observation_axes: dict[str, tuple[int, ...]] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+
+def _scan_event_shape(morphism: ContinuousMorphism) -> tuple[int | None, ...]:
+    """The event axes a stacked value places after the occurrences.
+
+    Parameters
+    ----------
+    morphism : ContinuousMorphism
+        The site's declared drawing law.
+
+    Returns
+    -------
+    tuple[int | None, ...]
+        A discrete value has no event axes. An inline law with an open
+        parameter width has an event axis sized by that input when scored.
+    """
+    codomain = morphism.codomain
+    if not isinstance(codomain, ContinuousSpace):
+        return ()
+    if (
+        isinstance(morphism, MixedInlineDistribution)
+        and getattr(codomain, "intrinsic_shape", None) is None
+        and any(kind == "var" and width is None for kind, width in morphism._param_spec)
+    ):
+        return (None,)
+    return codomain.event_shape
 
 
 def space_type(space: SetObject | ContinuousSpace) -> TypeExpr:
@@ -427,15 +464,17 @@ class _Frame:
         The computation the frame binds into.
     parent : _Frame | None
         The enclosing frame of the same computation, or ``None``.
-    scanned : bool
-        Whether the frame's sites are reached once per position of a
-        scan.
+    scan_directions : tuple[bool, ...]
+        Whether each enclosing scan is reversed, outermost first.
     """
 
-    def __init__(self, body: _Body, parent: _Frame | None, scanned: bool) -> None:
+    def __init__(
+        self, body: _Body, parent: _Frame | None, scan_directions: tuple[bool, ...]
+    ) -> None:
         self.body = body
         self.parent = parent
-        self.scanned = scanned
+        self.scan_directions = scan_directions
+        self.scanned = bool(scan_directions)
         self.names: dict[str, Local] = {}
         self.order: list[str] = []
 
@@ -752,6 +791,8 @@ class _Builder:
         self.site_steps: dict[str, Draw | Observe] = {}
         self.scanned: set[str] = set()
         self.unscanned: set[str] = set()
+        self.scan_depths: dict[str, int] = {}
+        self.reversed_observation_axes: dict[str, tuple[int, ...]] = {}
         self.random = self._instance(RANDOM_INSTANCE, RANDOM)
         self.score = self._instance(SCORE_INSTANCE, SCORE)
         self.param = self._instance(PARAM_INSTANCE, PARAM)
@@ -969,6 +1010,14 @@ class _Builder:
         self.site_steps[label] = spec
         self.site_morphisms[label] = morphism
         (self.scanned if frame.scanned else self.unscanned).add(label)
+        if frame.scanned:
+            self.scan_depths[label] = len(frame.scan_directions)
+            if isinstance(spec, Observe) and any(frame.scan_directions):
+                self.reversed_observation_axes[label] = tuple(
+                    axis
+                    for axis, reverse in enumerate(frame.scan_directions, start=1)
+                    if reverse
+                )
         if label in self.scanned and label in self.unscanned:
             raise ValueError(
                 f"site {label!r} is reached once per scan position and also "
@@ -1032,7 +1081,7 @@ class _Builder:
         """
         program = self.program
         body = _Body()
-        frame = _Frame(body, None, scanned=False)
+        frame = _Frame(body, None, ())
         parameters: list[Local] = []
         x = body.local(INPUT_NAME, space_type(program.domain))
         frame.bind(INPUT_NAME, x)
@@ -1104,13 +1153,11 @@ class _Builder:
             scanned=frozenset(self.scanned),
             site_morphisms=dict(self.site_morphisms),
             site_events={
-                label: (
-                    (int(getattr(morphism.codomain, "dim")),)
-                    if isinstance(morphism.codomain, ContinuousSpace)
-                    else ()
-                )
+                label: _scan_event_shape(morphism)
                 for label, morphism in self.site_morphisms.items()
             },
+            scan_depths=self.scan_depths,
+            reversed_observation_axes=self.reversed_observation_axes,
         )
 
     def _steps(self, frame: _Frame, program: MonadicProgram) -> None:
@@ -1274,7 +1321,7 @@ class _Builder:
             The program's frame, inside ``frame``, with its parameters
             bound, and its input too when one of its draws reads it.
         """
-        inner = _Frame(frame.body, frame, frame.scanned)
+        inner = _Frame(frame.body, frame, frame.scan_directions)
         if callee._params is None:
             (argument,) = arguments
             self._bind(
@@ -1410,7 +1457,7 @@ class _Builder:
         # for it; a label whose name is not visible here is host data the
         # run does not supply, which the step then cannot read.
         body = _Body(frame.body.used)
-        inner = _Frame(body, None, scanned=True)
+        inner = _Frame(body, None, (*frame.scan_directions, spec.reverse))
         for label, name in spec.bindings.items():
             local = frame.lookup(name)
             if local is not None:

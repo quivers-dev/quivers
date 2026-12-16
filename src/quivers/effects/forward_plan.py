@@ -48,7 +48,9 @@ from quivers.effects.base import RunContext, fixed_site_values
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
+    _observations_in_visit_order,
     _cached_kernel,
+    _check_sequence_layouts,
     _given_per_run,
     _HostSteps,
     _run_slice,
@@ -236,7 +238,12 @@ class _ForwardSample(_Instruction):
             fixed = state.fixed[label]
             if index:
                 fixed = occurrence_value(
-                    fixed, index, state.slots[self.sampleable], label, "intervention"
+                    fixed,
+                    index,
+                    state.slots[self.sampleable],
+                    label,
+                    "intervention",
+                    extents=state.extents if index[-1] == 0 else None,
                 )
             value = _checked(fixed, f"intervention {label!r}")
             state.steps.run.fixed.add(label)
@@ -245,7 +252,14 @@ class _ForwardSample(_Instruction):
             given = state.steps.run.observations[label]
             sampleable = state.slots[self.sampleable]
             if index:
-                given = occurrence_value(given, index, sampleable, label, "condition")
+                given = occurrence_value(
+                    given,
+                    index,
+                    sampleable,
+                    label,
+                    "condition",
+                    extents=state.extents if index[-1] == 0 else None,
+                )
             value = _checked(given, f"observation {label!r}")
             log_prob = getattr(sampleable, "log_prob", None)
             if not callable(log_prob):
@@ -688,7 +702,9 @@ class ForwardPlan:
                 """
                 if not per_run.get(name, False):
                     return value
-                if name in self._sites or name in pinned:
+                if name not in self._kernel.scanned and (
+                    name in self._sites or name in pinned
+                ):
                     return value[index]
                 return value[index].unsqueeze(0)
 
@@ -853,10 +869,13 @@ class ForwardPlan:
         """
         kernel = self._kernel
         program = self._program
-        run_sites = {
-            label: _run_slice(kernel, label, values[label], 1, 0)
-            for label in self._sites
-        }
+        run_sites = _observations_in_visit_order(
+            kernel,
+            {
+                label: _run_slice(kernel, label, values[label], 1, 0)
+                for label in self._sites
+            },
+        )
         axis = self._axis.copy()
         # The classification of the bindings a run computes, which the
         # layout fixes: a mapped run reads its output's layout from it.
@@ -1020,6 +1039,7 @@ def prepare_forward(
     sites, supplied, data = _split_observations(program, values)
     per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
+    _check_sequence_layouts(kernel, values)
     compiler = _ForwardCompiler(kernel)
     reason = compiler.compile()
     if reason is not None:
@@ -1194,6 +1214,7 @@ def forward_runs(
     runs = int(x.shape[0])
     sites, _, data = _split_observations(program, values)
     kernel = _cached_kernel(program, tuple(sorted(data)))
+    _check_sequence_layouts(kernel, values)
     per_run = values_per_run(program, values, runs)
     per_run |= {
         label: _given_per_run(kernel, label, value, runs)
@@ -1201,7 +1222,9 @@ def forward_runs(
         if _site_morphism(kernel, label) is not None
     }
     example = {
-        name: (value[0] if name in sites else value[:1]) if per_run[name] else value
+        name: (value[0] if name in sites and name not in kernel.scanned else value[:1])
+        if per_run[name]
+        else value
         for name, value in values.items()
     }
     plan = compiled_forward(program, x[:1], example)

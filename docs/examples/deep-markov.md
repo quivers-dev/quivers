@@ -75,7 +75,7 @@ $$
 
 Here the second argument of $\mathcal{N}$ is the covariance. The networks output log standard deviations, so doubling them before exponentiation gives the diagonal variances.
 
-Each pair, $(m_T, \ell_T)$ or $(m_E, \ell_E)$, consists of the two halves of its network output $W_2 \tanh(W_1 v + b_1) + b_2$ applied to the kernel's input $v$. Without the hidden layer each kernel's parameters would be affine in its input, as in the [continuous state-space model](continuous-hmm.md). The `tanh` layer is what makes the dynamics and the emission nonlinear. Each input row is one run: a sequence of drivers, with the state path drawn at the stacked site `s`, of shape `(runs, T, 3)`, and the observations `o` scored at every position. The checked module that [`Program.run`][quivers.program.Program.run] replays addresses the state at position $t$ as `s@t`.
+Each pair, $(m_T, \ell_T)$ or $(m_E, \ell_E)$, consists of the two halves of its network output $W_2 \tanh(W_1 v + b_1) + b_2$ applied to the kernel's input $v$. Without the hidden layer each kernel's parameters would be affine in its input, as in the [continuous state-space model](continuous-hmm.md). The `tanh` layer is what makes the dynamics and the emission nonlinear. Each input row is one run: a sequence of drivers, with the state path drawn at the stacked site `s`, of shape `(runs, T, 3)`, and the observations `o` scored at every position. [`Program.run`][quivers.program.Program.run] takes the state trajectory for one run under `s`, with shape `(T, 3)`.
 
 Krishnan, Shalit, and Sontag fit such a model by maximizing an [ELBO](https://en.wikipedia.org/wiki/Evidence_lower_bound) (evidence lower bound) whose variational posterior over the path is itself a recurrent network run over the observations [@krishnan2017structured]. The source defines the generative model without that inference network.
 
@@ -189,7 +189,7 @@ for r in range(runs):
             "o": host(observations[r].double()),
             **{k: host(v) for k, v in w.items()},
         },
-        sites={f"s@{t}": host(states[t]) for t in range(length)},
+        sites={"s": host(states)},
         seed=0,
     )
     print(f"run {r}: compiled {got:.6f}, reference {run.log_joint:.9f}, oracle {expected:.9f}; "

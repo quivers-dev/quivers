@@ -206,6 +206,7 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     LogDensity,
+    Loop,
     NewInstance,
     Perform,
     PlateAxis,
@@ -6746,14 +6747,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     ) -> None:
         """Refuse a scan whose step shares a site label with another site.
 
-        A site the step reaches is addressed by its label and its
-        occurrence, ``"<label>@<n>"``, counted over the run. A label
-        the scanning program also draws or observes under, or that
-        another scan or call of the program reaches, would number that
-        site among the step's occurrences, so ``"<label>@0"`` would not
-        name the step's first position. The labels the expansion of a
-        scan synthesizes derive from the program's own bindings and
-        cannot collide; a program cell's own labels can.
+        A site the step reaches is addressed by its label, and one
+        axis of its value stacks every occurrence. The same label in
+        another part of the program would name two different sites.
+        The labels the expansion of a scan synthesizes derive from
+        the program's bindings, so only the cell's own labels can collide.
 
         Parameters
         ----------
@@ -6808,21 +6806,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         state: _ProgramState,
         node: LetStep,
     ) -> Call:
-        """Elaborate ``let h = scan(step, xs)`` to a call of a recurrence.
+        """Elaborate a scan as a helper containing a QIEC loop.
 
-        The recurrence is a helper computation over the sequence's
-        positions: after visiting ``k`` positions it reads the entry at
-        position ``p`` (``k`` itself, or ``length - 1 - k`` for a
-        reversed scan), calls the step program with the entry and the
-        state, and recurs at ``k + 1`` with the step's result, answering
-        the state once ``k`` reaches the sequence's length. A scan with
-        ``outputs=all`` also carries the states so far, a tensor over
-        the positions whose entry at ``p`` the step's result replaces,
-        and answers it: every state, in input order. The initial state
-        is zero, or a learned state read as a ``weight`` input when the
-        scan names one. A sequence that is a program input was typed
-        over an open extent when the program's parameters were
-        declared, an entry per position of the domain factor it reads.
+        The loop reads one entry at each position and calls the step with
+        that entry and the carried state. A scan that returns all states
+        collects them and, when reversed, returns them in input order.
+        The loop's iteration frames index the stacked sites in visit
+        order independently of the result order.
 
         Parameters
         ----------
@@ -6839,7 +6829,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         Call
-            The call of the recurrence at position zero.
+            The call of the loop helper.
 
         Raises
         ------
@@ -6922,7 +6912,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         statics: tuple[StaticArgument, ...] = tuple(
             IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
         )
-        visited = Local(name="__scan_t", type=INT)
         sequence = Local(name="__scan_xs", type=local.type)
         current = Local(name="__scan_h", type=state_type)
         gathers = scan.outputs == "all"
@@ -6933,8 +6922,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else tensor_type(state_shape[0], (extent, *state_shape[1]))
         )
         result_type = states_type if gathers else state_type
-        states = Local(name="__scan_states", type=states_type)
-        gathered = (states,) if gathers else ()
+        initial = Local(name="__scan_initial", type=state_type)
         carried = tuple(
             Local(name=f"__scan_{item.name}", type=item.type) for item in passed
         )
@@ -6943,13 +6931,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             id=identity,
             name=name,
             telescope=telescope,
-            parameters=(
-                INT,
-                local.type,
-                state_type,
-                *(item.type for item in gathered),
-                *(item.type for item in carried),
-            ),
+            parameters=(local.type, state_type, *(item.type for item in carried)),
             result=result_type,
             effects=signature.effects,
         )
@@ -6959,191 +6941,93 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail_kernel(node, error, fallback="qiec-program")
         self.computation_signatures[name] = helper
         path = ("programs", state.declaration.name, "scans", node.name)
-        counter = Local(name="__scan_k", type=INT)
-        length: Value = Reduction(
-            operator="sum",
-            value=Comprehension(
-                binder=counter,
-                extent=extent,
-                body=LiteralValue(value=1, type=INT),
-                result_type=tensor_type(INT, (extent,)),
-            ),
-            result_type=INT,
-        )
-        # The position the scan visits after ``visited`` others: the same
-        # number left to right, that many from the end right to left.
+        visited = Local(name="__scan_t", type=INT)
         position = Local(name="__scan_p", type=INT)
-        position_value: Value = (
-            self._primitive(
+        position_value: Value = Var(local=visited)
+        end_index: Value | None = None
+        if scan.reverse:
+            counter = Local(name="__scan_k", type=INT)
+            length = Reduction(
+                operator="sum",
+                value=Comprehension(
+                    binder=counter,
+                    extent=extent,
+                    body=LiteralValue(value=1, type=INT),
+                    result_type=tensor_type(INT, (extent,)),
+                ),
+                result_type=INT,
+            )
+            end_index = self._primitive(
                 "sub_int",
-                (
-                    self._primitive(
-                        "sub_int",
-                        (length, LiteralValue(value=1, type=INT)),
-                        node,
-                        (*path, "last"),
-                    ),
-                    Var(local=visited),
-                ),
+                (length, LiteralValue(value=1, type=INT)),
                 node,
-                (*path, "position"),
+                (*path, "last"),
             )
-            if scan.reverse
-            else Var(local=visited)
-        )
-        entry = Local(name="__scan_x", type=entry_type)
-        following = Local(name="__scan_next", type=state_type)
-        following_states = Local(name="__scan_states_next", type=states_type)
-        origin = _origin_at(self, path, "call", node)
-        recur = Call(
-            callee=identity,
-            name=name,
-            static_arguments=statics,
+            position_value = self._primitive(
+                "sub_int", (end_index, Var(local=visited)), node, (*path, "position")
+            )
+        step = Call(
+            callee=signature.id,
+            name=signature.name,
+            static_arguments=step_statics,
             arguments=(
-                self._primitive(
-                    "add_int",
-                    (Var(local=visited), LiteralValue(value=1, type=INT)),
-                    node,
-                    (*path, "successor"),
+                Gather(
+                    value=Var(local=sequence),
+                    index=Var(local=position),
+                    result_type=entry_type,
                 ),
-                Var(local=sequence),
-                Var(local=following),
-                *((Var(local=following_states),) if gathers else ()),
-                *(Var(local=item) for item in carried),
+                Var(local=current),
+                *(
+                    Gather(
+                        value=Var(local=item),
+                        index=Var(local=position),
+                        result_type=substitute_type(parameter.type, substitution),
+                    )
+                    if per_step
+                    else Var(local=item)
+                    for item, per_step, parameter in zip(
+                        carried, positional, step_entry.parameters[2:], strict=True
+                    )
+                ),
             ),
-            result_type=result_type,
+            result_type=state_type,
             effects=signature.effects,
-            origin=origin,
+            origin=_origin_at(self, (*path, "step"), "call", node),
         )
-        continuation: Computation = recur
-        if gathers:
-            # The states after this position replace the states' entry at
-            # it: at each index ``j`` the entry is chosen from the pair
-            # (old entry, new state) by ``max(0, 1 - |j - p|)``, which is
-            # one at ``p`` and zero elsewhere.
+        loop = Loop(
+            binders=(current, visited),
+            extent=extent,
+            initial=Var(local=initial),
+            body=Bind(binder=position, first=Return(value=position_value), then=step),
+            collect=gathers,
+            result_type=result_type,
+        )
+        body: Computation = loop
+        if gathers and end_index is not None:
+            states = Local(name="__scan_states", type=states_type)
             index = Local(name="__scan_j", type=INT)
-            pair_type = (
-                tensor_type(state_type, (IndexLiteral(value=2, sort=NAT),))
-                if state_shape is None
-                else tensor_type(
-                    state_shape[0], (IndexLiteral(value=2, sort=NAT), *state_shape[1])
-                )
+            reversed_index = self._primitive(
+                "sub_int", (end_index, Var(local=index)), node, (*path, "reverse")
             )
-            here = self._primitive(
-                "max_int",
-                (
-                    LiteralValue(value=0, type=INT),
-                    self._primitive(
-                        "sub_int",
-                        (
-                            LiteralValue(value=1, type=INT),
-                            self._primitive(
-                                "abs_int",
-                                (
-                                    self._primitive(
-                                        "sub_int",
-                                        (Var(local=index), Var(local=position)),
-                                        node,
-                                        (*path, "offset"),
-                                    ),
-                                ),
-                                node,
-                                (*path, "distance"),
-                            ),
-                        ),
-                        node,
-                        (*path, "nearness"),
-                    ),
-                ),
-                node,
-                (*path, "here"),
-            )
-            continuation = Bind(
-                binder=following_states,
-                first=Return(
+            body = Bind(
+                binder=states,
+                first=loop,
+                then=Return(
                     value=Comprehension(
                         binder=index,
                         extent=extent,
                         body=Gather(
-                            value=TensorValue(
-                                items=(
-                                    Gather(
-                                        value=Var(local=states),
-                                        index=Var(local=index),
-                                        result_type=state_type,
-                                    ),
-                                    Var(local=following),
-                                ),
-                                result_type=pair_type,
-                            ),
-                            index=here,
+                            value=Var(local=states),
+                            index=reversed_index,
                             result_type=state_type,
                         ),
                         result_type=states_type,
                     )
                 ),
-                then=recur,
             )
-        body: Computation = If(
-            condition=self._primitive(
-                "eq_int", (Var(local=visited), length), node, (*path, "finished")
-            ),
-            then=Return(value=Var(local=states if gathers else current)),
-            otherwise=Bind(
-                binder=position,
-                first=Return(value=position_value),
-                then=Bind(
-                    binder=entry,
-                    first=Return(
-                        value=Gather(
-                            value=Var(local=sequence),
-                            index=Var(local=position),
-                            result_type=entry_type,
-                        )
-                    ),
-                    then=Bind(
-                        binder=following,
-                        first=Call(
-                            callee=signature.id,
-                            name=signature.name,
-                            static_arguments=step_statics,
-                            arguments=(
-                                Var(local=entry),
-                                Var(local=current),
-                                *(
-                                    Gather(
-                                        value=Var(local=item),
-                                        index=Var(local=position),
-                                        result_type=substitute_type(
-                                            parameter.type, substitution
-                                        ),
-                                    )
-                                    if per_step
-                                    else Var(local=item)
-                                    for item, per_step, parameter in zip(
-                                        carried,
-                                        positional,
-                                        step_entry.parameters[2:],
-                                        strict=True,
-                                    )
-                                ),
-                            ),
-                            result_type=state_type,
-                            effects=signature.effects,
-                            origin=_origin_at(self, (*path, "step"), "call", node),
-                        ),
-                        then=continuation,
-                    ),
-                ),
-            ),
-        )
         state.helpers.append(
             self._checked_computation(
-                helper,
-                (visited, sequence, current, *gathered, *carried),
-                body,
-                node,
-                path,
+                helper, (sequence, initial, *carried), body, node, path
             )
         )
         params = self.instances.get(PARAMS_INSTANCE)
@@ -7155,35 +7039,23 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state.uses_score_cell[0] = True
             elif params is not None and row_entry.instance == params.entry.instance:
                 state.uses_params_cell[0] = True
-        initial: Value = _zero_of(state_type)
-        if init is not None:
-            initial = _scan_initial_state(self, init, state_type, scope, state, node)
-        zero_states: tuple[Value, ...] = (
-            (
-                Comprehension(
-                    binder=Local(name="__scan_zero_j", type=INT),
-                    extent=extent,
-                    body=_zero_of(state_type),
-                    result_type=states_type,
-                ),
-            )
-            if gathers
-            else ()
+        initial_value = (
+            _zero_of(state_type)
+            if init is None
+            else _scan_initial_state(self, init, state_type, scope, state, node)
         )
         return Call(
             callee=identity,
             name=name,
             static_arguments=statics,
             arguments=(
-                LiteralValue(value=0, type=INT),
                 Var(local=local),
-                initial,
-                *zero_states,
+                initial_value,
                 *(Var(local=item) for item in passed),
             ),
             result_type=result_type,
             effects=signature.effects,
-            origin=origin,
+            origin=_origin_at(self, path, "call", node),
         )
 
     def _domain_axes(

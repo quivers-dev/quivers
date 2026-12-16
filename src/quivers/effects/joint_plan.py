@@ -69,7 +69,9 @@ from quivers.effects.batching import (
 from quivers.effects.interpreter import (
     REFERENCE_EVALUATOR,
     _canonical,
+    _observations_in_visit_order,
     _cached_kernel,
+    _check_sequence_layouts,
     _HostSteps,
     _ParameterizedMorphism,
     _run_slice,
@@ -227,6 +229,7 @@ class _Evaluation:
         "scores",
         "total",
         "positions",
+        "extents",
     )
 
     def __init__(
@@ -256,6 +259,7 @@ class _Evaluation:
         # site's occurrence there, as the machine counts occurrences of a
         # site performed once per iteration.
         self.positions: list[int] = []
+        self.extents: list[int] = []
 
 
 class _Instruction(ABC):
@@ -543,6 +547,7 @@ class _Sample(_Instruction):
                     state.slots[self.sampleable],
                     self.label,
                     "intervention",
+                    extents=state.extents if index[-1] == 0 else None,
                 )
             value = _checked(fixed, f"intervention {self.label!r}")
             state.steps.run.fixed.add(self.label)
@@ -559,7 +564,14 @@ class _Sample(_Instruction):
         sampleable = state.slots[self.sampleable]
         given = state.clamped[self.label]
         if index:
-            given = occurrence_value(given, index, sampleable, self.label, "condition")
+            given = occurrence_value(
+                given,
+                index,
+                sampleable,
+                self.label,
+                "condition",
+                extents=state.extents if index[-1] == 0 else None,
+            )
         value = _checked(given, f"observation {self.label!r}")
         log_prob = getattr(sampleable, "log_prob", None)
         if not callable(log_prob):
@@ -677,6 +689,7 @@ class _Loop(_Instruction):
         slots[self.carry] = slots[self.initial]
         positions = state.positions
         positions.append(0)
+        state.extents.append(trips)
         body = self.body
         # The machine's positions are integer scalars, as its loops bind them.
         indices = torch.arange(trips, device=state.steps.x.device)
@@ -687,6 +700,7 @@ class _Loop(_Instruction):
                 instruction.execute(state)
             slots[self.carry] = slots[self.result]
         positions.pop()
+        state.extents.pop()
         slots[self.target] = slots[self.carry]
 
 
@@ -1177,10 +1191,13 @@ class JointPlan:
         if fixed is None:
             fixed = fixed_site_values() or {}
         kernel = self._kernel
-        run_sites = {
-            label: _run_slice(kernel, label, values[label], 1, 0)
-            for label in self._sites
-        }
+        run_sites = _observations_in_visit_order(
+            kernel,
+            {
+                label: _run_slice(kernel, label, values[label], 1, 0)
+                for label in self._sites
+            },
+        )
         axis = self._axis.copy()
         run = RunContext(
             kernel=kernel,
@@ -1507,6 +1524,7 @@ def prepare_joint(
     sites, supplied, data = _split_observations(program, values)
     per_run_data = check_host_data(program, data, runs=1 if x.dim() else None)
     kernel = _cached_kernel(program, tuple(sorted(data)))
+    _check_sequence_layouts(kernel, values)
     compiler = _Compiler(kernel)
     reason = compiler.compile()
     if reason is not None:

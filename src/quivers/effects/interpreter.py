@@ -798,14 +798,45 @@ def _check_sequence_layouts(
         if label not in kernel.scanned:
             continue
         event = kernel.site_events[label]
-        if value.dim() < 2 or tuple(int(size) for size in value.shape[2:]) != event:
-            layout = "".join(f", {size}" for size in event)
+        prefix = kernel.scan_depths[label] + 1
+        if value.dim() != prefix + len(event) or any(
+            size is not None and size != actual
+            for size, actual in zip(event, value.shape[prefix:], strict=True)
+        ):
+            positions = ", seq_len" * kernel.scan_depths[label]
+            layout = positions + "".join(
+                f", {size if size is not None else 'event'}" for size in event
+            )
             raise ValueError(
                 f"{label!r} names a site reached once per scan position, so a "
                 f"value under that name is the sequence of every position's "
-                f"value, laid out (batch, seq_len{layout}); got shape "
+                f"value, laid out (batch{layout}); got shape "
                 f"{tuple(value.shape)}"
             )
+
+
+def _observations_in_visit_order(
+    kernel: ProgramKernel, sites: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """Arrange a run's scan observations in the order its handler reads them.
+
+    Parameters
+    ----------
+    kernel : ProgramKernel
+        Encoding with the direction of each enclosing scan.
+    sites : dict[str, torch.Tensor]
+        Site values. Observations have their occurrences in input order.
+
+    Returns
+    -------
+    dict[str, torch.Tensor]
+        Site values in visit order. Latent trajectories are already in
+        visit order and retain their entries.
+    """
+    for label, axes in kernel.reversed_observation_axes.items():
+        if label in sites:
+            sites[label] = sites[label].flip(axes)
+    return sites
 
 
 def _site_morphism(kernel: ProgramKernel, address: str) -> ContinuousMorphism | None:
@@ -3211,7 +3242,7 @@ def _run_once(
     run = RunContext(
         kernel=kernel,
         validator=host_value,
-        observations=dict(sites),
+        observations=_observations_in_visit_order(kernel, dict(sites)),
         supplied=supplied,
         run_index=run_index if position is None else 0,
         runs=runs if position is None else 1,
@@ -3299,7 +3330,7 @@ def _run_once(
         run.observations.update(
             {
                 label: _canonical(_site_morphism(kernel, label), value)
-                for label, value in sites.items()
+                for label, value in run.observations.items()
             }
         )
         random_installations.append(

@@ -955,9 +955,9 @@ position's entry and applies the cell to the result and the previous state. The 
 per position of an open extent the program binds, so a scanned domain factor `Token` reads as
 `Int[Fin token_extent]`.
 
-The `let` elaborates to a helper computation `<program>__<h>_scan(t, xs, h, ...)`. It returns `h`
-once `t` reaches the length of the sequence, and otherwise calls the step at `xs[t]` and recurs at
-`t + 1`, carrying the step's inputs along. The initial state is zero, under `init=learned` a
+The `let` elaborates to a helper computation `<program>__<h>_scan(xs, h, ...)`. Its QIEC `Loop`
+calls the step at each position with the carried state. For `outputs=all`, it collects the states
+and returns them in input order. The initial state is zero, under `init=learned` a
 `weight` input `<cell>_scan_init`, and otherwise the name the apply step binds the scan's `init=`
 label to.
 
@@ -971,9 +971,9 @@ scanning program's parameter of the same name. An `observation` input is the exc
 the scanning program takes `A[Fin <input>_extent, Fin ...]` and the helper passes the step the
 entry `obs[t]`.
 
-The step's sites are reached once per position. `run_program` replays the `n`th occurrence of a
-site from the value keyed `"<site>@<n>"`, and refuses a value keyed by the bare label of a site
-reached more than once. The labels that the expansion creates derive from the scan's binding:
+The step's sites are reached once per position. `run_program` replays the `n`th occurrence from
+entry `n` of the value keyed by the site's label. The labels the expansion creates derive from
+the scan's binding:
 
 | Site | Label |
 |---|---|

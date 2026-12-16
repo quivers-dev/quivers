@@ -401,6 +401,32 @@ def test_a_stacked_value_of_the_wrong_extent_is_refused() -> None:
         program.log_joint(torch.zeros(1, 1), values)
 
 
+def test_a_scanned_value_with_an_extra_occurrence_is_refused() -> None:
+    """Compiled execution and tracing refuse the same over-long trajectory."""
+    program = _walk()
+    x = torch.zeros(1, 3, 1)
+    values = {"h": torch.zeros(1, 4, 1)}
+    assert isinstance(prepare_joint(program, x, values), JointPlan)
+    assert isinstance(prepare_forward(program, x, values), ForwardPlan)
+    with pytest.raises(InvalidHandlerError, match="gives 4 occurrences"):
+        program.log_joint(x, values)
+    with pytest.raises(InvalidHandlerError, match="gives 4 occurrences"):
+        program.rsample(x, observations=values)
+    with pytest.raises(InvalidHandlerError, match="gives 4 occurrences"):
+        trace(program, x, values)
+
+
+def test_a_nested_fold_refuses_an_extra_inner_occurrence() -> None:
+    """The reference handler checks the inner as well as the outer axis."""
+    program = loads(_GRID).morphism
+    x = torch.zeros(1, 1)
+    values = {"uss": torch.zeros(2, 3), "w": torch.zeros(1), "shock": torch.zeros(2, 4)}
+    with pytest.raises(
+        InvalidHandlerError, match="gives 4 occurrences along loop level 2"
+    ):
+        trace(program, x, values)
+
+
 def test_an_occurrence_label_for_a_scanned_site_is_refused() -> None:
     """A scanned site is given as one stacked value, never per occurrence."""
     program = _walk()

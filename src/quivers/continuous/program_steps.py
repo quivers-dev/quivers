@@ -671,11 +671,10 @@ class Scan(Step):
     every position of the sequence, left to right (or right to left,
     for a reversed scan), from the initial state, and binds the last
     state, or every state for ``outputs="all"``. The step program's
-    steps are steps of the enclosing program, reached once per position
-    visited: the ``n``-th time a run reaches a site labelled ``s`` it is
-    the site ``"s@n"``,
-    which a trace records and an observation, a clamp, or a joint
-    density addresses. A name the step program reads without binding
+    steps are steps of the enclosing program. A site reached once per
+    position is one stacked site whose value has one occurrence axis
+    in the scan's visit order. Traces, clamps and joint densities use
+    its bare label. A name the step program reads without binding
     it is one of its input labels, and ``bindings`` names the enclosing
     program's binding or host data it reads; the step program sees no
     other name of the enclosing program.

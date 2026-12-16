@@ -79,7 +79,7 @@ $$
 
 with $h_{-1}$ the start, the site `h0`, and $h_t$ entry $t$ of the stacked site `h`, under priors $\mu \sim \mathcal{N}(0, 10)$, $\phi \sim \mathrm{Uniform}(-1, 1)$, and $\sigma_h \sim \mathrm{HalfCauchy}(2.5)$. A volatile stretch has large returns even though their expected value is zero: raising $h_t$ widens the return distribution at $t$ without moving its center, and $\phi$ near one makes such stretches persist. The start is drawn from the autoregression's stationary distribution, whose standard deviation is $\sigma_h / \sqrt{1 - \phi^2}$, so the series has no transient at its beginning [@kim1998volatility].
 
-Each input row is one run: a series of $T$ positions whose entries the cell ignores (the entries `u_t` are unused, but the sequence length determines the number of steps), with the returns observed at the stacked site `r` and the log-volatilities drawn at the stacked site `h`, each of shape `(runs, T, 1)`. The checked module that [`Program.run`][quivers.program.Program.run] replays addresses the log-volatility at position $t$ as `h@t`.
+Each input row is one run: a series of $T$ positions whose entries the cell ignores (the entries `u_t` are unused, but the sequence length determines the number of steps), with the returns observed at the stacked site `r` and the log-volatilities drawn at the stacked site `h`, each of shape `(runs, T, 1)`. [`Program.run`][quivers.program.Program.run] takes the log-volatility trajectory for one run under `h`, with shape `(T, 1)`.
 
 ## Walkthrough
 
@@ -158,8 +158,7 @@ fixed = {
 }
 returns = torch.randn(steps, generator=generator, dtype=torch.float64)
 sites = {name: float(fixed[name]) for name in ("mu", "phi", "sigma_h", "h0")}
-for t in range(steps):
-    sites[f"h@{t}"] = (float(fixed["h"][t]),)
+sites["h"] = tuple((float(state),) for state in fixed["h"])
 run = program.run(
     "stochastic_volatility",
     data={"val": tuple((0.0,) for _ in range(steps)), "r": tuple((float(v),) for v in returns)},

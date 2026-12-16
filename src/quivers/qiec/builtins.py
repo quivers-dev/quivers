@@ -1546,6 +1546,7 @@ class SiteOccurrences:
         self._levels: dict[
             tuple[object, tuple[int, ...]], tuple[tuple[int, int], int]
         ] = {}
+        self._given_extents: dict[tuple[HeldValue, tuple[int, ...]], int] = {}
 
     def at(
         self, site: object, iterations: tuple[tuple[int, int], ...], handler: str
@@ -1600,50 +1601,64 @@ class SiteOccurrences:
             index.append(count)
         return tuple(index)
 
-    def extent(self, site: object) -> int | None:
-        """How many occurrences a stacked site had along its outermost axis.
+    def record_extents(
+        self,
+        site: HeldValue,
+        index: tuple[int, ...],
+        value: HeldValue,
+        sampleable: HeldValue,
+    ) -> None:
+        """Record the extents a stacked value gives at a reached occurrence.
 
         Parameters
         ----------
-        site : object
-            The site.
-
-        Returns
-        -------
-        int | None
-            The count, or ``None`` when the site was not performed inside
-            a traversal or loop.
+        site : HeldValue
+            The stacked site's label.
+        index : tuple[int, ...]
+            The occurrence read from the value.
+        value : HeldValue
+            The site's entire given value.
+        sampleable : HeldValue
+            The sampleable that states the rank and leading rows of one draw.
         """
-        last = self._levels.get((site, ()))
-        return None if last is None else last[1] + 1
+        if index[-1] != 0:
+            return
+        layout = _site_layout(sampleable)
+        if isinstance(value, torch.Tensor) and layout is not None:
+            rank, rows = layout
+            first = value.dim() - rank - len(index) + rows
+            extents = list(value.shape[first : first + len(index)])
+        else:
+            extents = []
+            for position in index:
+                if not isinstance(value, Sequence | torch.Tensor):
+                    break
+                extents.append(len(value))
+                value = value[position]
+        for level, extent in enumerate(extents):
+            self._given_extents[site, index[:level]] = extent
 
+    def check_extents(self, handler: str) -> None:
+        """Check that every occurrence axis agrees with the run.
 
-def _outer_entries(value: object, levels: int, sampleable: object) -> int | None:
-    """How many occurrences a stacked value gives along its outermost axis.
+        Parameters
+        ----------
+        handler : str
+            The handler reporting the error.
 
-    Parameters
-    ----------
-    value : object
-        The stacked value.
-    levels : int
-        The number of the site's occurrence axes.
-    sampleable : object
-        The site's sampleable, stating the rank of one draw.
-
-    Returns
-    -------
-    int | None
-        The length of the outermost occurrence axis, or ``None`` when the
-        value's layout does not state it.
-    """
-    layout = _site_layout(sampleable)
-    if isinstance(value, torch.Tensor) and layout is not None:
-        rank, rows = layout
-        leading = value.dim() - rank - levels
-        return int(value.shape[leading + rows]) if leading >= 0 else None
-    if isinstance(value, Sequence):
-        return len(value)
-    return None
+        Raises
+        ------
+        InvalidHandlerError
+            If a given value's extent is different from what was reached.
+        """
+        for (site, prefix), entries in self._given_extents.items():
+            _, last = self._levels[site, prefix]
+            if entries != last + 1:
+                raise InvalidHandlerError(
+                    f"{handler} {site!r} gives {entries} occurrences along "
+                    f"loop level {len(prefix) + 1} at index {prefix}, "
+                    f"and the run reached {last + 1}"
+                )
 
 
 @runtime_checkable
@@ -1720,6 +1735,8 @@ def occurrence_value(
     sampleable: object,
     site: object,
     handler: str,
+    *,
+    extents: Sequence[int] | None = None,
 ) -> object:
     """One occurrence's entry of a stacked site's value.
 
@@ -1740,6 +1757,8 @@ def occurrence_value(
         The site, for the diagnostic.
     handler : str
         The handler, for the diagnostic.
+    extents : Sequence[int] or None
+        The enclosing loops' trip counts, when known by the compiler.
 
     Returns
     -------
@@ -1750,7 +1769,7 @@ def occurrence_value(
     ------
     InvalidHandlerError
         If the value has fewer axes than the site's occurrence axes and
-        one draw need, or fewer entries along an axis than the run reaches.
+        one draw need, or an occurrence axis disagrees with the run.
     """
     layout = _site_layout(sampleable)
     if isinstance(value, torch.Tensor) and layout is not None:
@@ -1766,6 +1785,11 @@ def occurrence_value(
         first = leading + rows
         for level, position in enumerate(index):
             entries = int(value.shape[first + level])
+            if extents is not None and entries > extents[level]:
+                raise InvalidHandlerError(
+                    f"{handler} {site!r} gives {entries} occurrences along "
+                    f"axis {first + level}, and the run reaches {extents[level]}"
+                )
             if position >= entries:
                 raise InvalidHandlerError(
                     f"{handler} {site!r}: the run reaches occurrence {position} "
@@ -1975,7 +1999,6 @@ def condition_handler(
         """
         seen: set[object] = set()
         occurrences = SiteOccurrences()
-        given_extents: dict[object, int | None] = {}
 
         def sample(
             request: RuntimeRequest,
@@ -2025,8 +2048,8 @@ def condition_handler(
                 return Forward()
             key, value = given
             if isinstance(occurrence, tuple) and key == site:
-                given_extents[site] = _outer_entries(
-                    observations[site], len(occurrence), sampleable
+                occurrences.record_extents(
+                    site, occurrence, observations[site], sampleable
                 )
             if at_run is not None:
                 value = at_run(value, sampleable)
@@ -2075,19 +2098,13 @@ def condition_handler(
                 observation usually means a site was renamed.
             InvalidHandlerError
                 If a stacked site's value gives more occurrences along its
-                outermost axis than the run reached.
+                occurrence axis than the run reached.
             """
             if extra is ExtraValuePolicy.ERROR:
                 extras = set(observations) - seen
                 if extras:
                     raise UnusedObservationsError(tuple(sorted(extras, key=repr)))
-            for site, entries in given_extents.items():
-                reached = occurrences.extent(site)
-                if entries is not None and reached is not None and entries != reached:
-                    raise InvalidHandlerError(
-                        f"observation {site!r} gives {entries} occurrences along "
-                        f"its outermost axis, and the run reached {reached}"
-                    )
+            occurrences.check_extents("observation")
             return value
 
         return RuntimeHandler(
@@ -2261,6 +2278,8 @@ def replay_handler(
             if given is None:
                 return Forward()
             site_key, value = given
+            if isinstance(occurrence, tuple) and site_key == site:
+                occurrences.record_extents(site, occurrence, values[site], sampleable)
             if at_run is not None:
                 value = at_run(value, sampleable)
             if host_numbers is not None:
@@ -2318,6 +2337,7 @@ def replay_handler(
                         repr(item) for item in sorted(extras, key=repr)
                     )
                     raise InvalidHandlerError(f"unused replay values: {rendered}")
+            occurrences.check_extents("replay")
             return value
 
         return RuntimeHandler(

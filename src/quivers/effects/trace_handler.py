@@ -274,9 +274,9 @@ class TraceHandler(EffectHandler):
             self._run_axes[site.name] = self._run_axes[original.name]
             sites[site.name] = site
         for name, group in pending.items():
-            if name in sites:
-                continue
             first = group[0][1]
+            if sites[name] is not first:
+                continue
             sites[name] = SampleSite(
                 name=name,
                 morphism=None,

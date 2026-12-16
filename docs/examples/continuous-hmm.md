@@ -71,7 +71,7 @@ $$
 
 Here the second argument of $\mathcal{N}$ is the covariance. The networks output log standard deviations, so doubling them before exponentiation gives the diagonal variances.
 
-The learned weight of `transition` is the stacked matrix $[A; B]$ with bias $[a; b]$, and likewise $[C; D]$ and $[c; d]$ for `emission`. When $B$ and $D$ are zero the noise is constant and the model is the linear-Gaussian state-space model of the [Kalman filter](linear-gaussian-ssm.md) [@kalman1960filtering], whose state posterior is Gaussian with means the smoother computes. With $B$ or $D$ nonzero the model is heteroscedastic, and its posterior has no closed form. The program has no driver. The scan's entries, `Tick`, only set the length of the sequence. Each input row is one run, with the states drawn at the stacked site `s`, of shape `(runs, T, 2)`, and the observations `o` scored at every position. The checked module that [`Program.run`][quivers.program.Program.run] replays addresses the state at position $t$ as `s@t`.
+The learned weight of `transition` is the stacked matrix $[A; B]$ with bias $[a; b]$, and likewise $[C; D]$ and $[c; d]$ for `emission`. When $B$ and $D$ are zero the noise is constant and the model is the linear-Gaussian state-space model of the [Kalman filter](linear-gaussian-ssm.md) [@kalman1960filtering], whose state posterior is Gaussian with means the smoother computes. With $B$ or $D$ nonzero the model is heteroscedastic, and its posterior has no closed form. The program has no driver. The scan's entries, `Tick`, only set the length of the sequence. Each input row is one run, with the states drawn at the stacked site `s`, of shape `(runs, T, 2)`, and the observations `o` scored at every position. [`Program.run`][quivers.program.Program.run] takes the state trajectory for one run under `s`, with shape `(T, 2)`.
 
 ## Walkthrough
 
@@ -172,7 +172,7 @@ for r in range(runs):
             "o": host(observations[r].double()),
             **{k: host(v) for k, v in w.items()},
         },
-        sites={f"s@{t}": host(states[t]) for t in range(length)},
+        sites={"s": host(states)},
         seed=0,
     )
     print(f"run {r}: compiled {got:.6f}, reference {run.log_joint:.9f}, oracle {expected:.9f}; "

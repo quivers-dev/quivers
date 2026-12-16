@@ -1014,7 +1014,7 @@ A cell may also be a program, whose steps run once per position under three rule
    `A[...]`. The compiled runtime takes a batch of sequences with the position axis after the batch
    axis, `(batch, seq_len, ...)`. Entry `[:, t]` is the observation at position $t$, in a reversed
    scan as well, which reaches position $t$ after $T - 1 - t$ other visits. Giving a single
-   occurrence as `y@n`, a sequence shorter than the scan, or a value for the scan's final state is
+   occurrence as `y@n`, a sequence of the wrong length, or a value for the scan's final state is
    refused, and the scanning program cannot also bind `y`.
 
 A value for a site reached once per position is the full sequence under `s`, of shape
@@ -1022,9 +1022,9 @@ A value for a site reached once per position is the full sequence under `s`, of 
 [`bayesian_lift_parameters`][quivers.inference.lifts.bayesian_lift_parameters].
 Passing only the final state under `s` raises a shape error.
 
-[`Program.run`][quivers.program.Program.run] replays the checked module one sequence at a time,
-where the scan is a recursive helper computation. It identifies the $n$-th occurrence of a scanned
-site by `s@n`.
+[`Program.run`][quivers.program.Program.run] replays the checked module one sequence at a time.
+The `sites` entry for `s` has one leading occurrence axis and no batch axis. Entry $n$ is the
+value at visit $n$, including when the scan visits the input sequence from right to left.
 
 The log joint is the sum over positions of every site's log density, every observation's log
 likelihood, and every score. For a state space model whose cell draws $s$ and observes $o$, it is

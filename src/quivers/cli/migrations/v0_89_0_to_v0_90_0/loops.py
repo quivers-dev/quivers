@@ -18,6 +18,10 @@ the morphism-expression form ``scan(...)`` of a marginalized chain is a
 separate grammar rule that the release leaves alone, so ``scan`` is a
 contextual keyword, and the probes below parse identically at both
 revisions.
+
+A program-cell scan keeps its source and recurrence. Its checked loop
+replays a sampled trajectory as one value, with an occurrence axis in
+visit order. The host replay key is the bare site label.
 """
 
 from quivers.cli.migrations._features import Feature, IdentityProbe, Keyword
@@ -26,6 +30,21 @@ FEATURE = Feature(
     name="loops",
     keywords=(Keyword(word="scan", policy="contextual"),),
     probes=(
+        IdentityProbe(
+            name="program-cell-scan",
+            source=b"""object Val : Real 1
+program cell(x, state) : Val * Val -> Val
+    let s <- sample Normal(loc=state + x, scale=1.0)
+    return s
+
+define memory = scan(cell)
+
+program model : Val -> Val
+    let last <- apply memory
+    return last
+export model
+""",
+        ),
         IdentityProbe(
             name="computation-named-scan",
             source=b"""define scan(x : Real, y : Real) : Real !{} =
