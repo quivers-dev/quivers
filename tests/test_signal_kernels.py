@@ -52,6 +52,58 @@ def test_convolve_and_correlate_match_scipy(mode, method, complex_):
     )
 
 
+@pytest.mark.parametrize("mode", ["full", "same", "valid"])
+@pytest.mark.parametrize("longer_kernel", [False, True])
+def test_tiled_direct_convolution_preserves_windows_and_gradients(
+    monkeypatch, mode, longer_kernel
+):
+    width, taps = (4, 13) if longer_kernel else (13, 4)
+    x = _t(_RNG.standard_normal((2, 3, width)), True)
+    h = _t(_RNG.standard_normal((1, 3, taps)), True)
+    expected = S.convolve(x, h, -1, mode, "direct")
+    expected_scipy = np.stack(
+        [
+            np.stack(
+                [
+                    ss.convolve(
+                        x.detach().numpy()[row, col],
+                        h.detach().numpy()[0, col],
+                        mode=mode,
+                    )
+                    for col in range(3)
+                ]
+            )
+            for row in range(2)
+        ]
+    )
+    limit = 19
+    monkeypatch.setattr(S, "UNFOLDED_CONVOLUTION_LIMIT", 1)
+    monkeypatch.setattr(S, "_TILED_CONVOLUTION_LIMIT", limit)
+    native = torch.nn.functional.conv1d
+    workspaces = []
+
+    def observed(signal, weight, *args, **kwargs):
+        rows = signal.shape[0] * kwargs.get("groups", 1)
+        taps_ = weight.shape[-1]
+        workspaces.append(rows * taps_ * (signal.shape[-1] - taps_ + 1))
+        return native(signal, weight, *args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.functional, "conv1d", observed)
+    actual = S.convolve(x, h, -1, mode, "direct")
+    assert len(workspaces) > 1
+    assert max(workspaces) <= limit
+    torch.testing.assert_close(actual, expected, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(
+        actual.detach().numpy(), expected_scipy, rtol=0, atol=1e-12
+    )
+    cotangent = _t(_RNG.standard_normal(tuple(actual.shape)))
+    actual_gradients = torch.autograd.grad(actual, (x, h), cotangent)
+    expected_gradients = torch.autograd.grad(expected, (x, h), cotangent)
+    torch.testing.assert_close(
+        actual_gradients, expected_gradients, rtol=1e-12, atol=1e-12
+    )
+
+
 def test_valid_convolution_with_a_longer_kernel_commutes():
     got = S.convolve(_t(_K), _t(_X[0, 0]), -1, "valid").numpy()
     np.testing.assert_allclose(got, ss.convolve(_K, _X[0, 0], mode="valid"), atol=1e-12)

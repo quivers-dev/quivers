@@ -45,6 +45,7 @@ import torch
 
 from quivers._lazy import lazy_module
 from quivers._positions import demand, lift
+from quivers._traced import opaque_call
 
 if TYPE_CHECKING:
     import numpy as np
@@ -78,16 +79,15 @@ type WindowName = Literal["hann", "hamming", "blackman", "bartlett", "boxcar"]
 #: the rounding, depends on the shapes alone.
 DIRECT_CONVOLUTION_LIMIT = 48
 
-#: A direct convolution of real rows is one ``conv1d`` call when its column
-#: buffer of ``B * K * (T + K - 1)`` entries (``B`` rows, ``K`` taps, ``T``
-#: samples) is at most this many, and a sum of ``K`` shifted products
-#: otherwise. One fused call costs one dispatch where the sum costs about
-#: ``3 K``, which dominates at small sizes; but ``conv1d`` on a CPU unfolds
-#: the signal into that buffer for every dtype its fused kernels do not
-#: cover, ``K`` times the output's memory, while the sum needs only the
-#: output's. The bound keeps the buffer within a core's cache (8 MiB of
-#: ``float64``), past which the sum's memory traffic is the smaller cost.
+#: One ``conv1d`` computes a small direct convolution of real rows when its
+#: column buffer of ``B * K * (T + K - 1)`` entries is within this limit.
+#: Larger CPU float64 windows use bounded conv1d tiles, and other direct
+#: convolutions accumulate shifted products.
 UNFOLDED_CONVOLUTION_LIMIT = 1 << 20
+
+
+_TILED_CONVOLUTION_LIMIT = 1 << 25
+"""The most column entries a CPU float64 direct convolution tile allocates."""
 
 
 class SignalError(ValueError):
@@ -556,11 +556,94 @@ def _full_unfolded(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     taps = kernel.shape[-1]
     padded = torch.nn.functional.pad(signal, (taps - 1, taps - 1))
     weight = kernel.flip(-1).unsqueeze(1)
-    if kernel.shape[0] == 1:
-        return torch.nn.functional.conv1d(padded.unsqueeze(1), weight).squeeze(1)
+    return _unfolded_rows(padded, weight)
+
+
+def _unfolded_rows(signal: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    """Convolve one block of real rows over its valid output positions.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        Rows of the signal, including any padding needed for the block.
+    weight : torch.Tensor
+        Reversed taps of shape ``(1, 1, K)`` or ``(B, 1, K)``.
+
+    Returns
+    -------
+    torch.Tensor
+        Convolved rows, dropping the input window's halo.
+    """
+    if weight.shape[0] == 1:
+        return torch.nn.functional.conv1d(signal.unsqueeze(1), weight).squeeze(1)
     return torch.nn.functional.conv1d(
-        padded.unsqueeze(0), weight, groups=signal.shape[0]
+        signal.unsqueeze(0), weight, groups=signal.shape[0]
     ).squeeze(0)
+
+
+def _tiled_direct_window(
+    signal: torch.Tensor, kernel: torch.Tensor, start: int, length: int
+) -> torch.Tensor:
+    """Compute a window of a direct convolution in bounded column buffers.
+
+    The interval of the fully padded input starting at ``start`` and of
+    extent ``length + taps - 1`` contains every sample the requested output
+    can read. Each tile includes the final ``taps - 1`` samples of that
+    tile's input halo. A valid output needs no padding.
+
+    Parameters
+    ----------
+    signal : torch.Tensor
+        The real signal rows.
+    kernel : torch.Tensor
+        The real coefficients, one row per signal or one shared row.
+    start : int
+        The first requested output position in the full convolution.
+    length : int
+        The number of output positions to keep.
+
+    Returns
+    -------
+    torch.Tensor
+        The requested output window for every row.
+    """
+    if signal.shape[-1] < kernel.shape[-1]:
+        signal, kernel = kernel, signal
+    taps = kernel.shape[-1]
+    samples = signal.shape[-1]
+    rows = max(signal.shape[0], kernel.shape[0])
+    signal = signal.expand(rows, samples)
+    low = start - taps + 1
+    high = start + length
+    window = (
+        signal
+        if low <= 0 and high >= samples
+        else signal[:, max(0, low) : min(samples, high)]
+    )
+    padding = (max(0, -low), max(0, high - samples))
+    if any(padding):
+        window = torch.nn.functional.pad(window, padding)
+
+    weight = kernel.flip(-1).unsqueeze(1)
+    tile_length = min(length, _TILED_CONVOLUTION_LIMIT // taps)
+    tile_rows = _TILED_CONVOLUTION_LIMIT // (tile_length * taps)
+    row_blocks = window.split(tile_rows, dim=0)
+    weight_blocks = (
+        (weight,) * len(row_blocks) if weight.shape[0] == 1 else weight.split(tile_rows)
+    )
+    blocks = []
+    for block, block_weight in zip(row_blocks, weight_blocks, strict=True):
+        if tile_length == length:
+            blocks.append(_unfolded_rows(block, block_weight))
+        else:
+            chunks = [
+                _unfolded_rows(
+                    block[:, offset : offset + tile_length + taps - 1], block_weight
+                )
+                for offset in range(0, length, tile_length)
+            ]
+            blocks.append(torch.cat(chunks, dim=-1))
+    return blocks[0] if len(blocks) == 1 else torch.cat(blocks, dim=0)
 
 
 def _full_fft(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
@@ -725,6 +808,11 @@ def convolve(
     )
     length, width = moved_signal.shape[-1], moved_kernel.shape[-1]
     out_length = convolution_length(length, width, mode)
+    start = 0
+    if mode == "same":
+        start = (width - 1) // 2
+    elif mode == "valid":
+        start = min(length, width) - 1
     if _direct_method(method, min(length, width)):
         rows = moved_signal.expand(*batch, length).reshape(-1, length)
         taps = (
@@ -732,15 +820,22 @@ def convolve(
             if all(size == 1 for size in moved_kernel.shape[:-1])
             else moved_kernel.expand(*batch, width).reshape(-1, width)
         )
-        full = _full_convolution(rows, taps, "direct")
+        shorter = min(length, width)
+        if (
+            dtype == torch.float64
+            and rows.device.type == "cpu"
+            and shorter <= _TILED_CONVOLUTION_LIMIT
+            and rows.shape[0] * shorter * (length + width - 1)
+            > UNFOLDED_CONVOLUTION_LIMIT
+        ):
+            full = opaque_call(_tiled_direct_window, rows, taps, start, out_length)
+        else:
+            full = _full_convolution(rows, taps, "direct")
     else:
         full = _full_fft(moved_signal, moved_kernel)
-    start = 0
-    if mode == "same":
-        start = (width - 1) // 2
-    elif mode == "valid":
-        start = min(length, width) - 1
-    kept = full if mode == "full" else full[..., start : start + out_length]
+    kept = (
+        full if full.shape[-1] == out_length else full[..., start : start + out_length]
+    )
     if tuple(kept.shape) != (*batch, out_length):
         kept = kept.reshape(*batch, out_length)
     return kept if position == signal.ndim - 1 else kept.movedim(-1, position)
