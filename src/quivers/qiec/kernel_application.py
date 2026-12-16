@@ -450,10 +450,8 @@ def bound_kernel(
     defaults and read as host values, the implementation's call record is
     built and validated, and the order of the record outputs is fixed. The
     returned function checks the operand count, fills the call record, runs
-    the implementation, and resolves conjugate and negative views. A kernel
-    declared ``host`` runs through
-    [`opaque_call`][quivers._traced.opaque_call], so a traced graph
-    records it as one call.
+    the implementation, and resolves conjugate and negative views. A traced
+    graph records a kernel declared ``host`` as one opaque call.
 
     Parameters
     ----------

@@ -8,3 +8,5 @@ of their own. The reference machine and the compiled runtime set it with
 compute a binding.
 
 ::: quivers.continuous.literal_precision
+
+::: quivers.continuous.literal_precision.literal_precision

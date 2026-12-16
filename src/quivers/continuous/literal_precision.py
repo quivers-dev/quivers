@@ -63,4 +63,7 @@ def literal_precision(dtype: torch.dtype) -> Iterator[None]:
         _RUN_DTYPE.reset(token)
 
 
-__all__ = ["literal_precision", "run_literal_dtype"]
+using_literal_precision = literal_precision
+"""Set the floating dtype read by literals evaluated within this context."""
+
+__all__ = ["run_literal_dtype", "using_literal_precision"]

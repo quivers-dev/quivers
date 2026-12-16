@@ -500,12 +500,12 @@ class TensorKernelSpec(QiecModel):
 # Helpers for rules
 # ---------------------------------------------------------------------------
 
-#: The scalar fields a numeric kernel admits as tensor elements. A kernel
-#: generic over the field reads this set, so adding a field here extends
-#: every such kernel; a kernel whose result is real whatever the field
-#: (eigenvalues of a self-adjoint matrix, singular values, norms) types
-#: that result ``Real`` explicitly.
 SCALAR_FIELDS: frozenset[TypeExpr] = frozenset({REAL, COMPLEX})
+"""The element types of numeric kernels generic over the scalar field.
+
+Kernels with real results, such as singular values and norms, declare
+``Real`` for those results explicitly.
+"""
 
 
 def split_tensor(

@@ -74,7 +74,6 @@ from quivers.continuous.bijectors import *  # noqa: F403
 from quivers.continuous.boundaries import *  # noqa: F403
 from quivers.continuous.deterministic import *  # noqa: F403
 from quivers.continuous.families import *  # noqa: F403
-from quivers.continuous.literal_precision import literal_precision, run_literal_dtype
 from quivers.continuous.family_spec import *  # noqa: F403
 from quivers.continuous.flows import *  # noqa: F403
 from quivers.continuous.log_space import *  # noqa: F403
@@ -160,6 +159,10 @@ if TYPE_CHECKING:
         smooth_step,
         update,
         update_factor,
+    )
+    from quivers.continuous.literal_precision import (
+        run_literal_dtype,
+        using_literal_precision,
     )
     from quivers.continuous.manifold_bijectors import (
         BijectorTransform,
@@ -329,7 +332,6 @@ __all__ += [
     "kron",
     "kron_sum",
     "laplacian",
-    "literal_precision",
     "matmul",
     "matvec",
     "orthogonal",
@@ -359,6 +361,7 @@ __all__ += [
     "to_dense",
     "toeplitz_covariance",
     "transpose",
+    "using_literal_precision",
     "update",
     "update_factor",
     "whittle_log_likelihood",

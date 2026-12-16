@@ -73,13 +73,13 @@ type PadType = Literal["odd", "even", "constant", "none"]
 type WindowName = Literal["hann", "hamming", "blackman", "bartlett", "boxcar"]
 """The cosine-sum and triangular windows `window` computes."""
 
-#: A convolution whose shorter operand has at most this many samples is
-#: computed directly; a longer one through the FFT. Direct convolution
-#: costs ``O(T K)`` and the FFT ``O((T + K) log(T + K))``; on CPU the FFT
-#: wins once the shorter operand exceeds a few dozen samples (see the
-#: signal benchmarks), and the threshold is fixed so the method, and so
-#: the rounding, depends on the shapes alone.
 DIRECT_CONVOLUTION_LIMIT = 48
+"""The largest shorter operand length for automatic direct convolution.
+
+Direct convolution costs ``O(T K)`` and FFT convolution costs
+``O((T + K) log(T + K))``. The fixed threshold makes the selected method
+and its rounding depend on the operand shapes.
+"""
 
 #: One ``conv1d`` computes a small direct convolution of real rows when its
 #: column buffer of ``B * K * (T + K - 1)`` entries is within this limit.
