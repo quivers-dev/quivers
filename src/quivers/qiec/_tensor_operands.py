@@ -19,10 +19,11 @@ from quivers.qiec.terms import (
     PrimitiveApplication,
     Reduction,
     ReductionOperator,
+    TensorValue,
     Value,
     Var,
 )
-from quivers.qiec.types import INT, REAL
+from quivers.qiec.types import COMPLEX, INT, REAL
 
 
 def dense_floating_tensor(value: object, shape: tuple[int, ...]) -> torch.Tensor | None:
@@ -91,6 +92,100 @@ def _gather_chain(value: Value) -> tuple[Value, tuple[Value, ...]]:
         indices.append(value.index)
         value = value.value
     return value, tuple(reversed(indices))
+
+
+@lru_cache(maxsize=256)
+def _slice_operands(
+    term: Comprehension | TensorValue,
+) -> tuple[Local, tuple[int, ...], int, int] | None:
+    """Find a contiguous interval across full leading axes.
+
+    Parameters
+    ----------
+    term : Comprehension or TensorValue
+        A checked tensor assembly that may be a literal slice.
+
+    Returns
+    -------
+    tuple or None
+        The bound source, its shape, and the interval's start and length.
+    """
+    axes, body = _tabulation(term) if isinstance(term, Comprehension) else ([], term)
+    if not isinstance(body, TensorValue) or not body.items:
+        return None
+    head = body.items[0]
+    if not isinstance(head, Gather) or not isinstance(head.index, LiteralValue):
+        return None
+    source, indices = _gather_chain(head.value)
+    if not isinstance(source, Var) or indices != tuple(
+        Var(local=axis.binder) for axis in axes
+    ):
+        return None
+    split = tensor_shape(source.local.type)
+    shape = static_shape(source.local.type)
+    if (
+        split is None
+        or split[0] not in (REAL, COMPLEX)
+        or split[1][:-1] != tuple(axis.extent for axis in axes)
+        or shape is None
+        or not shape
+        or 0 in shape
+    ):
+        return None
+    start = head.index.value
+    length = len(body.items)
+    if type(start) is not int or not 0 <= start <= shape[-1] - length:
+        return None
+    if any(
+        not isinstance(item, Gather)
+        or item.value != head.value
+        or not isinstance(item.index, LiteralValue)
+        or item.index.type != INT
+        or type(item.index.value) is not int
+        or item.index.value != start + offset
+        for offset, item in enumerate(body.items)
+    ):
+        return None
+    return source.local, shape, start, length
+
+
+def dense_slice(
+    term: Comprehension | TensorValue, environment: Mapping[Local, object]
+) -> torch.Tensor | None:
+    """Read a checked literal slice with one differentiable selection.
+
+    Parameters
+    ----------
+    term : Comprehension or TensorValue
+        The checked tensor assembly.
+    environment : Mapping[Local, object]
+        Bindings of the checked locals.
+
+    Returns
+    -------
+    torch.Tensor or None
+        A dense copy of the selected entries, or None for scalar evaluation.
+    """
+    operands = _slice_operands(term)
+    if operands is None:
+        return None
+    source, shape, start, length = operands
+    tensor = environment.get(source)
+    if (
+        isinstance(tensor, torch.Tensor)
+        and not isinstance(tensor, RationalTensor)
+        and not tensor.is_nested
+        and tensor.layout == torch.strided
+        and (tensor.is_floating_point() or tensor.is_complex())
+        and tuple(tensor.shape) == shape
+    ):
+        try:
+            return tensor.narrow(-1, start, length).clone(
+                memory_format=torch.contiguous_format
+            )
+        except NotImplementedError:
+            pass
+    return None
 
 
 _ARITHMETIC = frozenset(

@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 import torch
 import torch.distributions as D
+from torch.utils._python_dispatch import TorchDispatchMode
 
 from quivers.dsl import loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
@@ -249,3 +250,38 @@ def test_concat_refuses_disagreeing_leading_axes_at_the_call() -> None:
     ) as raised:
         loads(_REFUSALS.replace("LET", let))
     assert "<source>:9:12:" in str(raised.value)
+
+
+@pytest.mark.parametrize("leading", [(), (2, 3)])
+def test_literal_complex_slice_uses_one_selection_with_the_same_adjoint(leading):
+    def tensor_type(shape):
+        return "Complex[" + ", ".join(f"Fin {size}" for size in shape) + "]"
+
+    program = loads(f"""
+export define band(x : {tensor_type((*leading, 31))}) : {tensor_type((*leading, 8))} !{{}} =
+    return slice(x, 7, 8)
+""")
+    generator = torch.Generator().manual_seed(6)
+    x = torch.randn(
+        (31, *leading),
+        generator=generator,
+        dtype=torch.complex128,
+        requires_grad=True,
+    ).movedim(0, -1)
+    cotangent = torch.randn((*leading, 8), generator=generator, dtype=x.dtype)
+    seen = []
+
+    class Observe(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func in (torch.ops.aten.select.int, torch.ops.aten.slice.Tensor):
+                seen.append(func)
+            return func(*args, **(kwargs or {}))
+
+    with Observe():
+        actual = program.run("band", x).value
+    oracle = x[..., 7:15]
+    assert seen == [torch.ops.aten.slice.Tensor]
+    torch.testing.assert_close(actual, oracle, atol=0.0, rtol=0.0)
+    (gradient,) = torch.autograd.grad(actual, x, cotangent)
+    (expected,) = torch.autograd.grad(oracle, x, cotangent)
+    torch.testing.assert_close(gradient, expected, atol=0.0, rtol=0.0)

@@ -58,6 +58,7 @@ from quivers.qiec._tensor_operands import (
     dense_floating_tensor,
     dense_pointwise_gather,
     dense_row_gather_operands,
+    dense_slice,
 )
 from quivers.qiec.effects import (
     EMPTY_ROW,
@@ -4092,6 +4093,10 @@ class Evaluator:
         if isinstance(value, TupleValue):
             return tuple(self._value(item, environment) for item in value.items)
         if isinstance(value, TensorValue):
+            if not self.numbers.is_exact and not self._holes_live:
+                sliced = dense_slice(value, environment)
+                if sliced is not None:
+                    return sliced
             return _stacked(
                 [self._value(item, environment) for item in value.items],
                 value.result_type,
@@ -4305,6 +4310,9 @@ class Evaluator:
             if contracted is not None:
                 return contracted
             if isinstance(value, Comprehension):
+                sliced = dense_slice(value, environment)
+                if sliced is not None:
+                    return sliced
                 row_gather = dense_row_gather_operands(value, environment)
                 if row_gather is not None:
                     matrix, columns = row_gather
