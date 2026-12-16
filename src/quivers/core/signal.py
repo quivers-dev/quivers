@@ -1274,8 +1274,34 @@ def _host(value: torch.Tensor) -> np.ndarray:
     return np.ascontiguousarray(value.detach().resolve_conj().cpu().numpy())
 
 
+def _host_filter(
+    b: np.ndarray, a: np.ndarray, values: np.ndarray, initial: np.ndarray | None
+) -> np.ndarray:
+    """Filter host samples with an optional initial state.
+
+    Parameters
+    ----------
+    b, a
+        One filter's coefficients.
+    values
+        Samples along the last axis.
+    initial
+        Initial states, or ``None`` for rest.
+
+    Returns
+    -------
+    numpy.ndarray
+        Filtered samples.
+    """
+    if b.size == 1:
+        return values * b[0]
+    if initial is None:
+        return scipy_signal.lfilter(b, a, values, axis=-1)
+    return scipy_signal.lfilter(b, a, values, axis=-1, zi=initial)[0]
+
+
 def _recursion(
-    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor
+    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor | None
 ) -> torch.Tensor:
     """Run the compiled transposed direct form II recursion on rows.
 
@@ -1286,8 +1312,8 @@ def _recursion(
         filter per row, ``a[:, 0] == 1``.
     rows : torch.Tensor
         ``(R, T)`` samples.
-    initial : torch.Tensor
-        ``(R, n - 1)`` initial states.
+    initial : torch.Tensor or None
+        ``(R, n - 1)`` initial states, or ``None`` for rest.
 
     Returns
     -------
@@ -1295,23 +1321,19 @@ def _recursion(
         ``(R, T)`` outputs, on the rows' device and of their dtype.
     """
     samples = _host(rows)
-    states = _host(initial)
+    states = None if initial is None else _host(initial)
     numerators, denominators = _host(b), _host(a)
     if numerators.shape[0] == 1:
-        if numerators.shape[1] == 1:
-            out = samples * numerators[0, 0]
-        else:
-            out, _ = scipy_signal.lfilter(
-                numerators[0], denominators[0], samples, axis=-1, zi=states
-            )
+        out = _host_filter(numerators[0], denominators[0], samples, states)
     else:
         out = np.stack(
             [
-                scipy_signal.lfilter(
-                    numerators[row], denominators[row], samples[row], zi=states[row]
-                )[0]
-                if numerators.shape[1] > 1
-                else samples[row] * numerators[row, 0]
+                _host_filter(
+                    numerators[row],
+                    denominators[row],
+                    samples[row],
+                    None if states is None else states[row],
+                )
                 for row in range(samples.shape[0])
             ]
         )
@@ -1352,7 +1374,7 @@ class _RecursiveFilter(torch.autograd.Function):
         b: torch.Tensor,
         a: torch.Tensor,
         rows: torch.Tensor,
-        initial: torch.Tensor,
+        initial: torch.Tensor | None,
     ) -> torch.Tensor:
         """Filter the rows.
 
@@ -1364,8 +1386,8 @@ class _RecursiveFilter(torch.autograd.Function):
             ``(1, n)`` or ``(R, n)`` coefficients, ``a[:, 0] == 1``.
         rows : torch.Tensor
             ``(R, T)`` samples.
-        initial : torch.Tensor
-            ``(R, n - 1)`` initial states.
+        initial : torch.Tensor or None
+            ``(R, n - 1)`` initial states, or ``None`` for rest.
 
         Returns
         -------
@@ -1404,13 +1426,10 @@ class _RecursiveFilter(torch.autograd.Function):
         b, a, rows, out = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
         needs_b, needs_a, needs_rows, needs_initial = ctx.needs_input_grad  # pyright: ignore[reportAttributeAccessIssue]
         order = b.shape[-1]
-        rest = torch.zeros(
-            grad.shape[0], order - 1, dtype=grad.dtype, device=grad.device
-        )
         reversed_grad = grad.flip(-1)
         grad_b = grad_a = grad_rows = grad_initial = None
         if needs_rows:
-            grad_rows = _recursive_filter(b.conj(), a.conj(), reversed_grad, rest).flip(
+            grad_rows = _recursive_filter(b.conj(), a.conj(), reversed_grad, None).flip(
                 -1
             )
         if needs_b or needs_a or needs_initial:
@@ -1418,7 +1437,7 @@ class _RecursiveFilter(torch.autograd.Function):
             # with the input and the output are the coefficient gradients.
             unit = torch.zeros_like(b)
             unit[..., 0] = 1.0
-            adjoint = _recursive_filter(unit, a.conj(), reversed_grad, rest).flip(-1)
+            adjoint = _recursive_filter(unit, a.conj(), reversed_grad, None).flip(-1)
             shared = b.shape[0] == 1 and grad.shape[0] != 1
             if needs_b:
                 grad_b = _lags(adjoint, rows, order)
@@ -1432,7 +1451,7 @@ class _RecursiveFilter(torch.autograd.Function):
 
 
 def _recursive_filter(
-    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor
+    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor | None
 ) -> torch.Tensor:
     """Apply `_RecursiveFilter`, typed.
 
@@ -1442,8 +1461,8 @@ def _recursive_filter(
         ``(1, n)`` or ``(R, n)`` normalized coefficients.
     rows : torch.Tensor
         ``(R, T)`` samples.
-    initial : torch.Tensor
-        ``(R, n - 1)`` initial states.
+    initial : torch.Tensor or None
+        ``(R, n - 1)`` initial states, or ``None`` for rest.
 
     Returns
     -------
@@ -1457,7 +1476,7 @@ def _recursive_filter(
 
 
 def _filter_positions(
-    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor
+    b: torch.Tensor, a: torch.Tensor, rows: torch.Tensor, initial: torch.Tensor | None
 ) -> torch.Tensor:
     """Apply `_RecursiveFilter` with an explicit leading position axis.
 
@@ -1473,8 +1492,8 @@ def _filter_positions(
         leading.
     rows : torch.Tensor
         ``(R, T)`` samples, or ``(P, R, T)``.
-    initial : torch.Tensor
-        ``(R, n - 1)`` initial states, or ``(P, R, n - 1)``.
+    initial : torch.Tensor or None
+        ``(R, n - 1)`` or ``(P, R, n - 1)`` states, or ``None`` for rest.
 
     Returns
     -------
@@ -1483,7 +1502,10 @@ def _filter_positions(
         positions.
     """
     operands = (b, a, rows, initial)
-    positions = next((item.shape[0] for item in operands if item.dim() == 3), None)
+    positions = next(
+        (item.shape[0] for item in operands if item is not None and item.dim() == 3),
+        None,
+    )
     if positions is None:
         return cast("torch.Tensor", _RecursiveFilter.apply(b, a, rows, initial))
     count, length = rows.shape[-2:]
@@ -1512,7 +1534,7 @@ def _filter_positions(
         folded(b, order),
         folded(a, order),
         folded(rows, length),
-        folded(initial, order - 1),
+        None if initial is None else folded(initial, order - 1),
     )
     return cast("torch.Tensor", out).reshape(positions, count, length)
 
@@ -1611,7 +1633,7 @@ def _filter_last(
         a.reshape(1, width) if shared else a.expand(*batch, width).reshape(-1, width)
     )
     states = (
-        torch.zeros(rows.shape[0], order, dtype=dtype, device=moved.device)
+        None
         if initial is None
         else initial.to(dtype).expand(*batch, order).reshape(-1, order)
     )
