@@ -24,7 +24,7 @@ from quivers.dsl import CompileError, loads
 from quivers.dsl.ast_nodes import ObjectDecl, ProgramDecl, SampleStep
 from quivers.dsl.latent_weights import expand_latent_weights
 from quivers.dsl.parser import parse
-from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
+from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.inference import MCMC, NUTSKernel, trace
@@ -99,7 +99,7 @@ def _regression_oracle(
 
 
 def test_the_expansion_draws_each_weight_in_the_program_that_uses_it() -> None:
-    expanded = expand_latent_weights(parse(REGRESSION), LATENT_WEIGHT_HEADS)
+    expanded = expand_latent_weights(parse(REGRESSION), LEARNED_KERNEL_FAMILIES)
     objects = {
         name
         for statement in expanded.statements
@@ -111,7 +111,7 @@ def test_the_expansion_draws_each_weight_in_the_program_that_uses_it() -> None:
     drawn = [step.vars[0] for step in program.draws if isinstance(step, SampleStep)]
     assert drawn == list(_SHAPES)
     # Expanding twice changes nothing.
-    assert expand_latent_weights(expanded, LATENT_WEIGHT_HEADS) == expanded
+    assert expand_latent_weights(expanded, LEARNED_KERNEL_FAMILIES) == expanded
 
 
 def test_a_latent_kernel_scores_alike_on_both_paths_and_by_hand() -> None:

@@ -526,9 +526,19 @@ of them records a new graph, and a graph never sees a layout it was not recorded
 Recording keeps the meaning of the eager run as follows:
 
 - **Reads become guards.** Every time Python reads a tensor's data (a `bool`, an `item`, a
-  validator's `all()`), the recorded answer becomes a check of the replay. When any check fails,
-  the generator states are restored and the function runs eagerly, so a branch on data takes the
-  path the values choose.
+  validator's `all()`), the recorded answer becomes a check of the replay. A key keeps one graph
+  per path its runs take through these reads. When a check fails, the run takes another path:
+  the generator states and the grad mode are restored, and the graph of that path is replayed, or
+  recorded when the key has none. A key keeps at most four paths; a fifth replaces the one run
+  least recently, so a recorded run is never run eagerly. A branch on data thus takes the path
+  the values choose.
+- **Errors are the run's own.** When a replayed call raises, every read the run made before
+  that call is compared with the recorded one. If all agree, the run reaches the call with the
+  same values, and its error is raised as it is, in the grad mode the call began in. If one
+  differs, the run takes another path, as above.
+- **Updates of outside memory come last.** The checks run before the first update of memory the
+  graph did not make, such as an argument or a module's buffer, so a run on another path stops
+  before making it. A function that reads tensor data after such an update is not recorded.
 - **Draws stay effects.** A call that consumes random numbers is always replayed, against the
   generator it used when recorded, and is never folded or reused.
 - **Constants are held by reference.** A tensor the function reads but does not receive, such as a
@@ -885,14 +895,34 @@ factor before elaboration:
 
 The expanded module declares every replica and copy, so the entry's inputs name each one.
 
-The heads of a kernel follow the compiled runtime's parameterization of the same kernel, family
-by family:
+The heads of a kernel come from the family registry. Each family's
+[`FamilySpec`](../api/continuous/family_spec.md#quivers.continuous.family_spec.FamilySpec) lists them
+([`learned_heads`](../api/continuous/family_spec.md#quivers.continuous.family_spec.FamilySpec.learned_heads)): the parameter each fills, the transform from
+its raw rows, and where the kernel reads it. The family's semantic record fixes each parameter's
+rank, constraint and shape, and so the rows a head reads
+([`kernel_layout`](../api/dsl/kernel_heads.md#quivers.dsl.kernel_heads.kernel_layout)). The compiled runtime's conditional class reads the
+same rows in the same order, so the two machines read one parameterization:
 
-- a location is read as it is;
-- a scale is exponentiated and clamped at the scale floor;
-- a rate or a concentration passes through a softplus lifted off zero or shifted by a tenth;
-- a probability passes through a sigmoid;
+- a location is read as it is, and a `Normal` or `LogitNormal` scale is exponentiated and clamped
+  at the scale floor;
+- a positive parameter passes through a softplus lifted off zero or shifted by a tenth, a
+  probability through a sigmoid, and a partial autocorrelation through a `tanh`;
+- a scalar parameter of a scalar family takes one row per coordinate of the codomain;
+- an axis of a parameter tied to the sample takes the sample's extent, and an axis nothing fixes
+  takes the head's declared extent or the morphism option it names, such as `rank` for
+  `LowRankMVN`;
+- a `lower_cholesky` parameter is read from the packed lower triangle of its square, row by row,
+  its diagonal under the head's transform, and a `positive_definite` parameter is that factor
+  times its transpose;
 - the logits of `Categorical` or `Bernoulli` are one row over the codomain's elements.
+
+A head may also be a learned scalar of its own (a `GP`'s length scale and amplitude, program
+inputs `<m>_param_<parameter>` with the role `weight`) or the conditioning value itself (a `GP`'s
+locations). A family whose required parameters are integer or boolean structure, such as the
+coordinates of `GaussianMarkov` or `SarSeries`, has no learned kernel: a bare `~ GaussianMarkov`
+kernel is refused with a diagnostic naming the structure, which the draw supplies as arguments.
+A kernel over a product of finite objects reads one table row per tuple of elements, in
+row-major order.
 
 A scalar family applied to a vector, `Normal(loc=mu, scale=0.5)` with `mu` a `Real[Fin 3]`,
 uses the argument's axes as the plate and draws one coordinate per entry when sampled. A program

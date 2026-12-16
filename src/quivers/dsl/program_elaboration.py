@@ -201,7 +201,6 @@ from quivers.qiec.terms import (
     Gather,
     Handle,
     If,
-    KernelMatrix,
     LetBinding,
     LetValue,
     LiteralValue,
@@ -272,6 +271,16 @@ from quivers.continuous.param_source import attention_draw_message
 from quivers.structural.decoder import decoder_draw_message
 from quivers.structural.encoder import encoder_draw_message
 from quivers.dsl.draw_args import bind_family_arguments, kernel_argument_refusal
+from quivers.continuous.family_spec import FAMILY_REGISTRY, KernelTransform
+from quivers.core._util import EPS
+from quivers.dsl.kernel_heads import (
+    HeadLayout,
+    KernelLayout,
+    KernelLayoutError,
+    kernel_layout,
+    kernel_refusal,
+    learned_kernel_families,
+)
 from quivers.dsl.latent_weights import (
     LATENT_WEIGHT_ROLES,
     LatentWeightsError,
@@ -384,131 +393,29 @@ GAP_CODE = "qiec-program-gap"
 #: Let-expression builtins that build or read a deduction chart.
 _CHART_BUILTINS = frozenset({"parse", "chart", "chart_fold", "op_apply"})
 
-#: How a kernel morphism's parameter map is read into one family
-#: parameter: as it is, exponentiated and clamped at the scale floor,
-#: through a softplus lifted off zero, through a softplus shifted by a
-#: tenth, or through a sigmoid.
-HeadTransform = Literal[
-    "identity", "exp_floor", "softplus", "softplus_shifted", "sigmoid"
-]
+#: The lift a ``softplus`` head adds, so the parameter stays positive; the
+#: shift of the registered ``softplus`` bijector.
+SOFTPLUS_LIFT = EPS
 
-#: The lift a ``softplus`` head adds, so the parameter stays positive.
-SOFTPLUS_LIFT = 1e-7
-
-#: The shift a ``softplus_shifted`` head adds.
+#: The shift a ``softplus_shifted`` head adds; the shift of the registered
+#: ``softplus_shifted`` bijector.
 SOFTPLUS_SHIFT = 0.1
 
-#: Families whose bare ``~ Family`` kernel morphism reads its arguments off
-#: a parameter map, with each head's transform, in the torch runtime's
-#: parameterization of the same kernel.
-_CONDITIONAL_HEADS: dict[str, tuple[tuple[str, HeadTransform], ...]] = {
-    "Normal": (("loc", "identity"), ("scale", "exp_floor")),
-    "LogitNormal": (("loc", "identity"), ("scale", "exp_floor")),
-    "Cauchy": (("loc", "identity"), ("scale", "softplus")),
-    "Laplace": (("loc", "identity"), ("scale", "softplus")),
-    "COMPoisson": (("rate", "softplus"), ("dispersion", "softplus")),
-    "ExtendedBeta": (("mu", "sigmoid"), ("phi", "softplus"), ("kappa", "softplus")),
-    "DiscreteWeibull": (("probs", "sigmoid"), ("concentration", "softplus")),
-    "Wiener": (
-        ("boundary", "softplus"),
-        ("ndt", "softplus"),
-        ("bias", "sigmoid"),
-        ("drift", "identity"),
-    ),
-    "ZeroInflatedAsymmetricLaplace": (
-        ("zero_prob", "sigmoid"),
-        ("loc", "identity"),
-        ("scale", "softplus"),
-        ("quantile", "sigmoid"),
-    ),
-    "AsymmetricLaplace": (
-        ("loc", "identity"),
-        ("scale", "softplus"),
-        ("quantile", "sigmoid"),
-    ),
-    "Gumbel": (("loc", "identity"), ("scale", "softplus")),
-    "ExGaussian": (("loc", "identity"), ("scale", "softplus"), ("rate", "softplus")),
-    "HurdleGamma": (
-        ("zero_prob", "sigmoid"),
-        ("concentration", "softplus"),
-        ("rate", "softplus"),
-    ),
-    "HurdleLogNormal": (
-        ("zero_prob", "sigmoid"),
-        ("loc", "identity"),
-        ("scale", "softplus"),
-    ),
-    "InverseGaussian": (("mu", "softplus"), ("shape", "softplus")),
-    "LogNormal": (("loc", "identity"), ("scale", "softplus")),
-    "StudentT": (
-        ("df", "softplus_shifted"),
-        ("loc", "identity"),
-        ("scale", "softplus"),
-    ),
-    "Exponential": (("rate", "softplus"),),
-    "Gamma": (("concentration", "softplus_shifted"), ("rate", "softplus")),
-    "LogGamma": (("concentration", "softplus"), ("rate", "softplus")),
-    "LogitBeta": (("concentration1", "softplus"), ("concentration0", "softplus")),
-    "Chi2": (("df", "softplus_shifted"),),
-    "HalfCauchy": (("scale", "softplus"),),
-    "HalfNormal": (("scale", "softplus"),),
-    "InverseGamma": (("concentration", "softplus_shifted"), ("rate", "softplus")),
-    "Weibull": (("scale", "softplus"), ("concentration", "softplus")),
-    "SkewNormal": (
-        ("loc", "identity"),
-        ("scale", "softplus"),
-        ("skewness", "identity"),
-    ),
-    "ShiftedLogNormal": (
-        ("loc", "identity"),
-        ("scale", "softplus"),
-        ("shift", "softplus"),
-    ),
-    "Frechet": (("scale", "softplus"), ("concentration", "softplus")),
-    "GeneralizedExtremeValue": (
-        ("loc", "identity"),
-        ("scale", "softplus"),
-        ("concentration", "identity"),
-    ),
-    "GeneralizedPareto": (
-        ("loc", "identity"),
-        ("scale", "softplus"),
-        ("concentration", "identity"),
-    ),
-    "Pareto": (("scale", "softplus"), ("alpha", "softplus")),
-    "ContinuousBernoulli": (("logits", "identity"),),
-    "Poisson": (("rate", "softplus"),),
-    "Geometric": (("probs", "sigmoid"),),
-    "ZeroInflatedNegativeBinomial": (
-        ("zero_prob", "sigmoid"),
-        ("total_count", "softplus_shifted"),
-        ("probs", "sigmoid"),
-    ),
-    "HurdleNegativeBinomial": (
-        ("zero_prob", "sigmoid"),
-        ("total_count", "softplus_shifted"),
-        ("probs", "sigmoid"),
-    ),
-    "NegativeBinomial": (("total_count", "softplus_shifted"), ("probs", "sigmoid")),
-    "VonMises": (("loc", "identity"), ("concentration", "softplus")),
-    "Beta": (
-        ("concentration1", "softplus_shifted"),
-        ("concentration0", "softplus_shifted"),
-    ),
-    "Dirichlet": (("concentration", "softplus_shifted"),),
-    "Bernoulli": (("logits", "identity"),),
-    "Categorical": (("logits", "identity"),),
-}
+#: Every family whose bare ``~ Family`` kernel morphism learns its
+#: parameters, which a latent-weight network may supply.
+LEARNED_KERNEL_FAMILIES: frozenset[str] = learned_kernel_families()
 
-#: The number of parameter heads of each family whose kernel a network
-#: supplies, which sizes a latent-weight network's output layer.
-LATENT_WEIGHT_HEADS: dict[str, int] = {
-    family: len(heads) for family, heads in _CONDITIONAL_HEADS.items()
-}
+#: The transforms a kernel's parameter map carries itself; any other
+#: applies after the map.
+_MAP_TRANSFORMS: Mapping[KernelTransform, Literal["identity", "exp", "exp_floor"]] = (
+    MappingProxyType({"id": "identity", "exp": "exp", "exp_floor": "exp_floor"})
+)
 
-#: Families whose kernel head is one row of logits over the codomain's
-#: elements rather than one coordinate per real dimension.
-_LOGIT_HEAD_FAMILIES: frozenset[str] = frozenset({"Bernoulli", "Categorical"})
+#: The reader of one row block of a learned kernel's parameter map: its
+#: first row, its height, the transform the map applies, and its type.
+type _HeadReader = Callable[
+    [int, int, Literal["identity", "exp", "exp_floor"], TypeExpr], Value
+]
 
 #: Families whose sample is an index into their own alphabet, with the
 #: argument naming the alphabet.
@@ -1027,23 +934,6 @@ def _zero_of(type_: TypeExpr) -> Value:
     )
 
 
-def _map_transform(transform: HeadTransform) -> Literal["identity", "exp_floor"]:
-    """The transform a parameter map carries for a head.
-
-    Parameters
-    ----------
-    transform : HeadTransform
-        The head's transform.
-
-    Returns
-    -------
-    Literal["identity", "exp_floor"]
-        ``exp_floor`` when the map exponentiates the head itself, else
-        ``identity``; a softplus or sigmoid applies after the map.
-    """
-    return "exp_floor" if transform == "exp_floor" else "identity"
-
-
 def _rows_axis(
     plate: PlateShape, step: SampleStep | ObserveStep | MarginalizeStep
 ) -> PlateAxis | None:
@@ -1071,18 +961,19 @@ def _rows_axis(
     return None
 
 
-def _per_row(head: Value, width: int, row: Local, rows_axis: PlateAxis) -> Value:
-    """A parameter head evaluated at every row of a plate.
+def _per_row(value: Value, head: HeadLayout, row: Local, rows_axis: PlateAxis) -> Value:
+    """A learned kernel's head evaluated at every row of a plate.
 
-    The plate's trailing axis is the codomain's width, so a per-row
-    head keeps that axis even at width one.
+    A per-coordinate head keeps the codomain's axis even at width one, as
+    the plate's trailing axis is the codomain's width; any other head
+    gains the rows as its leading axis.
 
     Parameters
     ----------
-    head : Value
+    value : Value
         The head at one row, reading the row through ``row``.
-    width : int
-        The head's width.
+    head : HeadLayout
+        The head's layout.
     row : Local
         The ``Int`` local the head reads the row through.
     rows_axis : PlateAxis
@@ -1091,15 +982,22 @@ def _per_row(head: Value, width: int, row: Local, rows_axis: PlateAxis) -> Value
     Returns
     -------
     Value
-        A ``Real[Fin rows, Fin width]`` comprehension.
+        A comprehension over the rows.
     """
-    if width == 1:
-        head = TensorValue(items=(head,), result_type=tensor_type(REAL, (_extent(1),)))
+    if head.per_coordinate:
+        (width,) = head.shape
+        if width == 1:
+            value = TensorValue(
+                items=(value,), result_type=tensor_type(REAL, (_extent(1),))
+            )
+        dimensions: tuple[IndexTerm, ...] = (rows_axis.size, _extent(width))
+    else:
+        dimensions = (rows_axis.size, *(_extent(n) for n in head.shape))
     return Comprehension(
         binder=row,
         extent=rows_axis.size,
-        body=head,
-        result_type=tensor_type(REAL, (rows_axis.size, _extent(width))),
+        body=value,
+        result_type=tensor_type(REAL, dimensions),
     )
 
 
@@ -3783,7 +3681,9 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._refuse_malformed_weight_options()
         self._program_latent_weight_names = frozenset(
             site
-            for layers in latent_weight_layout(expanded, LATENT_WEIGHT_HEADS).values()
+            for layers in latent_weight_layout(
+                expanded, LEARNED_KERNEL_FAMILIES
+            ).values()
             for weight, bias, _, _ in layers
             for site in (weight, bias)
         )
@@ -3895,7 +3795,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 continue
             try:
                 refuse_malformed_weight_options(
-                    morphism, name, resolved, LATENT_WEIGHT_HEADS
+                    morphism, name, resolved, LEARNED_KERNEL_FAMILIES
                 )
             except LatentWeightsError as error:
                 located = next(
@@ -10139,11 +10039,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
             self._value_type(value, scope.context(), step)
             return value
-        if morphism is not None and _structured(record, morphism, step):
-            arguments = self._structured_arguments(
-                record, morphism, plate, scope, state, step
-            )
-        elif morphism is not None and self._conditional_map(morphism, record.name):
+        if morphism is not None and self._conditional_map(morphism, record.name):
             arguments = self._mapped_arguments(
                 record, morphism, step, plate, scope, state
             )
@@ -10916,8 +10812,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     event=tuple(self._axis(name, step) for name in morphism_over),
                 )
         event_axes: tuple[PlateAxis, ...] = ()
-        if record.name == "GP" and morphism is not None:
-            return PlateShape(batch=(), event=(self._gp_grid(morphism, step),))
         if record.event_rank > 0 and morphism is not None:
             factors = [
                 factor
@@ -11541,6 +11435,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 spread.append(position)
                 continue
             value = self._draw_argument(argument, parameter, plate, scope, state, step)
+            if parameter.unit_trailing_axis:
+                value = self._unit_trailing_axis(value, parameter, scope, step)
             values[position] = value
         for position in bijections:
             law = self._pushed_law(
@@ -12009,6 +11905,60 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
         return [_Spread(value=items[0].value, dimension=dimension)]
+
+    def _unit_trailing_axis(
+        self: _Elaborator,
+        value: Value,
+        parameter: FamilyParameter,
+        scope: _Scope,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> Value:
+        """Read a value one rank short as having a trailing axis of extent 1.
+
+        Parameters
+        ----------
+        value : Value
+            The lowered argument.
+        parameter : FamilyParameter
+            The parameter it fills, which declares ``unit_trailing_axis``.
+        scope : _Scope
+            The scope.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step, for diagnostics.
+
+        Returns
+        -------
+        Value
+            The value itself when its rank is the parameter's; otherwise,
+            for a value of one rank less, the tensor whose entry at
+            ``(i, ..., 0)`` is the value's entry at ``(i, ...)``.
+        """
+        shape = tensor_shape(self._value_type(value, scope.context(), step))
+        if shape is None or len(shape[1]) != parameter.rank - 1:
+            return value
+        element, dims = shape
+        unit = _extent(1)
+
+        def lifted(inner: Value, axes: tuple[IndexTerm, ...], depth: int) -> Value:
+            if not axes:
+                return TensorValue(
+                    items=(inner,), result_type=tensor_type(element, (unit,))
+                )
+            binder = Local(name=f"__{parameter.name}_unit_axis{depth}", type=INT)
+            rest = axes[1:]
+            entry = Gather(
+                value=inner,
+                index=Var(local=binder),
+                result_type=tensor_type(element, rest) if rest else element,
+            )
+            return Comprehension(
+                binder=binder,
+                extent=axes[0],
+                body=lifted(entry, rest, depth + 1),
+                result_type=tensor_type(element, (*axes, unit)),
+            )
+
+        return lifted(value, tuple(dims), 0)
 
     def _draw_argument(
         self: _Elaborator,
@@ -13633,42 +13583,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
     # ------------------------------------------------------------------
     # structured and mapped morphisms
 
-    def _gp_grid(self: _Elaborator, morphism: MorphismDecl, step: object) -> PlateAxis:
-        """The grid axis a GP morphism's draws range over.
-
-        Parameters
-        ----------
-        morphism : MorphismDecl
-            The ``~ GP`` morphism.
-        step : object
-            The step, for diagnostics.
-
-        Returns
-        -------
-        PlateAxis
-            The first finite factor of the morphism's domain.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the domain has no finite factor.
-        """
-        for factor in _factors(morphism.domain):
-            if not isinstance(factor, TypeName):
-                continue
-            info = self._program_objects.get(factor.name)
-            if info is not None and info.finite and info.extent is not None:
-                return PlateAxis(name=factor.name, size=_extent(info.extent))
-        self._fail(
-            step,
-            f"GP morphism {morphism.names[0]!r} has no finite domain axis for its grid",
-            code="qiec-program",
-        )
-
     def _conditional_map(
         self: _Elaborator, morphism: MorphismDecl, family: str
     ) -> bool:
-        """Whether a kernel morphism reads its arguments off a parameter map.
+        """Whether a kernel morphism learns its family's parameters.
 
         Parameters
         ----------
@@ -13681,24 +13599,109 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         -------
         bool
             ``True`` for a kernel-role morphism with a bare ``~ Family``
-            initializer of a family with conditional heads, none of whose
-            heads the option block writes.
+            initializer none of whose learned parameters the option block
+            writes, and for an embedding, which is a Normal kernel.
         """
         role = _option_value(morphism.options, "role")
         if role == "embed":
             return family == "Normal"
         if role is not None and role != "kernel":
             return False
-        heads = _CONDITIONAL_HEADS.get(family)
-        if heads is None:
-            return False
         if _bare_init_family(morphism) != family:
             return False
-        names = {head for head, _ in heads}
+        spec = FAMILY_REGISTRY.get(family)
+        names = (
+            set()
+            if spec is None or kernel_refusal(family) is not None
+            else {head.parameter for head in spec.learned_heads}
+        )
         return not any(
             entry.key in names and isinstance(entry.value, OptionNumber | OptionString)
             for entry in morphism.options
         )
+
+    def _kernel_layout(
+        self: _Elaborator,
+        record: DistributionFamily,
+        morphism: MorphismDecl,
+        plate: PlateShape,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> KernelLayout:
+        """Lay a learned kernel's heads out over its codomain.
+
+        Parameters
+        ----------
+        record : DistributionFamily
+            The family.
+        morphism : MorphismDecl
+            The kernel morphism.
+        plate : PlateShape
+            The distribution's plate, whose event axes fix a matrix
+            family's sample.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+
+        Returns
+        -------
+        KernelLayout
+            The heads with their shapes and row blocks.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the family has no learned kernel, or the codomain fixes no
+            extent a head needs.
+        """
+        codomain = morphism.codomain
+        info = (
+            self._program_objects.get(codomain.name)
+            if isinstance(codomain, TypeName)
+            else None
+        )
+        coordinates = (
+            None
+            if info is None or info.real_width is None
+            else _fixed_extent(info.real_width)
+        )
+        classes = (
+            None
+            if info is None or not info.finite or info.extent is None
+            else _fixed_extent(info.extent)
+        )
+        extents = tuple(_fixed_extent(axis.size) for axis in plate.event)
+        event = (
+            tuple(extent for extent in extents if extent is not None)
+            if extents and all(extent is not None for extent in extents)
+            else None
+        )
+        options: dict[str, int] = {}
+        spec = FAMILY_REGISTRY.get(record.name)
+        for head in () if spec is None else spec.learned_heads:
+            if head.extent_option is None:
+                continue
+            value = _option_value(morphism.options, head.extent_option)
+            if value is None:
+                continue
+            if not isinstance(value, float | int) or not float(value).is_integer():
+                self._fail(
+                    step,
+                    f"morphism {step.morphism!r} sets {head.extent_option!r} to "
+                    f"{value!r}, which is not an integer",
+                    code="qiec-program",
+                )
+            options[head.extent_option] = int(value)
+        try:
+            return kernel_layout(
+                record.name,
+                coordinates=coordinates,
+                classes=classes,
+                event=event,
+                options=options,
+            )
+        except KernelLayoutError as error:
+            self._fail(
+                step, f"morphism {step.morphism!r}: {error}", code="qiec-program"
+            )
 
     def _mapped_arguments(
         self: _Elaborator,
@@ -13709,14 +13712,18 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         scope: _Scope,
         state: _ProgramState,
     ) -> list[tuple[str, Value]]:
-        """The arguments of a draw through a conditional kernel morphism.
+        """The arguments of a draw through a learned kernel morphism.
 
-        The morphism's weight and bias are program inputs; each head of
-        the family reads its row block of the map applied to the
-        conditioning row, which is the step's arguments or, absent any,
-        the program's domain inputs. A morphism over a finite domain
-        reads a table instead, one row per element of the domain, at the
-        element the program is applied to.
+        The family's registry lays the kernel's heads out
+        ([`kernel_layout`][quivers.dsl.kernel_heads.kernel_layout]). Its
+        ``map`` heads read their row blocks of the morphism's parameter
+        map applied to the conditioning row, which is the step's
+        arguments or, absent any, the program's domain inputs; the map's
+        weight and bias are program inputs. A morphism over a finite
+        domain reads a table instead, one row per element of the domain,
+        at the element the program is applied to. A ``free`` head is a
+        program input of its own, and a ``domain`` head is the
+        conditioning value itself.
 
         Parameters
         ----------
@@ -13736,21 +13743,24 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         list[tuple[str, Value]]
-            One affine head per family parameter the map supplies.
+            One argument per head.
 
         Raises
         ------
         QiecDiagnosticError
-            If the codomain has no real width, the conditioning row is
-            not made of bindings, or its width differs from the domain's.
+            If the family has no learned kernel, the codomain fixes no
+            extent a head needs, the conditioning row is not made of
+            bindings, or its width differs from the domain's.
         """
-        width = self._head_width(record, morphism, step)
-        heads = _CONDITIONAL_HEADS[record.name]
+        layout = self._kernel_layout(record, morphism, plate, step)
         finite = self._finite_domain(morphism)
-        if finite is not None and len(step.args or ()) <= 1:
+        if finite is not None and len(step.args or ()) <= (
+            1 if len(finite) == 1 else 0
+        ):
             return self._table_arguments(
-                morphism, step, heads, width, finite, plate, scope, state
+                record, layout, step, finite, plate, scope, state
             )
+        mapped = layout.map_rows > 0
         declared = 0
         for factor in _factors(morphism.domain):
             factor_info = (
@@ -13774,6 +13784,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         rows_axis = _rows_axis(plate, step)
         sources: list[Value] = []
         widths: list[int] = []
+        conditioning: list[Value] = []
         batched = False
         row = Local(name=f"__{step.morphism}_row", type=INT)
         if step.args:
@@ -13803,6 +13814,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                         state,
                         step,
                     )
+                conditioning.append(Var(local=local))
                 shape = tensor_shape(local.type)
                 if local.type == REAL:
                     widths.append(1)
@@ -13861,6 +13873,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     continue
                 local = scope.lookup(name)
                 assert local is not None
+                conditioning.append(Var(local=local))
                 shape = tensor_shape(local.type)
                 if (
                     shape is None
@@ -13870,12 +13883,16 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     continue
                 widths.append(int(shape[1][0].value))
                 sources.append(Var(local=local))
-        if declared != sum(widths):
+        if mapped and declared != sum(widths):
             self._fail(
                 step,
                 f"morphism {step.morphism!r} reads a {declared}-wide row but is "
                 f"conditioned on {sum(widths)} coordinates",
                 code="qiec-program",
+            )
+        if not mapped:
+            return self._head_arguments(
+                record, layout, step, scope, state, conditioning, None, None
             )
         # A network's hidden layers each read the previous layer's
         # activations through an affine map followed by a tanh; the
@@ -13923,7 +13940,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
             sources = [activation]
             fan_in = hidden
-        rows = width * len(heads)
+        rows = layout.map_rows
         weight = self._declare_parameter(
             f"{step.morphism}_param_weight",
             tensor_type(REAL, (_extent(rows), _extent(fan_in))),
@@ -13942,104 +13959,357 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             step,
             axes=(f"{step.morphism}_param_row",),
         )
-        arguments: list[tuple[str, Value]] = []
-        for index, (name, transform) in enumerate(heads):
-            result: TypeExpr = (
-                REAL if width == 1 else tensor_type(REAL, (_extent(width),))
-            )
-            head: Value = AffineMap(
+        mapped_sources = tuple(sources)
+
+        def read(
+            offset: int,
+            height: int,
+            transform: Literal["identity", "exp", "exp_floor"],
+            result: TypeExpr,
+        ) -> Value:
+            """One row block of the parameter map at the conditioning row.
+
+            Parameters
+            ----------
+            offset : int
+                The block's first row.
+            height : int
+                Its height.
+            transform : Literal["identity", "exp", "exp_floor"]
+                The transform the map applies.
+            result : TypeExpr
+                The block's type.
+
+            Returns
+            -------
+            Value
+                The block.
+            """
+            return AffineMap(
                 weight=Var(local=weight),
                 bias=Var(local=bias),
-                sources=tuple(sources),
-                row_offset=index * width,
-                rows=width,
-                transform=_map_transform(transform),
+                sources=mapped_sources,
+                row_offset=offset,
+                rows=height,
+                transform=transform,
                 result_type=result,
             )
-            head = self._transformed_head(head, transform, width, step, state, name)
-            if batched:
-                assert rows_axis is not None
-                head = _per_row(head, width, row, rows_axis)
-            arguments.append((name, head))
-        return arguments
 
-    def _head_width(
+        return self._head_arguments(
+            record,
+            layout,
+            step,
+            scope,
+            state,
+            conditioning,
+            read,
+            (row, rows_axis) if batched and rows_axis is not None else None,
+        )
+
+    def _head_arguments(
         self: _Elaborator,
         record: DistributionFamily,
-        morphism: MorphismDecl,
+        layout: KernelLayout,
         step: SampleStep | ObserveStep | MarginalizeStep,
-    ) -> int:
-        """The width of one head of a kernel morphism's parameter map.
+        scope: _Scope,
+        state: _ProgramState,
+        conditioning: list[Value],
+        read: _HeadReader | None,
+        per_row: tuple[Local, PlateAxis] | None,
+    ) -> list[tuple[str, Value]]:
+        """The family arguments a learned kernel's heads supply.
 
         Parameters
         ----------
         record : DistributionFamily
             The family.
-        morphism : MorphismDecl
-            The morphism.
+        layout : KernelLayout
+            The kernel's heads.
         step : SampleStep | ObserveStep | MarginalizeStep
             The step.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+        conditioning : list[Value]
+            The conditioning values, which a ``domain`` head reads.
+        read : _HeadReader or None
+            Reads a row block of the parameter map, or ``None`` when no
+            head reads the map.
+        per_row : tuple[Local, PlateAxis] or None
+            The row local and the plate axis of a map read once per row
+            of a plate.
 
         Returns
         -------
-        int
-            The codomain's real width, or, for a family whose head is a
-            row of logits, the number of the codomain's elements, one
-            for a two-element codomain of ``Bernoulli``.
+        list[tuple[str, Value]]
+            One argument per head, in the family's order.
 
         Raises
         ------
         QiecDiagnosticError
-            If the codomain has no width the head can fill.
+            If a ``domain`` head has no single conditioning value, or is
+            read per row of a plate.
         """
-        codomain = morphism.codomain
-        info = (
-            self._program_objects.get(codomain.name)
-            if isinstance(codomain, TypeName)
-            else None
-        )
-        if record.name in _LOGIT_HEAD_FAMILIES:
-            classes = (
-                None
-                if info is None or not info.finite or info.extent is None
-                else _fixed_extent(info.extent)
-            )
-            if classes is None:
-                self._fail(
-                    step,
-                    f"morphism {step.morphism!r} draws from {record.name} onto a "
-                    "codomain that is not a finite object of fixed size",
-                    code="qiec-program",
-                )
-            if record.name == "Bernoulli":
-                if classes != 2:
+        arguments: list[tuple[str, Value]] = []
+        for head in layout.heads:
+            name = head.head.parameter
+            if head.head.role == "domain":
+                if len(conditioning) != 1 or per_row is not None:
                     self._fail(
                         step,
-                        f"morphism {step.morphism!r} draws from Bernoulli onto a "
-                        f"codomain of {classes} elements, not two",
+                        f"morphism {step.morphism!r} binds {record.name}'s {name!r} "
+                        "to its input, which must be one conditioning value",
                         code="qiec-program",
                     )
-                return 1
-            return classes
-        width = (
-            None
-            if info is None or info.real_width is None
-            else _fixed_extent(info.real_width)
-        )
-        if width is None:
+                value = conditioning[0]
+                parameter = record.parameter(name)
+                if parameter.unit_trailing_axis:
+                    value = self._unit_trailing_axis(value, parameter, scope, step)
+                arguments.append((name, value))
+                continue
+            if head.head.role == "free":
+                local = self._declare_parameter(
+                    f"{step.morphism}_param_{name}",
+                    REAL
+                    if not head.shape
+                    else tensor_type(REAL, tuple(_extent(n) for n in head.shape)),
+                    "weight",
+                    scope,
+                    state,
+                    step,
+                )
+                shape = tuple(_extent(n) for n in head.shape) or None
+                arguments.append(
+                    (
+                        name,
+                        self._transformed_head(
+                            Var(local=local),
+                            head.head.transform,
+                            shape,
+                            step,
+                            state,
+                            name,
+                        ),
+                    )
+                )
+                continue
+            assert read is not None
+            value = self._map_head(head, read, step, state)
+            if per_row is not None:
+                row, rows_axis = per_row
+                value = _per_row(value, head, row, rows_axis)
+            arguments.append((name, value))
+        return arguments
+
+    def _map_head(
+        self: _Elaborator,
+        head: HeadLayout,
+        read: _HeadReader,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        state: _ProgramState,
+    ) -> Value:
+        """One parameter read off a learned kernel's parameter map.
+
+        Parameters
+        ----------
+        head : HeadLayout
+            The head.
+        read : _HeadReader
+            Reads a row block of the map.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        Value
+            The parameter: a ``Real`` or a tensor of the head's shape, a
+            per-coordinate head's ``Real`` at one coordinate.
+        """
+        transform = head.head.transform
+        name = head.head.parameter
+        carried = _MAP_TRANSFORMS.get(transform, "identity")
+        if head.factor != "none":
+            return self._factor_head(head, read, step, state)
+        if head.per_coordinate or not head.shape:
+            width = head.shape[0] if head.shape else 1
+            value = read(
+                head.offset,
+                width,
+                carried,
+                REAL if width == 1 else tensor_type(REAL, (_extent(width),)),
+            )
+            shape = None if width == 1 else (_extent(width),)
+            return self._transformed_head(value, transform, shape, step, state, name)
+        if len(head.shape) == 1:
+            (width,) = head.shape
+            value = read(
+                head.offset, width, carried, tensor_type(REAL, (_extent(width),))
+            )
+            return self._transformed_head(
+                value, transform, (_extent(width),), step, state, name
+            )
+        if len(head.shape) != 2:
             self._fail(
                 step,
-                f"morphism {step.morphism!r} maps its parameters onto a codomain with no "
-                "fixed real width",
+                f"morphism {step.morphism!r} reads {name!r}, a parameter of rank "
+                f"{len(head.shape)}, which no kernel head lays out",
                 code="qiec-program",
             )
-        return width
+        outer, inner = head.shape
+        rows: list[Value] = []
+        for position in range(outer):
+            value = read(
+                head.offset + position * inner,
+                inner,
+                carried,
+                tensor_type(REAL, (_extent(inner),)),
+            )
+            rows.append(
+                self._transformed_head(
+                    value,
+                    transform,
+                    (_extent(inner),),
+                    step,
+                    state,
+                    f"{name}_{position}",
+                )
+            )
+        return TensorValue(
+            items=tuple(rows),
+            result_type=tensor_type(REAL, (_extent(outer), _extent(inner))),
+        )
+
+    def _factor_head(
+        self: _Elaborator,
+        head: HeadLayout,
+        read: _HeadReader,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+        state: _ProgramState,
+    ) -> Value:
+        """A factor parameter read from a packed lower triangle.
+
+        The head's rows hold the triangle row by row, entry ``(i, j)``
+        for ``j <= i`` at row ``i (i + 1) / 2 + j``. The diagonal passes
+        through the head's transform and the entries above it are zero;
+        a ``covariance`` head is that factor times its transpose.
+
+        Parameters
+        ----------
+        head : HeadLayout
+            The head, whose shape is square.
+        read : _HeadReader
+            Reads a row block of the map.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+        state : _ProgramState
+            The program's accumulating state.
+
+        Returns
+        -------
+        Value
+            The ``Real[Fin n, Fin n]`` factor or covariance.
+        """
+        size = head.shape[0]
+        name = head.head.parameter
+        transform = head.head.transform
+        matrix = tensor_type(REAL, (_extent(size), _extent(size)))
+        rows: list[Value] = []
+        for i in range(size):
+            entries: list[Value] = []
+            for j in range(size):
+                if j > i:
+                    entries.append(LiteralValue(value=0.0, type=REAL))
+                    continue
+                offset = head.offset + i * (i + 1) // 2 + j
+                if j < i:
+                    entries.append(read(offset, 1, "identity", REAL))
+                    continue
+                entry = read(
+                    offset, 1, _MAP_TRANSFORMS.get(transform, "identity"), REAL
+                )
+                entries.append(
+                    self._transformed_head(
+                        entry, transform, None, step, state, f"{name}_{i}"
+                    )
+                )
+            rows.append(
+                TensorValue(
+                    items=tuple(entries),
+                    result_type=tensor_type(REAL, (_extent(size),)),
+                )
+            )
+        factor = TensorValue(items=tuple(rows), result_type=matrix)
+        if head.factor == "cholesky":
+            return factor
+        binder = Local(name=f"__{step.morphism}_{name}_factor", type=matrix)
+        path = ("programs", state.declaration.name, "heads", step.morphism, name)
+
+        def entry_of(i: int, k: int) -> Value:
+            """Entry ``(i, k)`` of the bound factor.
+
+            Parameters
+            ----------
+            i : int
+                The row.
+            k : int
+                The column.
+
+            Returns
+            -------
+            Value
+                The entry.
+            """
+            return Gather(
+                value=Gather(
+                    value=Var(local=binder),
+                    index=LiteralValue(value=i, type=INT),
+                    result_type=tensor_type(REAL, (_extent(size),)),
+                ),
+                index=LiteralValue(value=k, type=INT),
+                result_type=REAL,
+            )
+
+        covariance: list[Value] = []
+        for i in range(size):
+            entries = []
+            for j in range(size):
+                total: Value | None = None
+                for k in range(min(i, j) + 1):
+                    product = self._primitive(
+                        "mul_real",
+                        (entry_of(i, k), entry_of(j, k)),
+                        step,
+                        (*path, "product", i, j, k),
+                    )
+                    total = (
+                        product
+                        if total is None
+                        else self._primitive(
+                            "add_real", (total, product), step, (*path, "sum", i, j, k)
+                        )
+                    )
+                assert total is not None
+                entries.append(total)
+            covariance.append(
+                TensorValue(
+                    items=tuple(entries),
+                    result_type=tensor_type(REAL, (_extent(size),)),
+                )
+            )
+        return LetValue(
+            bindings=(LetBinding(binder=binder, value=factor),),
+            body=TensorValue(items=tuple(covariance), result_type=matrix),
+            result_type=matrix,
+        )
 
     def _transformed_head(
         self: _Elaborator,
         head: Value,
-        transform: HeadTransform,
-        width: int,
+        transform: KernelTransform,
+        shape: tuple[IndexTerm, ...] | None,
         step: SampleStep | ObserveStep | MarginalizeStep,
         state: _ProgramState,
         name: str,
@@ -14050,10 +14320,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         ----------
         head : Value
             The head, read as it is off the map.
-        transform : HeadTransform
+        transform : KernelTransform
             The head's transform.
-        width : int
-            The head's width.
+        shape : tuple[IndexTerm, ...] or None
+            The head's shape, or ``None`` for a ``Real``.
         step : SampleStep | ObserveStep | MarginalizeStep
             The step.
         state : _ProgramState
@@ -14064,15 +14334,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         Value
-            The head under a softplus lifted or shifted, under a
-            sigmoid, or unchanged when the map carries the transform.
+            The head under a softplus lifted or shifted, a sigmoid or a
+            tanh, or unchanged when the map carries the transform.
         """
-        if transform in ("identity", "exp_floor"):
+        if transform in _MAP_TRANSFORMS:
             return head
         path = ("programs", state.declaration.name, "heads", step.morphism, name)
-        shape: tuple[IndexTerm, ...] | None = None if width == 1 else (_extent(width),)
-        if transform == "sigmoid":
-            return self._primitive("sigmoid", (head,), step, path, shape)
+        if transform in ("sigmoid", "tanh"):
+            return self._primitive(transform, (head,), step, path, shape)
         lifted = self._primitive("softplus", (head,), step, (*path, "softplus"), shape)
         offset = SOFTPLUS_LIFT if transform == "softplus" else SOFTPLUS_SHIFT
         return self._primitive(
@@ -14181,7 +14450,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         if "param-source:mlp" not in kinds and "param-source:linear" not in kinds:
             return None
         family = _bare_init_family(morphism)
-        if family is None or family not in _CONDITIONAL_HEADS:
+        if family is None or family not in LEARNED_KERNEL_FAMILIES:
             return None
         return ResolvedDist(
             family=family, args=(), original_morphism_name=step.morphism
@@ -14189,8 +14458,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
     def _finite_domain(
         self: _Elaborator, morphism: MorphismDecl
-    ) -> tuple[str, int] | None:
-        """The one finite object a morphism's domain is, if it is one.
+    ) -> tuple[tuple[str, int], ...] | None:
+        """The finite objects a morphism's domain is the product of, if it is one.
 
         Parameters
         ----------
@@ -14199,53 +14468,127 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
 
         Returns
         -------
-        tuple[str, int] | None
-            The object's name and extent when the domain is a single
-            finite object, else ``None``.
+        tuple[tuple[str, int], ...] | None
+            Each factor's name and extent, in order, when every factor of
+            the domain is a finite object of fixed size, else ``None``.
         """
-        factors = _factors(morphism.domain)
-        if len(factors) != 1 or not isinstance(factors[0], TypeName):
-            return None
-        info = self._program_objects.get(factors[0].name)
-        if info is None or not info.finite or info.extent is None:
-            return None
-        rows = _fixed_extent(info.extent)
-        if rows is None:
-            return None
-        return factors[0].name, rows
+        factors: list[tuple[str, int]] = []
+        for factor in _factors(morphism.domain):
+            if not isinstance(factor, TypeName):
+                return None
+            info = self._program_objects.get(factor.name)
+            if info is None or not info.finite or info.extent is None:
+                return None
+            rows = _fixed_extent(info.extent)
+            if rows is None:
+                return None
+            factors.append((factor.name, rows))
+        return tuple(factors) or None
+
+    def _product_index(
+        self: _Elaborator,
+        finite: tuple[tuple[str, int], ...],
+        scope: _Scope,
+        state: _ProgramState,
+        step: SampleStep | ObserveStep | MarginalizeStep,
+    ) -> Value:
+        """The row of a finite product the program's domain inputs name.
+
+        Parameters
+        ----------
+        finite : tuple[tuple[str, int], ...]
+            The domain factors' names and extents.
+        scope : _Scope
+            The scope.
+        state : _ProgramState
+            The program's accumulating state.
+        step : SampleStep | ObserveStep | MarginalizeStep
+            The step.
+
+        Returns
+        -------
+        Value
+            The domain input itself over one factor; over several, the
+            entry of the row-major grid of row numbers at the inputs.
+        """
+        locals_ = [
+            self._declare_parameter(factor.lower(), INT, "domain", scope, state, step)
+            for factor, _ in finite
+        ]
+        if len(locals_) == 1:
+            return Var(local=locals_[0])
+        sizes = [size for _, size in finite]
+
+        def grid(depth: int, base: int) -> Value:
+            """The row numbers of the factors from ``depth`` on.
+
+            Parameters
+            ----------
+            depth : int
+                The first factor the grid ranges over.
+            base : int
+                The row number of the grid's first entry.
+
+            Returns
+            -------
+            Value
+                An ``Int`` literal at the last factor, else a tensor of
+                grids.
+            """
+            if depth == len(sizes):
+                return LiteralValue(value=base, type=INT)
+            stride = math.prod(sizes[depth + 1 :])
+            return TensorValue(
+                items=tuple(
+                    grid(depth + 1, base + position * stride)
+                    for position in range(sizes[depth])
+                ),
+                result_type=tensor_type(INT, tuple(_extent(n) for n in sizes[depth:])),
+            )
+
+        value = grid(0, 0)
+        for depth, local in enumerate(locals_):
+            rest = sizes[depth + 1 :]
+            value = Gather(
+                value=value,
+                index=Var(local=local),
+                result_type=tensor_type(INT, tuple(_extent(n) for n in rest))
+                if rest
+                else INT,
+            )
+        return value
 
     def _table_arguments(
         self: _Elaborator,
-        morphism: MorphismDecl,
+        record: DistributionFamily,
+        layout: KernelLayout,
         step: SampleStep | ObserveStep | MarginalizeStep,
-        heads: tuple[tuple[str, HeadTransform], ...],
-        width: int,
-        finite: tuple[str, int],
+        finite: tuple[tuple[str, int], ...],
         plate: PlateShape,
         scope: _Scope,
         state: _ProgramState,
     ) -> list[tuple[str, Value]]:
-        """The arguments of a draw through a kernel over a finite domain.
+        """The arguments of a draw through a learned kernel over a finite domain.
 
         The morphism's table is a program input with one row per
-        element of the domain and one column per head coordinate. The
-        step's one argument names the row: a bound ``Int``, a name of
-        the program's domain, or, under a plate, an ``Int`` tensor with
-        one element per position, which reads a row per position.
-        Without an argument the program's domain input names the row.
+        element of the domain and one column per raw row of its heads; a
+        product of finite objects has one row per tuple of elements, in
+        row-major order. Over one finite object, the step's one argument
+        names the row: a bound ``Int``, a name of the program's domain, or,
+        under a plate, an ``Int`` tensor with one element per position,
+        which reads a row per position. Without an argument the program's
+        domain inputs, one per factor, name the row.
 
         Parameters
         ----------
-        morphism : MorphismDecl
-            The morphism.
+        record : DistributionFamily
+            The family.
+        layout : KernelLayout
+            The kernel's heads.
         step : SampleStep | ObserveStep | MarginalizeStep
             The step.
-        heads : tuple[tuple[str, Literal["identity", "exp_floor"]], ...]
-            The family's heads and their transforms.
-        width : int
-            The codomain's real width.
-        finite : tuple[str, int]
-            The domain object's name and extent.
+        finite : tuple[tuple[str, int], ...]
+            The domain factors' names and extents.
         plate : PlateShape
             The distribution's plate.
         scope : _Scope
@@ -14256,7 +14599,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         Returns
         -------
         list[tuple[str, Value]]
-            One table head per family parameter.
+            One argument per head.
 
         Raises
         ------
@@ -14264,8 +14607,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the argument is not a binding, is unbound and not a
             domain name, or is not an index.
         """
-        del morphism
-        name, extent = finite
+        name = "_".join(factor for factor, _ in finite)
+        extent = math.prod(size for _, size in finite)
         rows_axis = _rows_axis(plate, step)
         row = Local(name=f"__{step.morphism}_row", type=INT)
         index_value: Value
@@ -14323,40 +14666,64 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
         else:
-            index_value = Var(
-                local=self._declare_parameter(
-                    name.lower(), INT, "domain", scope, state, step
-                )
+            index_value = self._product_index(finite, scope, state, step)
+        if layout.map_rows == 0:
+            return self._head_arguments(
+                record, layout, step, scope, state, [index_value], None, None
             )
-        rows = width * len(heads)
         table = self._declare_parameter(
             f"{step.morphism}_param_table",
-            tensor_type(REAL, (_extent(extent), _extent(rows))),
+            tensor_type(REAL, (_extent(extent), _extent(layout.map_rows))),
             "table",
             scope,
             state,
             step,
             axes=(name, f"{step.morphism}_param_row"),
         )
-        arguments: list[tuple[str, Value]] = []
-        for index, (head, transform) in enumerate(heads):
-            result: TypeExpr = (
-                REAL if width == 1 else tensor_type(REAL, (_extent(width),))
-            )
-            value: Value = TableMap(
+
+        def read(
+            offset: int,
+            height: int,
+            transform: Literal["identity", "exp", "exp_floor"],
+            result: TypeExpr,
+        ) -> Value:
+            """One block of columns of the table at the conditioning row.
+
+            Parameters
+            ----------
+            offset : int
+                The block's first column.
+            height : int
+                Its width.
+            transform : Literal["identity", "exp", "exp_floor"]
+                The transform the map applies.
+            result : TypeExpr
+                The block's type.
+
+            Returns
+            -------
+            Value
+                The block.
+            """
+            return TableMap(
                 table=Var(local=table),
                 index=index_value,
-                row_offset=index * width,
-                rows=width,
-                transform=_map_transform(transform),
+                row_offset=offset,
+                rows=height,
+                transform=transform,
                 result_type=result,
             )
-            value = self._transformed_head(value, transform, width, step, state, head)
-            if batched:
-                assert rows_axis is not None
-                value = _per_row(value, width, row, rows_axis)
-            arguments.append((head, value))
-        return arguments
+
+        return self._head_arguments(
+            record,
+            layout,
+            step,
+            scope,
+            state,
+            [index_value],
+            read,
+            (row, rows_axis) if batched and rows_axis is not None else None,
+        )
 
     def _domain_names(self: _Elaborator, declaration: ProgramDecl) -> tuple[str, ...]:
         """The names a program's domain factors are read through.
@@ -14378,196 +14745,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             factor.name.lower()
             for factor in _factors(declaration.domain)
             if isinstance(factor, TypeName)
-        )
-
-    def _structured_arguments(
-        self: _Elaborator,
-        record: DistributionFamily,
-        morphism: MorphismDecl,
-        plate: PlateShape,
-        scope: _Scope,
-        state: _ProgramState,
-        step: object,
-    ) -> list[tuple[str, Value]]:
-        """The arguments of a bare structured family morphism.
-
-        A ``~ MultivariateNormal`` or ``~ MatrixNormal`` morphism reads
-        its location and covariances from data inputs shaped by the
-        plate's event axes; a ``~ GP`` morphism's mean is zero and its
-        covariance a kernel matrix over the input locations.
-
-        Parameters
-        ----------
-        record : DistributionFamily
-            The family.
-        morphism : MorphismDecl
-            The morphism.
-        plate : PlateShape
-            The distribution's plate.
-        scope : _Scope
-            The scope.
-        state : _ProgramState
-            The program's accumulating state.
-        step : object
-            The step.
-
-        Returns
-        -------
-        list[tuple[str, Value]]
-            The named arguments.
-
-        Raises
-        ------
-        QiecDiagnosticError
-            If the plate names no event axes for the family's rank, or a
-            kernel option is unreadable.
-        """
-        event = tuple(axis.size for axis in plate.event)
-        if record.name == "GP":
-            factors = [f for f in _factors(morphism.domain) if isinstance(f, TypeName)]
-            grid = None
-            for factor in factors:
-                info = self._program_objects.get(factor.name)
-                if info is not None and info.finite and info.extent is not None:
-                    grid = PlateAxis(name=factor.name, size=_extent(info.extent))
-                    break
-            if grid is None:
-                self._fail(
-                    step,
-                    f"GP morphism {morphism.names[0]!r} has no finite domain axis for its grid",
-                    code="qiec-program",
-                )
-            kernel = _option_value(morphism.options, "kernel")
-            length_scale = _option_value(morphism.options, "length_scale")
-            if kernel is None:
-                kernel = "rbf"
-            if not isinstance(kernel, str) or kernel != "rbf":
-                self._fail(
-                    step,
-                    f"GP kernel {kernel!r} has no elaboration; the kernels are rbf",
-                    code="qiec-program",
-                )
-            if length_scale is None:
-                length_scale = 1.0
-            if not isinstance(length_scale, float | int):
-                self._fail(
-                    step, "GP length_scale must be a number", code="qiec-program"
-                )
-            inputs = self._declare_parameter(
-                "x",
-                tensor_type(REAL, (grid.size,)),
-                "kernel-input",
-                scope,
-                state,
-                step,
-                axes=("grid",),
-            )
-            zeros = TensorValue(
-                items=tuple(
-                    LiteralValue(value=0.0, type=REAL)
-                    for _ in range(int(cast(IndexLiteral, grid.size).value))
-                ),
-                result_type=tensor_type(REAL, (grid.size,)),
-            )
-            return [
-                ("mean", zeros),
-                (
-                    "kernel",
-                    KernelMatrix(
-                        inputs=Var(local=inputs),
-                        kernel="rbf",
-                        length_scale=LiteralValue(value=float(length_scale), type=REAL),
-                        amplitude=LiteralValue(value=1.0, type=REAL),
-                        jitter=1e-8,
-                        result_type=tensor_type(REAL, (grid.size, grid.size)),
-                    ),
-                ),
-            ]
-        if len(event) != record.event_rank:
-            self._fail(
-                step,
-                f"morphism {morphism.names[0]!r} draws a rank-{record.event_rank} "
-                f"{record.name} but its plate names {len(event)} event axes",
-                code="qiec-program",
-            )
-        site = state.current_site_cell[0]
-        if record.name == "MultivariateNormal":
-            (n,) = event
-            return [
-                (
-                    "loc",
-                    Var(
-                        local=self._declare_parameter(
-                            f"{site}_loc",
-                            tensor_type(REAL, (n,)),
-                            "data",
-                            scope,
-                            state,
-                            step,
-                        )
-                    ),
-                ),
-                (
-                    "covariance_matrix",
-                    Var(
-                        local=self._declare_parameter(
-                            f"{site}_covariance_matrix",
-                            tensor_type(REAL, (n, n)),
-                            "data",
-                            scope,
-                            state,
-                            step,
-                        )
-                    ),
-                ),
-            ]
-        if record.name == "MatrixNormal":
-            rows, columns = event
-            return [
-                (
-                    "loc",
-                    Var(
-                        local=self._declare_parameter(
-                            f"{site}_loc",
-                            tensor_type(REAL, (rows, columns)),
-                            "data",
-                            scope,
-                            state,
-                            step,
-                        )
-                    ),
-                ),
-                (
-                    "row_covariance",
-                    Var(
-                        local=self._declare_parameter(
-                            f"{site}_row_covariance",
-                            tensor_type(REAL, (rows, rows)),
-                            "data",
-                            scope,
-                            state,
-                            step,
-                        )
-                    ),
-                ),
-                (
-                    "col_covariance",
-                    Var(
-                        local=self._declare_parameter(
-                            f"{site}_col_covariance",
-                            tensor_type(REAL, (columns, columns)),
-                            "data",
-                            scope,
-                            state,
-                            step,
-                        )
-                    ),
-                ),
-            ]
-        self._fail(
-            step,
-            f"family {record.name!r} has no structured elaboration",
-            code="qiec-program",
         )
 
 
@@ -14606,37 +14783,6 @@ def _semantic_family_parameter(
     """
     aliases = PARAMETER_ALIASES.get(surface_family or record.name, {})
     return record.parameter(aliases.get(surface_name, surface_name))
-
-
-def _structured(
-    record: DistributionFamily, morphism: MorphismDecl, step: object
-) -> bool:
-    """Whether a step draws a structured family through a bare morphism.
-
-    Parameters
-    ----------
-    record : DistributionFamily
-        The family.
-    morphism : MorphismDecl
-        The morphism.
-    step : object
-        The step, whose own arguments override the structured reading.
-
-    Returns
-    -------
-    bool
-        ``True`` for ``GP`` always, and for ``MultivariateNormal`` and
-        ``MatrixNormal`` when neither the step nor the initializer
-        supplies arguments.
-    """
-    if record.name == "GP":
-        return True
-    if record.name not in ("MultivariateNormal", "MatrixNormal"):
-        return False
-    if getattr(step, "args", None):
-        return False
-    init = morphism.init_family
-    return init is None or not init.args
 
 
 class _ScalarParameter:

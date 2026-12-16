@@ -71,7 +71,7 @@ from quivers.dsl.structure_terms import (
     structure_layer,
     structured_module,
 )
-from quivers.dsl.program_elaboration import LATENT_WEIGHT_HEADS
+from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
 from quivers.dsl.compiler._prelude import (
     CompileError,
     _CompiledContraction,
@@ -281,7 +281,7 @@ class Compiler(
         self._agenda_plans = lexical.plans
         self._chart_item_readers = {}
         try:
-            module = expand_latent_weights(module, LATENT_WEIGHT_HEADS)
+            module = expand_latent_weights(module, LEARNED_KERNEL_FAMILIES)
         except LatentWeightsError as error:
             raise CompileError(str(error), error.line, error.col) from error
         self._shares = module

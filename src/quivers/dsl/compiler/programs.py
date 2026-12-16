@@ -52,7 +52,7 @@ from quivers.core.morphisms import Morphism, ObservedMorphism
 from quivers.dsl._deduction_outcomes import NATIVE_DEDUCTION_CALLS
 from quivers.dsl.latent_weights import latent_kernel_draw_refusal, latent_weight_layout
 from quivers.dsl.program_elaboration import (
-    LATENT_WEIGHT_HEADS,
+    LEARNED_KERNEL_FAMILIES,
     _axis_name,
     _bound_names,
     _marginal_draw,
@@ -6298,7 +6298,7 @@ class _ProgramsMixin:
             {
                 site: site
                 for layers in latent_weight_layout(
-                    self._module, LATENT_WEIGHT_HEADS
+                    self._module, LEARNED_KERNEL_FAMILIES
                 ).values()
                 for weight, bias, _, _ in layers
                 for site in (weight, bias)

@@ -80,6 +80,7 @@ from quivers.qiec.terms import (
     InstanceAddress,
     KernelMatrix,
     LetBinding,
+    LetValue,
     LiteralValue,
     Local,
     LogDensity,
@@ -93,6 +94,7 @@ from quivers.qiec.terms import (
     SegmentSum,
     SiteValue,
     TableMap,
+    TensorKernel,
     TensorValue,
     TupleValue,
     Value,
@@ -102,7 +104,7 @@ from quivers.qiec.terms import (
 )
 from quivers.dsl.program_elaboration import (
     GAP_CODE,
-    LATENT_WEIGHT_HEADS,
+    LEARNED_KERNEL_FAMILIES,
     MARGINAL_HANDLERS,
     marginal_helper_name,
 )
@@ -114,24 +116,38 @@ from quivers.dsl.structure_terms import (
     module_structure_layer,
     structured_module,
 )
-from quivers.qiec.elimination import EliminationError, first_order_module
+from quivers.qiec.elimination import (
+    EliminationError,
+    annotated_type,
+    first_order_module,
+    free_locals,
+    rewrite,
+)
 from quivers.dsl.qiec_lowering import (
     QiecDiagnosticError,
     has_qiec_surface,
     lower_qvr_to_qiec,
 )
-from quivers.qiec.canonical import sampled_element, tensor_shape
-from quivers.qiec.families import FAMILIES
+from quivers.qiec.axes import product_components
+from quivers.qiec.canonical import sampled_element, tensor_shape, tensor_type
+from quivers.qiec.families import FAMILIES, GAUSSIAN_PROCESS_JITTER
+from quivers.qiec.kernels import TENSOR_KERNELS
+from quivers.qiec.tensor_kernels import KernelNative
 from quivers.qiec.types import (
+    INT,
+    NAT,
+    REAL,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    RecordType,
     StaticArgument,
     TypeExpr,
 )
 import didactic.api as dx
 
 from quivers.transpile._api import UnsupportedConstruct
+from quivers.transpile._builtin_spellings import KEYWORD_CALL_TARGETS
 from quivers.transpile.qiec_ir import (
     host_runtime_capability_diagnostics,
     outcome_target_scope,
@@ -176,6 +192,7 @@ from quivers.transpile.ir import (
     LetExprAffineMap,
     Plate,
     StructuredDataArg,
+    StructuredKernelArg,
     StructuredZeroVectorArg,
     from_constraint,
 )
@@ -207,6 +224,7 @@ from quivers.transpile.qiec_ir import (
 )
 from quivers.transpile._law_resolution import resolve_laws
 from quivers.transpile._pure_calls import (
+    NATIVE_LOOP_TARGETS,
     _VALUE_TYPES,
     _TRANSPARENT,
     _LetFloater,
@@ -221,10 +239,6 @@ from quivers.qiec.names import (
     split_module,
     target_identifier,
 )
-
-#: The registry's name for a structured family's constructor argument
-#: where the two differ.
-_REGISTRY_NAMES: dict[str, dict[str, str]] = {"GP": {"covariance_matrix": "kernel"}}
 
 
 class _TargetPreparation:
@@ -471,7 +485,8 @@ class _ProgramWalk:
         self.floater = _LetFloater(
             _local_names(computation.body)
             | {parameter.name for parameter in computation.parameters}
-            | set(self.site_steps)
+            | set(self.site_steps),
+            unroll_loops=planner.target not in NATIVE_LOOP_TARGETS,
         )
 
     # ------------------------------------------------------------------
@@ -726,6 +741,31 @@ class _ProgramWalk:
             # components are read back where the pair is projected.
             self.tuples[binder.name] = value.items
             return
+        hoisted, value = _bound_kernel_operands(
+            value, self.planner.target, binder.name, self._taken_names()
+        )
+        for local, kernel in hoisted:
+            self.local_types[local.name] = local.type
+            yield from self._deterministic(local, kernel)
+        if hoisted:
+            value = self._resolved(value)
+        if isinstance(value, TensorKernel) and _computed_by_field(
+            value, self.planner.target
+        ):
+            # A target whose calls have one result computes each field of a
+            # record kernel by its own function, so each field is a binding
+            # and the record a tuple of them, read back where projected.
+            items: list[Value] = []
+            for position, (label, type_) in enumerate(_record_fields(value)):
+                local = Local(name=f"{binder.name}_{label}", type=type_)
+                self.local_types[local.name] = local.type
+                yield from self._deterministic(
+                    local,
+                    Projection(value=value, position=position, result_type=type_),
+                )
+                items.append(Var(local=local))
+            self.tuples[binder.name] = tuple(items)
+            return
         axes = self._factor_axes(binder.name, binder.type) or self._inferred_axes(
             binder.type, value
         )
@@ -739,6 +779,16 @@ class _ProgramWalk:
             constraint=scalar_carrier_constraint(binder.type),
             plate=plate,
         )
+
+    def _taken_names(self) -> set[str]:
+        """The names the plan binds so far.
+
+        Returns
+        -------
+        set[str]
+            Every local the plan has typed and every binding it has placed.
+        """
+        return set(self.local_types) | set(self.bound_plates) | set(self.tuples)
 
     def _resolved(self, value: Value) -> Value:
         """A value with every tuple the plan holds read back.
@@ -1965,6 +2015,8 @@ class _ProgramWalk:
             return IRArgRef(name=value.local.name, indices=())
         if isinstance(value, LiteralValue) and isinstance(value.value, int | float):
             return IRArgNumber(value=value.value)
+        if not isinstance(value, AffineMap) and _reads_affine_map(value):
+            return self._computed_head(value, site, head, plate, morphism)
         if isinstance(value, Comprehension):
             spread = _spread_literal(value)
             if spread is not None:
@@ -2014,32 +2066,16 @@ class _ProgramWalk:
             if isinstance(base, IRArgRef):
                 return IRArgRef(name=base.name, indices=(*base.indices, index))
         if isinstance(value, KernelMatrix):
-            inputs = value.inputs
-            length_scale = value.length_scale
-            amplitude = value.amplitude
-            if (
-                isinstance(inputs, Var)
-                and isinstance(length_scale, LiteralValue)
-                and isinstance(length_scale.value, int | float)
-                and isinstance(amplitude, LiteralValue)
-                and amplitude.value == 1
-            ):
-                shape = tensor_shape(inputs.local.type)
-                size = (
-                    shape[1][0].value
-                    if shape is not None
-                    and shape[1]
-                    and isinstance(shape[1][0], IndexLiteral)
-                    and isinstance(shape[1][0].value, int)
-                    else 0
-                )
-                return IRArgKernel(
-                    kernel=value.kernel,
-                    length_scale=float(length_scale.value),
-                    x_name=inputs.local.name,
-                    grid_size=size,
-                    jitter=value.jitter,
-                )
+            return self._kernel(
+                value.kernel,
+                value.length_scale,
+                value.amplitude,
+                value.inputs,
+                value.jitter,
+                site,
+                plate,
+                morphism,
+            )
         if isinstance(value, AffineMap):
             return self._affine_head(value, site, head, plate, morphism)
         if isinstance(value, TableMap):
@@ -2060,6 +2096,99 @@ class _ProgramWalk:
             f"qvr-{self.planner.target}",
             [f"qiec:argument:{type(value).__name__}:{site}:{head}"],
         )
+
+    def _computed_head(
+        self, value: Value, site: str, head: str, plate: Plate, morphism: str
+    ) -> IRArg:
+        """Bind a parameter computed from a parameter map's rows and refer to it.
+
+        A learned kernel's parameter is its map's rows under a transform,
+        or a matrix assembled from them, such as a Cholesky factor whose
+        diagonal passes through a softplus. Each row block the value
+        reads is bound as a head, and the value over those bindings is
+        bound as one deterministic the family reads.
+
+        Parameters
+        ----------
+        value : Value
+            The parameter, reading at least one row block of a map.
+        site : str
+            The site whose argument the parameter fills.
+        head : str
+            The family parameter it fills.
+        plate : Plate
+            The site's plate.
+        morphism : str
+            The morphism carrying the map.
+
+        Returns
+        -------
+        IRArg
+            A reference to the parameter's binding.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If a row block's map is not a program input, or the value
+            has no expression form on the target.
+        """
+
+        def floated(term: Value) -> Value:
+            """The term with each row block it reads bound as a head.
+
+            Parameters
+            ----------
+            term : Value
+                A subterm of the parameter.
+
+            Returns
+            -------
+            Value
+                The subterm reading each block through its binding.
+            """
+            if isinstance(term, AffineMap):
+                block = self.floater.fresh(f"{site}_{head}_block")
+                reference = self._affine_head(
+                    term, site, block.removeprefix(f"{site}_"), plate, morphism
+                )
+                assert isinstance(reference, IRArgRef)
+                if term.result_type != REAL:
+                    self.local_types[reference.name] = term.result_type
+                    return Var(local=Local(name=reference.name, type=term.result_type))
+                # A one-row block binds a one-element vector on the wire;
+                # the scalar is its element.
+                vector = tensor_type(REAL, (IndexLiteral(value=1, sort=NAT),))
+                self.local_types[reference.name] = vector
+                return Gather(
+                    value=Var(local=Local(name=reference.name, type=vector)),
+                    index=LiteralValue(value=0, type=INT),
+                    result_type=REAL,
+                )
+            if isinstance(term, PrimitiveApplication):
+                return term.with_(
+                    arguments=tuple(floated(item) for item in term.arguments)
+                )
+            if isinstance(term, TensorValue):
+                return term.with_(items=tuple(floated(item) for item in term.items))
+            if isinstance(term, Gather):
+                return term.with_(value=floated(term.value), index=floated(term.index))
+            if isinstance(term, LetValue):
+                return term.with_(
+                    bindings=tuple(
+                        binding.with_(value=floated(cast(Value, binding.value)))
+                        for binding in term.bindings
+                    ),
+                    body=floated(term.body),
+                )
+            if isinstance(term, Comprehension):
+                return term.with_(body=floated(term.body))
+            return term
+
+        body = floated(value)
+        local = Local(name=self.floater.fresh(f"{site}_{head}"), type=value.result_type)
+        self.local_types[local.name] = local.type
+        self.head_nodes.extend(self._deterministic(local, body))
+        return IRArgRef(name=local.name, indices=())
 
     def _affine_head(
         self, value: AffineMap, site: str, head: str, plate: Plate, morphism: str
@@ -2221,21 +2350,25 @@ class _ProgramWalk:
         meta = FAMILY_META[distribution.name]
         assert meta.structured_lowering is not None
         named = dict(distribution.arguments)
-        registry = _REGISTRY_NAMES.get(distribution.name, {})
         args: list[IRArg] = []
         names: list[str] = []
         for spec in meta.structured_lowering.args:
             arg_name = str(spec.arg_name)
-            value = named.get(registry.get(arg_name, arg_name))
+            if isinstance(spec, StructuredZeroVectorArg):
+                args.append(self._zero_vector(distribution, plate))
+                names.append(arg_name)
+                continue
+            if isinstance(spec, StructuredKernelArg):
+                kernel = self._structured_kernel(spec, distribution, site, plate)
+                args.append(kernel)
+                names.append(arg_name)
+                continue
+            value = named.get(arg_name)
             if value is None:
                 raise UnsupportedConstruct(
                     f"qvr-{self.planner.target}",
                     [f"family:{distribution.name}:structured_arg:{arg_name}"],
                 )
-            if isinstance(spec, StructuredZeroVectorArg):
-                args.append(IRArgNumber(value=0.0))
-                names.append(arg_name)
-                continue
             arg = self._arg(value, site, arg_name, plate, "")
             if isinstance(spec, StructuredDataArg) and isinstance(arg, IRArgRef):
                 dims = tuple(plate.event_dims[i] for i in spec.axis_indices)
@@ -2246,6 +2379,180 @@ class _ProgramWalk:
             args.append(arg)
             names.append(arg_name)
         return tuple(args), tuple(names)
+
+    def _zero_vector(
+        self, distribution: DistributionValue, plate: Plate
+    ) -> IRArgBroadcast:
+        """The all-zero vector over a draw's event axes.
+
+        Parameters
+        ----------
+        distribution : DistributionValue
+            The construction.
+        plate : Plate
+            The site's plate.
+
+        Returns
+        -------
+        IRArgBroadcast
+            Zero broadcast to the event shape.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If an event axis has no static extent.
+        """
+        sizes = tuple(
+            dim.size for dim in plate.event_dims if isinstance(dim, DimStatic)
+        )
+        if not sizes or len(sizes) != len(plate.event_dims):
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"family:{distribution.name}:structured_arg:event-extent"],
+            )
+        return IRArgBroadcast(value=IRArgNumber(value=0.0), target_shape=sizes)
+
+    def _structured_kernel(
+        self,
+        spec: StructuredKernelArg,
+        distribution: DistributionValue,
+        site: str,
+        plate: Plate,
+    ) -> IRArgKernel:
+        """The covariance a structured kernel argument builds.
+
+        The kernel reads the construction's length scale, amplitude and
+        input locations under the names the spec declares, and its
+        locations run along the draw's one event axis.
+
+        Parameters
+        ----------
+        spec : StructuredKernelArg
+            The family's kernel argument.
+        distribution : DistributionValue
+            The construction.
+        site : str
+            The site the call is at.
+        plate : Plate
+            The site's plate.
+
+        Returns
+        -------
+        IRArgKernel
+            The kernel argument, with the jitter every machine adds.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the construction omits an argument the kernel reads, or
+            the draw's event axis is not the axis of its locations.
+        """
+        named = dict(distribution.arguments)
+        values: list[Value] = []
+        for role in (spec.length_scale, spec.amplitude, spec.inputs):
+            value = named.get(role)
+            if value is None:
+                raise UnsupportedConstruct(
+                    f"qvr-{self.planner.target}",
+                    [f"family:{distribution.name}:structured_arg:{role}"],
+                )
+            values.append(value)
+        length_scale, amplitude, inputs = values
+        kernel = self._kernel(
+            spec.kernel,
+            length_scale,
+            amplitude,
+            inputs,
+            GAUSSIAN_PROCESS_JITTER,
+            site,
+            plate,
+            "",
+        )
+        event = plate.event_dims
+        if len(event) != 1 or not (
+            isinstance(event[0], DimStatic) and event[0].size == kernel.grid_size
+        ):
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [f"family:{distribution.name}:structured_arg:{spec.inputs}"],
+            )
+        return kernel
+
+    def _kernel(
+        self,
+        kernel: str,
+        length_scale: Value,
+        amplitude: Value,
+        inputs: Value,
+        jitter: float,
+        site: str,
+        plate: Plate,
+        morphism: str,
+    ) -> IRArgKernel:
+        """The wire form of a kernel covariance.
+
+        Parameters
+        ----------
+        kernel : str
+            The kernel's name.
+        length_scale : Value
+            The positive length scale.
+        amplitude : Value
+            The positive amplitude.
+        inputs : Value
+            The input locations: a vector of one-feature locations, or
+            a matrix with one row of features per location.
+        jitter : float
+            The diagonal added to the covariance.
+        site : str
+            The site the call is at.
+        plate : Plate
+            The site's plate.
+        morphism : str
+            The morphism the site draws through, if any.
+
+        Returns
+        -------
+        IRArgKernel
+            The kernel, its hyperparameters and inputs in wire form.
+
+        Raises
+        ------
+        UnsupportedConstruct
+            If the inputs' type states no static number of locations or
+            of features.
+        """
+        inputs = _unit_axis_source(inputs)
+        type_ = annotated_type(inputs)
+        shape = tensor_shape(type_) if type_ is not None else None
+        extents = (
+            tuple(
+                size.value
+                if isinstance(size, IndexLiteral) and isinstance(size.value, int)
+                else None
+                for size in shape[1]
+            )
+            if shape is not None
+            else ()
+        )
+        if len(extents) not in (1, 2) or None in extents:
+            raise UnsupportedConstruct(
+                f"qvr-{self.planner.target}",
+                [
+                    f"kernel:{kernel}:inputs:{site}: the input locations need a static shape"
+                ],
+            )
+        grid_size = cast(int, extents[0])
+        features = cast(int, extents[1]) if len(extents) == 2 else 1
+        return IRArgKernel(
+            kernel=kernel,
+            length_scale=self._arg(length_scale, site, "length_scale", plate, morphism),
+            amplitude=self._arg(amplitude, site, "amplitude", plate, morphism),
+            inputs=self._arg(inputs, site, "inputs", plate, morphism),
+            grid_size=grid_size,
+            features=features,
+            jitter=jitter,
+        )
 
     def _class_index(
         self,
@@ -2941,18 +3248,54 @@ def _literal_inverse(matrix: IRArgMatrix) -> IRArgMatrix | None:
     )
 
 
+def _unit_axis_source(value: Value) -> Value:
+    """The vector a value lifts by a trailing axis of extent one.
+
+    A family parameter that declares ``unit_trailing_axis`` reads a
+    value one rank short as having a trailing axis of extent one; the
+    elaboration writes that reading as the comprehension whose entry at
+    ``i`` is the one-element tensor holding the value's entry at ``i``.
+    A target reads the vector itself.
+
+    Parameters
+    ----------
+    value : Value
+        The argument.
+
+    Returns
+    -------
+    Value
+        The lifted vector for such a comprehension, else the value.
+    """
+    if not isinstance(value, Comprehension):
+        return value
+    body = value.body
+    if not (isinstance(body, TensorValue) and len(body.items) == 1):
+        return value
+    entry = body.items[0]
+    if (
+        isinstance(entry, Gather)
+        and isinstance(entry.index, Var)
+        and entry.index.local.name == value.binder.name
+        and value.binder not in free_locals(entry.value)
+    ):
+        return entry.value
+    return value
+
+
 #: The families an unplated construction of which is planned over its
 #: sample's own event axes, as an ``[over=...]`` clause would name them.
 _SAMPLE_EVENT_FAMILIES: frozenset[str] = frozenset(
-    {"MultivariateNormal", "LowRankMVN", "Wishart"}
+    {"MultivariateNormal", "LowRankMVN", "Wishart", "GP"}
 )
 
 
 def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
     """Whether a construction is a structured family's.
 
-    A Gaussian process reads its covariance as a kernel argument; a
-    multivariate or matrix normal drawn through a morphism reads its
+    A Gaussian process builds its covariance as a kernel argument from
+    its length scale, amplitude and inputs, so its lowering always
+    applies; a multivariate or matrix normal drawn through a morphism reads its
     location and scale from inputs the elaboration names after the
     family's structured arguments. A multivariate normal whose source
     writes its own arguments under another parameterization, such as a
@@ -2968,24 +3311,54 @@ def _structured(distribution: DistributionValue, meta: FamilyMeta) -> bool:
     Returns
     -------
     bool
-        ``True`` when an argument is a kernel matrix, or the family
-        reads its factors structurally and the construction supplies
-        every structured argument by name.
+        ``True`` when the family's lowering always applies, or the
+        family reads its factors structurally and the construction
+        supplies every structured argument by name.
     """
-    if any(isinstance(value, KernelMatrix) for _, value in distribution.arguments):
-        return True
-    if distribution.name not in ("GP", "MultivariateNormal", "MatrixNormal"):
-        return False
     lowering = meta.structured_lowering
     if lowering is None:
         return False
-    registry = _REGISTRY_NAMES.get(distribution.name, {})
+    if lowering.always_apply:
+        return True
+    if distribution.name not in ("MultivariateNormal", "MatrixNormal"):
+        return False
     supplied = {name for name, _ in distribution.arguments}
     return all(
-        registry.get(str(spec.arg_name), str(spec.arg_name)) in supplied
+        str(spec.arg_name) in supplied
         for spec in lowering.args
         if isinstance(spec, StructuredDataArg)
     )
+
+
+def _reads_affine_map(value: Value) -> bool:
+    """Whether a value reads a row block of a parameter map.
+
+    Parameters
+    ----------
+    value : Value
+        The value.
+
+    Returns
+    -------
+    bool
+        ``True`` when an `AffineMap` occurs in it, under primitives,
+        tensors, gathers, lets and comprehensions.
+    """
+    if isinstance(value, AffineMap):
+        return True
+    if isinstance(value, PrimitiveApplication):
+        return any(_reads_affine_map(item) for item in value.arguments)
+    if isinstance(value, TensorValue):
+        return any(_reads_affine_map(item) for item in value.items)
+    if isinstance(value, Gather):
+        return _reads_affine_map(value.value) or _reads_affine_map(value.index)
+    if isinstance(value, LetValue):
+        return _reads_affine_map(value.body) or any(
+            _reads_affine_map(binding.value) for binding in value.bindings
+        )
+    if isinstance(value, Comprehension):
+        return _reads_affine_map(value.body)
+    return False
 
 
 def _is_marginal_helper(computation: NamedComputation) -> bool:
@@ -3705,8 +4078,149 @@ def _core_source(module: QiecModule, source: Module) -> Module:
         source's structure statements, so the module was not lowered from
         this source.
     """
-    expanded = expand_latent_weights(source, LATENT_WEIGHT_HEADS)
+    expanded = expand_latent_weights(source, LEARNED_KERNEL_FAMILIES)
     return structured_module(expanded, module_structure_layer(module))
+
+
+def _computed_by_field(kernel: TensorKernel, target: str) -> bool:
+    """Whether a target computes each field of a record kernel on its own.
+
+    Parameters
+    ----------
+    kernel : TensorKernel
+        A kernel application.
+    target : str
+        The transpile target.
+
+    Returns
+    -------
+    bool
+        True when the kernel returns a record and the target's spelling
+        names a function for each of its fields; a target that refuses the
+        kernel is left to refuse it where the call is spelled.
+    """
+    spec = TENSOR_KERNELS[kernel.kernel]
+    spelling = spec.spelling(target)
+    return bool(spec.outputs and isinstance(spelling, KernelNative) and spelling.fields)
+
+
+def _record_fields(kernel: TensorKernel) -> tuple[tuple[str, TypeExpr], ...]:
+    """The fields of a record kernel's result, in label order.
+
+    A checked module types the result as a record; a first-order module
+    types it as the product of the fields' types in label order.
+
+    Parameters
+    ----------
+    kernel : TensorKernel
+        An application of a kernel that returns a record.
+
+    Returns
+    -------
+    tuple[tuple[str, TypeExpr], ...]
+        Each field's label and type.
+
+    Raises
+    ------
+    TypeError
+        If the result type is neither a closed record nor a product with
+        one component per field.
+    """
+    labels = tuple(sorted(TENSOR_KERNELS[kernel.kernel].outputs))
+    type_ = kernel.result_type
+    if isinstance(type_, RecordType) and type_.row.tail is None:
+        types = tuple(field.type for field in type_.row.fields)
+    else:
+        types = product_components(type_) or ()
+    if len(types) != len(labels):
+        raise TypeError(
+            f"{kernel.kernel} returns the record {{{', '.join(labels)}}}, not {type_!r}"
+        )
+    return tuple(zip(labels, types, strict=True))
+
+
+def _bound_kernel_operands(
+    value: Value, target: str, stem: str, taken: set[str]
+) -> tuple[tuple[tuple[Local, TensorKernel | Projection], ...], Value]:
+    """Bind the kernel applications a value nests to names of their own.
+
+    A target whose calls take operands whole and return one result (Stan,
+    Turing) computes a kernel only as the whole value of a binding, so
+    every kernel application inside another value is bound first, inner
+    applications before outer ones, in A-normal form. On a target that
+    computes kernels inside expressions, only the operands of a function
+    that states its operands' ranks are bound, so each such operand is a
+    name whose type states its rank. An application under a binder the
+    value introduces stays in place. A field read from a record is bound
+    as well where such a function takes it, since the record's binding
+    states the rank of the whole record and not of its field.
+
+    Parameters
+    ----------
+    value : Value
+        A binding's value.
+    target : str
+        The transpile target.
+    stem : str
+        The binding's name, which the new names extend.
+    taken : set[str]
+        The names in use, extended in place with the new ones.
+
+    Returns
+    -------
+    tuple[tuple[tuple[Local, TensorKernel | Projection], ...], Value]
+        Each new binding in the order it is computed, and the value reading
+        the new names.
+    """
+    whole = (
+        value.value
+        if isinstance(value, Projection) and isinstance(value.value, TensorKernel)
+        else value
+    )
+    scope = set(free_locals(value))
+    positional = target not in KEYWORD_CALL_TARGETS
+    hoisted: list[tuple[Local, TensorKernel | Projection]] = []
+
+    def bound(kernel: TensorKernel | Projection, original: object) -> Value:
+        # The original term's locals decide, since the rebuilt one may
+        # already read names bound here.
+        if not set(free_locals(cast(Value, original))) <= scope:
+            return kernel
+        part = kernel.kernel if isinstance(kernel, TensorKernel) else "field"
+        name = f"{stem}_{part}"
+        suffix = 1
+        while name in taken:
+            suffix += 1
+            name = f"{stem}_{part}_{suffix}"
+        taken.add(name)
+        local = Local(name=name, type=kernel.result_type)
+        hoisted.append((local, kernel))
+        return Var(local=local)
+
+    def rule(original: object, rebuilt: object) -> object:
+        if not isinstance(rebuilt, TensorKernel):
+            return rebuilt
+        if positional:
+            return rebuilt if original is whole else bound(rebuilt, original)
+        spelling = TENSOR_KERNELS[rebuilt.kernel].spelling(target)
+        if not (
+            isinstance(spelling, KernelNative)
+            and spelling.ranks
+            and isinstance(original, TensorKernel)
+        ):
+            return rebuilt
+        arguments = tuple(
+            bound(argument, before)
+            if isinstance(argument, TensorKernel | Projection)
+            else argument
+            for argument, before in zip(
+                rebuilt.arguments, original.arguments, strict=True
+            )
+        )
+        return rebuilt.with_(arguments=arguments)
+
+    rewritten = rewrite(value, rule)
+    return tuple(hoisted), cast(Value, rewritten)
 
 
 __all__ = [
