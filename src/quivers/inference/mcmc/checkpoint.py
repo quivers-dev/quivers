@@ -181,6 +181,9 @@ def tensor_digest(value: torch.Tensor) -> str:
         The hexadecimal digest.
     """
     flat = value.detach().cpu().contiguous().reshape(-1)
+    if flat.stride(0) != 1:
+        # A contiguous singleton can still have a stride other than one.
+        flat = flat.clone(memory_format=torch.contiguous_format)
     raw = bytes(flat.view(torch.uint8).tolist()) if flat.numel() else b""
     header = f"{flat.dtype}:{tuple(value.shape)}:".encode()
     return hashlib.sha256(header + raw).hexdigest()
