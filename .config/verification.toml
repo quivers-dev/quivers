@@ -19,6 +19,7 @@
 name = "languages"
 files = [
     "tests/transpile/test_*.py",
+    "tests/dsl/test_linalg_builtins.py",
     "tests/test_event_primitive_renderers.py",
     "tests/test_formula_link_renderers.py",
     "tests/test_ordinal_primitive_renderers.py",
