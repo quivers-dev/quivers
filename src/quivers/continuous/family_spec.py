@@ -32,6 +32,7 @@ import torch
 import torch.distributions as D
 from torch.distributions import constraints as _constraints
 
+from quivers._family_schemas import PARAMETER_ALIASES
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE, ValueModel
 from quivers.continuous.bijectors import Bijector
 from quivers.continuous.morphisms import ContinuousMorphism
@@ -218,6 +219,78 @@ class ParamSpec(ValueModel):
         return f"<bijector:{type(self.transform).__name__.removesuffix('Bijector')}>"
 
 
+type KernelTransform = Literal[
+    "id", "softplus", "softplus_shifted", "sigmoid", "exp", "exp_floor", "tanh"
+]
+"""How a learned kernel reads one raw head into its family parameter.
+
+``id``, ``softplus``, ``softplus_shifted``, ``sigmoid`` and ``exp`` are the
+forward maps of the bijectors of the same names in
+[`TRANSFORM_TO_BIJECTOR`][quivers.continuous.param_transforms.TRANSFORM_TO_BIJECTOR];
+``exp_floor`` exponentiates and clamps at the scale floor
+[`EPS`][quivers.core._util.EPS]; ``tanh`` maps into ``(-1, 1)``. For a
+parameter whose constraint is ``lower_cholesky`` or ``positive_definite``
+the head is the packed lower triangle of a factor, and the transform
+applies to the factor's diagonal only.
+"""
+
+type KernelRole = Literal["map", "free", "domain"]
+"""Where a learned kernel takes one family parameter from.
+
+* ``map``: the kernel's parameter map at the conditioning input, a row
+  block of its affine map, network or table;
+* ``free``: a learned value of its own that does not read the input;
+* ``domain``: the conditioning input itself, the morphism's domain value.
+"""
+
+
+class KernelHead(dx.Model):
+    """One family parameter of a learned kernel and how the kernel supplies it.
+
+    The heads of a family's learned kernel, in order, lay out the raw
+    output of its parameter map: a ``map`` head occupies the next row
+    block. The block's width follows from the family's semantic record:
+    a scalar parameter of a scalar family takes one coordinate per
+    coordinate of the codomain, a scalar parameter of a vector or matrix
+    family takes one, an axis tied to the sample takes the sample's
+    extent, and a factor parameter takes the packed lower triangle of its
+    square.
+
+    Parameters
+    ----------
+    parameter : str
+        The parameter of the family's semantic record the head fills.
+    transform : KernelTransform
+        The map from the raw head to the parameter.
+    role : KernelRole
+        Where the kernel takes the parameter from.
+    extent : int or None
+        The extent of a parameter axis that neither the sample nor the
+        codomain fixes, such as the length of an autoregression or the
+        rank of a low-rank factor; ``None`` when every axis is fixed.
+    extent_option : str or None
+        The morphism option that sets that extent in place of ``extent``,
+        as ``rank`` does for a low-rank factor.
+    """
+
+    parameter: str
+    transform: KernelTransform = "id"
+    role: KernelRole = "map"
+    extent: int | None = None
+    extent_option: str | None = None
+
+
+_HEAD_TRANSFORMS: dict[str, KernelTransform] = {
+    "id": "id",
+    "softplus": "softplus",
+    "softplus_shifted": "softplus_shifted",
+    "sigmoid": "sigmoid",
+    "exp": "exp",
+}
+"""The head transform of each registered parameter transform a kernel reads
+its raw head through, the same forward map under the same name."""
+
+
 type OutputKind = Literal[
     "independent",  # per-dim independent, e.g. Normal[d]
     "vector",  # a single vector output (Dirichlet, LogisticNormal)
@@ -295,6 +368,13 @@ class FamilySpec(ValueModel):
     """Override for the conditional class (used by Categorical,
     Bernoulli, MultivariateNormal, etc.)."""
 
+    kernel_heads: tuple[KernelHead, ...] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    """The heads of the family's learned kernel, in the order its parameter
+    map lays them out, when they are not ``params`` read in order; see
+    `learned_heads`."""
+
     @dx.model_validator()
     def _validate_runtime_fields(self) -> None:
         """Require distribution classes, parameter records, and runtime builders.
@@ -347,6 +427,45 @@ class FamilySpec(ValueModel):
             Names shared by the inline and conditional constructors.
         """
         return tuple(p.name for p in self.params)
+
+    @property
+    def learned_heads(self) -> tuple[KernelHead, ...]:
+        """The heads of the family's learned kernel, in map order.
+
+        A declared `kernel_heads` is returned as it is. Otherwise each
+        parameter in `params` is one ``map`` head under its registered
+        transform, named as the family's semantic record names it.
+
+        Returns
+        -------
+        tuple[KernelHead, ...]
+            The heads.
+
+        Raises
+        ------
+        ValueError
+            If a parameter's transform is a bijector instance, which has
+            no head transform of the same name.
+        """
+        if self.kernel_heads is not None:
+            return self.kernel_heads
+        aliases = PARAMETER_ALIASES.get(self.name, {})
+        heads: list[KernelHead] = []
+        for param in self.params:
+            transform = param.transform_name
+            if transform not in _HEAD_TRANSFORMS:
+                raise ValueError(
+                    f"family {self.name!r} reads parameter {param.name!r} through "
+                    f"{transform}, which no kernel head applies; declare its "
+                    "kernel_heads"
+                )
+            heads.append(
+                KernelHead(
+                    parameter=aliases.get(param.name, param.name),
+                    transform=_HEAD_TRANSFORMS[transform],
+                )
+            )
+        return tuple(heads)
 
 
 # Global mutable registry.  Populated by `register` at import time.

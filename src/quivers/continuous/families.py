@@ -4827,6 +4827,11 @@ _register_family(
         output_kind="mvn",
         docstring="Gaussian process prior with covariance kernel evaluated at the inputs.",
         conditional_class_override=ConditionalGaussianProcess,
+        kernel_heads=(
+            KernelHead(parameter="length_scale", transform="softplus", role="free"),
+            KernelHead(parameter="amplitude", transform="softplus", role="free"),
+            KernelHead(parameter="inputs", role="domain"),
+        ),
     )
 )
 
