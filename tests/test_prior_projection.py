@@ -8,7 +8,7 @@ from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.spaces import Euclidean, ProductSpace
 from quivers.dsl import loads
 from quivers.inference._prior_projection import project_prior_sites
-from quivers.inference.trace import trace
+from quivers.inference.trace import _replay_trace, trace
 
 
 SOURCE = """object Out:Real 1
@@ -151,8 +151,21 @@ def test_projection_preserves_scan_feedback_and_original_occurrence_addresses():
         params=None,
     )
     projected = project_prior_sites(model, {"noise@1"})
-    observed = {f"noise@{i}": torch.tensor(0.25) for i in range(3)}
-    recorded = trace(projected, torch.tensor([[[1.0], [2.0], [3.0]]]), observed)
-    assert {f"noise@{i}" for i in range(3)} <= set(recorded.sites)
-    assert "unreachable@0" not in recorded.sites
-    assert recorded.sites["next@2"].value.item() == pytest.approx(6.75)
+    entries = torch.tensor([[[1.0], [2.0], [3.0]]])
+    noise = torch.full((1, 3, 1), 0.25)
+    occurrences = {f"noise@{i}": noise[0, i] for i in range(3)}
+    recorded = trace(projected, entries, {"noise": noise})
+    replayed = _replay_trace(projected, entries, {}, occurrences)
+
+    assert set(replayed.occurrences) == set(occurrences)
+    for address, value in occurrences.items():
+        torch.testing.assert_close(
+            replayed.occurrences[address].value.reshape_as(value), value
+        )
+    torch.testing.assert_close(recorded.sites["noise"].value, noise)
+    torch.testing.assert_close(replayed.sites["noise"].value, noise.squeeze(-1))
+    for result in (recorded, replayed):
+        assert "unreachable" not in result.sites
+        torch.testing.assert_close(
+            result.sites["next"].value, torch.tensor([[[1.25], [3.5], [6.75]]])
+        )

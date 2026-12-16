@@ -17,6 +17,8 @@ import torch
 from torch.distributions import Normal
 
 from quivers.continuous import Draw, Euclidean, MonadicProgram, Score
+from quivers.continuous import programs
+from quivers.effects.interpreter import REFERENCE_EVALUATOR
 from quivers.continuous.inline import make_fixed_bernoulli, make_fixed_normal
 from quivers.core import FinSet, Unit
 from quivers.inference.mcmc import (
@@ -270,10 +272,15 @@ def _gibbs_then_nuts(count: int, update: GibbsUpdate) -> CycleKernel:
     return CycleKernel(components)
 
 
-def test_sweeps_that_change_nothing_cost_no_evaluation() -> None:
+@pytest.mark.parametrize("replay", [False, True])
+def test_sweeps_that_change_nothing_cost_no_evaluation(
+    monkeypatch: pytest.MonkeyPatch, replay: bool
+) -> None:
     """The cost of a cycle of ``m`` unchanged Gibbs blocks and NUTS does
     not depend on ``m``: the score runs for the chain's first state and
     for NUTS's own leapfrog steps only."""
+    if not replay:
+        monkeypatch.setattr(programs, "_EVALUATOR", REFERENCE_EVALUATOR)
     draws = 50
     per_count: dict[int, tuple[int, MCMCResult]] = {}
     score_calls: dict[int, int] = {}
@@ -291,7 +298,10 @@ def test_sweeps_that_change_nothing_cost_no_evaluation() -> None:
     assert len(set(evaluations.values())) == 1, evaluations
     # The score itself runs equally often whatever the number of blocks.
     assert len(set(score_calls.values())) == 1, score_calls
-    assert score_calls[9] >= evaluations[9]
+    # Replayed ATen operations do not reenter the Python score callback.
+    assert score_calls[9] > 0
+    if not replay:
+        assert score_calls[9] >= evaluations[9]
     # At most two leapfrog steps a transition at tree depth one.
     assert evaluations[9] <= 2 * draws + 1
     # The blocks draw nothing, so every cycle makes the same NUTS moves.
