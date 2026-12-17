@@ -19,7 +19,7 @@ The matrix records whether `transpile(module, target=...)` returns source for ea
 
 If every backend rejects a construct, reformulate the program before export. If the refusal is specific to a target, another backend may accept the program as written. Sections 2 and 3 list these cases. To look up a refusal, match its `UnsupportedConstruct.kinds` identifier prefix to a group heading.
 
-QIEC uses the same measured renderer boundary as probabilistic programs. The intermediate representation retains the checked module as typed `IRQiecModule` nodes. Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, and Church emit named QIEC functions through a shared stable-ID runtime ABI. Stan, BUGS, and JAGS emit closed, monomorphic, effect-free scalar `Return` and `Bind` terms. Unsupported forms produce `qiec:capability:<feature>:<computation>`.
+QIEC uses the same measured renderer boundary as probabilistic programs. The target-independent `IRQiecCheckedModule` retains the checked graph. Each renderer receives a separate `IRQiecModule` projection. Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, and Church emit named QIEC functions through a shared stable-ID runtime ABI. Stan, BUGS, and JAGS emit closed, monomorphic, effect-free scalar `Return` and `Bind` terms. Unsupported forms produce `qiec:capability:<feature>:<computation>`.
 
 See the [transpilation-correctness contract](semantics/transpile-correctness/index.md) for density comparisons with QVR and the [transpilation architecture](semantics/transpile-architecture.md) for the stages a program passes through on its way to a target.
 

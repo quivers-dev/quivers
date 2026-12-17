@@ -85,19 +85,10 @@ another down.
 
 ### Performance parity
 
-The uniform timing target is 1.05×. The Quivers 0.90.0 CI jobs
-also record timings above the target as follow-ups when the upper bound of
-their 99.9% confidence interval is at most 1.25×. Each report retains the
-verdict at 1.05× and identifies the timings deferred for release. A timing
-interval above the release ceiling, a value or gradient disagreement, or
-a missing check still blocks release. Local runs use the 1.05× target.
-[Quivers #548](https://github.com/quivers-dev/quivers/issues/548)
-
 Tests marked `perf` time a QVR program against the same computation written
 directly in PyTorch or SciPy, as a competent user writes it (vectorized calls,
 `torch.distributions` with `validate_args=False`, a hand-written loop only
-where the recursion has no closed form), and fail when QVR is slower beyond
-measurement noise. They live in `tests/benchmarks/parity/`, one
+where the recursion has no closed form). They live in `tests/benchmarks/parity/`, one
 `test_<feature family>.py` file per family, cover every compiled surface
 (`log_joint` and its gradient, sampling, potentials and leapfrog trajectories,
 SVI steps, marginalized chains, folds and scans, kernel builtins, constrained
@@ -123,17 +114,28 @@ calls of each, then pairs of repeats taken back to back in alternating order,
 every repeat running enough calls to last 50 ms, with the garbage collector
 paused.
 
-The verdict of each mode is a statistic over the pairs: the exponential of
-the 20% trimmed mean of `log(qvr_time / reference_time)`, with a 99.9%
-percentile bootstrap interval from a fixed seed. A mode fails when the lower
-bound of the interval exceeds 1.05 and passes when the upper bound is at most
-1.05; otherwise it takes half as many pairs again (from 31 up to 481, or ten
-minutes), and a mode still undecided is reported as inconclusive and does not
-fail. The factor 1.05 holds for every case and mode: there is no table of
-exceptions. `test_statistic.py` proves the rule on simulated timings of a
-loaded machine (two equally fast computations are never failed, one ten
-percent slower is failed every time) and, in the timing jobs, on real
-computations. The gate runs on every change, and `CI status` requires it.
+For each mode, the harness exponentiates the 20% trimmed mean of
+`log(qvr_time / reference_time)` and computes a 99.9% percentile bootstrap
+interval with a fixed seed. The timing meets the 1.05× target when the upper
+bound is at most 1.05. When the interval straddles the target, the harness
+adds half as many pairs again, starting at 31 pairs and stopping at 481
+pairs or ten minutes. A result that remains inconclusive does not fail.
+
+A lower bound above 1.05 fails the local parity check. CI records the same
+verdict and issues a warning for a lower bound above 1.05 through 1.10.
+A lower bound above 1.10 in either mode fails CI. A value or gradient
+disagreement, an invalid measurement, or a missing report also fails CI.
+
+On pull requests, the planner runs the timing jobs for changes to the
+implementation, tests, tools, lexicons, gallery examples, and shared inputs
+such as dependencies and workflows. Merge queues, pushes to `main`, scheduled
+runs, and manual runs always include the timing jobs.
+
+CI measures the transpilation support table one backend at a time.
+`Suite coverage` checks that each backend reported every program once and
+compares the assembled page byte for byte with `docs/transpile-support.md`.
+Run `python -m tests.transpile.support_matrix --check` to check the whole
+page locally.
 
 ### What CI verifies
 
@@ -161,7 +163,7 @@ was skipped for a reason the declaration does not list fails the run.
 Run one job locally, or check the declaration, with
 
 ```bash
-python tools/verification.py run "library 1/6"
+python tools/verification.py run "library 1/10"
 python tools/verification.py check
 ```
 

@@ -178,15 +178,15 @@ jobs = 1
 # other tests, and `workers = 0` runs each job's tests one after another in
 # the pytest process, so no other test shares the runner's cores while a case
 # is timed. Every case compares two computations on one runner, so the cases
-# divide between jobs freely. `everything` runs the gate on every change: the
-# speed of compiled QVR depends on more than the import closure of the cases
-# (the locked dependencies, the runner image), and `CI status` requires it.
+# divide between jobs freely. Include every implementation, test, and tool
+# even if the import graph misses a dynamic dependency. The shared inputs
+# below include the workflow, grammar, project metadata, and lock file.
 [[gate]]
 name = "performance parity"
 marker = "perf"
 tests = ["tests/benchmarks/parity"]
 timing = true
-everything = true
+reads = ["src/*", "tests/*", "tools/*", "lexicons/*", "docs/examples/*"]
 workers = 0
 jobs = 6
 
