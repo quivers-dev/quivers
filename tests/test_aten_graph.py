@@ -554,6 +554,39 @@ def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
                 )
 
 
+def test_warm_svi_preserves_the_forward_tangent_of_a_gradient() -> None:
+    """A dual observation differentiates the gradient even after graph recording."""
+
+    class WeightedObjective(ELBO):
+        def graph_state(self) -> type:
+            return type(self)
+
+        def forward(
+            self,
+            model: MonadicProgram,
+            guide: Guide,
+            x: torch.Tensor,
+            observations: dict[str, torch.Tensor],
+        ) -> torch.Tensor:
+            return next(guide.parameters()).sum() * observations["weight"]
+
+    program = loads(_SOURCE).morphism
+    assert isinstance(program, MonadicProgram)
+    svi, guide = _svi(program, WeightedObjective())
+    x = torch.zeros(1, 1)
+    weight = torch.tensor(2.0)
+    svi.step(x, {"weight": weight})
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(weight, torch.tensor(3.0))
+        svi.step(x, {"weight": dual})
+        gradient = next(guide.parameters()).grad
+        assert gradient is not None
+        primal, tangent = torch.autograd.forward_ad.unpack_dual(gradient)
+        assert torch.equal(primal, torch.full_like(primal, 2.0))
+        assert tangent is not None
+        assert torch.equal(tangent, torch.full_like(primal, 3.0))
+
+
 def test_a_nonfinite_replayed_loss_leaves_optimizer_state_unchanged() -> None:
     """A warm SVI graph checks the scalar before writing gradients or updating."""
 

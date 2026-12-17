@@ -188,6 +188,9 @@ class SVI:
             or guide_state is None
             or self.optim is None
             or not torch.is_grad_enabled()
+            # Inference mode would discard a forward tangent of a gradient.
+            or torch.autograd.forward_ad._current_level >= 0
+            or torch._C._are_functorch_transforms_active()
             or evaluating()
             or fixed_site_values() != {}
             or active_subsets()
