@@ -1941,15 +1941,22 @@ def _identity_operand(
         else getattr(func, "__name__", "")
     )
     operand: object = None
-    if name in _VIEWS and args:
+    mapped_draw = recorder.physical and bool(recorder.generators)
+    if (name in _VIEWS or (mapped_draw and name == "detach")) and args:
         operand = args[0]
         with torch._C.DisableTorchFunction():
+            # Mapping a vector through a matrix inserts a singleton axis
+            # and then views the original layout again.
+            if mapped_draw and name == "view":
+                operand = recorder.origins.get(id(operand), operand)
             if not (
                 isinstance(operand, torch.Tensor)
                 and operand.storage_offset() == result.storage_offset()
                 and _memory(operand) == _memory(result)
             ):
                 return None
+            if mapped_draw and name == "unsqueeze":
+                recorder.origins[id(result)] = operand
     elif kwargs or len(args) != 2:
         return None
     left, right = args[0], args[-1]

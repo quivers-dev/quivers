@@ -1996,7 +1996,15 @@ def rsample_distribution(
     if (
         type(distribution) is Normal
         and getattr(sampler, "__func__", None) is _NORMAL_RSAMPLE
-        and type(distribution.loc) is type(distribution.scale) is torch.Tensor
+    ):
+        return _draw_stock_normal(distribution, torch.Size(sample_shape))
+    return sampler(sample_shape)
+
+
+def _draw_stock_normal(distribution: Normal, sample_shape: torch.Size) -> torch.Tensor:
+    """Draw with private noise on plain CPU tensors, including beneath a map."""
+    if (
+        type(distribution.loc) is type(distribution.scale) is torch.Tensor
         and distribution.loc.device.type == "cpu"
         and distribution.loc.dtype in (torch.float32, torch.float64)
         and not torch._C._get_tracing_state()
@@ -2011,7 +2019,7 @@ def rsample_distribution(
             device=distribution.loc.device,
         )
         return distribution.loc + noise * distribution.scale
-    return sampler(sample_shape)
+    return _NORMAL_RSAMPLE(distribution, sample_shape)
 
 
 def _draw_normal_in_place(normal: Normal, sample_shape: torch.Size) -> torch.Tensor:
@@ -2108,9 +2116,11 @@ def _sampled_beneath(sampler: _Sampler) -> _Sampler:
             # Every position shares the distribution, and draws its own
             # value of it: the positions lead the sample shape.
             with _beneath():
-                drawn = sampler(
-                    self, torch.Size((frame.count, *sample_shape)), **options
-                )
+                shape = torch.Size((frame.count, *sample_shape))
+                if sampler is _NORMAL_RSAMPLE and type(self) is Normal and not options:
+                    drawn = _draw_stock_normal(self, shape)
+                else:
+                    drawn = sampler(self, shape, **options)
             return _add_batch_dim(drawn, 0, frame.level)
         lead = len(torch.Size(sample_shape))
         with _beneath():
