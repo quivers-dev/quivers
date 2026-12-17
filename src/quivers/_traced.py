@@ -131,6 +131,8 @@ _GUARDS: frozenset[Callable[..., object]] = frozenset(
 # names shared by several overloads need not have the same calling convention.
 _DRAW_BINDINGS: dict[OpOverload, Callable[..., object]] = {
     torch.ops.aten.empty.memory_format: torch.empty,
+    torch.ops.aten.detach.default: torch.Tensor.detach,
+    torch.ops.aten.squeeze_.dims: torch.Tensor.squeeze_,
     torch.ops.aten.normal_.default: torch.Tensor.normal_,
     torch.ops.aten.abs.default: torch.abs,
     torch.ops.aten.count_nonzero.default: torch.count_nonzero,
@@ -618,6 +620,18 @@ class _Recorder(TorchFunctionMode):
                 )
             ):
                 direct = _DRAW_BINDINGS[function]
+            elif (
+                self.generators
+                and function is torch.ops.aten.randn.default
+                and len(args) == 1
+                and kwargs.keys() == {"dtype", "device", "pin_memory"}
+                and kwargs["dtype"] in (torch.float32, torch.float64)
+                and kwargs["device"] == torch.device("cpu")
+                and kwargs["pin_memory"] is False
+            ):
+                # Keep the dispatched factory whenever dtype or device
+                # would have to be inferred again at replay time.
+                direct = torch.randn
             if callable(direct):
                 function = direct
         return f"{self.constant(function)}({', '.join(parts)})"

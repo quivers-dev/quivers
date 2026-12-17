@@ -21,6 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
 from torch.distributions import constraints
+from torch.fx.experimental.proxy_tensor import make_fx
 from torch.overrides import TorchFunctionMode
 
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
@@ -536,6 +537,41 @@ def test_folded_scalar_replay_redraws_only_a_rounded_zero() -> None:
         assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_folded_batch_preserves_nan_and_redraws_rounded_zeros(
+    dtype: torch.dtype,
+) -> None:
+    """A NaN cannot hide a required redraw, including after a guarded replay."""
+    base = torch.distributions.Normal(torch.zeros((), dtype=dtype), 1.0)
+    active = torch.ones(4101, dtype=torch.bool)
+    active[-1] = False
+
+    def fold(offset: torch.Tensor) -> torch.Tensor:
+        initial = offset + torch.randn(offset.shape, dtype=dtype, device=offset.device)
+        return _positive_folded_draw(base, initial, offset.shape, active)
+
+    cache, owner = GraphCache(), _Owner()
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed(427)
+        noise = torch.randn(active.shape, dtype=dtype)
+        changed = torch.ones_like(noise)
+        changed[0] = torch.nan
+        changed[1] = torch.inf
+        changed[-2:] = -noise[-2:]
+        for offset in (torch.ones_like(noise), changed, torch.zeros_like(noise)):
+            torch.manual_seed(427)
+            expected = fold(offset)
+            state = torch.get_rng_state()
+            torch.manual_seed(427)
+            actual = cache.call_flat(owner, (), fold, (offset,), physical=True)
+            torch.testing.assert_close(actual, expected, equal_nan=True, rtol=0, atol=0)
+            assert torch.equal(torch.get_rng_state(), state)
+            if offset is changed:
+                assert actual[0].isnan() and actual[1].isinf()
+                assert actual[-2] > 0 and actual[-1] == 0
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
 def test_branch_on_a_draw_redraws_nothing() -> None:
     """A guard on a drawn value hands the function the generator as it was."""
 
@@ -621,6 +657,43 @@ def test_physical_draw_replays_the_stock_operations(dtype: torch.dtype) -> None:
             assert actual._version == expected._version
             assert torch.equal(torch.get_rng_state(), state)
         assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_physical_draw_keeps_factory_options_under_capture(dtype: torch.dtype) -> None:
+    """A dispatched factory keeps its explicit device and dtype on a warm replay."""
+
+    def draw(offset: torch.Tensor) -> torch.Tensor:
+        noise = torch.ops.aten.randn.default(
+            [9, 1, 3], dtype=dtype, device=torch.device("cpu"), pin_memory=False
+        )
+        values = (noise + offset).detach()
+        return torch.ops.aten.squeeze_.dims(values, [1])
+
+    offset = torch.ones(3, dtype=dtype)
+    default = torch.get_default_dtype()
+    try:
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            _, graph = trace(draw, (offset,), physical=True)
+            assert isinstance(graph, TracedGraph)
+            torch.set_default_dtype(
+                torch.float64 if dtype == torch.float32 else torch.float32
+            )
+            with torch.device("meta"), torch.autocast("cpu"):
+                captured = make_fx(lambda x: graph.call((x,)))(offset)
+                for replay in (lambda: graph.call((offset,)), lambda: captured(offset)):
+                    torch.manual_seed(427)
+                    expected = draw(offset)
+                    state = torch.get_rng_state()
+                    torch.manual_seed(427)
+                    actual = replay()
+                    torch.testing.assert_close(
+                        actual, expected, rtol=0, atol=0, check_stride=True
+                    )
+                    assert actual._version == expected._version
+                    assert torch.equal(torch.get_rng_state(), state)
+    finally:
+        torch.set_default_dtype(default)
 
 
 def test_physical_graphs_refuse_gradients() -> None:
