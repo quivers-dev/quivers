@@ -757,58 +757,80 @@ def filter_fixed(
             for value in operands
         )
     )
-    total = torch.zeros((), dtype=mean.dtype, device=mean.device)
-    for position in positions:
-        if fused:
-            mean = torch.addmv(offset, transition, mean)
-            covariance = torch.addmm(noise, transition @ covariance, transposed)
-        else:
-            mean = transition @ mean + offset
-            covariance = transition @ covariance @ transposed + noise
-        for values, loading, loading_t, level, spread, constant in terms:
-            loaded = loading @ covariance
-            innovation = (
-                torch.addmm(spread, loaded, loading_t)
-                if fused
-                else loaded @ loading_t + spread
-            )
-            factor = _cholesky(
-                innovation,
-                "kalman_update",
-                "the innovation covariance H P H^T + R",
-            )
-            reading = values[position]
-            residual = (
-                torch.addmv(reading, loading, mean, alpha=-1) - level
-                if fused
-                else reading - loading @ mean - level
-            )
-            whitened = torch.linalg.solve_triangular(
-                factor, residual.unsqueeze(-1), upper=False
-            )
-            total = (
-                total
-                - 0.5 * (whitened * whitened).sum()
-                - torch.log(torch.diagonal(factor)).sum()
-                - constant
-            )
-            gain = torch.cholesky_solve(loaded, factor).transpose(-1, -2)
+
+    def accumulate(mean: torch.Tensor, covariance: torch.Tensor) -> torch.Tensor:
+        """Score the fixed observations from the initial message."""
+        total = torch.zeros((), dtype=mean.dtype, device=mean.device)
+        for position in positions:
             if fused:
-                mean = torch.addmv(mean, gain, residual)
-                complement = torch.addmm(identity, gain, loading, alpha=-1)
-                covariance = torch.addmm(
-                    gain @ spread @ gain.transpose(-1, -2),
-                    complement @ covariance,
-                    complement.transpose(-1, -2),
-                )
+                mean = torch.addmv(offset, transition, mean)
+                covariance = torch.addmm(noise, transition @ covariance, transposed)
             else:
-                mean = mean + gain @ residual
-                complement = identity - gain @ loading
-                covariance = complement @ covariance @ complement.transpose(
-                    -1, -2
-                ) + gain @ spread @ gain.transpose(-1, -2)
-            covariance = 0.5 * (covariance + covariance.transpose(-1, -2))
-    return total
+                mean = transition @ mean + offset
+                covariance = transition @ covariance @ transposed + noise
+            for values, loading, loading_t, level, spread, constant in terms:
+                loaded = loading @ covariance
+                innovation = (
+                    torch.addmm(spread, loaded, loading_t)
+                    if fused
+                    else loaded @ loading_t + spread
+                )
+                factor = _cholesky(
+                    innovation,
+                    "kalman_update",
+                    "the innovation covariance H P H^T + R",
+                )
+                reading = values[position]
+                residual = (
+                    torch.addmv(reading, loading, mean, alpha=-1) - level
+                    if fused
+                    else reading - loading @ mean - level
+                )
+                whitened = torch.linalg.solve_triangular(
+                    factor, residual.unsqueeze(-1), upper=False
+                )
+                total = (
+                    total
+                    - 0.5 * (whitened * whitened).sum()
+                    - torch.log(torch.diagonal(factor)).sum()
+                    - constant
+                )
+                gain = torch.cholesky_solve(loaded, factor).transpose(-1, -2)
+                if fused:
+                    mean = torch.addmv(mean, gain, residual)
+                    complement = torch.addmm(identity, gain, loading, alpha=-1)
+                    covariance = torch.addmm(
+                        gain @ spread @ gain.transpose(-1, -2),
+                        complement @ covariance,
+                        complement.transpose(-1, -2),
+                    )
+                else:
+                    mean = mean + gain @ residual
+                    complement = identity - gain @ loading
+                    covariance = complement @ covariance @ complement.transpose(
+                        -1, -2
+                    ) + gain @ spread @ gain.transpose(-1, -2)
+                covariance = 0.5 * (covariance + covariance.transpose(-1, -2))
+        return total
+
+    if (
+        fused
+        and not torch.is_grad_enabled()
+        and not torch.is_inference_mode_enabled()
+        and torch.autograd.forward_ad._current_level < 0
+        and not torch._C._are_functorch_transforms_active()
+        and not torch._C._len_torch_dispatch_stack()
+        and not torch._C._is_torch_function_mode_enabled()
+        and not evaluating()
+        and isinstance(positions, range)
+        and all(type(value) is torch.Tensor for value in operands)
+    ):
+        # Only the scalar likelihood escapes the recursion. Its temporary
+        # messages need neither version counters nor autograd views.
+        with torch.inference_mode():
+            result = accumulate(mean, covariance)
+        return result.clone()
+    return accumulate(mean, covariance)
 
 
 __all__ = [
