@@ -4,6 +4,18 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.91.0] - 2026-12-16
+
+### Changed
+
+- `lower_qiec_ir(module)` returns an `IRQiecCheckedModule`. Read its `module` to inspect or execute the original checked Quivers Indexed Effect Core (QIEC) graph. Use `project_for_target(module, discharged, target)` for the renderer's `IRQiecModule`.
+- `Lower.forward(..., optimize=False)` returns a plan with empty inputs and body and with `module=None`. Call `plan.checked_module()` to recover the checked graph, including any recorded gap in program elaboration. With `optimize=True`, `plan.module` holds the renderer's projection and `plan.checked_module()` still recovers the original graph. QVR source requires no changes.
+
+### Fixed
+
+- A stable checked graph retains its structures, handlers, and computation dependencies through a JSON round trip. Decoding checks that each program entry refers to the right computation and effect instances.
+- Target planning checks the dependencies of the selected program, including calls in handler clauses. A deduction outside its scope no longer prevents the target from rendering the program. A reachable deduction that the target cannot implement yields a diagnostic before rendering.
+
 ## [0.90.0] - 2026-12-16
 
 ### Added
