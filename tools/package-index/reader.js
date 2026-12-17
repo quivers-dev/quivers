@@ -3,6 +3,7 @@ import { dollarMath } from "./math.js";
 // record pins the Git commit. No package code, includes or HTML execute.
 import MarkdownIt from "markdown-it";
 import { parse } from "smol-toml";
+import { isMap, isScalar, parseDocument } from "yaml";
 import { catalogDescription, EXAMPLE, exampleNames, identity, publicURL, readText, resolveHandle } from "./catalog.js";
 import { shortDescription } from "./discovery.js";
 
@@ -102,24 +103,40 @@ export async function listExamples(urls, directory, commit, repo, fetcher, signa
     }).sort();
 }
 
-// The title and opening of a literate page: its first heading and the first
-// sentence of its first paragraph, as plain text.
+// Only a closed header at the start of a literate file can describe it.
+// Read scalar nodes directly. Never resolve aliases or construct tagged objects.
+function frontMatter(text) {
+    const empty = { body: text, title: "", description: "" };
+    const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+    if (!header) return empty;
+    const body = text.slice(header[0].length);
+    const ignored = { ...empty, body };
+    // Keep ordinary Markdown between two thematic breaks intact.
+    if (!/^(?:title|description)[ \t]*:/m.test(header[1])) return empty;
+    if (header[1].length > 16_384) return ignored;
+    try {
+        const doc = parseDocument(header[1], { resolveKnownTags: false, logLevel: "silent" });
+        if (doc.errors.length || !isMap(doc.contents)) return ignored;
+        const field = (name, limit) => {
+            const node = doc.get(name, true);
+            return isScalar(node) && !node.tag ? shortDescription(node.value, limit) : "";
+        };
+        return { body, title: field("title", Infinity), description: field("description", 240) };
+    } catch {
+        return ignored;
+    }
+}
+
 export function pageSummary(text) {
-    const tokens = new MarkdownIt({ html: true, linkify: false, maxNesting: 32 }).parse(text, {});
-    const plain = inline => (inline?.children ?? []).map(token => {
+    const { body, title, description } = frontMatter(text);
+    if (title) return { title: shortDescription(title, 120), description };
+    const tokens = new MarkdownIt({ html: true, linkify: false, maxNesting: 32 }).parse(body, {});
+    const heading = tokens.findIndex(token => token.type === "heading_open");
+    const plain = heading < 0 ? "" : tokens[heading + 1].children.map(token => {
         if (token.type === "text" || token.type === "code_inline") return token.content;
         return token.type === "softbreak" || token.type === "hardbreak" ? " " : "";
     }).join("");
-    let title = "", opening = "";
-    for (let i = 0; i < tokens.length - 1 && !(title && opening); i++) {
-        if (!title && tokens[i].type === "heading_open") title = shortDescription(plain(tokens[i + 1]), 120);
-        if (!opening && tokens[i].type === "paragraph_open" && tokens[i].level === 0) {
-            const paragraph = shortDescription(plain(tokens[i + 1]), 400);
-            const sentence = /^.+?[.!?](?=\s+[\p{Lu}\p{N}]|\s*$)/u.exec(paragraph)?.[0] ?? paragraph;
-            if (/\p{L}/u.test(sentence)) opening = shortDescription(sentence, 240);
-        }
-    }
-    return { title, summary: opening };
+    return { title: shortDescription(plain, 120), description };
 }
 
 const { escapeHtml } = new MarkdownIt().utils;
@@ -181,7 +198,18 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
             ({ qvr: "QVR", python: "Python", json: "JSON", bash: "Shell" })[language] ?? tag.slice(0, 40);
         return listing(content, label, language);
     };
-    const html = md.render(text);
+    const { body, title } = location.endsWith(".qvr.md") ? frontMatter(text) : { body: text };
+    const env = {};
+    const tokens = md.parse(body, env);
+    if (title) {
+        // Insert a plain text heading through the usual anchor and outline rules.
+        // A leading Markdown H1 already occupies the document title position.
+        const heading = md.parse("# Title", {});
+        heading[1].content = heading[1].children[0].content = title;
+        const replace = tokens[0]?.type === "heading_open" && tokens[0].tag === "h1";
+        tokens.splice(0, replace ? 3 : 0, ...heading);
+    }
+    const html = md.renderer.render(tokens, md.options, env);
     return { html, sections };
 }
 
@@ -224,35 +252,36 @@ export async function reader(release, signal, fetcher = fetch) {
         links.set(path, name);
         if (name) links.set(path.slice(0, -3), name);
     }
-    async function read(name) {
+    // Navigation reads Markdown only. The reader and import graph share
+    // in-flight reads with it and can also fall back to a plain QVR file.
+    const pending = new Map(), imports = new Map();
+    function sourceText(path) {
+        if (!pending.has(path)) pending.set(path, load(path).finally(() => pending.delete(path)));
+        return pending.get(path);
+    }
+    async function file(name) {
         let path = paths.get(name);
         if (!path && name.startsWith("examples/")) {
             const candidate = prefix + name.slice("examples/".length);
             if (example(candidate) === name) path = candidate;
         }
         if (!path) throw new Error("Unknown module");
-        let text;
         try {
-            text = await load(path);
+            return { path, text: await sourceText(path) };
         } catch (error) {
-            if (!name || !error.message.includes("(404)")) throw error;
+            if (!name || error.status !== 404) throw error;
             path = path.slice(0, -3);
-            text = await load(path);
+            return { path, text: await sourceText(path) };
         }
-        return { path, text };
     }
 
-    // Share in-flight reads between the article and its import graph without
-    // retaining the source of every module explored during a browsing session.
-    const pending = new Map(), imports = new Map();
-    function file(name) {
-        if (!pending.has(name)) {
-            pending.set(name, read(name).finally(() => pending.delete(name)));
-        }
-        return pending.get(name);
-    }
     let exampleFiles;
     const pages = new Map();
+    function metadata(path, extract) {
+        if (!pages.has(path)) pages.set(path, sourceText(path).then(extract)
+            .catch(error => { if (error.status !== 404) pages.delete(path); throw error; }));
+        return pages.get(path);
+    }
     return {
         catalog,
         async readme() { return readmeDescription(await load("README.md", 256_000)); },
@@ -262,12 +291,14 @@ export async function reader(release, signal, fetcher = fetch) {
                 .catch(error => { exampleFiles = undefined; throw error; });
             return exampleFiles;
         },
-        // An example's title and opening sentence; a missing file rejects with status 404.
+        // Cache only the fields shown in navigation, never the source or body.
+        moduleDescription(name) {
+            if (!name || !paths.has(name)) return Promise.reject(new Error("Unknown module"));
+            return metadata(paths.get(name), text => frontMatter(text).description);
+        },
         example(name) {
             if (!EXAMPLE.test(name)) return Promise.reject(new Error("Unknown module"));
-            if (!pages.has(name)) pages.set(name, file("examples/" + name + ".qvr.md").then(({ text }) => pageSummary(text))
-                .catch(error => { if (error.status !== 404) pages.delete(name); throw error; }));
-            return pages.get(name);
+            return metadata(prefix + name + ".qvr.md", pageSummary);
         },
         imports(name, parse) {
             if (!paths.has(name) || !name) throw new Error("Unknown module");

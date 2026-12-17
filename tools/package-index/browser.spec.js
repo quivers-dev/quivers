@@ -1426,10 +1426,12 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     const uri = `at://${ALICE}/${METADATA}/grammar`;
     const listed = "d".repeat(40);
     owner.releases[0].value.commit = listed;
+    const longModule = "grammar.rules.agreement_with_the_head_of_a_complex_noun_phrase";
+    for (const release of owner.releases) release.value.modules.push({ path: longModule });
     const pages = {
-        movement: "# Movement\n\nWh-movement leaves a trace. It is checked below.",
+        movement: "---\ntitle: Movement\ndescription: How a moved phrase leaves a trace.\n---\n\nWh-movement leaves a trace.",
         agreement: "# Agreement in features\n\nSubjects agree with verbs.",
-        charts: "# Charts\n\nA chart parser for the grammar, with a long opening sentence that runs on to show how the summary is clamped where it is narrow.",
+        charts: "---\ntitle: Charts\n---\n\n# Charts\n\nA chart parser for the grammar.",
     };
     const writes = [];
     const listings = [];
@@ -1477,6 +1479,8 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
                 '[package]\nname = "grammar"\nversion = "0.9.0"\n' });
             const example = /\/grammar\/examples\/(\w+)\.qvr(?:\.md)?$/.exec(url.pathname)?.[1];
             if (example) return pages[example] ? route.fulfill({ body: pages[example], contentType: "text/plain" }) : route.fulfill({ status: 404 });
+            if (url.pathname.endsWith("/grammar/rules.qvr.md")) return route.fulfill({ contentType: "text/plain",
+                body: "---\ntitle: Rules for agreement\ndescription: How number and person constrain agreement.\n---\n\n## Cases\n\nWe start with nominatives." });
             return route.fulfill({ body: "# Grammar\n\nA README summary that the record and manifest outrank.", contentType: "text/plain" });
         }
         if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
@@ -1487,7 +1491,14 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     });
     const routeFor = version => "https://quivers.dev/packages/?" + new URLSearchParams({ package: owner.pkg.uri, version });
     const examples = page.getByRole("navigation", { name: "Examples" });
+    const disclosure = examples.locator("summary");
+    const modules = page.getByRole("navigation", { name: "Published modules" });
     const titles = examples.locator(".qv-example-title");
+    const movement = "How a moved phrase leaves a trace.";
+    const positions = list => list.locator("li").evaluateAll(rows => rows.map(row => {
+        const { top, left } = row.getBoundingClientRect();
+        return { top, left };
+    }));
     const summary = page.locator(".qv-package-summary");
     const edit = page.getByRole("button", { name: "Edit description, tags, and examples" });
     const description = page.getByRole("textbox", { name: "Short description" });
@@ -1497,8 +1508,25 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await page.goto(routeFor("0.9.0"));
     await expect(summary).toHaveText("Recorded description.");
     await expect(titles).toHaveText(["Agreement in features", "Charts", "Movement"]);
-    await expect(examples.locator(".qv-example-summary").first()).toHaveText("Subjects agree with verbs.");
-    await expect(page.getByRole("navigation", { name: "Published modules" }).getByRole("link")).toHaveText(["Readme", "grammar", "grammar.rules"]);
+    await expect(disclosure).toHaveText("Examples");
+    await expect(titles.first()).toBeHidden();
+    await expect(modules.getByRole("link")).toHaveText(["Readme", "grammar", "grammar.rules", longModule]);
+    await expect(modules.locator(".qv-page-description")).toHaveText(["How number and person constrain agreement."]);
+    await expect(modules).toHaveCSS("border-bottom-width", "1px");
+    await expect(examples.locator("details")).toHaveCSS("border-top-width", "0px");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("collapsed.png"), fullPage: true, animations: "disabled" });
+    await disclosure.press("Enter");
+    await expect(titles.first()).toBeVisible();
+    await expect(examples.locator(".qv-page-description")).toHaveText([movement]);
+    for (const list of [modules, examples]) {
+        const [one, two, three] = await positions(list);
+        expect(two.top).toBe(one.top);
+        expect(two.left).toBeGreaterThan(one.left);
+        expect(three.left).toBe(one.left);
+        expect(three.top).toBeGreaterThan(one.top);
+    }
+    await disclosure.press("Space");
+    await expect(titles.first()).toBeHidden();
     expect(listings).toEqual(["/repos/quivers-dev/grammar/contents/grammar/examples?ref=" + listed]);
     await expect(titles.last()).toHaveAttribute("href", "?" + new URLSearchParams({ package: owner.pkg.uri, version: "0.9.0", module: "examples/movement.qvr.md" }));
 
@@ -1534,23 +1562,36 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     metadata = { ...metadata, cid: "with-gone", value: { ...metadata.value, examples: ["charts", "gone", "movement"] } };
     await page.goto(routeFor("0.9.0"));
     await expect(titles).toHaveText(["Charts", "Movement"]);
-    await titles.first().click();
+    await disclosure.press("Enter");
+    await titles.first().press("Enter");
+    await expect(titles.first()).toBeFocused();
+    await expect(page.locator(".qv-prose h2")).toHaveCount(1);
     await expect(page.locator(".qv-prose h2").first()).toHaveText("Charts");
     await expect(titles.first()).toHaveAttribute("aria-current", "page");
     await expect(titles).toHaveText(["Charts", "Movement"]);
     await expect(page.getByRole("navigation", { name: "Published modules" }).getByText(/^Example ·/)).toBeHidden();
     await page.setViewportSize({ width: 375, height: 820 });
-    await expect(examples.locator(".qv-example-summary").first()).toBeHidden();
+    await expect(examples.locator(".qv-page-description")).toBeVisible();
+    await expect(examples.locator(".qv-page-description")).toHaveText([movement]);
+    for (const list of [modules, examples]) {
+        const [one, two] = await positions(list);
+        expect(two.top).toBeGreaterThan(one.top);
+        expect(two.left).toBe(one.left);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-phone.png"), fullPage: true });
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-phone.png"), fullPage: true, animations: "disabled" });
     await page.setViewportSize({ width: 1280, height: 900 });
 
     // The release's qvr.toml decides both fields, and the editor shows them read-only.
     await page.goto(routeFor("0.10.0"));
     await expect(summary).toHaveText("Grammar from the manifest.");
     await expect(titles).toHaveText(["Movement", "Agreement in features"]);
-    await expect(examples.locator(".qv-example-summary").first()).toHaveText("Wh-movement leaves a trace.");
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-desktop.png"), fullPage: true });
+    await expect(titles.first()).toBeHidden();
+    await disclosure.click();
+    await expect(examples.locator(".qv-page-description")).toHaveText([movement]);
+    const [one, two] = await positions(examples);
+    expect(two.top).toBe(one.top);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-desktop.png"), fullPage: true, animations: "disabled" });
     await edit.click();
     await expect(description).toHaveValue("Grammar from the manifest.");
     await expect(description).toHaveAttribute("readonly", "");
@@ -1565,6 +1606,17 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Package metadata saved.")).toBeVisible();
     expect(writes.at(-1).record).toEqual({ ...writes[0].record, tags: [{ label: "Syntax" }], examples: ["charts", "gone", "movement"] });
+
+    await page.goto(routeFor("0.10.0") + "&module=grammar.rules#qvr-doc-cases");
+    await expect(modules.locator("[aria-current]")).toHaveText("grammar.rules");
+    await expect(titles.first()).toBeHidden();
+    await expect(page.locator(".qv-prose h2")).toHaveText("Rules for agreement");
+    await expect(page.locator("#qvr-doc-cases")).toHaveText("Cases");
+    await expect(page.locator(".qv-prose")).not.toContainText("description:");
+    await page.goto(routeFor("0.10.0") + "&module=examples%2Fmovement.qvr.md");
+    await expect(titles.first()).toBeVisible();
+    await expect(titles.first()).toHaveAttribute("aria-current", "page");
+    await expect(page.locator(".qv-prose h2")).toHaveText("Movement");
 
     // The catalog row describes the package by its newest release's qvr.toml.
     await page.getByRole("link", { name: "All packages" }).click();

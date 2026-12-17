@@ -180,10 +180,10 @@ test("example files are listed at the commit from GitHub and Tangled, and a miss
     assert.deepEqual(await tangled.examples(), ["charts"]);
 });
 
-test("an example's title and first sentence come from its page, and a missing page is a 404", async () => {
+test("a heading can name an example, but prose never describes it and a missing page is a 404", async () => {
     assert.deepEqual(pageSummary("# Movement in *MG*\n\nThis page derives e.g. wh-movement. Then it checks it.\n\n## Rules"),
-        { title: "Movement in MG", summary: "This page derives e.g. wh-movement." });
-    assert.deepEqual(pageSummary("```qvr\nexpect true\n```"), { title: "", summary: "" });
+        { title: "Movement in MG", description: "" });
+    assert.deepEqual(pageSummary("```qvr\nexpect true\n```"), { title: "", description: "" });
     const reads = [];
     const docs = await reader(release, signal, async url => {
         if (url.endsWith("toml")) return new Response(manifest);
@@ -191,9 +191,87 @@ test("an example's title and first sentence come from its page, and a missing pa
         if (url.endsWith("src/grammar/examples/movement.qvr.md")) return new Response("# <b>Movement</b>\n\nWh-movement.");
         return new Response(null, { status: 404 });
     });
-    assert.deepEqual(await docs.example("movement"), { title: "Movement", summary: "Wh-movement." });
+    assert.deepEqual(await docs.example("movement"), { title: "Movement", description: "" });
     await docs.example("movement");
     await assert.rejects(docs.example("gone"), error => error.status === 404);
     await assert.rejects(docs.example("../secret"), /Unknown module/);
     assert.equal(reads.filter(url => url.includes("movement")).length, 1);
+});
+
+test("the reader and list share a literal front matter title and keep section links", () => {
+    const header = [
+        "---", 'title: "Case: <b> & [link](https://example.org)"', "description: >-",
+        "  Nouns agree", "  in number.", "---", "",
+    ].join("\r\n");
+    const title = "Case: <b> & [link](https://example.org)";
+    for (const heading of ["", "# Old title\n\n"]) {
+        const text = header + heading + "Body.\n\n## Rules\n\n```qvr\nexpect true\n```";
+        assert.deepEqual(pageSummary(text), { title, description: "Nouns agree in number." });
+        const { html, sections } = render(text, "x.qvr.md", new Map(), "", go);
+        assert.deepEqual(sections.map(section => section.title), [title, "Rules"]);
+        assert.equal(sections[1].id, "rules");
+        assert.match(html, /Case: &lt;b&gt; &amp;/);
+        assert.match(html, /<p>Body\.<\/p>/);
+        assert.match(html, /expect true/);
+        assert.doesNotMatch(html, /<a |<b>|Old title|Nouns|description:|title:|<hr/);
+    }
+});
+
+test("headers are optional, confined to the beginning and read only string scalars", () => {
+    const text = fields => "---\n" + fields + "\n---\n\n# Case\n\nA sentence.";
+    assert.deepEqual(pageSummary(text("title: Subjects")), { title: "Subjects", description: "" });
+    assert.deepEqual(pageSummary(text("description: 'A noun''s case.'")), { title: "Case", description: "A noun's case." });
+    for (const field of ["description: true", "description: [test]", "description: '  '", "description: !custom Tagged",
+        "description: {a: b}", "description: [", "title: &a [*a]\ndescription: *a", "description: x\ndescription: y"]) {
+        assert.deepEqual(pageSummary(text(field)), { title: "Case", description: "" });
+        assert.doesNotMatch(render(text(field), "x.qvr.md", new Map(), "", go).html, /description:/);
+    }
+    for (const body of ["---\nA paragraph.\n\n---\n", "Intro.\n\n" + text("description: Hello"), "---\ndescription: Hello"]) {
+        assert.equal(pageSummary(body).description, "");
+        assert.match(render(body, "x.qvr.md", new Map(), "", go).html, /A paragraph|Hello/);
+    }
+    assert.match(render(text("description: Hello"), "README.md", new Map(), "", go).html, /Hello/);
+});
+
+test("module summaries share a source read, cache the description and leave imports intact", async () => {
+    const source = "---\ntitle: Cases\ndescription: Compare cases.\n---\n\n```qvr\nimport grammar\n```";
+    let reads = 0;
+    const docs = await reader(release, signal, async url => {
+        if (url.endsWith("toml")) return new Response(manifest);
+        reads++;
+        return new Response(source);
+    });
+    const [description, page] = await Promise.all([
+        docs.moduleDescription("grammar.rules"), docs.open("grammar.rules", go),
+        docs.imports("grammar.rules", (text, mode) => {
+            assert.equal(text, source);
+            assert.equal(mode, "literate");
+            return ["grammar"];
+        }),
+    ]);
+    assert.equal(description, "Compare cases.");
+    assert.equal(page.sections[0].title, "Cases");
+    assert.equal(await docs.moduleDescription("grammar.rules"), description);
+    await assert.rejects(docs.moduleDescription("grammar.private"), /Unknown module/);
+    assert.equal(reads, 1);
+});
+
+test("a long title is abbreviated only in the list", () => {
+    const title = "Movement and agreement ".repeat(8).trim();
+    const source = "---\ntitle: " + title + "\n---\n\n## Rules";
+    assert.ok(pageSummary(source).title.endsWith("…"));
+    assert.equal(render(source, "x.qvr.md", new Map(), "", go).sections[0].title, title);
+});
+
+test("listing a plain module only probes for a Markdown file and retries transient errors", async () => {
+    const reads = [];
+    const docs = await reader(release, signal, async url => {
+        if (url.endsWith("toml")) return new Response(manifest);
+        reads.push(url);
+        return new Response(null, { status: reads.length === 1 ? 503 : 404 });
+    });
+    for (const status of [503, 404, 404])
+        await assert.rejects(docs.moduleDescription("grammar"), error => error.status === status);
+    assert.equal(reads.length, 2);
+    assert.ok(reads.every(url => url.endsWith("/grammar.qvr.md")));
 });

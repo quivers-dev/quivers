@@ -945,17 +945,22 @@ the index uses the description in the publisher's metadata record, and
 without one the list takes the first paragraph of the release's README. The
 README still provides the documentation for the selected version.
 
-The examples of a release follow the same rule. Its page lists them under
-**Examples**, below the public modules, each with the title of its page and,
-on wider screens, the first sentence of its first paragraph. The order is
-the release's `package.examples` when its manifest lists them, and otherwise
-the `examples` list of the metadata record, whose names a release without
-the file leaves out. When neither lists them, the index asks the source
-host for the release's `examples` directory and lists its pages by name; a
-host that refuses the listing (GitHub allows 60 unauthenticated listings
-an hour from one address) leaves the group out. Examples are private
-modules: the list of importable modules never includes them, and each keeps
-its address `?module=examples/<name>.qvr.md`.
+Expand **Examples** below the public modules to see the release's examples
+in reading order. The index lists public modules by import path and
+links to each numbered example by title. To give either a short description,
+set `description` in the [front matter](literate-modules.md#titles-and-descriptions)
+of its `.qvr.md` file. The index never takes a description from the body
+of a module or example.
+
+The index follows the order in `package.examples` if the release's manifest
+lists the examples. Otherwise it follows the `examples` list in the metadata
+record, skipping any example that has no file in the release. When neither
+lists them, the index asks the source host for the release's `examples`
+directory and lists its pages by name. If the host refuses the listing
+(GitHub allows 60 unauthenticated listings an hour from one address), the
+index leaves the group out. Examples are private modules. Each keeps its
+address `?module=examples/<name>.qvr.md` and stays out of the list of
+importable modules.
 
 After publishing a version, sign in as the publisher and choose
 **Edit description, tags, and examples** on the package page, or use the

@@ -6,6 +6,31 @@ document. The module can import and be imported just like a `.qvr` file. The com
 literate file can refer to its declarations and include checked examples or experiment
 results. [Literate modules](../../semantics/literate-modules.md) gives the extraction rules.
 
+## Titles and descriptions
+
+A literate module or example may begin with YAML front matter. Put the
+opening `---` on the first line of the file and the closing `---` on a
+line of its own.
+
+```markdown
+---
+title: "A modifier that agrees with its argument"
+description: "How a modifier agrees with its argument in number and person."
+---
+
+The modifier takes a nominal argument.
+```
+
+Both fields are optional and take plain text. The
+[package index](packages.md#describe-a-package-in-the-index) uses `title`
+as the page heading, so you can omit the initial `#` heading. If you keep
+both, the reader replaces the initial heading with `title`. Without `title`, the index takes
+an example's first heading as its link text, or the file's stem if it has
+no heading. The link to a public module always gives its import path.
+
+The index prints `description` below the link. If you omit it, the index
+leaves the link on its own, regardless of how the first paragraph begins.
+
 ## Code blocks
 
 ````markdown

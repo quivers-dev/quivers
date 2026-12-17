@@ -11,7 +11,7 @@ import { latestRelease, packageConnections, packageOrder, profileFields } from "
 import { indexAccount } from "./account.js";
 import { saveProfile } from "./profile.js";
 import { packageMetadataEditor } from "./package-metadata.js";
-import { exampleNavigation } from "./examples-view.js";
+import { exampleNavigation, moduleList } from "./examples-view.js";
 import { captureGraph } from "./graph-motion.js";
 
 function link(label, href) {
@@ -853,11 +853,11 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (!graphView) {
             const navigation = el("nav", null, "qv-modules");
             navigation.setAttribute("aria-label", "Published modules");
-            for (const path of ["", ...release.modules]) {
-                const a = link(path || "Readme", go(path));
-                if (path === name) a.setAttribute("aria-current", "page");
-                navigation.append(a);
-            }
+            const readme = link("Readme", go(""));
+            if (!name) readme.setAttribute("aria-current", "page");
+            navigation.append(readme);
+            const options = { docs: docsPromise, current: name, href: go, signal };
+            if (release.modules.length) navigation.append(moduleList({ ...options, modules: release.modules }));
             // An example the examples group does not list is still named here.
             const unlisted = name.startsWith("examples/") && el("span", "Example · " + name.slice("examples/".length));
             if (unlisted) {
@@ -865,7 +865,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 navigation.append(unlisted);
             }
             examples = exampleNavigation({
-                docs: docsPromise, current: name, href: go, signal,
+                ...options,
                 recorded: () => results.get(item.uri)?.metadata?.examples,
                 shown: names => { if (unlisted) unlisted.hidden = names.some(example => "examples/" + example + ".qvr.md" === name); },
             });
@@ -1239,6 +1239,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (!event.detail) {
             if (a.closest(".qv-views")) focus = ".qv-views [aria-current]";
             else if (a.closest(".qv-modules")) focus = ".qv-modules [aria-current]";
+            else if (a.closest(".qv-examples")) focus = ".qv-examples [aria-current]";
             else if (a.closest(".qv-package-topics")) focus = ".qv-topic-heading h1";
             else if (a.matches(".qv-node, .qv-node-link")) focus = ".qv-center";
             else if (a.closest(".qv-index-views")) focus = ".qv-index-views [aria-current]";
