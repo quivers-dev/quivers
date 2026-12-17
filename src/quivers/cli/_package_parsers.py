@@ -244,7 +244,8 @@ def add_package_parsers(
     metadata.add_argument(
         "--description",
         metavar="TEXT",
-        help="Set the description. Pass an empty string to clear it.",
+        help="Set the description. Pass an empty string to clear it. Refused when "
+        "the newest available release sets package.description in its qvr.toml.",
     )
     metadata.add_argument(
         "--tag",
@@ -260,6 +261,19 @@ def add_package_parsers(
         help="Add a tag linked to a concept URI to the replacement tag list.",
     )
     metadata.add_argument("--clear-tags", action="store_true", help="Remove all tags.")
+    metadata.add_argument(
+        "--example",
+        metavar="NAME",
+        action="append",
+        help="Add an example, examples/NAME.qvr.md, to the replacement list, in "
+        "reading order. Each must exist in the newest available release, whose "
+        "qvr.toml must not list package.examples.",
+    )
+    metadata.add_argument(
+        "--clear-examples",
+        action="store_true",
+        help="Remove the examples list, so the index lists the examples by name.",
+    )
     metadata.add_argument(
         "--source",
         metavar="URL",

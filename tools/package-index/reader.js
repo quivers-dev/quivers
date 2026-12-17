@@ -3,7 +3,7 @@ import { dollarMath } from "./math.js";
 // record pins the Git commit. No package code, includes or HTML execute.
 import MarkdownIt from "markdown-it";
 import { parse } from "smol-toml";
-import { identity, publicURL, readText, resolveHandle } from "./catalog.js";
+import { catalogDescription, EXAMPLE, exampleNames, identity, publicURL, readText, resolveHandle } from "./catalog.js";
 import { shortDescription } from "./discovery.js";
 
 function safePath(path) {
@@ -32,6 +32,7 @@ export function source(release) {
     const prefix = "/" + release.commit + "/" + (root ? root + "/" : "");
     return {
         raw: tangled ? null : "https://raw.githubusercontent.com/" + repository + prefix,
+        github: tangled ? null : repository,
         tangled: tangled ? repository : null,
         root,
         view: url.origin + "/" + repository + "/blob" + prefix,
@@ -65,7 +66,60 @@ export function files(manifest, release) {
     for (const name of release.modules) {
         result.set(name, prefix + name.replaceAll(".", "/") + ".qvr.md");
     }
-    return { paths: result, examples: prefix + release.name + "/examples/" };
+    // The manifest's own catalog fields: a description the index shows, and
+    // the examples in reading order (null when the manifest lists none).
+    const catalog = { description: catalogDescription(pkg.description), examples: exampleNames(pkg.examples) };
+    return { paths: result, examples: prefix + release.name + "/examples/", catalog };
+}
+
+// The examples a release has, read from its source host's directory listing.
+// GitHub lists a directory at a commit through its REST API (60 requests an
+// hour for each address without credentials); Tangled through its XRPC tree.
+// A missing directory has no examples; any other failure is an error.
+export async function listExamples(urls, directory, commit, repo, fetcher, signal) {
+    const path = (urls.root ? urls.root + "/" : "") + directory.replace(/\/$/, "");
+    let entries;
+    try {
+        if (repo) {
+            const listing = JSON.parse(await readText(fetcher, api + "temp.git.getTree?" + new URLSearchParams({
+                repo, ref: commit, path: decodeURIComponent(path),
+            }), signal, 1_000_000));
+            if (!Array.isArray(listing?.entries)) throw new Error("Invalid tree listing");
+            entries = listing.entries.map(entry => ({ name: entry?.name, file: typeof entry?.mode === "string" && entry.mode.startsWith("0100") }));
+        } else {
+            const listing = JSON.parse(await readText(fetcher, "https://api.github.com/repos/" + urls.github +
+                "/contents/" + path + "?" + new URLSearchParams({ ref: commit }), signal, 1_000_000));
+            if (!Array.isArray(listing)) throw new Error("Invalid directory listing");
+            entries = listing.map(entry => ({ name: entry?.name, file: entry?.type === "file" }));
+        }
+    } catch (error) {
+        if (error.status === 404 || error.code === "PathNotFound") return [];
+        throw error;
+    }
+    return entries.flatMap(({ name, file }) => {
+        const match = file && typeof name === "string" && /^(.+)\.qvr\.md$/.exec(name);
+        return match && EXAMPLE.test(match[1]) ? [match[1]] : [];
+    }).sort();
+}
+
+// The title and opening of a literate page: its first heading and the first
+// sentence of its first paragraph, as plain text.
+export function pageSummary(text) {
+    const tokens = new MarkdownIt({ html: true, linkify: false, maxNesting: 32 }).parse(text, {});
+    const plain = inline => (inline?.children ?? []).map(token => {
+        if (token.type === "text" || token.type === "code_inline") return token.content;
+        return token.type === "softbreak" || token.type === "hardbreak" ? " " : "";
+    }).join("");
+    let title = "", opening = "";
+    for (let i = 0; i < tokens.length - 1 && !(title && opening); i++) {
+        if (!title && tokens[i].type === "heading_open") title = shortDescription(plain(tokens[i + 1]), 120);
+        if (!opening && tokens[i].type === "paragraph_open" && tokens[i].level === 0) {
+            const paragraph = shortDescription(plain(tokens[i + 1]), 400);
+            const sentence = /^.+?[.!?](?=\s+[\p{Lu}\p{N}]|\s*$)/u.exec(paragraph)?.[0] ?? paragraph;
+            if (/\p{L}/u.test(sentence)) opening = shortDescription(sentence, 240);
+        }
+    }
+    return { title, summary: opening };
 }
 
 const { escapeHtml } = new MarkdownIt().utils;
@@ -157,7 +211,7 @@ export async function reader(release, signal, fetcher = fetch) {
         repo, ref: release.commit, path: decodeURIComponent((urls.root ? urls.root + "/" : "") + path),
     }) : urls.raw + path, signal, bytes);
     const manifest = await load("qvr.toml");
-    const { paths, examples: prefix } = files(manifest, release);
+    const { paths, examples: prefix, catalog } = files(manifest, release);
     // Example modules are ordinary private source files. Follow links to them
     // without adding them to the list of modules a client can import.
     function example(path) {
@@ -197,8 +251,24 @@ export async function reader(release, signal, fetcher = fetch) {
         }
         return pending.get(name);
     }
+    let exampleFiles;
+    const pages = new Map();
     return {
-        async description() { return readmeDescription(await load("README.md", 256_000)); },
+        catalog,
+        async readme() { return readmeDescription(await load("README.md", 256_000)); },
+        // The names of the release's example files, sorted; read once.
+        examples() {
+            exampleFiles ??= listExamples(urls, prefix, release.commit, repo, fetcher, signal)
+                .catch(error => { exampleFiles = undefined; throw error; });
+            return exampleFiles;
+        },
+        // An example's title and opening sentence; a missing file rejects with status 404.
+        example(name) {
+            if (!EXAMPLE.test(name)) return Promise.reject(new Error("Unknown module"));
+            if (!pages.has(name)) pages.set(name, file("examples/" + name + ".qvr.md").then(({ text }) => pageSummary(text))
+                .catch(error => { if (error.status !== 404) pages.delete(name); throw error; }));
+            return pages.get(name);
+        },
         imports(name, parse) {
             if (!paths.has(name) || !name) throw new Error("Unknown module");
             if (!imports.has(name)) {

@@ -84,3 +84,20 @@ test("Wikidata search reads bounded public item results from its Action API", as
     assert.deepEqual(matches, [{ id: "Q8162", label: "linguistics",
         uri: "https://www.wikidata.org/entity/Q8162", description: "scientific study of language" }]);
 });
+
+test("examples save in order, an empty list removes them, and unedited fields are kept", async () => {
+    const writes = [];
+    const session = { sub: ALICE, getTokenInfo: async () => ({ scope: metadataScope }),
+        fetchHandler: async (_path, request) => { writes.push(JSON.parse(request.body).record); return Response.json({ uri, cid: "saved" }); } };
+    const old = { uri, cid: "previous", value: { $type: METADATA, package: packageURI, description: "Kept.",
+        tags: [{ label: "Grammar" }], source: "https://github.com/a/b", future: { kept: true } } };
+    const ordered = await saveMetadata(session, packageURI, { examples: ["movement", "agreement"] }, old);
+    assert.deepEqual(ordered.value, { ...old.value, examples: ["movement", "agreement"] });
+    const cleared = await saveMetadata(session, packageURI, { examples: [] }, ordered);
+    assert.deepEqual(cleared.value, old.value);
+    const untouched = await saveMetadata(session, packageURI, { tags: undefined, examples: undefined }, ordered);
+    assert.deepEqual(untouched.value, ordered.value);
+    for (const examples of [["a", "a"], ["1st"], ["../escape"], Array.from({ length: 65 }, (_, n) => "e" + n)])
+        await assert.rejects(saveMetadata(session, packageURI, { examples }, old));
+    assert.equal(writes.length, 3);
+});

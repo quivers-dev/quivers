@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reader, render, files, source } from "./reader.js";
+import { reader, render, files, source, pageSummary } from "./reader.js";
 import { ALICE, fixture, SHA } from "./fixtures.js";
 
 const release = { ...fixture(ALICE).releases[0].value, subdir: "libs/example",
@@ -133,4 +133,67 @@ test("known fences select their lexer, including literate QVR tests", () => {
     assert.equal(html.match(/data-language=/g).length, 2);
     assert.match(html, /<small>Example<\/small>/);
     assert.match(html, /&lt;unsafe&gt;/);
+});
+
+test("a manifest's description and examples are read as the index shows them", () => {
+    const catalog = text => files(manifest + text, release).catalog;
+    assert.deepEqual(catalog('description = "  Shared grammar types. "\nexamples = ["movement", "1st", "agreement", "movement"]\n'),
+        { description: "Shared grammar types.", examples: ["movement", "agreement"] });
+    assert.deepEqual(catalog(""), { description: "", examples: null });
+    assert.deepEqual(catalog("examples = []\n"), { description: "", examples: [] });
+    for (const bad of ['description = "two\\nlines"', "description = 3", 'description = "' + "x".repeat(641) + '"'])
+        assert.equal(catalog(bad + "\n").description, "");
+});
+
+test("example files are listed at the commit from GitHub and Tangled, and a missing directory has none", async () => {
+    const answer = (url, listing) => {
+        const { hostname, pathname, searchParams: q } = new URL(url);
+        if (url.endsWith("qvr.toml")) return new Response(manifest);
+        if (hostname === "api.github.com") {
+            assert.equal(pathname, "/repos/quivers-dev/grammar/contents/libs/example/src/grammar/examples");
+            assert.equal(q.get("ref"), SHA);
+            return listing;
+        }
+        throw new Error("Unexpected " + url);
+    };
+    const github = await reader(release, signal, async url => answer(url, Response.json([
+        { name: "movement.qvr.md", type: "file" }, { name: "agreement.qvr.md", type: "file" },
+        { name: "helper.qvr", type: "file" }, { name: "bad-name.qvr.md", type: "file" }, { name: "nested.qvr.md", type: "dir" },
+    ])));
+    assert.deepEqual(await github.examples(), ["agreement", "movement"]);
+    const missing = await reader(release, signal, async url => answer(url, new Response(null, { status: 404 })));
+    assert.deepEqual(await missing.examples(), []);
+    let attempts = 0;
+    const limited = await reader(release, signal, async url => url.endsWith("toml") ? new Response(manifest) :
+        (attempts++, Response.json({ message: "API rate limit exceeded" }, { status: 403 })));
+    await assert.rejects(limited.examples(), /403/);
+    await assert.rejects(limited.examples(), /403/);
+    assert.equal(attempts, 2);
+
+    const tangled = await reader({ ...release, git: "https://tangled.org/" + ALICE }, signal, async url => {
+        const { pathname, searchParams: q } = new URL(url);
+        if (pathname.endsWith("getBlob")) return new Response(manifest);
+        assert.ok(pathname.endsWith("org.tangled.temp.git.getTree"));
+        assert.deepEqual([q.get("repo"), q.get("ref"), q.get("path")], [ALICE, SHA, "libs/example/src/grammar/examples"]);
+        return Response.json({ entries: [{ name: "charts.qvr.md", mode: "0100644" }, { name: "deep", mode: "0040000" }] });
+    });
+    assert.deepEqual(await tangled.examples(), ["charts"]);
+});
+
+test("an example's title and first sentence come from its page, and a missing page is a 404", async () => {
+    assert.deepEqual(pageSummary("# Movement in *MG*\n\nThis page derives e.g. wh-movement. Then it checks it.\n\n## Rules"),
+        { title: "Movement in MG", summary: "This page derives e.g. wh-movement." });
+    assert.deepEqual(pageSummary("```qvr\nexpect true\n```"), { title: "", summary: "" });
+    const reads = [];
+    const docs = await reader(release, signal, async url => {
+        if (url.endsWith("toml")) return new Response(manifest);
+        reads.push(url);
+        if (url.endsWith("src/grammar/examples/movement.qvr.md")) return new Response("# <b>Movement</b>\n\nWh-movement.");
+        return new Response(null, { status: 404 });
+    });
+    assert.deepEqual(await docs.example("movement"), { title: "Movement", summary: "Wh-movement." });
+    await docs.example("movement");
+    await assert.rejects(docs.example("gone"), error => error.status === 404);
+    await assert.rejects(docs.example("../secret"), /Unknown module/);
+    assert.equal(reads.filter(url => url.includes("movement")).length, 1);
 });

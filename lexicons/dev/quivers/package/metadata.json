@@ -21,7 +21,7 @@
           "description": {
             "type": "string",
             "maxLength": 640,
-            "description": "A short, single-line plain-text description shown in the index."
+            "description": "A short, single-line plain-text description shown in the index. A release whose qvr.toml sets package.description shows that instead."
           },
           "source": {
             "type": "string",
@@ -35,6 +35,16 @@
               "type": "ref",
               "ref": "#tag"
             }
+          },
+          "examples": {
+            "type": "array",
+            "maxLength": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "The package's literate examples in reading order, each the name of <source>/<package>/examples/<name>.qvr.md. A release whose qvr.toml sets package.examples shows that list instead; readers ignore a name that is not an identifier or has no file in the release shown."
           }
         }
       }

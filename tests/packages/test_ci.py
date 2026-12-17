@@ -160,7 +160,10 @@ def test_member_named_unlike_its_directory(grammars: Path) -> None:
     [
         ('"0.1.0"', "is a sibling and must be declared"),
         (_sibling("grammar", publisher=OTHER), "is a sibling and must be declared"),
-        ('{ version = "0.1.0", index = "main" }', "is a sibling and must be declared"),
+        (
+            '{ version = "0.1.0", index = "default" }',
+            "is a sibling and must be declared",
+        ),
         ('{ path = "../grammar" }', "path dependency"),
     ],
     ids=["short-name", "other-publisher", "index", "path"],
@@ -215,6 +218,67 @@ def test_literate_rules(grammars: Path) -> None:
     cache.mkdir()
     (cache / "copy.qvr").write_text("")
     ci.member_manifests(grammars, config)
+
+
+def _list_examples(member: Path, listing: str, *, quivers: str = ">=0.91") -> None:
+    manifest = member / "qvr.toml"
+    lines = manifest.read_text().splitlines(keepends=True)
+    text = "".join(
+        line for line in lines if not line.startswith(("examples =", "quivers ="))
+    ).replace(
+        "\n\n[dependencies]",
+        f'\nexamples = {listing}\nquivers = "{quivers}"\n\n[dependencies]',
+        1,
+    )
+    manifest.write_text(text)
+
+
+def test_listed_examples_need_their_files_and_list_every_file(grammars: Path) -> None:
+    config = _config(grammars)
+    grammar = grammars / "packages" / "grammar"
+    folder = grammar / "grammar" / "examples"
+    folder.mkdir(parents=True)
+    (folder / "movement.qvr.md").write_text("# Movement\n")
+    (folder / "agreement.qvr.md").write_text("# Agreement\n")
+    (folder / "helpers").mkdir()
+    (folder / "helpers" / "shared.qvr.md").write_text("# Shared\n")
+    # Without a list the files are not checked.
+    ci.member_manifests(grammars, config)
+    _list_examples(grammar, '["movement", "agreement"]')
+    ci.member_manifests(grammars, config)
+    _list_examples(grammar, '["movement", "agreement", "charts"]')
+    with pytest.raises(ci.CiError, match=r"no file in .*examples: charts\.qvr\.md"):
+        ci.member_manifests(grammars, config)
+    _list_examples(grammar, '["movement"]')
+    with pytest.raises(ci.CiError, match=r"omits examples in .*: agreement\.qvr\.md"):
+        ci.member_manifests(grammars, config)
+    (folder / "agreement.qvr.md").unlink()
+    ci.member_manifests(grammars, config)
+    (folder / "bad-name.qvr.md").write_text("# Unlistable\n")
+    with pytest.raises(ci.CiError, match=r"omits examples .*bad-name\.qvr\.md"):
+        ci.member_manifests(grammars, config)
+
+
+def test_listed_examples_are_refused_without_the_release_that_reads_them(
+    grammars: Path,
+) -> None:
+    grammar = grammars / "packages" / "grammar"
+    _list_examples(grammar, "[]", quivers=">=0.90")
+    with pytest.raises(ci.CiError, match="require Quivers 0.91.0 or later"):
+        ci.member_manifests(grammars, _config(grammars))
+    _list_examples(grammar, '["Not an id"]')
+    with pytest.raises(ci.CiError, match="is not an example name"):
+        ci.member_manifests(grammars, _config(grammars))
+
+
+def test_listed_examples_need_the_examples_private_directory(grammars: Path) -> None:
+    config = (grammars / ".github" / "qvr-ci.toml").read_text()
+    (grammars / ".github" / "qvr-ci.toml").write_text(
+        config + '\n[layout]\nprivate = "notebooks"\n'
+    )
+    _list_examples(grammars / "packages" / "grammar", "[]")
+    with pytest.raises(ci.CiError, match=r"\[layout\]\.private is 'notebooks'"):
+        ci.member_manifests(grammars, _config(grammars))
 
 
 def test_links_resolve_inside_the_member_outside_code(grammars: Path) -> None:

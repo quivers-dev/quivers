@@ -77,8 +77,11 @@ configured index name or registry URL.
 [package]
 name = "discourse"
 version = "1.2.0"
+description = "Discourse scoring over possible worlds."
 modules = ["discourse.score", "discourse.sigs"]
 source = "src"
+examples = ["questions", "answers"]
+quivers = ">=0.91"
 
 [holes]
 Worlds = { default = "worlds.boolean" }
@@ -104,8 +107,10 @@ ewt = { layers = "at://did:plc:abc/pub.layers.corpus.corpus/ewt", path = "data/e
 | `package.name` | a lowercase identifier, the first segment of every module path the package provides |
 | `package.version` | `MAJOR.MINOR.PATCH` |
 | `package.quivers` | optional version specifiers for the Quivers runtime, such as `>=0.86,<0.90` |
+| `package.description` | optional single line of at most 640 bytes that the [package index](#describe-a-package-in-the-index) shows |
 | `package.modules` | the modules other packages may import; every other module of the package is private to it |
 | `package.source` | the directory below the package that module paths are relative to (`.` by default) |
+| `package.examples` | optional list of the package's literate examples in reading order, each the name of `<source>/<name>/examples/<example>.qvr.md` |
 | `holes` | the package's [holes](linking-and-sites.md#holes), each with the module that fills it when no link does |
 | `links` | links this package's builds use, overriding every default |
 | `dependencies` | each dependency, from a `path`, a `git` repository at `rev` (a commit, a tag, or a branch), an indexed `version`, or a `version` of the atproto `package` `@<handle-or-did>/<name>` |
@@ -124,6 +129,22 @@ Both git index entries and atproto version records carry the constraint.
 `qvr info` displays it. `qvr add NAME` chooses the latest compatible
 release, and `qvr update NAME` stays on the package's compatibility line.
 The lockfile already pins the version of `std`.
+
+`description` and `examples` describe the package to readers of the
+[package index](#describe-a-package-in-the-index) and leave its modules,
+interface, and content hashes unchanged. The description is one nonempty
+line without control characters. Each example name is an identifier
+(letters, digits, and underscores, not starting with a digit) of at most
+128 characters, a name appears once, and a list holds at most 64 names.
+Quivers releases before 0.91.0 refuse both keys as unknown, including in
+the manifest of a dependency they resolve, so a manifest that sets either
+must also require Quivers 0.91.0 or later in `quivers`, for instance
+`quivers = ">=0.91"`, and is refused otherwise. An older release that
+resolves such a package from an index or a publisher then reports the
+runtime it requires instead of an unknown key. The check accepts a
+constraint one of whose specifiers excludes every earlier release by itself
+(`>=`, `>`, `~=`, or `==` with 0.91.0 or later), so state that bound
+directly.
 
 A module of the package `discourse` is `discourse` or `discourse.*`, found below `source`:
 `discourse.score` is `src/discourse/score.qvr` or `src/discourse/score.qvr.md`. An unknown key, a mistyped value, a module outside
@@ -917,14 +938,47 @@ with a secret from its runner. The session from `lairs login` also works.
 
 ### Describe a package in the index
 
-The package index uses the description in the publisher's metadata record
-when it lists the package. The README still provides the documentation for
-its selected version. After publishing a version, sign in as the publisher
-and choose **Edit description and tags** on the package page, or use the CLI.
+The package index describes a release by its own `qvr.toml` first. A
+release whose manifest sets `package.description` shows that line, on its
+page and, for the newest available release, in the package list. Otherwise
+the index uses the description in the publisher's metadata record, and
+without one the list takes the first paragraph of the release's README. The
+README still provides the documentation for the selected version.
+
+The examples of a release follow the same rule. Its page lists them under
+**Examples**, below the public modules, each with the title of its page and,
+on wider screens, the first sentence of its first paragraph. The order is
+the release's `package.examples` when its manifest lists them, and otherwise
+the `examples` list of the metadata record, whose names a release without
+the file leaves out. When neither lists them, the index asks the source
+host for the release's `examples` directory and lists its pages by name; a
+host that refuses the listing (GitHub allows 60 unauthenticated listings
+an hour from one address) leaves the group out. Examples are private
+modules: the list of importable modules never includes them, and each keeps
+its address `?module=examples/<name>.qvr.md`.
+
+After publishing a version, sign in as the publisher and choose
+**Edit description, tags, and examples** on the package page, or use the
+CLI. The editor works on the release selected on the page. A field that
+release's `qvr.toml` sets appears read-only with a note that it comes from
+the manifest, and saving leaves the record's value unchanged. Otherwise
+the editor offers the release's example files to add, and orders them with
+**Move up** and **Move down**, which keep the keyboard on the moved row.
+When the source host cannot list the files, type a name instead; the editor
+checks that the release has the file. Saving keeps every field of the
+record that the editor does not change.
 
 ```bash
 qvr metadata worlds --description "Operations on finite possible worlds."
+qvr metadata worlds --example questions --example answers
 ```
+
+`qvr metadata` checks against the newest available release, the one the
+index shows first. It refuses `--description` when that release's manifest
+sets `package.description`, refuses `--example` when the manifest lists
+`package.examples`, and refuses an example the release has no file for.
+`--clear-examples` removes the list from the record, so the index lists the
+examples by name again.
 
 A tag can have a label alone or refer to a concept in another knowledge
 base. Use a concept's HTTPS URI or a DID-based AT URI for a concept stored
@@ -1053,7 +1107,7 @@ A single package takes its release version from its manifest and has no
 
 | Mode | What it checks or does |
 | --- | --- |
-| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, and relative links in its README, changelog, and literate files that resolve inside it. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it, and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
 | `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
 | `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
 | `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, and writes the plan with its SHA-256 as the `sha256` output. |
