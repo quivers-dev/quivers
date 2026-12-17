@@ -55,6 +55,7 @@ from typing import Literal
 import torch
 
 from quivers._positions import demand, evaluating
+from quivers._traced import opaque_call
 from quivers.qiec.tensor_kernels import SingularSystem
 
 type SpreadForm = Literal["covariance", "precision", "scale_tril", "scale"]
@@ -285,6 +286,41 @@ def _evidence(factor: torch.Tensor, residual: torch.Tensor) -> torch.Tensor:
     )
 
 
+def _innovation(
+    loaded: torch.Tensor, transposed: torch.Tensor, noise: torch.Tensor
+) -> torch.Tensor:
+    """Form an innovation covariance using the fresh product as scratch.
+
+    Parameters
+    ----------
+    loaded, transposed : torch.Tensor
+        The product ``H P`` and the transpose of ``H``, respectively.
+    noise : torch.Tensor
+        The observation covariance.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(H P) H^T + R``, with the product rounded before the addition.
+    """
+    product = loaded @ transposed
+    if (
+        not torch.is_grad_enabled()
+        and not torch.is_inference_mode_enabled()
+        and torch.autograd.forward_ad._current_level < 0
+        and not torch._C._are_functorch_transforms_active()
+        and not torch._C._len_torch_dispatch_stack()
+        and not torch._C._is_torch_function_mode_enabled()
+        and not evaluating()
+        and type(product) is type(noise) is torch.Tensor
+        and product.layout == noise.layout == torch.strided
+        and product.dtype == noise.dtype
+        and product.shape == noise.shape
+    ):
+        return product.add_(noise)
+    return product + noise
+
+
 def update(
     mean: torch.Tensor,
     covariance: torch.Tensor,
@@ -336,7 +372,19 @@ def update(
     loaded = loading @ covariance
     # The factorization reads one triangle, so the innovation is not
     # symmetrized.
-    innovation = loaded @ loading.transpose(-1, -2) + scaled
+    transposed = loading.transpose(-1, -2)
+    if (
+        not torch.is_grad_enabled()
+        and type(loaded) is type(transposed) is type(scaled) is torch.Tensor
+        and loaded.ndim == transposed.ndim == scaled.ndim == 2
+        and loaded.device.type == transposed.device.type == scaled.device.type == "cpu"
+        and loaded.dtype in (torch.float32, torch.float64)
+        and loaded.layout == transposed.layout == torch.strided
+    ):
+        # Record the two operations together so replay retains only their sum.
+        innovation = opaque_call(_innovation, loaded, transposed, scaled)
+    else:
+        innovation = loaded @ transposed + scaled
     unit = _identity(width, innovation.dtype, innovation.device)
     if missing is not None:
         # A missing observation is not conditioned on, so its innovation,

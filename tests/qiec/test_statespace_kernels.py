@@ -516,6 +516,51 @@ def test_rules_refuse_ill_shaped_calls_with_a_code(name, operands, options):
     assert raised.value.code.startswith(f"kernel:{name}")
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_innovation_replay_writes_only_the_new_product(dtype):
+    from quivers._traced import TracedGraph, trace
+    from quivers.continuous.kalman import update
+
+    model = _System(4, 7, 1, 334)
+    inputs = (
+        model.start.to(dtype),
+        model.start_covariance.to(dtype),
+        model.ys[0].to(dtype),
+        model.loading.to(dtype),
+        model.offset.to(dtype),
+        model.observation_noise.to(dtype),
+    )
+    snapshots = [(value.clone(), value._version) for value in inputs]
+    expected = update(*inputs)
+    with torch.no_grad():
+        first, graph = trace(update, inputs)
+        assert isinstance(graph, TracedGraph)
+        torch.testing.assert_close(first, expected, rtol=0, atol=0)
+        for args in (inputs, (*inputs[:-1], inputs[-1] * 2), inputs):
+            with torch.enable_grad():
+                reference = update(*args)
+            torch.testing.assert_close(graph.replay(args), reference, rtol=0, atol=0)
+        with torch.autograd.forward_ad.dual_level():
+            noise = inputs[-1]
+            dual = torch.autograd.forward_ad.make_dual(noise, torch.ones_like(noise))
+            args = (*inputs[:-1], dual)
+            with torch.enable_grad():
+                reference = update(*args)
+            actual = update(*args)
+            for result, target in zip(actual, reference, strict=True):
+                torch.testing.assert_close(
+                    torch.autograd.forward_ad.unpack_dual(result),
+                    torch.autograd.forward_ad.unpack_dual(target),
+                    rtol=0,
+                    atol=0,
+                )
+        with pytest.raises(SingularSystem, match="innovation covariance"):
+            update(*inputs[:-1], -1e4 * torch.eye(7, dtype=dtype))
+    for value, (original, version) in zip(inputs, snapshots, strict=True):
+        assert value._version == version
+        assert torch.equal(value, original)
+
+
 def test_an_indefinite_innovation_raises_a_typed_failure():
     update = eager_kernel("kalman_update")
     indefinite = torch.tensor([[1.0, 2.0], [2.0, 1.0]], dtype=_F64)
