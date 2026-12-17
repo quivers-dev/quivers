@@ -232,9 +232,15 @@ class SVI:
         if isinstance(entry, str):
             return None
         if isinstance(entry, AtenGraph):
-            produced = entry.run(inputs)
+            # Replay includes the backward pass. Its intermediate tensors
+            # need neither autograd views nor version counters. Only the
+            # gradients escape the step, and an optimizer may mutate them.
+            with torch.inference_mode():
+                produced = entry.run(inputs)
             if produced is not None:
-                return produced[0], self._reached[key], produced[1:]
+                with torch.no_grad():
+                    gradients = tuple(value.clone() for value in produced[1:])
+                return produced[0], self._reached[key], gradients
             if not entry.stale:
                 return None
 

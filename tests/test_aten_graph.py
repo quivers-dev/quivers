@@ -543,6 +543,8 @@ def test_an_svi_step_replays_its_graph_and_agrees_with_its_own_path(
             assert torch.equal(ours, theirs)
             assert ours.grad is not None and theirs.grad is not None
             assert torch.equal(ours.grad, theirs.grad)
+            assert not ours.grad.is_inference()
+            assert not ours.grad.requires_grad
             ours_state = graphed.optim.state[ours]
             theirs_state = exact.optim.state[theirs]
             assert ours_state.keys() == theirs_state.keys()
