@@ -24,6 +24,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - For dense CPU Kalman filters with fixed coefficients, Quivers can omit autograd bookkeeping on intermediate messages when gradients are disabled. Forward-mode differentiation uses the ordinary recursion.
 - The classical fourth-order Runge–Kutta (RK4) solver can combine the four stage derivatives in a single reverse-mode update when the step widths are fixed. Small adaptive CPU solves on one- or two-element tensors can call the compiled field directly when neither forward- nor reverse-mode differentiation is active.
 - On x86-64 Linux, compatible builds select an AVX2 loop for squared products of real tables when the processor supports it. Both loops round the product before squaring and use PyTorch to compute the mean.
+- For a fully observed second-order autoregressive (AR(2)) series on the CPU, `ArmaSeries` builds the three Yule–Walker equations for the initial covariance without indexed writes. Replay preserves the order in which the coefficient and scale gradients accumulate.
 
 ## [0.90.0] - 2026-12-16
 
