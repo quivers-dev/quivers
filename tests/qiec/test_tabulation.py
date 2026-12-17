@@ -592,6 +592,29 @@ def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad(
     )
 
 
+@pytest.mark.parametrize("width", [1, 7, 8, 9, 1000])
+def test_native_squared_product_preserves_partial_rows_and_tiles(width: int) -> None:
+    native = signal._native_squared_product_operator()
+    if native is None:
+        pytest.skip("the installed native library lacks the squared-product kernel")
+    rows = torch.linspace(-2.0, 3.0, 5 * width, dtype=torch.float64).reshape(1, 5, -1)
+    weights = torch.linspace(0.3, 1.1, 3 * width, dtype=torch.float64).reshape(3, 1, -1)
+    rows[0, 0] = -0.0
+    rows[0, 1] *= torch.finfo(rows.dtype).tiny ** 0.5
+    rows[0, 2, -1] = float("inf")
+    rows[0, 3, -1] = float("nan")
+    # A nominal seven-row tile leaves one row in a third tile, which
+    # the kernel appends to the second. The last row is always finite.
+    actual = native(rows, weights, 7 * width)
+    product = rows * weights
+    expected = (product * product).mean(-1)
+    finite = torch.isfinite(expected)
+    assert torch.equal(
+        actual[finite].view(torch.int64), expected[finite].view(torch.int64)
+    )
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
+
+
 def test_native_squared_product_uses_the_torch_mean_and_skips_strided_inputs(
     monkeypatch,
 ) -> None:
