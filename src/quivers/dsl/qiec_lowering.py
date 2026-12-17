@@ -4770,9 +4770,15 @@ class _Elaborator(
                     "named index constructors require a user-defined index sort",
                     code="qiec-index",
                 )
+            try:
+                fields = expected.argument_sorts(
+                    authored.constructor, len(authored.arguments)
+                )
+            except ValueError as error:
+                self._fail_kernel(authored, error, fallback="qiec-index")
             arguments = tuple(
-                self._lower_index(argument, expected, scope, static_bindings)
-                for argument in authored.arguments
+                self._lower_index(argument, field, scope, static_bindings)
+                for argument, field in zip(authored.arguments, fields, strict=True)
             )
             try:
                 return IndexConstructor(

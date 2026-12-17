@@ -103,6 +103,25 @@ has a fixed arity and field types. A signature reached through several
 extensions contributes the declaration once. If two parts declare the same
 constructor name, the diagnostic names both origins.
 
+An item can retain positions inside another item. For instance, the two
+occurrences of `K` in `join` require the left edge of one stored
+interval to coincide with the right edge of the next.
+
+```qvr
+deduction signature Intervals
+    atoms span, state, leaf, nil, joined
+    constructor hold : Int * Int * Item -> Item
+    rule seed : span(I, J, leaf) |- state(hold(I, J, nil))
+    rule push : state(X), span(K, J, leaf) |- state(hold(K, J, X))
+    rule join : state(hold(K, J, hold(I, K, X))) |- joined(I, J, X)
+```
+
+Each `hold` stores two positions and an item. Nesting leaves the positions
+available to guards. The depth of the item grows by one per `hold`.
+If a field inside a term holds both literal coordinates and variables,
+declare the field as `Int`. In an undeclared term a numeral such as the
+degree in `Comp(2, F, G)` denotes schema data.
+
 ## Weighted chart goals
 
 A lexical deduction with a chart exposes `G.goals(tokens, facts)`. Pass

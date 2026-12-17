@@ -143,6 +143,104 @@ def test_indexed_goal_keeps_an_explicit_integer_constructor_and_depth(
     assert rows == ((answer, True),)
 
 
+NESTED = """import std.semiring
+
+object Token : FinSet 4
+
+deduction G[W = std.semiring.Boolean] : Token -> Token [start=accepted, depth=4]
+    atoms span, state, accepted, leaf, nil
+    constructor hold : Int * Int * Item -> Item
+    rule push : span(I, J, leaf) |- state(hold(I, J, nil))
+    rule grow : state(hold(I, K, X)), span(K, J, leaf) |- state(hold(K, J, hold(I, K, X)))
+    rule pop : state(hold(B, J, hold(A, B, hold(I, A, nil)))) |- accepted(I, J, nil)
+    lexicon
+        "x" : leaf = leaf
+
+define query(tokens : String[Fin 3]) : G.WeightedItems !{} =
+    G.goals(tokens, G.weighted_nil)
+"""
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "accept"),
+    (
+        ("depth=4", "depth=4", True),
+        ("depth=4", "depth=3", False),
+        ("hold(A, B, hold(I", "hold(A, J, hold(I", False),
+        ("hold(A, B, hold(I", "hold(A, 2, hold(I", True),
+        ("nil\n    constructor hold : Int * Int * Item -> Item", "nil, hold", True),
+    ),
+)
+def test_indexed_chart_matches_three_stored_intervals(original, replacement, accept):
+    program = loads(NESTED.replace(original, replacement))
+    assert program.qiec is not None
+    module = load_core(dumps(program.qiec))
+    assert isinstance(module, QiecModule) and module == program.qiec
+    assert any(
+        isinstance(handler.foreign, DeductionBooleanChart)
+        for handler in module.handlers
+    )
+    tokens = ("x", "x", "x")
+    chart = program.deductions["G"](tokens).chart
+    assert (("accepted", 0, 3, ("atom", "nil")) in dict(chart.items())) is accept
+    answer = deduction_item(
+        module, "G", "accepted", 0, 3, deduction_item(module, "G", "nil")
+    )
+    assert _rows(_run(module, tokens)) == (((answer, True),) if accept else ())
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "message"),
+    (
+        ("Int * Int", "Item * Int", "declared Item"),
+        ("state(hold(I, J, nil))", "state(hold(U, J, nil))", "no premise binds"),
+        ("state(hold(I, J, nil))", "state(hold(leaf, J, nil))", "declared atom"),
+    ),
+)
+def test_nested_positions_remain_sorted_and_range_restricted(
+    original, replacement, message
+):
+    with pytest.raises(QiecDiagnosticError, match=message):
+        loads(NESTED.replace(original, replacement))
+
+
+def test_term_guard_reads_the_coordinates_of_a_matched_item() -> None:
+    source = """import std.semiring
+
+object Token : FinSet 4
+
+deduction G[W = std.semiring.Boolean] : Token -> Token [start=accepted]
+    atoms span, state, accepted, leaf, nil
+    constructor hold : Int * Int * Item -> Item
+    rule push : span(I, J, leaf) |- state(hold(I, J, nil))
+    rule check : state(X) |- accepted(0, 1, X) #[guard=first]
+    lexicon
+        "x" : leaf = leaf
+
+define first(x : G.Item) : Bool !{} =
+    case x motive => Bool
+        G.hold(i, j, rest) =>
+            return i == 0 && j == 1
+        _ =>
+            return false
+
+define query(tokens : String[Fin 2]) : G.WeightedItems !{} =
+    G.goals(tokens, G.weighted_nil)
+"""
+    program = loads(source)
+    assert program.qiec is not None
+    module = load_core(dumps(program.qiec))
+    assert isinstance(module, QiecModule)
+    tokens = ("x", "x")
+    chart = program.deductions["G"](tokens).chart
+    accepted = [key for key, _ in chart.items() if key[0] == "accepted"]
+    assert accepted == [("accepted", 0, 1, ("hold", 0, 1, ("atom", "nil")))]
+    held = deduction_item(module, "G", "hold", 0, 1, deduction_item(module, "G", "nil"))
+    assert _rows(_run(module, tokens)) == (
+        (deduction_item(module, "G", "accepted", 0, 1, held), True),
+    )
+
+
 def test_learned_lexical_weights_remain_an_effect() -> None:
     source = (
         SOURCE.replace("SEMIRING", "LogProb")

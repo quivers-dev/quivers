@@ -2577,9 +2577,10 @@ def _parse_static(
             )
         if not isinstance(binder.sort, UserIndexSort):
             raise ValueError(f"index sort {binder.sort!r} has no named constructors")
+        fields = binder.sort.argument_sorts(head, len(index_parts))
         arguments = tuple(
-            _parse_static(module, IndexBinder(name="_", sort=binder.sort), part)
-            for part in index_parts
+            _parse_static(module, IndexBinder(name="_", sort=field), part)
+            for part, field in zip(index_parts, fields, strict=True)
         )
         return IndexConstructor(name=head, arguments=arguments, sort=binder.sort)  # type: ignore[arg-type]
     if isinstance(binder.sort, NatSort) and head.isdigit():
