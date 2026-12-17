@@ -11,7 +11,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from enum import Enum
 from types import UnionType
-from typing import Literal, Self, cast
+from typing import Literal, Self, cast, overload
 
 import didactic.api as dx
 
@@ -3124,18 +3124,16 @@ def project_for_target(
         operation.
     """
     supported = capabilities or capabilities_for_target(target)
-    module = first_order_module(module)
-    scoped = outcome_target_scope(module)
-    if scoped is not module:
-        module = scoped
-        discharged = discharge_module(module)
-    refusals = outcome_capability_diagnostics(module, target)
+    scoped = first_order_module(outcome_target_scope(module))
+    refusals = outcome_capability_diagnostics(scoped, target)
     if refusals:
         raise UnsupportedConstruct(
             f"qvr-{target.removeprefix('qvr-')}", [item.kind for item in refusals]
         )
-    selected = _target_discharge(module, discharged, target, supported)
-    projected = _target_deduction_scope(module if selected is None else selected.module)
+    if scoped is not module:
+        discharged = discharge_module(scoped)
+    selected = _target_discharge(scoped, discharged, target, supported)
+    projected = _target_deduction_scope(scoped if selected is None else selected.module)
     _validate_target_dependencies(projected)
     unsupported = [
         *_pure_application_refusals(projected),
@@ -4168,7 +4166,9 @@ def _core_dependencies(module: QiecModule) -> dict[StableId, set[StableId]]:
     def references(body: tm.Computation) -> set[StableId]:
         return {*m.called_computations(body), *m.installed_handlers(body)}
 
-    graph = {item.id: references(item.body) for item in module.computations}
+    graph: dict[StableId, set[StableId]] = {
+        item.id: references(item.body) for item in module.computations
+    }
     for handler in module.handlers:
         dependencies = {
             identity
@@ -4199,7 +4199,9 @@ def _declared_member_ids(module: QiecModule) -> set[StableId]:
 def _validate_target_dependencies(module: QiecModule) -> None:
     """Check that every reference in the renderer's graph resolves."""
     graph = _core_dependencies(module)
-    names = {item.id: item.name for item in (*module.computations, *module.handlers)}
+    names: dict[StableId, str] = {
+        item.id: item.name for item in (*module.computations, *module.handlers)
+    }
     for owner, dependencies in graph.items():
         if missing := dependencies - graph.keys():
             missing_text = ", ".join(sorted(str(item) for item in missing))
@@ -4209,6 +4211,16 @@ def _validate_target_dependencies(module: QiecModule) -> None:
     _validate_entry_wiring(module, signatures=False)
     if not _declared_member_ids(module) <= graph.keys():
         raise KernelError("a target distribution or bijector has an undeclared member")
+
+
+@overload
+def _runtime_roots(
+    module: QiecModule, selected: str | None = None
+) -> set[StableId]: ...
+
+
+@overload
+def _runtime_roots(module: IRQiecModule, selected: str | None = None) -> set[str]: ...
 
 
 def _runtime_roots(
@@ -4244,8 +4256,8 @@ def _runtime_roots(
         )
     roots = ordinary | entries | structural
     if isinstance(module, IRQiecModule):
-        return {item.text for item in roots}
-    return roots | _declared_member_ids(module)
+        return {cast(IRQiecId, item).text for item in roots}
+    return {cast(StableId, item) for item in roots} | _declared_member_ids(module)
 
 
 def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
@@ -4437,10 +4449,10 @@ def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:
     )
 
 
-def _omit_native_declarations(
+def _omit_target_declarations(
     module: QiecModule, affected: frozenset[StableId]
 ) -> QiecModule:
-    """Prune the checked declarations of an unselected native feature."""
+    """Omit declarations outside the selected target scope."""
     return module.with_(
         entries=tuple(
             entry for entry in module.entries if entry.computation not in affected
@@ -4466,16 +4478,32 @@ def _selected_program_scope(module: QiecModule, selected: str | None) -> QiecMod
     other_programs = m.program_computations(module) - reachable
     if not other_programs:
         return module
-    return _omit_native_declarations(module, other_programs)
+    return _omit_target_declarations(module, other_programs)
+
+
+def _native_scope_roots(
+    module: QiecModule, selected: str | None = None
+) -> set[StableId]:
+    """Find the native boundaries a selected target program must preserve."""
+    if not module.entries:
+        return _runtime_roots(module)
+    return {
+        *_declared_member_ids(module),
+        *(
+            entry.computation
+            for entry in module.entries
+            if selected is None or entry.name == selected
+        ),
+    }
 
 
 def outcome_target_scope(module: QiecModule, selected: str | None = None) -> QiecModule:
     """Select one program for rendering and omit its unreachable native operations."""
     module = _selected_program_scope(module, selected)
-    roots = _runtime_roots(module, selected)
+    roots = _native_scope_roots(module, selected)
     intervals = _outcome_dependents(module, None, _interval_handlers(module))
     if intervals and roots.isdisjoint(intervals):
-        module = _omit_native_declarations(module, intervals)
+        module = _omit_target_declarations(module, intervals)
     computed_weights: tuple[StableId, ...] = (
         tuple(
             computation.id
@@ -4505,7 +4533,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
     )
     if not affected or not roots.isdisjoint(affected):
         return module
-    return _omit_native_declarations(module, affected)
+    return _omit_target_declarations(module, affected)
 
 
 def outcome_capability_diagnostics(
@@ -4545,7 +4573,7 @@ def outcome_capability_diagnostics(
             pending.extend(reversed(m._children(node)))
         return computation.origin
 
-    entries = _runtime_roots(module)
+    entries = _native_scope_roots(module)
     queries: tuple[tuple[frozenset[StableId], QiecFeature, str], ...] = (
         (
             _outcome_dependents(module, _OUTCOME_SEMANTICS),

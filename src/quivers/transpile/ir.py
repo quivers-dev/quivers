@@ -1252,6 +1252,14 @@ class IRProgram(dx.Model):
     cards: dict[str, int] = dx.Field(default_factory=dict)
     checked_qiec: JsonValue = None
 
+    @dx.model_validator()
+    def _validate_graph(self) -> None:
+        """Require a checked graph, a renderer projection, or both."""
+        if self.module is None and self.checked_qiec is None:
+            raise ValueError(
+                "an IR program requires a checked graph or a renderer projection"
+            )
+
     def checked_module(self) -> QiecModule:
         """Recover and recheck the exact module from before target planning."""
         data = self.checked_qiec
