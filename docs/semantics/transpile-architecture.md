@@ -349,12 +349,20 @@ family needs one `ContinuousMorphism` subclass and one `FamilyMeta` entry, and n
 [Program elaboration](typing.md#8-program-elaboration) gives the well-typed computation that lowering reads,
 and the [transpilation pipeline](transpile-correctness/index.md#1-pipeline) the comparisons that test this
 stage. `Lower`, in [`quivers.transpile.plan`](../api/transpile/plan.md), implements
-`dx.Mapping[Module, IRProgram]`. Its `forward`:
+`dx.Mapping[Module, IRProgram]`. A direct call to `forward` elaborates and checks
+the source. With `optimize=False`, the returned `IRProgram` contains the checked
+graph and has empty inputs and body. This path also accepts modules containing
+only structure declarations. If program elaboration encounters a known gap, it
+checks the remaining declarations and records the diagnostic in `QiecModule.gap`.
+A stable serialization of that graph preserves the gap. The missing program
+has no computation to execute.
 
-1. elaborates and checks every module, including one passed in a direct call. If
-   elaboration reports that a program has no computation, lowering returns that
-   diagnostic kind. If a module has no program, it lowers to an `IRQiecModule`
-   with an empty plan.
+With `optimize=True`, an elaboration gap stops target lowering with its diagnostic
+kind. A checked QIEC module with no program receives a renderer projection and an
+empty probabilistic plan. A source with neither a program nor QIEC declarations
+is refused under `program:absent`. To prepare a program's target plan, `forward`:
+
+1. selects the program and projects the checked graph into the target's QIEC subset;
 2. expands composite `let` bindings, so that each step of the plan corresponds to one step of the expanded
    source, whose morphism fixes the values a categorical draw ranges over and the form of a structured
    family's arguments;

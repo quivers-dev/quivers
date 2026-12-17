@@ -351,11 +351,11 @@ class _TargetPreparation:
             isinstance(statement, ProgramDecl) for statement in self.source.statements
         ):
             return None
+        if self.checked.module.gap:
+            kind = self.checked.module.gap.partition("; ")[0]
+            raise UnsupportedConstruct(f"qvr-{self.target}", [kind])
         expanded = expand_composite_lets(self.source, target=self.target)
         program = pick_program(expanded)
-        if self.module.gap:
-            kind = self.module.gap.partition("; ")[0]
-            raise UnsupportedConstruct(f"qvr-{self.target}", [kind])
         return _Planner(self, expanded).plan(program)
 
 
@@ -4267,9 +4267,9 @@ def checked_module(
     except QiecDiagnosticError as error:
         if error.code == GAP_CODE:
             # A program using a chart or a network morphism has no
-            # elaboration yet. The module's other declarations still
-            # lower; the program itself reaches the renderer through its
-            # plan alone, and the gap is recorded on the plan.
+            # elaboration yet. Record the gap on the partial module so a
+            # checked-only plan can preserve it and target lowering can
+            # report it before projecting the module.
             partial = lower_qvr_to_qiec(module, elaborate_programs=False)
             _check_theory_layer(module, partial)
             _refuse_holes(partial, target)
@@ -4635,6 +4635,9 @@ class Lower(dx.Mapping[Module, IRProgram]):
                 checked_qiec=preparation.checked.to_data(),
             )
             return plan, preparation
+        if qiec_module.gap:
+            kind = qiec_module.gap.partition("; ")[0]
+            raise UnsupportedConstruct(f"qvr-{target}", [kind])
         module = _core_source(qiec_module, module)
         preparation = _TargetPreparation(qiec_module, module, target)
         has_program = any(
@@ -4650,9 +4653,6 @@ class Lower(dx.Mapping[Module, IRProgram]):
                 checked_qiec=preparation.checked.to_data(),
             )
             return plan, preparation
-        if qiec_module.gap:
-            kind = qiec_module.gap.partition("; ")[0]
-            raise UnsupportedConstruct(f"qvr-{target}", [kind])
         plan = preparation.checked_program_plan()
         assert plan is not None
         return plan, preparation
