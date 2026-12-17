@@ -332,6 +332,46 @@ _PER_STEP = frozenset(
 """Modules whose code a warm joint replays as recorded torch calls instead of running."""
 
 
+def test_single_row_parameter_keeps_support_checks_on_replay() -> None:
+    """A draw used as a vector parameter is checked again after a write."""
+    from quivers.continuous.parameter_parts import parameter_rows, stack_parameters
+
+    cache, owner = GraphCache(), _Owner()
+
+    def score(value: torch.Tensor, shift: torch.Tensor) -> torch.Tensor:
+        row = value.clone().unsqueeze(0)
+        prior = torch.distributions.MultivariateNormal(
+            torch.zeros_like(row), scale_tril=torch.eye(3), validate_args=True
+        ).log_prob(row)
+        row.add_(shift)
+        _, (location,), _ = parameter_rows((row,), (1,), (3,))
+        law = torch.distributions.MultivariateNormal(
+            location, scale_tril=torch.eye(3), validate_args=True
+        )
+        return prior + law.log_prob(torch.zeros_like(row))
+
+    with torch.no_grad():
+        source = torch.arange(3.0)
+        for offset in (0.0, 1.0):
+            shift = torch.full_like(source, offset)
+            actual = _call(cache, owner, score, source.clone(), shift)
+            assert torch.equal(actual, score(source.clone(), shift))
+        (graph,) = cache.entries(owner).values()
+        assert isinstance(graph, TracedGraph)
+        with pytest.raises(ValueError, match="loc"):
+            _call(
+                cache, owner, score, source.clone(), torch.full_like(source, torch.nan)
+            )
+
+        vector = source.unsqueeze(0)
+        parts = ((vector, torch.arange(4.0)), (1, 0), (3, 1))
+        _, (row, _), count = parameter_rows(*parts)
+        assert row is not vector and row.stride() == vector.stride()
+        assert count == 4
+        expected = torch.cat((vector.expand(4, 3), torch.arange(4.0)[:, None]), 1)
+        assert torch.equal(stack_parameters(*parts), expected)
+
+
 def test_program_joint_is_traced_and_exact() -> None:
     """A program's log joint runs through a graph equal to its plan."""
     program = loads(
