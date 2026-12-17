@@ -157,7 +157,7 @@ def test_targets_without_complex_numbers_render_complex_values(target: str) -> N
     assert "0.5j" not in rendered and "to_complex" not in rendered
 
 
-def test_the_lowered_module_carries_no_complex_type() -> None:
+def test_only_the_target_projection_eliminates_complex_types() -> None:
     source = parse(_PRIMITIVES)
     module = checked_module(source, target="pymc")
     assert module is not None and mentions_complex(module)
