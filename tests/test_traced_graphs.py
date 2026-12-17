@@ -73,6 +73,50 @@ def test_replay_matches_function_and_gradient() -> None:
         assert torch.equal(traced_grad, eager_grad)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("size,positions", [(1, 1), (7, 1), (257, 1), (7, 2)])
+@pytest.mark.parametrize("loc,scale", [(0.0, 1.0), (-1.5, 0.7)])
+def test_fixed_normal_plate_replay(
+    dtype: torch.dtype, size: int, positions: int, loc: float, scale: float
+) -> None:
+    """The vector score retains the broadcast law, derivatives and support."""
+    from quivers.continuous.inline import make_fixed_normal
+    from quivers.continuous.plate import PlateDraw
+    from quivers.continuous.spaces import Euclidean
+
+    cache, owner = GraphCache(), _Owner()
+    family = make_fixed_normal(loc, scale, Euclidean(name="scalar", dim=1))
+    plate = PlateDraw(size, family)
+    x = torch.zeros(positions, 1, dtype=dtype)
+    shape = (size,) if positions == 1 else (positions, size)
+    for start in (-0.2, 0.3):
+        value = (
+            torch.linspace(start, 0.8, 2 * size * positions, dtype=dtype)[::2]
+            .view(shape)
+            .requires_grad_()
+        )
+        actual = _call(cache, owner, plate.log_prob, x, value)
+        normal = torch.distributions.Normal(
+            torch.full((1, 1), loc, dtype=dtype),
+            torch.full((1, 1), scale, dtype=dtype),
+        )
+        expected = normal.log_prob(value).sum(dim=-1)
+        assert torch.equal(actual, expected)
+        got = torch.autograd.grad(actual.sum(), value, create_graph=True)[0]
+        want = torch.autograd.grad(expected.sum(), value, create_graph=True)[0]
+        assert torch.equal(got, want)
+        assert torch.equal(
+            torch.autograd.grad(got.sum(), value)[0],
+            torch.autograd.grad(want.sum(), value)[0],
+        )
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    with torch.no_grad():
+        value.fill_(float("nan"))
+    with pytest.raises(ValueError, match="support"):
+        _call(cache, owner, plate.log_prob, x, value)
+
+
 def test_joint_replay_uses_the_layout_of_live_scale() -> None:
     """A broadcast scale does not specialize the graph for independent scales."""
     checked = loads(
