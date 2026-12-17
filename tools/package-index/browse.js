@@ -43,7 +43,7 @@ export function packageRows(items, { nodes, summary, publisherLink, publisherNam
         const moved = item.lineage?.publications.slice(0, -1) ?? [];
         if (moved.length) heading.append(el("small", "moved from " + moved.map(p => publisherName(p.did)).join(", "), "qv-moved-from-row"));
         main.append(heading);
-        const description = item.metadata?.description || (newest && summary(newest));
+        const description = newest ? summary(item, newest) : item.metadata?.description;
         if (description) main.append(el("p", description));
         const metrics = el("div", null, "qv-list-meta");
         const count = nodes.get(item.uri)?.incoming.length ?? 0;

@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- `qvr.toml` takes `package.description`, a single line of at most 640 bytes, and `package.examples`, the package's literate examples `<source>/<name>/examples/<example>.qvr.md` in reading order. A manifest that sets either must require Quivers 0.91.0 or later in `package.quivers`, since earlier releases refuse the keys. The [package index](https://quivers.dev/packages/) describes a release by its manifest, else by the publisher's metadata record, else by its README, and lists its examples below the public modules with each page's title and first sentence, in the manifest's order, else the record's, else by name from the source host's directory listing. The editor shows a field the release's manifest sets as read-only, orders the record's examples with keyboard-operable controls, checks a typed name against the release's files, and keeps every field it does not change. `dev.quivers.package.metadata` gains an optional `examples` list of at most 64 names. `qvr metadata --example NAME` and `--clear-examples` edit that list, and `qvr metadata` refuses a field the newest available release's manifest sets and an example that release has no file for. `qvr ci layout` parses each member's manifest as a build does and, when it lists `package.examples`, refuses a listed example without a file and an example file the list omits.
+
 ## [0.90.0] - 2026-12-16
 
 ### Added

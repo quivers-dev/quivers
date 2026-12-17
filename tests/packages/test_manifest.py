@@ -290,3 +290,83 @@ def test_invalid_runtime_constraint_is_refused(constraint: str) -> None:
         parse_manifest(
             MANIFEST.replace("[package]", f"[package]\nquivers = {constraint}")
         )
+
+
+# Catalog fields ----------------------------------------------------------
+
+_CATALOG = '[package]\nname = "worlds"\nversion = "1.0.0"\nquivers = ">=0.91"\n'
+
+
+def test_description_and_examples_are_read_in_order() -> None:
+    manifest = parse_manifest(
+        _CATALOG + 'description = "  Finite worlds. "\n'
+        'examples = ["questions", "answers", "Charts_2"]\n'
+    )
+    assert manifest.description == "Finite worlds."
+    assert manifest.examples == ("questions", "answers", "Charts_2")
+    plain = parse_manifest(_CATALOG)
+    assert (plain.description, plain.examples) == ("", None)
+    assert parse_manifest(_CATALOG + "examples = []\n").examples == ()
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ("description = 3\n", "description must be a string"),
+        ('description = "  "\n', "description is empty"),
+        ('description = "one\\ntwo"\n', "single line of at most 640 bytes"),
+        ('description = "tab\\there"\n', "single line"),
+        ('description = "para\\u2029graph"\n', "single line"),
+        (f'description = "{"é" * 321}"\n', "640 bytes"),
+        ('examples = "questions"\n', "list of example names"),
+        ("examples = [1]\n", "list of example names"),
+        ('examples = ["2nd"]\n', "is not an example name"),
+        ('examples = ["a-b"]\n', "is not an example name"),
+        ('examples = ["../secret"]\n', "is not an example name"),
+        (f'examples = ["{"x" * 129}"]\n', "is not an example name"),
+        ('examples = ["a", "b", "a"]\n', "lists 'a' twice"),
+        (
+            "examples = [" + ", ".join(f'"e{n}"' for n in range(65)) + "]\n",
+            "more than 64 examples",
+        ),
+        ('readme = "README.md"\n', "unknown key 'readme'"),
+    ],
+)
+def test_catalog_field_refusals(extra: str, message: str) -> None:
+    with pytest.raises(ManifestError, match=message):
+        parse_manifest(_CATALOG + extra)
+
+
+@pytest.mark.parametrize(
+    "quivers",
+    [
+        None,
+        ">=0.90",
+        ">0.90.0",
+        "<1",
+        "!=0.90.0",
+        ">=0.90,!=0.90.1",
+        "==0.90.*",
+        "~=0.90",
+    ],
+)
+@pytest.mark.parametrize("key", ['description = "Worlds."', 'examples = ["a"]'])
+def test_catalog_fields_require_a_release_that_reads_them(
+    quivers: str | None, key: str
+) -> None:
+    head = '[package]\nname = "worlds"\nversion = "1.0.0"\n'
+    constraint = f'quivers = "{quivers}"\n' if quivers else ""
+    with pytest.raises(ManifestError, match="require Quivers 0.91.0 or later"):
+        parse_manifest(head + constraint + key + "\n")
+
+
+@pytest.mark.parametrize(
+    "quivers",
+    [">=0.91", ">=0.91,<2", ">0.91.0", "~=0.91", "==0.91.*", "==1.0.0", ">=1"],
+)
+def test_catalog_fields_accept_a_bound_at_or_after_the_release(quivers: str) -> None:
+    head = '[package]\nname = "worlds"\nversion = "1.0.0"\n'
+    manifest = parse_manifest(
+        head + f'quivers = "{quivers}"\ndescription = "Worlds."\n'
+    )
+    assert manifest.description == "Worlds."

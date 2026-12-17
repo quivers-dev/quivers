@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { INDEX, ANCHOR, DERIVATION, ENTRY, PACKAGE, METADATA, RELEASE, SUCCESSION, YANK, asGrant, identity, publications, publicURL, readText, reference, registry } from "./catalog.js";
+import { INDEX, ANCHOR, DERIVATION, ENTRY, PACKAGE, METADATA, RELEASE, SUCCESSION, YANK, asGrant, exampleNames, identity, metadataFields,
+    publications, publicURL, readText, reference, registry } from "./catalog.js";
 import { ALICE, BOB, fixture, respond } from "./fixtures.js";
 
 const signal = new AbortController().signal;
@@ -130,4 +131,15 @@ test("package metadata is keyed by owner and package and cannot alter published 
         { label: "Logic", uri: wiki }, { label: "Chive topic", uri: concept },
         { label: "Plain", uri: undefined }, { label: "Unsafe link", uri: undefined },
     ]);
+});
+
+test("an examples list keeps its order and drops names that are not identifiers or repeat", () => {
+    const many = Array.from({ length: 70 }, (_, n) => "e" + n);
+    assert.deepEqual(exampleNames(["movement", "agreement", "movement", "1st", "../x", "a.b", 7, "x".repeat(129), "charts"]),
+        ["movement", "agreement", "charts"]);
+    assert.equal(exampleNames(many).length, 64);
+    for (const value of [undefined, "movement", { movement: true }]) assert.equal(exampleNames(value), null);
+    assert.deepEqual(metadataFields({ examples: ["b", "a", "<script>"] }).examples, ["b", "a"]);
+    // An empty or unusable list leaves the order to the release's files.
+    for (const examples of [[], ["../x"], "b"]) assert.equal("examples" in metadataFields({ examples }), false);
 });

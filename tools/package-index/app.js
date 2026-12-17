@@ -7,10 +7,11 @@ import { edgeDetails, labelEdges, orphanSection, packageNotices, provenancePane,
     workspaceGraph, workspaceProvenance } from "./provenance-view.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
 import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
-import { latestRelease, packageConnections, packageOrder, profileFields, shortDescription } from "./discovery.js";
+import { latestRelease, packageConnections, packageOrder, profileFields } from "./discovery.js";
 import { indexAccount } from "./account.js";
 import { saveProfile } from "./profile.js";
 import { packageMetadataEditor } from "./package-metadata.js";
+import { exampleNavigation } from "./examples-view.js";
 import { captureGraph } from "./graph-motion.js";
 
 function link(label, href) {
@@ -324,28 +325,42 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         return readers.get(release.uri);
     }
 
-    // Only rendered rows enqueue a README. Fetch a bounded set concurrently.
+    // A row describes its package by its newest release's qvr.toml, else its
+    // metadata record, else its README. Only rendered rows read a manifest,
+    // and a README only when neither describes the package. Fetch a bounded
+    // set concurrently.
     const pendingDescriptions = new Map();
     let liveDescriptions = 0;
     function loadDescriptions() {
         while (!signal.aborted && liveDescriptions < 4 && pendingDescriptions.size) {
-            const [key, release] = pendingDescriptions.entries().next().value;
+            const [key, { release, recorded }] = pendingDescriptions.entries().next().value;
             pendingDescriptions.delete(key);
             liveDescriptions++;
-            void getReader(release).then(docs => docs.description()).catch(() => "")
-                .then(text => { summaries.set(key, text); schedule(); })
-                .finally(() => { liveDescriptions--; loadDescriptions(); });
+            const known = summaries.get(key);
+            void getReader(release).then(async docs => {
+                known.manifest = docs.catalog.description;
+                if (!known.manifest && !recorded()) known.readme = await docs.readme();
+            }).catch(() => {
+                known.manifest ??= "";
+                known.readme ??= "";
+            }).finally(() => {
+                known.loading = false;
+                liveDescriptions--;
+                schedule();
+                loadDescriptions();
+            });
         }
     }
 
-    function summary(release) {
-        const description = shortDescription(release.description);
-        if (description) return description;
-        if (!summaries.has(release.uri)) {
-            summaries.set(release.uri, "");
-            pendingDescriptions.set(release.uri, release);
+    function summary(item, release) {
+        const recorded = () => results.get(item.uri)?.metadata?.description || item.metadata?.description || "";
+        if (!summaries.has(release.uri)) summaries.set(release.uri, {});
+        const known = summaries.get(release.uri);
+        if (!known.loading && (known.manifest === undefined || (!known.manifest && !recorded() && known.readme === undefined))) {
+            known.loading = true;
+            pendingDescriptions.set(release.uri, { release, recorded });
         }
-        return summaries.get(release.uri);
+        return known.manifest || recorded() || known.readme || "";
     }
 
     function versionState(item) {
@@ -780,8 +795,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             meta.open = previous.querySelector(".qv-release").open;
         const back = link("‹ All packages", pathname);
         back.className = "qv-back";
+        const docsPromise = getReader(release);
         const description = packageMetadataEditor(item, release.version, {
-            account, registry: client, signal,
+            account, registry: client, signal, release: () => docsPromise,
             saved: record => {
                 const metadata = metadataFields(record.value);
                 editedMetadata.set(item.uri, metadata);
@@ -810,10 +826,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const topics = el("ul", null, "qv-package-topics");
         topics.setAttribute("aria-label", "Package topics");
         page.append(topics);
-        let shownTags;
+        // The release's qvr.toml describes the package before the metadata
+        // record does; nothing is shown until the manifest has been read.
+        let shownTags, sourceCatalog, examples;
         function updateMetadata() {
             const metadata = results.get(item.uri)?.metadata;
-            description.paint(metadata?.description || "");
+            description.paint(sourceCatalog === undefined ? "" : sourceCatalog?.description || metadata?.description || "");
+            examples?.refresh();
             if (shownTags === metadata?.tags) return;
             shownTags = metadata?.tags;
             topics.hidden = !shownTags?.length;
@@ -839,12 +858,18 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 if (path === name) a.setAttribute("aria-current", "page");
                 navigation.append(a);
             }
-            if (name.startsWith("examples/")) {
-                const title = el("span", "Example · " + name.slice("examples/".length));
-                title.setAttribute("aria-current", "page");
-                navigation.append(title);
+            // An example the examples group does not list is still named here.
+            const unlisted = name.startsWith("examples/") && el("span", "Example · " + name.slice("examples/".length));
+            if (unlisted) {
+                unlisted.setAttribute("aria-current", "page");
+                navigation.append(unlisted);
             }
-            page.append(navigation);
+            examples = exampleNavigation({
+                docs: docsPromise, current: name, href: go, signal,
+                recorded: () => results.get(item.uri)?.metadata?.examples,
+                shown: names => { if (unlisted) unlisted.hidden = names.some(example => "examples/" + example + ".qvr.md" === name); },
+            });
+            page.append(navigation, examples.element);
         }
         page.append(article);
         let refreshGraph, refreshProvenance, installed, renderedMembership, renderedNotices;
@@ -917,6 +942,11 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             }
         };
         view();
+        void docsPromise.then(docs => docs.catalog, () => null).then(catalog => {
+            if (signal.aborted || render !== renders) return;
+            sourceCatalog = catalog;
+            updateMetadata();
+        });
         try {
             const graph = graphView && await import("./graph.js");
             if (signal.aborted) return;
@@ -945,7 +975,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 present(view);
                 return;
             }
-            const docs = await getReader(release);
+            const docs = await docsPromise;
             if (signal.aborted) return;
             if (pane === "modules") {
                 if (graphMemory.moduleKey !== release.uri) {

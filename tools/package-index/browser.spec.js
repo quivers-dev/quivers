@@ -1032,9 +1032,9 @@ version="${version}"`, contentType: "text/plain" });
 
     await page.goto(routeFor(member.pkg, "0.9.0"));
     await expect(page.locator(".qv-package-head h1")).toHaveText("grammar");
-    await expect(page.getByRole("button", { name: "Edit description and tags", exact: true })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Edit description, tags, and examples", exact: true })).toBeHidden();
     await page.goto(routeFor(owner.pkg, "0.9.0"));
-    const edit = page.getByRole("button", { name: "Edit description and tags", exact: true });
+    const edit = page.getByRole("button", { name: "Edit description, tags, and examples", exact: true });
     const input = page.getByRole("textbox", { name: "Short description" });
     const save = page.getByRole("button", { name: "Save changes" });
     await expect(edit).toBeVisible();
@@ -1419,4 +1419,154 @@ test("the catalog graph, the module graph, and withdrawn claims draw provenance 
     for (const path of await paths.all()) await expect(path).toHaveAttribute("data-state", "disputed");
     await page.locator(`.qv-network-plot path.qv-edge-hit[data-claim="${derivation.uri}"]`).first().dispatchEvent("click");
     await expect(page.locator(".qv-edge-inspector")).toContainText("Dispute by quivers.dev");
+});
+
+test("examples and descriptions come from qvr.toml, else from the metadata record, else from the release's files", async ({ page }, testInfo) => {
+    const owner = fixture(ALICE);
+    const uri = `at://${ALICE}/${METADATA}/grammar`;
+    const listed = "d".repeat(40);
+    owner.releases[0].value.commit = listed;
+    const pages = {
+        movement: "# Movement\n\nWh-movement leaves a trace. It is checked below.",
+        agreement: "# Agreement in features\n\nSubjects agree with verbs.",
+        charts: "# Charts\n\nA chart parser for the grammar, with a long opening sentence that runs on to show how the summary is clamped where it is narrow.",
+    };
+    const writes = [];
+    const listings = [];
+    let metadata = { uri, cid: "metadata0", value: { $type: METADATA, package: owner.pkg.uri,
+        description: "Recorded description.", tags: [{ label: "Grammar" }], extra: { kept: 1 } } };
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.addInitScript(did => localStorage.setItem("qv-index-account", did), ALICE);
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            if (/\/oauth-[^/]+\.js$/.test(url.pathname)) return route.fulfill({
+                contentType: "text/javascript", body: `
+                    export async function profileOAuth() {
+                        const session = { sub: ${JSON.stringify(ALICE)},
+                            getTokenInfo: async () => ({ scope: "atproto repo:${METADATA}?action=create&action=update" }),
+                            fetchHandler: (path, request) => fetch(path, request) };
+                        return { client: { signIn: async () => {} }, restored: { session } };
+                    }`,
+            });
+            if (url.pathname === "/xrpc/com.atproto.repo.putRecord") {
+                const body = route.request().postDataJSON();
+                writes.push(body);
+                if (body.swapRecord !== metadata.cid) return route.fulfill({ status: 400, json: { error: "InvalidSwap" } });
+                metadata = { uri, cid: "metadata" + writes.length, value: body.record };
+                return route.fulfill({ json: { uri, cid: metadata.cid } });
+            }
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "pds.example" && url.searchParams.get("collection") === "dev.quivers.package.version")
+            return route.fulfill({ json: { records: owner.releases } });
+        if (url.hostname === "pds.example" && url.searchParams.get("collection") === METADATA)
+            return url.pathname.endsWith("/com.atproto.repo.getRecord") ? route.fulfill({ json: metadata })
+                : route.fulfill({ json: { records: [metadata] } });
+        if (url.hostname === "api.github.com" && url.pathname.startsWith("/repos/quivers-dev/grammar/contents/")) {
+            listings.push(url.pathname + url.search);
+            return route.fulfill({ json: Object.keys(pages).map(name => ({ name: name + ".qvr.md", type: "file" })) });
+        }
+        if (url.hostname === "raw.githubusercontent.com") {
+            const fromManifest = url.pathname.includes(SHA);
+            if (url.pathname.endsWith("/qvr.toml")) return route.fulfill({ contentType: "text/plain", body: fromManifest ?
+                '[package]\nname = "grammar"\nversion = "0.10.0"\ndescription = "Grammar from the manifest."\n' +
+                'examples = ["movement", "agreement"]\nquivers = ">=0.91"\n' :
+                '[package]\nname = "grammar"\nversion = "0.9.0"\n' });
+            const example = /\/grammar\/examples\/(\w+)\.qvr(?:\.md)?$/.exec(url.pathname)?.[1];
+            if (example) return pages[example] ? route.fulfill({ body: pages[example], contentType: "text/plain" }) : route.fulfill({ status: 404 });
+            return route.fulfill({ body: "# Grammar\n\nA README summary that the record and manifest outrank.", contentType: "text/plain" });
+        }
+        if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    const routeFor = version => "https://quivers.dev/packages/?" + new URLSearchParams({ package: owner.pkg.uri, version });
+    const examples = page.getByRole("navigation", { name: "Examples" });
+    const titles = examples.locator(".qv-example-title");
+    const summary = page.locator(".qv-package-summary");
+    const edit = page.getByRole("button", { name: "Edit description, tags, and examples" });
+    const description = page.getByRole("textbox", { name: "Short description" });
+    const editor = page.getByRole("group", { name: "Examples" });
+
+    // Neither source orders the examples: readers see the files by name.
+    await page.goto(routeFor("0.9.0"));
+    await expect(summary).toHaveText("Recorded description.");
+    await expect(titles).toHaveText(["Agreement in features", "Charts", "Movement"]);
+    await expect(examples.locator(".qv-example-summary").first()).toHaveText("Subjects agree with verbs.");
+    await expect(page.getByRole("navigation", { name: "Published modules" }).getByRole("link")).toHaveText(["Readme", "grammar", "grammar.rules"]);
+    expect(listings).toEqual(["/repos/quivers-dev/grammar/contents/grammar/examples?ref=" + listed]);
+    await expect(titles.last()).toHaveAttribute("href", "?" + new URLSearchParams({ package: owner.pkg.uri, version: "0.9.0", module: "examples/movement.qvr.md" }));
+
+    // The publisher orders them from the keyboard; the other fields are kept.
+    await edit.click();
+    await expect(description).toHaveValue("Recorded description.");
+    await expect(description).not.toHaveAttribute("readonly");
+    const choice = page.getByLabel("Add an example");
+    for (const name of ["movement", "charts", "agreement"]) {
+        await choice.selectOption(name);
+        await page.getByRole("button", { name: "Add example" }).press("Enter");
+    }
+    await expect(page.getByLabel("Add an example")).toHaveCount(0);
+    const rows = editor.locator(".qv-example-row code");
+    await expect(rows).toHaveText(["movement", "charts", "agreement"]);
+    const up = page.getByRole("button", { name: "Move up charts" });
+    await up.focus();
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveText(["charts", "movement", "agreement"]);
+    await expect(page.getByRole("button", { name: "Move down charts" })).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: "charts moved to position 1 of 3." })).toBeAttached();
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Move up agreement" }).press("Enter");
+    await expect(rows).toHaveText(["movement", "agreement", "charts"]);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("editor-desktop.png"), fullPage: true });
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Package metadata saved.")).toBeVisible();
+    expect(writes.at(-1).record).toEqual({ $type: METADATA, package: owner.pkg.uri, description: "Recorded description.",
+        tags: [{ label: "Grammar" }], extra: { kept: 1 }, examples: ["movement", "agreement", "charts"] });
+    await expect(titles).toHaveText(["Movement", "Agreement in features", "Charts"]);
+
+    // A name in the record with no file in the release is left out.
+    metadata = { ...metadata, cid: "with-gone", value: { ...metadata.value, examples: ["charts", "gone", "movement"] } };
+    await page.goto(routeFor("0.9.0"));
+    await expect(titles).toHaveText(["Charts", "Movement"]);
+    await titles.first().click();
+    await expect(page.locator(".qv-prose h2").first()).toHaveText("Charts");
+    await expect(titles.first()).toHaveAttribute("aria-current", "page");
+    await expect(titles).toHaveText(["Charts", "Movement"]);
+    await expect(page.getByRole("navigation", { name: "Published modules" }).getByText(/^Example ·/)).toBeHidden();
+    await page.setViewportSize({ width: 375, height: 820 });
+    await expect(examples.locator(".qv-example-summary").first()).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-phone.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // The release's qvr.toml decides both fields, and the editor shows them read-only.
+    await page.goto(routeFor("0.10.0"));
+    await expect(summary).toHaveText("Grammar from the manifest.");
+    await expect(titles).toHaveText(["Movement", "Agreement in features"]);
+    await expect(examples.locator(".qv-example-summary").first()).toHaveText("Wh-movement leaves a trace.");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-desktop.png"), fullPage: true });
+    await edit.click();
+    await expect(description).toHaveValue("Grammar from the manifest.");
+    await expect(description).toHaveAttribute("readonly", "");
+    await expect(page.getByText("Set by package.description in the qvr.toml of grammar 0.10.0. Change it there.")).toBeVisible();
+    await expect(editor.getByText("The qvr.toml of grammar 0.10.0 lists these examples. Change the order there.")).toBeVisible();
+    await expect(editor.locator(".qv-example-row code")).toHaveText(["movement", "agreement"]);
+    await expect(editor.getByRole("button")).toHaveCount(0);
+    await page.setViewportSize({ width: 375, height: 820 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("editor-phone.png"), fullPage: true });
+    await page.getByLabel("Tag label").fill("Syntax");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Package metadata saved.")).toBeVisible();
+    expect(writes.at(-1).record).toEqual({ ...writes[0].record, tags: [{ label: "Syntax" }], examples: ["charts", "gone", "movement"] });
+
+    // The catalog row describes the package by its newest release's qvr.toml.
+    await page.getByRole("link", { name: "All packages" }).click();
+    await expect(page.locator(".qv-publication").filter({ hasText: "grammar" }).first()).toContainText("Grammar from the manifest.");
 });

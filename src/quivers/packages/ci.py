@@ -80,7 +80,13 @@ from quivers.packages.atnames import (
 from quivers.packages.atrepo import JsonObject, JsonValue, RecordRepository
 from quivers.packages.git import GitCache, GitError, run_git
 from quivers.packages.index import IndexEntry
-from quivers.packages.manifest import DEFAULT_INDEX_URL
+from quivers.packages.manifest import (
+    DEFAULT_INDEX_URL,
+    EXAMPLES_DIRECTORY,
+    Manifest,
+    ManifestError,
+    parse_manifest,
+)
 from quivers.packages.release import (
     ReleaseError,
     publish_record,
@@ -674,6 +680,61 @@ def _check_literate(
                 )
 
 
+def _check_examples(
+    root: Path, directory: Path, manifest: Manifest, private: str
+) -> None:
+    """Check a listed set of examples against the package's example files.
+
+    A list in ``package.examples`` names every example the index shows, so a
+    listed example needs its file, and an example file the list omits is
+    refused rather than left out of the index unnoticed. Without a list
+    nothing is checked: the publisher's metadata record, or the files
+    themselves, decide what the index shows.
+    """
+    if manifest.examples is None:
+        return
+    if private != EXAMPLES_DIRECTORY:
+        raise CiError(
+            f"{manifest.name} lists package.examples, which names files in "
+            f"<source>/{manifest.name}/{EXAMPLES_DIRECTORY}/; [layout].private "
+            f"is {private!r}, so those files would be published modules"
+        )
+    folder = directory / manifest.source / manifest.name / EXAMPLES_DIRECTORY
+    files = (
+        {
+            path.name.removesuffix(".qvr.md")
+            for path in folder.glob("*.qvr.md")
+            if path.is_file()
+        }
+        if folder.is_dir()
+        else set()
+    )
+    where = folder.relative_to(root)
+    missing = [name for name in manifest.examples if name not in files]
+    if missing:
+        raise CiError(
+            f"{manifest.name} lists examples with no file in {where}: "
+            + ", ".join(f"{name}.qvr.md" for name in missing)
+        )
+    unlisted = sorted(files - set(manifest.examples))
+    if unlisted:
+        raise CiError(
+            f"{manifest.name}'s package.examples omits examples in {where}: "
+            + ", ".join(f"{name}.qvr.md" for name in unlisted)
+            + "; list each where it belongs, or move it out of the directory"
+        )
+
+
+def _check_manifest(root: Path, directory: Path, config: CiConfig) -> None:
+    """Parse a member's manifest as a build would, and check its examples."""
+    path = directory / "qvr.toml"
+    try:
+        manifest = parse_manifest(path.read_text(encoding="utf-8"), where=str(path))
+    except ManifestError as error:
+        raise CiError(str(error)) from error
+    _check_examples(root, directory, manifest, config.layout.private)
+
+
 def _manifest(directory: Path) -> TomlTable:
     return _read_toml(directory / "qvr.toml")
 
@@ -745,7 +806,11 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     ``config.layout.directory`` whose name is the package name; a single
     package is the root. Each must have a stable version, public modules
     equal to its literate files outside its private directory, no plain
-    ``.qvr`` sources, and relative links that resolve inside it.
+    ``.qvr`` sources, relative links that resolve inside it, and a manifest
+    `parse_manifest` accepts. A manifest that lists ``package.examples``
+    needs a file for each listed example, ``<source>/<name>/examples/
+    <example>.qvr.md``, and may leave no example file of that directory
+    unlisted.
 
     Parameters
     ----------
@@ -766,7 +831,9 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     """
     root = root.resolve()
     if not config.workspace:
-        return (_member(root, root, _manifest(root), config),)
+        single = _member(root, root, _manifest(root), config)
+        _check_manifest(root, root, config)
+        return (single,)
     workspace = _read_toml(root / WORKSPACE_MANIFEST)
     paths = _texts(
         _table(workspace.get("workspace"), f"{WORKSPACE_MANIFEST} [workspace]"),
@@ -792,6 +859,7 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
             )
         if member.name in members:
             raise CiError(f"{WORKSPACE_MANIFEST} lists {member.name} twice")
+        _check_manifest(root, directory, config)
         members[member.name] = member
     return tuple(members.values())
 

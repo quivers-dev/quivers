@@ -885,16 +885,23 @@ def _metadata_main(args: argparse.Namespace) -> int:
         raise PackageIndexError(
             "--clear-tags cannot be combined with --tag or --grounded-tag"
         )
+    if args.clear_examples and args.example:
+        raise PackageIndexError("--clear-examples cannot be combined with --example")
     tags = None
     if args.clear_tags or args.tag or args.grounded_tag:
         tags = [(label, None) for label in args.tag or ()]
         tags.extend((label, uri) for label, uri in args.grounded_tag or ())
+    examples = None
+    if args.clear_examples or args.example:
+        examples = tuple(args.example or ())
     uri = write_package_metadata(
         connect_owned_repository(None),
         args.name,
         description=args.description,
         tags=tags,
+        cache=_cache(Path.cwd()),
         source=args.source,
+        examples=examples,
     )
     print(f"updated {args.name} metadata at {uri}")
     return 0

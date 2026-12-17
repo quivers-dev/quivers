@@ -281,6 +281,7 @@ def test_consolidating_the_grammar_packages(
             name,
             description=None,
             tags=None,
+            cache=cache_at(tmp_path, "metadata"),
             source=DEVELOPED_IN,
         )
         assert network.value(ALICE, METADATA_COLLECTION, name)["source"] == DEVELOPED_IN

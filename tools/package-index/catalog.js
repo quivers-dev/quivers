@@ -182,6 +182,20 @@ export function packageTopicURI(value) {
     return !/\s/u.test(target) && (url || (at && at[2] !== "." && at[2] !== "..")) ? target : undefined;
 }
 
+// An example is <source>/<package>/examples/<name>.qvr.md. A list from a
+// manifest or a metadata record keeps its order; a name that is not an
+// identifier, or repeats, is dropped rather than read.
+export const EXAMPLE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+export const EXAMPLE_LIMIT = 64;
+export function exampleNames(value) {
+    if (!Array.isArray(value)) return null;
+    return [...new Set(value.filter(name => typeof name === "string" && EXAMPLE.test(name)))].slice(0, EXAMPLE_LIMIT);
+}
+
+export function catalogDescription(value) {
+    return line(value, 640);
+}
+
 export function metadataFields(value) {
     const tags = [];
     const seen = new Set();
@@ -197,6 +211,9 @@ export function metadataFields(value) {
     const source = publicURL(line(value.source, 2048));
     const fields = { description: line(value.description, 640), tags };
     if (source && !source.search && !source.hash) fields.source = source.href;
+    // An empty list leaves the order to the release's files.
+    const examples = exampleNames(value.examples);
+    if (examples?.length) fields.examples = examples;
     return fields;
 }
 
@@ -258,8 +275,7 @@ export function publications(did, packages, releases, yanks, metadata = []) {
         owner.versions.push({
             version: v.version, name: v.name, git: v.git, commit: v.commit, uri, cid,
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
-            documentation: publicURL(v.documentation)?.href,
-            description: typeof v.description === "string" ? v.description.slice(0, 1024) : "", dependencies, data: dataPins(v.data),
+            documentation: publicURL(v.documentation)?.href, dependencies, data: dataPins(v.data),
             modules: [...new Set(modules)].sort(), pins, yanked: unavailable.get(uri) === cid,
         });
     }

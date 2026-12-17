@@ -1416,31 +1416,31 @@ test "only the counting semiring distinguishes the two derivations" [numbers=flo
     assert report.ok and report.counts()["passed"] == 1, report.modules[0].to_data()
 
 
+def _metadata_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, repo: atrepo.RecordRepository
+) -> None:
+    """Run ``qvr metadata`` as the publisher, outside any package."""
+    outside = tmp_path / "outside"
+    outside.mkdir(exist_ok=True)
+    monkeypatch.chdir(outside)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
+
+
 def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
     network: FakeNetwork,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    from quivers.packages.atindex import package_record
     from quivers.packages.atnames import METADATA_COLLECTION
 
     repo = network.repository(ALICE)
-    identity = repo.create_record(
-        PACKAGE_COLLECTION,
-        "worlds",
-        package_record("worlds", "https://git.test/worlds"),
-    )
-    # A version record reduced to what the metadata edit reads: written
-    # around the lexicon check, as a stand-in for a published version.
-    network.put(
-        ALICE,
-        COLLECTION,
-        "worlds:1.0.0",
-        {"name": "worlds", "package": {"uri": WORLDS_URI, "cid": identity.cid}},
-    )
+    _publish_worlds(network, tmp_path)
+    identity = repo.get_record(PACKAGE_COLLECTION, "worlds")
     release = repo.get_record(COLLECTION, "worlds:1.0.0")
-    assert release is not None
-    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
+    assert identity is not None and release is not None
+    _metadata_cli(monkeypatch, tmp_path, repo)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -1487,9 +1487,110 @@ def test_package_metadata_edit_preserves_version_refs_and_unedited_fields(
         repo.put_record(METADATA_COLLECTION, "worlds", new, swap_record=identity.cid)
 
 
+EXAMPLE_PAGE = "# {title}\n\nThe {title} example.\n"
+
+
+def _publish_with_examples(
+    network: FakeNetwork,
+    tmp_path: Path,
+    version: str,
+    examples: tuple[str, ...],
+    *,
+    keys: str = "",
+) -> None:
+    working = tmp_path / "catalog-src"
+    manifest = package_manifest("worlds", version, modules=("worlds.boolean",))
+    if keys:
+        manifest = manifest.replace(
+            f'version = "{version}"\n', f'version = "{version}"\n{keys}', 1
+        )
+    write_package(working, manifest, {"worlds.boolean": WORLDS})
+    folder = working / "worlds" / "examples"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in examples:
+        (folder / f"{name}.qvr.md").write_text(
+            EXAMPLE_PAGE.format(title=name), encoding="utf-8"
+        )
+    commit_all(working, f"worlds {version}", tag=f"v{version}")
+    bare = tmp_path / "catalog.git"
+    if bare.exists():
+        push(working, bare)
+        url = bare.resolve().as_uri()
+    else:
+        url = bare_clone(working, bare)
+    publish_record(
+        f"at://{ALICE}",
+        url,
+        f"v{version}",
+        cache_at(tmp_path, "catalog-publisher"),
+        repository=network.repository(ALICE),
+    )
+
+
+def test_package_metadata_examples_follow_the_shown_release(
+    network: FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    from quivers.packages.atnames import METADATA_COLLECTION
+
+    repo = network.repository(ALICE)
+    _publish_with_examples(network, tmp_path, "1.0.0", ("questions", "answers"))
+    _metadata_cli(monkeypatch, tmp_path, repo)
+
+    def metadata(*arguments: str) -> int:
+        monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", *arguments])
+        return main()
+
+    def refused(message: str, *arguments: str) -> None:
+        capsys.readouterr()
+        assert metadata(*arguments) == 1
+        assert message in capsys.readouterr().err
+
+    assert metadata("--example", "answers", "--example", "questions") == 0
+    record = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert record["examples"] == ["answers", "questions"]
+    assert_valid(METADATA_COLLECTION, record)
+    refused("worlds 1.0.0 has no example charts", "--example", "charts")
+    refused("is not an example name", "--example", "2nd")
+    refused("lists 'answers' twice", "--example", "answers", "--example", "answers")
+    refused("cannot be combined", "--example", "answers", "--clear-examples")
+    assert metadata("--description", "Finite worlds.", "--tag", "logic") == 0
+    record = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert record["examples"] == ["answers", "questions"]
+    assert metadata("--clear-examples") == 0
+    record = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert "examples" not in record
+    assert record["description"] == "Finite worlds."
+    assert record["tags"] == [{"label": "logic"}]
+
+    # A release whose manifest sets the fields decides them; the record keeps
+    # its own values and its other fields stay editable.
+    monkeypatch.setattr(
+        "quivers.packages._runtime.runtime_version", lambda: Version.parse("0.91.0")
+    )
+    _publish_with_examples(
+        network,
+        tmp_path,
+        "1.0.1",
+        ("questions", "answers"),
+        keys='description = "Worlds from the manifest."\n'
+        'examples = ["questions", "answers"]\nquivers = ">=0.91"\n',
+    )
+    refused("worlds 1.0.1 sets its description in qvr.toml", "--description", "No.")
+    refused("worlds 1.0.1 lists its examples in qvr.toml", "--example", "answers")
+    refused("worlds 1.0.1 lists its examples in qvr.toml", "--clear-examples")
+    assert metadata("--tag", "worlds") == 0
+    record = network.value(ALICE, METADATA_COLLECTION, "worlds")
+    assert record["description"] == "Finite worlds."
+    assert record["tags"] == [{"label": "worlds"}]
+
+
 def test_package_metadata_records_the_current_source(
     network: FakeNetwork,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     repo = network.repository(ALICE)
     identity = repo.create_record(
@@ -1503,7 +1604,7 @@ def test_package_metadata_records_the_current_source(
         "worlds:1.0.0",
         {"name": "worlds", "package": {"uri": WORLDS_URI, "cid": identity.cid}},
     )
-    monkeypatch.setattr("quivers.cli.packages.connect_owned_repository", lambda _: repo)
+    _metadata_cli(monkeypatch, tmp_path, repo)
     moved = "https://example.org/lab/worlds.git"
     monkeypatch.setattr(sys, "argv", ["qvr", "metadata", "worlds", "--source", moved])
     assert main() == 0
@@ -1517,10 +1618,17 @@ def test_package_metadata_records_the_current_source(
     for refused in ("javascript:alert(1)", "lab/worlds", "https://a.test/x\ny"):
         with pytest.raises(PackageIndexError, match="source"):
             write_package_metadata(
-                repo, "worlds", description=None, tags=None, source=refused
+                repo,
+                "worlds",
+                description=None,
+                tags=None,
+                cache=cache_at(tmp_path),
+                source=refused,
             )
     with pytest.raises(PackageIndexError, match="a source"):
-        write_package_metadata(repo, "worlds", description=None, tags=None)
+        write_package_metadata(
+            repo, "worlds", description=None, tags=None, cache=cache_at(tmp_path)
+        )
 
 
 @pytest.mark.parametrize(
@@ -1534,6 +1642,7 @@ def test_package_metadata_records_the_current_source(
 def test_package_metadata_rejects_unsafe_or_handle_based_tag_uris(
     network: FakeNetwork,
     uri: str,
+    tmp_path: Path,
 ) -> None:
     from quivers.packages.metadata import write_package_metadata
 
@@ -1541,7 +1650,13 @@ def test_package_metadata_rejects_unsafe_or_handle_based_tag_uris(
     with pytest.raises(
         PackageIndexError, match="HTTPS concept URL or a DID-based AT URI"
     ):
-        write_package_metadata(repo, "worlds", description=None, tags=[("Topic", uri)])
+        write_package_metadata(
+            repo,
+            "worlds",
+            description=None,
+            tags=[("Topic", uri)],
+            cache=cache_at(tmp_path),
+        )
 
 
 def test_publish_workspace_reads_public_member_pins_and_retries(

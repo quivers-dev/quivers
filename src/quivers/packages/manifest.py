@@ -5,8 +5,11 @@ A package is a directory with a ``qvr.toml`` manifest::
     [package]
     name = "discourse"
     version = "1.2.0"
+    description = "Discourse scoring over possible worlds."
     modules = ["discourse.score", "discourse.model"]
     source = "src"
+    examples = ["questions", "answers"]
+    quivers = ">=0.91"
 
     [holes]
     Worlds = { default = "worlds.boolean" }
@@ -33,7 +36,11 @@ A package is a directory with a ``qvr.toml`` manifest::
 The package's name is the first segment of every module path it provides,
 so the modules of two packages never share a path. ``modules`` lists the
 modules other packages may import; the package's other modules are private
-to it. ``holes`` lists the package's holes (declared in its modules with
+to it. ``description`` is a single line the package index shows, and
+``examples`` lists, in the order a reader should take them, the literate
+examples ``<source>/<name>/examples/<example>.qvr.md`` it links beside the
+modules; a manifest that sets either requires `CATALOG_RELEASE` or later in
+``quivers``, since earlier releases refuse the keys. ``holes`` lists the package's holes (declared in its modules with
 ``hole P : S``) and the module that fills each when a dependent links none.
 ``links`` fills holes for builds of this package. A dependency comes from a
 directory (``path``), a git repository (``git``, at ``rev``: a commit, a tag,
@@ -76,14 +83,15 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 
 import didactic.api as dx
 
 from quivers.dsl.modules.identity import parse_module_path
-from quivers.packages._runtime import constraint
+from quivers.packages._runtime import constraint, excludes_before
 from quivers.packages.atnames import SCHEME, is_actor, parse_package_reference
 from quivers.packages.versions import Version, VersionError, parse_requirement
 
@@ -109,6 +117,23 @@ _RECORD_URI = re.compile(
     r"/[A-Za-z0-9._:~-]{1,512}"
 )
 _COMMIT = re.compile(r"[0-9a-f]{64}")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+DESCRIPTION_BYTES = 640
+"""The most UTF-8 bytes of a package's description, in its manifest or record."""
+
+EXAMPLES_LIMIT = 64
+"""The most examples a package lists, in its manifest or record."""
+
+EXAMPLE_NAME_BYTES = 128
+"""The most bytes of one example's name."""
+
+EXAMPLES_DIRECTORY = "examples"
+"""The directory, under ``<source>/<name>``, that holds a package's examples."""
+
+CATALOG_RELEASE = Version.parse("0.91.0")
+"""The first Quivers release that reads ``package.description`` and
+``package.examples``; earlier releases refuse a manifest that sets either."""
 
 type TomlValue = str | int | float | bool | list[TomlValue] | dict[str, TomlValue]
 """A value of a parsed TOML document."""
@@ -382,10 +407,19 @@ class Manifest(dx.Model):
         Modules excluded by the feature selection.
     workspaces : tuple[WorkspaceDependency, ...]
         The workspace dependencies, by label.
+    description : str
+        The single-line description the package index shows, or the empty
+        string when the manifest sets none.
+    examples : tuple[str, ...] | None
+        The literate examples, in reading order, each the name of
+        ``<source>/<name>/examples/<example>.qvr.md``; ``None`` when the
+        manifest lists none, so that the publisher's metadata record may.
     """
 
     name: str
     version: Version
+    description: str = ""
+    examples: tuple[str, ...] | None = None
     modules: tuple[str, ...] = ()
     source: str = "."
     holes: tuple[HoleSpec, ...] = ()
@@ -558,6 +592,109 @@ def _refuse_unknown(
             + "; the keys are "
             + ", ".join(allowed)
         )
+
+
+def single_line(text: str, *, limit: int) -> str:
+    """Check a single line of plain text, as the index displays it.
+
+    Parameters
+    ----------
+    text : str
+        The text.
+    limit : int
+        The most UTF-8 bytes it may have.
+
+    Returns
+    -------
+    str
+        The text without surrounding whitespace.
+
+    Raises
+    ------
+    ValueError
+        If it is longer, or holds a control character or a line or paragraph
+        separator.
+    """
+    if len(text.encode()) > limit or any(
+        unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in text
+    ):
+        raise ValueError(f"must be a single line of at most {limit} bytes")
+    return text.strip()
+
+
+def example_names(names: Sequence[str]) -> tuple[str, ...]:
+    """Check a list of example names.
+
+    Parameters
+    ----------
+    names : Sequence[str]
+        The names, in reading order.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names, in the same order.
+
+    Raises
+    ------
+    ValueError
+        If there are more than `EXAMPLES_LIMIT`, one is not an identifier
+        (letters, digits, and underscores, not starting with a digit) of at
+        most `EXAMPLE_NAME_BYTES` bytes, or one repeats.
+    """
+    if len(names) > EXAMPLES_LIMIT:
+        raise ValueError(f"lists more than {EXAMPLES_LIMIT} examples")
+    seen: set[str] = set()
+    for name in names:
+        if not _IDENTIFIER.fullmatch(name) or len(name) > EXAMPLE_NAME_BYTES:
+            raise ValueError(
+                f"{name!r} is not an example name: an identifier of at most "
+                f"{EXAMPLE_NAME_BYTES} letters, digits, and underscores, naming "
+                f"{EXAMPLES_DIRECTORY}/<name>.qvr.md"
+            )
+        if name in seen:
+            raise ValueError(f"lists {name!r} twice")
+        seen.add(name)
+    return tuple(names)
+
+
+def _catalog(
+    package: Mapping[str, TomlValue], quivers: str, where: str
+) -> tuple[str, tuple[str, ...] | None]:
+    """Read ``package.description`` and ``package.examples``."""
+    description = ""
+    if "description" in package:
+        text = _string(package, "description", where)
+        try:
+            description = single_line(text, limit=DESCRIPTION_BYTES)
+        except ValueError as error:
+            raise ManifestError(f"{where}.description {error}") from error
+        if not description:
+            raise ManifestError(
+                f"{where}.description is empty; omit the key to leave the "
+                "description to the publisher's metadata record"
+            )
+    examples: tuple[str, ...] | None = None
+    if "examples" in package:
+        value = package["examples"]
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) for item in value
+        ):
+            raise ManifestError(f"{where}.examples must be a list of example names")
+        try:
+            examples = example_names([item for item in value if isinstance(item, str)])
+        except ValueError as error:
+            raise ManifestError(f"{where}.examples {error}") from error
+    keys = [key for key in ("description", "examples") if key in package]
+    if keys and not excludes_before(quivers, CATALOG_RELEASE):
+        floor = f"{CATALOG_RELEASE.major}.{CATALOG_RELEASE.minor}"
+        raise ManifestError(
+            f"{where}.{keys[0]} needs package.quivers to require Quivers "
+            f"{CATALOG_RELEASE.render()} or later (for instance quivers = "
+            f'">={floor}"), since earlier releases refuse the key and the '
+            "constraint lets them say so"
+        )
+    return description, examples
 
 
 def _module_path(text: str, where: str) -> str:
@@ -803,8 +940,11 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
     ------
     ManifestError
         If the text is not TOML, a key is unknown or mistyped, a name is not
-        a package name, a module is outside the package's namespace, or a
-        dependency names an undeclared index.
+        a package name, a module is outside the package's namespace, a
+        dependency names an undeclared index, the description is not one
+        nonempty line of at most `DESCRIPTION_BYTES` bytes, an example name
+        is not an identifier or repeats, or the manifest sets a description
+        or examples without requiring `CATALOG_RELEASE` in ``quivers``.
     """
     try:
         document: dict[str, TomlValue] = tomllib.loads(text)
@@ -829,7 +969,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         raise ManifestError(f"{where}: a manifest needs a [package] table")
     _refuse_unknown(
         package,
-        ("name", "version", "modules", "source", "quivers"),
+        ("name", "version", "description", "modules", "source", "examples", "quivers"),
         f"{where}: package",
     )
     try:
@@ -840,6 +980,7 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         )
     except VersionError as error:
         raise ManifestError(f"{where}: package.quivers: {error}") from error
+    description, examples = _catalog(package, quivers, f"{where}: package")
     name = _string(package, "name", f"{where}: package")
     if not _NAME.fullmatch(name):
         raise ManifestError(
@@ -934,6 +1075,8 @@ def parse_manifest(text: str, *, where: str = MANIFEST_NAME) -> Manifest:
         name=name,
         version=version,
         quivers=quivers,
+        description=description,
+        examples=examples,
         modules=tuple(sorted(modules)),
         source=Path(source).as_posix(),
         holes=tuple(holes),
@@ -1232,10 +1375,15 @@ def with_member_workspaces(manifest: Manifest, directory: Path) -> Manifest:
 
 
 __all__ = [
+    "CATALOG_RELEASE",
+    "DESCRIPTION_BYTES",
     "DataSource",
     "DataSpec",
     "Dependency",
     "DependencySource",
+    "EXAMPLES_DIRECTORY",
+    "EXAMPLES_LIMIT",
+    "EXAMPLE_NAME_BYTES",
     "FileData",
     "GitSource",
     "HoleSpec",
@@ -1253,6 +1401,7 @@ __all__ = [
     "WORKSPACE_MANIFEST_NAME",
     "WorkspaceDependency",
     "WorkspaceManifest",
+    "example_names",
     "find_package_root",
     "find_workspace_root",
     "inherit_workspaces",
@@ -1261,5 +1410,6 @@ __all__ = [
     "read_manifest",
     "read_member_manifest",
     "read_workspace_manifest",
+    "single_line",
     "with_member_workspaces",
 ]
