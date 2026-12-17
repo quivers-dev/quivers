@@ -26,6 +26,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - The classical fourth-order Runge–Kutta (RK4) solver can combine the four stage derivatives in a single reverse-mode update when the step widths are fixed. Small adaptive CPU solves on one- or two-element tensors can call the compiled field directly when neither forward- nor reverse-mode differentiation is active.
 - On x86-64 Linux, compatible builds select an AVX2 loop for squared products of real tables when the processor supports it. Both loops round the product before squaring and use PyTorch to compute the mean.
 - For a fully observed second-order autoregressive (AR(2)) series on the CPU, `ArmaSeries` builds the three Yule–Walker equations for the initial covariance without indexed writes. Replay preserves the order in which the coefficient and scale gradients accumulate.
+- On the CPU, `segment_sum` can add contiguous real vector entries directly to their destination segments when gradients are disabled. Quivers checks the segment IDs before the additions and preserves input order.
 - Sign-flip tests of maximum cluster mass compute the t statistic with the checked program's tensor operations before identifying clusters. This keeps the statistic at each node consistent across the checked and native paths, including when positive and negative values nearly cancel. Forward-mode differentiation retains the checked path.
 
 ## [0.90.0] - 2026-12-16
