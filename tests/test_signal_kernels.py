@@ -13,6 +13,7 @@ import pytest
 import scipy.signal as ss
 import torch
 
+from quivers._traced import TracedGraph, trace
 from quivers.core import signal as S
 
 _RNG = np.random.default_rng(20261215)
@@ -347,6 +348,42 @@ def test_lfilter_gradients_in_signal_coefficients_and_state(complex_):
     )
     assert torch.autograd.gradgradcheck(
         lambda b, a, x, zi: S.lfilter(b, a, x, -1, zi), (b, a, _short(complex_), zi)
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_fixed_vector_filter_matches_rows_and_their_adjoint(dtype):
+    b, a = _t(_LOW_B).to(dtype), _t(_LOW_A).to(dtype)
+    x = _t(_X[0, 0]).to(dtype)[::3].requires_grad_()
+    assert not x.is_contiguous()
+    actual = S.lfilter(b, a, x)
+    expected = S.lfilter(b, a, x[None])[0]
+    assert torch.equal(actual, expected)
+    with torch.no_grad():
+        assert torch.equal(S.lfilter(b, a, x), expected)
+    gradients = []
+    for output in (actual, expected):
+        (first,) = torch.autograd.grad(output.square().sum(), x, create_graph=True)
+        (second,) = torch.autograd.grad(first.sum(), x)
+        gradients.append((first, second))
+    torch.testing.assert_close(*gradients, rtol=0, atol=0)
+
+
+def test_vector_filter_replay_can_differentiate_the_coefficients():
+    b, a, x = _t(_LOW_B), _t(_LOW_A), _t(_X[0, 0], True)
+    _, graph = trace(S.lfilter, (b, a, x))
+    assert isinstance(graph, TracedGraph)
+    b = (b * 1.25).requires_grad_()
+    a = (a * 1.5).requires_grad_()
+    actual = graph.replay((b, a, x))
+    assert isinstance(actual, torch.Tensor)
+    expected = S.lfilter(b, a, x[None])[0]
+    assert torch.equal(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.square().sum(), (b, a, x)),
+        torch.autograd.grad(expected.square().sum(), (b, a, x)),
+        rtol=0,
+        atol=0,
     )
 
 

@@ -47,7 +47,7 @@ import torch
 from torch._C._functorch import is_functorch_wrapped_tensor
 
 from quivers._lazy import lazy_module
-from quivers._positions import demand, lift
+from quivers._positions import demand, evaluating, lift
 from quivers._traced import opaque_call
 from quivers.core.exact import RationalTensor
 
@@ -1308,18 +1308,25 @@ def _recursion(
     Parameters
     ----------
     b, a : torch.Tensor
-        ``(1, n)`` coefficients shared by every row, or ``(R, n)`` one
-        filter per row, ``a[:, 0] == 1``.
+        Normalized coefficients, one shared row or one per signal.
+        For a single vector these are vectors too.
     rows : torch.Tensor
-        ``(R, T)`` samples.
+        ``(R, T)`` samples, or one real CPU vector with two fixed
+        coefficient vectors and no initial state.
     initial : torch.Tensor or None
         ``(R, n - 1)`` initial states, or ``None`` for rest.
 
     Returns
     -------
     torch.Tensor
-        ``(R, T)`` outputs, on the rows' device and of their dtype.
+        Outputs with the shape, device and dtype of ``rows``.
     """
+    if rows.ndim == 1:
+        # One real CPU signal starting at rest. SciPy can read the
+        # vectors directly, including a strided signal.
+        return torch.from_numpy(
+            scipy_signal.lfilter(b.numpy(), a.numpy(), rows.numpy())
+        )
     samples = _host(rows)
     states = None if initial is None else _host(initial)
     numerators, denominators = _host(b), _host(a)
@@ -1383,16 +1390,17 @@ class _RecursiveFilter(torch.autograd.Function):
         ctx : FunctionCtx
             The autograd context.
         b, a : torch.Tensor
-            ``(1, n)`` or ``(R, n)`` coefficients, ``a[:, 0] == 1``.
+            Normalized coefficient rows or two fixed real vectors.
         rows : torch.Tensor
-            ``(R, T)`` samples.
+            ``(R, T)`` samples, or one real CPU vector at rest when
+            both coefficients are fixed vectors.
         initial : torch.Tensor or None
             ``(R, n - 1)`` initial states, or ``None`` for rest.
 
         Returns
         -------
         torch.Tensor
-            ``(R, T)`` outputs.
+            Outputs with the shape of ``rows``.
         """
         out = _recursion(b, a, rows, initial)
         ctx.save_for_backward(b, a, rows, out)
@@ -1425,8 +1433,13 @@ class _RecursiveFilter(torch.autograd.Function):
         (grad,) = grad_outputs
         b, a, rows, out = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
         needs_b, needs_a, needs_rows, needs_initial = ctx.needs_input_grad  # pyright: ignore[reportAttributeAccessIssue]
-        order = b.shape[-1]
         reversed_grad = grad.flip(-1)
+        if grad.ndim == 1:
+            # The adjoint of a real filter at rest runs the same filter
+            # in reverse time. Keep that call differentiable when needed.
+            adjoint = _filter_vector(b, a, reversed_grad)
+            return None, None, adjoint.flip(-1), None
+        order = b.shape[-1]
         grad_b = grad_a = grad_rows = grad_initial = None
         if needs_rows:
             grad_rows = _recursive_filter(b.conj(), a.conj(), reversed_grad, None).flip(
@@ -1448,6 +1461,37 @@ class _RecursiveFilter(torch.autograd.Function):
             if needs_initial:
                 grad_initial = adjoint[..., : order - 1]
         return grad_b, grad_a, grad_rows, grad_initial
+
+
+def _filter_vector(
+    b: torch.Tensor, a: torch.Tensor, signal: torch.Tensor
+) -> torch.Tensor:
+    """Filter one real CPU signal at rest, retaining the adjoint if needed.
+
+    Parameters
+    ----------
+    b, a : torch.Tensor
+        Normalized numerator and denominator vectors.
+    signal : torch.Tensor
+        The sample vector.
+
+    Returns
+    -------
+    torch.Tensor
+        Filtered samples.
+    """
+    # A replay can run under forward AD. Use the ordinary row path
+    # whenever the fixed-coefficient adjoint does not apply.
+    if (
+        b.requires_grad
+        or a.requires_grad
+        or torch.autograd.forward_ad._current_level >= 0
+        or evaluating()
+    ):
+        return _recursive_filter(b[None], a[None], signal[None], None)[0]
+    if torch.is_grad_enabled() and signal.requires_grad:
+        return cast("torch.Tensor", _RecursiveFilter.apply(b, a, signal, None))
+    return _recursion(b, a, signal, None)
 
 
 def _recursive_filter(
@@ -1607,6 +1651,23 @@ def _filter_last(
     order = b.shape[-1] - 1
     dtype = _dtype_of(b, moved) if initial is None else _dtype_of(b, moved, initial)
     b, a, moved = b.to(dtype), a.to(dtype), moved.to(dtype)
+    if (
+        initial is None
+        and order > 0
+        and moved.ndim == b.ndim == a.ndim == 1
+        and dtype in (torch.float32, torch.float64)
+        and type(moved) is type(b) is type(a) is torch.Tensor
+        and b.device.type == a.device.type == moved.device.type == "cpu"
+        and moved.numel() > 0
+        and not evaluating()
+        and all(
+            value.layout == torch.strided
+            and not value.is_neg()
+            and not is_functorch_wrapped_tensor(value)
+            for value in (moved, b, a)
+        )
+    ):
+        return opaque_call(_filter_vector, b, a, moved)
     if initial is not None and initial.shape[-1] != order:
         raise SignalError(
             f"the initial state has {initial.shape[-1]} entries; this filter has "
