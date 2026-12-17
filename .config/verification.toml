@@ -25,7 +25,9 @@ files = [
     "tests/test_ordinal_primitive_renderers.py",
     "tests/test_qiec_fixture_corpus.py",
 ]
-jobs = 2
+# Limit the number of compilers and renderers sharing one runner.
+jobs = 4
+workers = 2
 tools = "languages"
 
 # Keep long-running library workers on shorter hosted runner jobs.
