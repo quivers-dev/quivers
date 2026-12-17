@@ -12,6 +12,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Changed
 
+- The performance target remains 1.05 times the reference runtime. Continuous integration (CI) warns when the lower bound of the 99.9% interval for the runtime ratio exceeds 1.05 but is at most 1.10. A lower bound above 1.10, a correctness failure or a missing required job blocks the release.
+- CI assigns tests to jobs using updated hosted timings. Each transpilation backend measures its own column of the support matrix. The coverage check assembles those measurements and compares the full page with the published version.
 - `lower_qiec_ir(module)` returns an `IRQiecCheckedModule`. Read its `module` to inspect or execute the original checked Quivers Indexed Effect Core (QIEC) graph. Use `project_for_target(module, discharged, target)` for the renderer's `IRQiecModule`.
 - `Lower.forward(..., optimize=False)` returns a plan with empty inputs and body and with `module=None`. Call `plan.checked_module()` to recover the checked graph, including any recorded gap in program elaboration. With `optimize=True`, `plan.module` holds the renderer's projection and `plan.checked_module()` still recovers the original graph. QVR source requires no changes.
 
