@@ -15,7 +15,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - A stable checked graph retains its structures, handlers, and computation dependencies through a JSON round trip. Decoding checks that each program entry refers to the right computation and effect instances.
 - Target planning checks the dependencies of the selected program, including calls in handler clauses. A deduction outside its scope no longer prevents the target from rendering the program. A reachable deduction that the target cannot implement yields a diagnostic before rendering.
-- Forward sampling checks a scalar folded Normal draw for zero directly. Repeated draws over one input row can reuse a shared sample layout when the host data require no value checks. Replaying a draw skips redundant broadcasts and uses the corresponding PyTorch bindings for common tensor operations. The replay rechecks the location of a Normal draw and restores the random stream when a check changes the execution path.
+- Forward sampling checks a scalar folded Normal draw for zero directly. Repeated draws over one input row can reuse a shared sample layout when the host data require no value checks. Replaying a draw skips redundant broadcasts and uses the corresponding PyTorch bindings for common tensor operations. A single minimum can establish that every scale in a mapped draw is positive. If this check fails, Quivers checks the individual entries to identify the first invalid position. A change in the execution path restores the random stream before replay.
 - Stochastic variational inference (SVI) replays the recorded objective and its backward pass in inference mode. The optimizer receives ordinary gradient tensors that it can update in place.
 
 ## [0.90.0] - 2026-12-16

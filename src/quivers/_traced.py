@@ -135,6 +135,8 @@ _DRAW_BINDINGS: dict[OpOverload, Callable[..., object]] = {
     torch.ops.aten.abs.default: torch.abs,
     torch.ops.aten.count_nonzero.default: torch.count_nonzero,
     torch.ops.aten.amin.default: torch.amin,
+    torch.ops.aten.equal.default: torch.equal,
+    torch.ops.aten.gt.Tensor: torch.gt,
     torch.ops.aten.unsqueeze.default: torch.unsqueeze,
     torch.ops.aten.squeeze.dims: torch.squeeze,
     torch.ops.aten.view.default: torch.Tensor.view,

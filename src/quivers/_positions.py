@@ -1853,6 +1853,40 @@ def _beneath() -> Iterator[None]:
         _FRAME.reset(token)
 
 
+def _bulk_minimum(value: torch.Tensor) -> torch.Tensor | None:
+    """Read the minimum beneath a single implicit CPU position axis."""
+    frame = _owner(value)
+    if (
+        frame is None
+        or frame.explicit
+        or frame.parent is not None
+        or maybe_current_level() != frame.level
+    ):
+        return None
+    entries, _ = _unwrap_batched(value, frame.level)
+    if (
+        type(entries) is torch.Tensor
+        and entries.device.type == "cpu"
+        and entries.dtype in (torch.float32, torch.float64)
+        and entries.is_contiguous()
+        and entries.numel() >= 1024
+    ):
+        with _beneath():
+            if maybe_current_level() is None:
+                return entries.detach().amin()
+    return None
+
+
+def mapped_positive(value: torch.Tensor) -> bool:
+    """Certify all entries at once, leaving failed checks to the per-position path."""
+    minimum = _bulk_minimum(value)
+    if minimum is None:
+        return False
+    with _beneath():
+        zero = torch.zeros((), dtype=minimum.dtype, device=minimum.device)
+        return bool(minimum > zero)
+
+
 def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bool:
     """Check an extended-real parameter at its implicit mapped positions.
 
@@ -1872,20 +1906,11 @@ def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bo
     frame = _owner(value)
     if frame is None or frame.explicit:
         return False
-    if frame.parent is None and maybe_current_level() == frame.level:
-        entries, _ = _unwrap_batched(value, frame.level)
-        if (
-            type(entries) is torch.Tensor
-            and entries.device.type == "cpu"
-            and entries.dtype in (torch.float32, torch.float64)
-            and entries.is_contiguous()
-            and entries.numel() >= 1024
-        ):
-            with _beneath():
-                if maybe_current_level() is None:
-                    minimum = entries.detach().amin()
-                    if bool(minimum == minimum):
-                        return True
+    minimum = _bulk_minimum(value)
+    if minimum is not None:
+        with _beneath():
+            if torch.equal(minimum, minimum):
+                return True
     # A failed bulk check still reads each position, including after replay.
     minimum = value.detach().amin()
     reject_unless(minimum == minimum, error)
@@ -1925,7 +1950,13 @@ def _distribution_beneath(
         if isinstance(value, torch.Tensor):
             physical, axis = _unwrap_batched(value, frame.level)
             if axis is not None:
-                parameters[name] = physical.movedim(axis, 0)
+                parameters[name] = (
+                    physical
+                    if axis == 0
+                    and type(distribution) is Normal
+                    and type(physical) is torch.Tensor
+                    else physical.movedim(axis, 0)
+                )
                 varies = True
         elif isinstance(value, Distribution):
             nested[name] = (_distribution_beneath(value, frame),)
@@ -1993,10 +2024,17 @@ def rsample_distribution(
         The pathwise draws at the distribution's sample layout.
     """
     sampler = distribution.rsample
-    if (
-        type(distribution) is Normal
-        and getattr(sampler, "__func__", None) is _NORMAL_RSAMPLE
+    function = getattr(sampler, "__func__", None)
+    if type(distribution) is Normal and (
+        function is _NORMAL_RSAMPLE
+        or (
+            _FRAME.get() is None
+            and maybe_current_level() is None
+            and getattr(function, _BENEATH, None) is _NORMAL_RSAMPLE
+        )
     ):
+        # A restriction can call this helper beneath its own mapping,
+        # where the installed routing wrapper would call the stock sampler.
         return _draw_stock_normal(distribution, torch.Size(sample_shape))
     return sampler(sample_shape)
 

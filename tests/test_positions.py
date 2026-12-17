@@ -41,6 +41,7 @@ from quivers._positions import (
 )
 from quivers._traced import GraphCache
 from quivers.continuous.inline import _normal_builder, _validated_build
+from quivers.continuous.param_transforms import positive_parameter
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +162,30 @@ def test_real_parameter_checks_keep_the_position_axis(explicit: bool) -> None:
     locations[56, 0] = torch.nan
     with pytest.raises(_positions.RefusedRunError, match="at position 37 of 64"):
         _positions.map_runs(evaluate, locations)
+
+
+@pytest.mark.parametrize("bad", [0.0, -0.0, -1.0, -torch.inf, torch.nan])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_mapped_positive_replay_reports_the_first_invalid_position(
+    bad: float, dtype: torch.dtype
+) -> None:
+    """One bulk check accepts positive infinity and rechecks any changed scale."""
+    cache = GraphCache()
+    scales = torch.ones(2048, 1, dtype=dtype)
+    scales[7] = torch.inf
+
+    def check(values: torch.Tensor) -> torch.Tensor:
+        return _positions.map_runs(lambda x: positive_parameter(x.expand(8)), values)
+
+    with torch.no_grad():
+        for _ in range(2):
+            actual = cache.call_flat(check, (), check, (scales,), physical=True)
+            assert torch.equal(actual, scales.expand(2048, 8))
+        assert isinstance(cache._graphs[check][()], list)
+        scales[500] = bad
+        scales[701] = 0.0
+        with pytest.raises(_positions.RefusedRunError, match="at position 500 of 2048"):
+            cache.call_flat(check, (), check, (scales,), physical=True)
 
 
 def test_a_scalar_demand_is_checked_at_each_position() -> None:
