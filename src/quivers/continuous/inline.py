@@ -42,6 +42,7 @@ import torch.distributions as D
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
+from quivers._aten_graph import recording_aten
 from quivers._positions import (
     check_mapped_real,
     demand,
@@ -2297,6 +2298,8 @@ def _check_argument(
         and entries.numel() <= 256
         and not is_functorch_wrapped_tensor(entries)
         and not depends_on_position(entries)
+        # ATen can guard a tensor scalar read. equal returns a Python bool.
+        and not recording_aten()
         and torch.equal(entries, entries)
     ):
         # Extended reals equal themselves, including either infinity. A

@@ -81,6 +81,7 @@ from torch.distributions.wishart import Wishart
 from torch.overrides import TorchFunctionMode
 from torch.utils import _pytree as pytree
 
+from quivers._aten_graph import recording_aten
 from quivers._lazy import lazy_module
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 
@@ -1909,7 +1910,12 @@ def check_mapped_real(value: torch.Tensor, error: Callable[[], Exception]) -> bo
     minimum = _bulk_minimum(value)
     if minimum is not None:
         with _beneath():
-            if torch.equal(minimum, minimum):
+            # The ATen recorder guards scalar reads from tensors.
+            if (
+                bool(minimum == minimum)
+                if recording_aten()
+                else torch.equal(minimum, minimum)
+            ):
                 return True
     # A failed bulk check still reads each position, including after replay.
     minimum = value.detach().amin()
