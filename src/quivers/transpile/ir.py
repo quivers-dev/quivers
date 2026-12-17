@@ -24,7 +24,8 @@ classes directly.
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Mapping
+from typing import Literal, Self, cast
 
 import didactic.api as dx
 import math
@@ -40,7 +41,10 @@ from torch.distributions.constraints import Constraint
 from quivers.dsl.ast_nodes.let_expressions import (
     LetExprNode,
 )
+from quivers.qiec import QiecModule
+from quivers.qiec._json import JsonValue
 from quivers.transpile.qiec_ir import (
+    IRQiecCheckedModule,
     IRQiecId,
     IRQiecModule,
     IRQiecNamedComputation,
@@ -1228,11 +1232,11 @@ class IRReturn(IRNode):
 class IRProgram(dx.Model):
     """One lowered root: the checked module and a program's plan.
 
-    `module` is the checked kernel module every target renders from,
-    as structural IR; `body` is the plan of the entry point named
-    `name`, derived from its computation, and `inputs` are the entry
-    point's parameters. A module with no program has an empty plan
-    and renders its computations alone.
+    `checked_qiec` carries the original checked module in the stable QIEC
+    wire format. `checked_module()` reconstructs its typed graph for
+    checking, inspection or reference execution. `module` is the renderer's
+    projection. `body` and `inputs` describe the selected program's plan.
+    A standalone module has an empty body and renders its computations.
 
     `cards` carries the static cardinalities of every QVR object
     used in the program, keyed by object name. Renderers consult
@@ -1244,8 +1248,35 @@ class IRProgram(dx.Model):
     name: str
     inputs: tuple[IRDataInput, ...]
     body: tuple[IRNode, ...]
-    module: IRQiecModule
+    module: IRQiecModule | None = None
     cards: dict[str, int] = dx.Field(default_factory=dict)
+    checked_qiec: JsonValue = None
+
+    def checked_module(self) -> QiecModule:
+        """Recover and recheck the exact module from before target planning."""
+        data = self.checked_qiec
+        if data is None:
+            raise ValueError("this renderer plan has no checked QIEC graph")
+        # Didactic uses tuples for decoded JSON arrays. The canonical QIEC
+        # codec checks JSON array shape, so recover the JSON document here.
+        return IRQiecCheckedModule.from_data(_checked_qiec_json(data)).module
+
+    @classmethod
+    def model_validate(cls, payload: Mapping[str, object]) -> Self:
+        """Read a plan and independently check its preserved QIEC graph."""
+        plan = super().model_validate(payload)
+        if plan.checked_qiec is not None:
+            plan.checked_module()
+        return plan
+
+
+def _checked_qiec_json(data: object) -> JsonValue:
+    """Restore JSON arrays after Didactic's tuple coercion."""
+    if isinstance(data, list | tuple):
+        return [_checked_qiec_json(item) for item in data]
+    if isinstance(data, dict):
+        return {name: _checked_qiec_json(item) for name, item in data.items()}
+    return cast(JsonValue, data)
 
 
 def native_laws(body: tuple[IRNode, ...]) -> tuple[IRNativeLaw, ...]:

@@ -2019,7 +2019,7 @@ class EffectPlan:
         from quivers.transpile._api import UnsupportedConstruct
         from quivers.transpile._entry import _emit_target, available_targets
         from quivers.transpile.ir import IRProgram
-        from quivers.transpile.qiec_ir import project_for_target
+        from quivers.transpile.qiec_ir import lower_qiec_ir, project_for_target
 
         source = self.bundle.module
         owner = next(
@@ -2062,7 +2062,13 @@ class EffectPlan:
         )
         discharge = discharge_module(projected)
         ir = project_for_target(projected, discharge, target)
-        target_plan = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
+        target_plan = IRProgram(
+            name=ir.module,
+            inputs=(),
+            body=(),
+            module=ir,
+            checked_qiec=lower_qiec_ir(source).to_data(),
+        )
         if target not in _HELPER_MANIFEST_TARGETS or tuple(
             row.computation
             for row in _emitted_helper_stages(target_plan, target, projected, discharge)
@@ -2343,6 +2349,7 @@ class EffectPlan:
         from quivers.transpile.qiec_ir import (
             _target_discharge,
             capabilities_for_target,
+            lower_qiec_ir,
             project_for_target,
         )
 
@@ -2435,7 +2442,13 @@ class EffectPlan:
                         f"qvr-{target}",
                         [f"qiec:target-stage:entry-not-projected:{owner.name}"],
                     )
-                target_plan = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
+                target_plan = IRProgram(
+                    name=ir.module,
+                    inputs=(),
+                    body=(),
+                    module=ir,
+                    checked_qiec=lower_qiec_ir(source).to_data(),
+                )
             if _include_output_layout and target in ("pyro", "webppl"):
                 artifact, returned = _emit_target_with_return_layout(
                     target_plan, target

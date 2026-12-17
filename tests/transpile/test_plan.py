@@ -198,7 +198,8 @@ def test_target_plan_optimization_can_be_disabled() -> None:
     assert optimized.body
     assert unoptimized.body == ()
     assert unoptimized.name == optimized.name == "prog"
-    assert unoptimized.module == optimized.module
+    assert unoptimized.module is None
+    assert unoptimized.checked_module() == optimized.checked_module()
 
     reference = run_program(
         lower_qvr_to_qiec(source),

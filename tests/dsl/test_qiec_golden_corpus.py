@@ -185,7 +185,7 @@ def test_golden_module_lowers_serializes_and_projects(path: pathlib.Path) -> Non
     validate_module(module)
     assert loads(dumps(module)) == module
     ir = lower_qiec_ir(module)
-    assert ir.computations, f"{path.name} lowered to no computations"
+    assert ir.module.computations, f"{path.name} lowered to no computations"
     for target in available_targets():
         diagnostics = analyze_qiec_capabilities(ir, target)
         for diagnostic in diagnostics:

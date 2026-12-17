@@ -33,8 +33,8 @@ $$
   `IRMarginalize` for each latent variable summed out. Each node carries the support and plate shape read
   from the module's types, from `FAMILY_META`, and from `arg_constraints` of the PyTorch distribution
   class. The inputs of the plan are the parameters of the entry point. The result is one `IRProgram`,
-  which also holds the whole checked module as a typed tree, `IRQiecModule`. A module with no program
-  lowers to its module and an empty plan. Planning also checks target-specific
+  which also holds the original checked module and the renderer's projection. A module with no program
+  has an empty plan. Planning also checks target-specific
   representability, such as whether a target accepts per-row vector parameters;
   these checks can refuse a plan before rendering.
 - **`Render[T]`** is one class for each target (`StanRenderer`, `NumPyroRenderer`, `PyMCRenderer`, and so
@@ -63,10 +63,24 @@ vertices, and no panproto types.
 
 ### 2.1 The typed QIEC module
 
-`IRProgram.module` is an `IRQiecModule`, a structural copy of the checked module without loss: every
-declaration, stable identifier, source location, row and `lacks` constraint, value, equality witness,
-transport, computation node, handler clause, and resumption grade has its own typed representation, so
-a renderer never parses a serialized string.
+[`lower_qiec_ir`](../api/transpile/qiec_ir.md#quivers.transpile.qiec_ir.lower_qiec_ir)
+retains the whole checked graph in `IRQiecCheckedModule`. It uses the kernel's own
+types for structures, computations, stable identities, provenance, evidence, and
+native handler semantics. Its versioned wire form records fields and concrete
+node kinds. Reading this form reconstructs and rechecks the graph, including
+entry points and their effect instances. Stable graphs round-trip with all
+declarations and dependencies. Drafts with typed holes remain available in memory.
+The stable wire format refuses these drafts.
+
+`IRProgram.checked_module()` recovers the original graph from a program plan,
+including a plan reconstructed from JSON. `Lower.forward(..., optimize=False)`
+retains that graph without preparing a renderer projection. During target planning,
+the renderer reads a separate `IRQiecModule` through `IRProgram.module`. This
+projection can specialize computations and omit unused deduction declarations.
+Calls in the remaining computations and handler clauses still resolve.
+
+The checked IR changes described here use Quivers 0.90.0 at upstream commit
+`16d0eaff89517eef07e31c79330b89aa43437d1c` as their baseline.
 
 Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, and Church run this tree through an implementation of
 the QIEC runtime written for each target: free computations, handlers bound to instances, stable
@@ -278,8 +292,9 @@ class IRProgram(dx.Model):
     name: str
     inputs: tuple[IRDataInput, ...]
     body: tuple[IRNode, ...]
-    module: IRQiecModule
+    module: IRQiecModule | None
     cards: dict[str, int]
+    checked_qiec: JsonValue
 ```
 
 `arg_names` gives, for each entry of `args`, its keyword name in PyTorch's `arg_constraints` (`"loc"`,

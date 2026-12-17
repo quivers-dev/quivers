@@ -5,7 +5,8 @@ import json
 import subprocess
 
 from quivers.dsl import Compiler, parse
-from quivers.transpile.qiec_ir import IRQiecIndexSum, lower_qiec_ir
+from quivers.qiec.types import IndexSum
+from quivers.transpile.qiec_ir import lower_qiec_ir
 from quivers.transpile._runtime_sources import javascript_runtime_source
 from tests.transpile._tools import require_scheme, require_tool
 from tests.transpile._webppl import run_webppl
@@ -38,8 +39,8 @@ def test_checked_ir_retains_nominal_sum_structure():
     )
     compiler.compile()
     ir = lower_qiec_ir(compiler.qiec_module)
-    dimension = ir.computations[0].parameters[0].type.arguments[1].dimensions[0]
-    assert isinstance(dimension, IRQiecIndexSum)
+    dimension = ir.module.computations[0].parameters[0].type.arguments[1].dimensions[0]
+    assert isinstance(dimension, IndexSum)
     assert dimension.constant == 1
     assert dimension.terms[0].name == "n"
 

@@ -4,17 +4,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import didactic.api as dx
 import pytest
 
 from quivers.dsl.parser import parse
 from quivers.dsl.qiec_lowering import QiecDiagnosticError, lower_qvr_to_qiec
+from quivers.qiec.holes import hole_sites
+from quivers.qiec.identifiers import ComputationId
 from quivers.qiec.names import source_name
+from quivers.qiec.serialization import SerializationError, dumps, to_data
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.transpile.plan import Lower, target_name
 from quivers.transpile.qiec_ir import (
+    IRQiecCheckedModule,
     IRQiecModule,
     IRQiecReturn,
     analyze_qiec_capabilities,
+    lower_qiec_ir,
 )
 
 
@@ -119,6 +125,61 @@ def test_typed_qiec_ir_round_trips_through_didactic_json() -> None:
     ir = Lower().forward(parse(_EFFECTFUL_QIEC, "state.qvr"))
 
     assert type(ir).model_validate_json(ir.model_dump_json()) == ir
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "object A : FinSet 3\nobject B : FinSet 2\n",
+        _OLD_PROGRAM.rpartition("export prog")[0]
+        + "program other : Resp -> Resp\n    let answer = 1\n    return answer\n",
+    ],
+)
+def test_checked_only_lowering_needs_no_target_or_export(text: str) -> None:
+    source = parse(text)
+    checked = lower_qvr_to_qiec(source)
+    plan = Lower().forward(source, target="unused-target", optimize=False)
+
+    assert plan.module is None
+    assert type(plan).model_validate(plan.model_dump()) == plan
+    restored = type(plan).model_validate_json(plan.model_dump_json())
+    assert dumps(restored.checked_module()) == dumps(checked)
+
+
+@pytest.mark.parametrize(
+    "corruption", ["computation", "duplicate", "instance", "parameters"]
+)
+def test_checked_ir_rejects_malformed_program_entry_wiring(corruption: str) -> None:
+    checked = lower_qvr_to_qiec(parse(_OLD_PROGRAM))
+    (entry,) = checked.entries
+    entries = {
+        "computation": (entry.with_(computation=ComputationId.derive("absent")),),
+        "duplicate": (entry, entry),
+        "instance": (entry.with_(score_instance=entry.random_instance),),
+        "parameters": (
+            entry.with_(
+                telescope=lower_qvr_to_qiec(
+                    parse("define n[k : Nat]() : Int !{} =\n    return 1\n")
+                )
+                .computations[0]
+                .telescope
+            ),
+        ),
+    }
+    broken = checked.with_(entries=entries[corruption])
+    with pytest.raises(dx.ValidationError, match="program entry"):
+        IRQiecCheckedModule(module=broken)
+    with pytest.raises(dx.ValidationError, match="program entry"):
+        IRQiecCheckedModule.from_data(to_data(broken))
+
+
+def test_checked_ir_retains_typed_holes_until_serialization() -> None:
+    draft = lower_qvr_to_qiec(parse("define todo() : Int !{} =\n    return ?amount\n"))
+    ir = lower_qiec_ir(draft)
+    assert ir.module is draft
+    assert [site.name for site in hole_sites(ir.module)] == ["amount"]
+    with pytest.raises(SerializationError, match="hole"):
+        ir.model_dump_json()
 
 
 def test_capability_analysis_is_target_specific_and_source_located() -> None:
