@@ -12,18 +12,20 @@ from __future__ import annotations
 import ast
 import itertools
 import json
+import math
 import re
 import time
 import weakref
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
 import torch
 
-from tests.benchmarks.parity import harness
+from tests.benchmarks.parity import conftest, harness
 from tests.benchmarks.parity.harness import (
     PARITY,
     THREADS,
@@ -131,9 +133,9 @@ def test_a_slow_case_fails_naming_both_medians_the_ratio_and_its_interval() -> N
     assert timing.estimate.lower > PARITY and timing.ratio > 3.0
 
 
-@pytest.mark.parametrize("release_090", [False, True])
-def test_disagreeing_values_fail_before_any_timing(release_090: bool) -> None:
-    recorder = ParityRecorder(release_090=release_090)
+@pytest.mark.parametrize("ci", [False, True])
+def test_disagreeing_values_fail_before_any_timing(ci: bool) -> None:
+    recorder = ParityRecorder(ci=ci)
     with pytest.raises(AssertionError, match="harness_values: values disagree"):
         recorder.check(
             "harness_values",
@@ -147,8 +149,8 @@ def test_disagreeing_values_fail_before_any_timing(release_090: bool) -> None:
     assert recorder.results == []
 
 
-@pytest.mark.parametrize("release_090", [False, True])
-def test_disagreeing_gradients_fail(release_090: bool) -> None:
+@pytest.mark.parametrize("ci", [False, True])
+def test_disagreeing_gradients_fail(ci: bool) -> None:
     def squared(inputs: Inputs) -> torch.Tensor:
         return 2.0 * inputs["x"] + (inputs["x"] - inputs["x"].detach()) ** 2
 
@@ -156,7 +158,7 @@ def test_disagreeing_gradients_fail(release_090: bool) -> None:
         return 2.0 * inputs["x"] + 1e-6 * (inputs["x"] - inputs["x"].detach())
 
     with pytest.raises(AssertionError, match="gradients with respect to x disagree"):
-        ParityRecorder(release_090=release_090).check(
+        ParityRecorder(ci=ci).check(
             "harness_gradients",
             qvr=shifted,
             reference=squared,
@@ -169,38 +171,130 @@ def test_disagreeing_gradients_fail(release_090: bool) -> None:
         )
 
 
-@pytest.mark.parametrize(
-    "release_090,upper,defer",
-    [(False, 1.18, False), (True, 1.18, True), (True, 1.25, True), (True, 1.26, False)],
-)
-def test_release_ceiling_keeps_the_reported_timing_verdict(
-    monkeypatch: pytest.MonkeyPatch, release_090: bool, upper: float, defer: bool
-) -> None:
-    estimate = harness.RatioEstimate(
-        ratio=1.15, lower=1.12, upper=upper, verdict="fail", pairs=5
+def _measurement(
+    lower: float, upper: float
+) -> tuple[list[float], list[float], int, harness.RatioEstimate]:
+    ratio = (lower + upper) / 2
+    verdict = (
+        "fail" if lower > PARITY else "pass" if upper <= PARITY else "inconclusive"
     )
+    estimate = harness.RatioEstimate(
+        ratio=ratio, lower=lower, upper=upper, verdict=verdict, pairs=5
+    )
+    return [ratio] * 5, [1.0] * 5, 1, estimate
 
-    measured = ([1.15] * 5, [1.0] * 5, 1, estimate)
+
+@pytest.mark.parametrize(
+    ("lower", "upper", "verdict", "ci_verdict"),
+    [
+        (1.02, 1.05, "pass", "pass"),
+        (1.05, 1.15, "inconclusive", "inconclusive"),
+        (1.051, 1.064, "fail", "warning"),
+        (1.10, 1.16, "fail", "warning"),
+        (math.nextafter(1.10, math.inf), 1.16, "fail", "fail"),
+    ],
+)
+@pytest.mark.parametrize("ci", [False, True])
+def test_ci_verdict_keeps_the_reported_parity_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+    lower: float,
+    upper: float,
+    verdict: str,
+    ci_verdict: str,
+    ci: bool,
+) -> None:
+    measured = _measurement(lower, upper)
     monkeypatch.setattr(harness, "time_pair", Mock(return_value=measured))
-    recorder = ParityRecorder(release_090=release_090)
+    recorder = ParityRecorder(ci=ci)
     compute = _sleeping(0)
 
-    with nullcontext() if defer else pytest.raises(ParityFailure):
+    enforcement = ci_verdict if ci else verdict
+    with pytest.raises(ParityFailure) if enforcement == "fail" else nullcontext():
         recorder.check(
-            "harness_release",
+            "harness_ci",
             qvr=compute,
             reference=compute,
             inputs=_inputs(),
-            varying=(),
             sizes="three entries",
             tolerance=EXACT,
+            differentiate=("x",),
+            gradient_tolerance=EXACT,
             min_pairs=5,
         )
     (result,) = recorder.results
-    (timing,) = result.timings
-    assert timing.estimate == estimate
-    assert not timing.passed
-    assert recorder.followups == ([("harness_release", timing)] if defer else [])
+    assert [timing.mode for timing in result.timings] == ["forward", "backward"]
+    for timing in result.timings:
+        assert timing.estimate == measured[-1]
+        assert timing.passed == (verdict != "fail")
+        assert timing.estimate.verdict == verdict
+        assert timing.estimate.ci_verdict == ci_verdict
+        assert f"{verdict} against parity 1.05, CI {ci_verdict}" in timing.describe(
+            result.case
+        )
+
+
+def test_ci_fails_on_a_backward_timing_above_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        harness,
+        "time_pair",
+        Mock(side_effect=[_measurement(1.05, 1.06), _measurement(1.11, 1.15)]),
+    )
+    recorder = ParityRecorder(ci=True)
+    compute = _sleeping(0)
+    with pytest.raises(
+        ParityFailure, match=r"harness_ci \[backward\].*CI fail"
+    ) as error:
+        recorder.check(
+            "harness_ci",
+            qvr=compute,
+            reference=compute,
+            inputs=_inputs(),
+            sizes="three entries",
+            tolerance=EXACT,
+            differentiate=("x",),
+            gradient_tolerance=EXACT,
+            min_pairs=5,
+        )
+    assert "[forward]" not in str(error.value)
+
+
+def test_ci_warning_in_terminal_and_written_reports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QUIVERS_PARITY_CI", "1")
+    monkeypatch.setenv("QUIVERS_PARITY_REPORT", str(tmp_path))
+    monkeypatch.setattr(
+        harness, "time_pair", Mock(return_value=_measurement(1.051, 1.064))
+    )
+    config = cast(pytest.Config, Mock(spec=pytest.Config, stash=pytest.Stash()))
+    recorder = conftest._recorder(config)
+    compute = _sleeping(0)
+    recorder.check(
+        "harness_ci_warning",
+        qvr=compute,
+        reference=compute,
+        inputs=_inputs(),
+        varying=(),
+        sizes="three entries",
+        tolerance=EXACT,
+        min_pairs=5,
+    )
+    terminal = Mock()
+    conftest.pytest_terminal_summary(terminal, config)
+    session = cast(pytest.Session, Mock(spec=pytest.Session, config=config))
+    conftest.pytest_sessionfinish(session)
+    markdown = (tmp_path / "parity.md").read_text()
+    assert "| Parity verdict | CI verdict |" in markdown
+    assert "| fail | warning |" in markdown
+    (written_table,), _ = terminal.write_line.call_args
+    assert written_table in markdown
+    report = json.loads((tmp_path / "parity.json").read_text())
+    (timing,) = report["cases"][0]["timings"]
+    assert timing["verdict"] == "fail"
+    assert timing["ci_verdict"] == "warning"
+    assert (timing["lower"], timing["upper"]) == (1.051, 1.064)
 
 
 def test_a_seed_makes_random_computations_agree_without_reseeding_the_timing(
@@ -282,10 +376,59 @@ def test_too_few_or_unpaired_repeats_are_refused() -> None:
         estimate_ratio([1.0] * 4, [1.0] * 4)
     with pytest.raises(ValueError, match="differ in number"):
         estimate_ratio([1.0] * 6, [1.0] * 5)
-    with pytest.raises(ValueError, match="lasted no time"):
+    with pytest.raises(ValueError, match="positive and finite"):
         estimate_ratio([1.0] * 4 + [0.0], [1.0] * 5)
     with pytest.raises(ValueError, match="fewer than the least"):
         collect_pairs(lambda index: (1.0, 1.0), min_pairs=9, max_pairs=8)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, -1.0])
+def test_nonfinite_and_negative_repeats_are_refused(bad: float) -> None:
+    good = [1.0] * 5
+    invalid = [1.0] * 4 + [bad]
+    for qvr, reference in ((invalid, good), (good, invalid)):
+        with pytest.raises(ValueError, match="positive and finite"):
+            estimate_ratio(qvr, reference)
+
+
+@pytest.mark.parametrize(
+    ("missing", "bad_estimate", "message"),
+    [
+        (True, False, "at least 5 pairs"),
+        (False, True, "positive and finite"),
+    ],
+)
+def test_ci_refuses_missing_or_invalid_timings(
+    monkeypatch: pytest.MonkeyPatch, missing: bool, bad_estimate: bool, message: str
+) -> None:
+    qvr, reference, calls, estimate = _measurement(1.051, 1.064)
+    if missing:
+        qvr = reference = []
+    if bad_estimate:
+        estimate = harness.RatioEstimate(
+            ratio=estimate.ratio,
+            lower=math.nan,
+            upper=estimate.upper,
+            verdict=estimate.verdict,
+            pairs=estimate.pairs,
+        )
+    monkeypatch.setattr(
+        harness, "time_pair", Mock(return_value=(qvr, reference, calls, estimate))
+    )
+    recorder = ParityRecorder(ci=True)
+    compute = _sleeping(0)
+    with pytest.raises(ValueError, match=message):
+        recorder.check(
+            "harness_ci_invalid",
+            qvr=compute,
+            reference=compute,
+            inputs=_inputs(),
+            varying=(),
+            sizes="three entries",
+            tolerance=EXACT,
+            min_pairs=5,
+        )
+    assert not recorder.results
 
 
 def test_an_undecided_mode_takes_more_pairs_until_the_budget_is_spent(
@@ -375,11 +518,12 @@ def test_the_report_names_every_mode_with_its_verdict() -> None:
     assert len(table) == 4
     assert table[2].startswith("| harness_report | forward | three entries |")
     assert table[3].startswith("| harness_report | backward | three entries |")
-    assert all(row.endswith("| pass |") for row in table[2:])
+    assert all(row.endswith("| pass | pass |") for row in table[2:])
     encoded = json.loads(json.dumps(result.as_json()))
     assert [timing["mode"] for timing in encoded["timings"]] == ["forward", "backward"]
     assert all(timing["passed"] == 1 for timing in encoded["timings"])
     assert all(timing["parity"] == PARITY for timing in encoded["timings"])
+    assert all(timing["ci_verdict"] == "pass" for timing in encoded["timings"])
 
 
 def test_timed_calls_see_fresh_varying_inputs_and_the_same_data() -> None:

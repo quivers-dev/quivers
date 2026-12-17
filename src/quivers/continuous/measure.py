@@ -2746,9 +2746,9 @@ def _positive_folded_draw(
         and result.layout == torch.strided
         and not is_functorch_wrapped_tensor(result)
     ):
-        # Reduce to a Boolean before extracting a scalar so replay accepts
-        # any nonzero draw.
-        complete = bool(result.any())
+        # A scalar truth guards the replay against a rounded zero without
+        # specializing the graph to the particular draw.
+        complete = bool(result)
     else:
         complete = int(result.count_nonzero()) == size
     if complete:

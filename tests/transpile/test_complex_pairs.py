@@ -25,7 +25,7 @@ from quivers.qiec import complex_pairs
 from quivers.qiec.complex_pairs import mentions_complex
 from quivers.qiec.terms import Value
 from quivers.transpile._entry import transpile
-from quivers.transpile.plan import checked_module
+from quivers.transpile.plan import Lower, checked_module
 
 from .test_complex_transpile import _SIGNAL, _SPECTRAL
 
@@ -157,9 +157,14 @@ def test_targets_without_complex_numbers_render_complex_values(target: str) -> N
     assert "0.5j" not in rendered and "to_complex" not in rendered
 
 
-def test_the_lowered_module_carries_no_complex_type() -> None:
-    module = checked_module(parse(_PRIMITIVES), target="pymc")
-    assert module is not None and not mentions_complex(module)
+def test_only_the_target_projection_eliminates_complex_types() -> None:
+    source = parse(_PRIMITIVES)
+    module = checked_module(source, target="pymc")
+    assert module is not None and mentions_complex(module)
+    plan, prepared = Lower()._forward_prepared(source, target="pymc", optimize=True)
+    assert plan.checked_module() == module
+    assert not mentions_complex(prepared.module)
+    assert plan.module == prepared.projection
 
 
 @pytest.mark.usefixtures("float64_default")

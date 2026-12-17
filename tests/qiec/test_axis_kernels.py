@@ -13,7 +13,7 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 
 from quivers._positions import map_positions
-from quivers._traced import TracedGraph, trace
+from quivers._traced import GraphCache, TracedGraph, signature, trace
 from quivers.core.exact import RationalTensor
 from quivers.qiec import axis_kernels as K
 
@@ -299,6 +299,46 @@ def test_segment_reductions_match_loops(operator, dim):
             else np.full(moved.shape[1:], identity)
         )
     _close(result, np.moveaxis(np.stack(rows), 0, values.dim() + dim))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_vector_segment_sum_preserves_input_order_and_replay(dtype):
+    """Cancellation, signed zeros and exceptional entries survive a scatter."""
+    values = torch.tensor(
+        [1.0e25, -0.0, 1.0, -1.0e25, 4.5, torch.inf, -torch.inf, torch.nan],
+        dtype=dtype,
+    )
+    ids = torch.tensor([2, 1, 2, 2, 2, 0, 0, 3])
+
+    def segment(x, index):
+        return K.segment_reduce("sum", x, index, 5, -1)
+
+    cache = GraphCache()
+
+    def score(x, index):
+        args = (x, index)
+        return cache.call(segment, signature(args), segment, args)
+
+    with torch.no_grad():
+        for x, index in ((values, ids), (values.flip(0), ids.flip(0))):
+            result = score(x, index)
+            assert isinstance(result, torch.Tensor)
+            expected = x.new_zeros(5).index_add(0, index, x)
+            torch.testing.assert_close(result, expected, atol=0, rtol=0, equal_nan=True)
+            assert torch.equal(torch.signbit(result), torch.signbit(expected))
+        (graph,) = cache.entries(segment).values()
+        assert isinstance(graph, TracedGraph)
+        with pytest.raises(K.TensorKernelAbort) as caught:
+            score(values, ids - 1)
+        assert caught.value.code == "tensor-index:range"
+    finite = torch.arange(ids.numel(), dtype=dtype, requires_grad=True)
+    result = segment(finite, ids)
+    expected = finite.new_zeros(5).index_add(0, ids, finite)
+    assert torch.equal(result, expected)
+    assert torch.equal(
+        torch.autograd.grad(result.square().sum(), finite)[0],
+        torch.autograd.grad(expected.square().sum(), finite)[0],
+    )
 
 
 def test_segment_reductions_differentiate_and_refuse_bad_ids():

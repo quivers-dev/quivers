@@ -1,22 +1,23 @@
-"""Typed, target-independent IR for the Quivers Indexed Effect Core.
+"""The checked QIEC graph and the structural projection read by renderers.
 
-The QIEC kernel uses immutable recursive models for checking and evaluation.
-This module projects them into fully encoded structural transpiler IR. Every stable QIEC
-construct has a corresponding :mod:`didactic` model, so a backend can inspect
-effects, values, evidence, resumptions, and source provenance without parsing
-an opaque JSON side channel.
+The checked IR reuses the kernel's immutable recursive records and their
+canonical wire format. Renderers read a separate projection after scope
+selection and target transformations.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import Enum
 from types import UnionType
-from typing import Literal, cast
+from typing import Literal, Self, cast, overload
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec.builtins import RANDOM, SCORE
+from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module
 from quivers.qiec import QiecModule
 from quivers.qiec.discharge import (
@@ -26,6 +27,7 @@ from quivers.qiec.discharge import (
     discharge_module,
 )
 from quivers.qiec._models import QiecModel
+from quivers.qiec._json import JsonValue
 from quivers.qiec import declarations as d
 from quivers.qiec import effects as e
 from quivers.qiec import evidence as ev
@@ -39,6 +41,7 @@ from quivers.qiec import types as ty
 from quivers.qiec._pure_application import _product_application
 from quivers.qiec.identifiers import SourceOrigin, StableId
 from quivers.qiec.primitives import PRIMITIVES
+from quivers.qiec.rules import RulePresentation
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.transpile._api import UnsupportedConstruct
@@ -2336,13 +2339,12 @@ class IRQiecObstacle(dx.Model):
 
 
 class IRQiecModule(dx.Model):
-    """Lossless structural projection of the kernel of one checked :class:`QiecModule`.
+    """The renderer's structural projection of a QIEC module.
 
-    The module's structure declarations are not mirrored: a target's plan
-    reads the statements they decode to.
-
-    ``obstacles`` records, for a target that renders no handler, why each
-    computation that still installs one does.
+    The program plan reads the source-level structure declarations. The
+    projection holds the declarations and computations used by the renderer.
+    For a target without handler support, ``obstacles`` records why each
+    computation that still installs a handler does so.
     """
 
     module: str
@@ -2374,43 +2376,6 @@ class IRQiecModule(dx.Model):
             recorded them at lowering.
         """
         return frozenset(identity.text for identity in self.programs)
-
-
-def _callees(node: IRQiecComputation) -> list[str]:
-    """The computations a body calls.
-
-    Parameters
-    ----------
-    node
-        The body.
-
-    Returns
-    -------
-    list[str]
-        Identity texts of every callee.
-    """
-    found: list[str] = []
-
-    def visit(item: IRQiecComputation) -> None:
-        if isinstance(item, IRQiecCall):
-            found.append(item.callee.text)
-        elif isinstance(item, IRQiecBind):
-            for step in item.steps:
-                visit(step.first)
-            visit(item.then)
-        elif isinstance(item, IRQiecHandle):
-            visit(item.computation)
-        elif isinstance(item, IRQiecCase):
-            for branch in item.branches:
-                visit(branch.body)
-        elif isinstance(item, IRQiecIf):
-            visit(item.then)
-            visit(item.otherwise)
-        elif isinstance(item, IRQiecNewInstance | IRQiecMask):
-            visit(item.body)
-
-    visit(node)
-    return found
 
 
 def _id(value: StableId) -> IRQiecId:
@@ -3002,53 +2967,126 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
     return model(**values)
 
 
-def lower_qiec_ir(module: QiecModule) -> IRQiecModule:
-    """Project an already checked kernel module into structural IR.
+class IRQiecCheckedModule(QiecModel):
+    """Target-independent IR for a checked module.
 
-    Parameters
-    ----------
-    module : QiecModule
-        The checked module.
-
-    Returns
-    -------
-    IRQiecModule
-        The mirror, with the program computations recorded so a renderer
-        need not walk every body to find them.
+    The graph uses the same typed records as the checker and reference
+    evaluator. The module is held by value. Its wire form is the versioned
+    structural QIEC document. A draft graph can carry typed holes in memory.
+    Only stable graphs can be serialized.
     """
-    module = outcome_target_scope(module)
-    _refuse_outcome_projection(module, "ir")
+
+    module: QiecModule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+    @dx.model_validator()
+    def _check_module(self) -> None:
+        """Check the graph, including the wiring of its program entries."""
+        m.validate_module(self.module)
+        _validate_entry_wiring(self.module)
+
+    def to_data(self) -> dict[str, JsonValue]:
+        """Encode the graph as a versioned document of records and fields."""
+        from quivers.qiec.serialization import to_data
+
+        return to_data(self.module)
+
+    @classmethod
+    def from_data(cls, data: object) -> Self:
+        """Decode a stable graph and check the resulting module."""
+        from quivers.qiec.serialization import SerializationError, from_data
+
+        module = from_data(data)
+        if not isinstance(module, QiecModule):
+            raise SerializationError("the checked QIEC IR root must be a module")
+        return cls(module=module)
+
+    def model_dump(self, *, by_alias: bool = False) -> dict[str, JsonValue]:
+        """Read the checked graph as a canonical QIEC document."""
+        return self.to_data()
+
+    @classmethod
+    def model_validate(cls, payload: Mapping[str, object]) -> Self:
+        """Read and check a canonical QIEC document."""
+        return cls.from_data(dict(payload))
+
+    def to_wire_dict(self, *, by_alias: bool = False) -> dict[str, JsonValue]:
+        """Expose the QIEC document to Didactic's JSON writer."""
+        return self.to_data()
+
+    @classmethod
+    def model_validate_json(cls, raw: str | bytes | bytearray) -> Self:
+        """Read and check a module from a canonical QIEC wire envelope."""
+        from quivers.qiec.serialization import SerializationError, loads
+
+        module = loads(raw)
+        if not isinstance(module, QiecModule):
+            raise SerializationError("the checked QIEC IR root must be a module")
+        return cls(module=module)
+
+
+def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> None:
+    """Check references the plan and program evaluator read from entries."""
+    if not module.entries:
+        return
+    computations = {item.id: item for item in module.computations}
+    instances = {item.entry.instance: item.entry.effect.id for item in module.instances}
+    names: set[str] = set()
+    for entry in module.entries:
+        if entry.name in names:
+            raise KernelError(f"duplicate QIEC program entry {entry.name!r}")
+        names.add(entry.name)
+        computation = computations.get(entry.computation)
+        if computation is None:
+            raise KernelError(
+                f"program entry {entry.name!r} names an undeclared computation"
+            )
+        if signatures and (
+            entry.telescope != computation.telescope
+            or tuple((parameter.name, parameter.type) for parameter in entry.parameters)
+            != tuple(
+                (parameter.name, parameter.type) for parameter in computation.parameters
+            )
+        ):
+            raise KernelError(
+                f"program entry {entry.name!r} disagrees with its computation's parameters"
+            )
+        if instances.get(entry.random_instance) != RANDOM.id:
+            raise KernelError(
+                f"program entry {entry.name!r} has an invalid Random instance"
+            )
+        if instances.get(entry.score_instance) != SCORE.id:
+            raise KernelError(
+                f"program entry {entry.name!r} has an invalid Score instance"
+            )
+        # The program wrapper handles the entry's particular instances.
+        # An instance of the same effect can leave the actual request open.
+        handled = {RANDOM.id: entry.random_instance, SCORE.id: entry.score_instance}
+        for effect in computation.type.effects.entries:
+            if (
+                effect.effect.id in handled
+                and effect.instance != handled[effect.effect.id]
+            ):
+                raise KernelError(
+                    f"program entry {entry.name!r} disagrees with its computation's effect instances"
+                )
+
+
+def lower_qiec_ir(module: QiecModule) -> IRQiecCheckedModule:
+    """Retain the complete checked module before target planning."""
     if any(isinstance(item, m._WeakenedComputation) for item in module.computations):
         m.validate_module(module)
-    reachable = m.reachable_computations(module)
-    standalone_deduction_roots = (
-        {
-            computation.id
-            for computation in module.computations
-            if _is_search_entry(computation.name, computation.origin)
-        }
-        if not module.entries
-        else set()
-    )
-    # The structure declarations reach a target through its plan, which
-    # reads the statements they decode to; the mirror holds the kernel.
+    return IRQiecCheckedModule(module=module)
+
+
+def _lower_target_ir(module: QiecModule) -> IRQiecModule:
+    """Encode the selected renderer graph in the target node forms."""
+    if any(isinstance(item, m._WeakenedComputation) for item in module.computations):
+        m.validate_module(module)
     values = {
         name: _convert(getattr(module, name))
         for name in type(module).__field_specs__
-        if name not in ("tag", "computations", "structures")
+        if name not in ("tag", "structures")
     }
-    # A deduction's computations serve the reference machine; a target
-    # carries them only when a program the module transpiles calls one,
-    # and then refuses the search they perform.
-    values["computations"] = _convert(
-        tuple(
-            computation
-            for computation in module.computations
-            if not _is_deduction_origin(computation.origin)
-            or computation.id in reachable
-            or computation.id in standalone_deduction_roots
-        )
-    )
     values["programs"] = tuple(
         _id(identity)
         for identity in sorted(
@@ -3097,10 +3135,17 @@ def project_for_target(
         operation.
     """
     supported = capabilities or capabilities_for_target(target)
-    module = first_order_module(module)
-    _refuse_outcome_projection(module, target)
-    selected = _target_discharge(module, discharged, target, supported)
-    projected = module if selected is None else selected.module
+    scoped = first_order_module(outcome_target_scope(module))
+    refusals = outcome_capability_diagnostics(scoped, target)
+    if refusals:
+        raise UnsupportedConstruct(
+            f"qvr-{target.removeprefix('qvr-')}", [item.kind for item in refusals]
+        )
+    if scoped is not module:
+        discharged = discharge_module(scoped)
+    selected = _target_discharge(scoped, discharged, target, supported)
+    projected = _target_deduction_scope(scoped if selected is None else selected.module)
+    _validate_target_dependencies(projected)
     unsupported = [
         *_pure_application_refusals(projected),
         *_tunnel_refusals(projected, supported),
@@ -3108,8 +3153,8 @@ def project_for_target(
     if unsupported:
         raise UnsupportedConstruct(f"qvr-{target.removeprefix('qvr-')}", unsupported)
     if selected is None:
-        return lower_qiec_ir(projected)
-    return lower_qiec_ir(projected).with_(
+        return _lower_target_ir(projected)
+    return _lower_target_ir(projected).with_(
         obstacles=tuple(
             IRQiecObstacle(computation=item.computation, reason=item.reason)
             for item in selected.obstacles
@@ -3864,46 +3909,54 @@ def _primitive_feature(name: str) -> QiecFeature:
     return cast(QiecFeature, signature.capability if signature else "arithmetic")
 
 
-def _callees(node: IRQiecComputation) -> set[str]:
-    """The identities of every computation a body calls.
-
-    Parameters
-    ----------
-    node
-        The body to walk.
-
-    Returns
-    -------
-    set[str]
-        The callee identities, as :attr:`IRQiecId.text`.
-    """
-    out: set[str] = set()
-    if isinstance(node, IRQiecCall):
-        out.add(node.callee.text)
-    elif isinstance(node, IRQiecBind):
-        for step in node.steps:
-            out.update(_callees(step.first))
-        out.update(_callees(node.then))
-    elif isinstance(node, IRQiecHandle):
-        out.update(_callees(node.computation))
-    elif isinstance(node, IRQiecCase):
-        for branch in node.branches:
-            out.update(_callees(branch.body))
-    elif isinstance(node, IRQiecIf):
-        out.update(_callees(node.then))
-        out.update(_callees(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
-        out.update(_callees(node.body))
-    return out
+def _ir_term_dependencies(node: IRQiecComputation) -> tuple[set[str], set[str]]:
+    """Find calls and handler installations in a renderer body."""
+    callees: set[str] = set()
+    handlers: set[str] = set()
+    pending = [node]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, IRQiecCall):
+            callees.add(item.callee.text)
+        elif isinstance(item, IRQiecHandle):
+            handlers.add(item.handler.text)
+            pending.append(item.computation)
+        elif isinstance(item, IRQiecBind):
+            pending.extend(step.first for step in item.steps)
+            pending.append(item.then)
+        elif isinstance(item, IRQiecCase):
+            pending.extend(branch.body for branch in item.branches)
+        elif isinstance(item, IRQiecIf):
+            pending.extend((item.then, item.otherwise))
+        elif isinstance(item, IRQiecNewInstance | IRQiecMask | IRQiecLoop):
+            pending.append(item.body)
+    return callees, handlers
 
 
-def _recursive_computations(module: IRQiecModule) -> frozenset[str]:
+def _ir_dependencies(module: IRQiecModule) -> dict[str, set[str]]:
+    """Build the renderer graph, including callbacks from handler clauses."""
+    graph = {
+        item.id.text: set.union(*_ir_term_dependencies(item.body))
+        for item in module.computations
+    }
+    for handler in module.handlers:
+        graph[handler.id.text] = {
+            identity
+            for clause in (*handler.clauses, handler.return_clause)
+            if clause is not None and clause.body is not None
+            for group in _ir_term_dependencies(clause.body)
+            for identity in group
+        }
+    return graph
+
+
+def _recursive_computations(graph: dict[str, set[str]]) -> frozenset[str]:
     """The computations on a cycle of the module's call graph.
 
     Parameters
     ----------
-    module
-        The module whose named computations form the graph.
+    graph
+        The named computation and handler dependency graph.
 
     Returns
     -------
@@ -3913,10 +3966,6 @@ def _recursive_computations(module: IRQiecModule) -> frozenset[str]:
         finds the strongly connected components; a component is recursive
         when it has more than one member or its single member calls itself.
     """
-    graph = {
-        computation.id.text: _callees(computation.body)
-        for computation in module.computations
-    }
     index: dict[str, int] = {}
     lowlink: dict[str, int] = {}
     on_stack: set[str] = set()
@@ -3979,7 +4028,7 @@ def _is_scalar_type(type_: IRQiecStatic) -> bool:
 
 
 def analyze_qiec_capabilities(
-    module_or_ir: QiecModule | IRQiecModule | None,
+    module_or_ir: QiecModule | IRQiecCheckedModule | IRQiecModule | None,
     target: str,
     *,
     capabilities: QiecTargetCapabilities | None = None,
@@ -4006,9 +4055,13 @@ def analyze_qiec_capabilities(
     """
     if module_or_ir is None:
         return ()
+    if isinstance(module_or_ir, IRQiecCheckedModule):
+        module_or_ir = module_or_ir.module
     if isinstance(module_or_ir, QiecModule):
-        module_or_ir = first_order_module(module_or_ir)
-        if native := outcome_capability_diagnostics(module_or_ir, target):
+        module_or_ir = first_order_module(outcome_target_scope(module_or_ir))
+        if native := host_runtime_capability_diagnostics(
+            module_or_ir, target, capabilities=capabilities
+        ):
             return native
     module = (
         module_or_ir
@@ -4045,27 +4098,25 @@ def analyze_qiec_capabilities(
         "1": "linear-resumption",
         "omega": "unrestricted-resumption",
     }
-    recursive = _recursive_computations(module)
+    graph = _ir_dependencies(module)
+    recursive = _recursive_computations(graph)
     # A program's computation and its marginal helpers are rendered from
     # the target plan the renderer builds for the program, and a program
     # another program draws from is planned in place, so the host
     # runtime is never asked to carry them.
     programs = module.program_computations()
     for computation in module.computations:
-        if _is_deduction_origin(computation.origin) or _is_structural_origin(
-            computation.origin
-        ):
-            # These computations have one canonical entry-level diagnostic,
-            # selected by ``host_runtime_capability_diagnostics``. Walking
-            # every generated helper would make the editor and transpiler
-            # disagree about which source construct is unsupported.
+        if _is_search_entry(
+            computation.name, computation.origin
+        ) or _is_structural_origin(computation.origin):
+            # These generated entrances have dedicated source diagnostics.
             continue
         if computation.id.text in programs:
             continue
         required = _required_features(computation)
         if computation.id.text in recursive:
             required.add("recursion")
-        handler_ids = _handled_ids(computation.body)
+        handler_ids = _dependency_closure(graph, {computation.id.text})
         for handler in module.handlers:
             if handler.id.text not in handler_ids:
                 continue
@@ -4107,83 +4158,162 @@ def _is_structural_origin(origin: SourceOrigin | IRQiecSourceOrigin) -> bool:
     return bool(path) and path[0] == "structural"
 
 
-def _reachable_ir_computations(
-    module: IRQiecModule,
-    roots: set[str],
-) -> frozenset[str]:
-    """Close ``roots`` over the IR computation call graph."""
-
-    graph = {
-        computation.id.text: _callees(computation.body)
-        for computation in module.computations
-    }
-    found: set[str] = set()
+def _dependency_closure[T](graph: dict[T, set[T]], roots: set[T]) -> frozenset[T]:
+    """Close a set of declarations over calls and installed handlers."""
+    found: set[T] = set()
     pending = list(roots)
     while pending:
         identity = pending.pop()
-        if identity in found or identity not in graph:
+        if identity in found:
             continue
         found.add(identity)
-        pending.extend(graph[identity])
+        pending.extend(graph.get(identity, ()))
     return frozenset(found)
 
 
-def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
-    """Select the search and neural entries a target must preserve.
+def _core_dependencies(module: QiecModule) -> dict[StableId, set[StableId]]:
+    """Build the checked computation graph, including handler callbacks."""
 
-    Program modules retain every structural declaration because those
-    declarations are independently executable. Standalone structural modules
-    diagnose their loss entries, falling back to their components when no loss
-    exists. Standalone deductions diagnose only their public ``.run`` entry.
-    """
+    def references(body: tm.Computation) -> set[StableId]:
+        return {*m.called_computations(body), *m.installed_handlers(body)}
 
+    graph: dict[StableId, set[StableId]] = {
+        item.id: references(item.body) for item in module.computations
+    }
+    for handler in module.handlers:
+        dependencies = {
+            identity
+            for clause in (*handler.clauses, handler.return_clause)
+            if clause is not None and clause.body is not None
+            for identity in references(clause.body)
+        }
+        foreign = handler.foreign
+        if isinstance(foreign, fo.DeductionProofs):
+            foreign = foreign.chart
+        if isinstance(foreign, fo.DeductionOutcomes) and isinstance(
+            foreign.presentation, RulePresentation
+        ):
+            dependencies.update(guard.id for guard in foreign.presentation.conditions)
+        graph[handler.id] = dependencies
+    return graph
+
+
+def _declared_member_ids(module: QiecModule) -> set[StableId]:
+    """The computations named by nominal distribution and bijector declarations."""
+    return {
+        member.computation
+        for declaration in (*module.declared_families, *module.declared_bijectors)
+        for member in declaration.members
+    }
+
+
+def _validate_target_dependencies(module: QiecModule) -> None:
+    """Check that every reference in the renderer's graph resolves."""
+    graph = _core_dependencies(module)
+    names: dict[StableId, str] = {
+        item.id: item.name for item in (*module.computations, *module.handlers)
+    }
+    for owner, dependencies in graph.items():
+        if missing := dependencies - graph.keys():
+            missing_text = ", ".join(sorted(str(item) for item in missing))
+            raise KernelError(
+                f"target computation {names[owner]!r} has unresolved dependencies {missing_text}"
+            )
+    _validate_entry_wiring(module, signatures=False)
+    if not _declared_member_ids(module) <= graph.keys():
+        raise KernelError("a target distribution or bijector has an undeclared member")
+
+
+@overload
+def _runtime_roots(
+    module: QiecModule, selected: str | None = None
+) -> set[StableId]: ...
+
+
+@overload
+def _runtime_roots(module: IRQiecModule, selected: str | None = None) -> set[str]: ...
+
+
+def _runtime_roots(
+    module: QiecModule | IRQiecModule, selected: str | None = None
+) -> set[StableId] | set[str]:
+    """Find the computations the selected program and renderer can enter."""
     structural = {
-        computation.id.text
-        for computation in module.computations
-        if _is_structural_origin(computation.origin)
+        item.id for item in module.computations if _is_structural_origin(item.origin)
     }
-    if module.entries:
-        programs = {identity.text for identity in module.programs}
-        roots = _reachable_ir_computations(module, programs)
-        return frozenset((*roots, *structural))
-    deduction_roots = {
-        computation.id.text
-        for computation in module.computations
-        if _is_search_entry(computation.name, computation.origin)
+    ordinary = {
+        item.id
+        for item in module.computations
+        if not _is_deduction_origin(item.origin)
+        and not _is_structural_origin(item.origin)
+        and item.origin.structural_path[:1] != ("programs",)
     }
-    structural_losses = {
-        computation.id.text
-        for computation in module.computations
-        if computation.origin.structural_path[:2] == ("structural", "loss")
+    entries = {
+        item.computation
+        for item in module.entries
+        if selected is None or item.name == selected
     }
-    return frozenset(
-        (*deduction_roots, *(structural_losses if structural_losses else structural))
-    )
+    if not module.entries:
+        structural_losses = {
+            item.id
+            for item in module.computations
+            if item.origin.structural_path[:2] == ("structural", "loss")
+        }
+        structural = structural_losses or structural
+        entries.update(
+            item.id
+            for item in module.computations
+            if _is_search_entry(item.name, item.origin)
+        )
+    roots = ordinary | entries | structural
+    if isinstance(module, IRQiecModule):
+        return {cast(IRQiecId, item).text for item in roots}
+    return {cast(StableId, item) for item in roots} | _declared_member_ids(module)
+
+
+def _host_runtime_root_ids(module: IRQiecModule) -> frozenset[str]:
+    """The renderer's execution graph from the selected entries."""
+    roots = _runtime_roots(module)
+    reachable = _dependency_closure(_ir_dependencies(module), roots)
+    return reachable - {
+        item.id.text
+        for item in module.computations
+        if _is_structural_origin(item.origin) and item.id.text not in roots
+    }
 
 
 def _core_host_runtime_root_ids(module: QiecModule) -> frozenset[StableId]:
-    """Select host-runtime roots without projecting the core into IR."""
+    """The checked execution graph from the selected entries."""
+    roots = _runtime_roots(module)
+    reachable = _dependency_closure(_core_dependencies(module), roots)
+    return reachable - {
+        item.id
+        for item in module.computations
+        if _is_structural_origin(item.origin) and item.id not in roots
+    }
 
-    structural = {
-        computation.id
-        for computation in module.computations
-        if _is_structural_origin(computation.origin)
+
+def _target_deduction_scope(module: QiecModule) -> QiecModule:
+    """Omit unused deduction helpers while preserving every kept edge."""
+    if not any(_is_deduction_origin(item.origin) for item in module.computations):
+        return module
+    roots = {
+        *m.program_computations(module),
+        *_declared_member_ids(module),
+        *(item.id for item in module.handlers),
+        *(
+            item.id
+            for item in module.computations
+            if not _is_deduction_origin(item.origin)
+            or not module.entries
+            and _is_search_entry(item.name, item.origin)
+        ),
     }
-    if module.entries:
-        return frozenset((*m.reachable_computations(module), *structural))
-    deduction_roots = {
-        computation.id
-        for computation in module.computations
-        if _is_search_entry(computation.name, computation.origin)
-    }
-    structural_losses = {
-        computation.id
-        for computation in module.computations
-        if computation.origin.structural_path[:2] == ("structural", "loss")
-    }
-    return frozenset(
-        (*deduction_roots, *(structural_losses if structural_losses else structural))
-    )
+    retained = _dependency_closure(_core_dependencies(module), roots)
+    computations = tuple(item for item in module.computations if item.id in retained)
+    if len(computations) == len(module.computations):
+        return module
+    return module.with_(computations=computations)
 
 
 _OUTCOME_SEMANTICS = (
@@ -4210,20 +4340,9 @@ def _outcome_dependents(
     if not pending:
         return frozenset()
     dependents: dict[StableId, set[StableId]] = defaultdict(set)
-
-    def register(owner: StableId, body: tm.Computation) -> None:
-        """Record incoming dependencies of one body."""
-        for dependency in (*m.called_computations(body), *m.installed_handlers(body)):
+    for owner, dependencies in _core_dependencies(module).items():
+        for dependency in dependencies:
             dependents[dependency].add(owner)
-
-    for computation in module.computations:
-        register(computation.id, computation.body)
-    for handler in module.handlers:
-        for clause in handler.clauses:
-            if clause.body is not None:
-                register(handler.id, clause.body)
-        if handler.return_clause is not None:
-            register(handler.id, handler.return_clause.body)
     found = set(pending)
     while pending:
         for dependent in dependents[pending.pop()] - found:
@@ -4262,7 +4381,10 @@ def _guarded_deduction_bodies(module: QiecModule) -> tuple[StableId, ...]:
             if id(node) in visited:
                 continue
             visited.add(id(node))
-            if isinstance(node, tm.Call) and node.origin.role == "deduction-rule-guard":
+            if (
+                isinstance(node, tm.Call | tm.ApplyPure)
+                and node.origin.role == "deduction-rule-guard"
+            ):
                 guarded.append(computation.id)
                 break
             pending.extend(m._children(node))
@@ -4338,10 +4460,10 @@ def _interval_handlers(module: QiecModule) -> tuple[StableId, ...]:
     )
 
 
-def _omit_native_declarations(
+def _omit_target_declarations(
     module: QiecModule, affected: frozenset[StableId]
 ) -> QiecModule:
-    """Prune the checked declarations of an unselected native feature."""
+    """Omit declarations outside the selected target scope."""
     return module.with_(
         entries=tuple(
             entry for entry in module.entries if entry.computation not in affected
@@ -4357,21 +4479,42 @@ def _omit_native_declarations(
     )
 
 
+def _selected_program_scope(module: QiecModule, selected: str | None) -> QiecModule:
+    """Retain the selected program and helper paths the renderer can enter."""
+    if selected is None or len(module.entries) < 2:
+        return module
+    roots = _runtime_roots(module, selected)
+    roots.update(handler.id for handler in module.handlers)
+    reachable = _dependency_closure(_core_dependencies(module), roots)
+    other_programs = m.program_computations(module) - reachable
+    if not other_programs:
+        return module
+    return _omit_target_declarations(module, other_programs)
+
+
+def _native_scope_roots(
+    module: QiecModule, selected: str | None = None
+) -> set[StableId]:
+    """Find the native boundaries a selected target program must preserve."""
+    if not module.entries:
+        return _runtime_roots(module)
+    return {
+        *_declared_member_ids(module),
+        *(
+            entry.computation
+            for entry in module.entries
+            if selected is None or entry.name == selected
+        ),
+    }
+
+
 def outcome_target_scope(module: QiecModule, selected: str | None = None) -> QiecModule:
-    """Omit native-only declarations when the selected program cannot use them."""
+    """Select one program for rendering and omit its unreachable native operations."""
+    module = _selected_program_scope(module, selected)
+    roots = _native_scope_roots(module, selected)
     intervals = _outcome_dependents(module, None, _interval_handlers(module))
-    if intervals:
-        roots = (
-            (
-                entry.computation
-                for entry in module.entries
-                if selected is None or selected == entry.name
-            )
-            if module.entries
-            else (item.id for item in module.computations)
-        )
-        if not any(identity in intervals for identity in roots):
-            module = _omit_native_declarations(module, intervals)
+    if intervals and roots.isdisjoint(intervals):
+        module = _omit_target_declarations(module, intervals)
     computed_weights: tuple[StableId, ...] = (
         tuple(
             computation.id
@@ -4399,13 +4542,9 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
             *_directed_tree_bodies(module),
         ),
     )
-    if not affected or any(
-        entry.computation in affected
-        for entry in module.entries
-        if selected is None or selected == entry.name
-    ):
+    if not affected or not roots.isdisjoint(affected):
         return module
-    return _omit_native_declarations(module, affected)
+    return _omit_target_declarations(module, affected)
 
 
 def outcome_capability_diagnostics(
@@ -4426,7 +4565,7 @@ def outcome_capability_diagnostics(
             if id(node) in visited:
                 continue
             visited.add(id(node))
-            if isinstance(node, tm.Call) and node.callee in affected:
+            if isinstance(node, tm.Call | tm.ApplyPure) and node.callee in affected:
                 return node.origin
             if (
                 feature == "resumption-interval"
@@ -4445,7 +4584,7 @@ def outcome_capability_diagnostics(
             pending.extend(reversed(m._children(node)))
         return computation.origin
 
-    entries = {entry.computation for entry in module.entries}
+    entries = _native_scope_roots(module)
     queries: tuple[tuple[frozenset[StableId], QiecFeature, str], ...] = (
         (
             _outcome_dependents(module, _OUTCOME_SEMANTICS),
@@ -4507,18 +4646,7 @@ def outcome_capability_diagnostics(
     )
     diagnostics: list[QiecCapabilityDiagnostic] = []
     for affected, feature, detail in queries:
-        roots = (
-            affected
-            if feature
-            in (
-                "resumption-interval",
-                "text-relation-query",
-                "string-graph-query",
-                "symbolic-traverse",
-            )
-            and not entries
-            else entries & affected
-        )
+        roots = entries & affected
         diagnostics.extend(
             QiecCapabilityDiagnostic(
                 target=target,
@@ -4535,14 +4663,8 @@ def outcome_capability_diagnostics(
     return tuple(diagnostics)
 
 
-def _refuse_outcome_projection(module: QiecModule, target: str) -> None:
-    diagnostics = outcome_capability_diagnostics(module, target)
-    if diagnostics:
-        raise UnsupportedConstruct(f"qvr-{target}", [item.kind for item in diagnostics])
-
-
 def host_runtime_capability_diagnostics(
-    module_or_ir: QiecModule | IRQiecModule,
+    module_or_ir: QiecModule | IRQiecCheckedModule | IRQiecModule,
     target: str,
     *,
     capabilities: QiecTargetCapabilities | None = None,
@@ -4572,6 +4694,8 @@ def host_runtime_capability_diagnostics(
     """
 
     supported = capabilities or capabilities_for_target(target)
+    if isinstance(module_or_ir, IRQiecCheckedModule):
+        module_or_ir = module_or_ir.module
     if isinstance(module_or_ir, QiecModule):
         module_or_ir = first_order_module(module_or_ir)
         diagnostics = list(outcome_capability_diagnostics(module_or_ir, target))
@@ -4644,26 +4768,6 @@ def host_runtime_capability_diagnostics(
             )
         )
     return tuple(diagnostics)
-
-
-def _handled_ids(node: IRQiecComputation) -> set[str]:
-    out: set[str] = set()
-    if isinstance(node, IRQiecHandle):
-        out.add(node.handler.text)
-        out.update(_handled_ids(node.computation))
-    elif isinstance(node, IRQiecBind):
-        for step in node.steps:
-            out.update(_handled_ids(step.first))
-        out.update(_handled_ids(node.then))
-    elif isinstance(node, IRQiecCase):
-        for branch in node.branches:
-            out.update(_handled_ids(branch.body))
-    elif isinstance(node, IRQiecIf):
-        out.update(_handled_ids(node.then))
-        out.update(_handled_ids(node.otherwise))
-    elif isinstance(node, IRQiecNewInstance | IRQiecMask):
-        out.update(_handled_ids(node.body))
-    return out
 
 
 __all__ = [
@@ -4760,6 +4864,7 @@ __all__ = [
     "IRQiecCaseMotive",
     "IRQiecCaseBranch",
     "IRQiecCase",
+    "IRQiecCheckedModule",
     "IRQiecIf",
     "IRQiecCall",
     "IRQiecResume",

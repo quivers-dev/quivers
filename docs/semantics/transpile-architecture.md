@@ -33,8 +33,8 @@ $$
   `IRMarginalize` for each latent variable summed out. Each node carries the support and plate shape read
   from the module's types, from `FAMILY_META`, and from `arg_constraints` of the PyTorch distribution
   class. The inputs of the plan are the parameters of the entry point. The result is one `IRProgram`,
-  which also holds the whole checked module as a typed tree, `IRQiecModule`. A module with no program
-  lowers to its module and an empty plan. Planning also checks target-specific
+  which also holds the original checked module and the renderer's projection. A module with no program
+  has an empty plan. Planning also checks target-specific
   representability, such as whether a target accepts per-row vector parameters;
   these checks can refuse a plan before rendering.
 - **`Render[T]`** is one class for each target (`StanRenderer`, `NumPyroRenderer`, `PyMCRenderer`, and so
@@ -63,10 +63,24 @@ vertices, and no panproto types.
 
 ### 2.1 The typed QIEC module
 
-`IRProgram.module` is an `IRQiecModule`, a structural copy of the checked module without loss: every
-declaration, stable identifier, source location, row and `lacks` constraint, value, equality witness,
-transport, computation node, handler clause, and resumption grade has its own typed representation, so
-a renderer never parses a serialized string.
+[`lower_qiec_ir`](../api/transpile/qiec_ir.md#quivers.transpile.qiec_ir.lower_qiec_ir)
+retains the whole checked graph in `IRQiecCheckedModule`. It uses the kernel's own
+types for structures, computations, stable identities, provenance, evidence, and
+native handler semantics. Its versioned wire form records fields and concrete
+node kinds. Reading this form reconstructs and rechecks the graph, including
+entry points and their effect instances. Stable graphs round-trip with all
+declarations and dependencies. Drafts with typed holes remain available in memory.
+The stable wire format refuses these drafts.
+
+`IRProgram.checked_module()` recovers the original graph from a program plan,
+including a plan reconstructed from JSON. `Lower.forward(..., optimize=False)`
+retains that graph without preparing a renderer projection. During target planning,
+the renderer reads a separate `IRQiecModule` through `IRProgram.module`. This
+projection can specialize computations and omit unused deduction declarations.
+Calls in the remaining computations and handler clauses still resolve.
+
+The checked IR changes described here use Quivers 0.90.0 at upstream commit
+`16d0eaff89517eef07e31c79330b89aa43437d1c` as their baseline.
 
 Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, and Church run this tree through an implementation of
 the QIEC runtime written for each target: free computations, handlers bound to instances, stable
@@ -278,8 +292,9 @@ class IRProgram(dx.Model):
     name: str
     inputs: tuple[IRDataInput, ...]
     body: tuple[IRNode, ...]
-    module: IRQiecModule
+    module: IRQiecModule | None
     cards: dict[str, int]
+    checked_qiec: JsonValue
 ```
 
 `arg_names` gives, for each entry of `args`, its keyword name in PyTorch's `arg_constraints` (`"loc"`,
@@ -334,12 +349,20 @@ family needs one `ContinuousMorphism` subclass and one `FamilyMeta` entry, and n
 [Program elaboration](typing.md#8-program-elaboration) gives the well-typed computation that lowering reads,
 and the [transpilation pipeline](transpile-correctness/index.md#1-pipeline) the comparisons that test this
 stage. `Lower`, in [`quivers.transpile.plan`](../api/transpile/plan.md), implements
-`dx.Mapping[Module, IRProgram]`. Its `forward`:
+`dx.Mapping[Module, IRProgram]`. A direct call to `forward` elaborates and checks
+the source. With `optimize=False`, the returned `IRProgram` contains the checked
+graph and has empty inputs and body. This path also accepts modules containing
+only structure declarations. If program elaboration encounters a known gap, it
+checks the remaining declarations and records the diagnostic in `QiecModule.gap`.
+A stable serialization of that graph preserves the gap. The missing program
+has no computation to execute.
 
-1. elaborates and checks every module, including one passed in a direct call. If
-   elaboration reports that a program has no computation, lowering returns that
-   diagnostic kind. If a module has no program, it lowers to an `IRQiecModule`
-   with an empty plan.
+With `optimize=True`, an elaboration gap stops target lowering with its diagnostic
+kind. A checked QIEC module with no program receives a renderer projection and an
+empty probabilistic plan. A source with neither a program nor QIEC declarations
+is refused under `program:absent`. To prepare a program's target plan, `forward`:
+
+1. selects the program and projects the checked graph into the target's QIEC subset;
 2. expands composite `let` bindings, so that each step of the plan corresponds to one step of the expanded
    source, whose morphism fixes the values a categorical draw ranges over and the form of a structured
    family's arguments;

@@ -34,6 +34,7 @@ import torch
 
 from quivers._lazy import lazy_module
 from quivers._positions import demand, evaluating
+from quivers._aten_graph import recording_aten
 from quivers._traced import checked_factorization, known_lower_cholesky, opaque_call
 from quivers.qiec.tensor_kernels import (
     KernelCall,
@@ -979,7 +980,9 @@ def _finite(kernel: str, result: torch.Tensor, detail: str) -> torch.Tensor:
         and values.device.type == "cpu"
         and values.layout == torch.strided
         and values.dtype == torch.float64
-        and values.numel() >= 16_384
+        # The native operation returns a Python bool. An ATen recording
+        # needs the tensor comparisons below to guard a later replay.
+        and not recording_aten()
         and values.is_contiguous()
         and not values.is_neg()
         and not torch.is_grad_enabled()

@@ -25,26 +25,22 @@ Index representative(Index* parents, Index node) {
 }
 
 Tensor cluster_t_maximum(
-    const Tensor& sums, const Tensor& squares, const Tensor& source, const Tensor& target,
-    double count, double threshold
+    const Tensor& scores, const Tensor& source, const Tensor& target, double threshold
 ) {
-    if (sums.sizes().size() != 2 || squares.sizes().size() != 1
-        || source.sizes().size() != 1 || target.sizes().size() != 1
-        || sums.sizes()[1] != squares.numel() || source.numel() != target.numel()
-        || sums.scalar_type() != Scalar::Double || squares.scalar_type() != Scalar::Double
+    if (scores.sizes().size() != 2 || source.sizes().size() != 1 || target.sizes().size() != 1
+        || source.numel() != target.numel() || scores.scalar_type() != Scalar::Double
         || source.scalar_type() != Scalar::Long || target.scalar_type() != Scalar::Long
-        || !sums.is_contiguous() || !squares.is_contiguous()
-        || !source.is_contiguous() || !target.is_contiguous()) {
+        || !scores.is_contiguous() || !source.is_contiguous() || !target.is_contiguous()) {
         throw std::invalid_argument("cluster t maximum needs contiguous, aligned CPU operands");
     }
 
-    const Index rows = sums.sizes()[0];
-    const Index width = sums.sizes()[1];
+    const Index rows = scores.sizes()[0];
+    const Index width = scores.sizes()[1];
     const Index edges = source.numel();
-    auto result = torch::stable::new_empty(sums, std::array<Index, 1>{rows});
+    auto result = torch::stable::new_empty(scores, std::array<Index, 1>{rows});
     auto* output = static_cast<double*>(result.mutable_data_ptr());
     const double unavailable = std::numeric_limits<double>::quiet_NaN();
-    if (count <= 1.0 || !std::isfinite(threshold) || width <= 0) {
+    if (!std::isfinite(threshold) || width <= 0) {
         std::fill_n(output, rows, unavailable);
         return result;
     }
@@ -66,8 +62,7 @@ Tensor cluster_t_maximum(
         neighbors[positions[sources[edge]]++] = targets[edge];
     }
 
-    const auto* dot = static_cast<const double*>(sums.const_data_ptr());
-    const auto* squares_data = static_cast<const double*>(squares.const_data_ptr());
+    const auto* statistics = static_cast<const double*>(scores.const_data_ptr());
     const auto scan = [&](Index first, Index last) {
         std::vector<Index> parents(width), active;
         std::vector<unsigned char> mask(width);
@@ -79,14 +74,8 @@ Tensor cluster_t_maximum(
             values.clear();
             bool valid = true;
             for (Index node = 0; node < width; ++node) {
-                const double mean = dot[row * width + node] / count;
-                const double square = mean * mean;
-                // Round the product before the subtraction, as the checked operations do.
-                volatile const double weighted = count * square;
-                const double variance = (squares_data[node] - weighted) / (count - 1.0);
-                const double scale = std::sqrt(variance / count);
-                const double stat = mean / scale;
-                if (!std::isfinite(stat) || scale == 0.0) {
+                const double stat = statistics[row * width + node];
+                if (!std::isfinite(stat)) {
                     valid = false;
                     break;
                 }
@@ -141,7 +130,7 @@ Tensor cluster_t_maximum(
 }  // namespace
 
 STABLE_TORCH_LIBRARY(quivers_clusters, library) {
-    library.def("t_maximum(Tensor sums, Tensor squares, Tensor source, Tensor target, float count, float threshold) -> Tensor");
+    library.def("t_maximum(Tensor scores, Tensor source, Tensor target, float threshold) -> Tensor");
 }
 
 STABLE_TORCH_LIBRARY_IMPL(quivers_clusters, CPU, library) {

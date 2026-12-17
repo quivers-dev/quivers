@@ -19,10 +19,11 @@ import math
 import random
 
 import torch
-from torch.distributions import Distribution
+from torch.distributions import Distribution, HalfNormal
 from torch.distributions import constraints as _constraints
 
 from quivers import _positions
+from quivers.continuous._closed_densities import half_normal_log_density
 from quivers.continuous._measure_queries import log_mass as measure_log_mass
 from quivers.continuous.inline import _raw_distribution_value
 from quivers.continuous.morphisms import ContinuousMorphism
@@ -408,7 +409,11 @@ class TensorBackend:
             the point is not shaped like the plate.
         """
         native = torch_law(distribution)
-        density = native.log_prob(_point(value, native))
+        point = _point(value, native)
+        if type(native) is HalfNormal and native._validate_args:
+            density = half_normal_log_density(native, point, native.scale)
+        else:
+            density = native.log_prob(point)
         kept = len(distribution.batch) if keep_batch else 0
         if density.dim() < kept:
             raise DistributionError(

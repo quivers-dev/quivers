@@ -41,6 +41,50 @@ def test_real_matmul_uses_common_precision_and_original_head_gradients(
     assert actual[1].dtype == right_dtype
 
 
+def test_large_matrix_vector_replay_preserves_derivatives():
+    """The two reverse products agree on fresh inputs and higher derivatives."""
+    from quivers._traced import TracedGraph, trace
+
+    generator = torch.Generator().manual_seed(750)
+
+    def inputs():
+        return tuple(
+            torch.randn(
+                shape, generator=generator, dtype=torch.float64, requires_grad=True
+            )
+            for shape in ((4096, 257), (257,))
+        )
+
+    def derivatives(value, pair):
+        first = torch.autograd.grad(value.square().sum(), pair, create_graph=True)
+        second = torch.autograd.grad(first[1].sum(), pair)
+        return (*first, *second)
+
+    pair = inputs()
+    result, graph = trace(_tensor_matmul, pair)
+    assert isinstance(graph, TracedGraph)
+    for step in range(2):
+        if step:
+            pair = inputs()
+            result = graph.replay(pair)
+        expected = torch.matmul(*pair)
+        assert torch.equal(result, expected)
+        for got, want in zip(
+            derivatives(result, pair), derivatives(expected, pair), strict=True
+        ):
+            assert torch.equal(got, want)
+
+    matrix, vector = pair
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(vector, torch.ones_like(vector))
+        got = graph.replay((matrix, dual))
+        want = torch.matmul(matrix, dual)
+        assert torch.equal(
+            torch.autograd.forward_ad.unpack_dual(got).tangent,
+            torch.autograd.forward_ad.unpack_dual(want).tangent,
+        )
+
+
 def test_matmul_does_not_coerce_invalid_integer_real_mixtures():
     with pytest.raises(RuntimeError):
         _tensor_matmul(torch.ones(2, 2, dtype=torch.int64), torch.ones(2, 2))

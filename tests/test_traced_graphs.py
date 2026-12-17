@@ -21,9 +21,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import cast
 
 from torch.distributions import constraints
+from torch.fx.experimental.proxy_tensor import make_fx
 from torch.overrides import TorchFunctionMode
 
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
+from quivers.continuous.inline import _normal_builder, _validated_build
+from quivers.continuous.measure import _positive_folded_draw
 from quivers.continuous.programs import MonadicProgram
 from quivers.core import signal
 from quivers.dsl import loads
@@ -69,6 +72,50 @@ def test_replay_matches_function_and_gradient() -> None:
         (eager_grad,) = torch.autograd.grad(eager, loc3)
         assert torch.equal(traced, eager)
         assert torch.equal(traced_grad, eager_grad)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("size,positions", [(1, 1), (7, 1), (257, 1), (7, 2)])
+@pytest.mark.parametrize("loc,scale", [(0.0, 1.0), (-1.5, 0.7)])
+def test_fixed_normal_plate_replay(
+    dtype: torch.dtype, size: int, positions: int, loc: float, scale: float
+) -> None:
+    """The vector score retains the broadcast law, derivatives and support."""
+    from quivers.continuous.inline import make_fixed_normal
+    from quivers.continuous.plate import PlateDraw
+    from quivers.continuous.spaces import Euclidean
+
+    cache, owner = GraphCache(), _Owner()
+    family = make_fixed_normal(loc, scale, Euclidean(name="scalar", dim=1))
+    plate = PlateDraw(size, family)
+    x = torch.zeros(positions, 1, dtype=dtype)
+    shape = (size,) if positions == 1 else (positions, size)
+    for start in (-0.2, 0.3):
+        value = (
+            torch.linspace(start, 0.8, 2 * size * positions, dtype=dtype)[::2]
+            .view(shape)
+            .requires_grad_()
+        )
+        actual = _call(cache, owner, plate.log_prob, x, value)
+        normal = torch.distributions.Normal(
+            torch.full((1, 1), loc, dtype=dtype),
+            torch.full((1, 1), scale, dtype=dtype),
+        )
+        expected = normal.log_prob(value).sum(dim=-1)
+        assert torch.equal(actual, expected)
+        got = torch.autograd.grad(actual.sum(), value, create_graph=True)[0]
+        want = torch.autograd.grad(expected.sum(), value, create_graph=True)[0]
+        assert torch.equal(got, want)
+        assert torch.equal(
+            torch.autograd.grad(got.sum(), value)[0],
+            torch.autograd.grad(want.sum(), value)[0],
+        )
+    (graph,) = cache.entries(owner).values()
+    assert isinstance(graph, TracedGraph)
+    with torch.no_grad():
+        value.fill_(float("nan"))
+    with pytest.raises(ValueError, match="support"):
+        _call(cache, owner, plate.log_prob, x, value)
 
 
 def test_joint_replay_uses_the_layout_of_live_scale() -> None:
@@ -286,6 +333,46 @@ _PER_STEP = frozenset(
 """Modules whose code a warm joint replays as recorded torch calls instead of running."""
 
 
+def test_single_row_parameter_keeps_support_checks_on_replay() -> None:
+    """A draw used as a vector parameter is checked again after a write."""
+    from quivers.continuous.parameter_parts import parameter_rows, stack_parameters
+
+    cache, owner = GraphCache(), _Owner()
+
+    def score(value: torch.Tensor, shift: torch.Tensor) -> torch.Tensor:
+        row = value.clone().unsqueeze(0)
+        prior = torch.distributions.MultivariateNormal(
+            torch.zeros_like(row), scale_tril=torch.eye(3), validate_args=True
+        ).log_prob(row)
+        row.add_(shift)
+        _, (location,), _ = parameter_rows((row,), (1,), (3,))
+        law = torch.distributions.MultivariateNormal(
+            location, scale_tril=torch.eye(3), validate_args=True
+        )
+        return prior + law.log_prob(torch.zeros_like(row))
+
+    with torch.no_grad():
+        source = torch.arange(3.0)
+        for offset in (0.0, 1.0):
+            shift = torch.full_like(source, offset)
+            actual = _call(cache, owner, score, source.clone(), shift)
+            assert torch.equal(actual, score(source.clone(), shift))
+        (graph,) = cache.entries(owner).values()
+        assert isinstance(graph, TracedGraph)
+        with pytest.raises(ValueError, match="loc"):
+            _call(
+                cache, owner, score, source.clone(), torch.full_like(source, torch.nan)
+            )
+
+        vector = source.unsqueeze(0)
+        parts = ((vector, torch.arange(4.0)), (1, 0), (3, 1))
+        _, (row, _), count = parameter_rows(*parts)
+        assert row is not vector and row.stride() == vector.stride()
+        assert count == 4
+        expected = torch.cat((vector.expand(4, 3), torch.arange(4.0)[:, None]), 1)
+        assert torch.equal(stack_parameters(*parts), expected)
+
+
 def test_program_joint_is_traced_and_exact() -> None:
     """A program's log joint runs through a graph equal to its plan."""
     program = loads(
@@ -359,6 +446,132 @@ def test_updates_of_values_made_from_constants() -> None:
         )
 
 
+@pytest.mark.parametrize("use_expansion", [False, True])
+def test_partial_broadcast_replays_live_operands_and_gradients(
+    use_expansion: bool,
+) -> None:
+    """The aligned operand keeps its identity even when another operand expands."""
+
+    def pair(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        left, right = torch.broadcast_tensors(x, y)
+        return left * right if use_expansion else left
+
+    cache, owner = GraphCache(), _Owner()
+    for offset in (0.0, 2.0):
+        x = (torch.arange(6.0).reshape(2, 3) + offset).requires_grad_()
+        y = torch.full((1, 3), 4.0 - offset, requires_grad=True)
+        actual = _call(cache, owner, pair, x, y)
+        expected = pair(x, y)
+        assert torch.equal(actual, expected)
+        if use_expansion:
+            gradients = torch.autograd.grad(actual.sum(), (x, y))
+            reference = torch.autograd.grad(expected.sum(), (x, y))
+            for observed, wanted in zip(gradients, reference, strict=True):
+                assert torch.equal(observed, wanted)
+        else:
+            assert actual is x
+    assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
+def test_dynamic_broadcast_rechecks_the_selected_shape() -> None:
+    """A pair that needs no expansion on one path can need it on another."""
+
+    def broadcast(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        left, _ = torch.broadcast_tensors(x[x > 0], y)
+        return left
+
+    cache, owner = GraphCache(), _Owner()
+    y = torch.ones(2)
+    for x in (torch.tensor([1.0, 2.0]), torch.tensor([3.0, -1.0])):
+        assert torch.equal(_call(cache, owner, broadcast, x, y), broadcast(x, y))
+
+
+def test_normal_replay_rechecks_locations_and_restores_the_stream() -> None:
+    """A NaN fails validation after the first draw and before the second."""
+
+    def draw(loc: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        prior = torch.randn_like(loc)
+        normal = _validated_build(_normal_builder, [loc, scale])
+        return prior + normal.rsample()
+
+    cache, owner = GraphCache(), _Owner()
+    scale = torch.ones(5)
+    loc = torch.arange(5.0)
+    with torch.random.fork_rng(devices=[]):
+        _call(cache, owner, draw, loc, scale)
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+        loc[1] = torch.inf
+        assert _call(cache, owner, draw, loc, scale)[1] == torch.inf
+        loc[-1] = torch.nan
+        initial = torch.get_rng_state()
+        torch.randn_like(loc)
+        expected = torch.get_rng_state()
+        torch.set_rng_state(initial)
+        with pytest.raises(ValueError, match="parameter loc"):
+            _call(cache, owner, draw, loc, scale)
+        assert torch.equal(torch.get_rng_state(), expected)
+
+
+def test_folded_scalar_replay_redraws_only_a_rounded_zero() -> None:
+    """Restoring a changed scalar guard consumes the same draws as eager execution."""
+    base = torch.distributions.Normal(0.0, 1.0)
+    active = torch.tensor(True)
+
+    def fold(offset: torch.Tensor) -> torch.Tensor:
+        initial = offset + torch.randn_like(offset)
+        return _positive_folded_draw(base, initial, torch.Size(), active)
+
+    cache, owner = GraphCache(), _Owner()
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(427)
+        cancel = -torch.randn(1)
+        for offset in (torch.ones(1), cancel, torch.zeros(1)):
+            torch.manual_seed(427)
+            expected = fold(offset)
+            state = torch.get_rng_state()
+            torch.manual_seed(427)
+            actual = _call(cache, owner, fold, offset)
+            assert torch.equal(actual, expected)
+            assert torch.equal(torch.get_rng_state(), state)
+            assert bool(actual > 0)
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_folded_batch_preserves_nan_and_redraws_rounded_zeros(
+    dtype: torch.dtype,
+) -> None:
+    """A NaN cannot hide a required redraw, including after a guarded replay."""
+    base = torch.distributions.Normal(torch.zeros((), dtype=dtype), 1.0)
+    active = torch.ones(4101, dtype=torch.bool)
+    active[-1] = False
+
+    def fold(offset: torch.Tensor) -> torch.Tensor:
+        initial = offset + torch.randn(offset.shape, dtype=dtype, device=offset.device)
+        return _positive_folded_draw(base, initial, offset.shape, active)
+
+    cache, owner = GraphCache(), _Owner()
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        torch.manual_seed(427)
+        noise = torch.randn(active.shape, dtype=dtype)
+        changed = torch.ones_like(noise)
+        changed[0] = torch.nan
+        changed[1] = torch.inf
+        changed[-2:] = -noise[-2:]
+        for offset in (torch.ones_like(noise), changed, torch.zeros_like(noise)):
+            torch.manual_seed(427)
+            expected = fold(offset)
+            state = torch.get_rng_state()
+            torch.manual_seed(427)
+            actual = cache.call_flat(owner, (), fold, (offset,), physical=True)
+            torch.testing.assert_close(actual, expected, equal_nan=True, rtol=0, atol=0)
+            assert torch.equal(torch.get_rng_state(), state)
+            if offset is changed:
+                assert actual[0].isnan() and actual[1].isinf()
+                assert actual[-2] > 0 and actual[-1] == 0
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
 def test_branch_on_a_draw_redraws_nothing() -> None:
     """A guard on a drawn value hands the function the generator as it was."""
 
@@ -407,6 +620,80 @@ def test_physical_graphs_replay_mapped_draws() -> None:
         )
         torch.manual_seed(seed)
         assert torch.equal(traced, _mapped_draws(*moved))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_physical_draw_replays_the_stock_operations(dtype: torch.dtype) -> None:
+    """Replay the mapped draw with a new scale and a noncontiguous design."""
+
+    def draw(design: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        noise = torch.empty((12, 1), dtype=design.dtype).normal_()
+        width = noise.abs() * scale
+        if not int(width.count_nonzero()):
+            return width
+        shift = torch.ops.aten.expand.default(scale, [12, 1], implicit=True)
+        loc = (noise + shift).view(4, 3) @ design.transpose(0, 1)
+        if bool(loc.amin().isnan()):
+            raise ValueError("invalid location")
+        eps = torch.empty_like(loc).normal_()
+        eps.mul_(width.view(4, 3)[:, :1].expand(4, 5))
+        values = torch.add(loc, eps, out=eps)
+        return values.unsqueeze(0).squeeze((0,)).permute(1, 0)
+
+    cache, owner = GraphCache(), _Owner()
+    design = torch.arange(15, dtype=dtype).reshape(3, 5).T
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        for seed in (1, 2, 3):
+            scale = torch.tensor(float(seed), dtype=dtype)
+            args = (design, scale)
+            torch.manual_seed(seed)
+            expected = draw(*args)
+            state = torch.get_rng_state()
+            torch.manual_seed(seed)
+            actual = cache.call_flat(owner, (), draw, args, physical=True)
+            torch.testing.assert_close(
+                actual, expected, rtol=0, atol=0, check_stride=True
+            )
+            assert actual._version == expected._version
+            assert torch.equal(torch.get_rng_state(), state)
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_physical_draw_keeps_factory_options_under_capture(dtype: torch.dtype) -> None:
+    """A dispatched factory keeps its explicit device and dtype on a warm replay."""
+
+    def draw(offset: torch.Tensor) -> torch.Tensor:
+        noise = torch.ops.aten.randn.default(
+            [9, 1, 3], dtype=dtype, device=torch.device("cpu"), pin_memory=False
+        )
+        values = (noise + offset).detach()
+        return torch.ops.aten.squeeze_.dims(values, [1])
+
+    offset = torch.ones(3, dtype=dtype)
+    default = torch.get_default_dtype()
+    try:
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            _, graph = trace(draw, (offset,), physical=True)
+            assert isinstance(graph, TracedGraph)
+            torch.set_default_dtype(
+                torch.float64 if dtype == torch.float32 else torch.float32
+            )
+            with torch.device("meta"), torch.autocast("cpu"):
+                captured = make_fx(lambda x: graph.call((x,)))(offset)
+                for replay in (lambda: graph.call((offset,)), lambda: captured(offset)):
+                    torch.manual_seed(427)
+                    expected = draw(offset)
+                    state = torch.get_rng_state()
+                    torch.manual_seed(427)
+                    actual = replay()
+                    torch.testing.assert_close(
+                        actual, expected, rtol=0, atol=0, check_stride=True
+                    )
+                    assert actual._version == expected._version
+                    assert torch.equal(torch.get_rng_state(), state)
+    finally:
+        torch.set_default_dtype(default)
 
 
 def test_physical_graphs_refuse_gradients() -> None:
@@ -496,6 +783,79 @@ def test_squared_product_mean_keeps_read_or_exposed_intermediates(
             graph.call(arguments), reduce(*arguments), rtol=0.0, atol=0.0
         )
     assert not fused
+
+
+def test_running_totals_replay_keeps_full_tensor_reductions() -> None:
+    """Replay preserves the two Torch reductions on large, complete tensors."""
+
+    def totals(rows: torch.Tensor) -> torch.Tensor:
+        return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
+
+    generator = torch.Generator().manual_seed(549)
+    rows = torch.randn(131, 8193, dtype=torch.float64, generator=generator)
+    with torch.no_grad():
+        _, graph = trace(totals, (rows,))
+        assert isinstance(graph, TracedGraph)
+        assert graph.calls == 2
+        rows[0, 0] = torch.inf
+        rows[15, 1] = torch.nan
+        rows[-1].fill_(-0.0)
+        actual = graph.call((rows,))
+        assert isinstance(actual, torch.Tensor)
+        expected = totals(rows)
+        assert torch.equal(actual.view(torch.uint8), expected.view(torch.uint8))
+        assert actual.stride() == expected.stride()
+        assert actual._version == expected._version
+
+
+def test_running_totals_replay_compiles_as_a_full_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dynamo traces the differentiable reductions through the eager backend."""
+    # Dynamo may change the global distribution validation default on import.
+    distribution = torch.distributions.Distribution
+    monkeypatch.setattr(distribution, "_validate_args", distribution._validate_args)
+
+    def totals(rows: torch.Tensor) -> torch.Tensor:
+        return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
+
+    rows = torch.randn(7, 53, dtype=torch.float64, requires_grad=True)
+    _, graph = trace(totals, (rows,))
+    assert isinstance(graph, TracedGraph)
+    compiled = torch.compile(
+        lambda x: graph.call((x,)), fullgraph=True, backend="eager"
+    )
+    with torch.no_grad():
+        rows[0, 0] += 1.0
+    actual = compiled(rows)
+    assert isinstance(actual, torch.Tensor)
+    expected = totals(rows)
+    assert torch.equal(actual.view(torch.int64), expected.view(torch.int64))
+    assert torch.equal(
+        torch.autograd.grad(actual.sum(), rows)[0],
+        torch.autograd.grad(expected.sum(), rows)[0],
+    )
+
+
+@pytest.mark.parametrize("access", ["return", "read", "physical"])
+def test_running_totals_keep_read_or_exposed_prefix_sums(access: str) -> None:
+    """The prefix sums have to stay available to a second reader."""
+
+    def totals(rows: torch.Tensor):
+        prefix = torch.cumsum(rows, dim=-1)
+        total = torch.sum(prefix, dim=-1)
+        if access == "return":
+            return total, prefix
+        if access == "read":
+            return total + prefix[:, -1]
+        return total
+
+    rows = torch.randn(5, 9, dtype=torch.float64)
+    with torch.no_grad():
+        _, graph = trace(totals, (rows,), physical=access == "physical")
+        assert isinstance(graph, TracedGraph)
+        moved = rows + 1.0
+        torch.testing.assert_close(graph.call((moved,)), totals(moved), rtol=0, atol=0)
 
 
 def test_opaque_provenance_keeps_only_live_intermediates() -> None:

@@ -9,7 +9,7 @@ from quivers.dsl import Compiler, parse
 from quivers.qiec import EffectDerivativeRequest, Rational, dumps, loads
 from quivers.transpile import transpile
 from quivers.transpile._entry import _emit_target, _prepare_target
-from quivers.transpile.qiec_ir import lower_qiec_ir
+from quivers.transpile.qiec_ir import _lower_target_ir
 from tests.qiec.test_effect_plan import _TARGET_SOURCE
 from tests.qiec.test_recursive_state_abort import (
     _POINTS,
@@ -88,7 +88,7 @@ def test_recursive_state_receipt_checks_the_bytes_that_are_executed():
         ]
 
     ir = _prepare_target(parsed, "pyro")
-    raw = _emit_target(ir.with_(module=lower_qiec_ir(canonical)), "pyro")
+    raw = _emit_target(ir.with_(module=_lower_target_ir(canonical)), "pyro")
     assert raw != code
     assert _executed_factor(raw, pyro) == expected
     with pytest.raises(ValueError, match="artifact bytes differ from checked emission"):

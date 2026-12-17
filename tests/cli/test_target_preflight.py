@@ -80,7 +80,7 @@ def test_target_preflight_reuses_checked_evidence_and_skips_blocked_plan(
         patch(
             "quivers.transpile.qiec_ir.project_for_target", wraps=project_for_target
         ) as reproject,
-        patch("quivers.transpile.qiec_ir.lower_qiec_ir", wraps=lower_qiec_ir) as lower,
+        patch("quivers.transpile.plan.lower_qiec_ir", wraps=lower_qiec_ir) as lower,
         patch(
             "quivers.transpile.plan.discharge_module", wraps=discharge_module
         ) as discharge,
@@ -158,8 +158,9 @@ def test_lower_projects_its_checked_module_once(optimize, source):
         "quivers.transpile.plan.project_for_target", wraps=project_for_target
     ) as project:
         result = Lower().forward(parse(source), target="pyro", optimize=optimize)
-    assert project.call_count == 1
-    assert isinstance(result.module, IRQiecModule)
+    assert project.call_count == int(optimize)
+    assert isinstance(result.module, IRQiecModule) is optimize
+    assert result.checked_module().computations
 
 
 def test_public_checked_program_plan_keeps_the_same_owned_projection_path():

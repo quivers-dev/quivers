@@ -428,24 +428,24 @@ def target_diagnostics(
     from quivers.transpile.plan import _TargetPreparation
     from quivers.transpile.qiec_ir import (
         analyze_qiec_capabilities,
-        outcome_capability_diagnostics,
+        host_runtime_capability_diagnostics,
     )
 
-    preparation = _TargetPreparation(checked, source, target)
-    capabilities = outcome_capability_diagnostics(preparation.module, target)
-    if not capabilities:
-        capabilities = analyze_qiec_capabilities(preparation.projection, target)
-    if capabilities:
-        return tuple(
-            QiecToolingDiagnostic(
-                message=diagnostic.message,
-                code=diagnostic.kind,
-                line=(diagnostic.origin.line or 0) if diagnostic.origin else 0,
-                col=(diagnostic.origin.column or 0) if diagnostic.origin else 0,
-            )
-            for diagnostic in capabilities
-        )
     try:
+        preparation = _TargetPreparation(checked, source, target)
+        capabilities = host_runtime_capability_diagnostics(preparation.module, target)
+        if not capabilities:
+            capabilities = analyze_qiec_capabilities(preparation.projection, target)
+        if capabilities:
+            return tuple(
+                QiecToolingDiagnostic(
+                    message=diagnostic.message,
+                    code=diagnostic.kind,
+                    line=(diagnostic.origin.line or 0) if diagnostic.origin else 0,
+                    col=(diagnostic.origin.column or 0) if diagnostic.origin else 0,
+                )
+                for diagnostic in capabilities
+            )
         preparation.checked_program_plan()
     except UnsupportedConstruct as error:
         return tuple(

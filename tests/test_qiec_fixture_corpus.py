@@ -45,7 +45,7 @@ from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.execution import RuntimeConfiguration, RuntimeSelection
 from quivers.qiec.program_runtime import run_deduction, run_program, sample_program
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
-from quivers.transpile.qiec_ir import lower_qiec_ir
+from quivers.transpile.qiec_ir import IRQiecCheckedModule, lower_qiec_ir
 from tests._target_runtimes import pymc_log_density, pyro_log_density
 from tests.transpile._tools import require_tool
 from tests.transpile.test_gallery_compiles import _SOURCE_PATH, _SYNTAX_CHECKS
@@ -279,21 +279,13 @@ def test_fixture_lowers_validates_serializes_and_projects(letter: str) -> None:
     module = _module(letter)
     assert loads_module(dumps(module)) == module
     ir = lower_qiec_ir(module)
-    # A deduction's helper computations serve the reference machine and
-    # reach the IR only when a transpiled program calls one.
-    reachable = {
-        item.name
-        for item in module.computations
-        if not item.origin.structural_path
-        or item.origin.structural_path[0] != "deductions"
-        or item.name.endswith(".run")
-    }
-    assert {item.name for item in ir.computations} >= reachable - {
-        item.name for item in module.computations if item.name.endswith(".run")
-    }
-    assert {item.name for item in ir.computations} <= {
+    assert ir.module is module
+    assert dumps(IRQiecCheckedModule.from_data(ir.to_data()).module) == dumps(module)
+    restored = IRQiecCheckedModule.model_validate_json(ir.model_dump_json())
+    assert restored == ir
+    assert [item.name for item in restored.module.computations] == [
         item.name for item in module.computations
-    }
+    ]
 
 
 @pytest.mark.parametrize("letter", sorted(_CORPUS))
@@ -639,6 +631,15 @@ def test_e_the_deduction_sums_both_attachments_under_choose() -> None:
         module, "Ambiguous", tokens=list(_E_SENTENCE), record_trace=True
     )
     assert run.weight == pytest.approx(math.log(2.0))
+    checked_ir = lower_qiec_ir(module)
+    restored = IRQiecCheckedModule.model_validate(checked_ir.model_dump()).module
+    replay = run_deduction(
+        restored, "Ambiguous", tokens=list(_E_SENTENCE), record_trace=True
+    )
+    assert replay.weight == run.weight
+    assert [event.to_data() for event in replay.result.trace] == [
+        event.to_data() for event in run.result.trace
+    ]
     shots = [
         event
         for event in run.result.trace

@@ -893,6 +893,25 @@ def segment_reduce(
     position = values.dim() + dim
     shape = (*values.shape[:position], count, *values.shape[position + 1 :])
     if operator == "sum":
+        if (
+            values.ndim == 1
+            and values.dtype in (torch.float32, torch.float64)
+            and segments.dtype == torch.int64
+            and not torch.is_grad_enabled()
+            and torch.autograd.forward_ad._current_level < 0
+            and all(
+                type(tensor) is torch.Tensor
+                and tensor.device.type == "cpu"
+                and tensor.layout == torch.strided
+                and tensor.is_contiguous()
+                and not tensor.is_neg()
+                and not is_functorch_wrapped_tensor(tensor)
+                for tensor in (values, segments)
+            )
+        ):
+            # Each id selects one scalar. The CPU vector scatter adds them
+            # in input order without scaling each value by the unit weight.
+            return values.new_zeros(shape).scatter_add(0, segments, values)
         return values.new_zeros(shape).index_add(position, segments, values)
     trailing = values.dim() - position - 1
     index = segments.reshape((*segments.shape, *(1 for _ in range(trailing)))).expand(
