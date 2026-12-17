@@ -2288,6 +2288,21 @@ def _check_argument(
 
     entries = parameter_domains.distinct_entries(value)
     if (
+        type(dist) is D.Normal
+        and constraint is _constraints.real
+        and type(entries) is torch.Tensor
+        and entries.device.type == "cpu"
+        and entries.layout == torch.strided
+        and entries.dtype in (torch.float32, torch.float64)
+        and entries.numel() <= 256
+        and not is_functorch_wrapped_tensor(entries)
+        and not depends_on_position(entries)
+        and torch.equal(entries, entries)
+    ):
+        # Extended reals equal themselves, including either infinity. A
+        # NaN takes the ordinary path to preserve its rejection context.
+        return
+    if (
         constraint is _constraints.real
         and entries.dtype
         in (torch.float16, torch.bfloat16, torch.float32, torch.float64)

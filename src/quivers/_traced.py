@@ -113,6 +113,7 @@ class _Diverged(Exception):
 _GUARDS: frozenset[Callable[..., object]] = frozenset(
     {
         torch.Tensor.__bool__,
+        torch.equal,
         torch.Tensor.item,
         torch.Tensor.tolist,
         torch.Tensor.__int__,
@@ -124,6 +125,27 @@ _GUARDS: frozenset[Callable[..., object]] = frozenset(
         torch.Tensor.__complex__,
     }
 )
+
+# The public bindings of the stock overloads in a mapped draw accept the
+# dispatched arguments directly. Keep an explicit overload list because
+# names shared by several overloads need not have the same calling convention.
+_DRAW_BINDINGS: dict[OpOverload, Callable[..., object]] = {
+    torch.ops.aten.empty.memory_format: torch.empty,
+    torch.ops.aten.normal_.default: torch.Tensor.normal_,
+    torch.ops.aten.abs.default: torch.abs,
+    torch.ops.aten.count_nonzero.default: torch.count_nonzero,
+    torch.ops.aten.amin.default: torch.amin,
+    torch.ops.aten.unsqueeze.default: torch.unsqueeze,
+    torch.ops.aten.squeeze.dims: torch.squeeze,
+    torch.ops.aten.view.default: torch.Tensor.view,
+    torch.ops.aten.expand.default: torch.Tensor.expand,
+    torch.ops.aten.permute.default: torch.permute,
+    torch.ops.aten.transpose.int: torch.transpose,
+    torch.ops.aten.add.Tensor: torch.add,
+    torch.ops.aten.add.out: torch.add,
+    torch.ops.aten.mul_.Tensor: torch.Tensor.mul_,
+}
+
 
 #: Calls that leave tensor data for another library; a run using them is
 #: not recorded.
@@ -581,6 +603,19 @@ class _Recorder(TorchFunctionMode):
             # binding. Keep the wrapper when an overload has a Python
             # dispatcher or this PyTorch version does not expose the flag.
             direct = getattr(function, "_op", None)
+            if (
+                self.generators
+                and function in _DRAW_BINDINGS
+                and (
+                    not kwargs
+                    or (
+                        function is torch.ops.aten.empty.memory_format
+                        and kwargs.keys() <= {"dtype", "device", "pin_memory"}
+                    )
+                    or (function is torch.ops.aten.add.out and kwargs.keys() == {"out"})
+                )
+            ):
+                direct = _DRAW_BINDINGS[function]
             if callable(direct):
                 function = direct
         return f"{self.constant(function)}({', '.join(parts)})"
@@ -1094,6 +1129,19 @@ class _Recorder(TorchFunctionMode):
                     self.lines.append(_Line(name, code, self.uses, False))
                     self.guards.append((name, result))
                     self.read_at[name] = len(self.lines)
+            elif (
+                func is torch.broadcast_tensors
+                and not kwargs
+                and isinstance(result, tuple)
+                and len(result) == len(args)
+                and all(
+                    type(arg) is torch.Tensor and out is arg and id(arg) in self.names
+                    for arg, out in zip(args, result, strict=True)
+                )
+            ):
+                # Matching batch shapes need no expansion. The graph's
+                # layout key fixes them, so keep the original names.
+                pass
             elif (
                 func in _IDENTITIES
                 and not effect

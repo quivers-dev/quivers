@@ -24,6 +24,8 @@ from torch.distributions import constraints
 from torch.overrides import TorchFunctionMode
 
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
+from quivers.continuous.inline import _normal_builder, _validated_build
+from quivers.continuous.measure import _positive_folded_draw
 from quivers.continuous.programs import MonadicProgram
 from quivers.core import signal
 from quivers.dsl import loads
@@ -359,6 +361,70 @@ def test_updates_of_values_made_from_constants() -> None:
         )
 
 
+def test_dynamic_broadcast_rechecks_the_selected_shape() -> None:
+    """A pair that needs no expansion on one path can need it on another."""
+
+    def broadcast(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        left, _ = torch.broadcast_tensors(x[x > 0], y)
+        return left
+
+    cache, owner = GraphCache(), _Owner()
+    y = torch.ones(2)
+    for x in (torch.tensor([1.0, 2.0]), torch.tensor([3.0, -1.0])):
+        assert torch.equal(_call(cache, owner, broadcast, x, y), broadcast(x, y))
+
+
+def test_normal_replay_rechecks_locations_and_restores_the_stream() -> None:
+    """A NaN fails validation after the first draw and before the second."""
+
+    def draw(loc: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        prior = torch.randn_like(loc)
+        normal = _validated_build(_normal_builder, [loc, scale])
+        return prior + normal.rsample()
+
+    cache, owner = GraphCache(), _Owner()
+    scale = torch.ones(5)
+    loc = torch.arange(5.0)
+    with torch.random.fork_rng(devices=[]):
+        _call(cache, owner, draw, loc, scale)
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+        loc[1] = torch.inf
+        assert _call(cache, owner, draw, loc, scale)[1] == torch.inf
+        loc[-1] = torch.nan
+        initial = torch.get_rng_state()
+        torch.randn_like(loc)
+        expected = torch.get_rng_state()
+        torch.set_rng_state(initial)
+        with pytest.raises(ValueError, match="parameter loc"):
+            _call(cache, owner, draw, loc, scale)
+        assert torch.equal(torch.get_rng_state(), expected)
+
+
+def test_folded_scalar_replay_redraws_only_a_rounded_zero() -> None:
+    """Restoring a changed scalar guard consumes the same draws as eager execution."""
+    base = torch.distributions.Normal(0.0, 1.0)
+    active = torch.tensor(True)
+
+    def fold(offset: torch.Tensor) -> torch.Tensor:
+        initial = offset + torch.randn_like(offset)
+        return _positive_folded_draw(base, initial, torch.Size(), active)
+
+    cache, owner = GraphCache(), _Owner()
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(427)
+        cancel = -torch.randn(1)
+        for offset in (torch.ones(1), cancel, torch.zeros(1)):
+            torch.manual_seed(427)
+            expected = fold(offset)
+            state = torch.get_rng_state()
+            torch.manual_seed(427)
+            actual = _call(cache, owner, fold, offset)
+            assert torch.equal(actual, expected)
+            assert torch.equal(torch.get_rng_state(), state)
+            assert bool(actual > 0)
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
 def test_branch_on_a_draw_redraws_nothing() -> None:
     """A guard on a drawn value hands the function the generator as it was."""
 
@@ -407,6 +473,43 @@ def test_physical_graphs_replay_mapped_draws() -> None:
         )
         torch.manual_seed(seed)
         assert torch.equal(traced, _mapped_draws(*moved))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_physical_draw_replays_the_stock_operations(dtype: torch.dtype) -> None:
+    """Replay the mapped draw with a new scale and a noncontiguous design."""
+
+    def draw(design: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        noise = torch.empty((12, 1), dtype=design.dtype).normal_()
+        width = noise.abs() * scale
+        if not int(width.count_nonzero()):
+            return width
+        shift = torch.ops.aten.expand.default(scale, [12, 1], implicit=True)
+        loc = (noise + shift).view(4, 3) @ design.transpose(0, 1)
+        if bool(loc.amin().isnan()):
+            raise ValueError("invalid location")
+        eps = torch.empty_like(loc).normal_()
+        eps.mul_(width.view(4, 3)[:, :1].expand(4, 5))
+        values = torch.add(loc, eps, out=eps)
+        return values.unsqueeze(0).squeeze((0,)).permute(1, 0)
+
+    cache, owner = GraphCache(), _Owner()
+    design = torch.arange(15, dtype=dtype).reshape(3, 5).T
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        for seed in (1, 2, 3):
+            scale = torch.tensor(float(seed), dtype=dtype)
+            args = (design, scale)
+            torch.manual_seed(seed)
+            expected = draw(*args)
+            state = torch.get_rng_state()
+            torch.manual_seed(seed)
+            actual = cache.call_flat(owner, (), draw, args, physical=True)
+            torch.testing.assert_close(
+                actual, expected, rtol=0, atol=0, check_stride=True
+            )
+            assert actual._version == expected._version
+            assert torch.equal(torch.get_rng_state(), state)
+        assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
 
 
 def test_physical_graphs_refuse_gradients() -> None:
