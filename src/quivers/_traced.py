@@ -2161,6 +2161,77 @@ _TENSOR_PAIR_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), ([av][0-9]
 _LAST_AXIS_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), -1\)")
 
 
+_LAST_DIM_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), dim=-1\)")
+
+
+def _sum_running_totals(rows: torch.Tensor) -> torch.Tensor:
+    """Reduce complete rows of running totals while their scratch fits in cache."""
+    if (
+        type(rows) is not torch.Tensor
+        or rows.ndim != 2
+        or rows.device.type != "cpu"
+        or rows.dtype != torch.float64
+        or rows.layout != torch.strided
+        or not rows.is_contiguous()
+        or rows.is_neg()
+        or rows.shape[1] < 1024
+        or rows.numel() < 1 << 20
+        or torch.is_grad_enabled()
+        or torch.autograd.forward_ad._current_level >= 0
+        or is_functorch_wrapped_tensor(rows)
+        or torch.get_num_threads() != 1
+        or _get_current_function_mode() is not None
+        or torch._C._len_torch_dispatch_stack()
+        or torch._C._get_tracing_state()
+        or torch.compiler.is_compiling()
+    ):
+        return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
+    # About one MiB of doubles at a time. Neither reduction splits a row.
+    count = max(1, (1 << 17) // rows.shape[1])
+    return torch.cat(
+        [torch.sum(torch.cumsum(block, dim=-1), dim=-1) for block in rows.split(count)]
+    )
+
+
+def _fuse_running_totals(
+    recorder: _Recorder, roots: set[str], exposed: frozenset[int]
+) -> None:
+    """Tile adjacent cumsum and sum only if nothing else reads the prefix sums."""
+    if recorder.physical or not any(
+        value is torch.cumsum for value in recorder.namespace.values()
+    ):
+        return
+    lines = recorder.lines
+    uses = Counter(name for line in lines for name in line.uses)
+    for prefix, total in zip(lines, lines[1:]):
+        first = _LAST_DIM_CALL.fullmatch(prefix.code)
+        if first is None or recorder.namespace[first[2]] is not torch.cumsum:
+            continue
+        second = _LAST_DIM_CALL.fullmatch(total.code)
+        if (
+            second is None
+            or recorder.namespace[second[2]] is not torch.sum
+            or prefix.effect
+            or total.effect
+            or second[3] != first[1]
+            or first[1] in roots
+            or uses[first[1]] != 1
+            or prefix.uses != {first[3]}
+            or total.uses != {first[1]}
+            or len(prefix.memories) != 1
+            or prefix.memories & exposed
+            or any(
+                line is not prefix
+                and (line.memories & prefix.memories or line.writes in prefix.memories)
+                for line in lines
+            )
+        ):
+            continue
+        function = recorder.constant(_sum_running_totals)
+        total.code = f"{second[1]} = {function}({first[3]})"
+        total.uses = {first[3]}
+
+
 def _fuse_squared_product_means(
     recorder: _Recorder, roots: set[str], exposed: frozenset[int]
 ) -> None:
@@ -2474,7 +2545,9 @@ def trace(
     )
     given = _memories(pytree.tree_leaves(result))
     constants = _memories(list(recorder.namespace.values()))
-    _fuse_squared_product_means(recorder, roots, _memories(inputs) | given | constants)
+    exposed = _memories(inputs) | given | constants
+    _fuse_running_totals(recorder, roots, exposed)
+    _fuse_squared_product_means(recorder, roots, exposed)
     lines = _live(recorder.lines, roots)
     steady, rest = _steady(
         lines,

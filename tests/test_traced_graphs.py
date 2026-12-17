@@ -24,6 +24,7 @@ from torch.distributions import constraints
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.overrides import TorchFunctionMode
 
+from quivers import _traced
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
 from quivers.continuous.inline import _normal_builder, _validated_build
 from quivers.continuous.measure import _positive_folded_draw
@@ -783,6 +784,70 @@ def test_squared_product_mean_keeps_read_or_exposed_intermediates(
             graph.call(arguments), reduce(*arguments), rtol=0.0, atol=0.0
         )
     assert not fused
+
+
+def test_sum_running_totals_keeps_whole_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check odd and partial blocks, changing the input after tracing."""
+
+    def totals(rows: torch.Tensor) -> torch.Tensor:
+        return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
+
+    rows = torch.randn(131, 8193, dtype=torch.float64)
+    with torch.no_grad():
+        _, graph = trace(totals, (rows,))
+        assert isinstance(graph, TracedGraph)
+        assert _traced._sum_running_totals in graph.graph.__globals__.values()
+        rows[0, 0] = torch.inf
+        rows[15, 1] = torch.nan
+        rows[-1].fill_(-0.0)
+        original = torch.cat
+        pieces = []
+
+        def joining(blocks):
+            pieces.extend(len(block) for block in blocks)
+            return original(blocks)
+
+        monkeypatch.setattr(torch, "cat", joining)
+        threads = torch.get_num_threads()
+        try:
+            torch.set_num_threads(1)
+            actual = graph.call((rows,))
+            assert len(pieces) > 1 and sum(pieces) == len(rows)
+            expected = totals(rows)
+            assert torch.equal(actual.view(torch.uint8), expected.view(torch.uint8))
+            assert actual.stride() == expected.stride()
+            assert actual._version == expected._version
+            pieces.clear()
+            with torch.autograd.forward_ad.dual_level():
+                dual = torch.autograd.forward_ad.make_dual(rows, torch.ones_like(rows))
+                result = _traced._sum_running_totals(dual)
+                tangent = torch.autograd.forward_ad.unpack_dual(result).tangent
+                assert torch.equal(tangent, totals(torch.ones_like(rows)))
+            assert not pieces
+        finally:
+            torch.set_num_threads(threads)
+
+
+@pytest.mark.parametrize("access", ["return", "read", "physical"])
+def test_running_totals_keep_read_or_exposed_prefix_sums(access: str) -> None:
+    """The prefix sums have to stay available to a second reader."""
+
+    def totals(rows: torch.Tensor):
+        prefix = torch.cumsum(rows, dim=-1)
+        total = torch.sum(prefix, dim=-1)
+        if access == "return":
+            return total, prefix
+        if access == "read":
+            return total + prefix[:, -1]
+        return total
+
+    rows = torch.randn(5, 9, dtype=torch.float64)
+    with torch.no_grad():
+        _, graph = trace(totals, (rows,), physical=access == "physical")
+        assert isinstance(graph, TracedGraph)
+        assert _traced._sum_running_totals not in graph.graph.__globals__.values()
+        moved = rows + 1.0
+        torch.testing.assert_close(graph.call((moved,)), totals(moved), rtol=0, atol=0)
 
 
 def test_opaque_provenance_keeps_only_live_intermediates() -> None:
