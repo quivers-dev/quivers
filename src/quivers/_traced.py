@@ -1132,19 +1132,6 @@ class _Recorder(TorchFunctionMode):
                     self.guards.append((name, result))
                     self.read_at[name] = len(self.lines)
             elif (
-                func is torch.broadcast_tensors
-                and not kwargs
-                and isinstance(result, tuple)
-                and len(result) == len(args)
-                and all(
-                    type(arg) is torch.Tensor and out is arg and id(arg) in self.names
-                    for arg, out in zip(args, result, strict=True)
-                )
-            ):
-                # Matching batch shapes need no expansion. The graph's
-                # layout key fixes them, so keep the original names.
-                pass
-            elif (
                 func in _IDENTITIES
                 and not effect
                 and args
@@ -1167,7 +1154,26 @@ class _Recorder(TorchFunctionMode):
                             self.recipes[id(leaf)] = (func, args, kwargs, path)
                             self.keep.append(leaf)
                 else:
+                    # A broadcast returns each already aligned operand by
+                    # identity. Keep its original name even if another
+                    # operand expanded. Only reads of expanded operands
+                    # then keep the broadcast in the graph.
+                    unchanged = None
+                    if (
+                        func is torch.broadcast_tensors
+                        and not kwargs
+                        and isinstance(result, tuple)
+                        and len(result) == len(args)
+                        and all(type(arg) is torch.Tensor for arg in args)
+                    ):
+                        unchanged = {
+                            id(arg): self.names[id(arg)]
+                            for arg, out in zip(args, result, strict=True)
+                            if out is arg and id(arg) in self.names
+                        }
                     self.bind(result, self.call_text(func, args, kwargs), effect)
+                    if unchanged:
+                        self.names.update(unchanged)
                     self.note_facts(func, args, kwargs, result)
                     if effect:
                         self.note_update(func, args, kwargs)

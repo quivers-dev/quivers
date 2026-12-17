@@ -361,6 +361,33 @@ def test_updates_of_values_made_from_constants() -> None:
         )
 
 
+@pytest.mark.parametrize("use_expansion", [False, True])
+def test_partial_broadcast_replays_live_operands_and_gradients(
+    use_expansion: bool,
+) -> None:
+    """The aligned operand keeps its identity even when another operand expands."""
+
+    def pair(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        left, right = torch.broadcast_tensors(x, y)
+        return left * right if use_expansion else left
+
+    cache, owner = GraphCache(), _Owner()
+    for offset in (0.0, 2.0):
+        x = (torch.arange(6.0).reshape(2, 3) + offset).requires_grad_()
+        y = torch.full((1, 3), 4.0 - offset, requires_grad=True)
+        actual = _call(cache, owner, pair, x, y)
+        expected = pair(x, y)
+        assert torch.equal(actual, expected)
+        if use_expansion:
+            gradients = torch.autograd.grad(actual.sum(), (x, y))
+            reference = torch.autograd.grad(expected.sum(), (x, y))
+            for observed, wanted in zip(gradients, reference, strict=True):
+                assert torch.equal(observed, wanted)
+        else:
+            assert actual is x
+    assert isinstance(next(iter(cache.entries(owner).values())), TracedGraph)
+
+
 def test_dynamic_broadcast_rechecks_the_selected_shape() -> None:
     """A pair that needs no expansion on one path can need it on another."""
 
