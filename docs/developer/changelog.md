@@ -14,9 +14,13 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - A stable checked graph retains its structures, handlers, and computation dependencies through a JSON round trip. Decoding checks that each program entry refers to the right computation and effect instances.
-- Target planning checks the dependencies of the selected program, including calls in handler clauses. A deduction outside its scope no longer prevents the target from rendering the program. A reachable deduction that the target cannot implement yields a diagnostic before rendering.
+- Target planning checks the dependencies of the selected program, including calls in handler clauses. A deduction outside its scope no longer prevents the target from rendering the program. A reachable deduction that the target cannot implement yields a diagnostic before rendering. Targets resolve pure laws before checking which operations they need to render. A batched draw from such a law thus receives the same diagnostic or rendering as the corresponding family draw.
 - Forward sampling checks a scalar folded Normal draw for zero directly. Repeated draws over one input row can reuse a shared sample layout when the host data require no value checks. Replaying a draw skips redundant broadcasts and uses the corresponding PyTorch bindings for common tensor operations. A single minimum can establish that every scale in a mapped draw is positive. If this check fails, Quivers checks the individual entries to identify the first invalid position. A change in the execution path restores the random stream before replay.
-- Stochastic variational inference (SVI) replays the recorded objective and its backward pass in inference mode. The optimizer receives ordinary gradient tensors that it can update in place.
+- Stochastic variational inference (SVI) replays the recorded objective and its backward pass in inference mode. The optimizer receives ordinary gradient tensors that it can update in place. With forward-mode automatic differentiation active, Quivers evaluates the objective normally to preserve its tangents.
+- Recorded PyTorch graphs retain the validity checks on Normal distribution arguments, including those in hidden Markov models. Traced broadcasts can reuse an operand that already has the result shape.
+- Dense linear algebra kernels can check small contiguous CPU results for nonfinite values with the same binary64 check used for larger results. Recorded ATen graphs retain the tensor checks.
+- `lfilter` can filter a single real CPU vector at rest directly. With fixed coefficients, its adjoint runs the same filter in reverse time. Gradients with respect to the coefficients still use the general recursion.
+- Direct convolution of one contiguous real, double-precision CPU signal can use the padding in `conv1d` when gradients are disabled. Differentiation keeps a separate padded copy of the input.
 
 ## [0.90.0] - 2026-12-16
 
