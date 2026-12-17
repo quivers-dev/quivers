@@ -30,14 +30,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from functools import partial
 import math
-from typing import cast
+from typing import NamedTuple, cast
+from weakref import WeakKeyDictionary
 
 import torch
 from torch import nn
+from torch.distributions import Distribution
 from torch._C._functorch import is_functorch_wrapped_tensor
 
 from quivers._positions import depends_on_position, evaluating, map_positions
-from quivers._traced import GraphCache, tensor_layout
+from quivers._traced import GraphCache, Layout, TracedGraph, _Diverged, tensor_layout
 from quivers.continuous.morphisms import AnySpace
 from quivers.continuous.programs import MonadicProgram
 from quivers.continuous.tensor_backend import TensorBackend
@@ -292,6 +294,41 @@ _FORWARD_GRAPHS = GraphCache(aten_fallback=False)
 
 _SCORE_GRAPHS = GraphCache()
 """Replay of checked scores over tensors with no installed host handlers."""
+
+type _ScoreContext = tuple[bool, torch.dtype, str, bool]
+
+
+class _ScoreReplay(NamedTuple):
+    """The last recorded score and the operand metadata it accepts."""
+
+    names: tuple[str, ...]
+    context: _ScoreContext
+    layouts: tuple[Layout, ...]
+    graph: TracedGraph
+
+    def matches(self, operands: tuple[object, ...]) -> bool:
+        """Check a warm call against its recorded layouts and tensor controls."""
+        for value, (shape, dtype, device, (stride, grad)) in zip(
+            operands, self.layouts, strict=True
+        ):
+            if not (
+                (type(value) is torch.Tensor or type(value) is nn.Parameter)
+                and value.device == device
+                and value.layout == torch.strided
+                and value.dtype == dtype
+                and value.shape == shape
+                and value.stride() == stride
+                and value.requires_grad == grad
+                and not value.is_inference()
+                and not is_functorch_wrapped_tensor(value)
+            ):
+                return False
+        return True
+
+
+_SCORE_REPLAYS: WeakKeyDictionary[CheckedProgram, _ScoreReplay] = WeakKeyDictionary()
+"""The latest reusable score graph per live program."""
+
 
 _ONE_PASS = WorkReport(
     phase=Phase.EXECUTION, iterations=1, measured=(WorkField.ITERATIONS,)
@@ -1245,6 +1282,13 @@ class CheckedProgram(MonadicProgram):
         obstacle : str | None
             Why the runs were not one pass, or ``None``.
         """
+        if (
+            passes == 1
+            and obstacle is None
+            and self.work is _ONE_PASS
+            and self.vectorization_obstacle is None
+        ):
+            return
         self.work = (
             _ONE_PASS
             if passes == 1
@@ -1457,7 +1501,6 @@ class CheckedProgram(MonadicProgram):
         stack = _handler_stack()
         if not stack:
             given = dict(intermediates)
-            operands = (x, *given.values())
             if (
                 (x.ndim == 0 or x.shape[0] == 1)
                 and not self.weights
@@ -1465,29 +1508,10 @@ class CheckedProgram(MonadicProgram):
                 and not evaluating()
                 and not torch.is_inference_mode_enabled()
                 and not torch.is_autocast_enabled("cpu")
-                and all(
-                    (type(value) is torch.Tensor or type(value) is nn.Parameter)
-                    and value.device.type == "cpu"
-                    and value.layout == torch.strided
-                    and not value.is_inference()
-                    and not is_functorch_wrapped_tensor(value)
-                    for value in operands
-                )
             ):
-                tensors = cast(tuple[torch.Tensor, ...], operands)
-                names = tuple(given)
-                key = (
-                    names,
-                    tuple(map(tensor_layout, tensors)),
-                    torch.is_grad_enabled(),
-                    torch.get_default_dtype(),
-                    torch.get_float32_matmul_precision(),
-                )
-                scored = _SCORE_GRAPHS.call_flat(
-                    self, key, partial(self._score_flat, names), tensors
-                )
-                self._report(passes=1, obstacle=None)
-                return scored
+                scored = self._replay_score(x, given)
+                if scored is not None:
+                    return scored
             return self._score_given(x, given)
         if fixed_site_values() is not None:
             # The stack only fixes sites, so the joint is what each run's
@@ -1503,6 +1527,55 @@ class CheckedProgram(MonadicProgram):
             ):
                 raise KeyError(name)
         return handler.total_log_joint(x.device)
+
+    def _replay_score(
+        self, x: torch.Tensor, given: dict[str, object]
+    ) -> torch.Tensor | None:
+        """Reuse a checked score graph while its layout and validation mode hold."""
+        operands = (x, *given.values())
+        names = tuple(given)
+        context = (
+            torch.is_grad_enabled(),
+            torch.get_default_dtype(),
+            torch.get_float32_matmul_precision(),
+            Distribution._validate_args,
+        )
+        replay = _SCORE_REPLAYS.get(self)
+        if (
+            replay is not None
+            and names == replay.names
+            and context == replay.context
+            and replay.matches(operands)
+        ):
+            try:
+                scored = cast(
+                    torch.Tensor,
+                    replay.graph.call(cast(tuple[torch.Tensor, ...], operands)),
+                )
+            except _Diverged:
+                _SCORE_REPLAYS.pop(self, None)
+            else:
+                self._report(passes=1, obstacle=None)
+                return scored
+        if not all(
+            (type(value) is torch.Tensor or type(value) is nn.Parameter)
+            and value.device.type == "cpu"
+            and value.layout == torch.strided
+            and not value.is_inference()
+            and not is_functorch_wrapped_tensor(value)
+            for value in operands
+        ):
+            return None
+        tensors = cast(tuple[torch.Tensor, ...], operands)
+        layouts = tuple(map(tensor_layout, tensors))
+        key = (names, layouts, *context)
+        scored = _SCORE_GRAPHS.call_flat(
+            self, key, partial(self._score_flat, names), tensors
+        )
+        if paths := _SCORE_GRAPHS.paths(self, key):
+            _SCORE_REPLAYS[self] = _ScoreReplay(names, context, layouts, paths[-1])
+        self._report(passes=1, obstacle=None)
+        return scored
 
     def _score_given(self, x: torch.Tensor, given: dict[str, object]) -> torch.Tensor:
         """Score one call without recording its sites.

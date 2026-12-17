@@ -29,6 +29,7 @@ from quivers.continuous.programs import MonadicProgram
 from quivers.core import signal
 from quivers.core.exact import RationalTensor
 from quivers.dsl import loads
+from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec import BOOL, INT, REAL, Evaluator, LiteralValue, Return
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.evaluator import (
@@ -552,6 +553,95 @@ export density
     )
     torch.testing.assert_close(curvature, expected_curvature, rtol=1e-14, atol=1e-14)
     assert observed == [shape] * 3
+
+
+def test_squared_table_score_replay_checks_live_layout_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = """
+object Taper : FinSet 2
+object Channel : FinSet 5
+object Sample : FinSet 31
+object One : FinSet 1
+program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> One
+    let s <- sample HalfNormal(scale=1.0)
+    let table = for k : Fin Taper, c : Fin Channel, n : Fin Sample. x[c, n] * h[k, n]
+    let power = mean(mean(mean(table * table)))
+    observe y : One <- Normal(loc=power, scale=1.0)
+    return y
+export density
+"""
+    program = loads(source).morphism
+    assert isinstance(program, CheckedProgram)
+    eager = loads(source).morphism
+    assert isinstance(eager, CheckedProgram)
+    generator = torch.Generator().manual_seed(549)
+    x = torch.randn(5, 31, dtype=torch.float64, generator=generator)
+    h = torch.randn(2, 31, dtype=torch.float64, generator=generator)
+    y = torch.tensor([0.5], dtype=torch.float64)
+    s = torch.tensor(0.8, dtype=torch.float64)
+    unit = s.new_ones(())
+    run = torch.zeros(1, 1, dtype=torch.long)
+    distribution = torch.distributions.Distribution
+    monkeypatch.setattr(distribution, "_validate_args", True)
+
+    def score(rows, tapers, scale, point):
+        return program.log_joint(run, {"x": rows, "h": tapers, "s": scale, "y": point})
+
+    def reference(rows, tapers, scale, point):
+        table = rows[None] * tapers[:, None]
+        power = (table * table).mean(-1).mean(-1).mean(-1)
+        prior = torch.distributions.HalfNormal(unit).log_prob(scale)
+        observed = torch.distributions.Normal(power, unit).log_prob(point).sum()
+        return (prior + observed).reshape(1)
+
+    with torch.no_grad():
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        h[0, 0] -= 1.0
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+
+        s.neg_()
+        with pytest.raises(ValueError, match="within the support"):
+            score(x, h, s, y)
+        distribution.set_default_validate_args(False)
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        assert score(x, h, s, y).isneginf().all()
+        distribution.set_default_validate_args(True)
+        with pytest.raises(ValueError, match="within the support"):
+            score(x, h, s, y)
+
+        s.neg_()
+        transposed = x.mT.contiguous().mT
+        assert torch.equal(score(transposed, h, s, y), reference(transposed, h, s, y))
+        assert torch.equal(score(x.float(), h, s, y), reference(x.float(), h, s, y))
+
+        for rows in (x.flatten(), x.to("meta")):
+            metadata = {"x": rows, "h": h, "s": s, "y": y}
+            with pytest.raises((ValueError, RuntimeError, ArithmeticError)) as expected:
+                eager.log_joint(run, metadata)
+            with pytest.raises(type(expected.value)) as failure:
+                program.log_joint(run, metadata)
+            assert str(failure.value) == str(expected.value)
+
+        eager_calls = []
+        original_score = program._score_given
+
+        def scoring(*args, **kwargs):
+            eager_calls.append(True)
+            return original_score(*args, **kwargs)
+
+        monkeypatch.setattr(program, "_score_given", scoring)
+        program.weights["unused"] = torch.nn.Parameter(unit)
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        assert eager_calls
+        del program.weights["unused"]
+
+    point = tuple(value.requires_grad_() for value in (x, h, s, y))
+    score(*point)
+    actual = torch.autograd.grad(score(*point).sum(), point)
+    expected_gradient = torch.autograd.grad(reference(*point).sum(), point)
+    torch.testing.assert_close(actual, expected_gradient, rtol=0.0, atol=0.0)
 
 
 @pytest.mark.parametrize("native", [True, False])
