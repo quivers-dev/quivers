@@ -561,8 +561,27 @@ def _full_unfolded(signal: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
         ``(B, T + K - 1)``.
     """
     taps = kernel.shape[-1]
-    padded = torch.nn.functional.pad(signal, (taps - 1, taps - 1))
     weight = kernel.flip(-1).unsqueeze(1)
+    # A single real CPU signal needs no separate padded copy at
+    # evaluation. During differentiation the copy isolates the saved
+    # input from subsequent mutations of the original signal.
+    if (
+        not torch.is_grad_enabled()
+        and signal.shape[0] == kernel.shape[0] == 1
+        and signal.dtype == torch.float64
+        and signal.device.type == "cpu"
+        and torch.autograd.forward_ad._current_level < 0
+        and all(
+            type(value) is torch.Tensor
+            and value.is_contiguous()
+            and not is_functorch_wrapped_tensor(value)
+            for value in (signal, kernel)
+        )
+    ):
+        return torch.nn.functional.conv1d(
+            signal.unsqueeze(1), weight, padding=taps - 1
+        ).squeeze(1)
+    padded = torch.nn.functional.pad(signal, (taps - 1, taps - 1))
     return _unfolded_rows(padded, weight)
 
 

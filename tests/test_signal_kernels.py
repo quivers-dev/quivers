@@ -53,6 +53,33 @@ def test_convolve_and_correlate_match_scipy(mode, method, complex_):
     )
 
 
+@pytest.mark.parametrize("mode", ["full", "same", "valid"])
+@pytest.mark.parametrize("width", [1, 4, 9])
+def test_single_row_padding_matches_explicit_padding(monkeypatch, mode, width):
+    signal = _t(_X[0, 0, :32], True)
+    kernel = _t(_K[:width], True)
+    expected = S.convolve(signal, kernel, mode=mode, method="direct")
+    padding = []
+    conv1d = torch.nn.functional.conv1d
+
+    def record(*args, **kwargs):
+        padding.append(kwargs.get("padding", 0))
+        return conv1d(*args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.functional, "conv1d", record)
+    with torch.no_grad():
+        actual = S.convolve(signal, kernel, mode=mode, method="direct")
+    assert padding == [width - 1]
+    assert actual.stride() == expected.stride()
+    assert torch.equal(actual, expected)
+    gradients = torch.autograd.grad(expected.sum(), (signal, kernel), retain_graph=True)
+    with torch.no_grad():
+        signal.add_(1)
+    torch.testing.assert_close(
+        torch.autograd.grad(expected.sum(), (signal, kernel)), gradients, rtol=0, atol=0
+    )
+
+
 def test_shared_real_fft_preserves_values_and_forward_derivatives(monkeypatch):
     signal = _t(_RNG.standard_normal((9, 8000)))[:, 2:]
     kernel = _t(_RNG.standard_normal(1027))
