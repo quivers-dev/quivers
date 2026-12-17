@@ -627,8 +627,8 @@ def _relative(path: str, where: str) -> str:
 
 def _check_literate(
     root: Path, directory: Path, name: str, package: TomlTable, private: str
-) -> None:
-    """Check a package's public modules, source spelling, and relative links."""
+) -> tuple[Path, ...]:
+    """Check a package's public modules and return the pages to check for links."""
     modules = _texts(package, "modules", f"{name} [package]") or ()
     source = directory / _text(package, "source", f"{name} [package]", default=".")
     if not modules or not source.resolve().is_relative_to(directory.resolve()):
@@ -661,7 +661,35 @@ def _check_literate(
             f"{name} must keep its modules in .qvr.md; generated .qvr copies do not "
             f"belong in git: {', '.join(sorted(str(f.relative_to(root)) for f in plain))}"
         )
-    pages = [directory / "README.md", directory / "CHANGELOG.md", *sorted(literate)]
+    return (directory / "README.md", directory / "CHANGELOG.md", *sorted(literate))
+
+
+def _workspace_pages(directory: Path, manifest: Manifest) -> set[Path]:
+    """The member pages another member can address in the package index."""
+    source = directory / manifest.source
+    examples = source / manifest.name / EXAMPLES_DIRECTORY
+    return {
+        directory / "README.md",
+        *(
+            source / (module.replace(".", "/") + ".qvr.md")
+            for module in manifest.modules
+        ),
+        *(
+            path
+            for path in examples.glob("*.qvr.md")
+            if re.fullmatch(r"[A-Za-z_]\w*\.qvr\.md", path.name, re.ASCII)
+        ),
+    }
+
+
+def _check_links(
+    root: Path,
+    member: Member,
+    pages: Sequence[Path],
+    workspace_pages: set[Path],
+) -> None:
+    """Check links once every member has declared its public pages."""
+    directory = root / member.path
     for page in pages:
         if not page.is_file():
             continue
@@ -669,15 +697,25 @@ def _check_literate(
             "", _CODE_BLOCK.sub("", page.read_text(encoding="utf-8"))
         )
         for link in _LINK.findall(prose):
-            resolved = (page.parent / link).resolve()
+            target = page.parent / link
+            resolved = target.resolve()
+            if resolved.is_relative_to(directory) and resolved.is_file():
+                continue
+            # A browser follows the path in the repository, not local symlinks.
+            # Require both readings to identify the same published page.
+            relative = Path(os.path.normpath(page.parent.relative_to(root) / link))
             if (
-                not resolved.is_relative_to(directory.resolve())
-                or not resolved.is_file()
+                not relative.is_absolute()
+                and ".." not in relative.parts
+                and resolved in workspace_pages
+                and root / relative == resolved
+                and resolved.is_file()
             ):
-                raise CiError(
-                    f"{page.relative_to(root)} has a link that does not resolve "
-                    f"inside {name}: {link}"
-                )
+                continue
+            raise CiError(
+                f"{page.relative_to(root)} has a link that does not resolve "
+                f"inside {member.name} or to a published workspace page: {link}"
+            )
 
 
 def _check_examples(
@@ -725,7 +763,7 @@ def _check_examples(
         )
 
 
-def _check_manifest(root: Path, directory: Path, config: CiConfig) -> None:
+def _check_manifest(root: Path, directory: Path, config: CiConfig) -> Manifest:
     """Parse a member's manifest as a build would, and check its examples."""
     path = directory / "qvr.toml"
     try:
@@ -733,6 +771,7 @@ def _check_manifest(root: Path, directory: Path, config: CiConfig) -> None:
     except ManifestError as error:
         raise CiError(str(error)) from error
     _check_examples(root, directory, manifest, config.layout.private)
+    return manifest
 
 
 def _manifest(directory: Path) -> TomlTable:
@@ -745,7 +784,7 @@ def _package_table(manifest: TomlTable, where: str) -> TomlTable:
 
 def _member(
     root: Path, directory: Path, manifest: TomlTable, config: CiConfig
-) -> Member:
+) -> tuple[Member, tuple[Path, ...]]:
     """Check one published package's manifest and literate files."""
     where = str(directory / "qvr.toml")
     package = _package_table(manifest, where)
@@ -757,20 +796,21 @@ def _member(
         raise CiError(
             f"{name} needs a stable version MAJOR.MINOR.PATCH, not {version!r}"
         )
-    _check_literate(root, directory, name, package, config.layout.private)
+    pages = _check_literate(root, directory, name, package, config.layout.private)
     dependencies: list[MemberDependency] = []
     for dependency, declaration in _table(
         manifest.get("dependencies"), f"{where} [dependencies]"
     ).items():
         dependencies.append(_dependency(name, dependency, declaration))
     relative = directory.resolve().relative_to(root.resolve()).as_posix()
-    return Member(
+    member = Member(
         name=name,
         version=version,
         path=relative or ".",
         modules=tuple(sorted(_texts(package, "modules", where) or ())),
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
     )
+    return member, pages
 
 
 def _dependency(owner: str, name: str, declaration: TomlValue) -> MemberDependency:
@@ -806,7 +846,8 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     ``config.layout.directory`` whose name is the package name; a single
     package is the root. Each must have a stable version, public modules
     equal to its literate files outside its private directory, no plain
-    ``.qvr`` sources, relative links that resolve inside it, and a manifest
+    ``.qvr`` sources, relative links that resolve within the member or to
+    pages published by the same workspace, and a manifest
     `parse_manifest` accepts. A manifest that lists ``package.examples``
     needs a file for each listed example, ``<source>/<name>/examples/
     <example>.qvr.md``, and may leave no example file of that directory
@@ -831,7 +872,8 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     """
     root = root.resolve()
     if not config.workspace:
-        single = _member(root, root, _manifest(root), config)
+        single, pages = _member(root, root, _manifest(root), config)
+        _check_links(root, single, pages, set())
         _check_manifest(root, root, config)
         return (single,)
     workspace = _read_toml(root / WORKSPACE_MANIFEST)
@@ -844,6 +886,8 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
         raise CiError(f"{WORKSPACE_MANIFEST} must list at least one member")
     parent = root / config.layout.directory
     members: dict[str, Member] = {}
+    documents: dict[str, tuple[Path, ...]] = {}
+    targets = {root / "README.md"}
     for relative in paths:
         directory = (root / relative).resolve()
         if directory.parent != parent.resolve():
@@ -851,7 +895,7 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
                 f"member {relative} must be a directory directly under "
                 f"{config.layout.directory}/"
             )
-        member = _member(root, directory, _manifest(directory), config)
+        member, pages = _member(root, directory, _manifest(directory), config)
         if member.name != directory.name:
             raise CiError(
                 f"member {relative} names its package {member.name}; a member's "
@@ -859,8 +903,12 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
             )
         if member.name in members:
             raise CiError(f"{WORKSPACE_MANIFEST} lists {member.name} twice")
-        _check_manifest(root, directory, config)
+        manifest = _check_manifest(root, directory, config)
+        targets.update(_workspace_pages(directory, manifest))
+        documents[member.name] = pages
         members[member.name] = member
+    for name, member in members.items():
+        _check_links(root, member, documents[name], targets)
     return tuple(members.values())
 
 
