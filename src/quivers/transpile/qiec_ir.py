@@ -3058,6 +3058,17 @@ def _validate_entry_wiring(module: QiecModule, *, signatures: bool = True) -> No
             raise KernelError(
                 f"program entry {entry.name!r} has an invalid Score instance"
             )
+        # The program wrapper handles the entry's particular instances.
+        # An instance of the same effect can leave the actual request open.
+        handled = {RANDOM.id: entry.random_instance, SCORE.id: entry.score_instance}
+        for effect in computation.type.effects.entries:
+            if (
+                effect.effect.id in handled
+                and effect.instance != handled[effect.effect.id]
+            ):
+                raise KernelError(
+                    f"program entry {entry.name!r} disagrees with its computation's effect instances"
+                )
 
 
 def lower_qiec_ir(module: QiecModule) -> IRQiecCheckedModule:

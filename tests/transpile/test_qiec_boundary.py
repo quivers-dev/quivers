@@ -184,6 +184,25 @@ def test_checked_ir_rejects_malformed_program_entry_wiring(corruption: str) -> N
         IRQiecCheckedModule.from_data(to_data(broken))
 
 
+@pytest.mark.parametrize("effect", ["Random", "Score"])
+def test_entry_must_handle_the_instance_its_computation_uses(effect: str) -> None:
+    source = f"instance other : {effect}\n\n" + _OLD_PROGRAM.replace(
+        "    return x", "    score penalty = x * x\n    return x"
+    )
+    checked = lower_qvr_to_qiec(parse(source))
+    (entry,) = checked.entries
+    other = next(
+        item.entry.instance for item in checked.instances if item.name == "other"
+    )
+    different = entry.with_(**{f"{effect.lower()}_instance": other})
+    broken = checked.with_(entries=(different,))
+    assert lower_qiec_ir(checked).module == checked
+    with pytest.raises(dx.ValidationError, match="computation's effect instances"):
+        lower_qiec_ir(broken)
+    with pytest.raises(dx.ValidationError, match="computation's effect instances"):
+        IRQiecCheckedModule.from_data(to_data(broken))
+
+
 def test_checked_ir_retains_typed_holes_until_serialization() -> None:
     draft = lower_qvr_to_qiec(parse("define todo() : Int !{} =\n    return ?amount\n"))
     ir = lower_qiec_ir(draft)
