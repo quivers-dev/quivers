@@ -21,6 +21,7 @@ import didactic.api as dx
 import torch
 
 from quivers._positions import demand, depends_on_position
+from quivers._traced import opaque_call
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.core._directed_tree import directed_tree_log_partition
 from quivers.core._dpp import dpp_log_prob
@@ -63,6 +64,61 @@ LAYER_NORM_EPS = 1e-5
 RMS_NORM_EPS = 1e-6
 
 
+class _MatrixVector(torch.autograd.Function):
+    """Read the matrix for the vector gradient before writing a matrix its size."""
+
+    @staticmethod
+    def forward(
+        ctx: torch.autograd.function.FunctionCtx,
+        matrix: torch.Tensor,
+        vector: torch.Tensor,
+    ) -> torch.Tensor:
+        """Evaluate the matrix-vector product with the ordinary dense kernel."""
+        ctx.save_for_backward(matrix, vector)
+        return torch.matmul(matrix, vector)
+
+    @staticmethod
+    def backward(
+        ctx: torch.autograd.function.FunctionCtx, *cotangents: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Compute both derivatives in the same precision as the product."""
+        matrix, vector = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
+        (gradient,) = cotangents
+        vector_gradient = torch.mv(matrix.t(), gradient)
+        return torch.outer(gradient, vector), vector_gradient
+
+
+def _large_product(matrix: torch.Tensor, vector: torch.Tensor) -> torch.Tensor:
+    """Check differentiation mode on each call, including replay.
+
+    Parameters
+    ----------
+    matrix, vector : torch.Tensor
+        Dense operands of a matrix-vector product.
+
+    Returns
+    -------
+    torch.Tensor
+        The product with the active mode's derivative rules.
+    """
+    if (
+        torch.is_grad_enabled()
+        and torch.autograd.forward_ad._current_level < 0
+        and not torch._C._are_functorch_transforms_active()
+        and not torch.is_autocast_enabled("cpu")
+        and all(
+            type(value) is torch.Tensor
+            and value.requires_grad
+            and value.is_contiguous()
+            and not value.is_neg()
+            and not depends_on_position(value)
+            for value in (matrix, vector)
+        )
+    ):
+        return _MatrixVector.apply(matrix, vector)
+    return torch.matmul(matrix, vector)
+
+
 def _tensor_matmul(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
     """Multiply checked Real tensors using their common floating precision.
 
@@ -94,6 +150,18 @@ def _tensor_matmul(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
         # Each mapped vector is one row of the product. Its entries stay
         # contiguous when the next operation reads them.
         return torch.matmul(right, left.mT)
+    if (
+        left.ndim == 2
+        and right.ndim == 1
+        and left.dtype == right.dtype == torch.float64
+        and left.device.type == right.device.type == "cpu"
+        and left.layout == right.layout == torch.strided
+        and left.numel() >= 1 << 20
+        and torch.is_grad_enabled()
+        and left.requires_grad
+        and right.requires_grad
+    ):
+        return opaque_call(_large_product, left, right)
     return torch.matmul(left, right)
 
 

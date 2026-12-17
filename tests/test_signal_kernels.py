@@ -13,6 +13,7 @@ import pytest
 import scipy.signal as ss
 import torch
 
+from quivers._traced import TracedGraph, trace
 from quivers.core import signal as S
 
 _RNG = np.random.default_rng(20261215)
@@ -52,6 +53,33 @@ def test_convolve_and_correlate_match_scipy(mode, method, complex_):
     )
 
 
+@pytest.mark.parametrize("mode", ["full", "same", "valid"])
+@pytest.mark.parametrize("width", [1, 4, 9])
+def test_single_row_padding_matches_explicit_padding(monkeypatch, mode, width):
+    signal = _t(_X[0, 0, :32], True)
+    kernel = _t(_K[:width], True)
+    expected = S.convolve(signal, kernel, mode=mode, method="direct")
+    padding = []
+    conv1d = torch.nn.functional.conv1d
+
+    def record(*args, **kwargs):
+        padding.append(kwargs.get("padding", 0))
+        return conv1d(*args, **kwargs)
+
+    monkeypatch.setattr(torch.nn.functional, "conv1d", record)
+    with torch.no_grad():
+        actual = S.convolve(signal, kernel, mode=mode, method="direct")
+    assert padding == [width - 1]
+    assert actual.stride() == expected.stride()
+    assert torch.equal(actual, expected)
+    gradients = torch.autograd.grad(expected.sum(), (signal, kernel), retain_graph=True)
+    with torch.no_grad():
+        signal.add_(1)
+    torch.testing.assert_close(
+        torch.autograd.grad(expected.sum(), (signal, kernel)), gradients, rtol=0, atol=0
+    )
+
+
 def test_shared_real_fft_preserves_values_and_forward_derivatives(monkeypatch):
     signal = _t(_RNG.standard_normal((9, 8000)))[:, 2:]
     kernel = _t(_RNG.standard_normal(1027))
@@ -77,6 +105,50 @@ def test_shared_real_fft_preserves_values_and_forward_derivatives(monkeypatch):
     torch.testing.assert_close(primal, reference, rtol=0.0, atol=0.0)
     torch.testing.assert_close(tangent, expected_tangent, rtol=0.0, atol=0.0)
     assert calls == [signal.stride(), signal.stride()]
+
+
+def test_contiguous_shared_fft_replays_live_operands_exactly() -> None:
+    generator = torch.Generator().manual_seed(549)
+    signal = torch.randn(24, 3073, generator=generator, dtype=torch.float64)
+    kernel = torch.randn(1001, generator=generator, dtype=torch.float64)
+    total = signal.shape[-1] + kernel.shape[-1] - 1
+    size = S._fast_length(total)
+
+    def reference(rows, taps):
+        product = torch.fft.rfft(rows, n=size) * torch.fft.rfft(taps, n=size)
+        return torch.fft.irfft(product, n=size)[..., :total]
+
+    def convolve(rows, taps):
+        return S.convolve(rows, taps, method="fft")
+
+    with torch.no_grad():
+        first, graph = trace(convolve, (signal, kernel))
+        assert isinstance(graph, TracedGraph)
+        assert S._real_fft_shared_forward in graph.graph.__globals__.values()
+        assert torch.equal(
+            first.view(torch.int64), reference(signal, kernel).view(torch.int64)
+        )
+
+        signal[0, 0] *= 0.5
+        kernel[0] += 1.0
+        versions = signal._version, kernel._version
+        actual = graph.call((signal, kernel))
+        expected = reference(signal, kernel)
+        assert isinstance(actual, torch.Tensor)
+        assert torch.equal(actual.view(torch.int64), expected.view(torch.int64))
+        assert actual.stride() == expected.stride()
+        assert actual._version == expected._version
+        assert (signal._version, kernel._version) == versions
+
+    signal.requires_grad_()
+    kernel.requires_grad_()
+    actual_gradient = torch.autograd.grad(
+        convolve(signal, kernel).square().sum(), (signal, kernel)
+    )
+    expected_gradient = torch.autograd.grad(
+        reference(signal, kernel).square().sum(), (signal, kernel)
+    )
+    torch.testing.assert_close(actual_gradient, expected_gradient, rtol=0.0, atol=0.0)
 
 
 @pytest.mark.parametrize("mode", ["full", "same", "valid"])
@@ -347,6 +419,42 @@ def test_lfilter_gradients_in_signal_coefficients_and_state(complex_):
     )
     assert torch.autograd.gradgradcheck(
         lambda b, a, x, zi: S.lfilter(b, a, x, -1, zi), (b, a, _short(complex_), zi)
+    )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_fixed_vector_filter_matches_rows_and_their_adjoint(dtype):
+    b, a = _t(_LOW_B).to(dtype), _t(_LOW_A).to(dtype)
+    x = _t(_X[0, 0]).to(dtype)[::3].requires_grad_()
+    assert not x.is_contiguous()
+    actual = S.lfilter(b, a, x)
+    expected = S.lfilter(b, a, x[None])[0]
+    assert torch.equal(actual, expected)
+    with torch.no_grad():
+        assert torch.equal(S.lfilter(b, a, x), expected)
+    gradients = []
+    for output in (actual, expected):
+        (first,) = torch.autograd.grad(output.square().sum(), x, create_graph=True)
+        (second,) = torch.autograd.grad(first.sum(), x)
+        gradients.append((first, second))
+    torch.testing.assert_close(*gradients, rtol=0, atol=0)
+
+
+def test_vector_filter_replay_can_differentiate_the_coefficients():
+    b, a, x = _t(_LOW_B), _t(_LOW_A), _t(_X[0, 0], True)
+    _, graph = trace(S.lfilter, (b, a, x))
+    assert isinstance(graph, TracedGraph)
+    b = (b * 1.25).requires_grad_()
+    a = (a * 1.5).requires_grad_()
+    actual = graph.replay((b, a, x))
+    assert isinstance(actual, torch.Tensor)
+    expected = S.lfilter(b, a, x[None])[0]
+    assert torch.equal(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.square().sum(), (b, a, x)),
+        torch.autograd.grad(expected.square().sum(), (b, a, x)),
+        rtol=0,
+        atol=0,
     )
 
 

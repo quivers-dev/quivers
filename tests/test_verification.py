@@ -687,15 +687,29 @@ def test_pruning_drops_the_durations_of_tests_that_are_gone() -> None:
     assert check(Suite(_declared(), pruned, suite.files)) == []
 
 
-@pytest.mark.parametrize("changed", [None, ["README.md"]])
+@pytest.mark.parametrize(
+    ("event_name", "changed", "selected"),
+    [
+        ("workflow_dispatch", None, None),
+        ("push", None, None),
+        ("pull_request", ["README.md"], {"documentation blocks"}),
+        ("merge_group", ["README.md"], {"documentation blocks", "performance parity"}),
+        ("pull_request", ["uv.lock"], None),
+        ("pull_request", ["src/quivers/dsl/compiler/core.py"], None),
+    ],
+)
 def test_the_plan_command_appends_its_outputs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: list[str] | None
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    event_name: str,
+    changed: list[str] | None,
+    selected: set[str] | None,
 ) -> None:
     event, output = tmp_path / "event.json", tmp_path / "output"
     event.write_text("{}")
     output.write_text("existing=value\n")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("GITHUB_SHA", "0" * 40)
     if changed is not None:
@@ -705,10 +719,6 @@ def test_the_plan_command_appends_its_outputs(
     assert first == "existing=value"
     outputs = dict(line.split("=", 1) for line in rest)
     suite = Suite.load()
-    # The gates that declare `everything` run on every change.
-    selected = (
-        None if changed is None else {"documentation blocks", "performance parity"}
-    )
     assert outputs == plan(suite, selected)
 
 

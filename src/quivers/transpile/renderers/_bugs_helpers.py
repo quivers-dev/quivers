@@ -1701,13 +1701,7 @@ def push_scalar_dets_into_loops(ir: IRProgram) -> IRProgram:
             )
         else:
             new_body.append(node)
-    return IRProgram(
-        name=ir.name,
-        inputs=new_inputs,
-        body=tuple(new_body),
-        module=ir.module,
-        cards=ir.cards,
-    )
+    return ir.with_(inputs=new_inputs, body=tuple(new_body))
 
 
 def _consumer_plate_lifts(

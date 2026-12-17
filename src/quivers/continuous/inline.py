@@ -42,6 +42,7 @@ import torch.distributions as D
 from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints as _constraints
 from torch.distributions.utils import lazy_property
+from quivers._aten_graph import recording_aten
 from quivers._positions import (
     check_mapped_real,
     demand,
@@ -516,6 +517,30 @@ class FixedDistribution(ContinuousMorphism):
         ValueError
             If an explicitly shaped query has incompatible event axes.
         """
+        return self._score(x, y, plate=False)
+
+    def _score(self, x: torch.Tensor, y: torch.Tensor, *, plate: bool) -> torch.Tensor:
+        """Score the fixed family, keeping scalar plate rows separate.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Conditioning input.
+        y : torch.Tensor
+            Output values.
+        plate : bool
+            Whether a vector indexes the rows of a scalar plate.
+
+        Returns
+        -------
+        torch.Tensor
+            The log densities, with one per scalar Normal plate row.
+
+        Raises
+        ------
+        ValueError
+            If an explicitly shaped query has incompatible event axes.
+        """
         if self._discrete:
             floating = (
                 x.dtype if x.dtype.is_floating_point else torch.get_default_dtype()
@@ -555,10 +580,47 @@ class FixedDistribution(ContinuousMorphism):
                 )
         else:
             value = _to_event_shape(value, dist)
+        scalar_normal = (
+            plate
+            and not explicit
+            and type(dist) is D.Normal
+            and dist.batch_shape == (1, 1)
+            and value.ndim == 1
+        )
+        if (
+            scalar_normal
+            and type(dist) is D.Normal
+            and type(value) is torch.Tensor
+            and value.numel() > 1
+            and torch.autograd.forward_ad._current_level < 0
+            and value.device.type == "cpu"
+            and value.layout == torch.strided
+            and value.dtype in (torch.float32, torch.float64)
+            and not is_functorch_wrapped_tensor(value)
+            and not depends_on_position(value)
+            and all(
+                type(param) is torch.Tensor
+                and param.shape == (1, 1)
+                and param.dtype == value.dtype
+                and param.layout == torch.strided
+                and param.device == value.device
+                and not param.requires_grad
+                and not is_functorch_wrapped_tensor(param)
+                and not depends_on_position(param)
+                for param in (dist.loc, dist.scale)
+            )
+        ):
+            # Keep a vector of rows flat through the density. The original
+            # distribution validates its support before the arithmetic.
+            return normal_log_density(dist, value, dist.loc[0], dist.scale[0])
         if isinstance(dist, _Measure):
             lp = dist.log_prob_normalized(value)
         else:
             lp = dist.log_prob(value)
+        if scalar_normal:
+            # The (1, 1) parameters broadcast a vector of rows to (1, n).
+            # Only the plate knows which rows belong to each input run.
+            return lp.squeeze(0)
         if not explicit and lp.dim() > 1:
             if (
                 type(dist) is D.Normal
@@ -2287,6 +2349,23 @@ def _check_argument(
         )
 
     entries = parameter_domains.distinct_entries(value)
+    if (
+        type(dist) is D.Normal
+        and constraint is _constraints.real
+        and type(entries) is torch.Tensor
+        and entries.device.type == "cpu"
+        and entries.layout == torch.strided
+        and entries.dtype in (torch.float32, torch.float64)
+        and entries.numel() <= 256
+        and not is_functorch_wrapped_tensor(entries)
+        and not depends_on_position(entries)
+        # ATen can guard a tensor scalar read. equal returns a Python bool.
+        and not recording_aten()
+        and torch.equal(entries, entries)
+    ):
+        # Extended reals equal themselves, including either infinity. A
+        # NaN takes the ordinary path to preserve its rejection context.
+        return
     if (
         constraint is _constraints.real
         and entries.dtype

@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from math import isfinite
+from functools import cached_property
 from typing import cast
 
 from torch.distributions import Distribution
@@ -245,6 +246,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecModule,
     IRQiecStatic,
     _convert,
+    lower_qiec_ir,
     project_for_target,
 )
 from quivers.transpile._law_resolution import resolve_laws
@@ -293,13 +295,28 @@ class _TargetPreparation:
         *,
         selected: str | None = None,
     ) -> None:
-        self.module = first_order_module(
-            _select_outcome_scope(module, source, selected)
-        )
+        self.checked = lower_qiec_ir(module)
         self.source = source
         self.target = target
-        self.discharged: DischargedModule = discharge_module(self.module)
+        self.selected = selected
         self._projection: IRQiecModule | None = None
+
+    @cached_property
+    def module(self) -> QiecModule:
+        """The checked source specialized for this target."""
+        module = self.checked.module
+        module = _select_outcome_scope(module, self.source, self.selected)
+        first_order = _first_order(module, self.target)
+        specialized = _target_core(resolve_laws(first_order), self.target)
+        if specialized is module or specialized == module:
+            return module
+        validate_module(specialized)
+        return specialized
+
+    @cached_property
+    def discharged(self) -> DischargedModule:
+        """The module after checked handler discharge."""
+        return discharge_module(self.module)
 
     @property
     def projection(self) -> IRQiecModule:
@@ -334,11 +351,11 @@ class _TargetPreparation:
             isinstance(statement, ProgramDecl) for statement in self.source.statements
         ):
             return None
-        expanded = expand_composite_lets(self.source, target="stan")
-        program = pick_program(expanded)
-        if self.module.gap:
-            kind = self.module.gap.partition("; ")[0]
+        if self.checked.module.gap:
+            kind = self.checked.module.gap.partition("; ")[0]
             raise UnsupportedConstruct(f"qvr-{self.target}", [kind])
+        expanded = expand_composite_lets(self.source, target=self.target)
+        program = pick_program(expanded)
         return _Planner(self, expanded).plan(program)
 
 
@@ -443,6 +460,7 @@ class _Planner:
             inputs=tuple(_spelled(item, self.target) for item in inputs),
             body=spelled,
             module=self.preparation.projection,
+            checked_qiec=self.preparation.checked.to_data(),
             cards={
                 **_literal_extents(spelled),
                 **{
@@ -4241,7 +4259,18 @@ def checked_module(
     QiecDiagnosticError
         If a QIEC declaration is rejected.
     """
-    if not has_qiec_surface(module):
+    checked = _checked_source(module, target, require_target_runtime)
+    if require_target_runtime and checked is not None and not checked.gap:
+        preparation = _TargetPreparation(checked, module, target)
+        _refuse_host_runtime_calls(preparation.module, target)
+    return checked
+
+
+def _checked_source(
+    module: Module, target: str, require_target_runtime: bool
+) -> QiecModule | None:
+    """Elaborate without applying target transformations or capability checks."""
+    if require_target_runtime and not has_qiec_surface(module):
         _check_theory_layer(module, None)
         return None
     try:
@@ -4249,15 +4278,14 @@ def checked_module(
     except QiecDiagnosticError as error:
         if error.code == GAP_CODE:
             # A program using a chart or a network morphism has no
-            # elaboration yet. The module's other declarations still
-            # lower; the program itself reaches the renderer through its
-            # plan alone, and the gap is recorded on the plan.
+            # elaboration yet. Record the gap on the partial module so a
+            # checked-only plan can preserve it and target lowering can
+            # report it before projecting the module.
             partial = lower_qvr_to_qiec(module, elaborate_programs=False)
             _check_theory_layer(module, partial)
             _refuse_holes(partial, target)
-            qiec_module = _target_core(_first_order(partial, target), target)
-            validate_module(qiec_module)
-            return qiec_module.with_(gap=error.message)
+            validate_module(partial)
+            return partial.with_(gap=error.message)
         if error.code != "qiec-program" and error.program is None:
             raise
         raise UnsupportedConstruct(
@@ -4265,12 +4293,7 @@ def checked_module(
         ) from error
     _check_theory_layer(module, qiec_module)
     _refuse_holes(qiec_module, target)
-    # a target draws from a family construction, so each pure law a
-    # program draws from is stated as its construction
-    qiec_module = _target_core(resolve_laws(_first_order(qiec_module, target)), target)
     validate_module(qiec_module)
-    if require_target_runtime:
-        _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
     return qiec_module
 
 
@@ -4545,8 +4568,7 @@ class Lower(dx.Mapping[Module, IRProgram]):
         Parameters
         ----------
         module : Module
-            The parsed module, with composite lets already expanded for
-            the target.
+            The parsed module.
         target : str
             The transpile target the lowering serves, named in the
             diagnostics the QIEC boundary raises.
@@ -4580,7 +4602,7 @@ class Lower(dx.Mapping[Module, IRProgram]):
         Parameters
         ----------
         module : Module
-            The parsed module with target composite expansions applied.
+            The parsed module before target transformations.
         target : str
             The target whose projection the preparation reads.
         optimize : bool
@@ -4598,38 +4620,45 @@ class Lower(dx.Mapping[Module, IRProgram]):
         QiecDiagnosticError
             If a QIEC declaration is rejected.
         """
-        qiec_module = checked_module(
-            module,
-            target=target,
-            require_target_runtime=optimize,
-        )
+        qiec_module = _checked_source(module, target, optimize)
         if qiec_module is None:
             # A source with nothing to elaborate has no program either;
             # report the established precise ``program:absent`` error.
             pick_program(module)
             raise UnsupportedConstruct(f"qvr-{target}", ["program:absent"])
-        module = _core_source(qiec_module, module)
-        preparation = _TargetPreparation(qiec_module, module, target)
-        if not any(
-            isinstance(statement, ProgramDecl) for statement in module.statements
-        ):
-            qiec_ir = preparation.projection
+        if not optimize:
+            preparation = _TargetPreparation(qiec_module, module, target)
+            name = (
+                qiec_module.entries[0].name
+                if len(qiec_module.entries) == 1
+                else qiec_module.module
+            )
             plan = IRProgram(
-                name=qiec_ir.module, inputs=(), body=(), module=qiec_ir, cards={}
+                name=name,
+                inputs=(),
+                body=(),
+                checked_qiec=preparation.checked.to_data(),
             )
             return plan, preparation
         if qiec_module.gap:
             kind = qiec_module.gap.partition("; ")[0]
             raise UnsupportedConstruct(f"qvr-{target}", [kind])
-        if not optimize:
-            expanded = expand_composite_lets(module, target="stan")
-            program = pick_program(expanded)
+        module = _core_source(qiec_module, module)
+        preparation = _TargetPreparation(qiec_module, module, target)
+        # Resolving a pure law can turn a traversal of the law's arguments
+        # into the family's batched draw. Check the operations left to render.
+        _refuse_host_runtime_calls(preparation.module, target)
+        has_program = any(
+            isinstance(statement, ProgramDecl) for statement in module.statements
+        )
+        if not has_program:
+            projection = preparation.projection
             plan = IRProgram(
-                name=program.name,
+                name=projection.module,
                 inputs=(),
                 body=(),
-                module=preparation.projection,
-                cards={},
+                module=projection,
+                checked_qiec=preparation.checked.to_data(),
             )
             return plan, preparation
         plan = preparation.checked_program_plan()

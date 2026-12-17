@@ -354,6 +354,60 @@ def test_each_layout_of_a_plan_replays_its_own_graph(
     assert not any(isinstance(entry, str) for entry in graphs.values())
 
 
+def test_shared_draw_replays_new_data_and_rechecks_layout(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Warm shared draws read live tensors, falling back on layout changes."""
+    program, x, data = regression
+    design = data["design"]
+    original = forward_plan._mapped_layout
+    calls = 0
+
+    def counted(
+        model: MonadicProgram, rows: torch.Tensor, values: Mapping[str, torch.Tensor]
+    ) -> tuple[ForwardPlan, dict[str, bool]] | str:
+        nonlocal calls
+        calls += 1
+        return original(model, rows, values)
+
+    monkeypatch.setattr(forward_plan, "_mapped_layout", counted)
+    with torch.random.fork_rng(devices=[]), torch.no_grad():
+        for shape, matrix, expected_calls in (
+            ((6,), design, 1),
+            ((2, 3), -design, 1),
+            ((6,), design.T.contiguous().T, 2),
+            ((4,), design, 3),
+        ):
+            given = {"design": matrix}
+            torch.manual_seed(2027)
+            expected = REFERENCE_EVALUATOR.sample_program(
+                program, x, torch.Size(shape), given
+            )
+            state = torch.get_rng_state()
+            torch.manual_seed(2027)
+            actual = program.rsample(
+                x, sample_shape=torch.Size(shape), observations=given
+            )
+            assert _same(actual, expected)
+            assert torch.equal(torch.get_rng_state(), state)
+            assert calls == expected_calls
+
+
+def test_explicit_per_run_flags_do_not_install_a_shared_replay(
+    regression: tuple[MonadicProgram, torch.Tensor, dict[str, torch.Tensor]],
+) -> None:
+    """A caller's mutable classification belongs to its own mapped call."""
+    program, x, data = regression
+    plan = compiled_forward(program, x, data)
+    assert isinstance(plan, ForwardPlan)
+    flags = {"design": False}
+    with torch.no_grad():
+        plan.run_mapped(x, data, flags, 4, fold=False)
+    flags["design"] = True
+    assert forward_plan._PREPARED[program].mapped is None
+
+
 def test_a_mapped_plan_rechecks_external_indices() -> None:
     """Values at a warm layout still pass the external index check."""
     program = _program("""

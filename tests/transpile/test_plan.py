@@ -198,7 +198,8 @@ def test_target_plan_optimization_can_be_disabled() -> None:
     assert optimized.body
     assert unoptimized.body == ()
     assert unoptimized.name == optimized.name == "prog"
-    assert unoptimized.module == optimized.module
+    assert unoptimized.module is None
+    assert unoptimized.checked_module() == optimized.checked_module()
 
     reference = run_program(
         lower_qvr_to_qiec(source),
@@ -324,9 +325,13 @@ def test_a_kernel_morphism_binds_its_heads_before_the_draw() -> None:
 
 
 def test_an_unknown_let_call_is_refused_under_its_kind() -> None:
-    source = REGRESSION.replace("alpha + beta * x", "helper(alpha)")
+    source = parse(REGRESSION.replace("alpha + beta * x", "helper(alpha)"))
+    plan = Lower().forward(source, optimize=False)
+    checked = type(plan).model_validate_json(plan.model_dump_json()).checked_module()
+    assert not checked.entries
+    assert checked.gap.startswith("let:call:unknown:helper;")
     with pytest.raises(UnsupportedConstruct) as caught:
-        transpile(parse(source), target="stan")
+        transpile(source, target="stan")
     assert caught.value.kinds == ["let:call:unknown:helper"]
 
 

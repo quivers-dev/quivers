@@ -29,6 +29,21 @@ void mean_out(Tensor& out, const Tensor& values) {
     (void)to<Tensor>(stack[0]);
 }
 
+// Compile only the pointwise loop twice where the ELF loader can select
+// an AVX2 version at run time. Other targets use the baseline loop.
+#if defined(__linux__) && defined(__GLIBC__) && defined(__x86_64__) && defined(__has_attribute)
+#if __has_attribute(target_clones)
+__attribute__((target_clones("avx2", "default")))
+#endif
+#endif
+void square_product_row(const double* samples, const double* weights, double* squares, Index width) {
+    for (Index point = 0; point < width; ++point) {
+        // The checked product rounds before the second multiplication.
+        const double product = samples[point] * weights[point];
+        squares[point] = product * product;
+    }
+}
+
 Tensor squared_product_mean(const Tensor& rows, const Tensor& weights, Index entries) {
     const auto x = rows.sizes();
     const auto w = weights.sizes();
@@ -55,11 +70,7 @@ Tensor squared_product_mean(const Tensor& rows, const Tensor& weights, Index ent
             const auto* x_row = samples + (row % channels) * width;
             const auto* w_row = coefficients + (row / channels) * width;
             auto* out_row = squares + (row - start) * width;
-            for (Index point = 0; point < width; ++point) {
-                // The checked product rounds before the second multiplication.
-                const double product = x_row[point] * w_row[point];
-                out_row[point] = product * product;
-            }
+            square_product_row(x_row, w_row, out_row, width);
         }
         const Index size = stop - start;
         const auto tile = size == longest ? scratch : torch::stable::narrow(scratch, 0, 0, size);

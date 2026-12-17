@@ -10,12 +10,33 @@ requires regenerating the page.
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+
+import pytest
+
 from quivers.transpile import available_targets
 from tests.transpile import support_matrix
 
 
-def test_published_support_page_matches_a_fresh_measurement() -> None:
-    """Regenerating the page reproduces what is committed."""
+_REPORT = os.environ.get("QUIVERS_SUPPORT_REPORT")
+
+
+@pytest.mark.parametrize("backend", available_targets() if _REPORT else [None])
+def test_published_support_page_matches_a_fresh_measurement(
+    backend: str | None,
+) -> None:
+    """Measure one column for suite coverage or check the whole page locally."""
+    if backend is not None:
+        assert _REPORT
+        directory = Path(_REPORT)
+        directory.mkdir(parents=True, exist_ok=True)
+        cells = support_matrix.measure([backend])
+        (directory / f"{backend}.support").write_text(
+            json.dumps([cell.model_dump() for cell in cells]), encoding="utf-8"
+        )
+        return
     committed = support_matrix.DOC_PATH.read_text(encoding="utf-8")
     measured = support_matrix.render_page(support_matrix.measure())
     assert measured == committed, (
@@ -41,3 +62,48 @@ def test_a_construct_fixture_with_an_import_is_measured() -> None:
     cells = support_matrix.measure_fixture(fixture, available_targets())
     assert cells
     assert all("import_decl" not in cell.kinds for cell in cells)
+
+
+def test_support_columns_cover_every_program_once_per_backend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The assembled measurement preserves corpus and target order."""
+    monkeypatch.setattr(support_matrix, "available_targets", lambda: ["stan", "bugs"])
+    monkeypatch.setattr(support_matrix, "gallery_stems", lambda: ["a", "b"])
+    monkeypatch.setattr(support_matrix, "construct_fixtures", lambda: [])
+    cells = [
+        support_matrix.Cell(
+            group="gallery",
+            category="gallery",
+            name=name,
+            backend=backend,
+            renders=True,
+            kinds=(),
+            message="",
+        )
+        for name in ("a", "b")
+        for backend in ("stan", "bugs")
+    ]
+    stan = tmp_path / "stan.support"
+    bugs = tmp_path / "bugs.support"
+    stan.write_text(json.dumps([cell.model_dump() for cell in cells[::2]]))
+    with pytest.raises(ValueError, match="missing support measurements"):
+        support_matrix.read_measurements(tmp_path)
+
+    column = [cell.model_dump() for cell in cells[1::2]]
+    for invalid in (
+        column[:1],
+        column[::-1],
+        column * 2,
+        [cells[0].model_dump(), column[1]],
+    ):
+        bugs.write_text(json.dumps(invalid))
+        with pytest.raises(ValueError, match="does not cover"):
+            support_matrix.read_measurements(tmp_path)
+    bugs.write_text(json.dumps(column))
+    assert support_matrix.read_measurements(tmp_path) == cells
+    other = tmp_path / "another-job"
+    other.mkdir()
+    (other / bugs.name).write_bytes(bugs.read_bytes())
+    with pytest.raises(ValueError, match="duplicate backend"):
+        support_matrix.read_measurements(tmp_path)

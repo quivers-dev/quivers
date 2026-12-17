@@ -19,7 +19,6 @@ from quivers.transpile._api import (
     STAN_LIKE,
     UnsupportedConstruct,
 )
-from quivers.transpile._expand_composites import expand_composite_lets
 from quivers.transpile._pipeline import parser_registry
 from quivers.transpile._support import unsupported_for
 from quivers.transpile.ir import IRProgram, IRReturn
@@ -149,10 +148,7 @@ def _prepare_target_with_qiec(
         ) from error
     _check_named_law_calls(module, FAMILIES, "<source>")
     unsupported_for(f"qvr-{target}", module, allow=support_tier)
-    expanded = expand_composite_lets(module, target=target)
-    plan, preparation = Lower()._forward_prepared(
-        expanded, target=target, optimize=True
-    )
+    plan, preparation = Lower()._forward_prepared(module, target=target, optimize=True)
     return plan, preparation
 
 
@@ -180,6 +176,8 @@ def _render_target(
 ) -> tuple[bytes, _ProgramReturnLayout | None]:
     """Observe the result coordinates from the renderer that emits the artifact."""
     renderer_cls, grammar, _ = _RENDERERS[target]
+    if ir.module is None:
+        raise UnsupportedConstruct(f"qvr-{target}", ["program:target-plan-required"])
     refuse_unbatched_kernel_calls(ir, target)
     renderer = renderer_cls()
     artifact = bytes(parser_registry().emit_pretty(grammar, renderer.render(ir)))

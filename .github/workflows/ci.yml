@@ -243,6 +243,7 @@ jobs:
       - name: Run tests
         run: python tools/verification.py run '${{ matrix.job.name }}'
         env:
+          QUIVERS_SUPPORT_REPORT: reports-of-this-job
           # No container runs here.
           QUIVERS_SKIP_DOCKER: "1"
           VERIFICATION_REPORTS: reports-of-this-job
@@ -358,7 +359,7 @@ jobs:
   # The gates that measure time: each QVR program of the parity suite against
   # a direct PyTorch or SciPy implementation. The job runs alone on its runner,
   # its tests one after another in the pytest process, at one thread, and
-  # each case compares medians of interleaved, warmed-up repeats.
+  # each case compares paired, interleaved repeats after warm-up.
   timing:
     name: Timing (${{ matrix.job.name }})
     needs: plan
@@ -385,16 +386,23 @@ jobs:
           QUIVERS_SKIP_DOCKER: "1"
           QUIVERS_PARITY_THREADS: "1"
           QUIVERS_PARITY_REPORT: parity-report
-          # Report modest misses for the 0.90.0 release in issue #548.
-          QUIVERS_PARITY_RELEASE: "0.90.0"
+          QUIVERS_PARITY_CI: "1"
           QUIVERS_PARITY_PROFILE: "regression_forward_* eight_schools_svi_step"
           VERIFICATION_REPORTS: reports-of-this-job
       - name: Summarize the measurements
         if: always()
         run: |
-          if [ -f parity-report/parity.md ]; then
-            cat parity-report/parity.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          test -s parity-report/parity.md
+          cat parity-report/parity.md >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.cases[] | .case as $case | .timings[]
+            | select(.ci_verdict == "warning")
+            | "\($case) [\(.mode)] measured \(.ratio)x (99.9% interval \(.lower) to \(.upper))"
+            | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")
+            | "::warning title=Performance parity::\(.)"' parity-report/parity.json
+          jq -e '(.cases | length > 0) and all(.cases[];
+            ([.timings[].mode] == ["forward"] or [.timings[].mode] == ["forward", "backward"])
+            and all(.timings[]; .ci_verdict == "pass" or .ci_verdict == "inconclusive"
+              or .ci_verdict == "warning"))' parity-report/parity.json > /dev/null
       - name: Upload measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -418,12 +426,13 @@ jobs:
     needs: [plan, test, probe, timing]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/setup-environment
         with:
-          python-version: "3.14"
+          extras: dev
+          dependencies: ${{ env.DEPENDENCIES }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: verification-*
@@ -432,6 +441,8 @@ jobs:
         env:
           JOBS: ${{ needs.plan.outputs.jobs }}
         run: python tools/verification.py coverage reports-of-this-run "$JOBS"
+      - name: Check the assembled transpilation support page
+        run: python -m tests.transpile.support_matrix --reports reports-of-this-run --check
 
   # One stable check for branch protection to require: it passes only
   # when every job above passed or was deliberately left out.
@@ -456,12 +467,15 @@ jobs:
       - name: Verify every required job succeeded
         env:
           NEEDS: ${{ toJson(needs) }}
+          PROBES: ${{ needs.plan.outputs.probes }}
+          TIMINGS: ${{ needs.plan.outputs.timings }}
         run: |
-          # Only the probes may be left out, when the plan has none. The
-          # timings run on every change and must pass.
           jq -e 'to_entries | all(
             .value.result == "success"
-            or (.key == "probe" and .value.result == "skipped"))' <<< "$NEEDS" \
+            or (.value.result == "skipped" and (
+              (.key == "probe" and $ENV.PROBES == "[]")
+              or (.key == "timing" and $ENV.TIMINGS == "[]"
+                and $ENV.GITHUB_EVENT_NAME == "pull_request"))))' <<< "$NEEDS" \
             || { jq 'map_values(.result)' <<< "$NEEDS"; exit 1; }
 
   # Passes only on a commit on which every gate ran on its own merits: the

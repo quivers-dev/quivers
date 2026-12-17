@@ -24,6 +24,7 @@ import pytest
 import torch
 import torch.distributions as D
 
+from quivers.continuous.kalman import filter_fixed
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kernel_application import (
     eager_kernel,
@@ -67,6 +68,51 @@ class _System:
         self.start = torch.randn(width, generator=generator, dtype=_F64)
         self.start_covariance = _spd(width, seed + 3)
         self.ys = torch.randn(length, observed, generator=generator, dtype=_F64)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_fixed_filter_keeps_scores_and_forward_tangents(reverse):
+    system = _System(3, 2, 7, 472)
+    positions = range(6, -1, -1) if reverse else range(7)
+    observations = [
+        (system.ys, system.loading, system.offset, system.observation_noise)
+    ]
+
+    def score(initial):
+        return filter_fixed(
+            initial,
+            system.start_covariance,
+            system.transition,
+            system.shift,
+            system.noise,
+            observations,
+            positions,
+        )
+
+    initial = system.start.requires_grad_()
+    expected = score(initial)
+    (gradient,) = torch.autograd.grad(expected, initial)
+    with torch.no_grad():
+        actual = score(initial)
+        assert not actual.is_inference()
+        assert torch.equal(actual, expected)
+        with torch.autograd.forward_ad.dual_level():
+            dual = torch.autograd.forward_ad.make_dual(
+                initial, torch.ones_like(initial)
+            )
+            primal, tangent = torch.autograd.forward_ad.unpack_dual(score(dual))
+            assert torch.equal(primal, expected)
+            torch.testing.assert_close(tangent, gradient.sum(), rtol=1e-12, atol=1e-12)
+
+        observations[0] = (
+            system.ys,
+            system.loading,
+            system.offset,
+            -1000 * torch.eye(2, dtype=_F64),
+        )
+        with pytest.raises(SingularSystem, match="innovation covariance"):
+            score(initial)
+        assert not torch.is_inference_mode_enabled()
 
 
 def _joint(
@@ -468,6 +514,51 @@ def test_rules_refuse_ill_shaped_calls_with_a_code(name, operands, options):
     with pytest.raises(KernelTypeError) as raised:
         _typed(name, *operands, **options)
     assert raised.value.code.startswith(f"kernel:{name}")
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_innovation_replay_writes_only_the_new_product(dtype):
+    from quivers._traced import TracedGraph, trace
+    from quivers.continuous.kalman import update
+
+    model = _System(4, 7, 1, 334)
+    inputs = (
+        model.start.to(dtype),
+        model.start_covariance.to(dtype),
+        model.ys[0].to(dtype),
+        model.loading.to(dtype),
+        model.offset.to(dtype),
+        model.observation_noise.to(dtype),
+    )
+    snapshots = [(value.clone(), value._version) for value in inputs]
+    expected = update(*inputs)
+    with torch.no_grad():
+        first, graph = trace(update, inputs)
+        assert isinstance(graph, TracedGraph)
+        torch.testing.assert_close(first, expected, rtol=0, atol=0)
+        for args in (inputs, (*inputs[:-1], inputs[-1] * 2), inputs):
+            with torch.enable_grad():
+                reference = update(*args)
+            torch.testing.assert_close(graph.replay(args), reference, rtol=0, atol=0)
+        with torch.autograd.forward_ad.dual_level():
+            noise = inputs[-1]
+            dual = torch.autograd.forward_ad.make_dual(noise, torch.ones_like(noise))
+            args = (*inputs[:-1], dual)
+            with torch.enable_grad():
+                reference = update(*args)
+            actual = update(*args)
+            for result, target in zip(actual, reference, strict=True):
+                torch.testing.assert_close(
+                    torch.autograd.forward_ad.unpack_dual(result),
+                    torch.autograd.forward_ad.unpack_dual(target),
+                    rtol=0,
+                    atol=0,
+                )
+        with pytest.raises(SingularSystem, match="innovation covariance"):
+            update(*inputs[:-1], -1e4 * torch.eye(7, dtype=dtype))
+    for value, (original, version) in zip(inputs, snapshots, strict=True):
+        assert value._version == version
+        assert torch.equal(value, original)
 
 
 def test_an_indefinite_innovation_raises_a_typed_failure():
