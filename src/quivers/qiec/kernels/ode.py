@@ -554,6 +554,24 @@ def _ode(call: KernelCall) -> KernelOutput:
                 stack_dim=0 if shaped else -2,
                 group_weights=group_weights,
             )
+        if (
+            method.adaptive
+            and method.gradient == "direct"
+            and method.tableau.name in EXPLICIT_TABLEAUS
+            and field is flat_field
+            and start.numel() in (1, 2)
+            and not torch.is_grad_enabled()
+            and not torch.is_inference_mode_enabled()
+            and native_modes()
+            and all(ordinary_binary64(tensor) for tensor in (start, at, *held))
+        ):
+            direct = flat_field.direct_tensor_field()
+            if direct is not None:
+                # A compiled tensor field already checks its result layout.
+                # Only the returned trajectory needs a version counter.
+                with torch.inference_mode():
+                    path = integrate_ode(direct, start, at, held, method)
+                return path.clone()
         return integrate_ode(field, start, at, held, method)
 
     start = flat.reshape(layout.shapes[0]) if shaped else flat
