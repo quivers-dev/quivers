@@ -181,6 +181,11 @@ def test_a_literate_dependency_pins_code_and_keeps_private_modules_private(
     lock = ws.lock()
     module.write_text("A prose edit.\n\n" + doc)
     assert ws.build(offline=True)[0] == lock
+    module.write_text(
+        '---\ntitle: "Coins"\ndescription: "Set the prior scale."\n---\n\n'
+        + doc.removeprefix("# Coins\n\n")
+    )
+    assert ws.build(offline=True)[0] == lock
     module.write_text(doc.replace("2.0", "3.0"))
     with pytest.raises(PackageError, match="qvr.lock"):
         ws.build(offline=True)
