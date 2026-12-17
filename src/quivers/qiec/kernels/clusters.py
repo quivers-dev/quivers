@@ -330,7 +330,7 @@ def _cluster_t_rule(typing: KernelTyping) -> TypeExpr:
 
 
 type _ClusterMaximum = Callable[
-    [torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, float, float],
+    [torch.Tensor, torch.Tensor, torch.Tensor, float],
     torch.Tensor,
 ]
 
@@ -380,6 +380,7 @@ def _t_maximum_rows(
         or signs.shape[-1] != data.shape[0]
         or data.shape[-1] == 0
         or source.shape != target.shape
+        or torch.autograd.forward_ad._current_level >= 0
         or any(
             type(value) is not torch.Tensor
             or value.device.type != "cpu"
@@ -398,16 +399,26 @@ def _t_maximum_rows(
         return torch.full(shape, float("nan"), dtype=torch.float64, device="cpu")
 
     native = cast(_ClusterMaximum, native_operator("quivers_clusters", "t_maximum"))
-    sums = signs.reshape(-1, signs.shape[-1]) @ data
+    scores = (signs.reshape(-1, signs.shape[-1]) @ data).contiguous()
     squares = data.square().sum(0)
-    maxima = native(
-        sums.contiguous(),
-        squares.contiguous(),
-        source.contiguous(),
-        target.contiguous(),
-        float(signs.shape[-1]),
-        float(threshold),
-    )
+    count = data.new_full((), signs.shape[-1])
+    degrees = count - 1.0
+    # Compute the checked expression with the same tensor operations.
+    # Even a last-bit difference in a square root can change the set of
+    # active nodes. Reuse the sums and at most one block of scratch.
+    block = max(1, (1 << 16) // data.shape[-1])
+    buffer = torch.empty_like(scores[:block])
+    for tile in scores.split(block):
+        tile.div_(count)
+        scratch = buffer[: tile.shape[0]]
+        torch.square(tile, out=scratch)
+        scratch.mul_(count)
+        torch.sub(squares, scratch, out=scratch)
+        scratch.div_(degrees)
+        scratch.div_(count)
+        torch.sqrt(scratch, out=scratch)
+        tile.div_(scratch)
+    maxima = native(scores, source.contiguous(), target.contiguous(), float(threshold))
     return maxima.reshape(signs.shape[:-1])
 
 
