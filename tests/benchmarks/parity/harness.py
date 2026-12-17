@@ -16,8 +16,8 @@ named input tensors. The check
 4. reports a parity failure when the lower bound of that interval exceeds
    :data:`PARITY`.
 
-Every case and mode uses the same reported target. Quivers 0.90.0 release
-verification records modest misses within a separate ceiling for follow-up.
+Every case and mode uses the same parity target. CI warns about measured
+misses whose lower bound is at most :data:`CI_LIMIT` and fails those above it.
 
 The statistic
 -------------
@@ -83,17 +83,17 @@ type Call = Callable[[], torch.Tensor | tuple[torch.Tensor, ...]]
 type Verdict = Literal["pass", "fail", "inconclusive"]
 """The outcome of one mode: decided within parity, decided above it, or neither."""
 
+type CIVerdict = Literal["pass", "inconclusive", "warning", "fail"]
+"""The CI outcome of one mode, including a warning for a modest parity miss."""
+
 type PairSource = Callable[[int], tuple[float, float]]
 """Takes pair ``index`` and returns its QVR and reference seconds per call."""
 
 PARITY = 1.05
 """The uniform target ratio of QVR time to reference time."""
 
-RELEASE_090_LIMIT = 1.25
-"""The largest confidence-interval bound eligible for a 0.90.0 follow-up."""
-
-RELEASE_090_ISSUE = "https://github.com/quivers-dev/quivers/issues/548"
-"""The issue tracking 0.90.0 timings above the parity target."""
+CI_LIMIT = 1.10
+"""CI fails a timing when the lower bound of its interval exceeds this ratio."""
 
 CONFIDENCE = 0.999
 """The level of the two-sided bootstrap interval of the ratio."""
@@ -225,6 +225,15 @@ class RatioEstimate(dx.Model):
     verdict: str
     pairs: int
 
+    @property
+    def ci_verdict(self) -> CIVerdict:
+        """Classify the interval against the parity target and CI limit."""
+        if self.upper <= PARITY:
+            return "pass"
+        if self.lower <= PARITY:
+            return "inconclusive"
+        return "warning" if self.lower <= CI_LIMIT else "fail"
+
 
 class Timing(dx.Model):
     """The timings of one mode of a case.
@@ -296,7 +305,8 @@ class Timing(dx.Model):
             f"reference median {self.reference_median * 1e3:.4f} ms, "
             f"ratio {estimate.ratio:.3f} "
             f"({CONFIDENCE:.1%} interval {estimate.lower:.3f} to {estimate.upper:.3f}) "
-            f"{estimate.verdict} against parity {PARITY:.2f} "
+            f"{estimate.verdict} against parity {PARITY:.2f}, "
+            f"CI {estimate.ci_verdict} "
             f"({estimate.pairs} pairs of repeats of {self.calls} calls, spread "
             f"{self.qvr_spread:.2f} / {self.reference_spread:.2f})"
         )
@@ -355,6 +365,7 @@ class ParityResult(dx.Model):
                     "upper": timing.estimate.upper,
                     "parity": PARITY,
                     "verdict": timing.estimate.verdict,
+                    "ci_verdict": timing.estimate.ci_verdict,
                     "pairs": timing.estimate.pairs,
                     "qvr_spread": timing.qvr_spread,
                     "reference_spread": timing.reference_spread,
@@ -409,6 +420,34 @@ def _spread(times: Sequence[float]) -> float:
     return (third - first) / statistics.median(times)
 
 
+def _check_repeats(
+    qvr_times: Sequence[float], reference_times: Sequence[float]
+) -> None:
+    """Check that the two series contain complete, positive, finite pairs."""
+    if len(qvr_times) != len(reference_times):
+        raise ValueError(
+            f"paired repeats differ in number: {len(qvr_times)} against "
+            f"{len(reference_times)}"
+        )
+    if len(qvr_times) < 5:
+        raise ValueError(
+            f"a parity estimate needs at least 5 pairs, not {len(qvr_times)}"
+        )
+    for series in (qvr_times, reference_times):
+        if any(not math.isfinite(elapsed) or elapsed <= 0 for elapsed in series):
+            raise ValueError("repeat times must be positive and finite")
+
+
+def _check_estimate(ratio: float, lower: float, upper: float) -> None:
+    """Refuse undefined ratios or bounds before assigning a timing verdict."""
+    if not all(math.isfinite(value) and value > 0 for value in (ratio, lower, upper)):
+        raise ValueError(
+            "the timing ratio and its interval must be positive and finite"
+        )
+    if lower > upper:
+        raise ValueError("the timing interval has reversed bounds")
+
+
 def estimate_ratio(
     qvr_times: Sequence[float], reference_times: Sequence[float]
 ) -> RatioEstimate:
@@ -433,19 +472,9 @@ def estimate_ratio(
     ------
     ValueError
         If the series differ in length, hold fewer than five pairs, or hold a
-        time that is not positive.
+        time that is nonpositive or nonfinite, or if the ratio is undefined.
     """
-    if len(qvr_times) != len(reference_times):
-        raise ValueError(
-            f"paired repeats differ in number: {len(qvr_times)} against "
-            f"{len(reference_times)}"
-        )
-    if len(qvr_times) < 5:
-        raise ValueError(
-            f"a parity estimate needs at least 5 pairs, not {len(qvr_times)}"
-        )
-    if min(qvr_times) <= 0.0 or min(reference_times) <= 0.0:
-        raise ValueError("a repeat lasted no time, so its ratio is undefined")
+    _check_repeats(qvr_times, reference_times)
     logs = torch.log(torch.tensor(qvr_times, dtype=torch.float64)) - torch.log(
         torch.tensor(reference_times, dtype=torch.float64)
     )
@@ -458,11 +487,13 @@ def estimate_ratio(
     tail = (1.0 - CONFIDENCE) / 2.0
     lower = float(torch.quantile(resampled_ratios, tail))
     upper = float(torch.quantile(resampled_ratios, 1.0 - tail))
+    ratio = float(logs.sort().values[kept].mean().exp())
+    _check_estimate(ratio, lower, upper)
     verdict: Verdict = (
         "fail" if lower > PARITY else "pass" if upper <= PARITY else "inconclusive"
     )
     return RatioEstimate(
-        ratio=float(logs.sort().values[kept].mean().exp()),
+        ratio=ratio,
         lower=lower,
         upper=upper,
         verdict=verdict,
@@ -803,6 +834,10 @@ def _timing(
         The summary.
     """
     qvr_times, reference_times, calls, estimate = measured
+    _check_repeats(qvr_times, reference_times)
+    _check_estimate(estimate.ratio, estimate.lower, estimate.upper)
+    if calls < 1 or estimate.pairs != len(qvr_times):
+        raise ValueError(f"{mode} timing has an invalid call or pair count")
     return Timing(
         mode=mode,
         qvr_median=statistics.median(qvr_times),
@@ -892,21 +927,18 @@ class ParityRecorder:
 
     Parameters
     ----------
-    release_090 : bool
-        Apply the 0.90.0 CI ceiling and report modest parity misses for follow-up.
+    ci : bool
+        Apply the CI limit and warn about timings that miss parity within it.
 
     Attributes
     ----------
     results : list[ParityResult]
         Every case checked so far with its verdict at the parity target.
-    followups : list[tuple[str, Timing]]
-        Timings within the 0.90.0 release ceiling that miss the parity target.
     """
 
-    def __init__(self, *, release_090: bool = False) -> None:
+    def __init__(self, *, ci: bool = False) -> None:
         self.results: list[ParityResult] = []
-        self.followups: list[tuple[str, Timing]] = []
-        self._release_090 = release_090
+        self._ci = ci
 
     def check(
         self,
@@ -977,9 +1009,8 @@ class ParityRecorder:
         ParityFailure
             If the QVR program is slower than its reference beyond the noise
             of the measurement in either mode: the lower bound of the
-            interval of the ratio exceeds :data:`PARITY`. The 0.90.0
-            release check records timings whose upper bound is within
-            :data:`RELEASE_090_LIMIT` as follow-ups.
+            interval of the ratio exceeds :data:`PARITY` in a local run
+            or :data:`CI_LIMIT` in CI.
         """
         if varying is None:
             if not differentiate:
@@ -1087,21 +1118,18 @@ class ParityRecorder:
             case=case, sizes=sizes, threads=THREADS, timings=tuple(timings)
         )
         self.results.append(result)
-        failures = []
-        for timing in result.timings:
-            if self._release_090 and timing.estimate.verdict != "pass":
-                if timing.estimate.upper <= RELEASE_090_LIMIT:
-                    self.followups.append((case, timing))
-                else:
-                    failures.append(timing.describe(case))
-            elif not timing.passed:
-                failures.append(timing.describe(case))
+        failures = [
+            timing.describe(case)
+            for timing in result.timings
+            if (timing.estimate.ci_verdict if self._ci else timing.estimate.verdict)
+            == "fail"
+        ]
         if result.timings[0].estimate.verdict != "pass":
             _profile_forward(case, qvr, reference, inputs, varying)
         if failures:
             message = (
-                f"The timing interval exceeds the 0.90.0 ceiling of {RELEASE_090_LIMIT:.2f}:"
-                if self._release_090
+                f"The lower timing bound exceeds the CI limit of {CI_LIMIT:.2f}:"
+                if self._ci
                 else "QVR is slower than its reference beyond measurement noise:"
             )
             raise ParityFailure(message + "\n" + "\n".join(failures))
@@ -1116,7 +1144,7 @@ def machine() -> dict[str, str | int | float]:
     dict[str, str | int | float]
         The torch and Python versions, the platform and CPU, the CPU
         capability selected by torch, the processor and pinned thread
-        counts, the parity factor, and the confidence level.
+        counts, the parity target, the CI limit, and the confidence level.
     """
     processor = platform.processor()
     if platform.system() == "Linux":
@@ -1139,6 +1167,7 @@ def machine() -> dict[str, str | int | float]:
         "processors": os.cpu_count() or 0,
         "threads": THREADS,
         "parity": PARITY,
+        "ci_limit": CI_LIMIT,
         "confidence": CONFIDENCE,
     }
 
@@ -1158,8 +1187,8 @@ def summary(results: Sequence[ParityResult]) -> str:
     """
     lines = [
         "| Case | Mode | Sizes | QVR median (ms) | Reference median (ms) | Ratio | "
-        f"{CONFIDENCE:.1%} interval | Pairs | Verdict |",
-        "| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |",
+        f"{CONFIDENCE:.1%} interval | Pairs | Parity verdict | CI verdict |",
+        "| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- | --- |",
     ]
     lines += [
         f"| {result.case} | {timing.mode} | {result.sizes} | "
@@ -1167,7 +1196,7 @@ def summary(results: Sequence[ParityResult]) -> str:
         f"{timing.estimate.ratio:.3f} | "
         f"{timing.estimate.lower:.3f} to {timing.estimate.upper:.3f} | "
         f"{timing.estimate.pairs} | "
-        f"{'FAIL' if timing.estimate.verdict == 'fail' else timing.estimate.verdict} |"
+        f"{timing.estimate.verdict} | {timing.estimate.ci_verdict} |"
         for result in results
         for timing in result.timings
     ]
