@@ -978,6 +978,9 @@ def correlate(
 
 
 _SQUARE_SUM_TILE_ENTRIES = 1 << 16
+# The native product can reduce two complete planes in a single PyTorch
+# call even when the rows fill the input limit. Keep that limit unchanged.
+_PRODUCT_MEAN_TILE_ENTRIES = 2 * _SQUARE_SUM_TILE_ENTRIES
 
 
 def _square_sum_rows(value: torch.Tensor) -> torch.Tensor:
@@ -1194,7 +1197,9 @@ def _mean_squared_product(
             ):
                 native = _native_squared_product_operator()
                 if native is not None:
-                    return opaque_call(native, rows, weights, _SQUARE_SUM_TILE_ENTRIES)
+                    return opaque_call(
+                        native, rows, weights, _PRODUCT_MEAN_TILE_ENTRIES
+                    )
             return opaque_call(_squared_product_mean_planes, rows, weights)
         if rows.requires_grad and weights.requires_grad:
             return cast(

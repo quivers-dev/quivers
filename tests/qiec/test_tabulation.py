@@ -636,4 +636,19 @@ def test_native_squared_product_uses_the_torch_mean_and_skips_strided_inputs(
             product = x * b
             expected = (product * product).mean(-1)
             torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
-    assert calls == [signal._SQUARE_SUM_TILE_ENTRIES]
+    assert calls == [signal._PRODUCT_MEAN_TILE_ENTRIES]
+
+    # A full plane can fit without another row fitting. At that boundary
+    # two planes share one reduction, with the final plane left over.
+    width = 1003
+    channels = signal._SQUARE_SUM_TILE_ENTRIES // width
+    x = torch.linspace(-3.0, 2.0, (channels + 1) * width, dtype=torch.float64)
+    x = x.reshape(1, channels + 1, width)
+    b = torch.linspace(-0.7, 0.8, 5 * width, dtype=torch.float64).reshape(5, 1, width)
+    calls.clear()
+    with torch.no_grad():
+        for data in (x[:, :channels], x):
+            actual = signal._mean_squared_product(data, b, torch.mul, torch.mean)
+            product = data * b
+            assert torch.equal(actual, (product * product).mean(-1))
+    assert calls == [2 * signal._SQUARE_SUM_TILE_ENTRIES]
