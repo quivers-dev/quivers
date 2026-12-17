@@ -325,6 +325,36 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         return readers.get(release.uri);
     }
 
+    // Records can arrive after the documentation. Change only the marked
+    // anchors, preserving the rendered article and keyboard focus.
+    function workspaceAnchors(content, docs, publication, context, signal) {
+        const links = Array.from(content.querySelectorAll("a[data-qv-relative]"), a => ({ a }));
+        if (!links.length) return;
+        return () => {
+            const resolve = docs.workspaceLinks(publication, workspacesFor(publication.did), context, results);
+            for (const link of links) {
+                const { a } = link;
+                const target = resolve?.(a.dataset.qvRelative);
+                const key = JSON.stringify([target?.workspace, target?.pin?.uri, target?.pin?.cid]);
+                if (key === link.key) continue;
+                link.key = key;
+                a.removeAttribute("href");
+                if (!target) continue;
+                const { workspace, pkg, pin, document, section } = target;
+                if (!pin) {
+                    a.href = workspaceRoute(workspace.uri, workspace.version);
+                    continue;
+                }
+                const follow = module => {
+                    if (signal.aborted || link.key !== key || module === null) return;
+                    a.href = route(pkg.uri, pin.version, module, section, "", workspace);
+                };
+                if (document === "README.md") follow("");
+                else void getReader(pin).then(reader => follow(reader.destination(document))).catch(() => {});
+            }
+        };
+    }
+
     // A row describes its package by its newest release's qvr.toml, else its
     // metadata record, else its README. Only rendered rows read a manifest,
     // and a README only when neither describes the package. Fetch a bounded
@@ -872,7 +902,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             page.append(navigation, examples.element);
         }
         page.append(article);
-        let refreshGraph, refreshProvenance, installed, renderedMembership, renderedNotices;
+        let refreshGraph, refreshProvenance, refreshLinks, installed, renderedMembership, renderedNotices;
         // The publication that published the selected release: a lineage
         // lists releases of its predecessors beside the head's own.
         const publication = results.get(release.publication ?? item.uri) ?? item;
@@ -933,6 +963,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 membership.replaceChildren(el("span", "Workspaces"), ...memberships.map(({ work, version }) =>
                     link((work.displayName || work.name) + " " + version.version, workspaceRoute(work.uri, version.version))));
             }
+            refreshLinks?.();
             refreshProvenance?.(provenance());
             if (refreshGraph) {
                 const sources = ["official", "relay", "backlinks"];
@@ -1002,6 +1033,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             const content = el("div", null, "qv-prose");
             // The renderer escapes raw HTML and code, blocks embeds and rewrites links.
             content.innerHTML = documentation.html;
+            refreshLinks = workspaceAnchors(content, docs, publication, context, signal);
+            refreshLinks?.();
             const source = link("View source at " + release.commit.slice(0, 10), documentation.url);
             source.className = "qv-doc-source";
             const contents = moduleContents(documentation.sections);

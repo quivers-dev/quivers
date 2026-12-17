@@ -6,6 +6,7 @@ import { parse } from "smol-toml";
 import { isMap, isScalar, parseDocument } from "yaml";
 import { catalogDescription, EXAMPLE, exampleNames, identity, publicURL, readText, resolveHandle } from "./catalog.js";
 import { shortDescription } from "./discovery.js";
+import { verifyMember } from "./workspace-view.js";
 
 function safePath(path) {
     if (typeof path !== "string" || /[\\%?#\u0000-\u001f]/.test(path) || path.startsWith("/")) return null;
@@ -179,8 +180,15 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
         const target = tokens[i].attrGet("href") || "";
         let href = publicURL(target)?.href;
         if (!href && !/^(?:\/|[a-z][a-z+.-]*:)/i.test(target)) {
-            const [relative, anchor] = target.split("#", 2);
-            const path = !relative ? location : safePath(location.slice(0, location.lastIndexOf("/") + 1) + relative);
+            const [relative, fragment] = target.split("#", 2);
+            let anchor;
+            try { anchor = fragment && decodeURIComponent(fragment); } catch { return "<a>"; }
+            const file = !relative ? location : location.slice(0, location.lastIndexOf("/") + 1) + relative;
+            const path = safePath(file);
+            // A relative path outside this package needs a workspace root.
+            // Keep it inert until the publisher's snapshot has been checked.
+            if (path === null && file.split("/").includes(".."))
+                return '<a data-qv-relative="' + escapeHtml(file + (fragment ? "#" + fragment : "")) + '">';
             if (path && links.has(path)) href = navigate(links.get(path), anchor);
             else if (path && example(path)) href = navigate(example(path), anchor);
             else if (path) href = sourceRoot + path + (anchor ? "#" + encodeURIComponent(anchor) : "");
@@ -229,6 +237,54 @@ export function readmeDescription(text) {
         if (description.length >= 24 && /\p{L}/u.test(description)) return description;
     }
     return "";
+}
+
+// A package release can occur in several workspace snapshots. Do not
+// guess the newest one: it may pin different versions of the other members.
+export function workspaceLinks(release, publication, workspaces, context, packages) {
+    const candidates = [];
+    for (const work of workspaces) {
+        if (work.did !== publication.did) continue;
+        for (const version of work.versions) {
+            if (context && work.uri !== context.uri) continue;
+            if (context?.version && context.version !== version.version) continue;
+            const member = version.members.find(entry => entry.uri === publication.uri);
+            if (!member || member.release.cid !== release.cid) continue;
+            if (verifyMember(member, publication).release?.uri !== release.uri) continue;
+            candidates.push({ work, version, member });
+        }
+    }
+    const here = source(release);
+    const exact = candidates.filter(({ version, member }) => {
+        const workspace = source(version);
+        return workspace && here && workspace.view + (member.path === "." ? "" : safePath(member.path) + "/") === here.view;
+    });
+    const matches = exact.length ? exact : candidates;
+    if (matches.length !== 1) return null;
+    const { work, version, member } = matches[0];
+    const workspace = { uri: work.uri, version: version.version };
+    return relative => {
+        const [file, fragment] = relative.split("#", 2);
+        const path = safePath(member.path + "/" + file);
+        if (!path) return null;
+        // Resolve against the member path in this snapshot. Its pinned
+        // package may have been published earlier, under a different path.
+        if (path === "README.md") return { workspace };
+        const members = version.members.filter(entry => {
+            const prefix = safePath(entry.path);
+            return prefix !== null && (!prefix || path.startsWith(prefix + "/"));
+        });
+        if (members.length !== 1) return null;
+        const [target] = members;
+        const pkg = packages.get(target.uri);
+        const pin = verifyMember(target, pkg).release;
+        if (!pin) return null;
+        const document = target.path === "." ? path : path.slice(safePath(target.path).length + 1);
+        if (document !== "README.md" && !document.endsWith(".qvr.md")) return null;
+        let section;
+        try { section = fragment && decodeURIComponent(fragment); } catch { return null; }
+        return { workspace, pkg, pin, document, section };
+    };
 }
 
 export async function reader(release, signal, fetcher = fetch) {
@@ -284,6 +340,9 @@ export async function reader(release, signal, fetcher = fetch) {
     }
     return {
         catalog,
+        workspaceLinks: (publication, workspaces, context, packages) =>
+            workspaceLinks(release, publication, workspaces, context, packages),
+        destination: path => links.get(path) ?? example(path),
         async readme() { return readmeDescription(await load("README.md", 256_000)); },
         // The names of the release's example files, sorted; read once.
         examples() {

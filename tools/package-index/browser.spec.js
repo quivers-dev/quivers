@@ -1622,3 +1622,84 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await page.getByRole("link", { name: "All packages" }).click();
     await expect(page.locator(".qv-publication").filter({ hasText: "grammar" }).first()).toContainText("Grammar from the manifest.");
 });
+
+test("a direct visit resolves relative workspace links when the pinned snapshot arrives", async ({ page }) => {
+    const { workspaceFixture } = await import("./workspace-fixture.js");
+    const { PACKAGE, RELEASE, WORKSPACE, WORKSPACE_RELEASE } = await import("./catalog.js");
+    const { base, releases, packages, versions } = workspaceFixture();
+    const [, observers, timecourse] = packages;
+    const later = Promise.withResolvers();
+    const observer = versions.find(row => row.value.name === "parser_observers" && row.value.version === "0.3.0");
+    observer.value.modules.push({ path: "parser_observers.runs" });
+    observer.value.commit = "d".repeat(40);
+    const absolute = "https://github.com/example/parser-linking/blob/main/packages/parser_observers/README.md";
+    const body = [
+        "# Time courses", "[Observers](../parser_observers/README.md)",
+        "[Runs](../parser_observers/parser_observers/runs.qvr.md#initial-state)",
+        "[Example](../parser_observers/parser_observers/examples/words.qvr.md)",
+        "[Workspace](../../README.md)", "[GitHub](" + absolute + ")",
+        "[Private](../parser_observers/parser_observers/private.qvr.md)",
+        "[Outside](../../../README.md)", "[Notes](../parser_observers/notes.md)",
+    ].join("\n\n");
+    const requests = [];
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            if (!path.startsWith(root.endsWith(sep) ? root : root + sep)) return route.abort();
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "pds.example" && url.searchParams.get("repo") === BOB) {
+            const collection = url.searchParams.get("collection");
+            if (collection === WORKSPACE_RELEASE) await later.promise;
+            const records = { [PACKAGE]: packages, [RELEASE]: versions, [WORKSPACE]: [base], [WORKSPACE_RELEASE]: releases }[collection];
+            if (records) return route.fulfill({ json: { records } });
+        }
+        if (url.hostname === "raw.githubusercontent.com") {
+            requests.push(url.pathname);
+            const reply = body => route.fulfill({ body, contentType: "text/plain" });
+            if (url.pathname.endsWith("/timecourse/qvr.toml")) return reply('[package]\nname="timecourse"\nversion="1.0.0"');
+            if (url.pathname.endsWith("/timecourse/README.md")) return reply(body);
+            if (!url.pathname.includes(observer.value.commit)) return route.fulfill({ status: 404 });
+            if (url.pathname.endsWith("/parser_observers/qvr.toml")) return reply('[package]\nname="parser_observers"\nversion="0.3.0"');
+            if (url.pathname.endsWith("/runs.qvr.md")) return reply("---\ntitle: Parser runs\n---\n\n## Initial state");
+            if (url.pathname.endsWith("/words.qvr.md")) return reply("# Words\n\n[Time](../../../timecourse/README.md)\n\n[Workspace](../../../../README.md)");
+            return reply("# Observer documentation");
+        }
+        if (["plc.directory", "bob.example", "pds.example", "public.api.bsky.app", "constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    const prose = page.locator(".qv-prose");
+    const anchor = name => prose.getByText(name, { exact: true });
+    const browser = "https://quivers.dev/packages/?";
+    await page.goto(browser + new URLSearchParams({ package: timecourse.uri, version: "1.0.0" }));
+    await expect(anchor("Observers")).toBeVisible();
+    await expect(anchor("Observers")).not.toHaveAttribute("href");
+    later.resolve();
+    const query = { package: observers.uri, version: "0.3.0" };
+    const context = { workspace: base.uri, workspace_version: "0.2.0" };
+    await expect(anchor("Observers")).toHaveAttribute("href", "?" + new URLSearchParams({ ...query, ...context }));
+    const module = "?" + new URLSearchParams({ ...query, module: "parser_observers.runs", ...context }) + "#qvr-doc-initial-state";
+    await expect(anchor("Runs")).toHaveAttribute("href", module);
+    await expect(anchor("GitHub")).toHaveAttribute("href", absolute);
+    await expect(anchor("GitHub")).toHaveAttribute("target", "_blank");
+    for (const name of ["Private", "Outside", "Notes"]) await expect(anchor(name)).not.toHaveAttribute("href");
+    expect(requests.filter(path => path.endsWith("/parser_observers/qvr.toml"))).toHaveLength(1);
+    expect(requests.some(path => path.endsWith("/private.qvr.md"))).toBe(false);
+    await anchor("Runs").press("Enter");
+    await expect(page).toHaveURL(browser.slice(0, -1) + module);
+    await expect(prose.locator("h2")).toHaveText("Parser runs");
+    await expect(prose.locator("#qvr-doc-initial-state")).toBeVisible();
+    await page.goBack();
+    await anchor("Example").click();
+    await expect(prose.locator("h2")).toHaveText("Words");
+    await anchor("Time").click();
+    await expect(prose.locator("h2")).toHaveText("Time courses");
+    await anchor("Workspace").click();
+    await expect(page.getByLabel("Workspace version")).toHaveValue("0.2.0");
+    await expect(page).toHaveURL(browser + new URLSearchParams({ workspace: base.uri, version: "0.2.0" }));
+});

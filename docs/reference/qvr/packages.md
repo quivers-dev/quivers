@@ -1015,6 +1015,38 @@ qvr metadata worlds --source https://example.org/lab/worlds.git
 The package record itself stays unedited, since every version record pins
 it by CID. An empty `--source` clears the field.
 
+### Link to another workspace member
+
+Use a relative Markdown link to refer to a page in the same workspace.
+For instance, `packages/timecourse/README.md` can link to the README of
+`parser_observers`, a section of one of its public modules, and the
+workspace itself.
+
+```markdown
+[Parser observers](../parser_observers/README.md)
+[Reports](../parser_observers/parser_observers/runs.qvr.md#reports)
+[Workspace](../../README.md)
+```
+
+The package index resolves each path from the file containing the link.
+Thus a link from `packages/timecourse/timecourse/examples/words.qvr.md`
+to the same README starts with `../../../parser_observers/`. A member can
+also link to a sibling's example in
+`<source>/<name>/examples/<example>.qvr.md`. The link to the workspace
+README opens the workspace overview. Absolute URLs keep their original destinations.
+
+When you open a package from a workspace release, the index follows the
+versions that release pins, even if a member was published at an earlier
+commit. For a direct visit, the index first looks for a workspace release
+that published the selected package from the same repository, commit, and
+directory. If none matches, it looks for a release that pins the package
+version. If the choice is ambiguous, open the package from the workspace
+release you want.
+
+Use a version of `qvr ci` that accepts workspace links. Earlier versions
+require all relative links in a member's documentation to stay inside
+that member.
+
 ### Publish a workspace release
 
 Publish the member packages before publishing their workspace. Use the member
@@ -1112,7 +1144,7 @@ A single package takes its release version from its manifest and has no
 
 | Mode | What it checks or does |
 | --- | --- |
-| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it, and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
 | `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
 | `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
 | `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, and writes the plan with its SHA-256 as the `sha256` output. |
