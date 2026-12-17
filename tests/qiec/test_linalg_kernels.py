@@ -17,6 +17,7 @@ import scipy.linalg
 import torch
 
 from quivers._positions import map_positions
+from quivers._traced import GraphCache
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.kernel_application import (
     eager_kernel,
@@ -720,6 +721,23 @@ def test_singular_and_indefinite_inputs_raise_a_typed_failure(name, operands, op
         _any(name)(*operands, **options)
     assert raised.value.code == "linalg:singular-system"
     assert name in str(raised.value)
+
+
+@pytest.mark.parametrize("bad", [torch.nan, torch.inf, -torch.inf])
+def test_small_solve_rechecks_nonfinite_results_on_replay(bad: float) -> None:
+    """A nonsingular system with a changed right-hand side can yield a bad result."""
+    solve = _kernel("solve")
+    cache = GraphCache()
+    matrix = torch.eye(3, dtype=torch.float64)
+    rhs = torch.ones(3, dtype=torch.float64)
+    with torch.no_grad():
+        for value in (1.0, -2.0):
+            rhs.fill_(value)
+            result = cache.call_flat(solve, (), solve, (matrix, rhs))
+            assert torch.equal(result, rhs)
+        rhs[1] = bad
+        with pytest.raises(SingularSystem, match="singular to working precision"):
+            cache.call_flat(solve, (), solve, (matrix, rhs))
 
 
 def test_a_batch_with_one_singular_member_is_refused_as_a_whole():
