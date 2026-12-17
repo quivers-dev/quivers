@@ -4,6 +4,11 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Fixed
+
+- The Python deduction agenda applies each rule with no premises once, even on empty input. A rule and an input axiom deriving the same item contribute separately to its weight. Checked deductions retain derivations that use a premise-free rule to produce an empty span.
+- A deduction can carry chart positions inside a recursive item and match them in a later rule or inspect them in a guard. Declare an `Int` field when a nested slot holds both literal coordinates and position variables. The checked core records the natural-number fields of each constructor. Sorts with only recursive fields retain their previous serialization and content hashes.
+
 ## [0.91.0] - 2026-12-17
 
 ### Added
