@@ -4259,6 +4259,17 @@ def checked_module(
     QiecDiagnosticError
         If a QIEC declaration is rejected.
     """
+    checked = _checked_source(module, target, require_target_runtime)
+    if require_target_runtime and checked is not None and not checked.gap:
+        preparation = _TargetPreparation(checked, module, target)
+        _refuse_host_runtime_calls(preparation.module, target)
+    return checked
+
+
+def _checked_source(
+    module: Module, target: str, require_target_runtime: bool
+) -> QiecModule | None:
+    """Elaborate without applying target transformations or capability checks."""
     if require_target_runtime and not has_qiec_surface(module):
         _check_theory_layer(module, None)
         return None
@@ -4283,8 +4294,6 @@ def checked_module(
     _check_theory_layer(module, qiec_module)
     _refuse_holes(qiec_module, target)
     validate_module(qiec_module)
-    if require_target_runtime:
-        _refuse_host_runtime_calls(_select_outcome_scope(qiec_module, module), target)
     return qiec_module
 
 
@@ -4611,11 +4620,7 @@ class Lower(dx.Mapping[Module, IRProgram]):
         QiecDiagnosticError
             If a QIEC declaration is rejected.
         """
-        qiec_module = checked_module(
-            module,
-            target=target,
-            require_target_runtime=optimize,
-        )
+        qiec_module = _checked_source(module, target, optimize)
         if qiec_module is None:
             # A source with nothing to elaborate has no program either;
             # report the established precise ``program:absent`` error.
@@ -4640,6 +4645,9 @@ class Lower(dx.Mapping[Module, IRProgram]):
             raise UnsupportedConstruct(f"qvr-{target}", [kind])
         module = _core_source(qiec_module, module)
         preparation = _TargetPreparation(qiec_module, module, target)
+        # Resolving a pure law can turn a traversal of the law's arguments
+        # into the family's batched draw. Check the operations left to render.
+        _refuse_host_runtime_calls(preparation.module, target)
         has_program = any(
             isinstance(statement, ProgramDecl) for statement in module.statements
         )

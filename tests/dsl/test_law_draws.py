@@ -17,12 +17,14 @@ from scipy import stats
 from quivers.dsl import lower_flat_to_qiec, parse
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
+from quivers.dsl.qiec_tooling import target_diagnostics
 from quivers.inference.prior import PriorDraws
 from quivers.modeling import Model
 from quivers.qiec import QiecModule, validate_module
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.program_runtime import run_program, sample_program
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
+from quivers.transpile.plan import Lower, checked_module
 
 SOURCE = """object Row : FinSet 4
 
@@ -367,3 +369,22 @@ def test_targets_render_a_pure_law_as_its_family(target: str, drawn: str) -> Non
         assert raised.value.kinds == refused.kinds
         return
     assert transpile(parse(law), target=target) == expected
+
+
+@pytest.mark.parametrize("target", sorted(available_targets()))
+def test_batched_law_preflight_preserves_the_original_graph(target: str) -> None:
+    """A varying law resolves for the target while its checked traversal survives."""
+    source = parse(LAW_SOURCE.replace("DRAWN", "x"))
+    original = checked_module(source, target=target, require_target_runtime=False)
+    assert original is not None
+    direct = parse(FAMILY_SOURCE.replace("DRAWN", "x"))
+    family = checked_module(direct, target=target)
+    assert family is not None
+    diagnostics = target_diagnostics(original, source, target)
+    assert diagnostics == target_diagnostics(family, direct, target)
+    assert all("symbolic-traverse" not in item.code for item in diagnostics)
+    assert checked_module(source, target=target) == original
+    assert (
+        Lower().forward(source, target=target, optimize=True).checked_module()
+        == original
+    )
