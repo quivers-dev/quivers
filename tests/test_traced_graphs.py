@@ -828,6 +828,30 @@ def test_sum_running_totals_keeps_whole_rows(monkeypatch: pytest.MonkeyPatch) ->
             torch.set_num_threads(threads)
 
 
+def test_running_totals_replay_compiles_as_a_full_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dynamo traces the two reductions through the eager backend."""
+    # Dynamo may change the global distribution validation default on import.
+    distribution = torch.distributions.Distribution
+    monkeypatch.setattr(distribution, "_validate_args", distribution._validate_args)
+
+    def totals(rows: torch.Tensor) -> torch.Tensor:
+        return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
+
+    rows = torch.randn(131, 8193, dtype=torch.float64)
+    with torch.no_grad():
+        _, graph = trace(totals, (rows,))
+        assert isinstance(graph, TracedGraph)
+        assert _traced._sum_running_totals in graph.graph.__globals__.values()
+        compiled = torch.compile(
+            lambda x: graph.call((x,)), fullgraph=True, backend="eager"
+        )
+        rows[0, 0] += 1.0
+        actual = compiled(rows)
+        assert torch.equal(actual.view(torch.int64), totals(rows).view(torch.int64))
+
+
 @pytest.mark.parametrize("access", ["return", "read", "physical"])
 def test_running_totals_keep_read_or_exposed_prefix_sums(access: str) -> None:
     """The prefix sums have to stay available to a second reader."""

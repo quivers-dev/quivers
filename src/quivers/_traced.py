@@ -2166,8 +2166,11 @@ _LAST_DIM_CALL = re.compile(r"(v[0-9]+) = (k[0-9]+)\(([av][0-9]+), dim=-1\)")
 
 def _sum_running_totals(rows: torch.Tensor) -> torch.Tensor:
     """Reduce complete rows of running totals while their scratch fits in cache."""
+    # Some tensor metadata queries break a full-graph trace.
     if (
-        type(rows) is not torch.Tensor
+        torch.compiler.is_compiling()
+        or torch._C._get_tracing_state()
+        or type(rows) is not torch.Tensor
         or rows.ndim != 2
         or rows.device.type != "cpu"
         or rows.dtype != torch.float64
@@ -2182,8 +2185,6 @@ def _sum_running_totals(rows: torch.Tensor) -> torch.Tensor:
         or torch.get_num_threads() != 1
         or _get_current_function_mode() is not None
         or torch._C._len_torch_dispatch_stack()
-        or torch._C._get_tracing_state()
-        or torch.compiler.is_compiling()
     ):
         return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
     # About one MiB of doubles at a time. Neither reduction splits a row.
