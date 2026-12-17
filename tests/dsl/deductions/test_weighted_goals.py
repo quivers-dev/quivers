@@ -80,6 +80,22 @@ def test_combined_chart_goals_keep_the_nominal_item_and_semiring(
     assert _rows(_run(program.qiec, ("other",), *weights)) == ()
 
 
+def test_goals_count_a_ground_rule_once_alongside_explicit_facts() -> None:
+    """Two explicit weights and one ground rule support the same fact."""
+    source = (
+        SOURCE.replace("SEMIRING", "Counting")
+        .replace("CARRIER", "Int")
+        .replace(
+            "    rule check", "    rule seed : |- fact(0, 1, First)\n    rule check"
+        )
+    )
+    program = loads(source)
+    assert program.qiec is not None
+    rows = _rows(_run(program.qiec, ("word",), 2, 5, 0))
+    assert len(rows) == 1
+    assert rows[0][1] == 8
+
+
 def test_log_weight_gradient_flows_from_explicit_facts() -> None:
     program = loads(
         SOURCE.replace("SEMIRING", "LogProb").replace("CARRIER", "LogWeight")

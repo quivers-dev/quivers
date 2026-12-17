@@ -4,8 +4,9 @@ The DSL compiles a `deduction` to a `DeductionSystem`, which evaluates
 [weighted deduction](../../guides/deduction.md#the-framework) by processing items on an
 [agenda](https://en.wikipedia.org/wiki/Chart_parser) [@shieber1995principles; @goodman1999semiring].
 It validates the axioms, rule system, [semiring](https://en.wikipedia.org/wiki/Semiring),
-and schedule. The system starts from the axioms, applies rules to proved items, and
-accumulates weight at each conclusion [@eisner2005compiling]. It returns a `ChartView`
+and schedule. The system starts from the input axioms and the conclusions of rules
+without premises. As it applies rules to proved items, it accumulates weight at each
+conclusion [@eisner2005compiling]. It returns a `ChartView`
 through which the weight of each proved item is differentiable.
 
 A different schedule can reduce the cost. The
@@ -21,6 +22,12 @@ mapping holds learned parameters under their parameter-name prefixes; `item_sign
 weights, and `with_` attaches an encoder or loss without mutating the result record.
 
 ## Finding rule instances
+
+A rule with no premises has one possible application. Before the first pop,
+the agenda checks its guard with empty bindings. If the guard holds, the
+agenda pushes the conclusion with the rule's weight, which defaults to the
+semiring unit. The application has an empty tuple of antecedents in
+`AgendaResult.applications`. Only input axioms appear in `axiom_occurrences`.
 
 Each premise of each rule is filed under the form its pattern requires, its head and length, or
 among the premises any item may fill when its head is a wildcard. An item that arrives is matched

@@ -46,6 +46,10 @@ Use `system = quivers.dsl.load_deduction(path, "MG")` to load the deduction name
 In `system.run(words, extra_axioms=axioms)`, each pair `(item, weight)` adds a weighted
 chart item to the lexical axioms generated from `words`.
 
+A rule such as `rule request : |- wanted(S)` has no premises. If its guard holds,
+it contributes its weight once per run, even on empty input. Its conclusion must
+be ground since no premise binds a variable.
+
 The default
 [`HashChart`](../api/stochastic/agenda.md#quivers.stochastic.agenda.HashChart) keys
 its lookups on the positions the bindings fix, each item that arrives is matched
@@ -557,10 +561,12 @@ alternatives with the semiring's addition, so it expresses rule choices and weig
 as effects. In both, `depth` bounds the constructor depth of the categories in rule
 conclusions, never the length of a derivation. The search recurs on smaller spans,
 or on smaller yields for items of a
-multiple context-free grammar [@seki1991mcfg]. A lexical deduction whose derivations no such
-search bounds, such as one with an item that holds no position or a rule that is not linear,
-iterates the chart instead, reading its axioms off the sentence through its lexicon. In rounded
-arithmetic the chart stops on agreeing weights only once a cycle is shown, so an acyclic
+multiple context-free grammar [@seki1991mcfg]. When neither search bounds the
+derivations, a lexical deduction iterates the chart, reading its axioms off the
+sentence through its lexicon. For instance, a rule without premises can derive an
+empty span. Combining this span with another leaves the other span's width unchanged,
+so the search cannot count on smaller yields. In rounded arithmetic the chart
+stops on agreeing weights only once a cycle is shown, so an acyclic
 deduction always settles with equal counts. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
 growing, and its stop is judged as the chart's is. A deduction `D` declares three handlers,

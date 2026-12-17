@@ -2415,7 +2415,8 @@ class _DeductionElaboration:
     def _read_heads(self: _Elaborator, system: _System) -> str | None:
         """Number the heads of a yield-directed system, or say why no search applies.
 
-        A rule with a positional conclusion must be linear. A rule whose
+        A rule with a positional conclusion must have at least one premise
+        and be linear so its yield covers at least one token. A rule whose
         conclusion has no positions erases its premises' positions, as a
         test that some item exists anywhere in the sentence does; its
         premises' positions range over the whole sentence. Items without
@@ -2434,7 +2435,8 @@ class _DeductionElaboration:
         str or None
             ``None`` when the search by heads and components bounds every
             derivation; otherwise why it does not: an item without a head,
-            a rule that is not linear in the multiple context-free sense,
+            a positional rule without premises or one that is not linear
+            in the multiple context-free sense,
             a positional rule with a premise without positions that an
             erasing rule could derive, rules among items without positions
             that may form a cycle, or unary rules that may form a cycle.
@@ -2460,6 +2462,15 @@ class _DeductionElaboration:
                 if not _has_positions(system, premise)
             ]
             if _has_positions(system, rule.conclusion):
+                if not rule.premises:
+                    # Yield search requires every premise to cover a token.
+                    # A ground item can have empty yield, so a rule using
+                    # it need not shrink the remaining premises' yields.
+                    return (
+                        f"rule {rule.source.name!r} derives an item with positions "
+                        "without premises, which the search by yields cannot "
+                        "assume covers a token"
+                    )
                 if free and not erasing:
                     # Every item an erasing rule does not derive covers a
                     # token: an axiom covers one, and a linear rule's
