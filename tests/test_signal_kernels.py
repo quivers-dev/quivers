@@ -107,6 +107,50 @@ def test_shared_real_fft_preserves_values_and_forward_derivatives(monkeypatch):
     assert calls == [signal.stride(), signal.stride()]
 
 
+def test_contiguous_shared_fft_replays_live_operands_exactly() -> None:
+    generator = torch.Generator().manual_seed(549)
+    signal = torch.randn(24, 3073, generator=generator, dtype=torch.float64)
+    kernel = torch.randn(1001, generator=generator, dtype=torch.float64)
+    total = signal.shape[-1] + kernel.shape[-1] - 1
+    size = S._fast_length(total)
+
+    def reference(rows, taps):
+        product = torch.fft.rfft(rows, n=size) * torch.fft.rfft(taps, n=size)
+        return torch.fft.irfft(product, n=size)[..., :total]
+
+    def convolve(rows, taps):
+        return S.convolve(rows, taps, method="fft")
+
+    with torch.no_grad():
+        first, graph = trace(convolve, (signal, kernel))
+        assert isinstance(graph, TracedGraph)
+        assert S._real_fft_shared_forward in graph.graph.__globals__.values()
+        assert torch.equal(
+            first.view(torch.int64), reference(signal, kernel).view(torch.int64)
+        )
+
+        signal[0, 0] *= 0.5
+        kernel[0] += 1.0
+        versions = signal._version, kernel._version
+        actual = graph.call((signal, kernel))
+        expected = reference(signal, kernel)
+        assert isinstance(actual, torch.Tensor)
+        assert torch.equal(actual.view(torch.int64), expected.view(torch.int64))
+        assert actual.stride() == expected.stride()
+        assert actual._version == expected._version
+        assert (signal._version, kernel._version) == versions
+
+    signal.requires_grad_()
+    kernel.requires_grad_()
+    actual_gradient = torch.autograd.grad(
+        convolve(signal, kernel).square().sum(), (signal, kernel)
+    )
+    expected_gradient = torch.autograd.grad(
+        reference(signal, kernel).square().sum(), (signal, kernel)
+    )
+    torch.testing.assert_close(actual_gradient, expected_gradient, rtol=0.0, atol=0.0)
+
+
 @pytest.mark.parametrize("mode", ["full", "same", "valid"])
 @pytest.mark.parametrize("longer_kernel", [False, True])
 def test_tiled_direct_convolution_preserves_windows_and_gradients(

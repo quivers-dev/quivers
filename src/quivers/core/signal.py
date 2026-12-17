@@ -673,7 +673,7 @@ def _tiled_direct_window(
 
 
 def _zero_pad_fft_tail(value: torch.Tensor, size: int) -> torch.Tensor:
-    """Copy samples into an FFT workspace and clear its unused tail.
+    """Build padded FFT rows, sharing one zero tail across contiguous inputs.
 
     Parameters
     ----------
@@ -690,6 +690,9 @@ def _zero_pad_fft_tail(value: torch.Tensor, size: int) -> torch.Tensor:
     width = value.shape[-1]
     if width == size:
         return value
+    if value.is_contiguous():
+        tail = value.new_zeros((size - width,)).expand(*value.shape[:-1], -1)
+        return torch.cat((value, tail), dim=-1)
     padded = value.new_empty((*value.shape[:-1], size))
     padded[..., :width].copy_(value)
     padded[..., width:].zero_()
@@ -724,7 +727,7 @@ def _real_fft_shared_forward(
         product = torch.fft.rfft(signal, n=size) * torch.fft.rfft(kernel, n=size)
     else:
         product = torch.fft.rfft(_zero_pad_fft_tail(signal, size))
-        product.mul_(torch.fft.rfft(_zero_pad_fft_tail(kernel, size)))
+        product.mul_(torch.fft.rfft(kernel, n=size))
     return torch.fft.irfft(product, n=size)[..., :total]
 
 
