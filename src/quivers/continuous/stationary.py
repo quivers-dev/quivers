@@ -77,6 +77,7 @@ from torch import Tensor
 from torch.distributions import Chi2, Distribution, constraints
 
 from quivers._lazy import lazy_module
+from quivers._traced import opaque_call
 
 if TYPE_CHECKING:
     import numpy as np
@@ -1009,6 +1010,40 @@ class _SeriesLaw(Distribution):
 # ---------------------------------------------------------------------------
 
 
+def _ar2_head(ar: Tensor, scale: Tensor) -> Tensor:
+    """Solve the first two autocovariances of a pure AR(2) series.
+
+    Parameters
+    ----------
+    ar : torch.Tensor
+        The two stationary coefficients along the last axis.
+    scale : torch.Tensor
+        Innovation standard deviations with the same batch shape.
+
+    Returns
+    -------
+    torch.Tensor
+        The lag-zero and lag-one autocovariances, in that order.
+    """
+    # Stack the three Yule-Walker equations in the same order as
+    # arma_autocovariance. No indexed writes are needed for this system.
+    # Preserve the batch expansion in the graph. The scale also
+    # contributes to the innovations after the first two samples.
+    variance = scale.expand(ar.shape[:-1]).square()
+    zero, one = torch.zeros_like(variance), torch.ones_like(variance)
+    first, second = ar.unbind(-1)
+    system = torch.stack(
+        (
+            torch.stack((one, zero - first, zero - second), -1),
+            torch.stack((zero - first, one - second, zero), -1),
+            torch.stack((zero - second, zero - first, one), -1),
+        ),
+        -2,
+    )
+    right = torch.stack((variance * one, variance * zero, variance * zero), -1)
+    return torch.linalg.solve(system, right[..., None])[..., :2, 0]
+
+
 def _low_order_ar_terms(
     value: Tensor, ar: Tensor, scale: Tensor
 ) -> tuple[Tensor, Tensor]:
@@ -1030,7 +1065,16 @@ def _low_order_ar_terms(
     """
     n, order = value.shape[-1], ar.shape[-1]
     head = min(n, order)
-    gamma = arma_autocovariance(ar, ar[..., :0], scale, head)
+    gamma = (
+        # The repeated subtractions must remain separate in the
+        # backward pass, including after a recorded run is replayed.
+        opaque_call(_ar2_head, ar, scale)
+        if head == order == 2
+        and ar.dtype == scale.dtype in (torch.float32, torch.float64)
+        and ar.shape[:-1] == scale.shape
+        and ar.device.type == scale.device.type == "cpu"
+        else arma_autocovariance(ar, ar[..., :0], scale, head)
+    )
     index = torch.arange(head, device=value.device)
     factor = torch.linalg.cholesky(gamma[..., (index[:, None] - index).abs()])
     whitened = torch.linalg.solve_triangular(
