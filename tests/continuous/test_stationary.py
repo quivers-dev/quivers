@@ -7,7 +7,9 @@ import pytest
 import torch
 from scipy.stats import multivariate_normal, multivariate_t
 
+from quivers._traced import TracedGraph, trace
 from quivers.continuous import sparse as sp
+from quivers.continuous import stationary
 from quivers.continuous.stationary import (
     ArmaSeries,
     CovarianceSeries,
@@ -200,6 +202,66 @@ def test_ar_of_order_one_equals_the_ar1_formula():
     torch.testing.assert_close(
         law.log_prob(y), stationary + innovations, rtol=1e-12, atol=1e-12
     )
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("batch", [(), (5,), (2, 3)])
+def test_ar2_head_matches_general_system_and_both_derivatives(dtype, batch):
+    generator = torch.Generator().manual_seed(905)
+    ar = (
+        torch.rand(*batch, 2, dtype=dtype, generator=generator) - 0.5
+    ).requires_grad_()
+    scale = (0.4 + torch.rand(batch, dtype=dtype, generator=generator)).requires_grad_()
+    weights = torch.randn(*batch, 2, dtype=dtype, generator=generator)
+
+    def evaluate(head):
+        gradients = torch.autograd.grad(
+            (weights * head).sum(), (ar, scale), create_graph=True
+        )
+        curvature = torch.autograd.grad(
+            gradients[0].sum() + gradients[1].sum(), (ar, scale)
+        )
+        return (head, *gradients, *curvature)
+
+    expected = evaluate(arma_autocovariance(ar, ar[..., :0], scale, 2))
+    actual = evaluate(stationary._ar2_head(ar, scale))
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_ar2_replay_keeps_the_order_of_coefficient_gradients(dtype, monkeypatch):
+    generator = torch.Generator().manual_seed(251)
+
+    def operands():
+        series = torch.randn(32, 8, dtype=dtype, generator=generator)
+        ar = torch.rand(32, 2, dtype=dtype, generator=generator) - 0.5
+        scale = torch.rand(32, dtype=dtype, generator=generator) + 0.5
+        return tuple(value.requires_grad_() for value in (series, ar, scale))
+
+    _, graph = trace(stationary._low_order_ar_terms, operands())
+    assert isinstance(graph, TracedGraph)
+    args = operands()
+
+    def evaluate(terms):
+        log_det, quadratic = terms
+        grads = torch.autograd.grad(
+            (log_det + quadratic).sum(), args, create_graph=True
+        )
+        second = torch.autograd.grad(
+            grads[0].sum() + grads[1].sum() + grads[2].sum(), args
+        )
+        return (log_det, quadratic, *grads, *second)
+
+    cold = evaluate(stationary._low_order_ar_terms(*args))
+    replayed = evaluate(graph.replay(args))
+    monkeypatch.setattr(
+        stationary,
+        "_ar2_head",
+        lambda ar, scale: arma_autocovariance(ar, ar[..., :0], scale, 2),
+    )
+    expected = evaluate(stationary._low_order_ar_terms(*args))
+    torch.testing.assert_close(cold, expected, rtol=0, atol=0)
+    torch.testing.assert_close(replayed, expected, rtol=0, atol=0)
 
 
 def test_low_order_ar_scores_live_batched_parameters_and_gradients() -> None:

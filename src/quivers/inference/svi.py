@@ -188,6 +188,9 @@ class SVI:
             or guide_state is None
             or self.optim is None
             or not torch.is_grad_enabled()
+            # Inference mode would discard a forward tangent of a gradient.
+            or torch.autograd.forward_ad._current_level >= 0
+            or torch._C._are_functorch_transforms_active()
             or evaluating()
             or fixed_site_values() != {}
             or active_subsets()
@@ -232,9 +235,15 @@ class SVI:
         if isinstance(entry, str):
             return None
         if isinstance(entry, AtenGraph):
-            produced = entry.run(inputs)
+            # Replay includes the backward pass. Its intermediate tensors
+            # need neither autograd views nor version counters. Only the
+            # gradients escape the step, and an optimizer may mutate them.
+            with torch.inference_mode():
+                produced = entry.run(inputs)
             if produced is not None:
-                return produced[0], self._reached[key], produced[1:]
+                with torch.no_grad():
+                    gradients = tuple(value.clone() for value in produced[1:])
+                return produced[0], self._reached[key], gradients
             if not entry.stale:
                 return None
 

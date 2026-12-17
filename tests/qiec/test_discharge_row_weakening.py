@@ -27,7 +27,7 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.transpile import transpile
-from quivers.transpile.qiec_ir import lower_qiec_ir
+from quivers.transpile.qiec_ir import lower_qiec_ir, project_for_target
 
 _SUBJECT = """\
 effect Stop
@@ -172,7 +172,10 @@ def test_a_standalone_static_target_uses_the_checked_implementation_row():
     parsed = parse(_SUBJECT)
     plan = Compiler(parsed).effect_plan("subject")
     discharged = plan.discharge.module
-    projection = lower_qiec_ir(discharged)
+    checked = lower_qiec_ir(discharged).module
+    assert checked.computations[0].type.effects.entries
+    assert checked.computations[0].body_effects.entries == ()
+    projection = project_for_target(plan.bundle.module, plan.discharge, "stan")
     (owner,) = projection.computations
     assert owner.name == "subject" and owner.type.effects.entries == ()
     artifact = transpile(parsed, target="stan")

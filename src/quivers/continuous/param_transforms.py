@@ -17,7 +17,7 @@ from torch._C._functorch import is_functorch_wrapped_tensor
 from torch.distributions import constraints
 
 from quivers._aten_graph import recording_aten
-from quivers._positions import reject_unless
+from quivers._positions import mapped_positive, reject_unless
 from quivers.continuous.bijectors import (
     AffineBijector,
     Bijector,
@@ -227,10 +227,14 @@ def positive_parameter(value: Tensor) -> Tensor:
     ValueError
         If any entry is nonpositive or NaN.
     """
-    reject_unless(
-        distinct_entries(value) > 0,
-        lambda: ValueError("an inline positive parameter must be greater than zero"),
-    )
+    entries = distinct_entries(value)
+    if not mapped_positive(entries):
+        reject_unless(
+            entries > 0,
+            lambda: ValueError(
+                "an inline positive parameter must be greater than zero"
+            ),
+        )
     _record(value, constraints.positive)
     return value
 

@@ -1264,6 +1264,8 @@ def _plan_command(suite: Suite) -> int:
         ROOT, os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_SHA"]
     )
     selected = None if changed is None else suite.affected(changed)
+    if selected is not None and os.environ["GITHUB_EVENT_NAME"] != "pull_request":
+        selected.update(gate.name for gate in suite.gates if gate.timing)
     outputs = plan(suite, selected)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
         for key, value in outputs.items():

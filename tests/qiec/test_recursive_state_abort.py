@@ -39,7 +39,7 @@ from quivers.qiec.builtins import SCORE_ADD
 from quivers.qiec.execution import ExecutionFailure
 from quivers.transpile import transpile
 from quivers.transpile._entry import _emit_target, _prepare_target
-from quivers.transpile.qiec_ir import lower_qiec_ir, project_for_target
+from quivers.transpile.qiec_ir import _lower_target_ir, project_for_target
 from tests.qiec.test_state_specialization import _terms
 
 _SOURCE = """\
@@ -300,7 +300,7 @@ def test_public_pyro_selects_abortable_state_stage_and_executes_it(checked):
     pyro = pytest.importorskip("pyro")
     authored, raw, _, _ = checked
     plan = _prepare_target(authored, "pyro")
-    explicit_raw = _emit_target(plan.with_(module=lower_qiec_ir(raw)), "pyro")
+    explicit_raw = _emit_target(plan.with_(module=_lower_target_ir(raw)), "pyro")
     raw_namespace = {}
     exec(explicit_raw, raw_namespace)
     assert raw_namespace["model"](*_inputs(_POINTS[0])).item() == 45
@@ -338,7 +338,7 @@ def test_named_program_receipt_uses_public_pyro_helper_namespace():
     preparation = _prepare_target(parsed, "pyro")
     assert preparation.module.module != owner.bundle.module.module
     assert b"def qiec_execute" in public
-    standalone_source = lower_qiec_ir(owner.bundle.module)
+    standalone_source = _lower_target_ir(owner.bundle.module)
     source_ids = {item.id.text for item in standalone_source.computations}
     emitted_ids = {item.id.text for item in preparation.module.computations}
     assert not source_ids & emitted_ids
@@ -557,7 +557,7 @@ def test_refused_affine_shape_preserves_reference_fallback(operation, grade):
         specialize_recursive_state(module, target.id)
     report = discharge_module(module)
     assert report.obstacle("execute").kind == "recursion"
-    assert project_for_target(module, report, "pyro") == lower_qiec_ir(module)
+    assert project_for_target(module, report, "pyro") == _lower_target_ir(module)
     assert compiler.effect_plan("measured").check_target("pyro").helper_projection == (
         "source"
     )

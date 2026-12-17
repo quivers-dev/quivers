@@ -86,6 +86,58 @@ def test_cluster_t_null_matches_the_original_checked_path(tmp_path, monkeypatch,
     assert optimized == original
 
 
+@pytest.mark.parametrize("draws", [15, 16, 17, 35])
+def test_cluster_scores_keep_checked_arithmetic_across_tiles(draws, monkeypatch):
+    # A block holds 16 rows at this width. Six subjects also make both
+    # divisions by the sample count and the degrees of freedom nonbinary.
+    subjects, width = 6, 4096
+    generator = torch.Generator().manual_seed(11)
+    data = torch.randn(subjects, width, generator=generator, dtype=torch.float64)
+    signs = torch.randint(0, 2, (draws, subjects), generator=generator)
+    signs = (2 * signs - 1).to(torch.float64)
+    source = torch.arange(width - 1)
+    target = source + 1
+    count = torch.tensor(float(subjects), dtype=data.dtype)
+    mean = (signs @ data) / count
+    variance = (data.square().sum(0) - count * mean.square()) / (count - 1.0)
+    expected = mean / torch.sqrt(variance / count)
+    # One connected chain. Accumulate the component in node order,
+    # including the unoccupied zero slots in the final maximum.
+    masses = torch.zeros_like(expected)
+    masses.scatter_add_(1, torch.zeros_like(expected, dtype=torch.long), expected)
+    operator = clusters.native_operator
+
+    def observe(namespace, name):
+        native = operator(namespace, name)
+
+        def evaluate(scores, *args):
+            assert torch.equal(scores, expected)
+            return native(scores, *args)
+
+        return evaluate
+
+    monkeypatch.setattr(clusters, "native_operator", observe)
+    threshold = expected.min() - 1.0
+    actual = clusters._t_maximum_rows(data, signs, threshold, source, target)
+    assert torch.equal(actual, masses.amax(1))
+
+
+def test_cluster_t_null_declines_forward_derivatives(monkeypatch):
+    def forbidden(*args):
+        pytest.fail("the native cluster loop received a dual tensor")
+
+    monkeypatch.setattr(clusters, "native_operator", forbidden)
+    data = torch.arange(12, dtype=torch.float64).reshape(4, 3)
+    signs = torch.ones((2, 4), dtype=torch.float64)
+    threshold = torch.tensor(0.5, dtype=torch.float64)
+    source = torch.tensor([0, 1])
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(data, torch.ones_like(data))
+        assert not dual.requires_grad
+        result = clusters._t_maximum_rows(dual, signs, threshold, source, source + 1)
+        assert result.shape == (2,) and torch.isnan(result).all()
+
+
 def test_cluster_t_null_declines_positional_thresholds_and_modified_arithmetic(
     tmp_path, monkeypatch
 ):

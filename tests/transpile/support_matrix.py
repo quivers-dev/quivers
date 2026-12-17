@@ -18,6 +18,7 @@ without writing.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Literal
@@ -248,19 +249,24 @@ def measure_fixture(fixture: _load.Fixture, backends: list[str]) -> list[Cell]:
     )
 
 
-def measure() -> list[Cell]:
-    """Transpile every program in both corpora to every backend.
+def measure(backends: list[str] | None = None) -> list[Cell]:
+    """Transpile every program in both corpora to the selected backends.
 
-    Each source is interpreted once, through its module graph, and its
-    read-only `Module` is reused across backends because interpretation
-    dominates the cost of a cell.
+    Interpret each source once per call and reuse its read-only
+    `Module` across the selected backends.
+
+    Parameters
+    ----------
+    backends : list[str] or None
+        The selected targets. Omit this argument to measure every backend.
 
     Returns
     -------
     list[Cell]
         One cell per program and backend.
     """
-    backends = available_targets()
+    if backends is None:
+        backends = available_targets()
     cells: list[Cell] = []
     for name, module in gallery_programs():
         cells.extend(
@@ -600,8 +606,8 @@ def render_page(cells: list[Cell]) -> str:
         "identifier prefix to a group heading.",
         "",
         "QIEC uses the same measured renderer boundary as probabilistic programs. "
-        "The intermediate representation retains the checked module as typed "
-        "`IRQiecModule` nodes. Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, "
+        "The target-independent `IRQiecCheckedModule` retains the checked graph. "
+        "Each renderer receives a separate `IRQiecModule` projection. Pyro, NumPyro, PyMC, Edward2, Turing, Gen, WebPPL, "
         "and Church emit named QIEC functions through a shared stable-ID runtime "
         "ABI. Stan, BUGS, and JAGS emit closed, monomorphic, effect-free scalar "
         "`Return` and `Bind` terms. Unsupported forms produce "
@@ -699,6 +705,53 @@ def render_page(cells: list[Cell]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def read_measurements(directory: Path) -> list[Cell]:
+    """Reassemble the support page in corpus order from independent columns.
+
+    Parameters
+    ----------
+    directory : Path
+        The verification reports from one run.
+
+    Returns
+    -------
+    list[Cell]
+        One outcome for every program and backend in generator order.
+
+    Raises
+    ------
+    ValueError
+        If a column is missing, duplicated, out of order, or mislabeled.
+    """
+    expected = [
+        *(("gallery", "gallery", name) for name in gallery_stems()),
+        *(("construct", item.category, item.name) for item in construct_fixtures()),
+    ]
+    targets = available_targets()
+    columns: dict[str, list[Cell]] = {}
+    for path in sorted(directory.rglob("*.support")):
+        backend = path.stem
+        if backend not in targets or backend in columns:
+            raise ValueError(f"unexpected or duplicate backend in {path}")
+        cells = [
+            Cell.model_validate(data)
+            for data in json.loads(path.read_text(encoding="utf-8"))
+        ]
+        if (
+            any(cell.backend != backend for cell in cells)
+            or [_key(cell) for cell in cells] != expected
+        ):
+            raise ValueError(
+                f"{path} does not cover the expected programs for {backend}"
+            )
+        columns[backend] = cells
+    if missing := set(targets) - columns.keys():
+        raise ValueError(f"missing support measurements for {sorted(missing)}")
+    return [
+        columns[backend][row] for row in range(len(expected)) for backend in targets
+    ]
+
+
 def generate() -> str:
     """Measure both corpora and render the page."""
     return render_page(measure())
@@ -722,8 +775,11 @@ def main(argv: list[str] | None = None) -> int:
             "exiting non-zero on a difference, without writing"
         ),
     )
+    parser.add_argument(
+        "--reports", type=Path, help="assemble the measured columns from one CI run"
+    )
     args = parser.parse_args(argv)
-    page = generate()
+    page = render_page(read_measurements(args.reports)) if args.reports else generate()
     if args.check:
         if not DOC_PATH.is_file():
             print(f"missing: {DOC_PATH}", file=sys.stderr)

@@ -29,6 +29,7 @@ from quivers.continuous.programs import MonadicProgram
 from quivers.core import signal
 from quivers.core.exact import RationalTensor
 from quivers.dsl import loads
+from quivers.effects.checked_program import CheckedProgram
 from quivers.qiec import BOOL, INT, REAL, Evaluator, LiteralValue, Return
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.evaluator import (
@@ -554,6 +555,95 @@ export density
     assert observed == [shape] * 3
 
 
+def test_squared_table_score_replay_checks_live_layout_and_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = """
+object Taper : FinSet 2
+object Channel : FinSet 5
+object Sample : FinSet 31
+object One : FinSet 1
+program density(x : Real[Fin Channel, Fin Sample], h : Real[Fin Taper, Fin Sample]) : One -> One
+    let s <- sample HalfNormal(scale=1.0)
+    let table = for k : Fin Taper, c : Fin Channel, n : Fin Sample. x[c, n] * h[k, n]
+    let power = mean(mean(mean(table * table)))
+    observe y : One <- Normal(loc=power, scale=1.0)
+    return y
+export density
+"""
+    program = loads(source).morphism
+    assert isinstance(program, CheckedProgram)
+    eager = loads(source).morphism
+    assert isinstance(eager, CheckedProgram)
+    generator = torch.Generator().manual_seed(549)
+    x = torch.randn(5, 31, dtype=torch.float64, generator=generator)
+    h = torch.randn(2, 31, dtype=torch.float64, generator=generator)
+    y = torch.tensor([0.5], dtype=torch.float64)
+    s = torch.tensor(0.8, dtype=torch.float64)
+    unit = s.new_ones(())
+    run = torch.zeros(1, 1, dtype=torch.long)
+    distribution = torch.distributions.Distribution
+    monkeypatch.setattr(distribution, "_validate_args", True)
+
+    def score(rows, tapers, scale, point):
+        return program.log_joint(run, {"x": rows, "h": tapers, "s": scale, "y": point})
+
+    def reference(rows, tapers, scale, point):
+        table = rows[None] * tapers[:, None]
+        power = (table * table).mean(-1).mean(-1).mean(-1)
+        prior = torch.distributions.HalfNormal(unit).log_prob(scale)
+        observed = torch.distributions.Normal(power, unit).log_prob(point).sum()
+        return (prior + observed).reshape(1)
+
+    with torch.no_grad():
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        h[0, 0] -= 1.0
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+
+        s.neg_()
+        with pytest.raises(ValueError, match="within the support"):
+            score(x, h, s, y)
+        distribution.set_default_validate_args(False)
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        assert score(x, h, s, y).isneginf().all()
+        distribution.set_default_validate_args(True)
+        with pytest.raises(ValueError, match="within the support"):
+            score(x, h, s, y)
+
+        s.neg_()
+        transposed = x.mT.contiguous().mT
+        assert torch.equal(score(transposed, h, s, y), reference(transposed, h, s, y))
+        assert torch.equal(score(x.float(), h, s, y), reference(x.float(), h, s, y))
+
+        for rows in (x.flatten(), x.to("meta")):
+            metadata = {"x": rows, "h": h, "s": s, "y": y}
+            with pytest.raises((ValueError, RuntimeError, ArithmeticError)) as expected:
+                eager.log_joint(run, metadata)
+            with pytest.raises(type(expected.value)) as failure:
+                program.log_joint(run, metadata)
+            assert str(failure.value) == str(expected.value)
+
+        eager_calls = []
+        original_score = program._score_given
+
+        def scoring(*args, **kwargs):
+            eager_calls.append(True)
+            return original_score(*args, **kwargs)
+
+        monkeypatch.setattr(program, "_score_given", scoring)
+        program.weights["unused"] = torch.nn.Parameter(unit)
+        assert torch.equal(score(x, h, s, y), reference(x, h, s, y))
+        assert eager_calls
+        del program.weights["unused"]
+
+    point = tuple(value.requires_grad_() for value in (x, h, s, y))
+    score(*point)
+    actual = torch.autograd.grad(score(*point).sum(), point)
+    expected_gradient = torch.autograd.grad(reference(*point).sum(), point)
+    torch.testing.assert_close(actual, expected_gradient, rtol=0.0, atol=0.0)
+
+
 @pytest.mark.parametrize("native", [True, False])
 def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad(
     monkeypatch, native
@@ -592,6 +682,29 @@ def test_tiled_squared_product_keeps_ieee_edges_and_forward_ad(
     )
 
 
+@pytest.mark.parametrize("width", [1, 7, 8, 9, 1000])
+def test_native_squared_product_preserves_partial_rows_and_tiles(width: int) -> None:
+    native = signal._native_squared_product_operator()
+    if native is None:
+        pytest.skip("the installed native library lacks the squared-product kernel")
+    rows = torch.linspace(-2.0, 3.0, 5 * width, dtype=torch.float64).reshape(1, 5, -1)
+    weights = torch.linspace(0.3, 1.1, 3 * width, dtype=torch.float64).reshape(3, 1, -1)
+    rows[0, 0] = -0.0
+    rows[0, 1] *= torch.finfo(rows.dtype).tiny ** 0.5
+    rows[0, 2, -1] = float("inf")
+    rows[0, 3, -1] = float("nan")
+    # A nominal seven-row tile leaves one row in a third tile, which
+    # the kernel appends to the second. The last row is always finite.
+    actual = native(rows, weights, 7 * width)
+    product = rows * weights
+    expected = (product * product).mean(-1)
+    finite = torch.isfinite(expected)
+    assert torch.equal(
+        actual[finite].view(torch.int64), expected[finite].view(torch.int64)
+    )
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
+
+
 def test_native_squared_product_uses_the_torch_mean_and_skips_strided_inputs(
     monkeypatch,
 ) -> None:
@@ -613,4 +726,19 @@ def test_native_squared_product_uses_the_torch_mean_and_skips_strided_inputs(
             product = x * b
             expected = (product * product).mean(-1)
             torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
-    assert calls == [signal._SQUARE_SUM_TILE_ENTRIES]
+    assert calls == [signal._PRODUCT_MEAN_TILE_ENTRIES]
+
+    # A full plane can fit without another row fitting. At that boundary
+    # two planes share one reduction, with the final plane left over.
+    width = 1003
+    channels = signal._SQUARE_SUM_TILE_ENTRIES // width
+    x = torch.linspace(-3.0, 2.0, (channels + 1) * width, dtype=torch.float64)
+    x = x.reshape(1, channels + 1, width)
+    b = torch.linspace(-0.7, 0.8, 5 * width, dtype=torch.float64).reshape(5, 1, width)
+    calls.clear()
+    with torch.no_grad():
+        for data in (x[:, :channels], x):
+            actual = signal._mean_squared_product(data, b, torch.mul, torch.mean)
+            product = data * b
+            assert torch.equal(actual, (product * product).mean(-1))
+    assert calls == [2 * signal._SQUARE_SUM_TILE_ENTRIES]

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+from collections import defaultdict
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -391,14 +392,21 @@ def _checked_static_computations(
     )
     if refused:
         raise UnsupportedConstruct(f"qvr-{public_target}", list(refused))
-    gaps = frozenset(
-        diagnostic.computation
-        for diagnostic in diagnostics
-        if diagnostic.computation is not None
-    )
-    return tuple(
-        item for item in _runtime_computations(ir.module) if item.name not in gaps
-    )
+    computations = _runtime_computations(ir.module)
+    gaps = {diagnostic.computation for diagnostic in diagnostics}
+    omitted = {item.id.text for item in computations if item.name in gaps}
+    if not omitted:
+        return computations
+    callers: dict[str, set[str]] = defaultdict(set)
+    for item in computations:
+        for callee in _callee_ids(item.body):
+            callers[callee].add(item.id.text)
+    pending = list(omitted)
+    while pending:
+        dependents = callers[pending.pop()] - omitted
+        pending.extend(dependents)
+        omitted.update(dependents)
+    return tuple(item for item in computations if item.id.text not in omitted)
 
 
 def render_computations_static(

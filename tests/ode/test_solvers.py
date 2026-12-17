@@ -50,6 +50,29 @@ def _field(
     )
 
 
+@pytest.mark.parametrize("learn_times", [False, True])
+def test_grouped_rk4_reproduces_the_trajectory_and_two_derivatives(
+    learn_times: bool,
+) -> None:
+    """Check the state update on a decreasing grid with unequal widths."""
+    initial = torch.tensor([0.3, -0.2], dtype=torch.float64, requires_grad=True)
+    parameters = tuple(value.clone().requires_grad_() for value in _PARAMETERS)
+    times = torch.tensor(
+        [0.5, 0.24, 0.11, -0.12], dtype=torch.float64, requires_grad=learn_times
+    )
+    inputs = (initial, *parameters, times) if learn_times else (initial, *parameters)
+
+    def run(grouped: bool) -> tuple[torch.Tensor, ...]:
+        path = solver_runtime._integrate_rk4(
+            _field, initial, times, parameters, group_weights=grouped
+        )
+        first = torch.autograd.grad(path.square().sum(), inputs, create_graph=True)
+        second = torch.autograd.grad(sum(value.sum() for value in first), inputs)
+        return (path, *first, *second)
+
+    torch.testing.assert_close(run(True), run(False), rtol=0, atol=0)
+
+
 def _numpy_field(time: float, state: np.ndarray) -> np.ndarray:
     return _field(torch.tensor(time), torch.from_numpy(state), _PARAMETERS).numpy()
 

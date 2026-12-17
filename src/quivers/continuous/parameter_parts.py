@@ -112,7 +112,26 @@ def _parameter_blocks(
             # Vector feature of size ``dim``. A tensor holding exactly
             # one such vector (a ``(dim,)`` vector, or a plate of
             # ``dim`` scalar rows) is shared by every row.
-            if tf.dim() <= 1 or (dim is not None and dim > 1 and tf.numel() == dim):
+            if (
+                rank == 1
+                and dim is not None
+                and dim > 1
+                and type(tf) is torch.Tensor
+                and tf.device.type == "cpu"
+                and tf.layout == torch.strided
+                and tf.shape == (1, dim)
+                and tf.stride() == (dim, 1)
+                and not torch.is_grad_enabled()
+                and not tf.requires_grad
+                and not tf.is_inference()
+                and not is_functorch_wrapped_tensor(tf)
+                and torch.autograd.forward_ad._current_level < 0
+            ):
+                # A vector drawn with one batch row has its row axis already.
+                # Keeping that layout lets replay share its support check
+                # when it becomes a parameter of another distribution.
+                blocks.append(tf)
+            elif tf.dim() <= 1 or (dim is not None and dim > 1 and tf.numel() == dim):
                 blocks.append(tf.reshape(1, -1) if tf.dim() == 0 else tf.unsqueeze(0))
             else:
                 blocks.append(tf)

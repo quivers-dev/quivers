@@ -1644,6 +1644,11 @@ def _render_program_kind(backend: str, tail: str, explained: bool) -> str:
             f"emit. Add a `program NAME : Dom -> Cod` block with the "
             f"`sample` / `observe` / `return` steps you want scored."
         )
+    if reason == "target-plan-required":
+        return (
+            f"rendering requires a target plan for {backend}. "
+            "Lower the program with target planning enabled."
+        )
     if reason == "undeclared-arg":
         name, _, site = rest.partition(":")
         return (

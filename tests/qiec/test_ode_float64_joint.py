@@ -13,6 +13,7 @@ from quivers.ode.solvers import IntegrationAbort, integrate_fixed
 from quivers.ode.tableaus import RK4
 from quivers.qiec._scalar_field import ScalarFieldProgram
 from quivers.qiec.kernel_functions import FlatField
+from quivers.qiec.kernels import ode as ode_kernels
 from quivers.qiec.kernels._affine_ode import affine_rk4
 
 EPS = torch.finfo(torch.float64).eps
@@ -91,6 +92,43 @@ def test_an_ode_program_with_float64_inputs_gives_a_float64_joint(x_dtype):
     ):
         assert value.dtype == torch.float64
         assert abs(float(value.squeeze()) - expected) <= 4 * _tolerance(expected)
+
+
+def test_adaptive_compiled_field_retains_the_ordinary_trajectory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compare a warm direct solve with the checked field on changed inputs."""
+    source = _ODE_PROGRAM.replace(
+        "let xs <- O.rk4[1, 10](logistic, x0, ts)\n    return xs",
+        'return odeint(logistic, x0, ts, method="dopri5")',
+    )
+    original = ode_kernels.integrate_ode
+    modes: list[bool] = []
+
+    def observe(*args):
+        modes.append(torch.is_inference_mode_enabled())
+        return original(*args)
+
+    monkeypatch.setattr(ode_kernels, "integrate_ode", observe)
+    program = loads(source).morphism
+    assert isinstance(program, MonadicProgram)
+    x = torch.zeros(1, 1, dtype=torch.float64)
+    values = {
+        "ts": torch.arange(_STEPS, dtype=torch.float64) * _STEP,
+        "x0": torch.tensor([0.1], dtype=torch.float64),
+        "w": torch.tensor(0.3, dtype=torch.float64),
+        "y": torch.linspace(0.1, 0.2, _STEPS, dtype=torch.float64),
+    }
+    with torch.no_grad():
+        program.log_joint(x, values)
+        changed = {**values, "x0": values["x0"] + 0.05}
+        actual = program.log_joint(x, changed)
+        assert modes[-1]
+        assert not actual.is_inference()
+        monkeypatch.setattr(ode_kernels, "native_modes", lambda: False)
+        expected = program.log_joint(x, {k: v.clone() for k, v in changed.items()})
+        assert not modes[-1]
+        assert torch.equal(actual, expected)
 
 
 def test_affine_rk4_preserves_reversed_nonuniform_time_gradients() -> None:

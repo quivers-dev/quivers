@@ -113,6 +113,7 @@ class _Diverged(Exception):
 _GUARDS: frozenset[Callable[..., object]] = frozenset(
     {
         torch.Tensor.__bool__,
+        torch.equal,
         torch.Tensor.item,
         torch.Tensor.tolist,
         torch.Tensor.__int__,
@@ -124,6 +125,31 @@ _GUARDS: frozenset[Callable[..., object]] = frozenset(
         torch.Tensor.__complex__,
     }
 )
+
+# The public bindings of the stock overloads in a mapped draw accept the
+# dispatched arguments directly. Keep an explicit overload list because
+# names shared by several overloads need not have the same calling convention.
+_DRAW_BINDINGS: dict[OpOverload, Callable[..., object]] = {
+    torch.ops.aten.empty.memory_format: torch.empty,
+    torch.ops.aten.detach.default: torch.Tensor.detach,
+    torch.ops.aten.squeeze_.dims: torch.Tensor.squeeze_,
+    torch.ops.aten.normal_.default: torch.Tensor.normal_,
+    torch.ops.aten.abs.default: torch.abs,
+    torch.ops.aten.count_nonzero.default: torch.count_nonzero,
+    torch.ops.aten.amin.default: torch.amin,
+    torch.ops.aten.equal.default: torch.equal,
+    torch.ops.aten.gt.Tensor: torch.gt,
+    torch.ops.aten.unsqueeze.default: torch.unsqueeze,
+    torch.ops.aten.squeeze.dims: torch.squeeze,
+    torch.ops.aten.view.default: torch.Tensor.view,
+    torch.ops.aten.expand.default: torch.Tensor.expand,
+    torch.ops.aten.permute.default: torch.permute,
+    torch.ops.aten.transpose.int: torch.transpose,
+    torch.ops.aten.add.Tensor: torch.add,
+    torch.ops.aten.add.out: torch.add,
+    torch.ops.aten.mul_.Tensor: torch.Tensor.mul_,
+}
+
 
 #: Calls that leave tensor data for another library; a run using them is
 #: not recorded.
@@ -581,6 +607,31 @@ class _Recorder(TorchFunctionMode):
             # binding. Keep the wrapper when an overload has a Python
             # dispatcher or this PyTorch version does not expose the flag.
             direct = getattr(function, "_op", None)
+            if (
+                self.generators
+                and function in _DRAW_BINDINGS
+                and (
+                    not kwargs
+                    or (
+                        function is torch.ops.aten.empty.memory_format
+                        and kwargs.keys() <= {"dtype", "device", "pin_memory"}
+                    )
+                    or (function is torch.ops.aten.add.out and kwargs.keys() == {"out"})
+                )
+            ):
+                direct = _DRAW_BINDINGS[function]
+            elif (
+                self.generators
+                and function is torch.ops.aten.randn.default
+                and len(args) == 1
+                and kwargs.keys() == {"dtype", "device", "pin_memory"}
+                and kwargs["dtype"] in (torch.float32, torch.float64)
+                and kwargs["device"] == torch.device("cpu")
+                and kwargs["pin_memory"] is False
+            ):
+                # Keep the dispatched factory whenever dtype or device
+                # would have to be inferred again at replay time.
+                direct = torch.randn
             if callable(direct):
                 function = direct
         return f"{self.constant(function)}({', '.join(parts)})"
@@ -1117,7 +1168,26 @@ class _Recorder(TorchFunctionMode):
                             self.recipes[id(leaf)] = (func, args, kwargs, path)
                             self.keep.append(leaf)
                 else:
+                    # A broadcast returns each already aligned operand by
+                    # identity. Keep its original name even if another
+                    # operand expanded. Only reads of expanded operands
+                    # then keep the broadcast in the graph.
+                    unchanged = None
+                    if (
+                        func is torch.broadcast_tensors
+                        and not kwargs
+                        and isinstance(result, tuple)
+                        and len(result) == len(args)
+                        and all(type(arg) is torch.Tensor for arg in args)
+                    ):
+                        unchanged = {
+                            id(arg): self.names[id(arg)]
+                            for arg, out in zip(args, result, strict=True)
+                            if out is arg and id(arg) in self.names
+                        }
                     self.bind(result, self.call_text(func, args, kwargs), effect)
+                    if unchanged:
+                        self.names.update(unchanged)
                     self.note_facts(func, args, kwargs, result)
                     if effect:
                         self.note_update(func, args, kwargs)
@@ -1893,15 +1963,22 @@ def _identity_operand(
         else getattr(func, "__name__", "")
     )
     operand: object = None
-    if name in _VIEWS and args:
+    mapped_draw = recorder.physical and bool(recorder.generators)
+    if (name in _VIEWS or (mapped_draw and name == "detach")) and args:
         operand = args[0]
         with torch._C.DisableTorchFunction():
+            # Mapping a vector through a matrix inserts a singleton axis
+            # and then views the original layout again.
+            if mapped_draw and name == "view":
+                operand = recorder.origins.get(id(operand), operand)
             if not (
                 isinstance(operand, torch.Tensor)
                 and operand.storage_offset() == result.storage_offset()
                 and _memory(operand) == _memory(result)
             ):
                 return None
+            if mapped_draw and name == "unsqueeze":
+                recorder.origins[id(result)] = operand
     elif kwargs or len(args) != 2:
         return None
     left, right = args[0], args[-1]
@@ -2397,7 +2474,8 @@ def trace(
     )
     given = _memories(pytree.tree_leaves(result))
     constants = _memories(list(recorder.namespace.values()))
-    _fuse_squared_product_means(recorder, roots, _memories(inputs) | given | constants)
+    exposed = _memories(inputs) | given | constants
+    _fuse_squared_product_means(recorder, roots, exposed)
     lines = _live(recorder.lines, roots)
     steady, rest = _steady(
         lines,

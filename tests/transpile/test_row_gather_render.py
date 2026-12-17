@@ -17,8 +17,8 @@ import pytest
 
 from quivers.dsl.parser import parse
 from quivers.transpile import transpile
-from quivers.transpile._entry import Lower, expand_composite_lets
 from quivers.transpile.ir import IRDeterministic
+from quivers.transpile.plan import Lower
 
 _FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "let_expressions"
 
@@ -74,8 +74,7 @@ def _axes(source: str, name: str) -> tuple[str, ...]:
     tuple[str, ...]
         Its batch then event axis names.
     """
-    module = expand_composite_lets(parse(source), target="jags")
-    ir = Lower().forward(module, target="jags")
+    ir = Lower().forward(parse(source), target="jags")
     node = next(n for n in ir.body if isinstance(n, IRDeterministic) and n.name == name)
     return tuple(str(d.name) for d in (*node.plate.batch_dims, *node.plate.event_dims))
 

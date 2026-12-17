@@ -170,7 +170,7 @@ class PullbackExecution:
         from quivers.transpile._api import UnsupportedConstruct
         from quivers.transpile._entry import _emit_target, available_targets
         from quivers.transpile.ir import IRProgram
-        from quivers.transpile.qiec_ir import project_for_target
+        from quivers.transpile.qiec_ir import lower_qiec_ir, project_for_target
 
         targets = available_targets()
         if target not in targets:
@@ -180,7 +180,13 @@ class PullbackExecution:
         (owner,) = self.executable.computations
         discharged = discharge_module(self.executable)
         ir = project_for_target(self.executable, discharged, target)
-        program = IRProgram(name=ir.module, inputs=(), body=(), module=ir)
+        program = IRProgram(
+            name=ir.module,
+            inputs=(),
+            body=(),
+            module=ir,
+            checked_qiec=lower_qiec_ir(self.executable).to_data(),
+        )
         if target not in _HELPER_MANIFEST_TARGETS or tuple(
             row.computation
             for row in _emitted_helper_stages(

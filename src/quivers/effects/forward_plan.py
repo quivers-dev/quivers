@@ -597,6 +597,8 @@ class ForwardPlan:
         values: Mapping[str, torch.Tensor],
         per_run: Mapping[str, bool],
         repeats: int,
+        *,
+        cache_shared: bool = False,
     ) -> ForwardValues:
         """Make ``repeats`` calls of ``B`` runs each, every run the plan's.
 
@@ -622,6 +624,9 @@ class ForwardPlan:
             per run.
         repeats : int
             The number of calls.
+        cache_shared : bool
+            Whether the caller classified the values through the program's
+            own input contract and may cache the shared layout.
 
         Returns
         -------
@@ -740,7 +745,24 @@ class ForwardPlan:
             torch.get_default_dtype(),
             tuple(map(tensor_layout, tensors)),
         )
-        return _GRAPHS.call_flat(self, key, mapped, tensors, physical=True)
+        result = _GRAPHS.call_flat(self, key, mapped, tensors, physical=True)
+        if (
+            cache_shared
+            and runs == 1
+            and not self._fixed
+            and not any(layout)
+            and _shared_sample_layout(self._program)
+            and all(
+                type(tensor) is torch.Tensor and tensor.layout == torch.strided
+                for tensor in tensors
+            )
+        ):
+            prepared = _PREPARED.get(self._program)
+            if prepared is not None and prepared.get(self.signature) is self:
+                # The mapped callable closes over the flags, never the values.
+                per_run = dict(per_run)
+                prepared.mapped = _SharedRunReplay(self, tensors, repeats, key, mapped)
+        return result
 
     def run_mapped(
         self,
@@ -1117,10 +1139,68 @@ class _SingleRunReplay:
         return tensors
 
 
+def _shared_sample_layout(program: MonadicProgram) -> bool:
+    """Whether one shared row needs no data-dependent host validation."""
+    contract = program.input_contract
+    return (
+        not _handler_stack()
+        and not evaluating()
+        and _program_obstacle(program) is None
+        and not program.host_index_bounds
+        and (
+            contract is None
+            or not any(p.constraint == "nonnegative" for p in contract.parameters)
+        )
+    )
+
+
+class _SharedRunReplay(_SingleRunReplay):
+    """A mapped draw over one input row with wholly shared arguments."""
+
+    def __init__(
+        self,
+        plan: ForwardPlan,
+        tensors: tuple[torch.Tensor, ...],
+        repeats: int,
+        graph_key: tuple[object, ...],
+        mapped: Callable[..., ForwardValues],
+    ) -> None:
+        super().__init__(plan, tensors)
+        self.repeats = repeats
+        self.graph_key = graph_key
+        self.mapped = mapped
+        program = plan._program
+        self.shared = program.host_data_shared
+        self.types = tuple(program.host_data_types.get(name) for name in plan._names)
+
+    def draw(
+        self,
+        x: torch.Tensor,
+        values: dict[str, torch.Tensor],
+        repeats: int,
+    ) -> ForwardOutput | None:
+        """Replay the mapped graph if its layout and host declarations still match."""
+        program = self.plan._program
+        if (
+            self.repeats != repeats
+            or self.shared != program.host_data_shared
+            or self.types != tuple(program.host_data_types.get(name) for name in values)
+            or not _shared_sample_layout(program)
+        ):
+            return None
+        tensors = self.arguments(x, values)
+        if tensors is None:
+            return None
+        return _GRAPHS.call_flat(
+            self.plan, self.graph_key, self.mapped, tensors, physical=True
+        )[0]
+
+
 class _PreparedForwardPlans(dict[JointSignature, ForwardPlan | str]):
     """A program's prepared layouts and the most recent single-run replay."""
 
     replay: _SingleRunReplay | None = None
+    mapped: _SharedRunReplay | None = None
 
 
 _PREPARED: weakref.WeakKeyDictionary[MonadicProgram, _PreparedForwardPlans] = (
@@ -1184,6 +1264,8 @@ def compiled_forward(
     plan = prepared.pop(signature, None)
     if prepared.replay is not None and prepared.replay.plan is not plan:
         prepared.replay = None
+    if prepared.mapped is not None and prepared.mapped.plan is not plan:
+        prepared.mapped = None
     if plan is None:
         plan = prepare_forward(program, x, values)
         if len(prepared) >= LAYOUTS_PER_PROGRAM:
@@ -1251,11 +1333,22 @@ def sample_program(
             return output
     elif x.dim():
         count = math.prod(int(extent) for extent in sample_shape)
-        layout = _mapped_layout(program, x, values)
-        if not isinstance(layout, str):
-            plan, per_run = layout
-            output, _, _ = plan._mapped(x, values, per_run, count)
-            output = plan._fold_output(output, runs > 1)
+        prepared = _PREPARED.get(program) if runs == 1 else None
+        replayed = (
+            prepared.mapped.draw(x, values, count)
+            if prepared is not None and prepared.mapped is not None
+            else None
+        )
+        if replayed is None:
+            layout = _mapped_layout(program, x, values)
+            if not isinstance(layout, str):
+                plan, per_run = layout
+                output, _, _ = plan._mapped(
+                    x, values, per_run, count, cache_shared=True
+                )
+                replayed = plan._fold_output(output, runs > 1)
+        if replayed is not None:
+            output = replayed
             lead = (*sample_shape, runs) if runs > 1 else tuple(sample_shape)
             if isinstance(output, torch.Tensor):
                 return output.reshape(*lead, *output.shape[1:])

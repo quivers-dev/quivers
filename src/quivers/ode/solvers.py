@@ -1135,6 +1135,36 @@ def _check_finite(state: torch.Tensor, time: torch.Tensor) -> None:
         )
 
 
+class _FixedWidthUpdate(torch.autograd.Function):
+    """A classical RK4 update at a fixed step width, with one backward node.
+
+    The four stages remain in the autograd graph. Only the linear map from
+    those stages and the state to the next state has a shared backward pass.
+    """
+
+    @staticmethod
+    def forward(
+        ctx: torch.autograd.function.FunctionCtx,
+        state: torch.Tensor,
+        step: torch.Tensor,
+        *stages: torch.Tensor,
+    ) -> torch.Tensor:
+        """Weight the stages in the integrator's order, retaining the width."""
+        ctx.save_for_backward(step)
+        w1, w2, w3, w4 = torch._foreach_mul(stages, RK4.b)
+        return state + (w1 + w2 + w3 + w4) * step
+
+    @staticmethod
+    def backward(
+        ctx: torch.autograd.function.FunctionCtx, *cotangents: torch.Tensor
+    ) -> tuple[torch.Tensor | None, ...]:
+        """Pass the state cotangent through and scale it for each stage."""
+        (step,) = ctx.saved_tensors  # pyright: ignore[reportAttributeAccessIssue]
+        (gradient,) = cotangents
+        scaled = gradient * step
+        return gradient, None, *torch._foreach_mul((scaled,) * 4, RK4.b)
+
+
 def _integrate_rk4(
     field: Field,
     initial: torch.Tensor,
@@ -1173,6 +1203,7 @@ def _integrate_rk4(
     # Use the integrator's computed endpoint, including its rounding.
     endpoints = (starts + widths).unbind()
     b1, b2, b3, b4 = RK4.b
+    fixed_width = group_weights and not widths.requires_grad and native_modes()
     finite = (
         finite_state_cpu()
         if initial.numel() <= 256 and ordinary_binary64(initial) and native_modes()
@@ -1192,11 +1223,16 @@ def _integrate_rk4(
         k2 = field(midpoint, state + (k1 * 0.5) * step, parameters)
         k3 = field(midpoint, state + (k2 * 0.5) * step, parameters)
         k4 = field(endpoint, state + k3 * step, parameters)
-        if group_weights:
-            w1, w2, w3, w4 = torch._foreach_mul((k1, k2, k3, k4), RK4.b)
+        if fixed_width:
+            state = cast(
+                torch.Tensor, _FixedWidthUpdate.apply(state, step, k1, k2, k3, k4)
+            )
         else:
-            w1, w2, w3, w4 = k1 * b1, k2 * b2, k3 * b3, k4 * b4
-        state = state + (w1 + w2 + w3 + w4) * step
+            if group_weights:
+                w1, w2, w3, w4 = torch._foreach_mul((k1, k2, k3, k4), RK4.b)
+            else:
+                w1, w2, w3, w4 = k1 * b1, k2 * b2, k3 * b3, k4 * b4
+            state = state + (w1 + w2 + w3 + w4) * step
         if (
             finite is None
             or type(state) is not torch.Tensor

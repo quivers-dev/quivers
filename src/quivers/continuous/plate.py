@@ -627,7 +627,7 @@ class PlateDraw(ContinuousMorphism):
             )
             sample = y.reshape(index_size, *event_shape)
             row_input = self._row_conditioning(x, index_size, y.device)
-            per_row_lp = self._family.log_prob(row_input, sample)
+            per_row_lp = self._row_log_prob(row_input, sample)
             return per_row_lp.reshape(-1).sum().unsqueeze(0)
         batch = y.shape[0]
         per_batch = y.numel() // batch
@@ -643,8 +643,32 @@ class PlateDraw(ContinuousMorphism):
         )
         flat = y.reshape(batch * index_size, *event_shape)
         row_input = self._row_conditioning(x, batch * index_size, y.device)
-        per_row_lp = self._family.log_prob(row_input, flat)
+        per_row_lp = self._row_log_prob(row_input, flat)
         return per_row_lp.reshape(batch, index_size).sum(dim=-1)
+
+    def _row_log_prob(self, x: torch.Tensor, sample: torch.Tensor) -> torch.Tensor:
+        """Score rows before restoring the plate and batch axes.
+
+        Parameters
+        ----------
+        x : torch.Tensor
+            Conditioning input for each row.
+        sample : torch.Tensor
+            Plate values with a leading row axis.
+
+        Returns
+        -------
+        torch.Tensor
+            The row log densities.
+        """
+        if self._fixed_parameters and sample.ndim == 1:
+            from quivers.continuous.inline import FixedDistribution
+
+            if type(self._family) is FixedDistribution and "log_prob" not in vars(
+                self._family
+            ):
+                return self._family._score(x, sample, plate=True)
+        return self._family.log_prob(x, sample)
 
     def log_prob_rows(
         self, x: torch.Tensor, y: torch.Tensor, *rows: torch.Tensor
