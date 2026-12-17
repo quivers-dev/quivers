@@ -24,7 +24,6 @@ from torch.distributions import constraints
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.overrides import TorchFunctionMode
 
-from quivers import _traced
 from quivers._traced import GraphCache, TracedGraph, opaque_call, signature, trace
 from quivers.continuous.inline import _normal_builder, _validated_build
 from quivers.continuous.measure import _positive_folded_draw
@@ -786,52 +785,33 @@ def test_squared_product_mean_keeps_read_or_exposed_intermediates(
     assert not fused
 
 
-def test_sum_running_totals_keeps_whole_rows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check odd and partial blocks, changing the input after tracing."""
+def test_running_totals_replay_keeps_full_tensor_reductions() -> None:
+    """Replay preserves the two Torch reductions on large, complete tensors."""
 
     def totals(rows: torch.Tensor) -> torch.Tensor:
         return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
 
-    rows = torch.randn(131, 8193, dtype=torch.float64)
+    generator = torch.Generator().manual_seed(549)
+    rows = torch.randn(131, 8193, dtype=torch.float64, generator=generator)
     with torch.no_grad():
         _, graph = trace(totals, (rows,))
         assert isinstance(graph, TracedGraph)
-        assert _traced._sum_running_totals in graph.graph.__globals__.values()
+        assert graph.calls == 2
         rows[0, 0] = torch.inf
         rows[15, 1] = torch.nan
         rows[-1].fill_(-0.0)
-        original = torch.cat
-        pieces = []
-
-        def joining(blocks):
-            pieces.extend(len(block) for block in blocks)
-            return original(blocks)
-
-        monkeypatch.setattr(torch, "cat", joining)
-        threads = torch.get_num_threads()
-        try:
-            torch.set_num_threads(1)
-            actual = graph.call((rows,))
-            assert len(pieces) > 1 and sum(pieces) == len(rows)
-            expected = totals(rows)
-            assert torch.equal(actual.view(torch.uint8), expected.view(torch.uint8))
-            assert actual.stride() == expected.stride()
-            assert actual._version == expected._version
-            pieces.clear()
-            with torch.autograd.forward_ad.dual_level():
-                dual = torch.autograd.forward_ad.make_dual(rows, torch.ones_like(rows))
-                result = _traced._sum_running_totals(dual)
-                tangent = torch.autograd.forward_ad.unpack_dual(result).tangent
-                assert torch.equal(tangent, totals(torch.ones_like(rows)))
-            assert not pieces
-        finally:
-            torch.set_num_threads(threads)
+        actual = graph.call((rows,))
+        assert isinstance(actual, torch.Tensor)
+        expected = totals(rows)
+        assert torch.equal(actual.view(torch.uint8), expected.view(torch.uint8))
+        assert actual.stride() == expected.stride()
+        assert actual._version == expected._version
 
 
 def test_running_totals_replay_compiles_as_a_full_graph(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Dynamo traces the two reductions through the eager backend."""
+    """Dynamo traces the differentiable reductions through the eager backend."""
     # Dynamo may change the global distribution validation default on import.
     distribution = torch.distributions.Distribution
     monkeypatch.setattr(distribution, "_validate_args", distribution._validate_args)
@@ -839,17 +819,22 @@ def test_running_totals_replay_compiles_as_a_full_graph(
     def totals(rows: torch.Tensor) -> torch.Tensor:
         return torch.sum(torch.cumsum(rows, dim=-1), dim=-1)
 
-    rows = torch.randn(131, 8193, dtype=torch.float64)
+    rows = torch.randn(7, 53, dtype=torch.float64, requires_grad=True)
+    _, graph = trace(totals, (rows,))
+    assert isinstance(graph, TracedGraph)
+    compiled = torch.compile(
+        lambda x: graph.call((x,)), fullgraph=True, backend="eager"
+    )
     with torch.no_grad():
-        _, graph = trace(totals, (rows,))
-        assert isinstance(graph, TracedGraph)
-        assert _traced._sum_running_totals in graph.graph.__globals__.values()
-        compiled = torch.compile(
-            lambda x: graph.call((x,)), fullgraph=True, backend="eager"
-        )
         rows[0, 0] += 1.0
-        actual = compiled(rows)
-        assert torch.equal(actual.view(torch.int64), totals(rows).view(torch.int64))
+    actual = compiled(rows)
+    assert isinstance(actual, torch.Tensor)
+    expected = totals(rows)
+    assert torch.equal(actual.view(torch.int64), expected.view(torch.int64))
+    assert torch.equal(
+        torch.autograd.grad(actual.sum(), rows)[0],
+        torch.autograd.grad(expected.sum(), rows)[0],
+    )
 
 
 @pytest.mark.parametrize("access", ["return", "read", "physical"])
@@ -869,7 +854,6 @@ def test_running_totals_keep_read_or_exposed_prefix_sums(access: str) -> None:
     with torch.no_grad():
         _, graph = trace(totals, (rows,), physical=access == "physical")
         assert isinstance(graph, TracedGraph)
-        assert _traced._sum_running_totals not in graph.graph.__globals__.values()
         moved = rows + 1.0
         torch.testing.assert_close(graph.call((moved,)), totals(moved), rtol=0, atol=0)
 
