@@ -4,7 +4,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
-## [0.91.0] - 2026-12-16
+## [0.91.0] - 2026-12-17
 
 ### Changed
 
@@ -21,6 +21,9 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - Dense linear algebra kernels can check small contiguous CPU results for nonfinite values with the same binary64 check used for larger results. Recorded ATen graphs retain the tensor checks.
 - `lfilter` can filter a single real CPU vector at rest directly. With fixed coefficients, its adjoint runs the same filter in reverse time. Gradients with respect to the coefficients still use the general recursion.
 - Direct convolution of one contiguous real, double-precision CPU signal can use the padding in `conv1d` when gradients are disabled. Differentiation keeps a separate padded copy of the input.
+- For dense CPU Kalman filters with fixed coefficients, Quivers can omit autograd bookkeeping on intermediate messages when gradients are disabled. Forward-mode differentiation uses the ordinary recursion.
+- The classical fourth-order Runge–Kutta (RK4) solver can combine the four stage derivatives in a single reverse-mode update when the step widths are fixed. Small adaptive CPU solves on one- or two-element tensors can call the compiled field directly when neither forward- nor reverse-mode differentiation is active.
+- On x86-64 Linux, compatible builds select an AVX2 loop for squared products of real tables when the processor supports it. Both loops round the product before squaring and use PyTorch to compute the mean.
 
 ## [0.90.0] - 2026-12-16
 
