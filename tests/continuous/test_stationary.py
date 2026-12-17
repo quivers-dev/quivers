@@ -219,7 +219,7 @@ def test_ar2_head_matches_general_system_and_both_derivatives(dtype, batch):
             (weights * head).sum(), (ar, scale), create_graph=True
         )
         curvature = torch.autograd.grad(
-            sum(gradient.sum() for gradient in gradients), (ar, scale)
+            gradients[0].sum() + gradients[1].sum(), (ar, scale)
         )
         return (head, *gradients, *curvature)
 
@@ -247,7 +247,9 @@ def test_ar2_replay_keeps_the_order_of_coefficient_gradients(dtype, monkeypatch)
         grads = torch.autograd.grad(
             (log_det + quadratic).sum(), args, create_graph=True
         )
-        second = torch.autograd.grad(sum(grad.sum() for grad in grads), args)
+        second = torch.autograd.grad(
+            grads[0].sum() + grads[1].sum() + grads[2].sum(), args
+        )
         return (log_det, quadratic, *grads, *second)
 
     cold = evaluate(stationary._low_order_ar_terms(*args))
