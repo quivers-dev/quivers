@@ -807,8 +807,8 @@ class StructuralQuotient:
                     if len(seen) > self.class_limit:
                         raise StructuralClassLimit(
                             f"the structural class of {erase(term)!r} has more than "
-                            f"{self.class_limit} decompositions; raise the class "
-                            "limit or shorten the input"
+                            f"{self.class_limit} decompositions, the structural class "
+                            "limit; the run stops rather than enumerate it"
                         )
         result = frozenset(seen)
         self.largest_class = max(self.largest_class, len(result))

@@ -565,8 +565,9 @@ derivations. A rule that rewrites a structure with its own weight, such as
 Each law must be **permutative**: its two sides apply the same operations and the same
 variables, each as often. Exchange and associativity are permutative, so every class is finite.
 A unit law, idempotence or absorption is refused, with the law's name, its theory and the
-property it lacks. A class that grows past the structural class limit, 100,000 members
-explored, stops the run with a diagnostic naming the class and the limit.
+property it lacks. A class with more than 100,000 top decompositions (ways of writing a member
+as a template applied to argument classes) stops the run with a diagnostic naming the class and
+the limit, rather than enumerating it.
 
 | Requirement | Refused otherwise |
 | --- | --- |
