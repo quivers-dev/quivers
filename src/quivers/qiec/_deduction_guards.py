@@ -7,6 +7,7 @@ from functools import cached_property
 from types import MappingProxyType
 
 import didactic.api as dx
+import torch
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
@@ -162,21 +163,33 @@ class _TermGuard(NamedComputation):
         else:
             raise RuleError("a matched term guard argument must be a constructor")
         constructor = self._constructors.get(label)
+        try:
+            sorts = sort.argument_sorts(label, len(fields))
+        except ValueError as error:
+            raise RuleError(
+                f"guard term {label!r} does not match its nominal declaration"
+            ) from error
         if (
-            label not in sort.constructors
-            or sort.constructor_arity(label) != len(fields)
-            or (isinstance(value, tuple) and not fields)
+            (isinstance(value, tuple) and not fields)
             or constructor is None
             or tuple(field.type for field in constructor.fields)
-            != (self.item_type,) * len(fields)
+            != tuple(INT if field == NAT else self.item_type for field in sorts)
         ):
             raise RuleError(
                 f"guard term {label!r} does not match its nominal declaration"
             )
+        values: list[torch.Tensor | RuntimeConstructor] = []
+        for field, expected in zip(fields, sorts, strict=True):
+            if expected == NAT:
+                if type(field) is not int or field < 0:
+                    raise RuleError("a matched position must be a natural number")
+                values.append(torch.tensor(field, dtype=torch.int64))
+            else:
+                values.append(self.ground_item(field, sort))
         return RuntimeConstructor(
             constructor=constructor.id,
             static_arguments=(),
-            fields=tuple(self.ground_item(field, sort) for field in fields),
+            fields=tuple(values),
             result_type=self.item_type,
         )
 

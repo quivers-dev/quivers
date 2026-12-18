@@ -103,6 +103,25 @@ has a fixed arity and field types. A signature reached through several
 extensions contributes the declaration once. If two parts declare the same
 constructor name, the diagnostic names both origins.
 
+An item can retain positions inside another item. For instance, the two
+occurrences of `K` in `join` require the left edge of one stored
+interval to coincide with the right edge of the next.
+
+```qvr
+deduction signature Intervals
+    atoms span, state, leaf, nil, joined
+    constructor hold : Int * Int * Item -> Item
+    rule seed : span(I, J, leaf) |- state(hold(I, J, nil))
+    rule push : state(X), span(K, J, leaf) |- state(hold(K, J, X))
+    rule join : state(hold(K, J, hold(I, K, X))) |- joined(I, J, X)
+```
+
+Each `hold` stores two positions and an item. Nesting leaves the positions
+available to guards. The depth of the item grows by one per `hold`.
+If a field inside a term holds both literal coordinates and variables,
+declare the field as `Int`. In an undeclared term a numeral such as the
+degree in `Comp(2, F, G)` denotes schema data.
+
 ## Weighted chart goals
 
 A lexical deduction with a chart exposes `G.goals(tokens, facts)`. Pass
@@ -129,6 +148,63 @@ The list uses the same constructors for facts and results. In each
 weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
 with only lexical axioms. Learned weights in rules or lexical entries add
 the deduction's `Param` instance to the query's effect row.
+
+## Finite Boolean witnesses
+
+A checked Boolean deduction `D` over ordinary unit rules can prove a ground
+`D.Item` from its rules and input occurrences. Use `D.weighted_cons(item, truth,
+tail)` and `D.weighted_nil` to build the `D.WeightedItems` input. Only true rows
+are available as facts. A row's zero-based position includes any preceding false
+rows. The witness operations accept auxiliary judgments and span judgments as
+goals.
+
+| Computation | Argument order |
+| --- | --- |
+| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit |
+| `D.Certificate.check` | Facts, goal, certificate |
+| `D.Certificate.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
+
+On a lexical deduction, pass the sentence tensor first to `D.Certificate.search`
+and `D.Certificate.check`. The static lexicon contributes one occurrence for each
+entry matching a token at its position. `D.Certificate.check_step` checks the
+rule with the given premises as hypotheses and does not search for subproofs.
+
+All three computations return `D.WitnessResult`. Search returns
+`D.WitnessResult.Proved(certificate)` at the first discovery of the goal. It
+returns `D.WitnessResult.Refuted` once the closure under the rules and the
+declared `depth` is complete without the goal, and
+`D.WitnessResult.Incomplete(reason)` when the item or work limit of the query
+cuts the closure off. A malformed query gives
+`D.WitnessResult.Invalid_query(reason)`. The checkers return
+`D.WitnessResult.Valid` or `D.WitnessResult.Invalid_certificate(path, reason)`
+and use `D.WitnessResult.Invalid_query` for malformed certificate-checking
+inputs. A path uses `D.CertificatePath.root` and
+`D.CertificatePath.child(index, tail)` to identify a node by zero-based premise
+positions. Exhausting QIEC execution fuel raises an execution error.
+
+The `D.Certificate` constructor for rule `r` is `D.Certificate.rule.r`. Its
+fields hold the conclusion item, the ground bindings in telescope order, and
+the child certificates in source premise order. An instance of a rule schema,
+whose presentation name joins the rule and its judgment forms with `@`, has
+one member segment per part: `shape@span` becomes `D.Certificate.rule.shape.span`.
+`D.Certificate.fact(item, occurrence)` records a true row in the caller's facts.
+`D.Certificate.lexical(item, position, entry)` records a lexical occurrence by
+its zero-based token position and lexicon entry ordinal. Premise-free rules have
+their own rule constructors. Certificate checks reconstruct a shared rule
+substitution, evaluate the rule's guard, and require each rule conclusion to
+respect the declared `depth`. They accept finite derivations independently of
+the search order and its limits.
+
+A deduction provides these members only when the program names one of them.
+Every member lies below `D.Certificate`, `D.CertificatePath`, or
+`D.WitnessResult`, so an atom such as `Proved` or a rule such as `search`
+never shares a name with a generated member. The supported rules have closed
+premises, checked guards, and constructor slots that preserve their judgment
+sorts. A deduction outside this fragment, one weighted in another semiring,
+or one whose terms embed numerals or binder levels reports a diagnostic at the
+first reference to the surface, naming the reason. The checked interpreter runs
+these queries. An emitter without this runtime reports a capability diagnostic.
+See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
 
 ## Inline rule guards
 

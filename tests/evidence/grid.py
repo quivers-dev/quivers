@@ -127,7 +127,6 @@ LEDGERED: dict[str, dict[str, tuple[str, ...]]] = {
     **{
         f"agenda-{discipline}": {
             "Q1": (
-                "nullary-rule-never-fires",
                 "repeated-propagation",
                 "parameters-created-by-runs",
                 "chart-view-promises",

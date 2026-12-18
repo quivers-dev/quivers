@@ -18,7 +18,7 @@ developments in the theory of join algorithms. *SIGMOD Record* 42(4),
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterator, Sequence
 
 __all__ = ["Trie", "TrieCounter", "descend", "insert", "intersect"]
 
@@ -27,9 +27,10 @@ type Trie[V: Hashable, L] = dict[V, Trie[V, L] | L]
 
 
 class TrieCounter:
-    """Counts of the intersection step."""
+    """Counts and an optional budget checkpoint for intersection work."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, spend: Callable[[], None] | None = None) -> None:
+        self.spend = spend
         self.iterated = 0
         self.probes = 0
         self.tuples = 0
@@ -124,6 +125,8 @@ def intersect[V: Hashable, L](
     tuple of dict and list
         A copy of each complete binding and every trie's leaf under it.
     """
+    if counter.spend is not None:
+        counter.spend()
     counter.tuples += 1
     if depth == len(order):
         yield dict(binding), list(nodes)
@@ -137,6 +140,8 @@ def intersect[V: Hashable, L](
         sets.append(node)
     smallest = min(range(len(sets)), key=lambda index: len(sets[index]))
     for value in list(sets[smallest]):
+        if counter.spend is not None:
+            counter.spend()
         counter.iterated += 1
         children: list[Trie[V, L] | L] = []
         for index, table in enumerate(sets):

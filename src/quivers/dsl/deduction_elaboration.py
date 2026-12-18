@@ -75,6 +75,12 @@ from quivers.dsl._reindexed_interpretations import (
     proof_selector,
 )
 from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
+from quivers.dsl._deduction_witness import (
+    Query as WitnessQuery,
+    elaborate_witness,
+    witness_queries,
+    witness_signatures,
+)
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
     LINEAR_PARSE,
@@ -180,6 +186,7 @@ from quivers.core.algebras import LOG_PROB
 from quivers.core.laws import DISTRIBUTIVE, ZERO_ANNIHILATES, ZERO_SUM_FREE, Law
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.foreign import (
+    LexicalField,
     PRODUCT_LAWS,
     SUM_LAWS,
     DeductionLinearGoal,
@@ -221,7 +228,7 @@ from quivers.qiec.module import (
     NamedEffectInstance,
     _first_handled_call,
 )
-from quivers.qiec.checking import ComputationSignature
+from quivers.qiec.checking import ComputationSignature, KernelError
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -392,6 +399,36 @@ class _App(ValueModel):
 
 
 type Pattern = _Atom | _Wild | _Lit | _Bound | _App
+
+
+def ground_pattern(pattern: Pattern) -> LexicalField:
+    """Read a closed lexicon pattern as the ground term a chart item holds.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        A category or logical form of a lexicon entry.
+
+    Returns
+    -------
+    LexicalField
+        An atom's name, a literal's value, a bound variable as
+        ``(BOUND, index)``, or an application's symbol and arguments.
+
+    Raises
+    ------
+    KernelError
+        If the pattern holds a variable.
+    """
+    if isinstance(pattern, _Atom):
+        return pattern.name
+    if isinstance(pattern, _Lit):
+        return pattern.value
+    if isinstance(pattern, _App):
+        return (pattern.symbol, *map(ground_pattern, pattern.args))
+    if isinstance(pattern, _Bound):
+        return (BOUND, pattern.index)
+    raise KernelError("a lexical entry of a deduction must be closed")
 
 
 class _Rule(QiecModel):
@@ -1499,6 +1536,7 @@ class _DeductionElaboration:
         """
         self._deductions: dict[str, _System] = {}
         self._outcome_queries: dict[str, OutcomeQuery] = {}
+        self._witness_queries: dict[str, tuple[WitnessQuery, ...]] = {}
         self._boolean_outcome_queries: dict[str, OutcomeQuery] = {}
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
@@ -1647,6 +1685,22 @@ class _DeductionElaboration:
                 )
             if not system.searched:
                 declare_chart(self, system)
+            self._witness_queries[declaration.name] = witness_queries(
+                self,
+                system,
+                tuple(
+                    (
+                        entry.word,
+                        (ground_pattern(entry.category),)
+                        if entry.form is None
+                        else (
+                            ground_pattern(entry.category),
+                            ground_pattern(entry.form),
+                        ),
+                    )
+                    for entry in system.entries
+                ),
+            )
             if system.chained:
                 self._declare_chain_family(system)
             self._declare_deduction_instances(system)
@@ -2415,7 +2469,8 @@ class _DeductionElaboration:
     def _read_heads(self: _Elaborator, system: _System) -> str | None:
         """Number the heads of a yield-directed system, or say why no search applies.
 
-        A rule with a positional conclusion must be linear. A rule whose
+        A rule with a positional conclusion must have at least one premise
+        and be linear so its yield covers at least one token. A rule whose
         conclusion has no positions erases its premises' positions, as a
         test that some item exists anywhere in the sentence does; its
         premises' positions range over the whole sentence. Items without
@@ -2434,7 +2489,8 @@ class _DeductionElaboration:
         str or None
             ``None`` when the search by heads and components bounds every
             derivation; otherwise why it does not: an item without a head,
-            a rule that is not linear in the multiple context-free sense,
+            a positional rule without premises or one that is not linear
+            in the multiple context-free sense,
             a positional rule with a premise without positions that an
             erasing rule could derive, rules among items without positions
             that may form a cycle, or unary rules that may form a cycle.
@@ -2460,6 +2516,15 @@ class _DeductionElaboration:
                 if not _has_positions(system, premise)
             ]
             if _has_positions(system, rule.conclusion):
+                if not rule.premises:
+                    # Yield search requires every premise to cover a token.
+                    # A ground item can have empty yield, so a rule using
+                    # it need not shrink the remaining premises' yields.
+                    return (
+                        f"rule {rule.source.name!r} derives an item with positions "
+                        "without premises, which the search by yields cannot "
+                        "assume covers a token"
+                    )
                 if free and not erasing:
                     # Every item an erasing rule does not derive covers a
                     # token: an axiom covers one, and a linear rule's
@@ -3671,6 +3736,13 @@ class _DeductionElaboration:
                             group,
                         )
                     )
+        witnesses = (
+            ()
+            if weighted
+            else witness_signatures(
+                system, self._witness_queries[system.decl.name], declare
+            )
+        )
         context = _Context(
             self,
             system,
@@ -3687,6 +3759,10 @@ class _DeductionElaboration:
         computations.extend(
             elaborate_outcomes(context, query, signature)
             for query, signature in query_entries
+        )
+        computations.extend(
+            elaborate_witness(context, query, signature)
+            for query, signature in witnesses
         )
         if linear is not None and linear_entry is not None:
             computations.append(elaborate_linear_goal(context, linear, linear_entry))

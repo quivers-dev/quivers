@@ -77,6 +77,7 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
     position_slots,
 )
+from quivers.dsl.compiler._deduction_productions import render_pattern
 from quivers.dsl.compiler._deduction_terms import atom_term, variable_term
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
@@ -391,6 +392,35 @@ class _Reader:
             (*decl.atoms, *(item.name for item in decl.item_constructors))
         )
         self.slots = position_slots(decl)
+        # A numeral inside an undeclared term, as in Comp(1,F,G), is
+        # schema data. Preserve its Term spelling and reject using the
+        # same slot for a position. Declaring Int removes that ambiguity.
+        self.term_positions = {
+            (symbol, index)
+            for symbol, flags in self.slots.items()
+            for index, positional in enumerate(flags)
+            if positional
+        }
+        declared = {item.name for item in decl.item_constructors}
+        pending = [
+            argument
+            for rule in decl.rules
+            for expr in (*rule.premises, rule.conclusion)
+            for argument in pattern_arguments(expr)
+        ]
+        while pending:
+            expr = pending.pop()
+            symbol = pattern_symbol(expr)
+            if symbol is None:
+                continue
+            for index, argument in enumerate(pattern_arguments(expr)):
+                if (
+                    symbol not in declared
+                    and isinstance(argument, TypeName)
+                    and argument.name.isdigit()
+                ):
+                    self.term_positions.discard((symbol, index))
+                pending.append(argument)
         self.forms = {
             item.name: TermForm(kind="application", text=item.name)
             for item in decl.item_constructors
@@ -618,6 +648,11 @@ class _Reader:
         if is_pattern_variable(expr, self.atoms):
             assert isinstance(expr, TypeName)
             if expr.name in scope:
+                if position:
+                    self.fail(
+                        f"rule {node.name!r} uses a bound name as a chart position",
+                        node,
+                    )
                 return self.bound(scope[::-1].index(expr.name), node)
             self.depths.setdefault(expr.name, []).append((self.concluding, len(scope)))
             known = variables.setdefault(expr.name, position)
@@ -628,6 +663,17 @@ class _Reader:
                     node,
                 )
             return _Read(kind="variable", name=expr.name, position=position)
+        if position and not (isinstance(expr, TypeName) and expr.name.isdigit()):
+            owner = (
+                f"rule {node.name!r}"
+                if isinstance(node, SequentRule)
+                else "a lexicon category"
+            )
+            self.fail(
+                f"{owner} puts {render_pattern(expr)!r} in a chart position slot, "
+                "which takes a position variable or a natural number",
+                node,
+            )
         if isinstance(expr, TypeName):
             if expr.name.isdigit() and position:
                 return _Read(kind="numeral", name=expr.name, position=True)
@@ -644,10 +690,6 @@ class _Reader:
             )
         assert symbol is not None
         self.form(symbol, _form_of(expr), node)
-        # A term's arguments are terms: positions index judgments, so an
-        # integer a term holds (a schema index the instance fills in, as
-        # in ``Comp(1, F, G)``) is a ``Term`` numeral, typed Int by the
-        # item family's slot like any integer field.
         written = pattern_arguments(expr)
         if symbol in self.binders:
             name = written[0] if written else None
@@ -662,14 +704,26 @@ class _Reader:
             arguments = (
                 self.bound(0, node),
                 *(
-                    self.term(argument, False, variables, node, (*scope, name.name))
-                    for argument in written[1:]
+                    self.term(
+                        argument,
+                        (symbol, index) in self.term_positions,
+                        variables,
+                        node,
+                        (*scope, name.name),
+                    )
+                    for index, argument in enumerate(written[1:], 1)
                 ),
             )
         else:
             arguments = tuple(
-                self.term(argument, False, variables, node, scope)
-                for argument in written
+                self.term(
+                    argument,
+                    (symbol, index) in self.term_positions,
+                    variables,
+                    node,
+                    scope,
+                )
+                for index, argument in enumerate(written)
             )
         self._arity(symbol, len(arguments), node)
         return _Read(kind="application", name=symbol, arguments=arguments)
@@ -1115,6 +1169,12 @@ def deduction_presentation(
             name=TERM_SORT,
             constructors=constructors,
             arities=tuple(reader.term_arities[name] for name in constructors),
+            nat_fields=tuple(
+                (constructor, index)
+                for constructor, name in enumerate(constructors)
+                for index in range(reader.term_arities[name])
+                if (name, index) in reader.term_positions
+            ),
         )
         if constructors
         else None
@@ -1458,10 +1518,16 @@ def category_term(presentation: DeductionPresentation, expr: ObjectExpr) -> Inde
         return IndexLiteral(value=expr.name, sort=sort)
     symbol = pattern_symbol(expr)
     assert symbol is not None
+    arguments = pattern_arguments(expr)
     return IndexConstructor(
         name=symbol,
         arguments=tuple(
-            category_term(presentation, item) for item in pattern_arguments(expr)
+            IndexLiteral(value=int(item.name), sort=NAT)
+            if field == NAT and isinstance(item, TypeName) and item.name.isdigit()
+            else category_term(presentation, item)
+            for item, field in zip(
+                arguments, sort.argument_sorts(symbol, len(arguments)), strict=True
+            )
         ),
         sort=sort,
     )

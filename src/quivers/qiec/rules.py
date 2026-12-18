@@ -2725,10 +2725,16 @@ def _static(value: Ground, sort: IndexSort) -> IndexTerm:
             raise RuleError(f"{value!r} is not a constructor application")
         name = value[0]
         assert isinstance(name, str)
-        # Constructor arguments of a closed sort range over the same sort.
+        try:
+            sorts = sort.argument_sorts(name, len(value) - 1)
+        except ValueError as error:
+            raise RuleError(str(error)) from error
         return IndexConstructor(
             name=name,
-            arguments=tuple(_static(item, sort) for item in value[1:]),
+            arguments=tuple(
+                _static(item, field)
+                for item, field in zip(value[1:], sorts, strict=True)
+            ),
             sort=sort,
         )
     return IndexLiteral(value=value, sort=sort)

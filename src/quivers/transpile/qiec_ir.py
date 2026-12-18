@@ -256,6 +256,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     arities
         The argument count of each constructor, aligned with
         ``constructors``.
+    nat_fields
+        Strictly increasing pairs of zero-based constructor and argument
+        indices for natural-number fields. Other fields recurse at this sort.
     kind
         The discriminator; always ``"user"``.
     """
@@ -263,6 +266,7 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     name: str
     constructors: tuple[str, ...]
     arities: tuple[int, ...]
+    nat_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
 
@@ -2457,7 +2461,10 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return IRQiecContextSort(signature=value.signature)
     if isinstance(value, k.UserIndexSort):
         return IRQiecUserIndexSort(
-            name=value.name, constructors=value.constructors, arities=value.arities
+            name=value.name,
+            constructors=value.constructors,
+            arities=value.arities,
+            nat_fields=value.nat_fields,
         )
     if isinstance(value, k.TypeBinder):
         return IRQiecTypeBinder(
@@ -4190,9 +4197,9 @@ def _core_dependencies(module: QiecModule) -> dict[StableId, set[StableId]]:
         foreign = handler.foreign
         if isinstance(foreign, fo.DeductionProofs):
             foreign = foreign.chart
-        if isinstance(foreign, fo.DeductionOutcomes) and isinstance(
-            foreign.presentation, RulePresentation
-        ):
+        if isinstance(
+            foreign, fo.DeductionOutcomes | fo.DeductionWitness
+        ) and isinstance(foreign.presentation, RulePresentation):
             dependencies.update(guard.id for guard in foreign.presentation.conditions)
         graph[handler.id] = dependencies
     return graph
@@ -4530,6 +4537,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         _OUTCOME_SEMANTICS
         | fo.DeductionLinearGoal
         | fo.DeductionBooleanChart
+        | fo.DeductionWitness
         | fo.TextRelationQuery
         | fo.TapeSymbols
         | fo.StringGraphQuery
@@ -4607,6 +4615,11 @@ def outcome_capability_diagnostics(
             ),
             "string-graph-query",
             "has no checked runtime for string graph queries",
+        ),
+        (
+            _outcome_dependents(module, fo.DeductionWitness),
+            "deduction-outcomes",
+            "has no checked runtime for finite deduction certificates",
         ),
         (
             _outcome_dependents(module, fo.DeductionBooleanChart),

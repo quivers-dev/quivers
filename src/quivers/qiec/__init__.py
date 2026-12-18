@@ -12,6 +12,7 @@ from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
     from quivers._values import HeldValue
+    from quivers.qiec._deduction_witness import deduction_certificate_value
     from quivers.qiec.builtins import (
         ABORT,
         ABORT_ABORT,
@@ -261,6 +262,7 @@ if TYPE_CHECKING:
         TapeSymbols,
         TextRelationQuery,
         DeductionBooleanChart,
+        DeductionWitness,
         DeductionBooleanOutcomes,
         DeductionLinearGoal,
         DeductionOutcomeGrouping,
@@ -1950,6 +1952,7 @@ __all__ = [
     "compute_handler",
     "condition_handler",
     "constructor_skolems",
+    "deduction_certificate_value",
     "deduction_item",
     "distribution_backend",
     "draw_handler",
@@ -2205,6 +2208,7 @@ __all__ += [
     "TapeSymbols",
     "TextRelationQuery",
     "DeductionBooleanChart",
+    "DeductionWitness",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

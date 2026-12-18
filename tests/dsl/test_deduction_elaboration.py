@@ -458,6 +458,99 @@ def test_a_deduction_without_a_lexicon_takes_its_axioms() -> None:
     assert float(view.goal_weight()) == pytest.approx(math.log(7.0))
 
 
+def test_premise_free_rule_joins_a_lexical_span() -> None:
+    program = load_program("""\
+import std.semiring
+
+object Word : FinSet 4
+object Answer : Real 1
+
+deduction WithFact[W = std.semiring.Boolean] : Word -> Word [start=S, depth=4]
+    atoms leaf, x, S, wanted
+    rule request : |- wanted(S)
+    rule finish : span(I, J, leaf), wanted(A) |- span(I, J, A)
+    lexicon
+        "x" : leaf = x
+
+program with_fact : Word -> Answer
+    let chart = parse(WithFact, sentence)
+    let ok = select(chart, 1.0, 0.0)
+    return ok
+
+export with_fact
+""")
+    for tokens, expected in [(("x",), 1.0), ((), 0.0)]:
+        parsed = program.run("with_fact", data={"sentence": tokens})
+        assert parsed.value == expected
+        view = program.deductions["WithFact"](tokens)
+        assert float(view.goal_weight()) == expected
+        assert view.derivations(("wanted", ("atom", "S"))) == [(0, "request", ())]
+
+
+def test_weighted_ground_rule_starts_a_chain_on_empty_input() -> None:
+    program = load_program("""\
+object Word : FinSet 4
+object Answer : Real 1
+
+deduction Chain : Word -> Word [start=S, depth=4]
+    atoms span, E, F, S, leaf, x
+    rule seed : |- span(0, 0, E) #[weight=mass]
+    rule lift : span(I, J, E) |- span(I, J, F)
+    rule finish : span(I, J, F) |- span(I, J, S)
+    lexicon
+        "x" : leaf = x
+
+define mass() : LogWeight !{} =
+    return weight(log(0.25))
+
+program chain : Word -> Answer
+    let chart = parse(Chain, sentence)
+    score result = weight_value(chart)
+    return result
+
+export chain
+""")
+    parsed = program.run("chain", data={"sentence": ()})
+    assert parsed.value == pytest.approx(math.log(0.25))
+    assert program.qiec is not None
+    run = run_deduction(program.qiec, "Chain", tokens=())
+    assert run.weight == pytest.approx(math.log(0.25))
+    chart = program.deductions["Chain"](())
+    assert float(chart.goal_weight()) == pytest.approx(math.log(0.25))
+
+
+@pytest.mark.parametrize(
+    "category",
+    ("hold(a, nil)", "hold(3, a)"),
+)
+def test_a_lexicon_category_needs_a_number_in_a_position_slot(category: str) -> None:
+    """An atom in a position slot of a lexicon category is refused by name.
+
+    Rules putting an atom in a position slot were already refused, so this
+    rejects no program that compiled before.
+    """
+    source = f"""\
+import std.semiring
+
+object Word : FinSet 4
+
+deduction D[W = std.semiring.Boolean] : Word -> Word [start=g]
+    atoms leaf, g, nil, a
+    constructor hold : Int * Item -> Item
+    rule r : span(I, J, hold(K, X)) |- g
+    lexicon
+        "x" : {category} = leaf
+"""
+    if category == "hold(3, a)":
+        load_program(source)
+        return
+    with pytest.raises(
+        QiecDiagnosticError,
+        match="a lexicon category puts 'a' in a chart position slot",
+    ):
+        load_program(source)
+
+
 def test_a_program_scores_the_weight_a_deduction_answers() -> None:
     module = _module(FIT)
     entry = program_entry(module, "fit")

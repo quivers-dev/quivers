@@ -477,7 +477,20 @@ def _ground(
         ):
             if not value.fields:
                 return label
-            return (label, *(_ground(field, names, sort) for field in value.fields))
+            fields: list[Ground] = []
+            for field, expected in zip(
+                value.fields, sort.argument_sorts(label, len(value.fields)), strict=True
+            ):
+                if expected == NAT:
+                    position = host_index(field, "deduction lexical position")
+                    if position < 0:
+                        raise InvalidHandlerError(
+                            "a lexical position must be nonnegative"
+                        )
+                    fields.append(position)
+                else:
+                    fields.append(_ground(field, names, sort))
+            return (label, *fields)
     raise InvalidHandlerError(
         f"deduction outcome lexical data must inhabit {sort.name!r}"
     )

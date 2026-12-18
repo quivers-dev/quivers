@@ -185,6 +185,7 @@ def test_chain_has_every_release_and_explicit_head_terminus() -> None:
         "v0.89.0",
         "v0.90.0",
         "v0.91.0",
+        "v0.92.0",
         "HEAD",
     )
     assert CHAIN[-len(recent_revisions) :] == recent_revisions
@@ -1054,10 +1055,14 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.88.0", "v0.89.0") in IDENTITY_PAIRS
     assert ("v0.89.0", "v0.90.0") not in IDENTITY_PAIRS
     assert ("v0.90.0", "v0.91.0") in IDENTITY_PAIRS
-    assert ("v0.91.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.91.0", "v0.92.0") in IDENTITY_PAIRS
+    assert ("v0.92.0", "HEAD") in IDENTITY_PAIRS
     assert _manifest.snapshot_for("v0.91.0") == "v0.90.0"
     assert commit_id("v0.91.0") == commit_id("v0.90.0")
     assert compose_migration("v0.90.0", "v0.91.0")(source) == source
+    assert _manifest.snapshot_for("v0.92.0") == "v0.90.0"
+    assert commit_id("v0.92.0") == commit_id("v0.91.0")
+    assert compose_migration("v0.91.0", "v0.92.0")(source) == source
     assert _manifest.snapshot_for("v0.90.0") == "v0.90.0"
     assert commit_id("v0.90.0") == commit_id("HEAD")
     assert compose_migration("v0.90.0", "HEAD")(source) == source

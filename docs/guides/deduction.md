@@ -46,6 +46,10 @@ Use `system = quivers.dsl.load_deduction(path, "MG")` to load the deduction name
 In `system.run(words, extra_axioms=axioms)`, each pair `(item, weight)` adds a weighted
 chart item to the lexical axioms generated from `words`.
 
+A rule such as `rule request : |- wanted(S)` has no premises. If its guard holds,
+it contributes its weight once per run, even on empty input. Its conclusion must
+be ground since no premise binds a variable.
+
 The default
 [`HashChart`](../api/stochastic/agenda.md#quivers.stochastic.agenda.HashChart) keys
 its lookups on the positions the bindings fix, each item that arrives is matched
@@ -557,10 +561,12 @@ alternatives with the semiring's addition, so it expresses rule choices and weig
 as effects. In both, `depth` bounds the constructor depth of the categories in rule
 conclusions, never the length of a derivation. The search recurs on smaller spans,
 or on smaller yields for items of a
-multiple context-free grammar [@seki1991mcfg]. A lexical deduction whose derivations no such
-search bounds, such as one with an item that holds no position or a rule that is not linear,
-iterates the chart instead, reading its axioms off the sentence through its lexicon. In rounded
-arithmetic the chart stops on agreeing weights only once a cycle is shown, so an acyclic
+multiple context-free grammar [@seki1991mcfg]. When neither search bounds the
+derivations, a lexical deduction iterates the chart, reading its axioms off the
+sentence through its lexicon. For instance, a rule without premises can derive an
+empty span. Combining this span with another leaves the other span's width unchanged,
+so the search cannot count on smaller yields. In rounded arithmetic the chart
+stops on agreeing weights only once a cycle is shown, so an acyclic
 deduction always settles with equal counts. A cycle of unary rules raises the number of
 times a chain may repeat an item until two weights agree or the number of derivations stops
 growing, and its stop is judged as the chart's is. A deduction `D` declares three handlers,
@@ -693,8 +699,8 @@ for each symbol. A constructor can occur only in the lexicon. The
 grounded route reconstructs each matched term once per argument
 occurrence, checking its constructors in field order.
 
-Checked scalar `parse`, `run_deduction`, and lexical outcome and proof
-queries use the same checked guard body. A packed chart evaluates the guard
+Checked scalar `parse`, `run_deduction`, lexical outcome and proof queries,
+and finite Boolean witnesses use the same checked guard body. A packed chart evaluates the guard
 once per completed match before adding an edge. Removing edges preserves the
 span order certified from the unfiltered rule patterns. The production
 probabilities of a locally normalized grammar still use their original groups.
@@ -826,6 +832,64 @@ the lexical proof and its one-step extension, with mass $a(1+r)$. On
 these same rules, a checked source `parse_proofs` query requires acyclic
 spans and refuses the cycle. Its row budget cannot change the recurrence
 into a finite-height model.
+
+### Finding and replaying a finite proof
+
+A Boolean deduction may reach a ground judgment even when its rules give that
+judgment infinitely many derivations. `D.Certificate.search` records the first supporting
+rule or occurrence when it discovers each item. At that point it has already
+discovered all the rule's premises, so the recorded edges give a finite proof
+even when the rule graph contains cycles.
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done, a, b
+    rule seed : |- need(a)
+    rule finish : need(X) |- done(X)
+    rule revisit : done(X) |- need(X)
+
+define proved() : Bool !{} =
+    let goal = D.done(D.a)
+    let result <- D.Certificate.search(D.weighted_nil, goal, 100, 1000)
+    case result
+        D.WitnessResult.Proved(proof) =>
+            let checked <- D.Certificate.check(D.weighted_nil, goal, proof)
+            case checked
+                D.WitnessResult.Valid =>
+                    return true
+                _ =>
+                    return false
+        _ =>
+            return false
+
+test "the cycle has a finite proof from its seed" =
+    expect proved()
+```
+
+Here `done(b)` would return `D.WitnessResult.Refuted` once the closure is
+complete. An item limit of one would give
+`D.WitnessResult.Incomplete("item limit")` for `done(a)`, and work limits charge
+agenda and join steps. The declared `depth` belongs to the deduction rather than
+to the search: a conclusion deeper than the bound is not derivable, so a search
+that exhausts the bounded closure without the goal returns
+`D.WitnessResult.Refuted`, and a certificate with such a conclusion is invalid,
+with a reason that names the bound. A supplied certificate is checked
+independently of the item and work limits. The caller can inspect the
+successful certificate by matching on its rule and occurrence constructors,
+such as `D.Certificate.rule.finish`.
+
+In Python, `quivers.qiec.deduction_certificate_value(module, certificate)`
+converts a runtime certificate into a checked QIEC constructor value for
+`quivers.qiec.dumps`. Read it with `quivers.qiec.loads` and pass the evaluated
+value through the same deduction's certificate checker to verify its claims
+against the current inputs.
+See [Finite Boolean witnesses](../reference/qvr/composable-deductions.md#finite-boolean-witnesses)
+for call signatures, constructor fields, and limits.
 
 ### Weighted outcomes of a lexical deduction
 

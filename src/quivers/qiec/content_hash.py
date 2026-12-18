@@ -664,6 +664,13 @@ def _fields(value: dx.Model) -> Iterator[tuple[str, QiecDatum]]:
     for name in type(value).__field_specs__:
         if name == "tag":
             continue
+        if (
+            isinstance(value, UserIndexSort)
+            and name == "nat_fields"
+            and not value.nat_fields
+        ):
+            # Preserve the canonical encoding of homogeneous index sorts.
+            continue
         field = cast(QiecDatum, getattr(value, name))
         if isinstance(value, DistributionFamily) and name == "targets":
             field = tuple(sorted(value.targets.items()))
