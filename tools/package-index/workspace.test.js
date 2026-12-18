@@ -4,6 +4,7 @@ import { registry, publications, workspacePublications, workspaceReference, WORK
     WORKSPACE_METADATA, PACKAGE, RELEASE, METADATA, YANK } from "./catalog.js";
 import { ALICE, BOB, respond } from "./fixtures.js";
 import { workspaceFixture } from "./workspace-fixture.js";
+import { reader, workspaceLinks } from "./reader.js";
 import { verifyMember } from "./workspace-view.js";
 
 test("workspace releases sort independently and retain pinned package versions from earlier commits", () => {
@@ -70,4 +71,66 @@ test("a workspace is discoverable through relay records without grants or packag
     assert.equal(events.find(event => event.kind === "workspace").item.uri, base.uri);
     assert.equal(grantRequests, 0);
     assert.equal(baseReads, 1);
+});
+
+test("relative links use the workspace paths and both members' strong references", async () => {
+    const { base, packages, versions, releases } = workspaceFixture();
+    const [workspace] = workspacePublications(BOB, [base], releases);
+    const records = new Map(publications(BOB, packages, versions, []).map(pkg => [pkg.uri, pkg]));
+    const [snapshot] = workspace.versions;
+    const [, observer, timecourse] = snapshot.members;
+    const origin = records.get(timecourse.uri);
+    const release = verifyMember(timecourse, origin).release;
+    const options = { uri: workspace.uri, version: snapshot.version };
+    const resolve = () => workspaceLinks(release, origin, [workspace], undefined, records);
+    const sibling = "../parser_observers/README.md";
+    const module = "../parser_observers/src/parser_observers/runs.qvr.md";
+    const target = records.get(observer.uri);
+    const pin = verifyMember(observer, target).release;
+    pin.git = "https://github.com/example/earlier-publication";
+    pin.subdir = "elsewhere";
+    pin.modules.push("parser_observers.runs");
+    assert.deepEqual(resolve()(sibling), { workspace: options, pkg: target, pin, document: "README.md", section: undefined });
+    assert.deepEqual(resolve()("../../README.md"), { workspace: options });
+    assert.equal(resolve()("timecourse/examples/../../" + module + "#%CE%B1").section, "α");
+    assert.equal(resolve()(module).pin.version, "0.3.0");
+    assert.equal(resolve()(module).document, "src/parser_observers/runs.qvr.md");
+    const docs = await reader(pin, new AbortController().signal, async url => {
+        assert.ok(url.endsWith("/elsewhere/qvr.toml"));
+        return new Response('[package]\nname="parser_observers"\nversion="0.3.0"\nsource="src"');
+    });
+    assert.equal(docs.destination(resolve()(module).document), "parser_observers.runs");
+    assert.equal(docs.destination("src/parser_observers/examples/word.qvr.md"), "examples/word.qvr.md");
+    for (const path of ["parser_observers/runs.qvr.md", "src/parser_observers/private.qvr.md",
+        "src/parser_observers/examples/nested/word.qvr.md", "src/parser_observers/examples/bad-name.qvr.md"])
+        assert.equal(docs.destination(path), null);
+    for (const path of ["../../../README.md", "../unknown/README.md", "../parser_observers/notes.md",
+        "../parser_observers%2FREADME.md", "../parser_observers/README.md?raw=1", "../parser_observers/README.md#%fe", "../parser_observers/a.qvr"])
+        assert.equal(resolve()(path), null, path);
+    records.delete(target.uri);
+    assert.equal(resolve()(sibling), null);
+    records.set(target.uri, target);
+    observer.release.cid = "changed";
+    assert.equal(resolve()(sibling), null);
+    timecourse.cid = "changed";
+    assert.equal(resolve(), null);
+});
+
+test("a reused release needs an explicit snapshot or an unambiguous origin", () => {
+    const { base, packages, versions, releases } = workspaceFixture();
+    const [work] = workspacePublications(BOB, [base], releases);
+    const records = new Map(publications(BOB, packages, versions, []).map(pkg => [pkg.uri, pkg]));
+    const [latest, earlier] = work.versions;
+    const [state] = earlier.members;
+    const origin = records.get(state.uri);
+    const release = verifyMember(state, origin).release;
+    const resolve = version => workspaceLinks(release, origin, [work], version && { uri: work.uri, version }, records);
+    assert.equal(resolve(), null);
+    assert.equal(resolve("9.9.9"), null);
+    assert.equal(resolve(latest.version)("../timecourse/README.md").pin.version, "1.0.0");
+    assert.equal(resolve(earlier.version)("../timecourse/README.md"), null);
+    earlier.commit = release.commit;
+    earlier.git = release.git.replace(/\.git$/, "");
+    assert.equal(resolve()("../../README.md").workspace.version, earlier.version);
+    assert.equal(resolve(latest.version)("../../README.md").workspace.version, latest.version);
 });

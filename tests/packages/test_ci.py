@@ -288,13 +288,85 @@ def test_links_resolve_inside_the_member_outside_code(grammars: Path) -> None:
         "A type `Forward[Source](EEG)` is code.\n```\n[x](gone.md)\n```\n"
     )
     ci.member_manifests(grammars, config)
-    readme.write_text("See [the root](../../README.md).\n")
-    (grammars / "README.md").write_text("# root\n")
+    readme.write_text("See [the root changelog](../../CHANGELOG.md).\n")
+    (grammars / "CHANGELOG.md").write_text("# Changes\n")
     with pytest.raises(ci.CiError, match="does not resolve inside grammar"):
         ci.member_manifests(grammars, config)
     readme.write_text("See [missing](missing.qvr.md).\n")
     with pytest.raises(ci.CiError, match="does not resolve inside grammar"):
         ci.member_manifests(grammars, config)
+
+
+def test_workspace_links_reach_public_pages_in_any_member_order(grammars: Path) -> None:
+    grammar = grammars / "packages" / "grammar"
+    ccg = grammars / "packages" / "ccg"
+    (grammars / "README.md").write_text("# Grammars\n")
+    (ccg / "src").mkdir()
+    (ccg / "ccg.qvr.md").rename(ccg / "src/ccg.qvr.md")
+    (ccg / "README.md").write_text("[CCG](src/ccg.qvr.md)\n")
+    manifest = ccg / "qvr.toml"
+    manifest.write_text(
+        manifest.read_text().replace("[package]", '[package]\nsource = "src"')
+    )
+    folder = ccg / "src/ccg/examples"
+    folder.mkdir(parents=True)
+    demo = folder / "demo.qvr.md"
+    demo.write_text("[Grammar](../../../../grammar/README.md)\n")
+    (grammar / "README.md").write_text(
+        "[Workspace](../../README.md)\n"
+        "[CCG](../ccg/README.md)\n"
+        "[Module](../ccg/src/ccg.qvr.md#overview)\n"
+    )
+    (grammar / "grammar.qvr.md").write_text(
+        "[Example](../ccg/src/ccg/examples/demo.qvr.md)\n"
+    )
+    (grammar / "CHANGELOG.md").write_text("[Other member](../categorial/README.md)\n")
+    assert ci.layout(grammars, _config(grammars), previous=lambda: None) == (
+        "grammar",
+        "categorial",
+        "ccg",
+    )
+    demo.unlink()
+    with pytest.raises(ci.CiError, match="demo.qvr.md"):
+        ci.member_manifests(grammars, _config(grammars))
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "../ccg/qvr.toml",
+        "../ccg/ccg/examples/helpers/secret.qvr.md",
+        "../ccg/ccg/examples/bad-name.qvr.md",
+        "../unlisted/README.md",
+        "../../notes.md",
+        "../../../README.md",
+        "../../../grammars/packages/ccg/README.md",
+        "../ccg/absent.qvr.md",
+    ],
+)
+def test_workspace_links_cannot_leave_the_published_pages(
+    grammars: Path, link: str
+) -> None:
+    _member(grammars, "unlisted")
+    examples = grammars / "packages/ccg/ccg/examples"
+    (examples / "helpers").mkdir(parents=True)
+    (examples / "helpers/secret.qvr.md").write_text("# Secret\n")
+    (examples / "bad-name.qvr.md").write_text("# Invalid name\n")
+    (grammars / "notes.md").write_text("# Notes\n")
+    (grammars.parent / "README.md").write_text("# Outside\n")
+    (grammars / "packages/grammar/README.md").write_text(f"[Invalid]({link})\n")
+    with pytest.raises(ci.CiError, match="does not resolve inside grammar") as error:
+        ci.member_manifests(grammars, _config(grammars))
+    assert link in str(error.value)
+
+
+def test_a_symlink_cannot_substitute_for_a_workspace_page(grammars: Path) -> None:
+    target = grammars / "packages/ccg/README.md"
+    alias = grammars / "packages/ccg/alias.md"
+    alias.symlink_to(target)
+    (grammars / "packages/grammar/README.md").write_text("[Alias](../ccg/alias.md)\n")
+    with pytest.raises(ci.CiError, match="alias.md"):
+        ci.member_manifests(grammars, _config(grammars))
 
 
 def test_unstable_version_is_refused(grammars: Path) -> None:

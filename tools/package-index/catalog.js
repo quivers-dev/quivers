@@ -233,6 +233,10 @@ function dataPins(rows) {
     });
 }
 
+function recordTimestamp(value) {
+    return typeof value === "string" && value.length <= 64 && Number.isFinite(Date.parse(value)) ? value : undefined;
+}
+
 export function publications(did, packages, releases, yanks, metadata = []) {
     if (!identity(did)) return [];
     const byURI = new Map();
@@ -274,6 +278,7 @@ export function publications(did, packages, releases, yanks, metadata = []) {
             typeof d.minimum === "string" && VERSION.test(d.minimum));
         owner.versions.push({
             version: v.version, name: v.name, git: v.git, commit: v.commit, uri, cid,
+            createdAt: recordTimestamp(v.createdAt),
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
             documentation: publicURL(v.documentation)?.href, dependencies, data: dataPins(v.data),
             modules: [...new Set(modules)].sort(), pins, yanked: unavailable.get(uri) === cid,
@@ -341,6 +346,7 @@ export function workspacePublications(did, workspaces, releases, metadata = []) 
         if (!git || git.search || git.hash || !members) continue;
         owner.versions.push({
             version: value.version, uri, cid, git: git.href, commit: value.commit, members,
+            createdAt: recordTimestamp(value.createdAt),
             subdir: value.subdir || "", documentation: publicURL(value.documentation)?.href,
         });
     }

@@ -4,6 +4,15 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- The package index follows relative Markdown links to the workspace overview and to another member's README, public modules, and examples at the versions the workspace release pins. `qvr ci layout` accepts these links when the files exist.
+- The package index reads optional `title` and `description` fields from YAML front matter in `.qvr.md` files. It lists public modules by import path and numbered examples by title, with a description under each link whose file provides one. **Examples** starts collapsed. Both lists use two columns on wide screens and one on narrow screens.
+
+### Changed
+
+- Package and workspace pages show publication moves, splits, and merges in a structured history under **Dependencies and source**. The disclosure also shows release and republication timestamps. Catalog rows omit past publishers. Community install commands use the verified publisher handle when available.
+
 ## [0.92.0] - 2026-12-18
 
 ### Added

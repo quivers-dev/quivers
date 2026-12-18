@@ -31,6 +31,13 @@ from quivers.qiec.content_hash import module_hashes
 from quivers.qiec.entries import invoke_entry
 from quivers.testing import run_paths
 
+FRONT_MATTER = """---
+title: "Arithmetic: doubling and quadrupling"
+description: "Compute 2 × n and 4 × n by repeated addition."
+---
+
+"""
+
 ARITH = """# Arithmetic
 
 Doubling adds a number to itself: {qvr:ref}`double`.
@@ -95,6 +102,31 @@ def test_the_tangle_keeps_every_code_line_on_its_document_line() -> None:
     assert "Doubling" not in source
 
 
+def test_front_matter_preserves_code_imports_hashes_and_examples(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user = _project(tmp_path)
+    arith = tmp_path / "pkg" / "arith.qvr.md"
+    _, original = _checked(user)
+    assert original is not None
+    revised = FRONT_MATTER + ARITH.removeprefix("# Arithmetic\n\n")
+    arith.write_text(revised, encoding="utf-8")
+    user.write_text('---\ntitle: "Using arithmetic"\n---\n\n' + USER, encoding="utf-8")
+
+    assert tangle(revised) == "\n" * 3 + tangle(ARITH)
+    assert statements_digest(tangle(revised)) == statements_digest(tangle(ARITH))
+    _, updated = _checked(user)
+    assert updated is not None
+    assert module_hashes(updated).module == module_hashes(original).module
+    assert invoke_entry(updated, "eight").value == 8
+
+    (example,) = document_examples(revised, str(arith))
+    assert example.name == f"{arith}:28"
+    assert main(["check", str(user)]) == 0
+    assert main(["test", str(arith), "--no-cache"]) == 0
+    assert "1 passed (0 cached)" in capsys.readouterr().out
+
+
 def test_a_literate_module_is_imported_and_imports_like_a_qvr_module(
     tmp_path: Path,
 ) -> None:
@@ -147,15 +179,16 @@ def test_literate_tests_resolve_imports_at_explicit_roots(
     assert "1 passed (0 cached)" in capsys.readouterr().out
 
 
-def test_a_diagnostic_names_the_document_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize("header", ["", FRONT_MATTER], ids=["bare", "front-matter"])
+def test_a_diagnostic_names_the_document_line(tmp_path: Path, header: str) -> None:
     _project(tmp_path)
-    broken = USER.replace("A.quad(2)", "A.quadruple(2)")
+    broken = header + USER.replace("A.quad(2)", "A.quadruple(2)")
     (tmp_path / "user.qvr.md").write_text(broken)
     with pytest.raises(ModuleError) as caught:
         interpret_file(tmp_path / "user.qvr.md")
     location = caught.value.diagnostic.location
     assert location is not None
-    assert (location.line, location.column) == (7, 6)
+    assert (location.line, location.column) == (7 + header.count("\n"), 6)
     assert str(location.file).endswith("user.qvr.md")
 
 
