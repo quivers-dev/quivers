@@ -69,7 +69,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.types import (
     IndexConstructor,
@@ -248,6 +248,17 @@ class StructuralLaws(QiecModel):
     )
     class_limit: int = DEFAULT_CLASS_LIMIT
 
+    def __bool__(self) -> bool:
+        """Whether the deduction is taken modulo any operation.
+
+        Returns
+        -------
+        bool
+            ``False`` for the presentation without laws, which the wire
+            format omits.
+        """
+        return bool(self.operations)
+
     def law(self, name: str) -> StructuralLaw | None:
         """The law with a flat name.
 
@@ -330,7 +341,11 @@ class StructuralMatch(QiecModel):
         occurrence.
     labelled : tuple of Term
         The labelled value of each variable occurrence, in pattern order:
-        the identity of the match.
+        the identity of the match, relative to the labelling of the term
+        it was found against.
+    witness : object
+        The decompositions the match chose at each image node, from which
+        `StructuralQuotient.conversion` rebuilds its steps.
     """
 
     member: Term = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -339,6 +354,9 @@ class StructuralMatch(QiecModel):
     )
     labelled: tuple[Term, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    witness: _Witness | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
 
@@ -502,6 +520,30 @@ def _numbered(pattern: TermPattern, counter: Iterator[int]) -> TermPattern:
     return pattern
 
 
+def _hole_paths(
+    pattern: TermPattern, prefix: tuple[int, ...]
+) -> Iterator[tuple[int, ...]]:
+    """The position of each variable occurrence of a pattern.
+
+    Parameters
+    ----------
+    pattern : TermPattern
+        The pattern.
+    prefix : tuple of int
+        The position of the pattern itself.
+
+    Yields
+    ------
+    tuple of int
+        Each variable occurrence's position, in order.
+    """
+    if isinstance(pattern, Hole):
+        yield prefix
+    elif isinstance(pattern, tuple):
+        for index, item in enumerate(pattern[1:]):
+            yield from _hole_paths(item, (*prefix, index))
+
+
 def erase(term: Term) -> Term:
     """Remove the occurrence tags of a labelled term.
 
@@ -543,6 +585,8 @@ def _subterm(term: Term, position: tuple[int, ...]) -> Term:
         If the position leaves the term.
     """
     for index in position:
+        while isinstance(term, Occurrence):
+            term = term.content
         if not isinstance(term, tuple) or not 0 <= index < len(term) - 1:
             raise StructuralStepError(f"position {position!r} is not in the item")
         term = term[index + 1]
@@ -568,6 +612,10 @@ def _replaced(term: Term, position: tuple[int, ...], value: Term) -> Term:
     """
     if not position:
         return value
+    if isinstance(term, Occurrence):
+        return Occurrence(
+            label=term.label, content=_replaced(term.content, position, value)
+        )
     assert isinstance(term, tuple)
     index = position[0] + 1
     return (
@@ -1049,9 +1097,9 @@ class StructuralQuotient:
         """
         numbered = _numbered(pattern, count())
         names = _holes(pattern)
-        labelled = self.canonical(self.label(self.canonical(term)))
+        labelled = self.canonical(self.label(term))
         found: dict[tuple[Term, ...], StructuralMatch] = {}
-        for binding, _witness in self._match(
+        for binding, witness in self._match(
             numbered, labelled, {}, canonical_variables=False
         ):
             values = tuple(
@@ -1072,6 +1120,7 @@ class StructuralQuotient:
                 member=_instantiate(pattern, erased),
                 bindings=tuple(erased.items()),
                 labelled=values,
+                witness=witness,
             )
         return tuple(found.values())
 
@@ -1103,24 +1152,25 @@ class StructuralQuotient:
             If the steps do not reproduce the member, which would be an
             internal inconsistency.
         """
-        numbered = _numbered(pattern, count())
         labelled = self.label(term)
-        target = _instantiate(
-            numbered,
-            {str(index): value for index, value in enumerate(match.labelled)},
-        )
-        forward = self._to_canonical(labelled)
-        backward = self._to_canonical(target)
+        found = list(self._to_canonical(labelled))
+        current = self.canonical(labelled)
+        if match.witness is not None:
+            found.extend(self._realize(match.witness, current))
+        for step in found[len(self._to_canonical(labelled)) :]:
+            current = self.apply_step(current, step)
+        for path in _hole_paths(pattern, ()):
+            found.extend(
+                step.with_(position=(*path, *step.position))
+                for step in self._to_canonical(_subterm(current, path))
+            )
         steps = tuple(
             step.with_(
                 substitution=tuple(
                     (name, erase(value)) for name, value in step.substitution
                 )
             )
-            for step in (
-                *forward,
-                *(step.inverse() for step in reversed(backward)),
-            )
+            for step in found
         )
         replayed = term
         for step in steps:

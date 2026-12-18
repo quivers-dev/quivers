@@ -230,6 +230,11 @@ from quivers.qiec._proof_interpretation import (
 from quivers.qiec._packed_boolean_interpretation import (
     PackedBooleanInterpretationBinding,
 )
+from quivers.qiec.structural_laws import (
+    StructuralLaw,
+    StructuralLaws,
+    StructuralOperation,
+)
 from quivers.qiec.rules import (
     AxiomOccurrence,
     AxiomSlot,
@@ -904,6 +909,9 @@ _NODE_CLASSES = (
     OpenDerivation,
     Equation,
     ContextStructure,
+    StructuralOperation,
+    StructuralLaw,
+    StructuralLaws,
     FamilyComponent,
     PresentationAnalysis,
     InterpretationDecl,
@@ -934,6 +942,7 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     UserIndexSort: frozenset({"nat_fields"}),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
+    RulePresentation: frozenset({"laws"}),
 }
 """Default-empty additions that do not change older records' wire identities."""
 
