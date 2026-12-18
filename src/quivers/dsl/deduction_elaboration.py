@@ -2327,6 +2327,12 @@ class _DeductionElaboration:
             self._fail(refusal, str(refusal), code="qiec-program")
         system.presentation_cell[0] = presented
         system.uses_forms_cell[0] = presented.uses_forms
+        if presented.presentation.laws:
+            # The view's operation images are item terms, so their heads
+            # are constructors of the item family at the arity the view
+            # gives them, whether or not a rule writes them.
+            for operation in presented.presentation.laws.operations:
+                self._term_pattern(operation.template, system)
         for item in presented.rules:
             rule = item.source
             premises = tuple(
@@ -3649,7 +3655,6 @@ class _DeductionElaboration:
                             (
                                 chart,
                                 quotient.members_type,
-                                chart,
                                 chart,
                                 carrier,
                                 INT,

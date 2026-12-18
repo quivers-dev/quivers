@@ -33,7 +33,6 @@ from quivers.qiec.types import (
     IndexTerm,
     IndexVariable,
     TypeExpr,
-    index_variables,
 )
 
 __all__ = ["check_index_map_laws", "check_interpretation_laws"]
@@ -58,6 +57,29 @@ def _heads(term: IndexTerm) -> set[str]:
     for argument in term.arguments:
         names |= _heads(argument)
     return names
+
+
+def _term_variables(term: IndexTerm) -> set[IndexVariable]:
+    """The variables of a term, at any depth.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The term.
+
+    Returns
+    -------
+    set of IndexVariable
+        Every variable occurring in it.
+    """
+    if isinstance(term, IndexVariable):
+        return {term}
+    if isinstance(term, IndexConstructor):
+        found: set[IndexVariable] = set()
+        for argument in term.arguments:
+            found |= _term_variables(argument)
+        return found
+    return set()
 
 
 def render_index(term: IndexTerm) -> str:
@@ -293,7 +315,7 @@ def check_index_map_laws(
         variables = {
             variable: IndexVariable(name=variable.name, sort=mapping.target)
             for side in (law.lhs, law.rhs)
-            for variable in index_variables(side)
+            for variable in _term_variables(side)
             if variable.sort == mapping.source
         }
         try:

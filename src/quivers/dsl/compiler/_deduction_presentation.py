@@ -1550,6 +1550,22 @@ def bind_deduction_guards(
                 ) from error
             used[body.name] = checked
         arguments = _matched_arguments(item.rule, checked)
+        if prepared.presentation.laws:
+            read = [
+                binder.name
+                for binder in item.rule.telescope
+                if binder.name in arguments
+                and not (isinstance(binder, IndexBinder) and binder.sort == NAT)
+            ]
+            if read:
+                raise DeductionPresentationError(
+                    f"rule {source.name!r} guard {body.name!r} reads the term "
+                    f"{read[0]!r}, but under structural laws a term stands for its "
+                    "class and a guard would read one member's written shape; a "
+                    "guard of such a deduction reads natural-number coordinates only",
+                    source.line,
+                    source.col,
+                )
         required = tuple(
             INT if isinstance(binder, IndexBinder) and binder.sort == NAT else item_type
             for binder in item.rule.telescope

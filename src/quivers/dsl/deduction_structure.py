@@ -429,6 +429,40 @@ def deduction_structure(
             assumption.line,
             assumption.col,
         )
+    for equation in theory.eqs:
+        assert isinstance(equation, dict)
+        flat = str(equation["name"])
+        member = domain.member("eq", flat)
+        origin = member.origin if member is not None else domain.name
+        local = member.local if member is not None else flat
+        line = member.line if member is not None else view.line
+        col = member.col if member is not None else view.col
+        lhs, rhs = equation["lhs"], equation["rhs"]
+        described = f"equation {local!r} of {origin!r}"
+        for side in (lhs, rhs):
+            if not (isinstance(side, dict) and "App" in side):
+                raise StructureError(
+                    f"{where}: {described} has a variable as a side, so its "
+                    "classes need not be finite; a structural law is permutative, "
+                    "with operations on both sides",
+                    line,
+                    col,
+                )
+        if Counter(_operations_of(lhs)) != Counter(_operations_of(rhs)):
+            raise StructureError(
+                f"{where}: {described} is not permutative: its sides apply "
+                "different operations, so its classes need not be finite",
+                line,
+                col,
+            )
+        if Counter(_variables_of(lhs)) != Counter(_variables_of(rhs)):
+            raise StructureError(
+                f"{where}: {described} is not permutative: its sides use "
+                "different variables or the same variable a different number of "
+                "times, so its classes need not be finite",
+                line,
+                col,
+            )
     sorts = set(sorts_of(theory))
     entries = operation_entries(theory)
     sent_sorts: set[str] = set()
@@ -452,6 +486,13 @@ def deduction_structure(
                 )
             sent_sorts.add(source.name)
             continue
+        if source.kind == "name" and source.name in entries:
+            raise StructureError(
+                f"{where}: {source.name!r} is a constant; a structural operation "
+                "takes at least one input, so that its image is an application",
+                mapping.line,
+                mapping.col,
+            )
         if source.kind != "apply" or source.name not in entries:
             raise StructureError(
                 f"{where}: {source.name!r} is no sort or operation of "
@@ -541,31 +582,6 @@ def deduction_structure(
         line = member.line if member is not None else view.line
         col = member.col if member is not None else view.col
         lhs, rhs = equation["lhs"], equation["rhs"]
-        described = f"equation {local!r} of {origin!r}"
-        for side in (lhs, rhs):
-            if not (isinstance(side, dict) and "App" in side):
-                raise StructureError(
-                    f"{where}: {described} has a variable as a side, so its "
-                    "classes need not be finite; a structural law is permutative, "
-                    "with operations on both sides",
-                    line,
-                    col,
-                )
-        if Counter(_operations_of(lhs)) != Counter(_operations_of(rhs)):
-            raise StructureError(
-                f"{where}: {described} is not permutative: its sides apply "
-                "different operations, so its classes need not be finite",
-                line,
-                col,
-            )
-        if Counter(_variables_of(lhs)) != Counter(_variables_of(rhs)):
-            raise StructureError(
-                f"{where}: {described} is not permutative: its sides use "
-                "different variables or the same variable a different number of "
-                "times, so its classes need not be finite",
-                line,
-                col,
-            )
         variables = list(dict.fromkeys(_variables_of(lhs)))
         renamed = {name: _fresh(name, names_in_use) for name in variables}
 

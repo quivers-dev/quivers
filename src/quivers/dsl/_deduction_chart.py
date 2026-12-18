@@ -207,7 +207,6 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
             system.name(f"query_structural_{mode}"),
             adapter,
         )
-        elaborator.registry.register_handler(handler)
         queries.append((instance, handler, operation))
     canonical, members = queries
     system.quotient_cell[0] = ChartQuotient(
