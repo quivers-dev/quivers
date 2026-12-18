@@ -1068,6 +1068,56 @@ class DeductionWitness(QiecModel):
     tag: Literal["deduction-witness"] = "deduction-witness"
 
 
+class DeductionQuotient(QiecModel):
+    """Items of a deduction taken modulo its structural laws.
+
+    ``"canonical"`` answers the item that stands for an item's class.
+    ``"members"`` answers, for a rule's premise and a chart item, one
+    instance of the premise per distinct match against the item's class,
+    in the order `quivers.qiec.rules.judgment_matches` gives.
+
+    Parameters
+    ----------
+    mode : str
+        ``"canonical"`` or ``"members"``.
+    presentation : RulePresentation
+        The checked rule presentation with its laws.
+    item_type : TypeApplication
+        The generated runtime item family.
+    item_constructors : tuple[tuple[str, ConstructorId], ...]
+        The nominal constructor identity of each source label.
+    empty, entry
+        The constructors of the item list a ``"members"`` query answers;
+        the canonical query reads neither.
+    """
+
+    mode: Literal["canonical", "members"]
+    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    tag: Literal["deduction-quotient"] = "deduction-quotient"
+
+    @dx.model_validator()
+    def _validate_record(self) -> None:
+        """Require a checked presentation with structural laws.
+
+        Raises
+        ------
+        ValueError
+            If the presentation has no laws.
+        """
+        from quivers.qiec.rules import RulePresentation
+
+        if not isinstance(self.presentation, RulePresentation) or (
+            self.presentation.quotient is None
+        ):
+            raise ValueError("a deduction quotient requires structural laws")
+
+
 class DeductionOutcomeGrouping(QiecModel):
     """Group a typed list of finite log masses by exact structural equality.
 
@@ -1596,6 +1646,7 @@ type ForeignSemantics = (
     | DeductionBooleanOutcomes
     | DeductionBooleanChart
     | DeductionWitness
+    | DeductionQuotient
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
@@ -1611,6 +1662,7 @@ __all__ = [
     "TextRelationQuery",
     "DeductionBooleanChart",
     "DeductionWitness",
+    "DeductionQuotient",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

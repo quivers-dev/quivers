@@ -74,7 +74,12 @@ from quivers.dsl._reindexed_interpretations import (
     declares_reindexing,
     proof_selector,
 )
-from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
+from quivers.dsl._deduction_chart import (
+    ChartQuotient,
+    declare_chart,
+    declare_quotient,
+    elaborate_chart,
+)
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
     elaborate_witness,
@@ -682,6 +687,11 @@ class _System(QiecModel):
         Owned one-element cell.
         Why a lexical system's derivations cannot be searched for by span
         or by yield, so its chart computes them; ``None`` when they can.
+    quotient_cell
+        Owned one-element cell.
+        The handlers that answer canonical items and premise members of a
+        system taken modulo structural laws, once declared; ``None``
+        otherwise.
     fresh_cell
         Owned one-element cell.
         The count of fresh locals minted so far.
@@ -770,6 +780,9 @@ class _System(QiecModel):
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     unsearchable_cell: list[str | None] = dx.field(
+        default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    quotient_cell: list[ChartQuotient | None] = dx.field(
         default_factory=lambda: [None], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     fresh_cell: list[int] = dx.field(
@@ -1654,6 +1667,7 @@ class _DeductionElaboration:
                 )
             if not system.searched:
                 declare_chart(self, system)
+                declare_quotient(self, system)
             self._witness_queries[declaration.name] = witness_queries(self, system)
             if system.chained:
                 self._declare_chain_family(system)
@@ -2417,6 +2431,13 @@ class _DeductionElaboration:
                 _unbounded_span_search(system)
                 if system.span_shaped_cell[0]
                 else self._read_heads(system)
+            )
+        if system.entries and presented.presentation.laws:
+            # A search derives an item from the items it needs by their
+            # written shape; under structural laws an item stands for its
+            # class, which the chart matches.
+            system.unsearchable_cell[0] = (
+                "its items are taken modulo structural laws, which the chart matches"
             )
         return system
 
@@ -3398,6 +3419,12 @@ class _DeductionElaboration:
                     for i, rule in enumerate(system.rules)
                     for p in range(len(rule.premises) + 1)
                 ),
+                *(
+                    f"chart_members{i}_{p}"
+                    for i, rule in enumerate(system.rules)
+                    for p in range(len(rule.premises))
+                    if system.quotient_cell[0] is not None
+                ),
             ):
                 threaded[system.name(suffix)] = system.name(f"weighted_{suffix}")
 
@@ -3605,6 +3632,7 @@ class _DeductionElaboration:
                     ("goals", (tokens_type, items), items, outer),
                 ):
                     declare(system.name(suffix), (extent,), parameters, result, effects)
+            quotient = system.quotient_cell[0]
             for rule_index, rule in enumerate(system.rules):
                 for position in range(len(rule.premises) + 1):
                     declare(
@@ -3614,6 +3642,24 @@ class _DeductionElaboration:
                         chart,
                         outer if rule_index in rule_reads else pure,
                     )
+                    if quotient is not None and position < len(rule.premises):
+                        declare(
+                            system.name(f"chart_members{rule_index}_{position}"),
+                            (extent,),
+                            (
+                                chart,
+                                quotient.members_type,
+                                chart,
+                                chart,
+                                carrier,
+                                INT,
+                                carrier,
+                                INT,
+                                *((item,) * position),
+                            ),
+                            chart,
+                            outer if rule_index in rule_reads else pure,
+                        )
             entry = declare(
                 system.name("run"),
                 (extent,),

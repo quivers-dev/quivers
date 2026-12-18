@@ -4531,6 +4531,7 @@ def outcome_target_scope(module: QiecModule, selected: str | None = None) -> Qie
         | fo.DeductionLinearGoal
         | fo.DeductionBooleanChart
         | fo.DeductionWitness
+        | fo.DeductionQuotient
         | fo.TextRelationQuery
         | fo.TapeSymbols
         | fo.StringGraphQuery
@@ -4618,6 +4619,11 @@ def outcome_capability_diagnostics(
             _outcome_dependents(module, fo.DeductionBooleanChart),
             "deduction-outcomes",
             "has no checked runtime for indexed Boolean charts",
+        ),
+        (
+            _outcome_dependents(module, fo.DeductionQuotient),
+            "deduction-outcomes",
+            "has no checked runtime for deductions taken modulo structural laws",
         ),
         (
             _outcome_dependents(module, None, _guarded_deduction_bodies(module)),

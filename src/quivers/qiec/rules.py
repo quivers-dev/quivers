@@ -1590,7 +1590,9 @@ def _validate_presentation(presentation: RulePresentation) -> None:
                 "which no premise binds"
             )
         if rule.side_condition is not None:
-            _check_side_condition(rule, bound, conditions)
+            _check_side_condition(
+                rule, bound, conditions, structural=bool(presentation.laws)
+            )
     for slot in presentation.axioms:
         check_judgment(slot.judgment, f"slot {slot.name!r}")
         used = {
@@ -1690,9 +1692,18 @@ def named_conditions(presentation: RulePresentation) -> tuple[SideCondition, ...
 
 
 def _check_side_condition(
-    rule: Rule, bound: set[str], conditions: Mapping[ComputationId, NamedComputation]
+    rule: Rule,
+    bound: set[str],
+    conditions: Mapping[ComputationId, NamedComputation],
+    *,
+    structural: bool = False,
 ) -> None:
     """Require a side condition to be a pure ``Bool`` computation of the rule.
+
+    Under structural laws a matched term stands for its class, and a
+    condition that reads a term would read one member's written shape,
+    which the laws leave open, so it may read only natural numbers and
+    value fields.
 
     Parameters
     ----------
@@ -1702,12 +1713,15 @@ def _check_side_condition(
         The variables its premises bind.
     conditions : Mapping[ComputationId, NamedComputation]
         The presentation's conditions.
+    structural : bool
+        Whether the presentation has structural laws.
 
     Raises
     ------
     RuleError
         If the computation is unknown, has a telescope, is not pure, does
-        not return ``Bool``, or its parameters do not match the arguments.
+        not return ``Bool``, its parameters do not match the arguments,
+        or under structural laws it reads a term.
     """
     from quivers.qiec._deduction_guards import _TermGuard
 
@@ -1742,6 +1756,13 @@ def _check_side_condition(
                 "premises do not bind"
             )
         assert isinstance(binder, IndexBinder)
+        if structural and not isinstance(binder.sort, NatSort):
+            raise RuleError(
+                f"the side condition of {rule.name!r} reads the term {name!r}, but "
+                "under structural laws a term stands for its class and a condition "
+                "would read one member's written shape; read natural numbers or "
+                "value fields only"
+            )
         expected = (
             INT
             if isinstance(binder.sort, NatSort)

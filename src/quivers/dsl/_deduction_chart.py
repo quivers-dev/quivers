@@ -25,13 +25,21 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+import didactic.api as dx
+
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
-from quivers.qiec.effects import ArgumentDef, EffectRef, OperationDef
-from quivers.qiec.foreign import DeductionBooleanChart, supports_boolean_chart
+from quivers._values import OPAQUE_BY_IDENTITY
+from quivers.qiec._models import QiecModel
+from quivers.qiec.effects import ArgumentDef, EffectRef, HandlerDef, OperationDef
+from quivers.qiec.foreign import (
+    DeductionBooleanChart,
+    DeductionQuotient,
+    supports_boolean_chart,
+)
 from quivers.qiec.identifiers import (
     ConstructorId,
     EffectId,
@@ -40,6 +48,7 @@ from quivers.qiec.identifiers import (
     StaticScopeId,
 )
 from quivers.qiec.kinds import NAT, IndexBinder
+from quivers.qiec.module import NamedEffectInstance
 from quivers.qiec.terms import (
     Case,
     CaseBranch,
@@ -73,6 +82,141 @@ if TYPE_CHECKING:
     from quivers.dsl.deduction_elaboration import _Context, _System
     from quivers.dsl.qiec_lowering import _Elaborator
     from quivers.qiec.module import NamedComputation
+
+
+class ChartQuotient(QiecModel):
+    """The queries a chart taken modulo structural laws performs.
+
+    Parameters
+    ----------
+    canonical : tuple[NamedEffectInstance, HandlerDef, OperationDef]
+        The instance, handler and operation answering an item's canonical
+        member.
+    members : tuple[NamedEffectInstance, HandlerDef, OperationDef]
+        The instance, handler and operation answering a premise's
+        instances against an item's class, one per distinct match.
+    members_type : TypeApplication
+        The item list a members query answers.
+    empty : ConstructorDecl
+        The empty item list.
+    entry : ConstructorDecl
+        An item followed by a list.
+    """
+
+    canonical: tuple[NamedEffectInstance, HandlerDef, OperationDef] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    members: tuple[NamedEffectInstance, HandlerDef, OperationDef] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    members_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    empty: ConstructorDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+    entry: ConstructorDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
+
+
+def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
+    """Declare the canonical and members queries of a system under laws.
+
+    A system whose presentation has no structural laws declares nothing.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder and declaration registry.
+    system : _System
+        The deduction.
+    """
+    presented = system.presentation_cell[0]
+    assert presented is not None
+    if not presented.presentation.laws:
+        return
+    module = elaborator.source.module_name
+    name = system.name("Members")
+    identity = FamilyId.derive(module, "family", name)
+    ids = tuple(ConstructorId.derive(identity, tag) for tag in ("nil", "cons"))
+    family = FamilyDecl(
+        id=identity, name=name, parameters=(), indices=(), constructors=ids
+    )
+    members_type = TypeApplication(constructor=family.type_constructor, arguments=())
+    elaborator.families[name] = family
+    elaborator.registry.register_family(family)
+    constructors: list[ConstructorDecl] = []
+    for tag, constructor_id, fields in zip(
+        ("nil", "cons"),
+        ids,
+        (
+            (),
+            (
+                FieldDef(name="item", type=system.item),
+                FieldDef(name="tail", type=members_type),
+            ),
+        ),
+        strict=True,
+    ):
+        constructor = ConstructorDecl(
+            id=constructor_id,
+            family=identity,
+            name=system.name(f"members_{tag}"),
+            telescope=(),
+            fields=fields,
+            result_indices=(),
+        )
+        elaborator.constructors[constructor.name] = constructor
+        elaborator.registry.register_constructor(constructor)
+        constructors.append(constructor)
+    empty, entry = constructors
+    item_constructors = tuple(
+        (label, declaration.id) for label, declaration in system.constructors.items()
+    )
+    queries: list[tuple[NamedEffectInstance, HandlerDef, OperationDef]] = []
+    for mode, arguments, result in (
+        ("canonical", (ArgumentDef(name="item", type=system.item),), system.item),
+        (
+            "members",
+            (
+                ArgumentDef(name="item", type=system.item),
+                ArgumentDef(name="rule", type=INT),
+                ArgumentDef(name="premise", type=INT),
+            ),
+            members_type,
+        ),
+    ):
+        effect_name = system.name(f"Structural_{mode}")
+        effect_id = EffectId.derive(module, "effect", effect_name)
+        operation = OperationDef(
+            id=OperationId.derive(effect_id, "operation", "query"),
+            name="query",
+            telescope=(),
+            arguments=arguments,
+            result_type=result,
+        )
+        adapter = DeductionQuotient(
+            mode=mode,
+            presentation=presented.presentation,
+            item_type=system.item,
+            item_constructors=item_constructors,
+            empty=empty.id,
+            entry=entry.id,
+        )
+        instance, handler = _register_query_handler(
+            elaborator,
+            system.decl,
+            EffectRef(id=effect_id, name=effect_name),
+            operation,
+            system.name(f"structural_{mode}_query"),
+            system.name(f"query_structural_{mode}"),
+            adapter,
+        )
+        elaborator.registry.register_handler(handler)
+        queries.append((instance, handler, operation))
+    canonical, members = queries
+    system.quotient_cell[0] = ChartQuotient(
+        canonical=canonical,
+        members=members,
+        members_type=members_type,
+        empty=empty,
+        entry=entry,
+    )
 
 
 def declare_chart(
@@ -151,6 +295,79 @@ class _Chart:
             ("tokens",) if self.lexical else ("axioms", "weights")
         )
 
+    def query(
+        self,
+        queried: tuple[NamedEffectInstance, HandlerDef, OperationDef],
+        arguments: tuple[Value, ...],
+        *path: str | int,
+    ) -> Computation:
+        """Handle one structural query in place.
+
+        Parameters
+        ----------
+        queried : tuple[NamedEffectInstance, HandlerDef, OperationDef]
+            The query's instance, handler and operation.
+        arguments : tuple[Value, ...]
+            The operation's arguments.
+        *path : str | int
+            The request's structural path.
+
+        Returns
+        -------
+        Computation
+            The handled request.
+        """
+        instance, handler, operation = queried
+        return Handle(
+            instance=instance.entry.instance,
+            handler=handler.id,
+            computation=self.c.request(
+                instance,
+                operation.name,
+                (),
+                arguments,
+                operation.result_type,
+                *path,
+            ),
+            static_arguments=(),
+        )
+
+    def add_item(
+        self, chart: Value, item: Value, weight: Value, count: Value
+    ) -> Computation:
+        """Merge a contribution into the entry for its item's class.
+
+        Without structural laws the item is its own class; under them the
+        entry is kept under the class's canonical member.
+
+        Parameters
+        ----------
+        chart : Value
+            A chart.
+        item : Value
+            An item.
+        weight : Value
+            A weight of the carrier.
+        count : Value
+            A count of derivations.
+
+        Returns
+        -------
+        Computation
+            The chart with the contribution merged.
+        """
+        quotient = self.s.quotient_cell[0]
+        if quotient is None:
+            return self.call("chart_add", chart, item, weight, count)
+        return self.c.bind(
+            "canonical",
+            self.s.item,
+            self.query(quotient.canonical, (item,), "canonical"),
+            lambda canonical: self.call(
+                "chart_add", chart, Var(local=canonical), weight, count
+            ),
+        )
+
     def read(self, position: Value, chart: Value, *inputs: Value) -> Computation:
         """Add the axioms from a position on to a round's chart.
 
@@ -204,8 +421,7 @@ class _Chart:
                 then=c.entry_weight(
                     index,
                     entry,
-                    lambda weight: self.call(
-                        "chart_add",
+                    lambda weight: self.add_item(
                         current,
                         c.lexical_item(index, position),
                         weight,
@@ -984,7 +1200,7 @@ class _Chart:
             lambda item, weight, tail: self.c.bind(
                 "added",
                 self.type,
-                self.call("chart_add", chart, item, weight, self.integer(1)),
+                self.add_item(chart, item, weight, self.integer(1)),
                 lambda added: self.call("chart_with_facts", Var(local=added), tail),
             ),
             constructors=(nil, cons),
@@ -1017,8 +1233,7 @@ class _Chart:
             then=self.c.bind(
                 "next",
                 self.type,
-                self.call(
-                    "chart_add",
+                self.add_item(
                     chart,
                     Gather(value=axioms, index=position, result_type=self.s.item),
                     Gather(value=weights, index=position, result_type=self.s.carrier),
@@ -1135,6 +1350,42 @@ class _Chart:
                         ),
                     )
 
+                quotient = self.s.quotient_cell[0]
+                if quotient is not None:
+                    # Each member is the premise's instance at one distinct
+                    # match against the candidate's class.
+                    explored = c.bind(
+                        "members",
+                        quotient.members_type,
+                        self.query(
+                            quotient.members,
+                            (item, self.integer(index), self.integer(position)),
+                            "members",
+                            index,
+                            position,
+                        ),
+                        lambda members: c.bind(
+                            "matched",
+                            self.type,
+                            self.call(
+                                f"chart_members{index}_{position}",
+                                old,
+                                Var(local=members),
+                                accumulated,
+                                product,
+                                count,
+                                weight,
+                                counted,
+                                *premises,
+                            ),
+                            lambda updated: advance(Var(local=updated)),
+                        ),
+                    )
+                    return If(
+                        condition=self.is_zero(weight),
+                        then=advance(accumulated),
+                        otherwise=explored,
+                    )
                 return If(
                     condition=self.is_zero(weight),
                     then=advance(accumulated),
@@ -1190,9 +1441,7 @@ class _Chart:
                 return self.times(
                     product,
                     weight,
-                    lambda total: self.call(
-                        "chart_add", accumulated, conclusion, total, count
-                    ),
+                    lambda total: self.add_item(accumulated, conclusion, total, count),
                 )
 
             result = c.guard_application(
@@ -1256,6 +1505,169 @@ class _Chart:
             )
 
         return match(0, {})
+
+    def members(
+        self,
+        index: int,
+        position: int,
+        old: Value,
+        members: Value,
+        accumulated: Value,
+        product: Value,
+        count: Value,
+        weight: Value,
+        counted: Value,
+        *premises: Value,
+    ) -> Computation:
+        """Extend a premise prefix by each member of one candidate's class.
+
+        Each member is an instance of the premise at one distinct match,
+        so a candidate contributes once per match, joined with the prefix
+        through the variables they share.
+
+        Parameters
+        ----------
+        index : int
+            The rule's index.
+        position : int
+            The premise being chosen.
+        old : Value
+            The chart of the previous round.
+        members : Value
+            The members still to try.
+        accumulated : Value
+            The chart of this round so far.
+        product : Value
+            The product of the chosen premises' weights.
+        count : Value
+            A count of derivations.
+        weight : Value
+            The candidate's weight.
+        counted : Value
+            The candidate's count.
+        *premises : Value
+            The chosen premise items.
+
+        Returns
+        -------
+        Computation
+            The round's chart with the contributions of every member.
+        """
+        c, rule = self.c, self.s.rules[index]
+        quotient = self.s.quotient_cell[0]
+        assert quotient is not None
+        fields = tuple(
+            self.s.local(field.name, field.type) for field in quotient.entry.fields
+        )
+
+        def rest(updated: Value, tail: Value) -> Computation:
+            return self.call(
+                f"chart_members{index}_{position}",
+                old,
+                tail,
+                updated,
+                product,
+                count,
+                weight,
+                counted,
+                *premises,
+            )
+
+        def matched(member: Value, tail: Value) -> Callable[..., Computation]:
+            def extend(_: dict[str, Local]) -> Computation:
+                return self.times(
+                    product,
+                    weight,
+                    lambda extended: c.bind(
+                        "next",
+                        self.type,
+                        self.call(
+                            f"chart_rule{index}_{position + 1}",
+                            old,
+                            old,
+                            accumulated,
+                            extended,
+                            c.primitive("mul_int", count, counted),
+                            *premises,
+                            member,
+                        ),
+                        lambda next_: rest(Var(local=next_), tail),
+                    ),
+                )
+
+            return extend
+
+        def prefix(
+            position_: int,
+            bindings: dict[str, Local],
+            member: Value,
+            tail: Value,
+        ) -> Computation:
+            if position_ == len(premises):
+                return c.bind(
+                    "member",
+                    self.s.item,
+                    Return(value=member),
+                    lambda local: c.match(
+                        local,
+                        rule.premises[position],
+                        bindings,
+                        self.type,
+                        matched(member, tail),
+                        "chart",
+                        index,
+                        position,
+                        "member",
+                        failed=lambda: rest(accumulated, tail),
+                    ),
+                )
+            return c.bind(
+                "premise",
+                self.s.item,
+                Return(value=premises[position_]),
+                lambda local: c.match(
+                    local,
+                    rule.premises[position_],
+                    bindings,
+                    self.type,
+                    lambda extended: prefix(position_ + 1, extended, member, tail),
+                    "chart",
+                    index,
+                    position_,
+                    "member-prefix",
+                    failed=lambda: rest(accumulated, tail),
+                ),
+            )
+
+        member_field, tail_field = fields
+        return Case(
+            scrutinee=members,
+            motive=CaseMotive(indices=(), result_type=self.type),
+            branches=(
+                CaseBranch(
+                    constructor=quotient.empty.id,
+                    static_arguments=(),
+                    fields=(),
+                    body=Return(value=accumulated),
+                    scope=StaticScopeId.derive(
+                        c.module, c.path, "members", quotient.empty.id
+                    ),
+                ),
+                CaseBranch(
+                    constructor=quotient.entry.id,
+                    static_arguments=(),
+                    fields=fields,
+                    body=prefix(0, {}, Var(local=member_field), Var(local=tail_field)),
+                    scope=StaticScopeId.derive(
+                        c.module,
+                        c.path,
+                        "members",
+                        *(f.name for f in fields),
+                        quotient.entry.id,
+                    ),
+                ),
+            ),
+        )
 
     def step(
         self, old: Value, *inputs: Value, facts: Value | None = None
@@ -1689,6 +2101,25 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
                     lambda *args, i=index, p=position: chart.rule(i, p, *args),
                 )
             )
+            if context.system.quotient_cell[0] is not None and position < len(
+                rule.premises
+            ):
+                result.append(
+                    chart.build(
+                        f"chart_members{index}_{position}",
+                        (
+                            "old",
+                            "members",
+                            "accumulated",
+                            "product",
+                            "count",
+                            "weight",
+                            "counted",
+                            *(f"premise{k}" for k in range(position)),
+                        ),
+                        lambda *args, i=index, p=position: chart.members(i, p, *args),
+                    )
+                )
     return result
 
 

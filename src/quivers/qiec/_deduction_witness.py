@@ -27,7 +27,7 @@ from quivers.qiec.evaluator import (
     RuntimeRequest,
     TailResume,
 )
-from quivers.qiec.foreign import DeductionWitness
+from quivers.qiec.foreign import DeductionQuotient, DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
 from quivers.qiec.names import member_name
@@ -443,17 +443,23 @@ class _ItemBridge:
 
     Parameters
     ----------
-    adapter : DeductionWitness
+    adapter : DeductionWitness or DeductionQuotient
         The presentation and its nominal item mapping.
     declarations : Sequence[ConstructorDecl]
         The checked constructors of the containing module.
     """
 
     def __init__(
-        self, adapter: DeductionWitness, declarations: Sequence[ConstructorDecl]
+        self,
+        adapter: DeductionWitness | DeductionQuotient,
+        declarations: Sequence[ConstructorDecl],
     ):
         self.type = adapter.item_type
-        self.presentation = _presentation(adapter)
+        self.presentation = (
+            _presentation(adapter)
+            if isinstance(adapter, DeductionWitness)
+            else cast(RulePresentation, adapter.presentation)
+        )
         self.by_name = dict(adapter.item_constructors)
         self.by_id = {identity: label for label, identity in self.by_name.items()}
         self.slots = {

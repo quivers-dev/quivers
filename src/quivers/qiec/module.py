@@ -31,6 +31,7 @@ from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionQuotient,
     DeductionWitness,
     StringGraphBeliefQuery,
     StringGraphQuery,
@@ -1208,6 +1209,10 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec._boolean_chart import validate_boolean_chart
 
                 validate_boolean_chart(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, DeductionQuotient):
+                from quivers.qiec._structural_quotient import validate_quotient
+
+                validate_quotient(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionWitness):
                 from quivers.qiec._deduction_witness import validate_witness
 
@@ -1821,7 +1826,11 @@ def _validate_index_sorts(module: QiecModule) -> None:
             # sorts. The operation exchanges only ordinary outer types.
             continue
         if isinstance(
-            node, DeductionOutcomes | DeductionBooleanChart | DeductionWitness
+            node,
+            DeductionOutcomes
+            | DeductionBooleanChart
+            | DeductionWitness
+            | DeductionQuotient,
         ):
             # Its rule presentation validates a separate module of index
             # sorts and can have nominal sorts named by another scope.
