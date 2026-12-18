@@ -20,6 +20,7 @@ import torch
 from quivers.dsl import load_deduction, loads, parse
 from quivers.dsl.ast_nodes import DeductionDecl
 from quivers.dsl.compiler._deduction_presentation import deduction_presentation
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.deduction_composition import (
     CompositionError,
     compose_deductions,
@@ -269,6 +270,39 @@ def test_the_checked_chart_counts_and_sums_like_the_agenda() -> None:
     run = run_deduction(module, "G", axioms=both, axiom_weights=[2, 3], fuel=2_000_000)
     assert isinstance(run.weight, torch.Tensor)
     assert float(run.weight) == 5.0
+
+
+# ----------------------------------------------------------------- cycles
+
+
+SWAP = "    rule swap : s(fork(plain, a, b)) |- s(fork(plain, b, a))\n"
+
+
+@pytest.mark.parametrize("semiring", ["Counting", "LogProb", "Viterbi"])
+def test_a_cycle_only_the_laws_close_is_refused_without_a_fixpoint(
+    semiring: str,
+) -> None:
+    """``swap`` derives its premise's class under exchange, and only there."""
+    loads(source(theory="NL", rules=SWAP, semiring=semiring))
+    with pytest.raises(CompileError, match=r"rules 'swap' form a cycle"):
+        loads(source(rules=SWAP, semiring=semiring))
+
+
+def test_a_cycle_under_the_laws_runs_in_an_idempotent_semiring(
+    tmp_path: Path,
+) -> None:
+    rules = SWAP + "    rule finish : s(Z) |- goal\n"
+    loads(source(rules=rules, semiring="Boolean"))
+    system = deduction_system(source(rules=rules, semiring="Boolean"), tmp_path)
+    chart = chart_of(system, [(s(fork(leaf("a"), leaf("b"))), torch.tensor(1.0))])
+    assert chart[GOAL] == 1.0
+    assert len(chart) == 2
+
+
+def test_the_size_measure_still_bounds_rules_under_the_laws() -> None:
+    """A rule that strictly shrinks its premise is no cycle, whatever the laws."""
+    shrink = "    rule left : s(fork(plain, X, Y)) |- s(X)\n"
+    loads(source(theory="LP", rules=shrink, semiring="Counting"))
 
 
 # ------------------------------------------------------------- refusals
