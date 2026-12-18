@@ -1,6 +1,6 @@
 // Provenance histories for package and workspace pages, and details for the
 // graph's claim edges.
-import { el } from "./dom.js";
+import { el, timestamp } from "./dom.js";
 import { INDEX } from "./catalog.js";
 import { compareVersions, componentTable, countPhrase, coverage, edgeCounts, lineageEntry, moduleSources, provenanceGraph } from "./provenance.js";
 
@@ -122,10 +122,7 @@ function historySection(results, context, extra = []) {
             entry.dataset.kind = claim.kind === "workspace" ? claim.relation : claim.kind;
             entry.dataset.state = state;
             const heading = el("div", null, "qv-history-heading");
-            const dateTime = new Date(claim.createdAt).toISOString();
-            const date = el("time", dateTime.slice(0, 10));
-            date.dateTime = dateTime;
-            heading.append(el("h4", historyHeading(claim)), date, chip(STATE_LABELS[state], state));
+            heading.append(el("h4", historyHeading(claim)), timestamp(claim.createdAt), chip(STATE_LABELS[state], state));
             if (result.continues && claim.kind !== "derivation") heading.append(chip("History continues", "verified"));
             const [from, to] = historyEndpoints(claim, context);
             entry.append(heading, facts([["From", endpointList(from, context)], ["To", endpointList(to, context)]]));

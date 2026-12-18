@@ -92,7 +92,7 @@ export function provenanceNetwork() {
     };
     const strong = record => ({ uri: record.uri, cid: record.cid });
     const packages = new Map();
-    function publish(did, name, version, { git, commit, subdir, modules = [name], dependencies = [], cid } = {}) {
+    function publish(did, name, version, { git, commit, subdir, modules = [name], dependencies = [], cid, createdAt } = {}) {
         const key = did + "/" + name;
         if (!packages.has(key)) packages.set(key, put(did, PACKAGE, {
             uri: `at://${did}/${PACKAGE}/${name}`, cid: "package-" + name + "-" + did.slice(-4),
@@ -101,7 +101,7 @@ export function provenanceNetwork() {
         const pkg = packages.get(key);
         return put(did, RELEASE, {
             uri: `at://${did}/${RELEASE}/${name}:${version}`, cid: cid ?? "release-" + name + "-" + version + "-" + did.slice(-4),
-            value: { $type: RELEASE, package: strong(pkg), name, version, git, commit, subdir, quivers: ">=0.89",
+            value: { $type: RELEASE, package: strong(pkg), name, version, git, commit, subdir, createdAt, quivers: ">=0.89",
                 dependencies: dependencies.map(target => ({ package: target.value.package.uri, name: target.value.name,
                     minimum: target.value.version })),
                 modules: modules.map(path => ({ path, core: hash("core" + path), interface: hash("interface" + path) })) },
@@ -123,14 +123,14 @@ export function provenanceNetwork() {
                 })) },
         });
     }
-    const old = { git: OLD_GIT, commit: OLD_COMMIT };
+    const old = { git: OLD_GIT, commit: OLD_COMMIT, createdAt: "2026-12-15T09:15:00Z" };
     const moved = ["timecourse", "timecourse.alignment", "timecourse.layers"];
     const oldTimecourse = publish(MOVER, "timecourse", "0.1.0", { ...old, subdir: "packages/timecourse", modules: moved });
     const responseModels = publish(MOVER, "response_models", "0.1.0", { ...old, subdir: "packages/response_models",
         modules: ["response_models", "response_models.encoding", "response_models.electromagnetic", "response_models.hemodynamics",
             "response_models.likelihood"], dependencies: [oldTimecourse] });
     const parserLinking = workspace(MOVER, "parser_linking", "0.1.0", [oldTimecourse, responseModels], old);
-    const fresh = { git: NEW_GIT, commit: NEW_COMMIT };
+    const fresh = { git: NEW_GIT, commit: NEW_COMMIT, createdAt: "2026-12-16T14:10:30Z" };
     const newTimecourse = publish(INDEX, "timecourse", "0.1.0", { ...fresh, subdir: "packages/timecourse", modules: moved });
     // Published by the predecessor after the move: an orphan, not a version of the package.
     const orphan = publish(MOVER, "timecourse", "0.2.0", { ...old, commit: ORPHAN_COMMIT, subdir: "packages/timecourse", modules: moved });

@@ -488,6 +488,9 @@
 #qv-packages .qv-release-pins { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .65rem; margin: 0; }
 #qv-packages .qv-release-pins :is(dt, dd) { margin: 0; }
 #qv-packages .qv-release-pins code { margin: 0; }
+.qv-republication > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .55rem; }
+.qv-release-pins time { color: var(--qv-muted); font-variant-numeric: tabular-nums; }
+.qv-republication > code { display: block; }
 #qv-packages .qv-data-pins { grid-column: 1 / -1; }
 #qv-packages .qv-data-pins ul { list-style: none; margin: 0; padding: 0; }
 #qv-packages .qv-data-pins li { margin: .35rem 0; padding: .45rem 0; border-top: 1px solid var(--qv-faint); }

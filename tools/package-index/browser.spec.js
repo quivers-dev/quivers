@@ -913,6 +913,7 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(page.getByRole("link", { name: "Source repository" })).toBeHidden();
     await page.locator(".qv-workspace .qv-release > summary").press("Enter");
     await expect(page.getByRole("link", { name: "Source repository" })).toHaveAttribute("href", WORKSPACE_GIT);
+    await expect(page.locator(".qv-workspace .qv-release-pins time")).toHaveAttribute("datetime", "2026-12-12T00:00:00.000Z");
     await expect(page.getByRole("link", { name: "Release documentation" })).toHaveAttribute("href", "https://example.com/parser-linking/0.2.0/");
     await expect(page.locator(".qv-member")).toHaveCount(4);
     await expect(page.locator(".qv-member").first()).toContainText("0.1.1");
@@ -1214,7 +1215,12 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(versions.locator("option", { hasText: "0.2.0" })).toHaveCount(0);
     await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
     await expect(release).toContainText(OLD_COMMIT);
-    await expect(release.locator("dt", { hasText: "Republished by" }).locator("xpath=following-sibling::dd[1]")).toContainText("@quivers.dev");
+    await expect(release.locator("dt", { hasText: /^Published$/ }).locator("xpath=following-sibling::dd[1]/time"))
+        .toHaveAttribute("datetime", "2026-12-15T09:15:00.000Z");
+    const republication = release.locator(".qv-republication");
+    await expect(republication).toContainText("@quivers.dev");
+    await expect(republication.locator("time")).toHaveText("2026-12-16 14:10:30 UTC");
+    await expect(republication.locator("time")).toHaveAttribute("datetime", "2026-12-16T14:10:30.000Z");
 
     await page.getByRole("navigation", { name: "Package views" }).getByRole("link", { name: "Provenance" }).click();
     await expect(page).toHaveURL(url => url.searchParams.get("view") === "provenance");

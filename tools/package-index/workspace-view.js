@@ -1,4 +1,4 @@
-import { el } from "./dom.js";
+import { el, timestamp } from "./dom.js";
 
 export function workspaceRows(items, { open, publisherLink }) {
     const list = el("ul", null, "qv-catalog qv-workspace-list");
@@ -63,6 +63,11 @@ export function workspaceRelease(item, release, options) {
     const commit = el("dd");
     commit.append(el("code", release.commit));
     pins.append(el("dt", "Commit"), commit);
+    if (release.createdAt) {
+        const published = el("dd");
+        published.append(timestamp(release.createdAt));
+        pins.append(el("dt", "Published"), published);
+    }
     sources.append(el("h3", "Source"), links, pins);
     body.append(sources);
     if (options.provenance) body.append(options.provenance);

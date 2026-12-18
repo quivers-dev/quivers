@@ -1254,7 +1254,7 @@ trust rule establishes it.
 The version menu lists every version of the lineage. Selecting a version
 shows that release's source commit, documentation, and modules. **Source
 and registry** identifies the original publisher and any republications of
-the selected version. **Developed in** gives the repository the publisher
+the selected version, with each record's publication timestamp in UTC. **Developed in** gives the repository the publisher
 names for new versions. On an earlier publication's page, the history links
 to the current publication and lists any versions published after the
 move, separate from the lineage. The install command uses the publisher's
@@ -1278,7 +1278,7 @@ directions beside **Requires** and **Required by**, and draws a dependency
 on an earlier publication of a lineage to the lineage's head.
 
 On a workspace page, **Dependencies and source** records its repository and
-commit. The publication history includes the workspace moves, splits,
+commit, and publication timestamp. The publication history includes the workspace moves, splits,
 gatherings, and merges that involve the workspace or connect to it through
 established claims. Each event lists the releases on both sides and links
 to their pages. Open **Member history** on a split or merge to see which

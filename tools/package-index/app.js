@@ -1,4 +1,4 @@
-import { avatarIcon, editButton, el } from "./dom.js";
+import { avatarIcon, editButton, el, timestamp } from "./dom.js";
 import { highlight, syntaxClient } from "./highlight.js";
 import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA,
     INDEX, SUCCESSION, DERIVATION, WORKSPACE_DERIVATION, ENDORSEMENT, REVOCATION } from "./catalog.js";
@@ -150,11 +150,20 @@ function releaseDetails(item, release, publisherLink, history) {
         pins.append(el("dt", "Published by"), el("dd"));
         pins.lastElementChild.append(publisherLink(release.publisher));
     }
+    if (release.createdAt) {
+        const published = el("dd");
+        published.append(timestamp(release.createdAt));
+        pins.append(el("dt", "Published"), published);
+    }
     field("Version record", release.uri, true);
     field("Record CID", release.cid, true);
     for (const pair of release.pairs ?? []) {
-        pins.append(el("dt", "Republished by"), el("dd"));
-        pins.lastElementChild.append(publisherLink(pair.publisher), " ", el("code", pair.uri));
+        const republication = el("dd", null, "qv-republication");
+        const publisher = el("div");
+        publisher.append(publisherLink(pair.publisher));
+        if (pair.createdAt) publisher.append(timestamp(pair.createdAt));
+        republication.append(publisher, el("code", pair.uri));
+        pins.append(el("dt", "Republished by"), republication);
     }
     sources.append(resources, pins);
     body.append(dependencies, sources);

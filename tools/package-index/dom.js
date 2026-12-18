@@ -5,6 +5,13 @@ export function el(tag, text, classes) {
     return node;
 }
 
+export function timestamp(value) {
+    const iso = new Date(value).toISOString();
+    const time = el("time", iso.slice(0, 19).replace("T", " ") + " UTC");
+    time.dateTime = iso;
+    return time;
+}
+
 export function editButton(label) {
     const button = el("button", null, "qv-edit-button");
     button.type = "button";
