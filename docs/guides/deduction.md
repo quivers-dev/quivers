@@ -163,9 +163,9 @@ be weighed by a mode.
 
 ### Structures modulo equations
 
-Substructural calculi differ in which structures they identify: the
-[Lambek calculus](https://en.wikipedia.org/wiki/Lambek_calculus) NL identifies none, NLP
-adds exchange, L adds associativity, and LP has both. Rather than writing each identification as
+The calculi of the [Lambek](https://en.wikipedia.org/wiki/Lambek_calculus) family differ in
+which structures they identify: the non-associative calculus NL identifies none, NLP adds
+exchange, L adds associativity, and LP has both. Rather than writing each identification as
 a rule, which would make it a weighted derivation step and close a cycle, a deduction can take its
 items modulo the equations of a [theory](../reference/qvr/theories.md). A view sends the
 theory's structure operation to an item template, and extending the view names the laws once:
