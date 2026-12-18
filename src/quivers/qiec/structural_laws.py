@@ -74,6 +74,8 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.types import (
     IndexConstructor,
     IndexLiteral,
+    IndexProduct,
+    IndexSum,
     IndexTerm,
     IndexVariable,
 )
@@ -93,8 +95,19 @@ __all__ = [
     "StructuralStepError",
     "Term",
     "TermPattern",
+    "ITEM_ROOT",
+    "erase",
     "ground_pattern",
+    "item_pattern",
+    "quotient_of",
 ]
+
+ITEM_ROOT = ""
+"""The head of the term that stands for a judgment item's arguments.
+
+A step's position is a path of argument indices from this root, so its
+first index is the argument of the item it rewrites in.
+"""
 
 DEFAULT_CLASS_LIMIT = 100_000
 """The default bound on the decompositions explored for one class."""
@@ -755,6 +768,30 @@ class StructuralQuotient:
             self._decompositions[self.build(*decomposition)] = result
         return result
 
+    def tops(self, term: Term) -> tuple[Term, ...]:
+        """One member of a term's class per top decomposition.
+
+        Parameters
+        ----------
+        term : Term
+            A term.
+
+        Returns
+        -------
+        tuple of Term
+            The images of the class's decompositions with canonical
+            arguments, or the canonical member alone when the term is no
+            operation's image. Every member of the class has the head and
+            length of one of these.
+        """
+        canonical = self.canonical(term)
+        if self.image(canonical) is None:
+            return (canonical,)
+        return tuple(
+            self.build(*decomposition)
+            for decomposition in self.decompositions(canonical)
+        )
+
     def class_size(self, term: Term) -> int:
         """The number of members of a term's class.
 
@@ -1302,3 +1339,60 @@ class StructuralQuotient:
                 f"expects {expected!r} and finds {subterm!r}"
             )
         return _replaced(term, step.position, _instantiate(target, binding))
+
+
+def item_pattern(arguments: Sequence[IndexTerm]) -> TermPattern:
+    """The pattern of a judgment's arguments, rooted at `ITEM_ROOT`.
+
+    A sum or a product of naturals is a position, which no law rewrites;
+    it stands for a variable of its own here, and the caller matches it
+    syntactically against the member.
+
+    Parameters
+    ----------
+    arguments : Sequence of IndexTerm
+        The judgment's arguments.
+
+    Returns
+    -------
+    TermPattern
+        ``(ITEM_ROOT, *patterns)``.
+    """
+    return (
+        ITEM_ROOT,
+        *(
+            Hole(name=f"#{index}")
+            if isinstance(term, IndexSum | IndexProduct)
+            else ground_pattern(term)
+            for index, term in enumerate(arguments)
+        ),
+    )
+
+
+def quotient_of(laws: StructuralLaws) -> StructuralQuotient | None:
+    """The quotient of ground item terms by a presentation's laws.
+
+    Parameters
+    ----------
+    laws : StructuralLaws
+        The laws.
+
+    Returns
+    -------
+    StructuralQuotient or None
+        The quotient over terms spelled as `ground_pattern` spells them,
+        or ``None`` when there is no operation.
+    """
+    if not laws.operations:
+        return None
+    return StructuralQuotient(
+        tuple(
+            (operation.name, ground_pattern(operation.template), operation.holes)
+            for operation in laws.operations
+        ),
+        tuple(
+            (law.name, ground_pattern(law.lhs), ground_pattern(law.rhs))
+            for law in laws.laws
+        ),
+        laws.class_limit,
+    )

@@ -48,6 +48,7 @@ from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.rules import RulePresentation
+from quivers.qiec.structural_laws import Hole, StructuralQuotient, TermPattern
 from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, intersect
 from quivers.stochastic.productions import ProductionGroup, ProductionWeights
 from quivers.stochastic.semiring import ChartSemiring, LOG_PROB
@@ -1708,6 +1709,7 @@ def run_agenda(
     rule_callback: RuleCallback | None = None,
     *,
     measure_tape: bool = False,
+    quotient: StructuralQuotient | None = None,
 ) -> AgendaResult:
     """Run the agenda-driven deduction engine to fixed point.
 
@@ -1780,6 +1782,13 @@ def run_agenda(
     measure_tape : bool, optional
         Whether to count the elements the run saves for the backward
         pass, by a hook on the autograd graph that costs time.
+    quotient : StructuralQuotient, optional
+        The structural laws the items are taken modulo. The chart holds
+        one canonical member per class; a premise matches an item once
+        per distinct match against its class
+        (`StructuralQuotient.members`), and each match is its own rule
+        application, so two occurrences of equal subterms contribute
+        twice while a law applied and undone contributes nothing.
 
     Returns
     -------
@@ -1798,13 +1807,15 @@ def run_agenda(
     if chart is None:
         chart = HashChart()
     rules = tuple(rules)
-    applications: dict[tuple[int, tuple[Item, ...]], _Application] = {}
+    applications: dict[_ApplicationKey, _Application] = {}
 
     chart_before = chart.work_counts() if isinstance(chart, ReportsWork) else None
     queue_before = agenda.work_counts() if isinstance(agenda, ReportsWork) else None
     occurrences: list[Item] = []
     weights_seen: list[torch.Tensor] = []
     for item, w in axioms:
+        if quotient is not None:
+            item = quotient.canonical(item)
         occurrences.append(item)
         weights_seen.append(w)
         agenda.push(item, w)
@@ -1815,7 +1826,7 @@ def run_agenda(
     )
 
     work = _AgendaWork()
-    joins = _RuleJoins(rules, work)
+    joins = _RuleJoins(rules, work, quotient)
     for present, _ in list(chart.items()):
         joins.add(present, joins.matches(present))
     saved: list[int] = []
@@ -1864,7 +1875,7 @@ def run_agenda(
         iterations=iterations,
         applications=[
             (index, a.rule.name, a.antecedents, a.conclusion)
-            for (index, _), a in applications.items()
+            for (index, _, _), a in applications.items()
         ],
         axiom_occurrences=occurrences,
         like=like,
@@ -1880,6 +1891,47 @@ def run_agenda(
             components=(_since(chart, chart_before), _since(agenda, queue_before)),
         ),
     )
+
+
+type _ApplicationKey = tuple[int, tuple[Item, ...], tuple[HeldValue, ...]]
+"""A rule application: the rule, its antecedents, and, under structural
+laws, the ordinal of each premise's match against its antecedent's class."""
+
+
+def match_variable(position: int) -> str:
+    """The binding that records which match of its item fills a premise.
+
+    Parameters
+    ----------
+    position : int
+        The premise.
+
+    Returns
+    -------
+    str
+        A name no pattern variable has.
+    """
+    return f"#match{position}"
+
+
+def _hole_pattern(pattern: Pattern) -> TermPattern:
+    """A chart pattern with its wildcards as a quotient's variables.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        A chart pattern.
+
+    Returns
+    -------
+    TermPattern
+        The same pattern with each `Wildcard` a `Hole`.
+    """
+    if isinstance(pattern, Wildcard):
+        return Hole(name=pattern.name)
+    if isinstance(pattern, tuple):
+        return tuple(_hole_pattern(item) for item in pattern)
+    return pattern
 
 
 def _pattern_variables(pattern: Pattern) -> list[str]:
@@ -1942,17 +1994,35 @@ class _RuleJoins:
     first, kept up to date as items arrive, and the other premises are
     joined by Generic Join.
 
+    Under structural laws an item fills a premise once per match against
+    its class, and the match's ordinal among them is bound to the
+    premise's `match_variable`, so that the tries keep distinct matches
+    with equal bindings apart.
+
     Parameters
     ----------
     rules : tuple of InferenceRule
         The rules.
     work : _AgendaWork
         The run's counts.
+    quotient : StructuralQuotient or None
+        The structural laws, if any.
     """
 
-    def __init__(self, rules: tuple[InferenceRule, ...], work: _AgendaWork) -> None:
+    def __init__(
+        self,
+        rules: tuple[InferenceRule, ...],
+        work: _AgendaWork,
+        quotient: StructuralQuotient | None = None,
+    ) -> None:
         self.rules = rules
         self.work = work
+        self.quotient = quotient
+        self._holes = {
+            (rule_index, position): _hole_pattern(pattern)
+            for rule_index, rule in enumerate(rules)
+            for position, pattern in enumerate(rule.premises)
+        }
         self._by_form: dict[Form, list[tuple[int, int]]] = {}
         self._any: list[tuple[int, int]] = []
         for rule_index, rule in enumerate(rules):
@@ -1981,13 +2051,37 @@ class _RuleJoins:
         list of tuple of int, int and Bindings
             The rule, the premise and the bindings of each match.
         """
-        form = _form(item)
-        candidates = [*self._by_form.get(form, ()), *self._any] if form else self._any
+        quotient = self.quotient
+        forms = (
+            {_form(member) for member in quotient.tops(item)}
+            if quotient is not None
+            else {_form(item)}
+        )
+        candidates = dict.fromkeys(
+            (
+                *(
+                    candidate
+                    for form in forms
+                    if form is not None
+                    for candidate in self._by_form.get(form, ())
+                ),
+                *self._any,
+            )
+        )
         found: list[tuple[int, int, Bindings]] = []
         for rule_index, position in candidates:
             self.work.matches += 1
-            bindings = match(self.rules[rule_index].premises[position], item)
-            if bindings is not None:
+            pattern = self.rules[rule_index].premises[position]
+            if quotient is None:
+                bindings = match(pattern, item)
+                if bindings is not None:
+                    found.append((rule_index, position, bindings))
+                continue
+            members = quotient.members(self._holes[rule_index, position], item)
+            for ordinal, member in enumerate(members):
+                bindings = match(pattern, member.member)
+                assert bindings is not None
+                bindings[match_variable(position)] = ordinal
                 found.append((rule_index, position, bindings))
         return found
 
@@ -2054,13 +2148,34 @@ class _RuleJoins:
         key = (rule_index, trigger)
         if key not in self._orders:
             rule = self.rules[rule_index]
-            order = _pattern_variables(rule.premises[trigger])
-            for pattern in rule.premises:
-                for name in _pattern_variables(pattern):
+            order = self._variables(rule_index, trigger)
+            for position in range(len(rule.premises)):
+                for name in self._variables(rule_index, position):
                     if name not in order:
                         order.append(name)
             self._orders[key] = tuple(order)
         return self._orders[key]
+
+    def _variables(self, rule_index: int, position: int) -> list[str]:
+        """The variables a premise's matches bind, in order.
+
+        Parameters
+        ----------
+        rule_index : int
+            The rule.
+        position : int
+            The premise.
+
+        Returns
+        -------
+        list of str
+            The pattern's variables, then, under structural laws, the
+            premise's `match_variable`.
+        """
+        names = _pattern_variables(self.rules[rule_index].premises[position])
+        if self.quotient is not None:
+            names.append(match_variable(position))
+        return names
 
     def _trie(
         self, rule_index: int, trigger: int, position: int
@@ -2085,7 +2200,7 @@ class _RuleJoins:
         found = self._tries.get(key)
         if found is None:
             order = self._order(rule_index, trigger)
-            names = set(_pattern_variables(self.rules[rule_index].premises[position]))
+            names = set(self._variables(rule_index, position))
             variables = tuple(name for name in order if name in names)
             root: Trie[HeldValue, Item] = {}
             for item, bindings in self._relations.get((rule_index, position), ()):
@@ -2148,7 +2263,7 @@ def _drain(
     rules: tuple[InferenceRule, ...],
     semiring: ChartSemiring,
     like: torch.Tensor,
-    applications: dict[tuple[int, tuple[Item, ...]], _Application],
+    applications: dict[_ApplicationKey, _Application],
     work: _AgendaWork,
     max_iterations: int,
     joins: _RuleJoins,
@@ -2194,6 +2309,7 @@ def _drain(
                 agenda=agenda,
                 applications=applications,
                 work=work,
+                quotient=joins.quotient,
             )
     while not agenda.empty():
         if work.pops >= max_iterations:
@@ -2228,6 +2344,7 @@ def _drain(
                     agenda=agenda,
                     applications=applications,
                     work=work,
+                    quotient=joins.quotient,
                 )
 
 
@@ -2415,8 +2532,9 @@ def _fire(
     chart: Chart,
     semiring: ChartSemiring,
     agenda: Agenda,
-    applications: dict[tuple[int, tuple[Item, ...]], _Application],
+    applications: dict[_ApplicationKey, _Application],
     work: _AgendaWork,
+    quotient: StructuralQuotient | None = None,
 ) -> None:
     """Push one rule application's increment onto the agenda.
 
@@ -2451,7 +2569,18 @@ def _fire(
         The rule applications seen so far, extended with this one.
     work : _AgendaWork
         The run's counts.
+    quotient : StructuralQuotient or None
+        The structural laws: each antecedent is looked up by its canonical
+        member, the conclusion is stored as one, and the matches the
+        bindings record tell this application from another with the same
+        antecedents.
     """
+    bindings = dict(bindings)
+    matched = tuple(
+        bindings.pop(match_variable(position))
+        for position in range(len(rule.premises))
+        if quotient is not None
+    )
     if rule.side_condition is not None and not rule.side_condition(bindings):
         return
     antecedents: list[Item] = []
@@ -2464,6 +2593,8 @@ def _fire(
             factors.append(update.delta)
             continue
         premise_item = instantiate(premise_pattern, bindings)
+        if quotient is not None:
+            premise_item = quotient.canonical(premise_item)
         antecedents.append(premise_item)
         if i < fixed_idx and premise_item == update.item:
             w = update.old
@@ -2476,7 +2607,9 @@ def _fire(
     conclusion_item = instantiate(rule.conclusion, bindings)
     if rule.canonical is not None:
         conclusion_item = rule.canonical(conclusion_item)
-    key = (rule_index, tuple(antecedents))
+    if quotient is not None:
+        conclusion_item = quotient.canonical(conclusion_item)
+    key = (rule_index, tuple(antecedents), matched)
     if key not in applications:
         applications[key] = _Application(
             rule=rule,
@@ -2553,6 +2686,9 @@ class DeductionSystem(QiecModel):
         own; every result and every application a rule-attached loss
         reads goes through it. ``None`` when the run's items are the
         deduction's.
+    quotient : StructuralQuotient | None
+        The structural laws the run's items are taken modulo, from the
+        views the deduction extends; ``None`` when it extends none.
     """
 
     rules: tuple[InferenceRule, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
@@ -2594,6 +2730,9 @@ class DeductionSystem(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_VALUE
     )
     reveal: ChartReveal | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    quotient: StructuralQuotient | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
@@ -2827,6 +2966,7 @@ class DeductionSystem(QiecModel):
             max_iterations=self.max_iterations,
             chart=chart_inst,
             rule_callback=(_rule_callback if registry is not None else None),
+            quotient=self.quotient,
         )
         # The run's items leave the engine here, read as the deduction's.
         if reveal is not None:

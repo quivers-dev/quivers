@@ -27,6 +27,8 @@ from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, interse
 from quivers.qiec.evaluator import Evaluator
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.rules import (
+    canonical_arguments,
+    judgment_matches,
     Binding,
     Ground,
     Item,
@@ -45,6 +47,7 @@ from quivers.qiec.types import (
     IndexVariable,
 )
 from quivers.qiec.types import index_variables as variables_of
+from quivers.qiec.structural_laws import StructuralMatch
 
 __all__ = [
     "ChartWork",
@@ -431,6 +434,11 @@ class IndexedChart:
         looks premises up one at a time for every rule.
     spend : Callable or None
         A checkpoint for bounded callers during index and join work.
+
+    Under the presentation's structural laws, if it has any, items are
+    interned as canonical members of their classes, every rule is joined
+    by lookups, and an item fills a premise once per distinct match
+    against its class (`quivers.qiec.rules.judgment_matches`).
     """
 
     def __init__(
@@ -448,7 +456,8 @@ class IndexedChart:
         ] = {}
         self._tries_by_family: dict[FamilyId, list[tuple[ConstructorId, int, int]]] = {}
         self._orders: dict[tuple[ConstructorId, int], tuple[str, ...]] = {}
-        self.items = ItemTable()
+        self.quotient = presentation.quotient
+        self.items = ItemTable(self.quotient)
         self._members: dict[FamilyId, list[Item]] = {}
         self._indexes: dict[
             tuple[FamilyId, tuple[int, ...]], dict[tuple[Ground, ...], list[Item]]
@@ -585,20 +594,25 @@ class IndexedChart:
             The binding and the premise items, in premise order.
         """
         premise = rule.premises[trigger]
-        binding: Binding = {}
-        for pattern, value in zip(
-            premise.judgment.arguments, item.arguments, strict=True
-        ):
-            if not match_index(pattern, value, binding):
-                return
         if self.method(rule) == "generic":
+            binding: Binding = {}
+            for pattern, value in zip(
+                premise.judgment.arguments, item.arguments, strict=True
+            ):
+                if not match_index(pattern, value, binding):
+                    return
             yield from self._generic(rule, trigger, item, binding, admitted)
             return
         plan = self.plans[(rule.id, trigger)]
-        chosen: dict[int, Item] = {trigger: item}
-        yield from self._extend(
-            rule, plan.steps, 0, binding, chosen, trigger, item, admitted
-        )
+        for matched, structural in judgment_matches(
+            self.quotient, premise.judgment, item
+        ):
+            chosen: dict[int, Item] = {trigger: item}
+            marks = {trigger: structural}
+            for found, premises, _ in self._extend(
+                rule, plan.steps, 0, matched, chosen, trigger, item, admitted, marks
+            ):
+                yield found, premises
 
     def incoming(
         self, rule: Rule, item: Item, admitted: Callable[[Item], bool]
@@ -621,17 +635,25 @@ class IndexedChart:
         """
         if rule.conclusion.family != item.family:
             return
-        binding: Binding = {}
-        for pattern, value in zip(
-            rule.conclusion.arguments, item.arguments, strict=True
-        ):
-            if not match_index(pattern, value, binding):
-                return
         if self.method(rule) == "generic":
+            binding: Binding = {}
+            for pattern, value in zip(
+                rule.conclusion.arguments, item.arguments, strict=True
+            ):
+                if not match_index(pattern, value, binding):
+                    return
             yield from self._generic(rule, -1, item, binding, admitted)
             return
         plan = self.plans[(rule.id, -1)]
-        yield from self._extend(rule, plan.steps, 0, binding, {}, -1, item, admitted)
+        seen: set[tuple[tuple[Item, ...], tuple[StructuralMatch | None, ...]]] = set()
+        for matched, _ in judgment_matches(self.quotient, rule.conclusion, item):
+            for found, premises, marks in self._extend(
+                rule, plan.steps, 0, matched, {}, -1, item, admitted, {}
+            ):
+                if (premises, marks) in seen:
+                    continue
+                seen.add((premises, marks))
+                yield found, premises
 
     def method(self, rule: Rule) -> Literal["generic", "keyed"]:
         """How this chart joins a rule's premises.
@@ -647,7 +669,7 @@ class IndexedChart:
             ``"generic"`` when the chart runs Generic Join and the rule
             admits it.
         """
-        if self.join == "generic" and generic_joinable(rule):
+        if self.join == "generic" and self.quotient is None and generic_joinable(rule):
             return "generic"
         return "keyed"
 
@@ -879,7 +901,8 @@ class IndexedChart:
         trigger: int,
         item: Item,
         admitted: Callable[[Item], bool],
-    ) -> Iterator[tuple[Binding, tuple[Item, ...]]]:
+        marks: dict[int, StructuralMatch | None],
+    ) -> Iterator[tuple[Binding, tuple[Item, ...], tuple[StructuralMatch | None, ...]]]:
         """Look up the remaining premises one step at a time.
 
         Parameters
@@ -900,11 +923,13 @@ class IndexedChart:
             The trigger's item, or the conclusion.
         admitted : Callable[[Item], bool]
             Whether an item is admitted.
+        marks : dict of int to StructuralMatch or None
+            The structural match of each premise chosen so far.
 
         Yields
         ------
-        tuple of Binding and tuple of Item
-            Complete instances.
+        tuple of Binding, tuple of Item and tuple of StructuralMatch or None
+            Complete instances, with each premise's structural match.
         """
         if depth == len(steps):
             if not self.holds(rule, binding):
@@ -914,17 +939,22 @@ class IndexedChart:
                     evaluate_index(argument, binding)
                     for argument in rule.conclusion.arguments
                 )
+                if self.quotient is not None:
+                    conclusion = canonical_arguments(self.quotient, conclusion)
                 if conclusion != item.arguments:
                     return
             self.work["instances"] += 1
             yield (
                 dict(binding),
                 tuple(chosen[index] for index in range(len(rule.premises))),
+                tuple(marks[index] for index in range(len(rule.premises))),
             )
             return
         step = steps[depth]
         premise = rule.premises[step.premise].judgment
         key = tuple(evaluate_index(premise.arguments[p], binding) for p in step.keyed)
+        if self.quotient is not None:
+            key = canonical_arguments(self.quotient, key)
         for candidate in self.lookup(premise.family, step.keyed, key):
             if self.spend is not None:
                 self.spend()
@@ -933,16 +963,21 @@ class IndexedChart:
                 continue
             if trigger >= 0 and step.premise < trigger and candidate == item:
                 continue
-            extended = dict(binding)
-            if not all(
-                match_index(pattern, value, extended)
-                for pattern, value in zip(
-                    premise.arguments, candidate.arguments, strict=True
-                )
+            for extended, structural in judgment_matches(
+                self.quotient, premise, candidate, binding
             ):
-                continue
-            chosen[step.premise] = candidate
-            yield from self._extend(
-                rule, steps, depth + 1, extended, chosen, trigger, item, admitted
-            )
-            del chosen[step.premise]
+                chosen[step.premise] = candidate
+                marks[step.premise] = structural
+                yield from self._extend(
+                    rule,
+                    steps,
+                    depth + 1,
+                    extended,
+                    chosen,
+                    trigger,
+                    item,
+                    admitted,
+                    marks,
+                )
+                del chosen[step.premise]
+                del marks[step.premise]

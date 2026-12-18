@@ -2320,6 +2320,7 @@ class _DeductionsMixin:
                 analysis.refusals[0].message if analysis.refusals else None
             ),
             presentation=presented.presentation,
+            quotient=presented.chart_quotient(),
             reveal=(
                 lexical_reveal(plan, presented, analysis.entries, productions, _family)
                 if plan is not None

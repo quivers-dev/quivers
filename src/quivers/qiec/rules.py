@@ -37,7 +37,7 @@ from fractions import Fraction
 from math import prod
 from functools import cached_property
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, cast
 from weakref import WeakKeyDictionary
 
 import didactic.api as dx
@@ -80,7 +80,14 @@ from quivers.qiec.kinds import (
 )
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
-from quivers.qiec.structural_laws import StructuralLaws
+from quivers.qiec.structural_laws import (
+    ITEM_ROOT,
+    StructuralLaws,
+    StructuralMatch,
+    StructuralQuotient,
+    item_pattern,
+    quotient_of,
+)
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Local, Value, Var
 from quivers.structural.signature import Signature, Term
 from quivers.qiec.types import (
@@ -376,8 +383,9 @@ class ItemTable:
     its own hash on first hashing.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, quotient: StructuralQuotient | None = None) -> None:
         self._items: dict[tuple[FamilyId, tuple[Ground, ...]], Item] = {}
+        self.quotient = quotient
 
     def intern(self, family: FamilyId, arguments: tuple[Ground, ...]) -> Item:
         """The one item of a family with these arguments.
@@ -387,13 +395,17 @@ class ItemTable:
         family : FamilyId
             The judgment form.
         arguments : tuple of Ground
-            The ground arguments.
+            The ground arguments; under structural laws, any member of
+            their class.
 
         Returns
         -------
         Item
-            The same object for equal family and arguments.
+            The same object for equal family and arguments, or under
+            structural laws for equal family and classes of arguments.
         """
+        if self.quotient is not None:
+            arguments = canonical_arguments(self.quotient, arguments)
         key = (family, arguments)
         item = self._items.get(key)
         if item is None:
@@ -590,6 +602,86 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
             return term.constant + sum(values)
         return prod(values)
     raise MatchError("a shape is not a judgment argument")
+
+
+def canonical_arguments(
+    quotient: StructuralQuotient, arguments: tuple[Ground, ...]
+) -> tuple[Ground, ...]:
+    """The canonical members of the classes of a judgment's arguments.
+
+    Parameters
+    ----------
+    quotient : StructuralQuotient
+        The structural laws.
+    arguments : tuple of Ground
+        The arguments.
+
+    Returns
+    -------
+    tuple of Ground
+        One canonical member per argument.
+    """
+    root = quotient.canonical((ITEM_ROOT, *arguments))
+    assert isinstance(root, tuple)
+    return cast(tuple[Ground, ...], root[1:])
+
+
+def judgment_matches(
+    quotient: StructuralQuotient | None,
+    pattern: Judgment,
+    item: Item,
+    binding: Binding | None = None,
+) -> list[tuple[Binding, StructuralMatch | None]]:
+    """Every match of a judgment pattern against an item.
+
+    Without structural laws an item matches a pattern at most once. Under
+    them it matches once per distinct match against the classes of its
+    arguments (`StructuralQuotient.members`), each binding its variables
+    to canonical members, and two matches with equal bindings are kept
+    apart.
+
+    Parameters
+    ----------
+    quotient : StructuralQuotient or None
+        The structural laws, if any.
+    pattern : Judgment
+        The pattern.
+    item : Item
+        The item.
+    binding : Binding or None
+        Variables already bound; each match must agree with them.
+
+    Returns
+    -------
+    list of tuple of Binding and StructuralMatch or None
+        Each extended binding with its structural match, which is
+        ``None`` without laws.
+    """
+    if pattern.family != item.family:
+        return []
+    if quotient is None:
+        extended = dict(binding or {})
+        if all(
+            match_index(term, value, extended)
+            for term, value in zip(pattern.arguments, item.arguments, strict=True)
+        ):
+            return [(extended, None)]
+        return []
+    found: list[tuple[Binding, StructuralMatch | None]] = []
+    for match in quotient.members(
+        item_pattern(pattern.arguments), (ITEM_ROOT, *item.arguments)
+    ):
+        member = match.member
+        assert isinstance(member, tuple)
+        extended = dict(binding or {})
+        if all(
+            match_index(term, value, extended)
+            for term, value in zip(
+                pattern.arguments, cast(tuple[Ground, ...], member[1:]), strict=True
+            )
+        ):
+            found.append((extended, match))
+    return found
 
 
 def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
@@ -1072,6 +1164,17 @@ class RulePresentation(QiecModel):
     laws: StructuralLaws = dx.field(
         default=StructuralLaws(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+
+    @cached_property
+    def quotient(self) -> StructuralQuotient | None:
+        """The quotient of ground item terms by the presentation's laws.
+
+        Returns
+        -------
+        StructuralQuotient or None
+            The quotient, or ``None`` when the presentation has no laws.
+        """
+        return quotient_of(self.laws)
 
     @dx.model_validator()
     def _validate_record(self) -> None:
@@ -3732,7 +3835,7 @@ class ReferenceInterpretation:
     ) -> None:
         self.presentation = presentation
         self.axioms = tuple(axioms)
-        self.items = ItemTable()
+        self.items = ItemTable(presentation.quotient)
         self.item_limit = item_limit
         self._leaves: dict[Item, list[Derivation]] = {}
         self._instances: dict[Item, list[tuple[Rule, Binding, tuple[Item, ...]]]] = {}
@@ -3810,28 +3913,29 @@ class ReferenceInterpretation:
                     key = (rule.id, tuple(premises))
                     if key in instances:
                         continue
-                    binding = self._bind(rule, premises)
-                    if binding is None:
-                        continue
                     instances.add(key)
-                    arguments = tuple(
-                        evaluate_index(item, binding)
-                        for item in rule.conclusion.arguments
-                    )
-                    conclusion = self.items.intern(rule.conclusion.family, arguments)
-                    self._instances.setdefault(conclusion, []).append(
-                        (rule, binding, tuple(premises))
-                    )
-                    if conclusion not in seen:
-                        seen.add(conclusion)
-                        known.append(conclusion)
-                        changed = True
-                        if len(known) > self.item_limit:
-                            raise RuleError(
-                                f"the system derives more than {self.item_limit} items"
-                            )
+                    for binding in self._bind(rule, premises):
+                        arguments = tuple(
+                            evaluate_index(item, binding)
+                            for item in rule.conclusion.arguments
+                        )
+                        conclusion = self.items.intern(
+                            rule.conclusion.family, arguments
+                        )
+                        self._instances.setdefault(conclusion, []).append(
+                            (rule, binding, tuple(premises))
+                        )
+                        if conclusion not in seen:
+                            seen.add(conclusion)
+                            known.append(conclusion)
+                            changed = True
+                            if len(known) > self.item_limit:
+                                raise RuleError(
+                                    "the system derives more than "
+                                    f"{self.item_limit} items"
+                                )
 
-    def _bind(self, rule: Rule, premises: Sequence[Item]) -> Binding | None:
+    def _bind(self, rule: Rule, premises: Sequence[Item]) -> list[Binding]:
         """Match a rule's premises against items, in order, and check it.
 
         Parameters
@@ -3843,20 +3947,24 @@ class ReferenceInterpretation:
 
         Returns
         -------
-        Binding or None
-            The binding, or ``None`` when the items do not match or the
-            side condition fails.
+        list of Binding
+            One binding per instance whose side condition holds: at most
+            one without structural laws, and one per combination of
+            distinct premise matches under them.
         """
-        binding: Binding = {}
+        quotient = self.presentation.quotient
+        bindings: list[Binding] = [{}]
         for premise, item in zip(rule.premises, premises, strict=True):
-            for pattern, value in zip(
-                premise.judgment.arguments, item.arguments, strict=True
-            ):
-                if not match_index(pattern, value, binding):
-                    return None
-        if rule.side_condition is not None and not self._holds(rule, binding):
-            return None
-        return binding
+            bindings = [
+                extended
+                for binding in bindings
+                for extended, _ in judgment_matches(
+                    quotient, premise.judgment, item, binding
+                )
+            ]
+        if rule.side_condition is None:
+            return bindings
+        return [binding for binding in bindings if self._holds(rule, binding)]
 
     def _holds(self, rule: Rule, binding: Binding) -> bool:
         """Evaluate a rule's side condition by the QIEC evaluator.
