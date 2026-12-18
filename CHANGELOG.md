@@ -12,6 +12,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A `[bootstrap]` pin in `.github/qvr-ci.toml` takes `workspace = true` to provide every member of a pinned workspace repository whose own `qvr-ci.toml` releases the workspace of that name. `qvr ci source` links each `[workspaces]` entry, including one a `qvr-workspace.toml` adds to its members, to the pinned members after checking the entry's publisher and minimum against the pinned release, and refuses a workspace dependency without a pin, a `path` on a workspace pin, a non-boolean `workspace`, and a package two pins provide.
 - Commands of a source check see `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory.
 
+### Fixed
+
+- `qvr build`, and every package command, reports a module the QIEC checker rejects as `qvr: <file>:<line>:<column>: [<code>] <message>` and exits 1. A call whose argument count differs from the declaration of an imported function no longer ends in a Python traceback.
+
 ### Changed
 
 - Package and workspace pages show publication moves, splits, and merges in a structured history under **Dependencies and source**. The disclosure also shows release and republication timestamps. Catalog rows omit past publishers. Community install commands use the verified publisher handle when available.
