@@ -95,6 +95,85 @@ define uses(x : Int) : Int !{} =
     assert as_int(program.run("uses", 5).value) == 10
 
 
+def test_custom_deriving_uses_each_imported_module_private_handler() -> None:
+    template = """family Carrier : Type
+    constructor Unit : Carrier
+
+meta define Verify(d : Desc, instances : Seq[String]) : Seq[SynDecl] !{} =
+    let result : SynDecl = DeclComputation("{answer}", SeqNil, SeqNil, TypeName("Int"), RowClosed(SeqNil), CompReturn(ValueInt({value})))
+    return SeqCons(result, SeqNil)
+
+{deriving}
+
+export define read() : Int !{} =
+    {answer}()
+"""
+    separate = template.replace("{deriving}", "deriving (Verify) for Carrier")
+    attached = template.replace(
+        "family Carrier : Type", "family Carrier : Type deriving (Verify)"
+    ).replace("{deriving}", "")
+    source = """import first as F
+import second as S
+
+export define combined() : Int !{} =
+    let left <- F.read()
+    let right <- S.read()
+    return 10 * left + right
+"""
+    modules = {
+        "first": separate.replace("{answer}", "first_answer").replace("{value}", "3"),
+        "second": attached.replace("{answer}", "second_answer").replace("{value}", "7"),
+    }
+    program = loads(source, modules=modules)
+    assert as_int(program.run("combined").value) == 37
+
+
+def test_builtin_deriving_keeps_meta_prelude_name_in_an_import() -> None:
+    derived = """define Eq() : Int !{} =
+    return 1
+
+family Carrier : Type deriving (Eq)
+    constructor Unit : Carrier
+
+export define equal() : Int !{} =
+    let same <- Carrier.eq(Unit, Unit)
+    if same then
+        return 7
+    else
+        return 0
+"""
+    source = """import derived as D
+
+export define probe() : Int !{} =
+    D.equal()
+"""
+    program = loads(source, modules={"derived": derived})
+    assert as_int(program.run("probe").value) == 7
+
+
+def test_builtin_deriving_ignores_ambiguous_runtime_imports() -> None:
+    source = """import first as F
+import second as S
+open F
+open S
+
+family Carrier : Type deriving (Eq)
+    constructor Unit : Carrier
+
+export define probe() : Int !{} =
+    let same <- Carrier.eq(Unit, Unit)
+    if same then
+        return 7
+    else
+        return 0
+"""
+    provider = """export define Eq() : Int !{} =
+    return 1
+"""
+    program = loads(source, modules={"first": provider, "second": provider})
+    assert as_int(program.run("probe").value) == 7
+
+
 SIGNATURES = """export signature WorldModel
     define weight(n : Int) : Real !{}
 

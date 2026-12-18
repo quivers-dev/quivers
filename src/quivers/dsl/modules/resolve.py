@@ -473,6 +473,13 @@ def _split_remainder(
 
 
 def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    if occurrence.parent_kind == "deriving_class" and occurrence.field == "name":
+        # A bare built-in class belongs to the meta prelude even when
+        # the run-time module also uses its name.
+        from quivers.dsl.meta.library import meta_library
+
+        if occurrence.text in meta_library().computations:
+            return None
     segments = occurrence.segments
     spans = _segment_spans(occurrence.start, occurrence.text)
     base = Resolution(

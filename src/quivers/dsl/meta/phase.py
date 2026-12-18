@@ -114,7 +114,12 @@ from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructo
 from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
-from quivers.qiec.names import MODULE_SEPARATOR, member_name, source_spelling
+from quivers.qiec.names import (
+    MODULE_SEPARATOR,
+    local_segment,
+    member_name,
+    source_spelling,
+)
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.terms import (
     Bind,
@@ -1566,6 +1571,7 @@ class _MetaPhase:
         line, col = request.line, request.col
         target = self._target_family(request, families)
         shown = request.shown or source_spelling(target)
+        shown_class = source_spelling(request.item.name)
         family, constructors = families.families[target]
         instance = member_name(target, _method(request.item.name))
         if instance in families.computations or any(
@@ -1573,7 +1579,7 @@ class _MetaPhase:
             for statement in self.runtime
         ):
             raise self._fail(
-                f"deriving {request.item.name} for {shown} refused: {shown} "
+                f"deriving {shown_class} for {shown} refused: {shown} "
                 f"already has the instance "
                 f"{member_name(shown, _method(request.item.name))}",
                 code="qiec-deriving",
@@ -1629,7 +1635,7 @@ class _MetaPhase:
             code="qiec-deriving",
             line=line,
             col=col,
-            subject=f"deriving {request.item.name} for {shown}",
+            subject=f"deriving {shown_class} for {shown}",
         )
         handler = self.meta_computations[request.item.name]
         present = set(available)
@@ -2130,7 +2136,7 @@ def _method(class_name: str) -> str:
     str
         ``eq``, ``pretty_print``.
     """
-    return _CAMEL.sub("_", class_name).lower()
+    return _CAMEL.sub("_", local_segment(class_name)).lower()
 
 
 def _nodes(root: HeldValue) -> Iterable[HeldValue]:

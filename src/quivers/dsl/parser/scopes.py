@@ -273,7 +273,6 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("free_residuated_arg", "op"),
         ("equation_decl", "name"),
         ("judgment_rule", "name"),
-        ("deriving_class", "name"),
         ("deduction_rule", "name"),
         # A schema's instantiation, its constraints, and its slash spines
         # speak the deduction's private language of rules and parameters.
@@ -408,6 +407,7 @@ OTHER_REFERENCE_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("decoder_decl", "sig_args"),
         ("decoder_decl", "signature"),
         ("deriving_class", "morphisms"),
+        ("deriving_class", "name"),
         ("deriving_decl", "family"),
         ("discrete_constructor", "cardinality"),
         ("effect_law_owner_decl", "owner"),
