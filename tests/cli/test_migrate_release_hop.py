@@ -436,7 +436,7 @@ def test_core_hop_follows_the_identity_registry_release() -> None:
     assert ("v0.88.0", "v0.89.0") in IDENTITY_PAIRS
     assert ("v0.89.0", "v0.90.0") not in IDENTITY_PAIRS
     assert ("v0.90.0", "v0.91.0") in IDENTITY_PAIRS
-    assert ("v0.91.0", "HEAD") in IDENTITY_PAIRS
+    assert ("v0.91.0", "HEAD") not in IDENTITY_PAIRS
 
 
 def test_positive_support_preserves_released_names_and_adds_a_recipe() -> None:

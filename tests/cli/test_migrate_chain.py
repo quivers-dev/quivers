@@ -1054,7 +1054,8 @@ def test_v078_frozen_grammar_keeps_local_tensor_and_postfix_at_head() -> None:
     assert ("v0.88.0", "v0.89.0") in IDENTITY_PAIRS
     assert ("v0.89.0", "v0.90.0") not in IDENTITY_PAIRS
     assert ("v0.90.0", "v0.91.0") in IDENTITY_PAIRS
-    assert ("v0.91.0", "HEAD") in IDENTITY_PAIRS
+    # the open hop carries the structural-views feature
+    assert ("v0.91.0", "HEAD") not in IDENTITY_PAIRS
     assert _manifest.snapshot_for("v0.91.0") == "v0.90.0"
     assert commit_id("v0.91.0") == commit_id("v0.90.0")
     assert compose_migration("v0.90.0", "v0.91.0")(source) == source
