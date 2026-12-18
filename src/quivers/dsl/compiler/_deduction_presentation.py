@@ -77,6 +77,7 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
     position_slots,
 )
+from quivers.dsl.compiler._deduction_productions import render_pattern
 from quivers.dsl.compiler._deduction_terms import atom_term, variable_term
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
@@ -663,8 +664,15 @@ class _Reader:
                 )
             return _Read(kind="variable", name=expr.name, position=position)
         if position and not (isinstance(expr, TypeName) and expr.name.isdigit()):
+            owner = (
+                f"rule {node.name!r}"
+                if isinstance(node, SequentRule)
+                else "a lexicon category"
+            )
             self.fail(
-                f"{node.name!r} requires a natural number in a position slot", node
+                f"{owner} puts {render_pattern(expr)!r} in a chart position slot, "
+                "which takes a position variable or a natural number",
+                node,
             )
         if isinstance(expr, TypeName):
             if expr.name.isdigit() and position:
