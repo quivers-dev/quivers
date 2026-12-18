@@ -21,13 +21,23 @@ a repository from its configuration, ``.github/qvr-ci.toml``::
     commit = "<40 hex digits>"
     path = "packages/grammar"             # where its qvr.toml is; default "."
 
+    [bootstrap.timeseries]                # a workspace checked from source
+    repository = "quivers-dev/timeseries"
+    commit = "<40 hex digits>"
+    workspace = true                      # every member of the pinned workspace
+
     [layout]
     directory = "packages"                # where workspace members live
     private = "examples"                  # unpublished literate modules
 
     [source]
-    packages = ["examples/proof_ports"]   # further packages checked from source
+    packages = [".", "examples/proof_ports"]  # further packages checked from source
     environment = { HF_HUB_OFFLINE = "1" }
+
+A workspace whose root directory is also a package lists ``.`` among the
+further packages: the root package is then checked from source like any
+other further package, locked as itself rather than as the workspace, and
+never published.
 
     [checks]
     workflow = "check.yml"
@@ -52,6 +62,7 @@ Every refusal raises `CiError`, whose message says what to change.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -61,13 +72,14 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date, datetime, time
 from pathlib import Path
 
 import didactic.api as dx
 import tomlkit
 
+from quivers.dsl.modules.loader import MODULE_SUFFIXES
 from quivers.packages import atindex
 from quivers.packages._grant_requests import request_grant
 from quivers.packages._workspace_release import publish_workspace
@@ -85,7 +97,10 @@ from quivers.packages.manifest import (
     EXAMPLES_DIRECTORY,
     Manifest,
     ManifestError,
+    WorkspaceDependency,
     parse_manifest,
+    read_workspace_manifest,
+    with_member_workspaces,
 )
 from quivers.packages.release import (
     ReleaseError,
@@ -100,6 +115,9 @@ CONFIG_PATH = Path(".github") / "qvr-ci.toml"
 
 WORKSPACE_MANIFEST = "qvr-workspace.toml"
 """The file that makes a repository root a workspace."""
+
+PACKAGES_VARIABLE = "QVR_CI_PACKAGES"
+"""The variable through which a source check's commands find every staged package."""
 
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -153,22 +171,35 @@ class CiError(ValueError):
 class BootstrapPin(dx.Model):
     """A dependency checked from a reviewed commit instead of a release.
 
+    A package pin provides one package, the directory ``path`` of the
+    checkout. A workspace pin provides every member of a workspace
+    repository that ``qvr ci`` checks: the checkout's root holds
+    ``qvr-workspace.toml`` and ``.github/qvr-ci.toml``, whose
+    ``[release].workspace`` is the pin's name. A manifest's ``[workspaces]``
+    entry on that workspace is checked against the pinned configuration's
+    publisher and version, then linked as one path dependency per member.
+
     Attributes
     ----------
     name : str
-        The package's name; the manifest at ``path`` must name it.
+        The package's name, which the manifest at ``path`` must give; for a
+        workspace pin, the workspace's name.
     repository : str
         A GitHub slug (``owner/repo``) or a git URL.
     commit : str
         The reviewed commit, forty hexadecimal digits.
     path : str
-        The package directory in the repository, ``.`` for its root.
+        The package directory in the repository, ``.`` for its root; always
+        ``.`` for a workspace pin.
+    workspace : bool
+        Whether the pin provides a whole workspace rather than one package.
     """
 
     name: str
     repository: str
     commit: str
     path: str = "."
+    workspace: bool = False
 
     def url(self) -> str:
         """The repository's git URL.
@@ -527,10 +558,18 @@ def read_config(root: Path) -> CiConfig:
     pins: list[BootstrapPin] = []
     for name, value in _table(document.get("bootstrap"), "[bootstrap]").items():
         table = _table(value, f"{where} [bootstrap.{name}]")
-        unknown = set(table) - {"repository", "commit", "path"}
+        unknown = set(table) - {"repository", "commit", "path", "workspace"}
         if unknown:
             raise CiError(
                 f"{where} [bootstrap.{name}] has unknown keys: {', '.join(sorted(unknown))}"
+            )
+        whole = table.get("workspace", False)
+        if not isinstance(whole, bool):
+            raise CiError(f"{where} [bootstrap.{name}].workspace must be true or false")
+        if whole and "path" in table:
+            raise CiError(
+                f"{where} [bootstrap.{name}] pins a workspace, which is read from "
+                "the root of its repository; remove path"
             )
         pin = BootstrapPin(
             name=name,
@@ -540,6 +579,7 @@ def read_config(root: Path) -> CiConfig:
                 _text(table, "path", f"[bootstrap.{name}]", default="."),
                 f"[bootstrap.{name}].path",
             ),
+            workspace=whole,
         )
         if not _NAME.fullmatch(name):
             raise CiError(f"{where}: invalid bootstrap package name {name!r}")
@@ -778,6 +818,13 @@ def _manifest(directory: Path) -> TomlTable:
     return _read_toml(directory / "qvr.toml")
 
 
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError as error:
+        raise CiError(f"{path} does not exist") from error
+
+
 def _package_table(manifest: TomlTable, where: str) -> TomlTable:
     return _table(manifest.get("package"), f"{where} [package]")
 
@@ -992,6 +1039,12 @@ def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
     config : CiConfig
         Its configuration.
 
+    Every further package's manifest must parse as a build reads it. A
+    source check tests the module files its package owns, those whose
+    nearest ``qvr.toml`` is the package's, so a package directory that holds
+    another package's module files (a workspace whose root is also a
+    package holds every member) needs that package checked as well.
+
     Returns
     -------
     tuple[str, ...]
@@ -1000,17 +1053,105 @@ def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
     Raises
     ------
     CiError
-        If a member or further package is malformed.
+        If a member or further package is malformed, a further package
+        repeats a source check, or a module file below a checked package
+        belongs to a package no source check runs.
     """
+    root = root.resolve()
     members = ordered_members(member_manifests(root, config), config.release.publisher)
     names = [member.name for member in members]
+    directories = {(root / member.path).resolve() for member in members}
     for relative in config.source.packages:
-        package = _package_table(_manifest(root / relative), relative)
-        name = _text(package, "name", relative)
-        if name in names:
-            raise CiError(f"[source].packages repeats the package {name}")
-        names.append(name)
+        directory = (root / relative).resolve()
+        path = directory / "qvr.toml"
+        try:
+            manifest = parse_manifest(_read_text(path), where=str(path))
+        except ManifestError as error:
+            raise CiError(str(error)) from error
+        if manifest.name in names:
+            raise CiError(
+                f"[source].packages lists {relative}, whose package {manifest.name} "
+                "is already a source check"
+            )
+        names.append(manifest.name)
+        directories.add(directory)
+    unchecked = sorted(
+        {
+            owner.relative_to(root).as_posix()
+            for directory in directories
+            for file in _module_files(directory, directories.__contains__)
+            if (owner := _owner(file, directory)) not in directories
+        }
+    )
+    if unchecked:
+        raise CiError(
+            "module files below a checked package belong to packages no source "
+            f"check runs: {', '.join(unchecked)}; list each in [source].packages"
+        )
     return tuple(names)
+
+
+def _ignored(name: str) -> bool:
+    return any(fnmatch.fnmatch(name, pattern) for pattern in _STAGING_IGNORED)
+
+
+def _module_files(directory: Path, stop: Callable[[Path], bool]) -> Iterator[Path]:
+    """The module files below a directory, outside ignored and stopping directories.
+
+    Parameters
+    ----------
+    directory : Path
+        The directory to walk.
+    stop : Callable[[Path], bool]
+        Whether the walk leaves out a directory below the one walked.
+
+    Yields
+    ------
+    Path
+        Each ``.qvr`` or ``.qvr.md`` file, in sorted walk order.
+    """
+    for current, children, names in directory.walk():
+        children[:] = sorted(
+            child
+            for child in children
+            if not _ignored(child) and not stop(current / child)
+        )
+        for name in sorted(names):
+            if name.endswith(MODULE_SUFFIXES) and (current / name).is_file():
+                yield current / name
+
+
+def _owner(file: Path, top: Path) -> Path:
+    """The nearest directory holding ``qvr.toml`` at or above a file, up to ``top``."""
+    current = file.parent
+    while current != top and not (current / "qvr.toml").is_file():
+        current = current.parent
+    return current
+
+
+def package_modules(directory: Path) -> tuple[Path, ...]:
+    """The module files a package owns: those whose nearest ``qvr.toml`` is its own.
+
+    The walk leaves out the directories a source stage leaves out (``.qvr``
+    caches, virtual environments, and the like) and every directory below
+    the package that holds a ``qvr.toml`` of its own.
+
+    Parameters
+    ----------
+    directory : Path
+        The package's directory.
+
+    Returns
+    -------
+    tuple[Path, ...]
+        The files, relative to the directory, in sorted walk order.
+    """
+    return tuple(
+        file.relative_to(directory)
+        for file in _module_files(
+            directory, lambda below: (below / "qvr.toml").is_file()
+        )
+    )
 
 
 def layout(
@@ -1187,16 +1328,121 @@ def _fetch_pin(url: str, commit: str, directory: Path) -> None:
     _git(directory, "checkout", "--quiet", "--detach", commit)
 
 
+class PinnedWorkspace(dx.Model):
+    """A workspace a ``[bootstrap]`` pin provides, as its own configuration names it.
+
+    Attributes
+    ----------
+    name : str
+        The workspace's name, the pinned ``[release].workspace``.
+    publisher : str
+        The pinned ``[release].publisher`` DID.
+    handle : str
+        The pinned ``[release].handle``, or empty.
+    version : str
+        The pinned workspace release version, ``[release].version``.
+    members : tuple[str, ...]
+        The member packages, in the order its ``qvr-workspace.toml`` lists
+        them.
+    """
+
+    name: str
+    publisher: str
+    handle: str
+    version: str
+    members: tuple[str, ...]
+
+
+def _pinned_package(pin: BootstrapPin, checkout: Path) -> Path:
+    directory = (checkout / pin.path).resolve()
+    if not directory.is_relative_to(checkout) or not (directory / "qvr.toml").is_file():
+        raise CiError(
+            f"[bootstrap.{pin.name}].path {pin.path!r} has no qvr.toml at "
+            f"{pin.repository} {pin.commit[:12]}"
+        )
+    found = _text(
+        _package_table(_manifest(directory), str(directory)), "name", pin.name
+    )
+    if found != pin.name:
+        raise CiError(
+            f"the bootstrap pin for {pin.name} names another package: "
+            f"{pin.path!r} at {pin.repository} {pin.commit[:12]} is {found}"
+        )
+    return directory
+
+
+def _pinned_workspace(
+    pin: BootstrapPin, checkout: Path
+) -> tuple[PinnedWorkspace, dict[str, Path]]:
+    where = f"[bootstrap.{pin.name}] at {pin.repository} {pin.commit[:12]}"
+    if not (checkout / WORKSPACE_MANIFEST).is_file():
+        raise CiError(f"{where} pins a workspace, but has no root {WORKSPACE_MANIFEST}")
+    try:
+        settings = read_config(checkout).release
+    except CiError as error:
+        raise CiError(f"{where}: {error}") from error
+    if settings.workspace != pin.name:
+        raise CiError(
+            f"the bootstrap pin for {pin.name} names another workspace: {where} "
+            f"releases {settings.workspace}"
+        )
+    try:
+        listed = read_workspace_manifest(checkout)
+    except ManifestError as error:
+        raise CiError(f"{where}: {error}") from error
+    members: dict[str, Path] = {}
+    for relative in listed.members:
+        directory = (checkout / relative).resolve()
+        if not directory.is_relative_to(checkout):
+            raise CiError(f"{where} lists a member outside the repository: {relative}")
+        name = _text(_package_table(_manifest(directory), relative), "name", relative)
+        if name in members:
+            raise CiError(f"{where} lists {name} twice")
+        members[name] = directory
+    return (
+        PinnedWorkspace(
+            name=settings.workspace,
+            publisher=settings.publisher,
+            handle=settings.handle,
+            version=settings.version,
+            members=tuple(members),
+        ),
+        members,
+    )
+
+
+def _workspace_requirements(
+    directory: Path, text: str
+) -> tuple[WorkspaceDependency, ...]:
+    """A package's ``[workspaces]`` entries, with those its workspace manifest adds."""
+    where = str(directory / "qvr.toml")
+    try:
+        return with_member_workspaces(
+            parse_manifest(text, where=where), directory
+        ).workspaces
+    except ManifestError as error:
+        raise CiError(str(error)) from error
+
+
 def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
     """Copy the repository so every dependency is a reviewed path dependency.
 
     The copy leaves out ``.git``, ``.qvr``, ``qvr.lock``, virtual
     environments, and caches. Each bootstrap pin is fetched once per
-    repository and commit, and its package is the directory ``path`` of that
-    checkout, whose manifest must name the pin. Every dependency of every
-    member, further package, and pinned package is then rewritten to a path
-    dependency on a sibling or a pin, whose version must satisfy the
-    declared minimum.
+    repository and commit. A package pin's package is the directory ``path``
+    of that checkout, whose manifest must name the pin; a workspace pin's
+    packages are the members of the workspace at the checkout's root, whose
+    ``qvr-ci.toml`` must release the workspace the pin names. No two pins,
+    and no pin and the repository, may provide one package.
+
+    Every dependency of every member, further package, and pinned package
+    reached from them is then rewritten to a path dependency on a sibling or
+    a pinned package, whose version must satisfy the declared minimum. Every
+    ``[workspaces]`` entry, the package's own or one its workspace manifest
+    adds, must name a pinned workspace by its publisher, with a minimum its
+    pinned version satisfies, and becomes one path dependency per member;
+    the entries are then removed from the staged manifests and workspace
+    manifests, so no build resolves a workspace from the network.
 
     Parameters
     ----------
@@ -1215,8 +1461,9 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
     Raises
     ------
     CiError
-        If a pin names another package, a pin is unused, a dependency has no
-        sibling or pin, or a minimum is unsatisfied.
+        If a pin names another package or workspace, two sources provide one
+        package, a pin is unused, a dependency or workspace dependency has
+        no sibling or pin, or a minimum or publisher is unsatisfied.
     """
     members = member_manifests(root, config)
     name = members[0].name if not config.workspace else "source"
@@ -1234,37 +1481,32 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
         packages[package] = directory
         checked.append(package)
     checkouts: dict[tuple[str, str], Path] = {}
-    pinned: set[str] = set()
+    provider: dict[str, str] = {}
+    workspaces: dict[str, PinnedWorkspace] = {}
     for pin in config.bootstrap:
-        if pin.name in packages:
-            raise CiError(
-                f"[bootstrap.{pin.name}] pins a package this repository holds; "
-                "siblings are linked from the repository itself"
-            )
         key = (pin.url(), pin.commit)
         if key not in checkouts:
             checkouts[key] = stage / "pins" / str(len(checkouts))
             _fetch_pin(*key, checkouts[key])
         checkout = checkouts[key].resolve()
-        directory = (checkout / pin.path).resolve()
-        if (
-            not directory.is_relative_to(checkout)
-            or not (directory / "qvr.toml").is_file()
-        ):
-            raise CiError(
-                f"[bootstrap.{pin.name}].path {pin.path!r} has no qvr.toml at "
-                f"{pin.repository} {pin.commit[:12]}"
-            )
-        found = _text(
-            _package_table(_manifest(directory), str(directory)), "name", pin.name
-        )
-        if found != pin.name:
-            raise CiError(
-                f"the bootstrap pin for {pin.name} names another package: "
-                f"{pin.path!r} at {pin.repository} {pin.commit[:12]} is {found}"
-            )
-        packages[pin.name] = directory
-        pinned.add(pin.name)
+        if pin.workspace:
+            pinned, provided = _pinned_workspace(pin, checkout)
+            workspaces[pin.name] = pinned
+        else:
+            provided = {pin.name: _pinned_package(pin, checkout)}
+        for package, directory in provided.items():
+            if package in provider:
+                raise CiError(
+                    f"[bootstrap.{provider[package]}] and [bootstrap.{pin.name}] "
+                    f"both provide {package}; pin each package once"
+                )
+            if package in packages:
+                raise CiError(
+                    f"[bootstrap.{pin.name}] pins {package}, a package this "
+                    "repository holds; siblings are linked from the repository itself"
+                )
+            packages[package] = directory
+            provider[package] = pin.name
     reached: set[str] = set()
     frontier = list(checked)
     while frontier:
@@ -1272,60 +1514,138 @@ def stage_sources(root: Path, config: CiConfig, stage: Path) -> dict[str, Path]:
         if current in reached:
             continue
         reached.add(current)
-        directory = packages[current]
-        path = directory / "qvr.toml"
-        text = path.read_text(encoding="utf-8")
-        document = tomlkit.parse(text)
-        declared = _table(
-            tomllib.loads(text).get("dependencies"), f"{path} [dependencies]"
-        )
-        for dependency, declaration in declared.items():
-            target = packages.get(dependency)
-            if target is None:
-                raise CiError(
-                    f"{current} depends on {dependency}, which is neither a "
-                    "package of this repository nor a [bootstrap] pin"
-                )
-            minimum_text = (
-                declaration
-                if isinstance(declaration, str)
-                else _table(declaration, f"{current}/{dependency}").get("version")
-            )
-            if isinstance(minimum_text, str):
-                minimum = _version(minimum_text, f"{current}/{dependency}")
-                actual = Version.parse(
-                    _text(
-                        _package_table(_manifest(target), dependency),
-                        "version",
-                        dependency,
-                    )
-                )
-                if not minimum.compatible(actual) or actual.key() < minimum.key():
-                    raise CiError(
-                        f"{current}/{dependency} requires {minimum.render()}, which "
-                        f"the {'pinned' if dependency in pinned else 'sibling'} "
-                        f"version {actual.render()} does not satisfy"
-                    )
-            dependencies = document["dependencies"]
-            assert isinstance(dependencies, dict)
-            linked = tomlkit.inline_table()
-            linked["path"] = Path(os.path.relpath(target, directory)).as_posix()
-            dependencies[dependency] = linked
-            frontier.append(dependency)
-        path.write_text(tomlkit.dumps(document), encoding="utf-8")
-    unused = sorted(pinned - reached)
+        frontier.extend(_link(current, packages, provider, workspaces))
+    for directory in (copy, *checkouts.values()):
+        path = directory / WORKSPACE_MANIFEST
+        if not path.is_file():
+            continue
+        document = tomlkit.parse(path.read_text(encoding="utf-8"))
+        if "workspaces" in document:
+            del document["workspaces"]
+            path.write_text(tomlkit.dumps(document), encoding="utf-8")
+    used = {provider[package] for package in reached if package in provider}
+    unused = sorted({pin.name for pin in config.bootstrap} - used)
     if unused:
         raise CiError(f"remove the unused bootstrap pins: {', '.join(unused)}")
     return packages
 
 
-def check_package(directory: Path, config: CiConfig) -> None:
+def _link(
+    current: str,
+    packages: Mapping[str, Path],
+    provider: Mapping[str, str],
+    workspaces: Mapping[str, PinnedWorkspace],
+) -> list[str]:
+    """Rewrite one staged package's dependencies as path dependencies.
+
+    Parameters
+    ----------
+    current : str
+        The package.
+    packages : Mapping[str, Path]
+        Every staged package's directory, by name.
+    provider : Mapping[str, str]
+        The pin providing each pinned package.
+    workspaces : Mapping[str, PinnedWorkspace]
+        The pinned workspaces, by name.
+
+    Returns
+    -------
+    list[str]
+        The packages it now depends on.
+
+    Raises
+    ------
+    CiError
+        If a dependency has no sibling or pin, a workspace dependency no
+        workspace pin, or a minimum or publisher is unsatisfied.
+    """
+    directory = packages[current]
+    path = directory / "qvr.toml"
+    text = path.read_text(encoding="utf-8")
+    links: dict[str, Path] = {}
+    declared = _table(tomllib.loads(text).get("dependencies"), f"{path} [dependencies]")
+    for dependency, declaration in declared.items():
+        target = packages.get(dependency)
+        if target is None:
+            raise CiError(
+                f"{current} depends on {dependency}, which is neither a "
+                "package of this repository nor a [bootstrap] pin"
+            )
+        minimum_text = (
+            declaration
+            if isinstance(declaration, str)
+            else _table(declaration, f"{current}/{dependency}").get("version")
+        )
+        if isinstance(minimum_text, str):
+            minimum = _version(minimum_text, f"{current}/{dependency}")
+            actual = Version.parse(
+                _text(
+                    _package_table(_manifest(target), dependency), "version", dependency
+                )
+            )
+            if not minimum.compatible(actual) or actual.key() < minimum.key():
+                raise CiError(
+                    f"{current}/{dependency} requires {minimum.render()}, which "
+                    f"the {'pinned' if dependency in provider else 'sibling'} "
+                    f"version {actual.render()} does not satisfy"
+                )
+        links[dependency] = target
+    for requirement in _workspace_requirements(directory, text):
+        pinned = workspaces.get(requirement.name)
+        if pinned is None:
+            raise CiError(
+                f"{current} depends on the workspace {requirement.reference()}, "
+                f"which no [bootstrap.{requirement.name}] workspace pin provides"
+            )
+        if requirement.publisher not in {pinned.publisher, pinned.handle} - {""}:
+            raise CiError(
+                f"{current} depends on the workspace {requirement.reference()}, but "
+                f"the workspace [bootstrap.{pinned.name}] pins is released by "
+                f"{pinned.publisher}"
+            )
+        actual = Version.parse(pinned.version)
+        if (
+            not requirement.minimum.compatible(actual)
+            or actual.key() < requirement.minimum.key()
+        ):
+            raise CiError(
+                f"{current} requires the workspace {requirement.reference()} "
+                f"{requirement.minimum.render()}, which the pinned version "
+                f"{actual.render()} does not satisfy"
+            )
+        for member in pinned.members:
+            links.setdefault(member, packages[member])
+    document = tomlkit.parse(text)
+    if links:
+        if "dependencies" not in document:
+            document["dependencies"] = tomlkit.table()
+        dependencies = document["dependencies"]
+        assert isinstance(dependencies, dict)
+        for dependency, target in links.items():
+            linked = tomlkit.inline_table()
+            linked["path"] = Path(os.path.relpath(target, directory)).as_posix()
+            dependencies[dependency] = linked
+    if "workspaces" in document:
+        del document["workspaces"]
+    path.write_text(tomlkit.dumps(document), encoding="utf-8")
+    return list(links)
+
+
+def check_package(
+    directory: Path, config: CiConfig, packages: Mapping[str, Path]
+) -> None:
     """Lock, fetch, build offline, and test one staged package.
 
-    Runs ``qvr lock``, ``qvr fetch``, ``qvr build --offline``,
-    ``qvr test --no-cache .``, and ``python -m pytest -q checks`` when the
-    package has a ``checks`` directory; the build and the tests run with git
-    transports disabled, so they read only what the lock fetched.
+    Runs ``qvr lock``, ``qvr fetch``, and ``qvr build --offline`` with
+    ``--package .``, so a package at a workspace's root is locked as itself
+    rather than as the workspace's members; then ``qvr test --no-cache``
+    over the module files the package owns (`package_modules`), when it owns
+    any, and ``python -m pytest -q checks`` when the package has a
+    ``checks`` directory. The build and the tests run with git transports
+    disabled, so they read only what the lock fetched. Every command sees
+    ``QVR_CI_PACKAGES``, a JSON object mapping each staged package's name to
+    its directory, so a check can find a sibling or a pinned package.
 
     Parameters
     ----------
@@ -1333,6 +1653,8 @@ def check_package(directory: Path, config: CiConfig) -> None:
         The staged package.
     config : CiConfig
         The configuration, whose ``[source].environment`` is set.
+    packages : Mapping[str, Path]
+        Every staged package's directory, by name.
 
     Raises
     ------
@@ -1343,12 +1665,21 @@ def check_package(directory: Path, config: CiConfig) -> None:
         **os.environ,
         **config.source.environment,
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        PACKAGES_VARIABLE: json.dumps(
+            {name: str(path) for name, path in sorted(packages.items())}
+        ),
     }
     offline = {**environment, "GIT_ALLOW_PROTOCOL": ""}
-    run_command(_qvr("lock"), directory, environment)
-    run_command(_qvr("fetch"), directory, environment)
-    run_command(_qvr("build", "--offline"), directory, offline)
-    run_command(_qvr("test", "--no-cache", "."), directory, offline)
+    run_command(_qvr("lock", "--package", "."), directory, environment)
+    run_command(_qvr("fetch", "--package", "."), directory, environment)
+    run_command(_qvr("build", "--offline", "--package", "."), directory, offline)
+    modules = package_modules(directory)
+    if modules:
+        run_command(
+            _qvr("test", "--no-cache", *(path.as_posix() for path in modules)),
+            directory,
+            offline,
+        )
     if (directory / "checks").is_dir():
         run_command(
             [sys.executable, "-m", "pytest", "-q", "checks"], directory, offline
@@ -1406,7 +1737,7 @@ def _source(
     packages = stage_sources(root, config, stage)
     for name in selected:
         print(f"checking {name} from source", flush=True)
-        check_package(packages[name], config)
+        check_package(packages[name], config, packages)
     return selected
 
 
