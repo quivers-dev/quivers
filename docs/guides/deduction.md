@@ -161,6 +161,32 @@ nothing. The weights belong to the extending deduction, so two grammars extendin
 learn apart, and a signature or lexicon module that weighs its own rules or entries cannot also
 be weighed by a mode.
 
+### Structures modulo equations
+
+Substructural calculi differ in which structures they identify: the
+[Lambek calculus](https://en.wikipedia.org/wiki/Lambek_calculus) NL identifies none, NLP
+adds exchange, L adds associativity, and LP has both. Rather than writing each identification as
+a rule, which would make it a weighted derivation step and close a cycle, a deduction can take its
+items modulo the equations of a [theory](../reference/qvr/theories.md). A view sends the
+theory's structure operation to an item template, and extending the view names the laws once:
+
+```text
+view plain_lp : LP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+deduction Proofs[W = std.semiring.LogProb] : Word -> Word [start=goal]
+    extends Sequents, plain_lp
+```
+
+The search, the weights and the finite certificates then read the same declaration. The chart
+keeps one entry per class of structures, a swap and its inverse add nothing, and two occurrences
+of one category in a structure still count as two. A certificate lists each law a rule
+application uses, and the checker replays it. Laws must be permutative, which admits exchange and
+associativity and refuses unit laws, and an interpretation of the proofs must respect every law
+or is refused with the law it does not respect
+([Structural laws](../reference/qvr/composable-deductions.md#structural-laws)).
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a
