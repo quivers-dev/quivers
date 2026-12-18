@@ -87,6 +87,7 @@ from quivers.qiec.foreign import (
     StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionWitness,
     TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
@@ -756,6 +757,16 @@ class CoreRuntimeProvider(QiecModel):
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
                 module.constructors,
+            )
+        if isinstance(semantics, DeductionWitness):
+            from quivers.qiec._deduction_witness import witness_handler
+
+            return witness_handler(
+                definition,
+                self._single_clause(definition, ResumptionGrade.LINEAR),
+                semantics,
+                module.constructors,
+                module.module,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
             return deduction_boolean_outcomes_handler(

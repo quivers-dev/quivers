@@ -75,7 +75,9 @@ if TYPE_CHECKING:
     from quivers.qiec.module import NamedComputation
 
 
-def declare_chart(elaborator: _Elaborator, system: _System) -> None:
+def declare_chart(
+    elaborator: _Elaborator, system: _System, *, facts_only: bool = False
+) -> None:
     """Declare a recursive list of item-weight entries.
 
     Parameters
@@ -84,9 +86,13 @@ def declare_chart(elaborator: _Elaborator, system: _System) -> None:
         The module builder and declaration registry.
     system : _System
         The deduction whose item and weight types label entries.
+    facts_only : bool
+        Declare the public weighted fact list for a witness query.
     """
-    layouts = (("Chart", "chart", (FieldDef(name="count", type=INT),)),)
-    if system.entries:
+    layouts = (
+        () if facts_only else (("Chart", "chart", (FieldDef(name="count", type=INT),)),)
+    )
+    if facts_only or system.entries:
         layouts += (("WeightedItems", "weighted", ()),)
     for name, prefix, count_fields in layouts:
         name = system.name(name)

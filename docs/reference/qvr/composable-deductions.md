@@ -149,6 +149,53 @@ weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
 with only lexical axioms. Learned weights in rules or lexical entries add
 the deduction's `Param` instance to the query's effect row.
 
+## Finite Boolean witnesses
+
+A checked Boolean deduction `D` over ordinary unit rules can prove a ground
+`D.Item` from its rules and input occurrences. Use `D.weighted_cons(item, truth,
+tail)` and `D.weighted_nil` to build the `D.WeightedItems` input. Only true rows
+are available as facts. A row's zero-based position includes any preceding false
+rows. The witness operations accept auxiliary judgments and span judgments as
+goals.
+
+| Computation | Argument order |
+| --- | --- |
+| `D.witness` | Facts, goal, positive item limit, positive work limit |
+| `D.check_certificate` | Facts, goal, certificate |
+| `D.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
+
+On a lexical deduction, pass the sentence tensor first to `D.witness` and
+`D.check_certificate`. The static lexicon contributes one occurrence for each
+entry matching a token at its position. `D.check_step` checks the rule with the
+given premises as hypotheses and does not search for subproofs.
+
+All three computations return `D.WitnessResult`. Search returns
+`D.Proved(certificate)` at the first discovery of the goal. It returns
+`D.Refuted` after complete closure without the goal and `D.Incomplete(reason)`
+when a search limit cuts off closure. A malformed query gives
+`D.Invalid_query(reason)`. The checkers return `D.Valid` or
+`D.Invalid_certificate(path, reason)` and use `D.Invalid_query` for malformed
+certificate-checking inputs. A path uses `D.path_root` and
+`D.path_child(index, tail)` to identify a node by zero-based premise positions.
+Exhausting QIEC execution fuel raises an execution error.
+
+The `D.Certificate` constructor for rule `r` is `D.certificate_rule_r`. Its
+fields hold the conclusion item, the ground bindings in telescope order, and
+the child certificates in source premise order. A specialized rule name uses
+`__` in its certificate constructor where its presentation name uses `@`.
+`D.certificate_fact(item, occurrence)` records a true row in the caller's facts.
+`D.certificate_lexical(item, position, entry)` records a lexical occurrence by
+its zero-based token position and lexicon entry ordinal. Premise-free rules have
+their own rule constructors. Certificate checks reconstruct a shared rule
+substitution and evaluate the rule's guard. They accept finite derivations
+independently of the witness search order and its limits.
+
+The supported rules have closed premises, checked guards, and constructor slots
+that preserve their judgment sorts. Existing declarations take precedence when
+a generated witness member would use the same name. The checked interpreter runs these queries.
+An emitter without this runtime reports a capability diagnostic.
+See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
+
 ## Inline rule guards
 
 Place `when CONDITION` after a rule's conclusion. The condition must return `Bool` and

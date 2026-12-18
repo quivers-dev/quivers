@@ -521,6 +521,14 @@ node's binding, and each hypothesis a local of its item's type. A premise with h
 checked in the context extended by them, since QIEC has no function values; in its parent it
 stands for a local of its type.
 
+The runner returns a nominal `RuntimeConstructor` for a finite Boolean witness.
+`quivers.qiec.deduction_certificate_value(module, certificate)` reifies that
+value as a checked `ConstructorValue` suitable for `quivers.qiec.dumps`. To
+replay it, load the term, check and evaluate it in the module that declares
+its certificate constructors, and run the deduction's
+`check_certificate` with the expected judgment and inputs.
+See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
+
 ## Equations
 
 A presentation states the [`Equation`][quivers.qiec.rules.Equation]s between open derivations it

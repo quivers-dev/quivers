@@ -286,6 +286,7 @@ from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionWitness,
     TextRelationQuery,
     TapeSymbols,
     StringGraphQuery,
@@ -658,6 +659,7 @@ _NODE_CLASSES = (
     IndexMap,
     IndexMapClause,
     DeductionBooleanChart,
+    DeductionWitness,
     TextRelationQuery,
     TapeSymbols,
     StringGraphQuery,

@@ -31,6 +31,7 @@ from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionWitness,
     StringGraphBeliefQuery,
     StringGraphQuery,
     TapeSymbols,
@@ -127,6 +128,7 @@ from quivers.qiec.types import (
 from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
+    from quivers.qiec.rules import RulePresentation
     from quivers.qiec import _text_relation_contract
 else:
     # the relation contracts import the relation interfaces, which import
@@ -1206,6 +1208,16 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                 from quivers.qiec._boolean_chart import validate_boolean_chart
 
                 validate_boolean_chart(handler, handler.foreign, registry)
+            elif isinstance(handler.foreign, DeductionWitness):
+                from quivers.qiec._deduction_witness import validate_witness
+
+                presentation = validate_witness(
+                    handler, handler.foreign, registry, module.module
+                )
+                if presentation.conditions:
+                    guard_bodies = _check_deduction_guard_scope(
+                        module, registry, presentation, guard_bodies
+                    )
             elif isinstance(
                 handler.foreign,
                 DeductionOutcomes | DeductionProofs | DeductionBooleanOutcomes,
@@ -1224,52 +1236,9 @@ def validate_module(module: QiecModule) -> KernelRegistry:
                     presentation = chart.presentation
                     assert isinstance(presentation, RulePresentation)
                     if presentation.conditions:
-                        if guard_bodies is None:
-                            guard_bodies = {
-                                body.id: body for body in module.computations
-                            }
-                        from quivers.qiec._deduction_guards import (
-                            _TermGuard,
-                            _guard_in_scope,
-                            _term_guard_in_scope,
+                        guard_bodies = _check_deduction_guard_scope(
+                            module, registry, presentation, guard_bodies
                         )
-
-                        for guard in presentation.conditions:
-                            outer = guard_bodies.get(guard.id)
-                            scoped = None
-                            if outer is not None:
-                                if isinstance(guard, _TermGuard):
-                                    owner = FamilyId.derive(
-                                        module.module,
-                                        "family",
-                                        member_name(presentation.name, "Item"),
-                                    )
-                                    family = registry.families.get(guard.item_family.id)
-                                    if (
-                                        guard.item_family.id != owner
-                                        or family != guard.item_family
-                                        or any(
-                                            registry.constructors.get(item.id) != item
-                                            for item in guard.item_constructors
-                                        )
-                                    ):
-                                        raise KernelError(
-                                            f"deduction term guard {guard.name!r} must "
-                                            "capture its exact outer item declarations"
-                                        )
-                                    scoped = _term_guard_in_scope(
-                                        outer,
-                                        presentation.name,
-                                        guard.item_family,
-                                        guard.item_constructors,
-                                    )
-                                else:
-                                    scoped = _guard_in_scope(outer, presentation.name)
-                            if scoped != guard:
-                                raise KernelError(
-                                    f"deduction rule guard {guard.name!r} must match "
-                                    "the outer module's checked computation"
-                                )
             elif isinstance(handler.foreign, DeductionOutcomeGrouping):
                 from quivers.qiec.deduction_outcomes import validate_outcome_grouping
 
@@ -1285,6 +1254,77 @@ def validate_module(module: QiecModule) -> KernelRegistry:
         _check_interval_installations(module)
         module.__dict__[_RECHECKED] = True
     return registry
+
+
+def _check_deduction_guard_scope(
+    module: QiecModule,
+    registry: KernelRegistry,
+    presentation: RulePresentation,
+    guard_bodies: dict[ComputationId, NamedComputation] | None,
+) -> dict[ComputationId, NamedComputation]:
+    """Check a presentation's guarded rules against the containing module.
+
+    Parameters
+    ----------
+    module : QiecModule
+        The outer module owning the checked guard bodies.
+    registry : KernelRegistry
+        The outer module's checked families and constructors.
+    presentation : RulePresentation
+        The nested rule presentation with its guard descriptors.
+    guard_bodies : dict[ComputationId, NamedComputation] or None
+        A reusable index of the guard bodies, built when absent.
+
+    Returns
+    -------
+    dict[ComputationId, NamedComputation]
+        The computation index for any later checked handlers.
+
+    Raises
+    ------
+    KernelError
+        If a guard or its captured declarations disagree with the containing module.
+    """
+    from quivers.qiec._deduction_guards import (
+        _TermGuard,
+        _guard_in_scope,
+        _term_guard_in_scope,
+    )
+
+    if guard_bodies is None:
+        guard_bodies = {body.id: body for body in module.computations}
+    for guard in presentation.conditions:
+        outer = guard_bodies.get(guard.id)
+        scoped = None
+        if outer is not None:
+            if isinstance(guard, _TermGuard):
+                owner = FamilyId.derive(
+                    module.module, "family", member_name(presentation.name, "Item")
+                )
+                family = registry.families.get(guard.item_family.id)
+                if (
+                    guard.item_family.id != owner
+                    or family != guard.item_family
+                    or any(
+                        registry.constructors.get(item.id) != item
+                        for item in guard.item_constructors
+                    )
+                ):
+                    raise KernelError(
+                        f"deduction term guard {guard.name!r} must capture "
+                        "its exact outer item declarations"
+                    )
+                scoped = _term_guard_in_scope(
+                    outer, presentation.name, guard.item_family, guard.item_constructors
+                )
+            else:
+                scoped = _guard_in_scope(outer, presentation.name)
+        if scoped != guard:
+            raise KernelError(
+                f"deduction rule guard {guard.name!r} must match "
+                "the outer module's checked computation"
+            )
+    return guard_bodies
 
 
 def module_linearity(module: QiecModule) -> tuple[LinearityViolation, ...]:
@@ -1780,7 +1820,9 @@ def _validate_index_sorts(module: QiecModule) -> None:
             # The nested presentation has its own checked lexical index
             # sorts. The operation exchanges only ordinary outer types.
             continue
-        if isinstance(node, DeductionOutcomes | DeductionBooleanChart):
+        if isinstance(
+            node, DeductionOutcomes | DeductionBooleanChart | DeductionWitness
+        ):
             # Its rule presentation validates a separate module of index
             # sorts and can have nominal sorts named by another scope.
             # The item type is the part supplied by this outer module.

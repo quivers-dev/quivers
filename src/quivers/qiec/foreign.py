@@ -1036,6 +1036,38 @@ class DeductionBooleanChart(QiecModel):
             raise ValueError("indexed Boolean charts require ordinary unit rules")
 
 
+class DeductionWitness(QiecModel):
+    """A finite Boolean proof query or certificate checker.
+
+    Parameters
+    ----------
+    mode : str
+        The witness, certificate replay, or single-step operation.
+    presentation : RulePresentation
+        The checked ground judgment forms and unit rules.
+    lexicon : tuple[tuple[str, tuple[object, ...]], ...]
+        Token labels and ground span fields in lexical occurrence order.
+    depth : int or None
+        The declared depth limit for derived items, when present.
+    item_type : TypeApplication
+        The generated runtime item family.
+    item_constructors : tuple[tuple[str, ConstructorId], ...]
+        The nominal constructor identity of each source label.
+    """
+
+    mode: Literal["witness", "check_certificate", "check_step"]
+    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    lexicon: tuple[tuple[str, tuple[object, ...]], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    depth: int | None
+    item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    tag: Literal["deduction-witness"] = "deduction-witness"
+
+
 class DeductionOutcomeGrouping(QiecModel):
     """Group a typed list of finite log masses by exact structural equality.
 
@@ -1563,6 +1595,7 @@ type ForeignSemantics = (
     | DeductionProofs
     | DeductionBooleanOutcomes
     | DeductionBooleanChart
+    | DeductionWitness
     | DeductionOutcomeGrouping
     | DeductionOutcomeLaw
     | TextRelationQuery
@@ -1577,6 +1610,7 @@ __all__ = [
     "TapeSymbols",
     "TextRelationQuery",
     "DeductionBooleanChart",
+    "DeductionWitness",
     "DeductionBooleanOutcomes",
     "DeductionLinearGoal",
     "DeductionOutcomeGrouping",

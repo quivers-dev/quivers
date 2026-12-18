@@ -4,6 +4,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+### Added
+
+- Checked Boolean deductions can find a finite proof of a ground judgment with `D.witness`, including when the rules admit cycles. The result distinguishes a completed refutation from an incomplete search. `D.check_certificate` replays an offered proof against the conclusion, rules, guards, and input occurrences. `D.check_step` checks an individual rule application against its ordered premises. The nominal certificates expose source rules and ground bindings to typed interpretations and can be serialized as checked core values.
+
 ### Fixed
 
 - The Python deduction agenda applies each rule with no premises once, even on empty input. A rule and an input axiom deriving the same item contribute separately to its weight. Checked deductions retain derivations that use a premise-free rule to produce an empty span.

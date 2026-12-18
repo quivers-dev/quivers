@@ -75,6 +75,12 @@ from quivers.dsl._reindexed_interpretations import (
     proof_selector,
 )
 from quivers.dsl._deduction_chart import declare_chart, elaborate_chart
+from quivers.dsl._deduction_witness import (
+    Query as WitnessQuery,
+    elaborate_witness,
+    witness_queries,
+    witness_signatures,
+)
 from quivers.dsl._deduction_outcomes import (
     LINEAR_CODE,
     LINEAR_PARSE,
@@ -1499,6 +1505,7 @@ class _DeductionElaboration:
         """
         self._deductions: dict[str, _System] = {}
         self._outcome_queries: dict[str, OutcomeQuery] = {}
+        self._witness_queries: dict[str, tuple[WitnessQuery, ...]] = {}
         self._boolean_outcome_queries: dict[str, OutcomeQuery] = {}
         self._linear_goal_queries: dict[str, LinearGoalQuery] = {}
         self._proof_queries: dict[str, OutcomeQuery] = {}
@@ -1647,6 +1654,7 @@ class _DeductionElaboration:
                 )
             if not system.searched:
                 declare_chart(self, system)
+            self._witness_queries[declaration.name] = witness_queries(self, system)
             if system.chained:
                 self._declare_chain_family(system)
             self._declare_deduction_instances(system)
@@ -3682,6 +3690,13 @@ class _DeductionElaboration:
                             group,
                         )
                     )
+        witnesses = (
+            ()
+            if weighted
+            else witness_signatures(
+                system, self._witness_queries[system.decl.name], declare
+            )
+        )
         context = _Context(
             self,
             system,
@@ -3698,6 +3713,10 @@ class _DeductionElaboration:
         computations.extend(
             elaborate_outcomes(context, query, signature)
             for query, signature in query_entries
+        )
+        computations.extend(
+            elaborate_witness(context, query, signature)
+            for query, signature in witnesses
         )
         if linear is not None and linear_entry is not None:
             computations.append(elaborate_linear_goal(context, linear, linear_entry))

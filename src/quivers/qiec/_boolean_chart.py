@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from functools import cache
 
 from quivers.qiec.canonical import tensor_type
@@ -25,7 +26,14 @@ from quivers.qiec.identifiers import FamilyId, OperationId
 from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
-from quivers.qiec.rules import Ground, Item, Rule, RulePresentation, evaluate_index
+from quivers.qiec.rules import (
+    Binding,
+    Ground,
+    Item,
+    Rule,
+    RulePresentation,
+    evaluate_index,
+)
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -40,6 +48,108 @@ from quivers.stochastic.indexed import IndexedChart
 
 _SPAN = "span"
 _TERM = "_term"
+
+
+@dataclass(frozen=True)
+class BooleanInference:
+    """One admitted rule instance, with the premises in source order.
+
+    Parameters
+    ----------
+    rule : Rule
+        The checked presentation rule that produced the item.
+    binding : Binding
+        The ground substitution shared by the premises and conclusion.
+    premises : tuple[Item, ...]
+        The admitted premise items in source order.
+    """
+
+    rule: Rule
+    binding: Binding
+    premises: tuple[Item, ...]
+
+
+def boolean_discoveries[T](
+    chart: IndexedChart,
+    inputs: Iterable[tuple[Item, T]],
+    allows: Callable[[Item], bool],
+    spend_step: Callable[[], None],
+    *,
+    spend_trigger: Callable[[], None] | None = None,
+) -> Iterator[tuple[Item, T | BooleanInference]]:
+    """Discover supported items once, after discovering all their premises.
+
+    Parameters
+    ----------
+    chart : IndexedChart
+        The initially empty chart used to match rules to admitted items.
+    inputs : Iterable[tuple[Item, T]]
+        Ground input items with caller-provided evidence.
+    allows : Callable[[Item], bool]
+        Decide whether to admit a newly inferred conclusion.
+    spend_step : Callable[[], None]
+        Charge a conclusion or agenda step.
+    spend_trigger : Callable[[], None] or None
+        Optionally charge trying a rule at one premise position.
+
+    Yields
+    ------
+    tuple[Item, T or BooleanInference]
+        Each item and its first input occurrence or successful rule match.
+    """
+    agenda: deque[Item] = deque()
+    seen: set[Item] = set()
+    admitted: set[Item] = set()
+
+    def conclude(
+        inference: BooleanInference,
+    ) -> Iterator[tuple[Item, BooleanInference]]:
+        """Admit the conclusion of a matched rule if it is new and allowed.
+
+        Parameters
+        ----------
+        inference : BooleanInference
+            The rule instance with all its premises previously discovered.
+
+        Yields
+        ------
+        tuple[Item, BooleanInference]
+            The new conclusion and the edge that proves it, if admitted.
+        """
+        spend_step()
+        conclusion = chart.items.intern(
+            inference.rule.conclusion.family,
+            tuple(
+                evaluate_index(term, inference.binding)
+                for term in inference.rule.conclusion.arguments
+            ),
+        )
+        if conclusion not in seen and allows(conclusion):
+            seen.add(conclusion)
+            agenda.append(conclusion)
+            yield conclusion, inference
+
+    for item, source in inputs:
+        if item not in seen:
+            seen.add(item)
+            agenda.append(item)
+            yield item, source
+    for rule in chart.presentation.rules:
+        if not rule.premises and chart.holds(rule, {}):
+            yield from conclude(BooleanInference(rule, {}, ()))
+    by_premise = chart.presentation.rules_by_premise
+    while agenda:
+        spend_step()
+        item = agenda.popleft()
+        admitted.add(item)
+        chart.add(item)
+        for rule, position in by_premise.get(item.family, ()):
+            if spend_trigger is not None:
+                spend_trigger()
+            for binding, premises in chart.instances(
+                rule, position, item, admitted.__contains__
+            ):
+                yield from conclude(BooleanInference(rule, binding, premises))
 
 
 def validate_boolean_chart(
@@ -398,9 +508,6 @@ def boolean_chart_handler(
             return 1 + max(map(depth_of, fields))
 
         chart = IndexedChart(presentation)
-        agenda: deque[Item] = deque()
-        seen: dict[Item, None] = {}
-        admitted: set[Item] = set()
 
         def term_of(item: Item) -> Ground:
             """Recover the constructor tree represented by a chart item.
@@ -420,37 +527,7 @@ def boolean_chart_handler(
             label = labels[item.family]
             return (label, *item.arguments) if item.arguments else label
 
-        def reach(item: Item) -> None:
-            """Queue an item the chart has not seen.
-
-            Parameters
-            ----------
-            item
-                The supported item.
-            """
-            if item not in seen:
-                seen[item] = None
-                agenda.append(item)
-
-        def conclude(rule: Rule, binding: Mapping[str, Ground]) -> None:
-            """Add a matched rule's conclusion if it meets the depth bound.
-
-            Parameters
-            ----------
-            rule
-                The matched rule.
-            binding
-                The ground values bound by its premises.
-            """
-            context.spend_step()
-            conclusion = chart.items.intern(
-                rule.conclusion.family,
-                tuple(
-                    evaluate_index(term, binding) for term in rule.conclusion.arguments
-                ),
-            )
-            if adapter.depth is None or depth_of(term_of(conclusion)) <= adapter.depth:
-                reach(conclusion)
+        inputs: list[tuple[Item, None]] = []
 
         lexicon: dict[str, list[tuple[Ground, ...]]] = defaultdict(list)
         for position, word in enumerate(adapter.words):
@@ -459,7 +536,9 @@ def boolean_chart_handler(
         for position, token in enumerate(tokens):
             context.spend_step()
             for fields in lexicon.get(token, ()):
-                reach(chart.items.intern(span, (position, position + 1, *fields)))
+                inputs.append(
+                    (chart.items.intern(span, (position, position + 1, *fields)), None)
+                )
         while (
             isinstance(facts, RuntimeConstructor)
             and facts.constructor == adapter.entry
@@ -475,7 +554,7 @@ def boolean_chart_handler(
                 family = families.get(label)
                 if family is None:
                     family, fields = term_family, (ground,)
-                reach(chart.items.intern(family, fields))
+                inputs.append((chart.items.intern(family, fields), None))
         if (
             not isinstance(facts, RuntimeConstructor)
             or facts.constructor != adapter.empty
@@ -487,20 +566,17 @@ def boolean_chart_handler(
                 "indexed Boolean chart expected its nominal fact list"
             )
 
-        for rule in presentation.rules:
-            if not rule.premises:
-                conclude(rule, {})
-        by_premise = presentation.rules_by_premise
-        while agenda:
-            context.spend_step()
-            item = agenda.popleft()
-            admitted.add(item)
-            chart.add(item)
-            for rule, position in by_premise.get(item.family, ()):
-                for binding, _ in chart.instances(
-                    rule, position, item, admitted.__contains__
-                ):
-                    conclude(rule, binding)
+        seen = [
+            item
+            for item, _ in boolean_discoveries(
+                chart,
+                inputs,
+                lambda item: (
+                    adapter.depth is None or depth_of(term_of(item)) <= adapter.depth
+                ),
+                context.spend_step,
+            )
+        ]
 
         result = RuntimeConstructor(
             constructor=adapter.empty,

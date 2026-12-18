@@ -699,8 +699,8 @@ for each symbol. A constructor can occur only in the lexicon. The
 grounded route reconstructs each matched term once per argument
 occurrence, checking its constructors in field order.
 
-Checked scalar `parse`, `run_deduction`, and lexical outcome and proof
-queries use the same checked guard body. A packed chart evaluates the guard
+Checked scalar `parse`, `run_deduction`, lexical outcome and proof queries,
+and finite Boolean witnesses use the same checked guard body. A packed chart evaluates the guard
 once per completed match before adding an edge. Removing edges preserves the
 span order certified from the unfiltered rule patterns. The production
 probabilities of a locally normalized grammar still use their original groups.
@@ -832,6 +832,59 @@ the lexical proof and its one-step extension, with mass $a(1+r)$. On
 these same rules, a checked source `parse_proofs` query requires acyclic
 spans and refuses the cycle. Its row budget cannot change the recurrence
 into a finite-height model.
+
+### Finding and replaying a finite proof
+
+A Boolean deduction may reach a ground judgment even when its rules give that
+judgment infinitely many derivations. `D.witness` records the first supporting
+rule or occurrence when it discovers each item. At that point it has already
+discovered all the rule's premises, so the recorded edges give a finite proof
+even when the rule graph contains cycles.
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done, a, b
+    rule seed : |- need(a)
+    rule finish : need(X) |- done(X)
+    rule revisit : done(X) |- need(X)
+
+define proved() : Bool !{} =
+    let goal = D.done(D.a)
+    let result <- D.witness(D.weighted_nil, goal, 100, 1000)
+    case result
+        D.Proved(proof) =>
+            let checked <- D.check_certificate(D.weighted_nil, goal, proof)
+            case checked
+                D.Valid =>
+                    return true
+                _ =>
+                    return false
+        _ =>
+            return false
+
+test "the cycle has a finite proof from its seed" =
+    expect proved()
+```
+
+Here `done(b)` would return `D.Refuted` once the closure is complete. An item
+limit of one would give `D.Incomplete("item limit")` for `done(a)`. Work limits
+charge agenda and join steps, and a declared depth bound can also make a search
+incomplete. A supplied certificate is checked independently of those limits.
+The caller can inspect the successful certificate by matching on its rule and
+occurrence constructors.
+
+In Python, `quivers.qiec.deduction_certificate_value(module, certificate)`
+converts a runtime certificate into a checked QIEC constructor value for
+`quivers.qiec.dumps`. Read it with `quivers.qiec.loads` and pass the evaluated
+value through the same deduction's certificate checker to verify its claims
+against the current inputs.
+See [Finite Boolean witnesses](../reference/qvr/composable-deductions.md#finite-boolean-witnesses)
+for call signatures, constructor fields, and limits.
 
 ### Weighted outcomes of a lexical deduction
 
