@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.92.0] - 2026-12-18
+
 ### Added
 
 - Checked Boolean deductions can find a finite proof of a ground judgment with `D.Certificate.search`, including when the rules admit cycles. Search returns a refutation once the closure under the rules and the declared `depth` is complete without the goal, and reports an incomplete search only when an item or work limit cuts the closure off. `D.Certificate.check` replays an offered proof against the conclusion, rules, guards, depth bound, and input occurrences. `D.Certificate.check_step` checks an individual rule application against its ordered premises. The nominal certificates expose source rules and ground bindings to typed interpretations and can be serialized as checked core values. A deduction provides these members only when the program names one of them, and every member lies below `D.Certificate`, `D.CertificatePath`, or `D.WitnessResult`, so no atom or rule of the deduction shares a name with one.
