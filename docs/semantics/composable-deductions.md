@@ -221,9 +221,17 @@ the ways of writing a member as a template applied to argument classes, closed u
 applied at the root in both directions, and a premise is matched against every top decomposition
 at each template node; matches are compared as labelled classes, so equal results are counted
 once. The number of decompositions explored per class is bounded by a declared limit, and
-reaching it stops the run with the class and the limit. Cycles through rules are handled as in
-any chart: they reach a fixed point in an idempotent semiring and are otherwise refused or
-reported as unestablished.
+reaching it stops the run with the class and the limit.
+
+*Cycles.* The laws add no derivation step, so a cycle runs through rules only, but a rule may
+close one by deriving an item $\approx_E$-equal to its premise: `s(fork(plain, a, b)) |-
+s(fork(plain, b, a))` is a cycle under exchange and none without it. The check that refuses a
+cyclic deduction in a semiring without a guaranteed fixed point thus compares a conclusion with a
+premise up to the laws, reading each subterm headed by an operation the laws relate as a fresh
+variable. This is sound, since a law rewrites only inside such subterms, and it keeps the size
+measure that rules out shrinking cycles, since a permutative law preserves every operation and
+variable occurrence that the measure counts. In an idempotent semiring, or one declared closed
+or $\omega$-continuous, the cycle runs to its fixed point as in any chart.
 
 *Certificates.* A finite witness records, for each premise of a rule node, the conversion from
 the child's conclusion to the premise instance the rule matched: a list of steps, each a law by

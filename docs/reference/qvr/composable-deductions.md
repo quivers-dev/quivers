@@ -569,15 +569,23 @@ property it lacks. A class with more than 100,000 top decompositions (ways of wr
 as a template applied to argument classes) stops the run with a diagnostic naming the class and
 the limit, rather than enumerating it.
 
+The laws add no derivation step, but a rule can still close a cycle through them: under exchange,
+`rule swap : s(fork(plain, a, b)) |- s(fork(plain, b, a))` derives its own premise's class. The
+cycle check compares conclusions with premises up to the laws, so such a deduction runs in
+`Boolean` or another semiring with a guaranteed fixed point and is refused in `Counting`,
+`LogProb` or `Viterbi` unless it declares `tolerance`.
+
 | Requirement | Refused otherwise |
 | --- | --- |
 | the codomain is a deduction signature the deduction also extends | `extends plain_nlp` without `Sequents` |
 | the theory is closed, with no parameters | a view from `Monoid[C]` |
 | every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
+| every operation takes an input, so that its image is an application | a constant `e : -> Structure` sent to `np` |
 | no two templates unify | two operations sent to overlapping applications |
 | every law is permutative | `left_unit : fork(e, x) = x` |
 | no `assume` line, since the quotient establishes the view's equations | `assume exchange` |
 | a guard reads only `Int` coordinates | `when X != Y` with `X` an item |
+| a rule that derives an item equal to its premise up to the laws runs in a semiring with a fixed point | `swap` above, under exchange, in `Counting` |
 
 The quotient establishes the view's own equations, but it does not establish those of an
 interpretation of the deduction's proofs. A closed interpretation is accepted when no operation
