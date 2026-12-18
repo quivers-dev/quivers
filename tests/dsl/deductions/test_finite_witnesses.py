@@ -744,11 +744,9 @@ def test_python_built_cycles_and_foreign_values_are_rejected(forgeries):
     looped = row.with_(fields=row.fields)
     object.__setattr__(looped, "fields", (*row.fields[:2], looped))
     seed = _run(forgeries, "seed_proof")
-    for facts, message in (
-        (looped, "cyclic deduction fact list"),
-        (goal, "expected the deduction's weighted fact list"),
-    ):
-        result = _run(forgeries, "replay_with", facts, goal, seed)
-        assert _label(forgeries, result) == "D.WitnessResult.Invalid_query"
-        assert isinstance(result, RuntimeConstructor)
-        assert result.fields == (message,)
+    result = _run(forgeries, "replay_with", looped, goal, seed)
+    assert _label(forgeries, result) == "D.WitnessResult.Invalid_query"
+    assert isinstance(result, RuntimeConstructor)
+    assert result.fields == ("cyclic deduction fact list",)
+    with pytest.raises(ExecutionFailure, match="does not inhabit D.WeightedItems"):
+        _run(forgeries, "replay_with", goal, goal, seed)
