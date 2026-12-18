@@ -6,7 +6,8 @@ A deduction names the deduction signatures it extends
 (`RuleInstantiation`). A schema's parameters range over domains that
 constraints narrow (`SchemaConstraint`). Composition records, on the
 monolithic deduction it produces, where each symbol was declared
-(`SymbolOrigin`) and which signatures it extends (`DeductionCore`).
+(`SymbolOrigin`), which signatures it extends (`DeductionCore`), and the
+structural laws of each view it extends (`DeductionStructure`).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
+from quivers.dsl.ast_nodes.objects import ObjectExpr
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 
 
@@ -200,8 +202,100 @@ class DeductionCore(dx.Model):
     includes: tuple[str, ...] = ()
 
 
+class StructuralOperationDecl(dx.Model):
+    """A theory operation and the item term a structural view sends it to.
+
+    Parameters
+    ----------
+    name
+        The operation.
+    origin
+        The theory that declares it.
+    template
+        Its image: an application of an atom of the view's codomain, with
+        one variable per input of the operation.
+    holes
+        The template's variables, in the order of the operation's inputs.
+    line
+        The 1-based source line of the view's mapping.
+    col
+        The 0-based source column of the view's mapping.
+    """
+
+    name: str
+    origin: str
+    template: ObjectExpr
+    holes: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
+class StructuralLawDecl(dx.Model):
+    """An equation of a theory, as a law between a deduction's item terms.
+
+    Parameters
+    ----------
+    name
+        The equation's flat name, qualified by its origin.
+    origin
+        The theory that declares the equation.
+    local
+        Its name in that theory.
+    variables
+        Its variables, renamed apart from the deduction's atoms.
+    lhs
+        The image of its left side under the operations' templates.
+    rhs
+        The image of its right side.
+    line
+        The 1-based source line of the equation.
+    col
+        The 0-based source column of the equation.
+    """
+
+    name: str
+    origin: str
+    local: str
+    variables: tuple[str, ...] = ()
+    lhs: ObjectExpr
+    rhs: ObjectExpr
+    line: int = 0
+    col: int = 0
+
+
+class DeductionStructure(dx.Model):
+    """The structural laws a deduction takes from one view it extends.
+
+    Parameters
+    ----------
+    view
+        The view, from a theory into a deduction signature.
+    theory
+        The origin of the view's domain.
+    codomain
+        The deduction signature the view maps into.
+    operations
+        Each operation of the domain and its template.
+    laws
+        Each equation of the domain, as a law.
+    line
+        The 1-based source line of the view.
+    col
+        The 0-based source column of the view.
+    """
+
+    view: str
+    theory: str
+    codomain: str
+    operations: tuple[StructuralOperationDecl, ...] = ()
+    laws: tuple[StructuralLawDecl, ...] = ()
+    line: int = 0
+    col: int = 0
+
+
 __all__ = [
     "DeductionCore",
+    "DeductionStructure",
     "DeductionExtension",
     "DeductionItemConstructor",
     "LexiconReference",
@@ -209,5 +303,7 @@ __all__ = [
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "StructuralLawDecl",
+    "StructuralOperationDecl",
     "SymbolOrigin",
 ]

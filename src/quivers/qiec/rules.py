@@ -80,6 +80,7 @@ from quivers.qiec.kinds import (
 )
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
 from quivers.qiec.module import NamedComputation, QiecModule, validate_module
+from quivers.qiec.structural_laws import StructuralLaws
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Local, Value, Var
 from quivers.structural.signature import Signature, Term
 from quivers.qiec.types import (
@@ -1032,6 +1033,9 @@ class RulePresentation(QiecModel):
     equations : tuple of Equation
         The equations between open derivations it intends an
         interpretation to preserve.
+    laws : StructuralLaws
+        The permutative laws its items are taken modulo. The default has
+        none: two items are equal only when they are the same term.
 
     Raises
     ------
@@ -1064,6 +1068,9 @@ class RulePresentation(QiecModel):
     )
     equations: tuple[Equation, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    laws: StructuralLaws = dx.field(
+        default=StructuralLaws(), opaque=True, extras=OPAQUE_BY_VALUE
     )
 
     @dx.model_validator()
@@ -1490,7 +1497,75 @@ def _validate_presentation(presentation: RulePresentation) -> None:
         }
         if not used <= {binder.name for binder in slot.telescope}:
             raise RuleError(f"slot {slot.name!r} uses variables it does not declare")
+    _check_laws(presentation)
     validate_module(presentation.to_module())
+
+
+def _check_laws(presentation: RulePresentation) -> None:
+    """Require a presentation's structural laws to be linear and permutative.
+
+    Parameters
+    ----------
+    presentation : RulePresentation
+        The presentation.
+
+    Raises
+    ------
+    RuleError
+        If an operation's template is not an application in which each of
+        its variables occurs once, two operations or laws share a name, a
+        law's sides apply different operations or use different variables,
+        or the class limit is not positive.
+    """
+    laws = presentation.laws
+    if laws.class_limit < 1:
+        raise RuleError("the structural class limit must be positive")
+    if len(laws.views) != len(laws.theories):
+        raise RuleError("each structural view names the theory it maps")
+    constructors = {
+        name for sort in presentation.index_sorts for name in sort.constructors
+    }
+    templates: dict[str, IndexConstructor] = {}
+    for operation in laws.operations:
+        template = operation.template
+        if not isinstance(template, IndexConstructor) or not template.arguments:
+            raise RuleError(
+                f"structural operation {operation.name!r} has no application as "
+                "its template"
+            )
+        unknown = {item.name for item in _constructors(template)} - constructors
+        if unknown:
+            raise RuleError(
+                f"the template of {operation.name!r} applies {sorted(unknown)}, "
+                "which no index sort declares"
+            )
+        occurrences = Counter(item.name for item in _variables(template))
+        if sorted(occurrences) != sorted(operation.holes) or any(
+            count != 1 for count in occurrences.values()
+        ):
+            raise RuleError(
+                f"the template of {operation.name!r} uses each of its inputs "
+                f"{list(operation.holes)} exactly once and no other variable"
+            )
+        if operation.name in templates:
+            raise RuleError(f"structural operation {operation.name!r} repeats")
+        templates[operation.name] = template
+    names = [law.name for law in laws.laws]
+    if len(set(names)) != len(names):
+        raise RuleError("a structural law name repeats")
+    for law in laws.laws:
+        sides = (law.lhs, law.rhs)
+        variables = [Counter(item.name for item in _variables(side)) for side in sides]
+        heads = [Counter(item.name for item in _constructors(side)) for side in sides]
+        if variables[0] != variables[1] or heads[0] != heads[1]:
+            raise RuleError(
+                f"structural law {law.name!r} of {law.origin!r} is not permutative"
+            )
+        if sorted(variables[0]) != sorted(law.variables):
+            raise RuleError(
+                f"structural law {law.name!r} declares variables "
+                f"{list(law.variables)} and uses {sorted(variables[0])}"
+            )
 
 
 def named_conditions(presentation: RulePresentation) -> tuple[SideCondition, ...]:

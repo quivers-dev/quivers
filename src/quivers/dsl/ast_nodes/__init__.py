@@ -406,11 +406,14 @@ if TYPE_CHECKING:
         DeductionCore,
         DeductionExtension,
         DeductionItemConstructor,
+        DeductionStructure,
         LexiconReference,
         RuleInstantiation,
         SchemaCondition,
         SchemaConstraint,
         SchemaMembership,
+        StructuralLawDecl,
+        StructuralOperationDecl,
         SymbolOrigin,
     )
     from quivers.dsl.ast_nodes.deduction_modules import (
@@ -850,6 +853,7 @@ __all__ += [
 ]
 __all__ += [
     "DeductionCore",
+    "DeductionStructure",
     "DeductionExtension",
     "DeductionItemConstructor",
     "DeductionSignatureDecl",
@@ -874,6 +878,8 @@ __all__ += [
     "SchemaCondition",
     "SchemaConstraint",
     "SchemaMembership",
+    "StructuralLawDecl",
+    "StructuralOperationDecl",
     "SymbolOrigin",
 ]
 

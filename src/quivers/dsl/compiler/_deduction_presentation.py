@@ -80,6 +80,7 @@ from quivers.dsl.compiler._deduction_positions import (
 from quivers.dsl.compiler._deduction_terms import atom_term, variable_term
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
+from quivers.dsl.deduction_structure import merge_structures
 from quivers.dsl.deduction_schemata import (
     SHARED_OPTION,
     SchemaError,
@@ -98,6 +99,14 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT, IndexBinder, IndexSort, UserIndexSort
 from quivers.qiec.module import NamedComputation
+from quivers.qiec.structural_laws import (
+    Hole,
+    StructuralLaw,
+    StructuralLaws,
+    StructuralOperation,
+    StructuralQuotient,
+    TermPattern,
+)
 from quivers.qiec.rules import (
     AxiomSlot,
     ComputedRuleWeight,
@@ -297,6 +306,39 @@ class DeductionPresentation(QiecModel):
             head, tuple(self.chart_term(term) for term in judgment.arguments)
         )
 
+    def chart_quotient(self) -> StructuralQuotient | None:
+        """The structural quotient of the chart representation.
+
+        Returns
+        -------
+        StructuralQuotient or None
+            The quotient by the presentation's laws, its patterns spelled
+            as `chart_pattern` spells terms, or ``None`` when the
+            presentation has no laws.
+        """
+        laws = self.presentation.laws
+        if not laws.operations:
+            return None
+        return StructuralQuotient(
+            tuple(
+                (
+                    operation.name,
+                    _hole_pattern(self.chart_term(operation.template)),
+                    operation.holes,
+                )
+                for operation in laws.operations
+            ),
+            tuple(
+                (
+                    law.name,
+                    _hole_pattern(self.chart_term(law.lhs)),
+                    _hole_pattern(self.chart_term(law.rhs)),
+                )
+                for law in laws.laws
+            ),
+            laws.class_limit,
+        )
+
     def chart_term(self, term: IndexTerm, depth: int = 0) -> Pattern | int:
         """The chart representation of an index term.
 
@@ -374,6 +416,26 @@ class DeductionPresentation(QiecModel):
         if form.kind == "product":
             return ("product", arguments)
         return (form.text, *arguments)
+
+
+def _hole_pattern(pattern: Pattern | int) -> TermPattern:
+    """A chart pattern with its wildcards as the quotient's variables.
+
+    Parameters
+    ----------
+    pattern : Pattern or int
+        A chart pattern.
+
+    Returns
+    -------
+    TermPattern
+        The same pattern with each `Wildcard` a `Hole`.
+    """
+    if isinstance(pattern, Wildcard):
+        return Hole(name=pattern.name)
+    if isinstance(pattern, tuple):
+        return tuple(_hole_pattern(item) for item in pattern)
+    return pattern
 
 
 class _Reader:
@@ -1145,6 +1207,15 @@ def deduction_presentation(
         for _word, category, form in load_lexicon_tsv(decl.lexicon_from_file, decl):
             reader.term(category, False, {}, decl)
             reader.lexical_form(form)
+    structural_operations, structural_laws = merge_structures(decl.structure)
+    read_operations = [
+        reader.term(operation.template, False, {}, decl)
+        for operation in structural_operations
+    ]
+    read_laws = [
+        (reader.term(law.lhs, False, {}, decl), reader.term(law.rhs, False, {}, decl))
+        for law in structural_laws
+    ]
     for atom in decl.atoms:
         reader.forms.setdefault(atom, TermForm(kind="atom", text=atom))
         reader.term_arities.setdefault(atom, 0)
@@ -1343,14 +1414,44 @@ def deduction_presentation(
                 values=(FieldDef(name="word", type=STRING),) if lexical else (),
             )
         )
-    presentation = RulePresentation(
-        id=PresentationId.derive(decl.name),
-        name=decl.name,
-        index_sorts=(term_sort,) if term_sort is not None else (),
-        judgments=judgments,
-        rules=tuple(item.rule for item in rules),
-        axioms=tuple(axioms),
+    laws = StructuralLaws(
+        views=tuple(item.view for item in decl.structure),
+        theories=tuple(item.theory for item in decl.structure),
+        operations=tuple(
+            StructuralOperation(
+                name=operation.name,
+                origin=operation.origin,
+                template=_index_term(read, term_sort),
+                holes=operation.holes,
+            )
+            for operation, read in zip(
+                structural_operations, read_operations, strict=True
+            )
+        ),
+        laws=tuple(
+            StructuralLaw(
+                name=law.name,
+                origin=law.origin,
+                local=law.local,
+                variables=law.variables,
+                lhs=_index_term(lhs, term_sort),
+                rhs=_index_term(rhs, term_sort),
+            )
+            for law, (lhs, rhs) in zip(structural_laws, read_laws, strict=True)
+        ),
     )
+    try:
+        presentation = RulePresentation(
+            id=PresentationId.derive(decl.name),
+            name=decl.name,
+            index_sorts=(term_sort,) if term_sort is not None else (),
+            judgments=judgments,
+            rules=tuple(item.rule for item in rules),
+            axioms=tuple(axioms),
+            laws=laws,
+        )
+    except RuleError as error:
+        raise DeductionPresentationError(str(error), decl.line, decl.col) from error
     prepared = DeductionPresentation(
         presentation=presentation,
         rules=tuple(rules),

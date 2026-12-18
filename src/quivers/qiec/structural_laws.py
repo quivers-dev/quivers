@@ -227,8 +227,12 @@ class StructuralLaws(QiecModel):
 
     views: tuple[str, ...] = ()
     theories: tuple[str, ...] = ()
-    operations: tuple[StructuralOperation, ...] = ()
-    laws: tuple[StructuralLaw, ...] = ()
+    operations: tuple[StructuralOperation, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    laws: tuple[StructuralLaw, ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     class_limit: int = DEFAULT_CLASS_LIMIT
 
     def law(self, name: str) -> StructuralLaw | None:

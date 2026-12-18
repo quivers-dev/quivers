@@ -47,6 +47,7 @@ from quivers.dsl.ast_nodes._shared import (
     OptionValue,
 )
 from quivers.dsl.ast_nodes.deduction_parts import (
+    DeductionStructure,
     DeductionCore,
     DeductionExtension,
     DeductionItemConstructor,
@@ -586,7 +587,8 @@ class DeductionDecl(Statement):
     names; composition (`quivers.dsl.deduction_composition`) replaces
     them by the rules, atoms, and entries they stand for and records
     each atom's declaration in ``origins``, each rule's in
-    ``rule_origins``, and the signatures extended in ``cores``.
+    ``rule_origins``, the signatures extended in ``cores``, and the
+    structural laws of each view extended in ``structure``.
 
     ``category_sets``, ``semantics``, ``templates``, ``lexical_rules``,
     ``features``, and ``refines`` are the body's ``categories``,
@@ -616,6 +618,7 @@ class DeductionDecl(Statement):
     origins: tuple[SymbolOrigin, ...] = ()
     rule_origins: tuple[SymbolOrigin, ...] = ()
     cores: tuple[DeductionCore, ...] = ()
+    structure: tuple[DeductionStructure, ...] = ()
     semiring: DeductionSemiring | None = None
     category_sets: tuple[CategorySetDecl, ...] = ()
     semantics: SemanticsDecl | None = None
