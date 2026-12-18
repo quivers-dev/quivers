@@ -429,6 +429,8 @@ class IndexedChart:
         variable order, for every rule that `generic_joinable` admits,
         and looks premises up one at a time for the others; ``"keyed"``
         looks premises up one at a time for every rule.
+    spend : Callable or None
+        A checkpoint for bounded callers during index and join work.
     """
 
     def __init__(
@@ -436,9 +438,11 @@ class IndexedChart:
         presentation: RulePresentation,
         *,
         join: Literal["generic", "keyed"] = "generic",
+        spend: Callable[[], None] | None = None,
     ) -> None:
         self.presentation = presentation
         self.join = join
+        self.spend = spend
         self._tries: dict[
             tuple[ConstructorId, int, int], tuple[tuple[str, ...], TrieNode]
         ] = {}
@@ -505,6 +509,8 @@ class IndexedChart:
         list of Item
             The items, in the order they were added.
         """
+        if self.spend is not None:
+            self.spend()
         self.work["lookups"] += 1
         if not positions:
             return self._members.get(family, [])
@@ -512,6 +518,8 @@ class IndexedChart:
         if index is None:
             index = {}
             for item in self._members.get(family, []):
+                if self.spend is not None:
+                    self.spend()
                 index.setdefault(
                     tuple(item.arguments[p] for p in positions), []
                 ).append(item)
@@ -540,6 +548,8 @@ class IndexedChart:
             If the condition reads a variable the binding lacks.
         """
         if rule.side_condition is not None:
+            if self.spend is not None:
+                self.spend()
             self.work["conditions"] += 1
         return side_condition_holds(self.presentation, rule, binding)
 
@@ -716,6 +726,8 @@ class IndexedChart:
         item : Item
             The item.
         """
+        if self.spend is not None:
+            self.spend()
         rule = self.presentation.constructors_by_id[key[0]]
         assert isinstance(rule, Rule)
         pattern = rule.premises[key[2]].judgment.arguments
@@ -825,7 +837,7 @@ class IndexedChart:
         tuple of Binding and tuple of Item
             Complete instances.
         """
-        counter = TrieCounter()
+        counter = TrieCounter(spend=self.spend)
         counted = 0
         for full, leaves in intersect(free, containing, nodes, binding, counter):
             seen = counter.iterated + counter.probes
@@ -914,6 +926,8 @@ class IndexedChart:
         premise = rule.premises[step.premise].judgment
         key = tuple(evaluate_index(premise.arguments[p], binding) for p in step.keyed)
         for candidate in self.lookup(premise.family, step.keyed, key):
+            if self.spend is not None:
+                self.spend()
             self.work["candidates"] += 1
             if not admitted(candidate):
                 continue

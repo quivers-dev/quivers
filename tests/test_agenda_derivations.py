@@ -19,6 +19,7 @@ import itertools
 import math
 from collections.abc import Callable
 
+import didactic.api as dx
 import pytest
 import torch
 
@@ -378,7 +379,18 @@ def g_variables() -> tuple[list[tuple[Term, float]], list[OracleRule]]:
     return axioms, rules
 
 
+def g_ground_rules() -> tuple[list[tuple[Term, float]], list[OracleRule]]:
+    """Two ground rules and a blocked one derive the same item as an axiom."""
+    return [(("A",), -0.7)], [
+        OracleRule("first", (), ("A",), weight=-0.2),
+        OracleRule("second", (), ("A",), weight=-0.3),
+        OracleRule("blocked", (), ("A",), weight=-0.1, side=lambda _: False),
+        OracleRule("pair", (("A",), ("A",)), ("S",)),
+    ]
+
+
 GRAMMARS = {
+    "ground_rules": g_ground_rules,
     "shared_premise": g_shared_premise,
     "shared_premise_two_contributions": g_shared_premise_two_contributions,
     "ambiguous_cky": g_ambiguous_cky,
@@ -556,6 +568,53 @@ def test_oracle_rejects_mutated_update(
     )
 
 
+def test_ground_rule_is_an_application_with_a_differentiable_weight() -> None:
+    """The gradient of a log marginal counts a ground rule's expected uses."""
+    weight = torch.tensor(math.log(0.25), requires_grad=True)
+    rule = InferenceRule(
+        name="seed",
+        premises=(),
+        conclusion=("raw",),
+        canonical=lambda _: ("S",),
+        weight_fn=lambda bindings, factors, semiring: weight,
+    )
+    seen = []
+    result = run_agenda(
+        [(("S",), torch.tensor(math.log(0.75)))],
+        [rule],
+        LOG_PROB,
+        rule_callback=lambda *args: seen.append(args),
+    )
+    assert result.axiom_occurrences == [("S",)]
+    assert result.applications == [(0, "seed", (), ("S",))]
+    assert seen == [("seed", [], ("S",), weight)]
+    goal = agenda_module.ChartView(result).goal_weight()
+    assert float(goal.detach()) == pytest.approx(0.0, abs=1e-7)
+    (expected_uses,) = torch.autograd.grad(goal, weight)
+    assert float(expected_uses) == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize(
+    ("premises", "message"),
+    (
+        ((), "variable 'X', which a rule without premises cannot bind"),
+        ((("q", Wildcard(name="Y")),), "variable 'X', which no premise binds"),
+    ),
+)
+def test_a_conclusion_variable_no_premise_binds_is_refused(premises, message) -> None:
+    """The rule is refused when it is built, naming the rule and the variable.
+
+    Mutation caught: accepting the rule and failing with a bare lookup error
+    when the agenda first tries to build its conclusion.
+    """
+    with pytest.raises(
+        dx.ValidationError, match=f"rule 'free' concludes with {message}"
+    ):
+        InferenceRule(
+            name="free", premises=premises, conclusion=("p", Wildcard(name="X"))
+        )
+
+
 def test_rule_callback_runs_once_per_application() -> None:
     """The callback sees each rule application once, with final weights."""
     seen: list[tuple[str, tuple, tuple, float]] = []
@@ -609,7 +668,7 @@ def test_derivation_hypergraph_counts_the_trees(grammar_name: str) -> None:
         return total
 
     unit_rules = [
-        OracleRule(r.name, r.premises, r.conclusion, None, r.side) for r in rules
+        OracleRule(r.name, r.premises, r.conclusion, 1.0, r.side) for r in rules
     ]
     counts = oracle_values(
         [(item, 1.0) for item, _ in axioms], unit_rules, ORACLE["Counting"]

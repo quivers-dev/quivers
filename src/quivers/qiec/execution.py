@@ -87,6 +87,7 @@ from quivers.qiec.foreign import (
     StringGraphQuery,
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionWitness,
     TapeSymbols,
     TextRelationQuery,
     DeductionBooleanOutcomes,
@@ -168,8 +169,16 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
-    from quivers.qiec import _string_graph_queries, _tape_symbols, _text_relation
+    from quivers.qiec import (
+        _deduction_witness,
+        _string_graph_queries,
+        _tape_symbols,
+        _text_relation,
+    )
 else:
+    # finite witnesses derive their nominal layout from a serialized
+    # fingerprint, and serialization imports this module
+    _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
@@ -756,6 +765,14 @@ class CoreRuntimeProvider(QiecModel):
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
                 module.constructors,
+            )
+        if isinstance(semantics, DeductionWitness):
+            return _deduction_witness.witness_handler(
+                definition,
+                self._single_clause(definition, ResumptionGrade.LINEAR),
+                semantics,
+                module.constructors,
+                module.module,
             )
         if isinstance(semantics, DeductionBooleanOutcomes):
             return deduction_boolean_outcomes_handler(
@@ -2577,9 +2594,10 @@ def _parse_static(
             )
         if not isinstance(binder.sort, UserIndexSort):
             raise ValueError(f"index sort {binder.sort!r} has no named constructors")
+        fields = binder.sort.argument_sorts(head, len(index_parts))
         arguments = tuple(
-            _parse_static(module, IndexBinder(name="_", sort=binder.sort), part)
-            for part in index_parts
+            _parse_static(module, IndexBinder(name="_", sort=field), part)
+            for part, field in zip(index_parts, fields, strict=True)
         )
         return IndexConstructor(name=head, arguments=arguments, sort=binder.sort)  # type: ignore[arg-type]
     if isinstance(binder.sort, NatSort) and head.isdigit():

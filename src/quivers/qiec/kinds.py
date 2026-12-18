@@ -166,6 +166,9 @@ class UserIndexSort(QiecModel):
     arities : tuple[int, ...]
         Argument count per constructor, positionally aligned with
         `constructors`. Empty defaults to all-nullary.
+    nat_fields : tuple[tuple[int, int], ...]
+        Strictly increasing pairs of zero-based constructor and argument
+        indices for natural-number fields. Other fields recurse at this sort.
     tag : Literal["user"]
         Discriminator for the index-sort union.
     """
@@ -173,6 +176,9 @@ class UserIndexSort(QiecModel):
     name: str
     constructors: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     arities: tuple[int, ...] = dx.field(default=(), opaque=True, extras=OPAQUE_BY_VALUE)
+    nat_fields: tuple[tuple[int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["user"] = "user"
 
     @dx.model_validator()
@@ -184,7 +190,8 @@ class UserIndexSort(QiecModel):
         ValueError
             If the name is empty, there are no constructors, a
             constructor name repeats, the arities do not align with the
-            constructors, or an arity is negative.
+            constructors, an arity is negative, or Nat fields are out of
+            order, repeated or outside a constructor.
         """
         if not self.name:
             raise ValueError("user index sort name cannot be empty")
@@ -198,6 +205,14 @@ class UserIndexSort(QiecModel):
             raise ValueError("index constructor arities must align with constructors")
         if any(arity < 0 for arity in self.arities):
             raise ValueError("index constructor arities cannot be negative")
+        if tuple(sorted(set(self.nat_fields))) != self.nat_fields:
+            raise ValueError("Nat fields must be distinct and in constructor order")
+        for constructor, argument in self.nat_fields:
+            if not (
+                0 <= constructor < len(self.constructors)
+                and 0 <= argument < self.arities[constructor]
+            ):
+                raise ValueError("Nat field outside index constructor layout")
 
     def constructor_arity(self, name: str) -> int:
         """The number of arguments one constructor takes.
@@ -225,6 +240,42 @@ class UserIndexSort(QiecModel):
                 f"{name!r} is not a constructor of index sort {self.name!r}"
             ) from error
         return self.arities[position]
+
+    def argument_sorts(
+        self, name: str, count: int
+    ) -> tuple[NatSort | UserIndexSort, ...]:
+        """Return a constructor's field sorts in argument order.
+
+        Parameters
+        ----------
+        name : str
+            The constructor name.
+        count : int
+            The number of arguments present. Check it before allocating
+            space for a declared arity, which may come from a wire record.
+
+        Returns
+        -------
+        tuple of NatSort or UserIndexSort
+            One sort per field.
+
+        Raises
+        ------
+        ValueError
+            If this sort has no such constructor or the count is wrong.
+        """
+        arity = self.constructor_arity(name)
+        if count != arity:
+            raise ValueError(
+                f"index constructor {name!r} expects {arity} arguments, got {count}"
+            )
+        if not self.nat_fields:
+            return (self,) * arity
+        constructor = self.constructors.index(name)
+        return tuple(
+            NAT if (constructor, index) in self.nat_fields else self
+            for index in range(arity)
+        )
 
 
 type IndexSort = NatSort | ShapeSort | ContextSort | UserIndexSort

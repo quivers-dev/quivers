@@ -163,6 +163,49 @@ class InferenceRule(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
+    @dx.model_validator()
+    def _check_conclusion_bound(self) -> None:
+        """Require every variable of the conclusion to occur in a premise.
+
+        Raises
+        ------
+        ValueError
+            If the conclusion has a wildcard that no premise binds, so the
+            rule could never build its conclusion. A rule without premises
+            must therefore have a ground conclusion.
+        """
+        bound = set().union(*map(_wildcard_names, self.premises))
+        free = sorted(_wildcard_names(self.conclusion) - bound)
+        if free:
+            raise ValueError(
+                f"rule {self.name!r} concludes with variable {free[0]!r}, which "
+                + (
+                    "a rule without premises cannot bind"
+                    if not self.premises
+                    else "no premise binds"
+                )
+            )
+
+
+def _wildcard_names(pattern: HeldValue) -> set[str]:
+    """Collect the names of the wildcards in a pattern.
+
+    Parameters
+    ----------
+    pattern : HeldValue
+        A pattern, a tuple of patterns, or a leaf value.
+
+    Returns
+    -------
+    set[str]
+        The name of every wildcard occurring in it.
+    """
+    if isinstance(pattern, Wildcard):
+        return {pattern.name}
+    if isinstance(pattern, tuple):
+        return set().union(*map(_wildcard_names, pattern))
+    return set()
+
 
 def instantiate(pattern: Pattern, bindings: Bindings) -> Item:
     """Substitute wildcards in a pattern with their bound values.
@@ -1725,7 +1768,8 @@ def run_agenda(
     [Eisner, Goldlust, and Smith (2005)](<https://doi.org/10.3115/1220575.1220611>),
     figure 3:
 
-    1. Push every axiom onto the agenda.
+    1. Push every axiom onto the agenda. Fire each rule without premises
+       once with empty bindings, subject to its side condition.
     2. While the agenda is non-empty:
        a. Pop an item ``a`` with its pending update ``Δ``.
        b. Record ``old = chart[a]`` and aggregate ``chart[a] := old ⊕ Δ``.
@@ -1824,6 +1868,7 @@ def run_agenda(
             chart,
             rules,
             semiring,
+            like,
             applications,
             work,
             max_iterations,
@@ -2145,12 +2190,13 @@ def _drain(
     chart: Chart,
     rules: tuple[InferenceRule, ...],
     semiring: ChartSemiring,
+    like: torch.Tensor,
     applications: dict[tuple[int, tuple[Item, ...]], _Application],
     work: _AgendaWork,
     max_iterations: int,
     joins: _RuleJoins,
 ) -> None:
-    """Pop and fire until the agenda is empty.
+    """Fire rules without premises, then pop and fire until the agenda is empty.
 
     Parameters
     ----------
@@ -2162,6 +2208,8 @@ def _drain(
         The rules.
     semiring : ChartSemiring
         The semiring.
+    like : torch.Tensor
+        A reference for the unit weight of a rule without premises.
     applications : dict
         The applications seen so far, extended in place.
     work : _AgendaWork
@@ -2176,6 +2224,20 @@ def _drain(
     RuntimeError
         If the agenda runs for more than ``max_iterations`` steps.
     """
+    # The empty tuple of antecedents is a single match. No pop can trigger it.
+    for rule_index, rule in enumerate(rules):
+        if not rule.premises:
+            _fire(
+                rule=rule,
+                rule_index=rule_index,
+                bindings={},
+                like=like,
+                chart=chart,
+                semiring=semiring,
+                agenda=agenda,
+                applications=applications,
+                work=work,
+            )
     while not agenda.empty():
         if work.pops >= max_iterations:
             raise RuntimeError(
@@ -2201,6 +2263,7 @@ def _drain(
                     rule=rule,
                     rule_index=rule_index,
                     bindings=full,
+                    like=like,
                     fixed_idx=premise_idx,
                     update=update,
                     chart=chart,
@@ -2389,8 +2452,9 @@ def _fire(
     rule: InferenceRule,
     rule_index: int,
     bindings: Bindings,
-    fixed_idx: int,
-    update: _Update,
+    like: torch.Tensor,
+    fixed_idx: int | None = None,
+    update: _Update | None = None,
     chart: Chart,
     semiring: ChartSemiring,
     agenda: Agenda,
@@ -2414,10 +2478,12 @@ def _fire(
         The rule's position in the system.
     bindings : Bindings
         The bindings of every premise pattern.
-    fixed_idx : int
-        The premise position the popped item fills.
-    update : _Update
-        The popped item, its increment, and its old weight.
+    like : torch.Tensor
+        A reference for the unit weight of a rule without premises.
+    fixed_idx : int or None
+        The position the popped item fills, absent for a rule without premises.
+    update : _Update or None
+        The popped item, its increment, and its old weight, if triggered by a pop.
     chart : Chart
         The chart, already holding the popped item's new weight.
     semiring : ChartSemiring
@@ -2435,6 +2501,7 @@ def _fire(
     factors: list[torch.Tensor] = []
     complete = True
     for i, premise_pattern in enumerate(rule.premises):
+        assert fixed_idx is not None and update is not None
         if i == fixed_idx:
             antecedents.append(update.item)
             factors.append(update.delta)
@@ -2464,9 +2531,7 @@ def _fire(
         return
     agenda.push(
         conclusion_item,
-        _conclusion_weight(
-            rule, bindings, tuple(factors), semiring, update.delta, work
-        ),
+        _conclusion_weight(rule, bindings, tuple(factors), semiring, like, work),
     )
 
 

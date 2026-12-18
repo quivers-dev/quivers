@@ -286,6 +286,7 @@ from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec.foreign import (
     DeductionLinearGoal,
     DeductionBooleanChart,
+    DeductionWitness,
     TextRelationQuery,
     TapeSymbols,
     StringGraphQuery,
@@ -658,6 +659,7 @@ _NODE_CLASSES = (
     IndexMap,
     IndexMapClause,
     DeductionBooleanChart,
+    DeductionWitness,
     TextRelationQuery,
     TapeSymbols,
     StringGraphQuery,
@@ -929,6 +931,7 @@ _NODES: dict[str, type[dx.Model]] = {
 
 
 _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
+    UserIndexSort: frozenset({"nat_fields"}),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
 }

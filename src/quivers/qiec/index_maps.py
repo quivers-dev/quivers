@@ -10,9 +10,16 @@ import didactic.api as dx
 
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
-from quivers.qiec.kinds import UserIndexSort
+from quivers.qiec.kinds import NAT, IndexSort, NatSort, UserIndexSort
 from quivers.qiec.substitution import StaticSubstitution, substitute_index
-from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexTerm, IndexVariable
+from quivers.qiec.types import (
+    IndexConstructor,
+    IndexLiteral,
+    IndexTerm,
+    IndexVariable,
+    index_sort,
+    index_variables,
+)
 
 
 class IndexMapClause(QiecModel):
@@ -36,7 +43,8 @@ class IndexMapClause(QiecModel):
 class IndexMap(QiecModel):
     """A structural map between two closed index sorts.
 
-    Each clause uses the images of its constructor's children. Clauses
+    Each clause uses the images of its recursive children and the
+    unchanged values of its natural-number fields. Clauses
     can omit, reorder, or duplicate those images. A caller using a partial
     map must establish coverage of all the source terms it maps.
 
@@ -89,7 +97,15 @@ class IndexMap(QiecModel):
                 raise ValueError(
                     f"index map clause for {constructor!r} needs distinct nonempty parameters"
                 )
-            body = _target_term(clause.body, self.target, parameters)
+            scope = {
+                parameter: NAT if field == NAT else self.target
+                for parameter, field in zip(
+                    clause.parameters,
+                    self.source.argument_sorts(constructor, arity),
+                    strict=True,
+                )
+            }
+            body = _target_term(clause.body, self.target, scope)
             checked[constructor] = (
                 clause if body is clause.body else clause.with_(body=body)
             )
@@ -194,7 +210,10 @@ class IndexMap(QiecModel):
             if isinstance(node, IndexLiteral):
                 return clause.body
 
-            arguments = tuple(visit(argument) for argument in node.arguments)
+            arguments = tuple(
+                argument if index_sort(argument) == NAT else visit(argument)
+                for argument in node.arguments
+            )
             substitution = StaticSubstitution(
                 indices=tuple(zip(clause.parameters, arguments, strict=True))
             )
@@ -204,7 +223,9 @@ class IndexMap(QiecModel):
 
 
 def _target_term(
-    term: IndexTerm, target: UserIndexSort, parameters: frozenset[str] | None = None
+    term: IndexTerm,
+    target: UserIndexSort | NatSort,
+    parameters: Mapping[str, IndexSort] | None = None,
 ) -> IndexTerm:
     """Check a target term and write nullary constructors as literals.
 
@@ -215,7 +236,7 @@ def _target_term(
     target
         The sort the term must inhabit.
     parameters
-        Names in scope in a clause body, or None for a supplied open image.
+        Names and sorts in scope in a clause body, or None for an open image.
 
     Returns
     -------
@@ -227,21 +248,25 @@ def _target_term(
     ValueError
         If the term has the wrong sort or mentions an unbound parameter.
     """
-    if not isinstance(term, IndexVariable | IndexLiteral | IndexConstructor) or (
-        term.sort != target
-    ):
-        raise ValueError(f"expected an index of target sort {target.name!r}")
-    if (
-        isinstance(term, IndexVariable)
-        and parameters is not None
-        and (term.identity is not None or term.name not in parameters)
-    ):
-        raise ValueError(f"unbound index map parameter {term.name!r}")
+    if index_sort(term) != target:
+        name = target.name if isinstance(target, UserIndexSort) else "Nat"
+        raise ValueError(f"expected an index of target sort {name!r}")
+    if parameters is not None:
+        for variable in index_variables(term):
+            if variable.identity is not None or variable.name not in parameters:
+                raise ValueError(f"unbound index map parameter {variable.name!r}")
+            if parameters[variable.name] != variable.sort:
+                raise ValueError(
+                    f"index map parameter {variable.name!r} has the wrong sort"
+                )
     if not isinstance(term, IndexConstructor):
         return term
     if not term.arguments:
         return IndexLiteral(value=term.name, sort=target)
-    arguments = tuple(_target_term(arg, target, parameters) for arg in term.arguments)
+    arguments = tuple(
+        _target_term(arg, NAT if index_sort(arg) == NAT else target, parameters)
+        for arg in term.arguments
+    )
     return term if arguments == term.arguments else term.with_(arguments=arguments)
 
 

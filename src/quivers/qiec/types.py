@@ -161,14 +161,9 @@ class IndexConstructor(QiecModel):
 
         if not isinstance(self.sort, UserIndexSort):
             raise ValueError("named index constructors require a user index sort")
-        expected = self.sort.constructor_arity(self.name)
-        if len(self.arguments) != expected:
-            raise ValueError(
-                f"index constructor {self.name!r} expects {expected} arguments, "
-                f"got {len(self.arguments)}"
-            )
-        for argument in self.arguments:
-            if index_sort(argument) != self.sort:
+        sorts = self.sort.argument_sorts(self.name, len(self.arguments))
+        for argument, field in zip(self.arguments, sorts, strict=True):
+            if index_sort(argument) != field:
                 raise ValueError(
                     f"argument of index constructor {self.name!r} has the wrong sort"
                 )
