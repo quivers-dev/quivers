@@ -6,12 +6,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
-- Checked Boolean deductions can find a finite proof of a ground judgment with `D.witness`, including when the rules admit cycles. The result distinguishes a completed refutation from an incomplete search. `D.check_certificate` replays an offered proof against the conclusion, rules, guards, and input occurrences. `D.check_step` checks an individual rule application against its ordered premises. The nominal certificates expose source rules and ground bindings to typed interpretations and can be serialized as checked core values.
+- Checked Boolean deductions can find a finite proof of a ground judgment with `D.Certificate.search`, including when the rules admit cycles. Search returns a refutation once the closure under the rules and the declared `depth` is complete without the goal, and reports an incomplete search only when an item or work limit cuts the closure off. `D.Certificate.check` replays an offered proof against the conclusion, rules, guards, depth bound, and input occurrences. `D.Certificate.check_step` checks an individual rule application against its ordered premises. The nominal certificates expose source rules and ground bindings to typed interpretations and can be serialized as checked core values. A deduction provides these members only when the program names one of them, and every member lies below `D.Certificate`, `D.CertificatePath`, or `D.WitnessResult`, so no atom or rule of the deduction shares a name with one.
 
 ### Fixed
 
-- The Python deduction agenda applies each rule with no premises once, even on empty input. A rule and an input axiom deriving the same item contribute separately to its weight. Checked deductions retain derivations that use a premise-free rule to produce an empty span.
-- A deduction can carry chart positions inside a recursive item and match them in a later rule or inspect them in a guard. Declare an `Int` field when a nested slot holds both literal coordinates and position variables. The checked core records the natural-number fields of each constructor. Sorts with only recursive fields retain their previous serialization and content hashes.
+- The Python deduction agenda applies each rule with no premises once, even on empty input. A rule and an input axiom deriving the same item contribute separately to its weight. Checked deductions retain derivations that use a premise-free rule to produce an empty span. An `InferenceRule` whose conclusion has a variable that no premise binds is refused when it is built, with an error naming the rule and the variable.
+- A deduction can carry chart positions inside a recursive item and match them in a later rule or inspect them in a guard. Declare an `Int` field when a nested slot holds both literal coordinates and position variables. The checked core records the natural-number fields of each constructor, and the transpiler IR, package interface shapes, and the checked GADT projection read each field at its own sort. A sort whose fields are all recursive serializes and hashes without the record.
 
 ## [0.91.0] - 2026-12-17
 
