@@ -33,6 +33,7 @@ export function verifyMember(member, item) {
 
 export function workspaceRelease(item, release, options) {
     const page = el("article", null, "qv-workspace");
+    page.dataset.release = release.uri;
     const header = el("header", null, "qv-workspace-head");
     const title = el("div");
     const heading = el("h1", item.displayName || item.name);
@@ -51,16 +52,23 @@ export function workspaceRelease(item, release, options) {
     label.append(select);
     header.append(title, label);
     if (item.description) header.append(el("p", item.description, "qv-workspace-description"));
-    const sources = el("div", null, "qv-workspace-sources");
-    sources.append(options.anchor("Source repository", release.git));
-    if (release.documentation) sources.append(options.anchor("Release documentation", release.documentation));
-    const commit = el("span", null, "qv-workspace-commit");
-    commit.append("Commit ", el("code", release.commit));
-    sources.append(commit);
-    header.append(sources);
-    page.append(options.anchor("‹ Workspaces", "?view=workspaces"), header);
+    const disclosure = el("details", null, "qv-release");
+    disclosure.open = Boolean(options.sourcesOpen);
+    const body = el("div", null, "qv-release-body");
+    const sources = el("section", null, "qv-release-history");
+    const links = el("div", null, "qv-release-links");
+    links.append(options.anchor("Source repository", release.git));
+    if (release.documentation) links.append(options.anchor("Release documentation", release.documentation));
+    const pins = el("dl", null, "qv-release-pins");
+    const commit = el("dd");
+    commit.append(el("code", release.commit));
+    pins.append(el("dt", "Commit"), commit);
+    sources.append(el("h3", "Source"), links, pins);
+    body.append(sources);
+    if (options.provenance) body.append(options.provenance);
+    disclosure.append(el("summary", "Dependencies and source"), body);
+    page.append(options.anchor("‹ Workspaces", "?view=workspaces"), header, disclosure);
     if (options.provenance) {
-        page.append(options.provenance);
         // The workspace graph draws the claims above as edges between
         // workspace releases, and the pinned members on request.
         const toggle = el("details", null, "qv-workspace-graph");

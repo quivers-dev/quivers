@@ -3,7 +3,7 @@ import { highlight, syntaxClient } from "./highlight.js";
 import { registry, reference, workspaceReference, publicURL, identity, handleName, resolveHandle, metadataFields, packageTopicLabel, packageTopicURI, PROFILE, METADATA,
     INDEX, SUCCESSION, DERIVATION, WORKSPACE_DERIVATION, ENDORSEMENT, REVOCATION } from "./catalog.js";
 import { evaluateClaims, parseClaims, parseEvidence, provenanceGraph, recordView } from "./provenance.js";
-import { edgeDetails, labelEdges, orphanSection, packageNotices, provenancePane, sourceModules, versionLabel,
+import { edgeDetails, labelEdges, packageHistory, provenancePane, sourceModules,
     workspaceGraph, workspaceProvenance } from "./provenance-view.js";
 import { verifyMember, workspaceRelease, workspaceRows } from "./workspace-view.js";
 import { empty, pageSlice, pagination, packageRows, publisherRows, editProfile } from "./browse.js";
@@ -70,17 +70,18 @@ function tagMatches(tag, topic) {
 
 function command(text) {
     const box = el("div", null, "qv-install");
+    const value = el("code", text);
     const copy = el("button", "Copy");
     copy.type = "button";
     copy.addEventListener("click", async () => {
         try {
-            await navigator.clipboard.writeText(text);
+            await navigator.clipboard.writeText(value.textContent);
             copy.textContent = "Copied";
         } catch {
             copy.textContent = "Select the command to copy";
         }
     });
-    box.append(el("code", text), copy);
+    box.append(value, copy);
     return box;
 }
 
@@ -110,7 +111,7 @@ function releaseData(entries) {
     return section;
 }
 
-function releaseDetails(item, release, publisherLink) {
+function releaseDetails(item, release, publisherLink, history) {
     const details = el("details", null, "qv-release");
     const body = el("div", null, "qv-release-body");
     const dependencies = el("section");
@@ -158,6 +159,7 @@ function releaseDetails(item, release, publisherLink) {
     sources.append(resources, pins);
     body.append(dependencies, sources);
     if (release.data?.length) body.append(releaseData(release.data));
+    body.append(history);
     details.append(el("summary", "Dependencies and source"), body);
     return details;
 }
@@ -398,7 +400,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     }
 
     function rowOptions(nodes) {
-        return { nodes, summary, publisherLink, publisherName: accountName, versionState, open: item => link(item.name, route(item.uri)) };
+        return { nodes, summary, publisherLink, versionState, open: item => link(item.name, route(item.uri)) };
     }
 
     // A publisher as prose names it: its handle without the at sign, or its DID.
@@ -420,7 +422,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const active = output.contains(document.activeElement) ? document.activeElement : null;
         output.replaceChildren(content);
         if (!active) return;
-        const replacement = Array.from(output.querySelectorAll("a, button, select, [tabindex]")).find(candidate =>
+        const replacement = Array.from(output.querySelectorAll("a, button, select, summary, [tabindex]")).find(candidate =>
             candidate.tagName === active.tagName && candidate.getAttribute("href") === active.getAttribute("href") &&
             candidate.textContent === active.textContent && !candidate.disabled);
         replacement?.focus({ preventScroll: true });
@@ -443,9 +445,11 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const context = {
             name: accountName, workspaceRoute, packageRoute: (uri, version) => route(uri, version),
         };
-        const section = workspaceProvenance(release, state, context);
+        const section = workspaceProvenance(item, release, state, context);
+        const previous = output.querySelector(".qv-workspace");
         return workspaceRelease(item, release, {
             provenance: section,
+            sourcesOpen: previous?.dataset.release === release.uri && previous.querySelector(".qv-release")?.open,
             graphOpen: workspaceGraphOpen,
             toggleGraph: open => { workspaceGraphOpen = open; },
             graph: section && (async container => {
@@ -791,7 +795,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const versions = el("select");
         versions.setAttribute("aria-label", "Package version");
         for (const v of item.versions) {
-            const option = el("option", item.lineage ? versionLabel(v, item, accountName) : v.version + (v.yanked ? " · yanked" : ""));
+            const option = el("option", v.version + (v.yanked ? " (yanked)" : ""));
             option.value = v.version;
             option.selected = release === v;
             versions.append(option);
@@ -819,7 +823,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         show("Module graph", "modules", release.modules.includes(name) ? name : "");
         show("Package graph", "packages", "");
         show("Provenance", "provenance", "");
-        const meta = releaseDetails(item, release, publisherLink);
+        const history = el("div", null, "qv-release-history");
+        const meta = releaseDetails(item, release, publisherLink, history);
         const previous = output.querySelector(".qv-package");
         if (previous?.dataset.release === release.uri)
             meta.open = previous.querySelector(".qv-release").open;
@@ -851,8 +856,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             settle(null, intent);
             resumeDescription();
         }
-        const notices = el("div", null, "qv-provenance-notices");
-        page.append(back, head, label, notices, description.element);
+        page.append(back, head, label, description.element);
         const topics = el("ul", null, "qv-package-topics");
         topics.setAttribute("aria-label", "Package topics");
         page.append(topics);
@@ -877,8 +881,6 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         membership.setAttribute("aria-label", "Workspaces containing this release");
         membership.hidden = true;
         page.append(membership, install, meta);
-        const orphans = orphanSection(item, provenance().lineages, (uri, version) => route(uri, version));
-        if (orphans) page.append(orphans);
         page.append(tabs);
         if (!graphView) {
             const navigation = el("nav", null, "qv-modules");
@@ -902,7 +904,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             page.append(navigation, examples.element);
         }
         page.append(article);
-        let refreshGraph, refreshProvenance, refreshLinks, installed, renderedMembership, renderedNotices;
+        let refreshGraph, refreshProvenance, refreshLinks, installed, renderedMembership, renderedHistory, renderedHistoryKey;
         // The publication that published the selected release: a lineage
         // lists releases of its predecessors beside the head's own.
         const publication = results.get(release.publication ?? item.uri) ?? item;
@@ -921,34 +923,37 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             const standing = grant ? "Official · " + grant.status : finished.get("official") ? "Community" : "Grant unverified";
             label.replaceChildren(standing + " · ", publisherLink(item.did));
             const state = provenance();
-            // Handles arrive after the page; the notices and the version
-            // labels name accounts by them.
-            const noticeKey = signature + JSON.stringify([[...handles], [...state.results.values()].map(r => [r.claim.uri, r.state, r.verified])]);
-            if (noticeKey !== renderedNotices) {
-                renderedNotices = noticeKey;
-                if (item.lineage) for (const option of versions.options) {
-                    const entry = item.versions.find(v => v.version === option.value);
-                    option.textContent = versionLabel(entry, item, accountName);
-                }
-                notices.replaceChildren(...packageNotices(item, {
-                    results: state.results, lineages: state.lineages, name: accountName,
-                    route: mode => localRoute(release.version, "", "", mode),
-                    packageRoute: (uri, version) => route(uri, version),
-                    metadata: results.get(item.uri)?.metadata,
-                }));
-                notices.hidden = !notices.hasChildNodes();
+            // Rebuild the facts when records or their account names change.
+            const source = publicURL(results.get(item.uri)?.metadata?.source);
+            const historyKey = JSON.stringify([[...handles], source?.href]);
+            if (state !== renderedHistory || historyKey !== renderedHistoryKey) {
+                renderedHistory = state;
+                renderedHistoryKey = historyKey;
+                const section = packageHistory(item, release, state, {
+                    name: accountName, fileURL,
+                    graphRoute: localRoute(release.version, "", "", "provenance"),
+                    packageRoute: (uri, version) => route(uri, version), workspaceRoute,
+                });
+                const developed = source && el("p", "Developed in ");
+                if (developed) developed.append(link(source.host + source.pathname.replace(/\/$/, ""), source.href));
+                history.replaceChildren(...[developed, section].filter(Boolean));
             }
             // A predecessor's page installs the package where it moved.
             const moved = joined && lineage.head.uri !== item.uri ? pageItem(lineage.head.uri) : undefined;
             const target = moved ?? item;
             const targetGrant = moved ? moved.status : grant?.status;
-            const ref = targetGrant ? target.name : "@" + target.did + "/" + target.name;
+            const ref = targetGrant ? target.name : "@" + accountName(target.did) + "/" + target.name;
             const version = moved ? (moved.versions.find(v => !v.yanked) ?? moved.versions[0]).version : release.version;
             if (installed !== ref + "@" + version) {
                 installed = ref + "@" + version;
-                install.replaceChildren(release.yanked && !moved ?
-                    el("p", "Yanked release. A locked build can still use this version.") :
-                    command("qvr add " + ref + "@" + version));
+                if (release.yanked && !moved) {
+                    install.replaceChildren(el("p", "Yanked release. A locked build can still use this version."));
+                } else {
+                    const value = "qvr add " + installed;
+                    const code = install.querySelector("code");
+                    if (code) code.textContent = value;
+                    else install.replaceChildren(command(value));
+                }
             }
             const memberships = workspacesFor(publication.did).flatMap(work => {
                 const pinned = work.versions.filter(candidate => candidate.members.some(member =>

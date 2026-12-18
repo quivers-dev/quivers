@@ -1244,21 +1244,21 @@ trusted index. It checks each claim against the records alone, so a claim
 whose releases an index rebuilt (an attestation that checks `content`) is
 marked "verified by quivers.dev".
 
-A lineage is one row of the catalog, under its head publication, with
-"moved from" and the earlier publishers in small type. The head's page says
-where it moved from, at which version, and who agreed, for instance
-"Moved from alice.example at 0.1.0 · endorsed by both accounts". Its version
-list holds every version of the lineage, and a version an earlier publisher
-published reads "0.1.0 · alice.example, republished by bob.example" or
-"0.0.9 · published by alice.example". Selecting such a version shows that
-release's own source commit, documentation, and modules. The page of an
-earlier publication carries the banner "This package moved to bob.example
-at 0.1.0. Its versions here remain available to locked builds.", with a link
-to the head, and lists under "Published here after the move" any release it
-published after the succession, which builds never select. A succession that
-is claimed but not endorsed joins nothing; both pages say who claims it and
-who has not endorsed it. When the publisher's metadata names the repository
-new versions come from, the header shows it as "Developed in".
+A lineage is one catalog row under its current publication. On a package
+page, open **Dependencies and source** to see its publication history. Each
+move lists the earlier and later publications, the versions carried, and the
+claim's status. Open **Evidence** to see who claimed, endorsed, attested to,
+or verified the move. A claimed move joins the publications only once the
+trust rule establishes it.
+
+The version menu lists every version of the lineage. Selecting a version
+shows that release's source commit, documentation, and modules. **Source
+and registry** identifies the original publisher and any republications of
+the selected version. **Developed in** gives the repository the publisher
+names for new versions. On an earlier publication's page, the history links
+to the current publication and lists any versions published after the
+move, separate from the lineage. The install command uses the publisher's
+verified handle for a community package when available, and its DID otherwise.
 
 The **Provenance** tab of a package version (`?view=provenance`) draws the
 release with three directions of edges: **Derived from** (source releases of
@@ -1277,13 +1277,13 @@ adds the source modules of each module and marks an "identical module" whose
 directions beside **Requires** and **Required by**, and draws a dependency
 on an earlier publication of a lineage to the lineage's head.
 
-A workspace release named by a
-[workspace claim](../../semantics/provenance.md#the-workspace-relation-as-an-image) has a
-**Provenance** section above its pinned members ("Factored out of",
-"Gathered from ... · their histories continue", "Merged from", and on a
-source release "Factored into" or "Merged into"), with the member map that
-explains the claim, and a **Workspace graph** of the related workspace
-releases and the members of the selected one.
+On a workspace page, **Dependencies and source** records its repository and
+commit. The publication history includes the workspace moves, splits,
+gatherings, and merges that involve the workspace or connect to it through
+established claims. Each event lists the releases on both sides and links
+to their pages. Open **Member history** on a split or merge to see which
+packages were carried or derived. **Workspace graph** shows the selected
+release's relationships and can include its pinned members.
 
 ### Version documentation and yanks
 

@@ -205,7 +205,7 @@ export function provenanceNetwork() {
             createdAt: "2026-12-16T16:00:00Z" },
     });
     return {
-        repositories, strong, put,
+        repositories, strong, put, publish, workspace,
         list: (did, collection) => repositories.get(did)?.get(collection) ?? [],
         records: { oldTimecourse, newTimecourse, orphan, responseModels, targetReleases, parserLinking, recordings,
             succession, derivation, factored, gathered, endorsements, grammars, grammarWorkspace,
