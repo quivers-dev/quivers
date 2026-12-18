@@ -511,10 +511,88 @@ When a bounded witness search compares a guarded deduction with its core,
 both charts use the same checked constructor vocabulary and guard bodies.
 The core chart admits only the rules inherited from the signature.
 
+## Structural laws
+
+A [view](theories.md#views) whose codomain is a deduction signature reads the equations of its
+theory as structural laws of the items. Naming the view in an `extends` line, beside the
+signature it maps into, takes the deduction modulo those laws.
+
+<!-- compile: qiec -->
+```qvr
+import std.semiring
+
+theory NL
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+
+theory NLP
+    include NL
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature Sequents
+    atoms plain, fork, s, pair, goal, a, b
+
+view plain_nlp : NLP -> Sequents
+    Structure => Item
+    fork(x, y) => fork(plain, x, y)
+
+object Word : FinSet 1
+deduction Exchange[W = std.semiring.Counting] : Word -> Word
+    extends Sequents, plain_nlp
+    rule finish : s(Z) |- goal
+    rule split : s(fork(plain, X, Y)) |- pair(X, Y)
+```
+
+The view sends the theory's sort to `Item` and each operation to an item template: an
+application of an item constructor in which each of the operation's variables occurs once.
+Every equation of the theory, including those of the theories it includes, becomes a law
+between the templates' images, here `fork(plain, x, y) = fork(plain, y, x)`. A law keeps its
+name and the theory that declares it, so a deduction extending two views that reach `NL` along
+different paths states each law once.
+
+Under the laws, an item stands for its class, the items the laws relate to it. The chart keeps
+one entry per class, and a premise matches an item once for every distinct way of matching
+the item's class. In `Exchange`, `s(fork(plain, a, b))` and `s(fork(plain, b, a))` are one
+entry, and `split` concludes both `pair(a, b)` and `pair(b, a)` from it. The swap and its inverse
+are not derivation steps: applying a law twice to return to the same occurrence adds no
+derivation and no weight. Two occurrences with equal labels, as in `fork(plain, np, np)`, still
+give two matches, and two rules with the same premises and conclusion still give two
+derivations. A rule that rewrites a structure with its own weight, such as
+`rule swap : s(fork(plain, X, Y)) |- s(fork(plain, Y, X))`, is a derivation step and is not a law.
+
+Each law must be **permutative**: its two sides apply the same operations and the same
+variables, each as often. Exchange and associativity are permutative, so every class is finite.
+A unit law, idempotence or absorption is refused, with the law's name, its theory and the
+property it lacks. A class that grows past the structural class limit, 100,000 members
+explored, stops the run with a diagnostic naming the class and the limit.
+
+| Requirement | Refused otherwise |
+| --- | --- |
+| the codomain is a deduction signature the deduction also extends | `extends plain_nlp` without `Sequents` |
+| the theory is closed, with no parameters | a view from `Monoid[C]` |
+| every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
+| no two templates unify | two operations sent to overlapping applications |
+| every law is permutative | `left_unit : fork(e, x) = x` |
+| no `assume` line, since the quotient establishes the view's equations | `assume exchange` |
+| a guard reads only `Int` coordinates | `when X != Y` with `X` an item |
+
+The quotient establishes the view's own equations, but it does not establish those of an
+interpretation of the deduction's proofs. A closed interpretation is accepted when no operation
+binds a term of a sort a law rewrites and no result type depends on one; otherwise the checker
+names each unmet law with its theory. An index map is accepted when it sends the two sides of
+every law to the same target term. [Finite witnesses](#finite-boolean-witnesses) record each
+structural step a rule application uses, with its law, direction, substitution and position, and
+the checker replays every step. A transpiler reports a capability diagnostic for a deduction
+taken modulo laws. [The semantics](../../semantics/composable-deductions.md#8-structural-laws)
+defines the classes and the derivations.
+
 ## Refusals
 
 | Code | Refused |
 | --- | --- |
+| `qiec-structural-law` | an interpretation or index map that does not establish a structural law of the deduction it reads |
 | `qiec-deduction` | an unknown signature or lexicon module, an atom or rule declared by two origins, an entry category using an atom its signature lacks, a lexicon for a signature the deduction does not extend, a signature rule applying an undeclared symbol, an ill-formed schema, constraint, or instance, `shared` with `parent` |
 | `qiec-deriving` | a fold over an extension's items with no clause for a constructor |
 | `module-abstraction` | generic code assuming the core's constructors are all there are, or using an open atom with two arities or one slot as an `Int` and as an item |

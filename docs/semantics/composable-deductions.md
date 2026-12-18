@@ -176,3 +176,67 @@ with a witness: a sentence over the lexical entries whose categories are in $S$'
 which $G$'s chart holds an item of $S$'s language that the chart of $S$'s rules lacks. Anything
 else is *undetermined*; the checker never classifies by trust, and `qvr check` reports every
 extension that is not established conservative.
+
+## 8. Structural laws
+
+A view $v : T \to S$ into a deduction signature sends each sort of $T$ to the item sort and each
+operation $f$ of $T$ to a linear template $\tau_f$, an application of an item constructor in which
+each argument variable of $f$ occurs once. Each equation $l = r$ of $T$ and of the theories $T$
+includes gives the law $\tau(l) = \tau(r)$ between item terms, which keeps the equation's name and
+the theory declaring it, so two views reaching one theory along different paths contribute its
+laws once (section 2). Write $E$ for the laws of a deduction and $\approx_E$ for the congruence
+they generate on ground items, the closure of the laws under substitution, every position, and
+both directions [@baader1998term]. The calculi NL, NLP, L, and LP of the Lambek tradition
+[@lambek1958mathematics; @moortgat1997categorial] are the item sort with a binary structure
+operation and no law, exchange, associativity, or both.
+
+Every law must be *permutative*: its sides contain the same multiset of operations and the same
+multiset of variables. Then members of one class have one size and one multiset of leaves, so
+every class is finite. A law without this property, such as a unit law, idempotence, or
+absorption, can make a class infinite or relate items of different sizes, and the checker refuses
+it with the property it lacks.
+
+*Derivations.* Give each leaf occurrence of an item a distinct label, so that a labelled member
+of a class fixes which occurrence went where. A *match* of a premise $p$ against the class of an
+item $c$ assigns a labelled class to each variable of $p$ such that $p$ under the assignment is
+$\approx_E$-equal to the labelled $c$. A derivation is a finite tree of input nodes (an
+occurrence of a fact or a lexical entry) and rule nodes, a rule node carrying its rule, one match
+per premise against the class its child concludes, and its children; the occurrences of a
+variable must agree up to $\approx_E$. Two derivations are equal when their roots have the same
+rule or input occurrence, the same matches, and equal children. The weight of a class is the
+semiring sum of the weights of its derivations, each the product of its rule and input weights.
+
+Three consequences follow from the definition. First, structural steps are not nodes: a law
+applied and then undone yields the same labelled term, the same match, and so the same
+derivation, adding no derivation and no weight. Second, two occurrences with equal labels in
+`fork(plain, np, np)` give the two matches $\{X \mapsto 1, Y \mapsto 2\}$ and
+$\{X \mapsto 2, Y \mapsto 1\}$ under exchange, so both derivations count. Third, a rule node
+keeps its rule, so two rules of weights 2 and 3 with one premise and one conclusion give two
+derivations of total weight 5, as does an input fact of weight 2 beside one of weight 3 whose item
+is $\approx_E$-equal to it.
+
+*Chart.* The chart keeps one entry per class under its least member in the order comparing the
+head, then the arguments from left to right. A class is enumerated by its top decompositions,
+the ways of writing a member as a template applied to argument classes, closed under every law
+applied at the root in both directions, and a premise is matched against every top decomposition
+at each template node; matches are compared as labelled classes, so equal results are counted
+once. The number of decompositions explored per class is bounded by a declared limit, and
+reaching it stops the run with the class and the limit. Cycles through rules are handled as in
+any chart: they reach a fixed point in an idempotent semiring and are otherwise refused or
+reported as unestablished.
+
+*Certificates.* A finite witness records, for each premise of a rule node, the conversion from
+the child's conclusion to the premise instance the rule matched: a list of steps, each a law by
+name, a direction, a substitution of the law's variables, and a position as a path of argument
+indices. Replay applies each step to the term it is given, refuses a step whose law the deduction
+does not select or whose side does not occur at the position under the substitution, and then
+checks the rule as in a deduction without laws.
+
+*Obligations.* The quotient establishes the equations of the view that states the laws. It does
+not establish those of an interpretation $h$ of the deduction's proofs, which must satisfy
+$h(d) = h(d')$ whenever $d$ and $d'$ differ only in which member of a class a term stands for.
+The checker establishes this by a sufficient condition: no operation binds a term of a sort a law
+rewrites and no result type depends on one, so $h$ reads each premise only through its value. An
+index map $m$ must satisfy $m(\tau(l)) = m(\tau(r))$ for each law. A rule guard may read only
+natural-number coordinates. Each condition is sound and incomplete, and a failure names the law
+and its theory.
