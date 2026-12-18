@@ -29,6 +29,7 @@ from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
 from quivers.qiec.canonical import tensor_type
+from quivers.qiec._deduction_witness import weighted_items_family
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import ArgumentDef, EffectRef, OperationDef
 from quivers.qiec.foreign import DeductionBooleanChart, supports_boolean_chart
@@ -95,12 +96,24 @@ def declare_chart(
     if facts_only or system.entries:
         layouts += (("WeightedItems", "weighted", ()),)
     for name, prefix, count_fields in layouts:
-        name = system.name(name)
-        identity = FamilyId.derive(elaborator.source.module_name, "family", name)
-        ids = tuple(ConstructorId.derive(identity, tag) for tag in ("nil", "cons"))
-        family = FamilyDecl(
-            id=identity, name=name, parameters=(), indices=(), constructors=ids
-        )
+        if name == "WeightedItems":
+            # The finite witness operations read the same fact list.
+            family = weighted_items_family(
+                elaborator.source.module_name, system.decl.name
+            )
+        else:
+            name = system.name(name)
+            identity = FamilyId.derive(elaborator.source.module_name, "family", name)
+            family = FamilyDecl(
+                id=identity,
+                name=name,
+                parameters=(),
+                indices=(),
+                constructors=tuple(
+                    ConstructorId.derive(identity, tag) for tag in ("nil", "cons")
+                ),
+            )
+        identity, ids, name = family.id, family.constructors, family.name
         tail = TypeApplication(constructor=family.type_constructor, arguments=())
         elaborator.families[name] = family
         elaborator.registry.register_family(family)

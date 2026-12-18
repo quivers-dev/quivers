@@ -72,6 +72,9 @@ KERNEL_CARRIERS: tuple[TypeExpr, ...] = (LOG_WEIGHT, REAL_TYPE, BOOL, INT)
 type KernelValue = bool | int | float
 """A literal element of a kernel scalar type, as elaboration writes it."""
 
+type LexicalField = int | str | tuple[LexicalField, ...]
+"""A ground field of a lexical span: a position, an atom, or an application."""
+
 EXACT_COUNT = 2.0 / torch.finfo(torch.float64).eps
 """The bound below which every natural number is exact in ``float64``."""
 
@@ -1045,7 +1048,7 @@ class DeductionWitness(QiecModel):
         The witness, certificate replay, or single-step operation.
     presentation : RulePresentation
         The checked ground judgment forms and unit rules.
-    lexicon : tuple[tuple[str, tuple[object, ...]], ...]
+    lexicon : tuple[tuple[str, tuple[LexicalField, ...]], ...]
         Token labels and ground span fields in lexical occurrence order.
     depth : int or None
         The declared depth limit for derived items, when present.
@@ -1056,8 +1059,8 @@ class DeductionWitness(QiecModel):
     """
 
     mode: Literal["witness", "check_certificate", "check_step"]
-    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
-    lexicon: tuple[tuple[str, tuple[object, ...]], ...] = dx.field(
+    presentation: QiecModel = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    lexicon: tuple[tuple[str, tuple[LexicalField, ...]], ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
     depth: int | None

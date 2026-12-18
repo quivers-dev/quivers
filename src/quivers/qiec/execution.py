@@ -169,8 +169,16 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
-    from quivers.qiec import _string_graph_queries, _tape_symbols, _text_relation
+    from quivers.qiec import (
+        _deduction_witness,
+        _string_graph_queries,
+        _tape_symbols,
+        _text_relation,
+    )
 else:
+    # finite witnesses derive their nominal layout from a serialized
+    # fingerprint, and serialization imports this module
+    _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
@@ -759,9 +767,7 @@ class CoreRuntimeProvider(QiecModel):
                 module.constructors,
             )
         if isinstance(semantics, DeductionWitness):
-            from quivers.qiec._deduction_witness import witness_handler
-
-            return witness_handler(
+            return _deduction_witness.witness_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,

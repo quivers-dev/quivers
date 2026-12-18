@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from types import MappingProxyType
+from typing import Literal, cast
 
 import didactic.api as dx
 
+from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec._boolean_chart import (
     BooleanInference,
     _application,
     boolean_discoveries,
+    chart_depth,
 )
+from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
@@ -30,7 +33,8 @@ from quivers.qiec.evaluator import (
 from quivers.qiec.foreign import DeductionWitness
 from quivers.qiec.identifiers import ConstructorId, FamilyId, OperationId
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
-from quivers.qiec.names import member_name
+from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
 from quivers.qiec.rules import (
     Binding,
@@ -47,6 +51,7 @@ from quivers.qiec.rules import (
     evaluate_index,
     match_index,
 )
+from quivers.qiec.serialization import fingerprint
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Value
 from quivers.qiec.types import (
     BOOL,
@@ -65,17 +70,13 @@ from quivers.stochastic.indexed import (
 )
 
 
-if TYPE_CHECKING:
-    from quivers.qiec.module import QiecModule
-
-
 type _InputEvidence = tuple[str, tuple[int, ...]]
 type _Evidence = BooleanInference | _InputEvidence
 type _Path = tuple[_Path, int] | None
 
 
-def supports_witness(presentation: RulePresentation) -> bool:
-    """Recognize range-restricted unit rules over ground item judgments.
+def witness_refusal(presentation: RulePresentation) -> str | None:
+    """Say why a presentation is not range-restricted unit rules over ground items.
 
     Parameters
     ----------
@@ -84,26 +85,35 @@ def supports_witness(presentation: RulePresentation) -> bool:
 
     Returns
     -------
-    bool
-        Whether the rules fit the finite Boolean witness adapter.
+    str or None
+        None when the rules fit the finite Boolean witness adapter, and
+        otherwise the first property that rules them out.
     """
-    return not presentation.equations and all(
-        rule.weight is None
-        and not rule.values
-        and not any(premise.hypotheses for premise in rule.premises)
-        and {binder.name for binder in rule.telescope}
-        == index_variables_of(
+    if presentation.equations:
+        return "the rules state equations between derivations"
+    for rule in presentation.rules:
+        if rule.weight is not None:
+            return f"rule {rule.name!r} has a weight"
+        if rule.values:
+            return f"rule {rule.name!r} computes values"
+        if any(premise.hypotheses for premise in rule.premises):
+            return f"rule {rule.name!r} has a premise with hypotheses"
+        bound = index_variables_of(
             tuple(
                 term for premise in rule.premises for term in premise.judgment.arguments
             )
         )
-        and all(
-            isinstance(binder, IndexBinder)
-            and (binder.sort == NAT or isinstance(binder.sort, UserIndexSort))
-            for binder in rule.telescope
-        )
-        for rule in presentation.rules
-    )
+        for binder in rule.telescope:
+            if not (
+                isinstance(binder, IndexBinder)
+                and (binder.sort == NAT or isinstance(binder.sort, UserIndexSort))
+            ):
+                return (
+                    f"rule {rule.name!r} binds {binder.name!r} at an unsupported sort"
+                )
+            if binder.name not in bound:
+                return f"no premise of rule {rule.name!r} binds {binder.name!r}"
+    return None
 
 
 def _presentation(adapter: DeductionWitness) -> RulePresentation:
@@ -124,15 +134,58 @@ def _presentation(adapter: DeductionWitness) -> RulePresentation:
     KernelError
         If the adapter does not carry supported unit rules.
     """
-    if not isinstance(adapter.presentation, RulePresentation) or not supports_witness(
-        adapter.presentation
-    ):
-        raise KernelError("finite witnesses require ordinary unit rules")
+    if not isinstance(adapter.presentation, RulePresentation):
+        raise KernelError("finite witnesses require a checked rule presentation")
+    refusal = witness_refusal(adapter.presentation)
+    if refusal is not None:
+        raise KernelError(f"finite witnesses require ordinary unit rules: {refusal}")
     return adapter.presentation
+
+
+CERTIFICATE = "Certificate"
+"""The member name of a deduction's certificate family."""
+
+CERTIFICATE_PATH = "CertificatePath"
+"""The member name of the family locating a node of a certificate."""
+
+WITNESS_RESULT = "WitnessResult"
+"""The member name of the family of query and replay results."""
+
+WITNESS_FAMILIES = (CERTIFICATE, CERTIFICATE_PATH, WITNESS_RESULT)
+"""The generated families, whose member paths hold every other witness member."""
+
+FACT = "Certificate.fact"
+LEXICAL = "Certificate.lexical"
+ROOT = "CertificatePath.root"
+CHILD = "CertificatePath.child"
+PROVED = "WitnessResult.Proved"
+REFUTED = "WitnessResult.Refuted"
+INCOMPLETE = "WitnessResult.Incomplete"
+INVALID_QUERY = "WitnessResult.Invalid_query"
+VALID = "WitnessResult.Valid"
+INVALID_CERTIFICATE = "WitnessResult.Invalid_certificate"
+
+type WitnessMode = Literal["witness", "check_certificate", "check_step"]
+"""A finite witness operation: search, certificate replay, or one rule step."""
+
+WITNESS_MODES: tuple[WitnessMode, ...] = ("witness", "check_certificate", "check_step")
+"""The operations in declaration order."""
+
+QUERY_MEMBERS: Mapping[WitnessMode, str] = MappingProxyType(
+    {"witness": "search", "check_certificate": "check", "check_step": "check_step"}
+)
+"""The member of the certificate family naming each operation's computation."""
 
 
 def rule_member(rule: Rule) -> str:
     """Give the rule a source-addressable nominal certificate constructor.
+
+    A presentation rule is a source rule or one instance of a rule schema,
+    whose name joins the source name and the chosen judgment forms with
+    ``@``. Each part becomes one member segment below
+    ``Certificate.rule``, so the names of distinct rules stay distinct and
+    no source atom of the deduction, whose name is a single segment, can
+    coincide with one.
 
     Parameters
     ----------
@@ -142,9 +195,10 @@ def rule_member(rule: Rule) -> str:
     Returns
     -------
     str
-        The member name used for this rule in a certificate family.
+        The member path, relative to the deduction, of this rule's certificate
+        constructor.
     """
-    return "certificate_rule_" + rule.name.replace("@", "__")
+    return MEMBER_SEPARATOR.join((CERTIFICATE, "rule", *rule.name.split("@")))
 
 
 def _type(family: FamilyDecl) -> TypeApplication:
@@ -163,8 +217,38 @@ def _type(family: FamilyDecl) -> TypeApplication:
     return TypeApplication(constructor=family.type_constructor, arguments=())
 
 
-@dataclass(frozen=True)
-class WitnessLayout:
+def weighted_items_family(module: str, owner: str) -> FamilyDecl:
+    """Declare the identity of a deduction's weighted fact list.
+
+    The chart goals and the finite witness operations of one deduction read
+    the same list, so both derive its family and constructors here.
+
+    Parameters
+    ----------
+    module : str
+        The containing module.
+    owner : str
+        The deduction's name.
+
+    Returns
+    -------
+    FamilyDecl
+        The ``WeightedItems`` family with its ``nil`` and ``cons`` constructors.
+    """
+    name = member_name(owner, "WeightedItems")
+    identity = FamilyId.derive(module, "family", name)
+    return FamilyDecl(
+        id=identity,
+        name=name,
+        parameters=(),
+        indices=(),
+        constructors=tuple(
+            ConstructorId.derive(identity, tag) for tag in ("nil", "cons")
+        ),
+    )
+
+
+class WitnessLayout(QiecModel):
     """Nominal certificates, verdicts, paths, and fact-list references.
 
     Parameters
@@ -172,23 +256,31 @@ class WitnessLayout:
     families : tuple[FamilyDecl, ...]
         Declarations of the certificate, path and verdict families.
     constructors : Mapping[str, ConstructorDecl]
-        Generated constructors keyed by their local member names.
+        Generated constructors keyed by their member paths below the deduction.
     facts : TypeApplication
         The deduction's Boolean weighted fact-list type.
-    fact_nil, fact_cons : ConstructorId
-        The constructors of the empty list and a weighted fact row.
-    certificate, path, verdict : TypeApplication
-        The types of evidence, failure paths, and query results.
+    fact_nil : ConstructorId
+        The constructor of the empty fact list.
+    fact_cons : ConstructorId
+        The constructor of a weighted fact row.
+    certificate : TypeApplication
+        The type of evidence.
+    path : TypeApplication
+        The type of a path to a certificate node.
+    verdict : TypeApplication
+        The type of query and replay results.
     """
 
-    families: tuple[FamilyDecl, ...]
-    constructors: Mapping[str, ConstructorDecl]
-    facts: TypeApplication
-    fact_nil: ConstructorId
-    fact_cons: ConstructorId
-    certificate: TypeApplication
-    path: TypeApplication
-    verdict: TypeApplication
+    families: tuple[FamilyDecl, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    constructors: Mapping[str, ConstructorDecl] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    facts: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fact_nil: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    fact_cons: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    certificate: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    path: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    verdict: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
 
     def signature(
         self, adapter: DeductionWitness, extent: IndexVariable
@@ -234,9 +326,13 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
     -------
     WitnessLayout
         The generated families and types for queries on this presentation.
-    """
-    from quivers.qiec.serialization import fingerprint
 
+    Raises
+    ------
+    KernelError
+        If the presentation is not eligible or a rule name is not a sequence
+        of identifier segments.
+    """
     presentation = _presentation(adapter)
     key = fingerprint((presentation, adapter.lexicon, adapter.item_constructors))
     owner = presentation.name
@@ -257,7 +353,7 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         name : str
             The local family name.
         members : Sequence[str]
-            Local constructor names in declaration order.
+            Constructor member paths below the family, in declaration order.
         fields : Sequence[Sequence[tuple[str, TypeExpr]]]
             The named nonrecursive fields of each constructor.
         recursive : str or None
@@ -273,21 +369,29 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         Raises
         ------
         KernelError
-            If two constructors in the layout have the same name.
+            If two constructors in the layout have the same name, or a member
+            path is not a sequence of identifier segments.
         """
         family_name = member_name(owner, name)
         family_id = FamilyId.derive(module, "family", family_name)
-        ids = tuple(ConstructorId.derive(family_id, key, label) for label in members)
+        labels = tuple(MEMBER_SEPARATOR.join((name, member)) for member in members)
+        ids = tuple(ConstructorId.derive(family_id, key, label) for label in labels)
         declaration = FamilyDecl(
             id=family_id, name=family_name, parameters=(), indices=(), constructors=ids
         )
         for index, (label, identity, data) in enumerate(
-            zip(members, ids, fields, strict=True)
+            zip(labels, ids, fields, strict=True)
         ):
             if label in constructors:
                 raise KernelError(
                     f"conflicting deduction certificate constructor {label!r}"
                 )
+            try:
+                constructor_name = member_name(owner, *label.split(MEMBER_SEPARATOR))
+            except ValueError as error:
+                raise KernelError(
+                    f"certificate constructor {label!r} is not a qualified name"
+                ) from error
             if recursive is not None:
                 data = (
                     *data,
@@ -299,20 +403,35 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
             constructors[label] = ConstructorDecl(
                 id=identity,
                 family=family_id,
-                name=member_name(owner, label),
+                name=constructor_name,
                 telescope=(),
                 fields=tuple(FieldDef(name=field, type=type_) for field, type_ in data),
                 result_indices=(),
             )
         return declaration
 
+    def local(label: str) -> str:
+        """Drop the family segment of a constructor member path.
+
+        Parameters
+        ----------
+        label : str
+            A member path below the deduction.
+
+        Returns
+        -------
+        str
+            The path below its family.
+        """
+        return label.split(MEMBER_SEPARATOR, 1)[1]
+
     item = adapter.item_type
     certificate = family(
-        "Certificate",
+        CERTIFICATE,
         (
-            "certificate_fact",
-            "certificate_lexical",
-            *map(rule_member, presentation.rules),
+            local(FACT),
+            local(LEXICAL),
+            *(local(rule_member(rule)) for rule in presentation.rules),
         ),
         (
             (("item", item), ("index", INT)),
@@ -333,21 +452,26 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         recursive_count=(0, 0, *(rule.arity for rule in presentation.rules)),
     )
     path = family(
-        "CertificatePath",
-        ("path_root", "path_child"),
+        CERTIFICATE_PATH,
+        (local(ROOT), local(CHILD)),
         ((), (("index", INT),)),
         recursive="tail",
         recursive_count=(0, 1),
     )
     verdict = family(
-        "WitnessResult",
-        (
-            "Proved",
-            "Refuted",
-            "Incomplete",
-            "Invalid_query",
-            "Valid",
-            "Invalid_certificate",
+        WITNESS_RESULT,
+        tuple(
+            map(
+                local,
+                (
+                    PROVED,
+                    REFUTED,
+                    INCOMPLETE,
+                    INVALID_QUERY,
+                    VALID,
+                    INVALID_CERTIFICATE,
+                ),
+            )
         ),
         (
             (("certificate", _type(certificate)),),
@@ -358,25 +482,17 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
             (("path", _type(path)), ("reason", STRING)),
         ),
     )
-    facts_name = member_name(owner, "WeightedItems")
-    facts_id = FamilyId.derive(module, "family", facts_name)
-    nil, cons = tuple(ConstructorId.derive(facts_id, tag) for tag in ("nil", "cons"))
-    facts = FamilyDecl(
-        id=facts_id,
-        name=facts_name,
-        parameters=(),
-        indices=(),
-        constructors=(nil, cons),
-    )
+    facts = weighted_items_family(module, owner)
+    nil, cons = facts.constructors
     return WitnessLayout(
-        (certificate, path, verdict),
-        constructors,
-        _type(facts),
-        nil,
-        cons,
-        _type(certificate),
-        _type(path),
-        _type(verdict),
+        families=(certificate, path, verdict),
+        constructors=constructors,
+        facts=_type(facts),
+        fact_nil=nil,
+        fact_cons=cons,
+        certificate=_type(certificate),
+        path=_type(path),
+        verdict=_type(verdict),
     )
 
 
@@ -410,12 +526,12 @@ class _ItemBridge:
         self.forms = {form.name: form.id for form in self.presentation.judgments}
         self.labels = {identity: label for label, identity in self.forms.items()}
 
-    def read_term(self, value: object) -> Ground:
+    def read_term(self, value: HeldValue) -> Ground:
         """Read a checked item constructor and its fields as a ground term.
 
         Parameters
         ----------
-        value : object
+        value : HeldValue
             The runtime value offered as a term of this item family.
 
         Returns
@@ -451,12 +567,12 @@ class _ItemBridge:
             ),
         )
 
-    def read_item(self, value: object) -> Item:
+    def read_item(self, value: HeldValue) -> Item:
         """Resolve a ground term to a checked judgment.
 
         Parameters
         ----------
-        value : object
+        value : HeldValue
             The value offered as a goal, fact or premise.
 
         Returns
@@ -707,15 +823,43 @@ def validate_witness(
     return presentation
 
 
+def within_depth(adapter: DeductionWitness, term: Ground) -> bool:
+    """Decide whether a derived judgment respects the deduction's depth bound.
+
+    The bound is part of the deduction's meaning: a rule conclusion deeper
+    than it is not derivable, as in the deduction's chart goals. Input
+    occurrences are not rule conclusions and are not bounded.
+
+    Parameters
+    ----------
+    adapter : DeductionWitness
+        The query, carrying the declared depth bound if any.
+    term : Ground
+        The ground term of the derived judgment.
+
+    Returns
+    -------
+    bool
+        Whether the deduction admits the judgment as a rule conclusion.
+    """
+    return adapter.depth is None or chart_depth(term) <= adapter.depth
+
+
 def _rule_step(
-    presentation: RulePresentation, rule: Rule, goal: Item, premises: tuple[Item, ...]
+    adapter: DeductionWitness,
+    bridge: _ItemBridge,
+    rule: Rule,
+    goal: Item,
+    premises: tuple[Item, ...],
 ) -> Binding:
     """Replay one named rule under a shared substitution.
 
     Parameters
     ----------
-    presentation : RulePresentation
-        The rules and judgment forms used by the core checker.
+    adapter : DeductionWitness
+        The query, carrying the declared depth bound if any.
+    bridge : _ItemBridge
+        The rule presentation and its ground item terms.
     rule : Rule
         The picked rule in that presentation.
     goal : Item
@@ -731,8 +875,10 @@ def _rule_step(
     Raises
     ------
     _Malformed
-        If arity, premise matching, the conclusion or a guard fails.
+        If arity, premise matching, the conclusion, the depth bound or a
+        guard fails.
     """
+    presentation = bridge.presentation
     if len(premises) != rule.arity:
         raise _Malformed(
             f"{rule.name!r} expects {rule.arity} premises, found {len(premises)}"
@@ -755,6 +901,11 @@ def _rule_step(
     )
     if goal != actual:
         raise _Malformed(f"{rule.name!r} concludes a different item")
+    if not within_depth(adapter, bridge.term_of(goal)):
+        raise _Malformed(
+            f"{rule.name!r} concludes an item deeper than the deduction's "
+            f"depth bound of {adapter.depth}"
+        )
     if not side_condition_holds(presentation, rule, binding):
         raise _Malformed(f"{rule.name!r} fails its guard")
     derivation = Derivation(
@@ -771,13 +922,13 @@ def _rule_step(
 
 
 def _has_layout(
-    value: object, identity: ConstructorId, type_: TypeApplication, arity: int
+    value: HeldValue, identity: ConstructorId, type_: TypeApplication, arity: int
 ) -> bool:
     """Check the runtime shape and identity of a nominal value.
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         The offered value.
     identity : ConstructorId
         The expected constructor.
@@ -835,7 +986,7 @@ class _WitnessQuery:
         self.lexical_inputs: dict[tuple[int, int], Item] = {}
 
     def make(
-        self, label: str, type_: TypeApplication, *fields: object
+        self, label: str, type_: TypeApplication, *fields: HeldValue
     ) -> RuntimeConstructor:
         """Construct a value in one of the generated families.
 
@@ -845,7 +996,7 @@ class _WitnessQuery:
             The local constructor name.
         type_ : TypeApplication
             The checked result type.
-        *fields : object
+        *fields : HeldValue
             The value fields in constructor order.
 
         Returns
@@ -860,7 +1011,7 @@ class _WitnessQuery:
             result_type=type_,
         )
 
-    def integer(self, value: int) -> object:
+    def integer(self, value: int) -> HeldValue:
         """Reify a static count or coordinate in the numeric domain.
 
         Parameters
@@ -870,19 +1021,19 @@ class _WitnessQuery:
 
         Returns
         -------
-        object
+        HeldValue
             The domain's integer scalar.
         """
         return self.numbers.number("integer", value)
 
-    def verdict(self, label: str, *fields: object) -> TailResume:
+    def verdict(self, label: str, *fields: HeldValue) -> TailResume:
         """Resume the query with a tagged result.
 
         Parameters
         ----------
         label : str
             The generated verdict constructor name.
-        *fields : object
+        *fields : HeldValue
             The payload in constructor order.
 
         Returns
@@ -892,14 +1043,14 @@ class _WitnessQuery:
         """
         return TailResume(value=self.make(label, self.layout.verdict, *fields))
 
-    def read_inputs(self, tokens: object, facts: object) -> None:
+    def read_inputs(self, tokens: HeldValue, facts: HeldValue) -> None:
         """Collect lexical and enabled fact occurrences for replay.
 
         Parameters
         ----------
-        tokens : object
+        tokens : HeldValue
             The sentence tensor, empty for a nonlexical query.
-        facts : object
+        facts : HeldValue
             The Boolean weighted fact list.
 
         Raises
@@ -957,7 +1108,9 @@ class _WitnessQuery:
         Returns
         -------
         TailResume
-            A proof, completed negative result or incomplete result.
+            A proof, a refutation once the closure under the declared depth
+            bound is complete without the goal, or an incomplete result when
+            an item or work limit cuts the closure off.
 
         Raises
         ------
@@ -967,8 +1120,6 @@ class _WitnessQuery:
         if item_limit <= 0 or work_limit <= 0:
             raise _Malformed("witness limits must be positive")
         evidence: dict[Item, _Evidence] = {}
-        depth = self.adapter.depth
-        cut_depth = False
         work = 0
 
         def charge() -> None:
@@ -995,45 +1146,28 @@ class _WitnessQuery:
             """
             for occurrence, item in self.lexical_inputs.items():
                 charge()
-                yield item, ("certificate_lexical", occurrence)
+                yield item, (LEXICAL, occurrence)
             for index, item in self.fact_inputs.items():
                 charge()
-                yield item, ("certificate_fact", (index,))
-
-        def allows(item: Item) -> bool:
-            """Apply the declaration's item-depth restriction.
-
-            Parameters
-            ----------
-            item : Item
-                A newly inferred hypothesis for admission.
-
-            Returns
-            -------
-            bool
-                Whether the inferred item fits the depth bound. A refusal records a cutoff.
-            """
-            nonlocal cut_depth
-            if depth is not None and _depth(self.bridge.term_of(item)) > depth:
-                cut_depth = True
-                return False
-            return True
+                yield item, (FACT, (index,))
 
         try:
             chart = IndexedChart(self.bridge.presentation, spend=charge)
             for item, source in boolean_discoveries(
-                chart, inputs(), allows, charge, spend_trigger=charge
+                chart,
+                inputs(),
+                lambda item: within_depth(self.adapter, self.bridge.term_of(item)),
+                charge,
+                spend_trigger=charge,
             ):
                 if len(evidence) >= item_limit:
                     raise _Cutoff("item limit")
                 evidence[item] = source
                 if item == goal:
-                    return self.verdict("Proved", self.materialize(item, evidence))
+                    return self.verdict(PROVED, self.materialize(item, evidence))
         except _Cutoff as error:
-            return self.verdict("Incomplete", str(error))
-        if cut_depth:
-            return self.verdict("Incomplete", "deduction depth limit")
-        return self.verdict("Refuted")
+            return self.verdict(INCOMPLETE, str(error))
+        return self.verdict(REFUTED)
 
     def materialize(
         self, goal: Item, evidence: Mapping[Item, _Evidence]
@@ -1091,14 +1225,14 @@ class _WitnessQuery:
             )
         return complete[goal]
 
-    def check(self, goal: Item, certificate: object) -> TailResume:
+    def check(self, goal: Item, certificate: HeldValue) -> TailResume:
         """Validate an offered proof and its leaves against this query.
 
         Parameters
         ----------
         goal : Item
             The expected root judgment.
-        certificate : object
+        certificate : HeldValue
             The offered runtime value to replay.
 
         Returns
@@ -1118,7 +1252,7 @@ class _WitnessQuery:
         rules = {rule_member(rule): rule for rule in self.bridge.presentation.rules}
         checked: set[int] = set()
         active: set[int] = set()
-        pending: list[tuple[object, _Path, bool]] = [(certificate, None, False)]
+        pending: list[tuple[HeldValue, _Path, bool]] = [(certificate, None, False)]
 
         def invalid(path: _Path, error: Exception) -> TailResume:
             """Reify the path of an invalid edge or occurrence.
@@ -1135,25 +1269,23 @@ class _WitnessQuery:
             TailResume
                 The invalid-certificate verdict with the path and diagnostic.
             """
-            found = self.make("path_root", self.layout.path)
+            found = self.make(ROOT, self.layout.path)
             while path is not None:
                 path, index = path
-                found = self.make(
-                    "path_child", self.layout.path, self.integer(index), found
-                )
-            return self.verdict("Invalid_certificate", found, str(error))
+                found = self.make(CHILD, self.layout.path, self.integer(index), found)
+            return self.verdict(INVALID_CERTIFICATE, found, str(error))
 
-        def read(value: object) -> tuple[str, Item, tuple[object, ...]]:
+        def read(value: HeldValue) -> tuple[str, Item, tuple[HeldValue, ...]]:
             """Decode one certificate node for replay.
 
             Parameters
             ----------
-            value : object
+            value : HeldValue
                 The offered constructor value.
 
             Returns
             -------
-            tuple[str, Item, tuple[object, ...]]
+            tuple[str, Item, tuple[HeldValue, ...]]
                 The member name, claimed judgment and remaining payload.
 
             Raises
@@ -1166,7 +1298,7 @@ class _WitnessQuery:
             label = by_id.get(value.constructor)
             if (
                 label is None
-                or not label.startswith("certificate_")
+                or self.layout.constructors[label].family != self.layout.families[0].id
                 or not _has_layout(
                     value,
                     self.layout.constructors[label].id,
@@ -1194,14 +1326,14 @@ class _WitnessQuery:
                 label, item, fields = read(value)
                 if path is None and item != goal:
                     raise _Malformed("certificate concludes a different query")
-                if label == "certificate_fact":
+                if label == FACT:
                     (index,) = fields
                     if (
                         self.fact_inputs.get(host_index(index, "fact occurrence"))
                         != item
                     ):
                         raise _Malformed("missing, false, or different fact occurrence")
-                elif label == "certificate_lexical":
+                elif label == LEXICAL:
                     position, entry = (
                         host_index(field, "lexical occurrence") for field in fields
                     )
@@ -1218,7 +1350,7 @@ class _WitnessQuery:
                         except (ValueError, TypeError) as error:
                             return invalid((path, position), error)
                     binding = _rule_step(
-                        self.bridge.presentation, rule, item, tuple(child_items)
+                        self.adapter, self.bridge, rule, item, tuple(child_items)
                     )
                     for binder, field in zip(rule.telescope, bindings, strict=True):
                         assert isinstance(binder, IndexBinder)
@@ -1239,28 +1371,7 @@ class _WitnessQuery:
                     )
             except (ValueError, TypeError) as error:
                 return invalid(path, error)
-        return self.verdict("Valid")
-
-
-def _depth(term: Ground) -> int:
-    """Measure the structural depth used by the deduction bound.
-
-    Parameters
-    ----------
-    term : Ground
-        The ground judgment or an item it contains.
-
-    Returns
-    -------
-    int
-        The depth, counting the category of a span and treating binder variables as leaves.
-    """
-    if isinstance(term, (int, str)):
-        return 0
-    label, fields = _application(term)
-    if label == "span":
-        return _depth(fields[2])
-    return 0 if label == "bound" or not fields else 1 + max(map(_depth, fields))
+        return self.verdict(VALID)
 
 
 def witness_handler(
@@ -1332,13 +1443,14 @@ def witness_handler(
                 if not isinstance(premises, tuple):
                     raise _Malformed("expected ordered premise items")
                 _rule_step(
-                    bridge.presentation,
+                    adapter,
+                    bridge,
                     rule,
                     item,
                     tuple(map(bridge.read_item, premises)),
                 )
-                return query.verdict("Valid")
-            tokens: object = ()
+                return query.verdict(VALID)
+            tokens: HeldValue = ()
             if adapter.lexicon:
                 tokens, arguments = arguments[0], arguments[1:]
             facts, raw_goal, *rest = arguments
@@ -1353,11 +1465,11 @@ def witness_handler(
         except (ValueError, TypeError) as error:
             if adapter.mode == "check_step":
                 return query.verdict(
-                    "Invalid_certificate",
-                    query.make("path_root", layout.path),
+                    INVALID_CERTIFICATE,
+                    query.make(ROOT, layout.path),
                     str(error),
                 )
-            return query.verdict("Invalid_query", str(error))
+            return query.verdict(INVALID_QUERY, str(error))
 
     return RuntimeHandler(
         definition=definition,
@@ -1400,8 +1512,6 @@ def deduction_certificate_value(
     RuleError
         If the offered value has a foreign constructor, a malformed field or a cycle.
     """
-    from quivers.qiec.module import validate_module
-
     registry = validate_module(module)
     if not any(
         constructor.id == certificate.constructor

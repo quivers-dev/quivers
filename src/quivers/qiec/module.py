@@ -129,11 +129,19 @@ from quivers.qiec.names import member_name
 
 if TYPE_CHECKING:
     from quivers.qiec.rules import RulePresentation
-    from quivers.qiec import _text_relation_contract
+    from quivers.qiec import (
+        _deduction_guards,
+        _deduction_witness,
+        _text_relation_contract,
+    )
 else:
     # the relation contracts import the relation interfaces, which import
     # this module; they are read only when a module holds such a handler
     _text_relation_contract = lazy_module("quivers.qiec._text_relation_contract")
+    # deduction guards and finite witnesses check rule presentations, whose
+    # module imports this one; they are read only for deduction handlers
+    _deduction_guards = lazy_module("quivers.qiec._deduction_guards")
+    _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
 
 
 type _BinderMaps = tuple[
@@ -1209,9 +1217,7 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_boolean_chart(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionWitness):
-                from quivers.qiec._deduction_witness import validate_witness
-
-                presentation = validate_witness(
+                presentation = _deduction_witness.validate_witness(
                     handler, handler.foreign, registry, module.module
                 )
                 if presentation.conditions:
@@ -1285,19 +1291,13 @@ def _check_deduction_guard_scope(
     KernelError
         If a guard or its captured declarations disagree with the containing module.
     """
-    from quivers.qiec._deduction_guards import (
-        _TermGuard,
-        _guard_in_scope,
-        _term_guard_in_scope,
-    )
-
     if guard_bodies is None:
         guard_bodies = {body.id: body for body in module.computations}
     for guard in presentation.conditions:
         outer = guard_bodies.get(guard.id)
         scoped = None
         if outer is not None:
-            if isinstance(guard, _TermGuard):
+            if isinstance(guard, _deduction_guards._TermGuard):
                 owner = FamilyId.derive(
                     module.module, "family", member_name(presentation.name, "Item")
                 )
@@ -1314,11 +1314,11 @@ def _check_deduction_guard_scope(
                         f"deduction term guard {guard.name!r} must capture "
                         "its exact outer item declarations"
                     )
-                scoped = _term_guard_in_scope(
+                scoped = _deduction_guards._term_guard_in_scope(
                     outer, presentation.name, guard.item_family, guard.item_constructors
                 )
             else:
-                scoped = _guard_in_scope(outer, presentation.name)
+                scoped = _deduction_guards._guard_in_scope(outer, presentation.name)
         if scoped != guard:
             raise KernelError(
                 f"deduction rule guard {guard.name!r} must match "
