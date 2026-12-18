@@ -116,6 +116,7 @@ from quivers.lsp.holes import (
     hole_span,
     render_goal,
 )
+from quivers.dsl.deduction_composition import structural_summary
 from quivers.lsp.notation import NotationTarget, notation_definition, notation_hover
 from quivers.lsp.workspace import (
     SpanLocation,
@@ -1387,6 +1388,10 @@ def _render_hover(
         parts.append(f"```qvr\n{signature}\n```")
     if docs:
         parts.append("\n".join(docs))
+    structural = structural_summary(doc.flat_module or doc.module, name)
+    if structural:
+        parts.append("**Structural laws**")
+        parts.append("```text\n" + "\n".join(structural) + "\n```")
     parts.append("**QVR source**")
     parts.append(f"```qvr\n{qvr}\n```")
     parts.append("---")

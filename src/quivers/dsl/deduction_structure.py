@@ -34,7 +34,8 @@ it into a `DeductionStructure`:
 
 The quotient establishes the view's obligations. It establishes nothing
 about an interpretation of the deduction's proofs, which
-`quivers.dsl.deduction_structure.interpretation_obligations` checks
+`quivers.qiec._structural_obligations.check_interpretation_laws` and
+`quivers.qiec._structural_obligations.check_index_map_laws` check
 separately.
 """
 

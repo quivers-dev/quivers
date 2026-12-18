@@ -97,6 +97,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecValueParameter,
 )
 from quivers.dsl.constraints import Violation, check_constraints
+from quivers.dsl.deduction_composition import structural_summary
 from quivers.dsl.emit import (
     _emit_program_param,
     _emit_qiec_binder,
@@ -1444,6 +1445,9 @@ class ReplSession:
         body = f"{rendered}\n-- {verb} at {loc}"
         if doc_block:
             body = f"{doc_block}\n{body}"
+        structural = structural_summary(self._module, name)
+        if structural and not python:
+            body += "".join(f"\n-- {line}" if line else "\n--" for line in structural)
         return _resp(body, body_kind=body_kind)
 
     def _info_for_scoped_ref(

@@ -105,6 +105,7 @@ from quivers.dsl.deduction_structure import (
     structural_theories,
     structural_views,
 )
+from quivers.dsl.emit import _emit_object_expr
 from quivers.dsl.theories import TheoryValue
 from quivers.dsl.deduction_schemata import (
     SchemaError,
@@ -1217,4 +1218,63 @@ def _compose(
     )
 
 
-__all__ = ["CompositionError", "compose_deductions"]
+def structural_summary(module: Module, name: str) -> tuple[str, ...]:
+    """Explain the structural laws a declaration states or is taken modulo.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module.
+    name : str
+        A deduction, a deduction signature, or a view into one.
+
+    Returns
+    -------
+    tuple of str
+        One line per law, ``exchange of 'NLP': lhs = rhs``, after a line
+        saying what the laws apply to; the refusal, when composing the
+        module refuses a structural view; and nothing when the name has no
+        structural laws.
+    """
+    views = structural_views(module)
+    if not views:
+        return ()
+    try:
+        composed = compose_deductions(module)
+    except CompositionError as error:
+        return (f"structural laws refused: {error}",)
+    lines: list[str] = []
+    for statement in composed.statements:
+        if not isinstance(statement, DeductionDecl) or not statement.structure:
+            continue
+        if name != statement.name and all(
+            structure.view != name for structure in statement.structure
+        ):
+            continue
+        if lines:
+            lines.append("")
+        lines.append(
+            f"deduction {statement.name!r} is taken modulo the laws of "
+            + ", ".join(
+                f"{structure.view!r} ({structure.theory} -> {structure.codomain})"
+                for structure in statement.structure
+            )
+        )
+        laws = {
+            law.name: law for structure in statement.structure for law in structure.laws
+        }
+        lines.extend(
+            f"{law.local} of {law.origin!r}: {_emit_object_expr(law.lhs)} = "
+            f"{_emit_object_expr(law.rhs)}"
+            for law in laws.values()
+        )
+    if not lines and name in views:
+        view = views[name]
+        lines.append(
+            f"view {name!r} states structural laws on the items of "
+            f"{view.codomain!r}; no deduction extends it"
+        )
+    return tuple(lines)
+
+
+__all__ = ["CompositionError", "compose_deductions", "structural_summary"]
