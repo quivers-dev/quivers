@@ -116,6 +116,9 @@ CONFIG_PATH = Path(".github") / "qvr-ci.toml"
 WORKSPACE_MANIFEST = "qvr-workspace.toml"
 """The file that makes a repository root a workspace."""
 
+SOURCE_ROOT_VARIABLE = "QVR_CI_SOURCE_ROOT"
+"""The variable through which a source check reads the authored checkout."""
+
 PACKAGES_VARIABLE = "QVR_CI_PACKAGES"
 """The variable through which a source check's commands find every staged package."""
 
@@ -1633,7 +1636,11 @@ def _link(
 
 
 def check_package(
-    directory: Path, config: CiConfig, packages: Mapping[str, Path]
+    directory: Path,
+    config: CiConfig,
+    packages: Mapping[str, Path],
+    *,
+    source_root: Path | None = None,
 ) -> None:
     """Lock, fetch, build offline, and test one staged package.
 
@@ -1645,7 +1652,9 @@ def check_package(
     ``checks`` directory. The build and the tests run with git transports
     disabled, so they read only what the lock fetched. Every command sees
     ``QVR_CI_PACKAGES``, a JSON object mapping each staged package's name to
-    its directory, so a check can find a sibling or a pinned package.
+    its directory, so a check can find a sibling or a pinned package. When provided,
+    ``QVR_CI_SOURCE_ROOT`` names the original checkout so checks can inspect
+    authored manifests before staging changes dependency declarations.
 
     Parameters
     ----------
@@ -1655,6 +1664,8 @@ def check_package(
         The configuration, whose ``[source].environment`` is set.
     packages : Mapping[str, Path]
         Every staged package's directory, by name.
+    source_root : Path | None
+        The original checkout from which the source check was staged.
 
     Raises
     ------
@@ -1669,6 +1680,8 @@ def check_package(
             {name: str(path) for name, path in sorted(packages.items())}
         ),
     }
+    if source_root is not None:
+        environment[SOURCE_ROOT_VARIABLE] = str(source_root.resolve())
     offline = {**environment, "GIT_ALLOW_PROTOCOL": ""}
     run_command(_qvr("lock", "--package", "."), directory, environment)
     run_command(_qvr("fetch", "--package", "."), directory, environment)
@@ -1737,7 +1750,7 @@ def _source(
     packages = stage_sources(root, config, stage)
     for name in selected:
         print(f"checking {name} from source", flush=True)
-        check_package(packages[name], config, packages)
+        check_package(packages[name], config, packages, source_root=root)
     return selected
 
 

@@ -772,6 +772,7 @@ def test_source_runs_the_package_procedure(
     def record(
         arguments: list[str], cwd: Path, env: Mapping[str, str] | None = None
     ) -> None:
+        assert (env or {})[ci.SOURCE_ROOT_VARIABLE] == str(grammars.resolve())
         shown = (
             tuple(arguments[3:])
             if arguments[1:3] == ["-m", "quivers.cli"]
