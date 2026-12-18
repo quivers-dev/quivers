@@ -72,6 +72,7 @@ from quivers.qiec.content_hash import (
     module_hashes,
     tagged_digest,
 )
+from quivers.qiec.kinds import NAT, UserIndexSort
 from quivers.qiec.module import QiecModule
 from quivers.qiec.programs import ProgramEntry
 from quivers.qiec.terms import PlateAxis
@@ -118,6 +119,41 @@ SIGNATURE_KINDS: frozenset[str] = frozenset({"computation", "handler", "program"
 """Declaration kinds with a signature apart from their body: a change to the
 body alone keeps their interface. Any change to a declaration of another
 kind changes its shape, which dependents see."""
+
+
+def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> str:
+    """Digest the field layout of a closed index sort's constructor.
+
+    Each field of an index constructor ranges over the enclosing sort or,
+    for a natural-number field, over the naturals. A sort with only
+    recursive fields digests the constructor's arity alone.
+
+    Parameters
+    ----------
+    sort : UserIndexSort
+        The sort declaring the constructor.
+    sort_hash : str
+        The content hash of the sort's declaration.
+    name : str
+        The constructor's name.
+
+    Returns
+    -------
+    str
+        The digest of the sort, the arity, and the positions of any
+        natural-number fields.
+
+    Raises
+    ------
+    ValueError
+        If the sort has no constructor of that name.
+    """
+    arity = sort.constructor_arity(name)
+    layout: list[CoreJson] = [sort_hash, arity]
+    if sort.nat_fields:
+        fields = sort.argument_sorts(name, arity)
+        layout.append([index for index, field in enumerate(fields) if field == NAT])
+    return tagged_digest("interface-index-constructor-shape", layout)
 
 
 class InterfaceSymbol(dx.Model):
@@ -872,7 +908,6 @@ class _ModuleSymbols:
                     display=entry.signature,
                 )
         # Closed index sorts keep their constructors on the sort itself.
-        # Each argument to an index constructor has the enclosing sort.
         for sort in self.qiec.index_sorts:
             if flat not in sort.constructors:
                 continue
@@ -881,9 +916,7 @@ class _ModuleSymbols:
             identity = tagged_digest(
                 "interface-index-constructor", [sort_hash, ordinal]
             )
-            shape = tagged_digest(
-                "interface-index-constructor-shape", [sort_hash, sort.arities[ordinal]]
-            )
+            shape = index_constructor_shape(sort, sort_hash, flat)
             return InterfaceSymbol(
                 path=path,
                 kind="constructor",

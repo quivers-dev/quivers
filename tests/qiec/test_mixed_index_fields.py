@@ -3,7 +3,9 @@
 import didactic.api as dx
 import pytest
 
-from quivers.qiec.content_hash import alpha_hash
+from quivers.dsl.qiec_lowering import _DidacticGadtProjection
+from quivers.packages.interface import index_constructor_shape
+from quivers.qiec.content_hash import alpha_hash, tagged_digest
 from quivers.qiec.index_maps import IndexMap, IndexMapClause
 from quivers.qiec.execution import _parse_static
 from quivers.qiec.kinds import NAT, IndexBinder, UserIndexSort
@@ -11,6 +13,7 @@ from quivers.qiec.module import QiecModule
 from quivers.qiec.rules import RuleError, _static, evaluate_index, match_index
 from quivers.qiec.serialization import dumps, fingerprint, loads
 from quivers.qiec.types import IndexConstructor, IndexLiteral, IndexVariable
+from quivers.transpile.qiec_ir import IRQiecUserIndexSort, _convert
 
 TERM = UserIndexSort(
     name="Store",
@@ -24,7 +27,8 @@ def test_closed_layout_round_trip_and_identity() -> None:
     homogeneous = TERM.with_(nat_fields=())
     assert "nat_fields" not in dumps(homogeneous)
     assert loads(dumps(homogeneous)) == homogeneous
-    # Recorded on the unextended 0.91.0 kernel.
+    # A sort without natural-number fields keeps the canonical encoding
+    # and hashes of a sort that cannot declare them.
     assert fingerprint(homogeneous) == (
         "e89623bfde4f8526c1ce3c34685fa0cfecc3151821bd1555167e3d1a1b344ae3"
     )
@@ -105,3 +109,42 @@ def test_map_preserves_coordinates_and_checks_each_parameter_sort() -> None:
     wrong = clause.with_(parameters=("x", "j", "i"))
     with pytest.raises(dx.ValidationError, match="wrong sort"):
         mapping.with_(clauses=(leaf, wrong))
+
+
+def test_transpiler_ir_keeps_the_mixed_layout() -> None:
+    """Mutation caught: an IR sort that drops which fields are natural numbers."""
+    converted = _convert(TERM)
+    assert isinstance(converted, IRQiecUserIndexSort)
+    assert converted.nat_fields == TERM.nat_fields
+    homogeneous = _convert(TERM.with_(nat_fields=()))
+    assert isinstance(homogeneous, IRQiecUserIndexSort)
+    assert homogeneous.nat_fields == ()
+
+
+def test_interface_shape_follows_each_field_sort() -> None:
+    """Changing an Int field to an item field changes the constructor shape.
+
+    Mutation caught: a shape digest of the arity alone.
+    """
+    item_field = TERM.with_(nat_fields=((1, 0),))
+    assert index_constructor_shape(TERM, "sort", "hold") != index_constructor_shape(
+        item_field, "sort", "hold"
+    )
+    assert index_constructor_shape(TERM, "sort", "nil") == index_constructor_shape(
+        item_field, "sort", "nil"
+    )
+    homogeneous = TERM.with_(nat_fields=())
+    assert index_constructor_shape(homogeneous, "sort", "hold") == tagged_digest(
+        "interface-index-constructor-shape", ["sort", 3]
+    )
+
+
+def test_gadt_projection_types_natural_fields_as_naturals() -> None:
+    """Mutation caught: projecting every index argument at the enclosing sort."""
+    projection = _DidacticGadtProjection("Store", (TERM,), (), ())
+    nat = projection._sort_for(NAT)().name
+    store = projection._sort_for(TERM)().name
+    hold = projection._index_constructors[(TERM, "hold")]
+    assert tuple(field.sort.name for field in hold.inputs) == (nat, nat, store)
+    projection._static_term(_static(("hold", 1, 2, ("hold", 0, 1, "nil")), TERM), {})
+    projection.compile()

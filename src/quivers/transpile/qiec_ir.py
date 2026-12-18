@@ -256,6 +256,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     arities
         The argument count of each constructor, aligned with
         ``constructors``.
+    nat_fields
+        Strictly increasing pairs of zero-based constructor and argument
+        indices for natural-number fields. Other fields recurse at this sort.
     kind
         The discriminator; always ``"user"``.
     """
@@ -263,6 +266,7 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     name: str
     constructors: tuple[str, ...]
     arities: tuple[int, ...]
+    nat_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
 
@@ -2457,7 +2461,10 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
         return IRQiecContextSort(signature=value.signature)
     if isinstance(value, k.UserIndexSort):
         return IRQiecUserIndexSort(
-            name=value.name, constructors=value.constructors, arities=value.arities
+            name=value.name,
+            constructors=value.constructors,
+            arities=value.arities,
+            nat_fields=value.nat_fields,
         )
     if isinstance(value, k.TypeBinder):
         return IRQiecTypeBinder(

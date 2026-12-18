@@ -2159,14 +2159,20 @@ class _DidacticGadtProjection:
             for constructor_name, arity in zip(
                 sort.constructors, sort.arities, strict=True
             ):
+                # A natural-number field takes the naturals' family and any
+                # other field the sort's own.
                 operation = self.language.constructor(
                     _didactic_name(
                         "index_constructor", f"{sort.name}:{constructor_name}"
                     ),
                     returns=family(),
                     **{
-                        _didactic_name("index_argument", position): family()
-                        for position in range(arity)
+                        _didactic_name("index_argument", position): (
+                            family() if field == sort else self._sort_for(field)()
+                        )
+                        for position, field in enumerate(
+                            sort.argument_sorts(constructor_name, arity)
+                        )
                     },
                 )
                 self._index_constructors[(sort, constructor_name)] = operation
