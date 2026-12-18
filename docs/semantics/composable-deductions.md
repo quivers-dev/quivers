@@ -220,7 +220,7 @@ head, then the arguments from left to right. A class is enumerated by its top de
 the ways of writing a member as a template applied to argument classes, closed under every law
 applied at the root in both directions, and a premise is matched against every top decomposition
 at each template node; matches are compared as labelled classes, so equal results are counted
-once. The number of decompositions explored per class is bounded by a declared limit, and
+once. The number of decompositions explored per class is bounded by a fixed limit, and
 reaching it stops the run with the class and the limit.
 
 *Cycles.* The laws add no derivation step, so a cycle runs through rules only, but a rule may
