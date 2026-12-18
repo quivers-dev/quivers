@@ -893,10 +893,11 @@ class StructuralQuotient:
         node = self.build(*decomposition)
         assert isinstance(node, tuple)
         for name, lhs, rhs in self._laws:
-            for direction, source, target in (
+            orientations: tuple[tuple[Direction, TermPattern, TermPattern], ...] = (
                 ("forward", lhs, rhs),
                 ("backward", rhs, lhs),
-            ):
+            )
+            for direction, source, target in orientations:
                 assert isinstance(source, tuple)
                 if len(source) != len(node):
                     continue
@@ -1317,21 +1318,18 @@ class StructuralQuotient:
             Steps after which the term has the chosen decomposition at
             every image node of the witness.
         """
-        kind = witness[0]
-        if kind == "occurrence":
-            assert isinstance(term, Occurrence)
-            inner = witness[1]
-            return [] if inner is None else self._realize(inner, term.content)
         steps: list[StructuralStep] = []
-        if kind == "image":
-            _, decomposition, children = witness
-            member = self.build(*decomposition)
-            steps.extend(
-                step.inverse() for step in reversed(self._to_canonical(member))
-            )
-        else:
-            _, children = witness
-            member = term
+        match witness:
+            case ("occurrence", inner):
+                assert isinstance(term, Occurrence)
+                return [] if inner is None else self._realize(inner, term.content)
+            case ("image", (operation, arguments), children):
+                member = self.build(operation, arguments)
+                steps.extend(
+                    step.inverse() for step in reversed(self._to_canonical(member))
+                )
+            case ("node", children):
+                member = term
         assert isinstance(member, tuple)
         for index, child in enumerate(children[1:], start=1):
             if child is not None:

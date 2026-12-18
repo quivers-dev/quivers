@@ -2079,6 +2079,7 @@ class _RuleJoins:
                 continue
             members = quotient.members(self._holes[rule_index, position], item)
             for ordinal, member in enumerate(members):
+                assert isinstance(member.member, tuple)
                 bindings = match(pattern, member.member)
                 assert bindings is not None
                 bindings[match_variable(position)] = ordinal
