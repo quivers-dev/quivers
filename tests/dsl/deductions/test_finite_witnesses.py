@@ -514,6 +514,50 @@ def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
     assert not any(".Certificate" in family.name for family in module.families)
 
 
+def test_a_fact_builder_can_be_checked_without_a_certificate_query():
+    """A separately checked fact builder uses the same list as the query."""
+    builder = (
+        PLAIN
+        + """
+export define seed(facts : D.WeightedItems) : D.WeightedItems !{} =
+    return D.weighted_cons(D.need(D.a), true, facts)
+"""
+    )
+    standalone = _load(builder)
+    assert not any(
+        isinstance(handler.foreign, DeductionWitness) for handler in standalone.handlers
+    )
+    assert not any(".Certificate" in family.name for family in standalone.families)
+    with_query = _load(
+        builder
+        + """
+define query() : D.WitnessResult !{} =
+    let facts <- seed(D.weighted_nil)
+    D.Certificate.search(facts, D.done(D.a), 100, 1000)
+"""
+    )
+    family = next(
+        item for item in standalone.families if item.name == "D.WeightedItems"
+    )
+    assert family == next(
+        item for item in with_query.families if item.name == "D.WeightedItems"
+    )
+    assert _label(with_query, _run(with_query, "query")) == "D.WitnessResult.Proved"
+
+
+def test_a_user_constructor_does_not_request_a_fact_list():
+    """Using an existing deduction constructor preserves its original type."""
+    module = _load(
+        PLAIN.replace("atoms need,", "atoms weighted_nil, need,")
+        + """
+define ordinary() : D.Item !{} =
+    return D.weighted_nil
+"""
+    )
+    assert not any(family.name == "D.WeightedItems" for family in module.families)
+    assert _label(module, _run(module, "ordinary")) == "D.weighted_nil"
+
+
 def test_target_scope_removes_unreached_witnesses_and_reports_reached_queries(core):
     diagnostics = outcome_capability_diagnostics(core, "pyro")
     assert any("finite deduction certificates" in item.detail for item in diagnostics)
