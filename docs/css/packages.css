@@ -587,6 +587,13 @@
 .qv-prose :is(h2, h3, h4, h5, h6) { scroll-margin-top: 6rem; }
 .qv-table { max-width: 100%; overflow-x: auto; }
 .qv-outline, .qv-modules { overflow-wrap: anywhere; }
+#qv-packages .qv-package-diagram { margin: .8rem 0; }
+#qv-packages .qv-package-diagram img {
+    display: block;
+    max-inline-size: 100%;
+    block-size: auto;
+    margin-inline: auto;
+}
 .qv-source small { font: .68rem var(--md-text-font-family); color: var(--qv-muted); }
 .qv-prose pre { overflow: auto; background: var(--qv-code-bg); color: var(--qv-code-fg); padding: .7rem; border-radius: var(--qv-radius); }
 #qv-packages .qv-prose pre code { color: inherit; background: transparent; overflow: visible; white-space: pre; }

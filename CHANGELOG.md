@@ -13,6 +13,10 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - Package and workspace pages show publication moves, splits, and merges in a structured history under **Dependencies and source**. The disclosure also shows release and republication timestamps. Catalog rows omit past publishers. Community install commands use the verified publisher handle when available.
 
+### Fixed
+
+- Mermaid diagrams render in package documentation. A diagram the reader cannot render remains available as source.
+
 ## [0.92.0] - 2026-12-18
 
 ### Added
