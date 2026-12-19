@@ -1035,18 +1035,18 @@ def _version(text: str, where: str) -> Version:
 def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
     """The names of the source checks, in dependency order.
 
+    Every further package's manifest must parse as a build reads it. A
+    source check tests the module files its package owns, those whose
+    nearest ``qvr.toml`` is the package's, so a package directory that holds
+    another package's module files (a workspace whose root is also a
+    package holds every member) needs that package checked as well.
+
     Parameters
     ----------
     root : Path
         The repository root.
     config : CiConfig
         Its configuration.
-
-    Every further package's manifest must parse as a build reads it. A
-    source check tests the module files its package owns, those whose
-    nearest ``qvr.toml`` is the package's, so a package directory that holds
-    another package's module files (a workspace whose root is also a
-    package holds every member) needs that package checked as well.
 
     Returns
     -------
