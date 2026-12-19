@@ -1058,6 +1058,11 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             present();
             window.quiversTypeset?.(content);
             void highlight(content, parse);
+            if (content.querySelector("[data-qv-mermaid]")) {
+                void import("./diagrams.js").then(({ renderDiagrams }) => renderDiagrams(content, signal)).catch(() => {
+                    // The Markdown reader already displays the diagram source.
+                });
+            }
         } catch {
             if (signal.aborted) return;
             article.replaceChildren(el("p", "This file could not be read at the published commit. Choose another module or follow the publisher’s documentation under Dependencies and source."));

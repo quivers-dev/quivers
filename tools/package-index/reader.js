@@ -147,9 +147,9 @@ const languages = new Map([
     ["bash", "bash"], ["sh", "bash"], ["shell", "bash"], ["zsh", "bash"],
 ]);
 
-function listing(content, label, language) {
+function listing(content, label, language, diagram = false) {
     const classes = language ? "qv-source language-" + language + " highlight" : "qv-source";
-    const marker = language ? ' data-language="' + language + '"' : "";
+    const marker = diagram ? " data-qv-mermaid" : language ? ' data-language="' + language + '"' : "";
     return '<div class="' + classes + '"' + marker + '>' +
         (label ? "<small>" + escapeHtml(label) + "</small>" : "") +
         '<pre tabindex="0"><code>' + escapeHtml(content) + "</code></pre></div>";
@@ -201,10 +201,11 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
     md.renderer.rules.fence = (tokens, i) => {
         const { info, content } = tokens[i];
         const tag = info.trim();
-        const language = languages.get(tag.split(/\s+/, 1)[0].toLowerCase());
+        const kind = tag.split(/\s+/, 1)[0].toLowerCase();
+        const language = languages.get(kind);
         const label = /^qvr\s+example(?:\s|$)/i.test(tag) ? "Example" :
             ({ qvr: "QVR", python: "Python", json: "JSON", bash: "Shell" })[language] ?? tag.slice(0, 40);
-        return listing(content, label, language);
+        return listing(content, label, language, kind === "mermaid");
     };
     const { body, title } = location.endsWith(".qvr.md") ? frontMatter(text) : { body: text };
     const env = {};

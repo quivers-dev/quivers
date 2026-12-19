@@ -1171,6 +1171,51 @@ async function serveProvenance(page, network, { grant = network.records.oldPacka
     return reads;
 }
 
+test("package documentation renders Mermaid fences as images and retains invalid source", async ({ page }, testInfo) => {
+    const { provenanceNetwork } = await import("./fixtures.js");
+    const network = provenanceNetwork();
+    const documentation = [
+        "# Timecourse",
+        "",
+        "```mermaid",
+        "flowchart TD",
+        "accTitle: Timed predictor",
+        'report["Prefix report: occurrence, availability, value"] --> mark["Mark"]',
+        "```",
+        "",
+        "```mermaid",
+        "sequenceDiagram",
+        "    Speaker->>Listener: Report",
+        "```",
+        "",
+        "```mermaid",
+        "not a diagram",
+        "```",
+    ].join("\n");
+    await page.setViewportSize({ width: 320, height: 820 });
+    await serveProvenance(page, network, { documentation: () => documentation });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: network.records.newPackage.uri }));
+
+    const prose = page.locator(".qv-prose");
+    await expect(prose.locator(".qv-package-diagram img")).toHaveCount(2);
+    const graph = prose.getByRole("img", { name: "Timed predictor" });
+    await expect(graph).toBeVisible();
+    const light = await graph.getAttribute("src");
+    expect(decodeURIComponent(light)).toContain("Prefix report");
+    await expect(prose.locator("[data-qv-mermaid] pre")).toHaveText("not a diagram");
+    await expect(prose.locator("svg")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.getByTitle("Use dark mode", { exact: true }).click();
+    await expect(graph).not.toHaveAttribute("src", light);
+    if (process.env.QVR_SCREENSHOTS) {
+        await graph.screenshot({ path: testInfo.outputPath("package-mermaid-dark.png") });
+    }
+
+    await page.getByRole("link", { name: "timecourse.alignment", exact: true }).click();
+    await expect(page).toHaveURL(url => url.searchParams.has("module"));
+    await expect(prose.getByRole("img", { name: "Timed predictor" })).toBeVisible();
+});
+
 test("a moved package is one lineage, and the provenance tab draws its succession and derivations", async ({ page }, testInfo) => {
     const { provenanceNetwork, OLD_COMMIT } = await import("./fixtures.js");
     const { INDEX, METADATA } = await import("./catalog.js");
