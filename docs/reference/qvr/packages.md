@@ -769,6 +769,11 @@ lineages.
 
 ### Provenance commands
 
+To include provenance in a package repository release, use [CI provenance
+declarations](#declare-provenance). `qvr ci provenance-draft` drafts a
+symbol map before its target releases exist. The commands below work
+with published release records.
+
 `qvr provenance` writes and reads the claims of
 [provenance](../../semantics/provenance.md): successions, derivations,
 workspace derivations, and the endorsements, revocations, and attestations
@@ -1103,8 +1108,7 @@ prints the workspace URI, release URI and CID, source commit, and member pins.
 ### Check and release a repository from CI
 
 `qvr ci MODE` runs the checks and the release of a package repository from its
-configuration, `.github/qvr-ci.toml`, so a repository keeps only its workflow
-and that file. A repository holds one package at its root, or a workspace
+configuration, `.github/qvr-ci.toml`, alongside the repository's workflow and any provenance declarations. A repository holds one package at its root, or a workspace
 (`qvr-workspace.toml`) whose members are directories directly under
 `packages/`, each named after its package. Every mode finds the configuration
 at or above the working directory, or takes `--root DIR`.
@@ -1114,7 +1118,7 @@ at or above the working directory, or takes `--root DIR`.
 repository = "quivers-dev/grammars"     # a GitHub slug, or a git URL
 branch = "main"                         # every release commit is on it
 publisher = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"
-index = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"  # asked to grant member names
+index = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq"  # grants names and can attest
 version = "0.1.0"                       # the workspace release
 workspace = "grammars"
 exact_members = false
@@ -1133,6 +1137,9 @@ environment = { HF_HUB_OFFLINE = "1" }  # set for every command a check runs
 [checks]
 workflow = "check.yml"
 systems = ["ubuntu-latest", "macos-15"]
+
+[provenance]
+claims = [".github/provenance/gather-grammars.json"]
 ```
 
 A single package takes its release version from its manifest and has no
@@ -1144,28 +1151,137 @@ A single package takes its release version from its manifest and has no
 
 | Mode | What it checks or does |
 | --- | --- |
-| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
-| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
+| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Checks declaration files, their release versions, target members, and witness names. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. Checks the form of the declarations before staging. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
 | `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
-| `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, and writes the plan with its SHA-256 as the `sha256` output. |
-| `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release after a dry run, and requests a grant for each member the index has not granted. |
-| `verify` | Every member record exists at this source; a fresh consumer without credentials locks exactly those records, fetches, and builds offline; the workspace release is public. |
+| `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, builds declared sources and local targets, checks package and workspace claims, includes the resolved bodies and evidence policies in the plan, and writes the plan with its SHA-256 as the `sha256` output. |
+| `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release, resolves and publishes the approved claims and their declared index attestations, then requests the remaining member grants. |
+| `verify` | Every member record exists at this source; a fresh consumer without credentials locks exactly those records, fetches, and builds offline; the workspace release is public, and each declared claim passes its content and evidence checks. Reports pending endorsements with the endorser and command. |
 
 ```mermaid
 flowchart LR
     layout["layout"] --> source["source (one job per member and system)"]
     source --> tag["release tag vX.Y.Z"]
-    tag --> plan["plan: require-main-ci, reuse, compute records"]
+    tag --> plan["plan: check release records and provenance"]
     plan --> approve["approval of the plan's digest"]
-    approve --> publish["publish: members, consumer, workspace, grants"]
-    publish --> verify["verify: fresh consumer"]
+    approve --> publish["publish: members, consumer, workspace, claims, grants"]
+    publish --> verify["verify: fresh consumer and public provenance"]
 ```
 
-A rerun of a failed `publish` resumes: records already written at the release
-source are reused. The commands raise
-[`CiError`][quivers.packages.ci.CiError] with the member, record, or job at
-fault; [`quivers.packages.ci`][quivers.packages.ci] holds each mode as a
-function.
+A rerun of a failed `publish` can use the same approved plan. It reuses
+member and workspace releases at the approved source, looks for each
+approved claim in the publisher's public records, and reuses a checked
+attestation that pins the same claim. CI checks and attests to package
+claims in declaration-name order, so a later claim's completeness check
+can count an earlier claim once it is established. It then writes the
+workspace claim and its evidence. GitHub Actions workflows should
+serialize publishing runs for the same repository. Plan, verify, and
+drafting use public records. Give publisher credentials only to the
+publish job. When the declaration requests index attestation, this
+account must also be the DID named in `[release].index`.
+
+[`CiError`][quivers.packages.ci.CiError] names the file, member, claim, or
+record at fault. [`quivers.packages.ci`][quivers.packages.ci] holds each
+mode as a function.
+
+#### Declare provenance
+
+List JSON files under `[provenance].claims`.
+[`Declaration`][quivers.packages.ci_provenance.Declaration] describes the
+inputs to [`ClaimResolution`][quivers.packages.ci_provenance.ClaimResolution].
+Each file holds one claim, so
+a symbol map can be reviewed separately from the CI settings. Its
+`release` is the repository's workspace release version or, for a
+single-package repository, the package's manifest version. Files for
+earlier versions may stay in the repository. CI selects the files for
+the release it is checking. Omit the section for an ordinary release.
+A repository move under one publisher is recorded in the package's
+source metadata.
+
+A move between publishers uses a succession declaration. Give
+`"kind": "package_move"` and list the predecessor releases to carry in
+`sources`. The single `targets` entry names the member and version
+being released. List each overlapping version in `republish`. CI checks
+its content against the existing or planned successor version record.
+For a workspace ownership move use `"kind": "workspace_move"`. Its
+sources are predecessor workspace releases, and its target is the
+configured workspace at the new version. CI rejects an overlap with
+the predecessor's workspace versions.
+
+```json
+{
+  "name": "move_timecourse",
+  "release": "0.2.0",
+  "kind": "package_move",
+  "sources": ["@did:plc:34mbm5v3umztwvvgnttvcz6e/timecourse@0.1.0"],
+  "targets": ["timecourse@0.2.0"],
+  "evidence": "endorsement",
+  "endorsements": ["did:plc:34mbm5v3umztwvvgnttvcz6e"]
+}
+```
+
+A workspace declaration names its kind and source releases. Its target
+is the workspace named by `[release]`. For instance, to gather three
+packages under the same publisher, use the following file.
+
+```json
+{
+  "name": "gather_grammars",
+  "release": "0.1.0",
+  "kind": "gathered",
+  "sources": [
+    "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/grammar@0.3.0",
+    "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/categorial@0.3.0",
+    "@did:plc:f5ikyd5ukm7tugfwrqb5mbpq/ccg@0.3.0"
+  ]
+}
+```
+
+For `factored` or `merged`, identify source workspace releases in
+`sources`. In `witnesses`, give local names of package claims in this
+release or AT-URIs of established package derivations or successions.
+List targets with no source in `new` as `name@version`. A release can
+publish a package derivation and then use it as an established workspace
+witness if one account owns its sources or CI writes its index
+attestation. A package succession declared in the same release can
+also serve as a witness when CI writes its index attestation.
+
+For a package claim use `"kind": "package"`. Give published packages in
+`sources` as `@DID/name@version` and local members in `targets` as
+`name@version`. Each pair in `pairs` has `source` and `target` objects
+with a zero-based `release` index and a symbol `path`. Give the `kind`
+when multiple exports share a path. Every pair states a `relation`
+(`same`, `renamed`, or `adapted`). An adapted pair states its `change`
+(`patch`, `minor`, or `major`). An entry in `dropped` gives a source
+`symbol` and `reason`, plus any target symbols in `supersededBy`. List
+complete source indexes in `complete`. A `fileSources` entry is
+`GIT@COMMIT:PATH` with a full commit ID, and a `fromFiles` entry gives a
+zero-based `file` index and a `target` symbol. Both kinds of claim may
+include a `note`.
+
+Draft a map from published sources and targets in the working tree.
+
+```bash
+qvr ci provenance-draft --claim split_models \
+  --from '@did:plc:34mbm5v3umztwvvgnttvcz6e/response_models@0.1.0' \
+  --to observation --to chronometry > .github/provenance/split-models.json
+```
+
+Repeat `--from` and `--to` for additional releases. The draft lists
+every content-identical pair and the remaining symbols under
+`unaccounted`. Pair or drop the source symbols that the claim covers and
+review target symbols that have no source. Remove the reviewed entries
+from `unaccounted`, then list the file in `[provenance].claims` and commit
+it with the release. CI refuses a draft while its `unaccounted` section
+still lists a path.
+
+For claims about sources from other accounts set `"evidence": "index"`
+to record a content-checked attestation, or set `"evidence": "endorsement"`
+and give the source publisher DIDs in `endorsements`. In the latter case
+the release prints the `qvr provenance endorse` command for each party
+whose endorsement is pending. If another claim in the same release needs
+an established witness, use an index attestation or an already
+established public witness.
 
 ### Request a short name
 

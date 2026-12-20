@@ -6,6 +6,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
+- Package repositories can declare moves, splits, and merges for `qvr ci` to check, include in the approved plan, publish, and verify. `qvr ci provenance-draft` drafts a symbol map from published sources and working-tree members before the targets are released.
 - The package index follows relative Markdown links to the workspace overview and to another member's README, public modules, and examples at the versions the workspace release pins. `qvr ci layout` accepts these links when the files exist.
 - The package index reads optional `title` and `description` fields from YAML front matter in `.qvr.md` files. It lists public modules by import path and numbered examples by title, with a description under each link whose file provides one. **Examples** starts collapsed. Both lists use two columns on wide screens and one on narrow screens.
 

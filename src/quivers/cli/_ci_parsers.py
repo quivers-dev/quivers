@@ -8,7 +8,15 @@ from __future__ import annotations
 
 import argparse
 
-_MODES = ("layout", "source", "require-main-ci", "plan", "publish", "verify")
+_MODES = (
+    "layout",
+    "source",
+    "require-main-ci",
+    "plan",
+    "publish",
+    "verify",
+    "provenance-draft",
+)
 
 
 def add_ci_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -40,6 +48,26 @@ def add_ci_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         "--plan",
         metavar="FILE",
         help="With plan and publish: the publication plan to write or read.",
+    )
+
+    command.add_argument(
+        "--claim", metavar="NAME", help="Local name for a provenance draft."
+    )
+    command.add_argument(
+        "--from",
+        dest="sources",
+        metavar="@DID/NAME@VERSION",
+        action="append",
+        default=[],
+        help="Published source of a provenance draft. May be repeated.",
+    )
+    command.add_argument(
+        "--to",
+        dest="targets",
+        metavar="MEMBER",
+        action="append",
+        default=[],
+        help="Working-tree target of a provenance draft. May be repeated.",
     )
 
 

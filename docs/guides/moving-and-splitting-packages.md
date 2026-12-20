@@ -31,6 +31,12 @@ The examples move `worlds` from `alice.example` to `bob.example`. Every command 
 
 ## Move a package to another account
 
+A repository using `qvr ci` can commit a [move declaration](../reference/qvr/packages.md#declare-provenance)
+for the affected release. CI checks the succession in the release plan and
+publishes it after the new package is available. The old account endorses the
+result, or the configured index attests to it if it also publishes the successor.
+Use the commands below for a move handled outside the release workflow.
+
 1. **Publish from the new account.** Sign in as the successor and publish the package as usual.
    To carry a version across unchanged, publish the same version from any repository and commit
    whose module pins equal the predecessor's:
@@ -95,6 +101,11 @@ qvr provenance revoke at://did:plc:alice/dev.quivers.provenance.endorsement/3mbx
 ```
 
 ## Split a package
+For a repository that releases with `qvr ci`, commit a [provenance
+declaration](../reference/qvr/packages.md#declare-provenance) for the
+release. CI builds and checks the claim in the approved plan and resolves
+target CIDs during publication. The steps below use the manual commands
+with published targets.
 
 A split publishes the target packages, then a derivation claim that relates their exports to the
 source's exports.
@@ -190,6 +201,11 @@ derivation from files alone has no other party, so it is established once publis
 `--source`, `verify` warns that the file sources were not checked.
 
 ## Gather packages into a workspace
+For a repository that releases with `qvr ci`, commit a [provenance
+declaration](../reference/qvr/packages.md#declare-provenance) for the
+release. CI builds and checks the claim in the approved plan and resolves
+target CIDs during publication. The steps below use the manual commands
+with published targets.
 
 When packages published separately become members of one workspace, publish a workspace release
 that pins them, then claim that the workspace gathers them. Their histories continue: each package

@@ -304,6 +304,13 @@ workspace relation.
 
 ## Trust
 
+A package repository may declare its evidence policy with [CI provenance
+declarations](../reference/qvr/packages.md#declare-provenance). When the
+publisher is also the configured index, its release can attest to the
+claims it has checked at the source level. When the policy names
+endorsers, their accounts write the endorsement records after the claim
+is published.
+
 Every succession, derivation, and workspace derivation is a **claim**, held in the repository of
 its **author**, the publisher of its targets. Its **parties** are the DIDs that publish a record it
 names as a source. For a set $\mathcal{T}$ of trusted index DIDs, a claim is **established** iff it
