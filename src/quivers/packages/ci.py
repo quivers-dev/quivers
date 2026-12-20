@@ -1890,7 +1890,8 @@ def _plan_claims(
     republications = {item.targets[0].name for item in declarations if item.republish}
     planned_entries = {
         name: atindex.parse_record(
-            json.loads(records[name]), where="publication plan",
+            json.loads(records[name]),
+            where="publication plan",
             package=package_uri(identity.settings.publisher, name),
         )
         for name in sorted(republications & records.keys())
@@ -2074,7 +2075,9 @@ def plan(
     snapshot, declarations = _release_declarations(
         root, config, identity, members, cache
     )
-    claims = _plan_claims(snapshot, config, identity, members, declarations, cache, records)
+    claims = _plan_claims(
+        snapshot, config, identity, members, declarations, cache, records
+    )
     planned = Plan(
         identity=identity,
         members=members,
@@ -2281,7 +2284,9 @@ def publish(
     snapshot, declarations = _release_declarations(
         root, config, identity, members, cache
     )
-    claims = _plan_claims(snapshot, config, identity, members, declarations, cache, approved.records)
+    claims = _plan_claims(
+        snapshot, config, identity, members, declarations, cache, approved.records
+    )
     by_name = {claim.name: claim for claim in claims}
     approved_by_name = {claim.name: claim for claim in approved.provenance}
     drift = set(by_name) ^ set(approved_by_name)
