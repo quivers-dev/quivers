@@ -4,15 +4,17 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.93.0] - 2026-12-20
+
 ### Added
 
-- [`Program.compile_tensor`](../reference/qvr/execution-and-tooling.md#compile-a-tensor-computation) specializes pure tensor computations once for repeated PyTorch calls with native gradients. It recognizes batched projections, row selection, root mean square normalization and scaled dot product attention in checked QIEC.
-
+- `Program.compile_tensor` specializes a pure tensor computation for repeated PyTorch calls with native gradients. This interface can fuse root mean square normalization and scaled dot product attention. Weights, indices and masks remain arguments to the compiled function.
 - The package index follows relative Markdown links to the workspace overview and to another member's README, public modules, and examples at the versions the workspace release pins. `qvr ci layout` accepts these links when the files exist.
 - The package index reads optional `title` and `description` fields from YAML front matter in `.qvr.md` files. It lists public modules by import path and numbered examples by title, with a description under each link whose file provides one. **Examples** starts collapsed. Both lists use two columns on wide screens and one on narrow screens.
 
 ### Changed
 
+- The evaluator automatically compiles eligible tensor computations, including those within an effectful program. The evaluator still runs the handlers and records the calls in the execution trace. A computation outside the supported fragment continues to run on the reference machine.
 - Package and workspace pages show publication moves, splits, and merges in a structured history under **Dependencies and source**. The disclosure also shows release and republication timestamps. Catalog rows omit past publishers. Community install commands use the verified publisher handle when available.
 
 ### Fixed
