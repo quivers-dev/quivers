@@ -1,7 +1,7 @@
 import { ATTESTATION, DERIVATION, ENDORSEMENT, ENTRY, INDEX, METADATA, PACKAGE, PROFILE, RELEASE, REQUEST,
     REVOCATION, SUCCESSION, WORKSPACE, WORKSPACE_DERIVATION, WORKSPACE_METADATA, WORKSPACE_RELEASE, YANK,
     workspaceReference } from "./catalog.js";
-import { el, facts } from "./dom.js";
+import { el, facts, iconAction } from "./dom.js";
 import { editCollections } from "./record-edit.js";
 import { button, describe, disclosure, download, editor, field, group, hint, link, restore, values } from "./editor.js";
 import { availability, evidenceRecord, grantRecord, moveRecord, pendingRequest, readRecord, recordParts, revocable,
@@ -79,9 +79,11 @@ export async function manage(container, context) {
         item.append(el("h3", name), hint(subtitle), group(...actions));
         return item;
     };
+    const profileEdit = () => iconAction(link("", context.publisherRoute(did) + "&edit=profile"), "pencil", "Edit profile");
+    const metadataEdit = (href, name) => iconAction(link("", href + "&edit=metadata"), "pencil", "Edit metadata for " + name);
     function home(host) {
         host.append(group(jump("create"), jump("package", "", "Publish version"), jump("inbox"),
-            link("Edit profile", context.publisherRoute(did))));
+            profileEdit()));
         for (const [heading, items, workspace] of [["Packages", owned(packages), false], ["Workspaces", owned(workspaces), true]]) {
             host.append(el("h2", heading));
             if (!items.length) host.append(hint("No publications found."));
@@ -91,15 +93,22 @@ export async function manage(container, context) {
                 const card = el("article", null, "qv-owned");
                 const title = el("h3");
                 title.append(link(item.displayName || item.name, href), " ", el("code", latest.version));
-                const more = el("details");
-                more.append(el("summary", "More actions"), group(jump("move", item.uri, "Record move"),
-                    ...(workspace ? [jump("members", latest.uri, "Member history")] :
-                        [jump("release", latest.uri, "Availability"), jump("request", item.uri, "Short name"),
-                            jump("show", latest.uri, "Export history")])));
-                card.append(title, group(workspace ? jump("workspace", item.uri, "Edit metadata") :
-                    link("Edit metadata", href + "&edit=metadata"),
-                    jump(workspace ? "workspaceRelease" : "package", latest.uri, "New release")),
-                    hint(item.description || item.metadata?.description || latest.git), more);
+                const action = (icon, label, page, target) =>
+                    iconAction(jump(page, target), icon, label + " for " + item.name);
+                const actions = group(
+                    workspace ? action("pencil", "Edit metadata", "workspace", item.uri) : metadataEdit(href, item.name),
+                    action("plus", "New release", workspace ? "workspaceRelease" : "package", latest.uri),
+                    action("move", "Record move", "move", item.uri),
+                );
+                if (workspace) actions.append(action("members", "Member history", "members", latest.uri));
+                else actions.append(action("eye", "Manage availability", "release", latest.uri),
+                    action("tag", "Request short name", "request", item.uri),
+                    action("download", "Export history", "show", latest.uri));
+                actions.setAttribute("role", "group");
+                actions.setAttribute("aria-label", "Actions for " + item.name);
+                const summary = el("div");
+                summary.append(title, hint(item.description || item.metadata?.description || latest.git));
+                card.append(summary, actions);
                 host.append(card);
             }
         }
@@ -165,9 +174,9 @@ export async function manage(container, context) {
             const { value, uri } = record;
             const card = row(recordParts(uri).rkey, value.createdAt ?? record.cid);
             const actions = card.querySelector(".qv-form-actions");
-            if (type === PROFILE) actions.append(link("Edit profile", context.publisherRoute(did)));
+            if (type === PROFILE) actions.append(profileEdit());
             if (type === METADATA || type === PACKAGE)
-                actions.append(link("Edit metadata", context.route(value.package ?? uri) + "&edit=metadata"));
+                actions.append(metadataEdit(context.route(value.package ?? uri), recordParts(uri).rkey));
             if (type === REVOCATION) card.append(hint("A revocation is permanent. Reissue the original claim or evidence as a new record."));
             if (revocable.includes(type)) {
                 actions.append(jump("revoke", uri, "Revoke"));

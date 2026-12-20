@@ -1071,9 +1071,9 @@ html:has(.qv-edge-inspector[open]) { overflow: hidden; }
 #qv-packages .qv-manage article { padding: .7rem 0; border-bottom: 1px solid var(--qv-rail); }
 #qv-packages .qv-manage article:first-of-type { border-top: 1px solid var(--qv-rail); }
 #qv-packages .qv-manage :is(input, select, button) { max-width: 100%; min-width: 0; }
-#qv-packages .qv-manage .qv-form-actions { justify-content: flex-start; flex-wrap: wrap; margin: .45rem 0; gap: .4rem; }
+#qv-packages .qv-manage .qv-form-actions { align-items: center; justify-content: flex-start; flex-wrap: wrap; margin: .45rem 0; gap: .4rem; }
 #qv-packages .qv-manage :is(button, .qv-form-actions a) { font-size: .74rem; }
-#qv-packages .qv-manage button { padding: .34rem .6rem; }
+#qv-packages .qv-manage button:not(.qv-edit-button) { padding: .34rem .6rem; }
 #qv-packages .qv-manage :is(button[type=submit], .qv-review button:first-child) {
     color: var(--qv-arrow);
     border-color: currentColor;
@@ -1116,17 +1116,17 @@ html:has(.qv-edge-inspector[open]) { overflow: hidden; }
     align-items: center;
     gap: .25rem .8rem;
 }
-#qv-packages .qv-manage .qv-owned :is(.qv-form-actions, p, details) { margin: 0; }
-#qv-packages .qv-manage .qv-owned details {
-    background: none; border: 0; box-shadow: none; padding: 0; justify-self: end;
+#qv-packages .qv-manage .qv-owned + h2 { border-top: 0; padding-top: 0; }
+#qv-packages .qv-manage .qv-owned .qv-form-actions { margin: 0; gap: .2rem; }
+#qv-packages .qv-manage .qv-owned p { margin: .2rem 0 0; }
+#qv-packages .qv-manage .qv-edit-button {
+    border-radius: var(--qv-radius);
+    text-decoration: none;
 }
-#qv-packages .qv-manage .qv-owned details[open] { grid-column: 1 / -1; }
-#qv-packages .qv-manage .qv-owned summary {
-    display: list-item; padding: .1rem; margin: 0; background: none; color: var(--qv-arrow); font-size: .71rem;
-}
-#qv-packages .qv-manage .qv-owned summary::before, #qv-packages .qv-manage .qv-owned summary::after { display: none; }
+#qv-packages .qv-manage .qv-edit-button:focus-visible { background: var(--qv-arrow-soft); color: var(--qv-arrow); }
 @media (max-width: 34rem) {
     #qv-packages .qv-manage .qv-owned { grid-template-columns: minmax(0, 1fr); }
-    #qv-packages .qv-manage .qv-owned details { justify-self: start; }
+    #qv-packages .qv-manage .qv-owned .qv-form-actions { gap: clamp(0px, 10vw - 30px, .2rem); }
+    #qv-packages .qv-manage .qv-edit-button { inline-size: 2.2rem; block-size: 2.2rem; }
     #qv-packages .qv-package-title { flex-wrap: wrap; }
 }
