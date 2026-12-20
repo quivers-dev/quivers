@@ -1958,3 +1958,113 @@ test("a direct visit resolves relative workspace links when the pinned snapshot 
     await expect(page).toHaveURL(url => url.searchParams.get("module") === "CHANGELOG.md" && url.searchParams.get("version") === "0.1.0");
     expect(requests.some(path => path.endsWith("parser_observers/CHANGELOG.md") && !path.includes(observer.value.commit))).toBe(false);
 });
+
+test("publisher tools review writes, resume consent, and generate both CI workflows", async ({ page }, testInfo) => {
+    const { provenanceNetwork } = await import("./fixtures.js");
+    const { INDEX, WORKSPACE_METADATA, YANK } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const writes = [];
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.addInitScript(did => localStorage.setItem("qv-index-account", did), INDEX);
+    await serveProvenance(page, network);
+    await page.route(/\/oauth-[^/]+\.js$/, route => route.fulfill({
+        contentType: "text/javascript", body: [
+            "export async function profileOAuth(){",
+            "const grant = JSON.parse(sessionStorage.getItem('test-grant'));",
+            "const session = { sub: " + JSON.stringify(INDEX) + ",",
+            "getTokenInfo: async () => ({scope: grant?.scope ?? 'atproto'}),",
+            "fetchHandler: (path, request) => fetch(path, request) };",
+            "return {restored:{session, state:grant?.state},client:{signIn:async(did, options)=>{",
+            "sessionStorage.setItem('test-grant',JSON.stringify(options));location.href='/packages/'",
+            "}}}}",
+        ].join("\n"),
+    }));
+    await page.route("**/com.atproto.repo.getRecord?*", route => {
+        const query = new URL(route.request().url()).searchParams;
+        const row = network.list(query.get("repo"), query.get("collection")).find(r => r.uri.endsWith("/" + query.get("rkey")));
+        return route.fulfill(row ? { json: row } : { status: 400, json: { error: "RecordNotFound" } });
+    });
+    await page.route(/\/com.atproto.repo.(put|create)Record$/, route => {
+        const input = route.request().postDataJSON();
+        writes.push(input);
+        const uri = "at://" + input.repo + "/" + input.collection + "/" + input.rkey;
+        const row = { uri, cid: "saved-" + writes.length, value: input.record };
+        network.put(input.repo, input.collection, row);
+        return route.fulfill({ json: { uri, cid: row.cid } });
+    });
+    await page.setViewportSize({ width: 375, height: 840 });
+    await page.goto("https://quivers.dev/packages/?view=manage");
+    const panel = page.locator(".qv-manage");
+    const action = panel.getByRole("combobox", { name: "Publishing action" });
+    await expect(action).toBeEnabled();
+    await action.selectOption("workspace");
+    await panel.getByRole("combobox", {name: "Workspace", exact: true }).selectOption(network.records.grammarWorkspace.value.workspace.uri);
+    await panel.getByLabel("Display name").fill("New grammars");
+    await panel.getByLabel("Short description").fill("Grammars for parsing.");
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText("New grammars", { exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
+    await panel.getByText("Grant permission").click();
+    await expect(panel.getByLabel("Display name")).toHaveValue("New grammars");
+    expect(writes).toEqual([]);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await panel.getByText("Publish changes").click();
+    await expect(panel.getByText("Refresh index")).toBeVisible();
+    expect(writes[0]).toMatchObject({ repo: INDEX, collection: WORKSPACE_METADATA, swapRecord: null,
+        record: { displayName: "New grammars", workspace: network.records.grammarWorkspace.value.workspace.uri } });
+    await action.selectOption("release");
+    await panel.getByRole("combobox", {name: "Version", exact: true }).selectOption(network.records.newTimecourse.uri);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText(YANK, { exact: true })).toBeVisible();
+    await panel.getByText("Back to draft").click();
+    await action.selectOption("create");
+    await panel.getByLabel("GitHub or Tangled repository").fill("https://tangled.org/lab.example/measurements");
+    await panel.getByLabel("Package name").fill("smoothing");
+    await panel.getByLabel("Short description").fill("Smooth a time series.");
+    await panel.getByText("Preview files").click();
+    await expect(panel.getByText("src/smoothing.qvr.md", { exact: true })).toBeVisible();
+    await panel.getByText("Prepare release").click();
+    await panel.getByLabel("Full source commit").fill(SHA);
+    await panel.getByText("Prepare check files").click();
+    await expect(panel.getByText(".tangled/workflows/quivers-publication.yml", { exact: true })).toBeVisible();
+    await panel.getByLabel("Source repository").fill("https://github.com/example/measurements");
+    await panel.getByText("Prepare check files").click();
+    await expect(panel.getByText(".github/workflows/quivers-publication.yml", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (process.env.QVR_SCREENSHOTS) await panel.screenshot({ path: testInfo.outputPath("publication-mobile.png") });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    const { gzipSync } = await import("node:zlib");
+    const { ANCHOR, PACKAGE, RELEASE } = await import("./catalog.js");
+    const request = JSON.parse(await panel.locator(".qv-source-check details").last().locator("pre").textContent());
+    const ownerURI = "at://" + INDEX + "/" + PACKAGE + "/smoothing";
+    const identity = { $type: PACKAGE, name: request.name, registry: ANCHOR, source: request.git,
+        createdAt: "2026-12-20T00:00:00Z" };
+    const version = { $type: RELEASE, name: request.name, version: request.version, git: request.git, commit: request.commit,
+        modules: [{ path: request.name, core: "aa", interface: "bb" }], package: { uri: ownerURI, cid: "(dry run)" },
+        createdAt: identity.createdAt };
+    const result = { request, records: [[PACKAGE, "smoothing", identity], [RELEASE, "smoothing:0.1.0", version]] };
+    const output = "QVR-PLAN-0 " + gzipSync(JSON.stringify(result)).toString("base64") + "\nQVR-END";
+    await panel.getByLabel("Result from your workflow").fill(output);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText("Create public record")).toHaveCount(2);
+    await panel.getByText("Grant permission").click();
+    await expect(panel.getByLabel("Result from your workflow")).toHaveValue(output);
+    expect(writes).toHaveLength(1);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await panel.getByText("Publish changes").click();
+    await expect(panel.getByText("Refresh index")).toBeVisible();
+    expect(writes).toHaveLength(3);
+    expect(writes[1].collection).toBe(PACKAGE);
+    expect(writes[2].record.package).toEqual({uri: ownerURI, cid: "saved-2"});
+    await action.selectOption("attest");
+    await panel.getByRole("combobox", {name: "Claim", exact: true }).selectOption(network.records.succession.uri);
+    await panel.getByLabel("Verdict").selectOption("disputes");
+    await panel.getByLabel("Reason", { exact: true }).fill("Check the content.");
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText("Check the content.", { exact: true })).toBeVisible();
+    expect(writes).toHaveLength(3);
+    await action.selectOption("home");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("publication-desktop.png") });
+    expect(errors).toEqual([]);
+});

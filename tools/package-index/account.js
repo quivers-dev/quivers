@@ -1,7 +1,7 @@
 import { avatarIcon, el, initials } from "./dom.js";
 import { handleInput } from "./handle-input.js";
 import { handleName, identity, METADATA, PROFILE, reference } from "./catalog.js";
-import { recordEditScope, recordWriteCollections } from "./record-edit.js";
+import { editCollections, recordEditScope, recordWriteCollections } from "./record-edit.js";
 
 const ACCOUNT_KEY = "qv-index-account";
 
@@ -19,6 +19,8 @@ function storedAccount(did) {
 function editTarget(state) {
     if (identity(state)) return { did: state, collection: PROFILE };
     const query = new URLSearchParams(state);
+    if (identity(query.get("manage")) && editCollections.includes(query.get("collection")))
+        return { did: query.get("manage"), collection: query.get("collection"), manage: true };
     const pack = reference(query.get("package"));
     if (!pack) return null;
     const version = query.get("version");
@@ -78,13 +80,14 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
         element.onclick = action;
         return element;
     }
+    function login() {
+        message.textContent = "";
+        dialog.showModal();
+        identifier.focus();
+    }
     function paint() {
         if (!session) {
-            host.replaceChildren(button("Sign in", () => {
-                message.textContent = "";
-                dialog.showModal();
-                identifier.focus();
-            }));
+            host.replaceChildren(button("Sign in", login));
             return;
         }
         const did = session.sub;
@@ -103,7 +106,10 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
             menu.open = false;
             navigate(profile.getAttribute("href"), ".qv-publisher h1");
         };
-        links.append(profile, button("Sign out", async () => {
+        links.append(profile, button("Manage publications", () => {
+            menu.open = false;
+            navigate("?view=manage", ".qv-manage h1");
+        }), button("Sign out", async () => {
             const previous = session;
             session = undefined;
             writable = new Set();
@@ -131,7 +137,7 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
 
     async function signIn(subject, collection, state = "") {
         const { client } = await initialize();
-        const grants = collection ? new Set([...writable, collection]) : new Set();
+        const grants = collection ? new Set([...writable, ...[collection].flat()]) : new Set();
         await client.signIn(subject, { scope: recordEditScope(grants), state });
     }
     function authorize(did, collection, state) {
@@ -151,7 +157,10 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
         }
         submit.disabled = true;
         message.textContent = "Connecting to your account…";
-        try { await signIn(subject); }
+        try {
+            const manage = new URLSearchParams(location.search).get("view") === "manage";
+            await signIn(subject, undefined, manage ? "manage-login" : "");
+        }
         catch {
             message.textContent = "Could not start sign-in. Check the handle and try again.";
             submit.disabled = false;
@@ -164,8 +173,9 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
         void initialize().then(async ({ restored, error }) => {
             if (signal.aborted) return;
             const incoming = restored?.session;
-            const target = restored?.state && editTarget(restored.state);
-            if (!identity(incoming?.sub) || (restored.state && target?.did !== incoming.sub)) {
+            const entering = restored?.state === "manage-login";
+            const target = !entering && restored?.state && editTarget(restored.state);
+            if (!identity(incoming?.sub) || (!entering && restored.state && target?.did !== incoming.sub)) {
                 storedAccount(null);
                 if (error || incoming) notify("Sign-in did not complete. Check your account and try again.");
                 return;
@@ -185,7 +195,8 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
             changed(permittedTarget);
             if (error || (target && !permittedTarget))
                 notify("Editing permission was not granted.");
-            if (target?.collection === METADATA)
+            if (entering || target?.manage) navigate("?view=manage", ".qv-manage h1");
+            else if (target?.collection === METADATA)
                 navigate(packageRoute(target.uri, target.version), permittedTarget ? undefined : ".qv-package-head h1");
             else if (target?.collection === PROFILE)
                 navigate(publisherRoute(session.sub), permittedTarget ? undefined : ".qv-publisher h1");
@@ -202,6 +213,13 @@ export function indexAccount({ root, registry, load, publisherRoute, packageRout
 
     return {
         session: () => session,
+        login,
+        permitted: collection => writable.has(collection),
+        request: async (did, collections) => {
+            if (session?.sub !== did || !collections.length || collections.some(c => !editCollections.includes(c)))
+                throw new Error("Sign in as the record owner.");
+            await signIn(did, collections, new URLSearchParams({ manage: did, collection: collections[0] }).toString());
+        },
         editable: did => session?.sub === did && writable.has(PROFILE),
         editableDescription: did => session?.sub === did && writable.has(METADATA),
         authorize: did => authorize(did, PROFILE, did),

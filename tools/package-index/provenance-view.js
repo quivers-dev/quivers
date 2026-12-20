@@ -279,6 +279,16 @@ export function edgeDetails(node, results, context) {
         ...node.edge.facts,
         ["Note", claim.note],
     ]), claimRecords(result, name));
+    const actor = context.actor?.();
+    if (actor) {
+        const tools = el("div", null, "qv-form-actions");
+        const action = (text, kind) => anchor(text, context.manageRoute(kind, claim.uri));
+        tools.append(action("Check sources", "verify"));
+        if (!result.revocation && claim.parties.includes(actor)) tools.append(action("Review endorsement", "endorse"));
+        if (!result.revocation && claim.author === actor) tools.append(action("Review revocation", "revoke"));
+        if (actor === INDEX) tools.append(action("Review attestation", "attest"));
+        body.append(tools);
+    }
     if (claim.kind === "succession") {
         const list = el("ul", null, "qv-carried");
         for (const row of claim.carried) {

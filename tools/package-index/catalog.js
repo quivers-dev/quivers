@@ -2,6 +2,7 @@
 // repository. Only the index's own entry can confer a short name.
 export const INDEX = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq";
 export const ANCHOR = "https://quivers.dev/packages/";
+export const REQUEST = "dev.quivers.package.grantRequest";
 export const ENTRY = "dev.quivers.index.entry";
 export const PACKAGE = "dev.quivers.package.package";
 export const METADATA = "dev.quivers.package.metadata";
@@ -394,6 +395,21 @@ export function registry(fetcher, signal) {
             throw new Error("Invalid publisher profile record");
         return record;
     }
+    async function record(did, collection, rkey, requestSignal = signal) {
+        const { base } = await account(did);
+        const query = new URLSearchParams({ repo: did, collection, rkey });
+        const fresh = (url, options) => fetcher(url, { ...options, cache: "no-store" });
+        let row;
+        try {
+            row = JSON.parse(await readText(fresh, base + "/xrpc/com.atproto.repo.getRecord?" + query, requestSignal));
+        } catch (error) {
+            if (error.code === "RecordNotFound") return null;
+            throw error;
+        }
+        if (row?.uri !== `at://${did}/${collection}/${rkey}` || row.value?.$type !== collection ||
+            typeof row.cid !== "string" || !row.cid) throw new Error("Invalid record from the publisher’s repository.");
+        return row;
+    }
     async function packageMetadata(packageURI, requestSignal = signal) {
         const pack = reference(packageURI);
         if (!pack) throw new Error("Invalid package");
@@ -609,5 +625,5 @@ export function registry(fetcher, signal) {
             ["workspace-relay", discover(relay(WORKSPACE), seen, hydrate)],
         ], update);
     }
-    return { scan, scanWorkspaces, publisher, provenance, attestations, linking, workspaces, handle, profile, avatar, packageMetadata };
+    return { scan, scanWorkspaces, record, list, discover, relay, publisher, provenance, attestations, linking, workspaces, handle, profile, avatar, packageMetadata };
 }
