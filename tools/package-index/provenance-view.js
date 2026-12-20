@@ -1,6 +1,6 @@
 // Provenance histories for package and workspace pages, and details for the
 // graph's claim edges.
-import { el, timestamp } from "./dom.js";
+import { el, facts, timestamp } from "./dom.js";
 import { INDEX } from "./catalog.js";
 import { compareVersions, componentTable, countPhrase, coverage, edgeCounts, lineageEntry, moduleSources, provenanceGraph } from "./provenance.js";
 
@@ -27,24 +27,23 @@ function chip(label, kind) {
 const joinNames = names => names.length < 2 ? names.join("") :
     names.slice(0, -1).join(", ") + " and " + names.at(-1);
 
-// How a claim stands, in words: who endorsed or attested it.
-export function evidencePhrase(result, name) {
-    const { claim, state } = result;
-    if (state === "revoked") return result.revocation ? "revoked by " + name(claim.author) : "endorsement revoked";
-    if (state === "disputed") return "disputed by " + joinNames([...new Set(result.disputes.map(record => name(record.author)))]);
-    if (state === "claimed") return "claimed by " + name(claim.author);
-    if (state === "inconsistent") return "inconsistent";
-    const endorsed = result.support.filter(row => row.endorsements.length).map(row => row.party);
-    const attested = result.support.filter(row => !row.endorsements.length && row.attestations.length);
-    const parts = [];
-    if (!result.support.length) parts.push("published by " + name(claim.author));
-    else if (endorsed.length === result.support.length && claim.parties.length === 1) parts.push("endorsed by both accounts");
-    else if (endorsed.length) parts.push("endorsed by " + joinNames(endorsed.map(name)));
-    for (const row of attested)
-        parts.push("attested by " + joinNames([...new Set(row.attestations.map(record => name(record.author)))]) + " for " + name(row.party));
-    if (result.verified) parts.push("verified by " + name(INDEX));
-    if (result.continues && claim.kind !== "derivation") parts.push("history continues");
-    return parts.join(" · ");
+// Keep the parties separate from the accounts attesting for them. The
+// graph, connection list and dialog all read the same labeled values.
+function evidenceFacts(result, name) {
+    const rows = [];
+    const authors = records => joinNames([...new Set(records.map(record => name(record.author)))]);
+    const endorsed = result.support.flatMap(row => row.endorsements);
+    if (endorsed.length) rows.push(["Endorsed by", authors(endorsed)]);
+    for (const row of result.support) {
+        if (!row.attestations.length) continue;
+        rows.push(["Attested by", authors(row.attestations)], ["Attested for", name(row.party)]);
+    }
+    if (result.verified) rows.push(["Verified by", name(INDEX)]);
+    if (result.continues && result.claim.kind !== "derivation") rows.push(["History", "Continues"]);
+    if (result.disputes.length) rows.push(["Disputed by", authors(result.disputes)]);
+    if (result.revocation) rows.push(["Revoked by", name(result.revocation.author)]);
+    else if (result.state === "revoked") rows.push(["Endorsement", "Revoked"]);
+    return rows;
 }
 
 function endpointList(endpoints, { name }) {
@@ -91,20 +90,11 @@ function historyHeading(claim) {
 }
 
 function historyEvidence(result, name) {
-    const { claim } = result;
-    const names = records => joinNames([...new Set(records.map(record => name(record.author)))]);
-    const endorsed = result.support.flatMap(row => row.endorsements);
-    const attested = result.support.filter(row => row.attestations.length);
-    const attestations = attested.length ? el("ul", null, "qv-history-endpoints") : undefined;
-    for (const row of attested) attestations.append(el("li", name(row.party) + " by " + names(row.attestations)));
     return [
-        ["Claimed by", name(claim.author)],
-        ["Endorsed by", endorsed.length ? names(endorsed) : undefined],
-        ["Attested for", attestations],
-        ["Verified by", result.verified ? name(INDEX) : undefined],
-        ["Disputed by", result.disputes.length ? names(result.disputes) : undefined],
+        ["Claimed by", name(result.claim.author)],
+        ...evidenceFacts(result, name),
         ["Revocation", result.revocation?.reason],
-        ["Note", claim.note],
+        ["Note", result.claim.note],
     ];
 }
 
@@ -192,54 +182,23 @@ function orphanSection(item, lineages, packageRoute) {
     return section;
 }
 
-function evidenceList(result, name) {
+function claimRecords(result, name) {
+    const details = el("details", null, "qv-history-evidence qv-claim-records");
     const list = el("ul", null, "qv-evidence");
-    for (const record of result.evidence) {
+    function add(kind, record) {
         const row = el("li");
-        const kind = record.uri.includes("/dev.quivers.index.attestation/") ? "Attestation" : "Endorsement";
-        row.append(el("span", kind + " by " + name(record.author)), el("code", record.uri),
-            el("time", record.createdAt.slice(0, 10)));
-        row.lastElementChild.dateTime = record.createdAt;
+        const date = el("time", record.createdAt.slice(0, 10));
+        date.dateTime = record.createdAt;
+        row.append(el("span", kind + " by " + name(record.author)), date, el("code", record.uri));
+        if (record.reason) row.append(el("span", record.reason));
         list.append(row);
     }
-    for (const record of result.disputes) {
-        const row = el("li");
-        row.append(el("span", "Dispute by " + name(record.author)), el("code", record.uri), el("time", record.createdAt.slice(0, 10)));
-        list.append(row);
-    }
-    if (result.revocation) {
-        const row = el("li");
-        row.append(el("span", "Revoked by " + name(result.revocation.author) + ": " + result.revocation.reason),
-            el("code", result.revocation.uri));
-        list.append(row);
-    }
-    return list.children.length ? list : el("p", "No endorsement or attestation pins this claim.");
-}
-
-function facts(rows) {
-    const list = el("dl", null, "qv-claim-facts");
-    for (const [term, value] of rows) {
-        if (value === undefined || value === "") continue;
-        const detail = el("dd");
-        detail.append(value);
-        list.append(el("dt", term), detail);
-    }
-    return list;
-}
-
-function claimHeader(result, name) {
-    const { claim, state } = result;
-    const stateValue = el("span");
-    stateValue.append(chip(STATE_LABELS[state], state));
-    if (result.verified) stateValue.append(" ", chip("verified by " + name(INDEX), "verified"));
-    if (result.continues && claim.kind !== "derivation") stateValue.append(" ", chip("history continues", "verified"));
-    return facts([
-        ["Claim", el("code", claim.uri)],
-        ["Author", name(claim.author)],
-        ["State", stateValue],
-        ["Evidence", evidenceList(result, name)],
-        ["Note", claim.note],
-    ]);
+    add("Claim", result.claim);
+    for (const record of result.evidence) add(record.verdict ? "Attestation" : "Endorsement", record);
+    for (const record of result.disputes) add("Dispute", record);
+    if (result.revocation) add("Revocation", result.revocation);
+    details.append(el("summary", "Record identifiers and dates"), list);
+    return details;
 }
 
 function relationChip(row) {
@@ -315,7 +274,11 @@ export function edgeDetails(node, results, context) {
     const { name } = context;
     const body = el("div", null, "qv-claim");
     body.dataset.kind = claim.kind;
-    body.append(el("p", node.edge.label, "qv-edge-label"), claimHeader(result, name));
+    body.append(facts([
+        ["Claimed by", node.edge.author],
+        ...node.edge.facts,
+        ["Note", claim.note],
+    ]), claimRecords(result, name));
     if (claim.kind === "succession") {
         const list = el("ul", null, "qv-carried");
         for (const row of claim.carried) {
@@ -348,19 +311,20 @@ export function edgeDetails(node, results, context) {
     return body;
 }
 
-// Edge labels in the words of the tooltip and the inspector.
-export function labelEdges(graph, results, name) {
-    for (const nodes of Object.values(graph.sides)) for (const node of nodes) {
-        const result = results.get(node.edge.claim);
-        const { claim } = result;
-        const evidence = evidencePhrase(result, name);
-        if (node.edge.kind === "succession") node.edge.label = "same package · " + evidence;
-        else if (claim.kind === "workspace") node.edge.label = claim.relation + " · " + evidence;
-        else {
-            const counts = node.edge.counts ?? edgeCounts(claim, node.edge.source, node.edge.target);
-            node.edge.label = countPhrase(counts) + (result.state === "established" ? "" : " · " + evidence);
-        }
+function labelEdge(edge, result, name) {
+    const { claim } = result;
+    edge.author = name(claim.author);
+    edge.title = claim.kind === "succession" ? "Same package" : historyHeading(claim);
+    edge.facts = evidenceFacts(result, name);
+    if (claim.kind === "derivation") {
+        const counts = edge.counts ?? edgeCounts(claim, edge.source, edge.target);
+        edge.facts.unshift(["Components", countPhrase(counts)]);
     }
+}
+
+export function labelEdges(graph, results, name) {
+    for (const nodes of Object.values(graph.sides)) for (const node of nodes)
+        labelEdge(node.edge, results.get(node.edge.claim), name);
     return graph;
 }
 
@@ -393,7 +357,7 @@ export function problemList(releaseURIs, results) {
 // The provenance pane of a package page. Returns a refresh function that
 // redraws when the claims about the release change.
 export function provenancePane(container, item, release, context, draw) {
-    let previous, controller, inspected;
+    let previous, controller;
     context.signal.addEventListener("abort", () => controller?.abort(), { once: true });
     return state => {
         const graph = labelEdges(provenanceGraph(item, release,
@@ -404,25 +368,17 @@ export function provenancePane(container, item, release, context, draw) {
         const entry = lineageEntry(state.lineages.byURI.get(item.uri), release.uri);
         const own = new Set([release.uri, ...(entry ? [entry.uri, ...entry.pairs.map(pair => pair.uri)] : [])]);
         const problems = problemList(own, state.results);
-        const key = JSON.stringify([graph, problems?.textContent ?? ""]);
+        const publishers = [graph.center, ...Object.values(graph.sides).flat()]
+            .filter(node => node.did).map(node => context.name(node.did));
+        const key = JSON.stringify([graph, publishers, problems?.textContent ?? ""]);
         if (key === previous) return;
         previous = key;
         controller?.abort();
         controller = new AbortController();
-        // Names and claims arrive after the first drawing; an edge whose
-        // details are open stays open when the view is drawn again.
-        const open = container.querySelector(".qv-edge-inspector:not([hidden])") ? inspected : undefined;
         container.replaceChildren();
-        const diagram = draw(container, graph, AbortSignal.any([context.signal, controller.signal]), (node, direction) => {
-            inspected = { claim: node.edge?.claim, key: node.key ?? node.uri + "|" + node.version, direction: direction?.key };
-            return edgeDetails(node, state.results, { ...context, view: state.view });
-        });
+        draw(container, graph, AbortSignal.any([context.signal, controller.signal]), node =>
+            edgeDetails(node, state.results, { ...context, view: state.view }));
         if (problems) container.append(problems);
-        if (!open) return;
-        const node = graph.sides[open.direction]?.find(entry => entry.edge?.claim === open.claim &&
-            (entry.key ?? entry.uri + "|" + entry.version) === open.key);
-        const direction = diagram.directions?.find(entry => entry.key === open.direction);
-        if (node && direction) diagram.inspect(node, direction);
     };
 }
 
@@ -526,7 +482,7 @@ export function workspaceGraph(item, release, state, context) {
         key: item.uri + "|" + release.version }, sides, edges: [] };
     for (const nodes of [sides["derived-from"], sides["derived-into"]]) for (const entry of nodes) {
         const result = state.results.get(entry.edge.claim);
-        entry.edge.label = result.claim.relation + " · " + evidencePhrase(result, context.name);
+        labelEdge(entry.edge, result, context.name);
     }
     return graph;
 }
