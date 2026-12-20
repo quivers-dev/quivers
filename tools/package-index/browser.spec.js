@@ -1277,14 +1277,20 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     const same = plot.locator(`.qv-network-node[data-direction="same-package"]`);
     await expect(same).toHaveCount(1);
     const description = page.locator("#" + await same.getAttribute("aria-describedby"));
-    await expect(description).toContainText("Same package as timecourse 0.1.0 by aaronstevenwhite.io (same package, endorsed by both accounts).");
+    await expect(description).toContainText("Same package as timecourse 0.1.0 by @quivers.dev.");
+    await expect(description).toContainText("Endorsed by aaronstevenwhite.io.");
     await plot.locator(`path.qv-edge-hit[data-claim="${succession.uri}"]`).dispatchEvent("click");
-    const inspector = page.locator(".qv-edge-inspector");
-    await expect(inspector).toContainText("same package · endorsed by both accounts");
+    const inspector = page.getByRole("dialog", { name: "Claim details" });
+    await expect(inspector).toBeVisible();
+    await expect(inspector.locator(".qv-claim-endpoint")).toHaveText([
+        "timecourse 0.1.0 @aaronstevenwhite.io", "timecourse 0.1.0 @quivers.dev",
+    ]);
+    await expect(inspector.locator(".qv-claim-heading")).toContainText("Same package");
     await expect(inspector).toContainText("established");
     await expect(inspector).toContainText("Endorsement by aaronstevenwhite.io");
     await expect(inspector).toContainText("0.1.0 · republished by quivers.dev with the same content");
     await inspector.getByRole("button", { name: "Close" }).click();
+    await expect(plot.locator(".qv-center")).toBeFocused();
 
     // The derivation is drawn from the release of response_models.
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace("timecourse", "response_models"),
@@ -1299,9 +1305,9 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(intoNodes).toHaveCount(5);
     const eeg = intoNodes.filter({ hasText: "eeg" });
     await expect(page.locator("#" + await eeg.getAttribute("aria-describedby"))).toHaveText(
-        /\. Version 0\.1\.0\. Derived into eeg 0\.1\.0 \(1 adapted, 1 dropped\)\.$/);
+        /Derived from response_models 0\.1\.0\. State established\. Components 1 adapted, 1 dropped\./);
     const fmriNode = intoNodes.filter({ hasText: "fmri" });
-    await expect(page.locator("#" + await fmriNode.getAttribute("aria-describedby"))).toContainText("Derived into fmri 0.1.0 (2 same).");
+    await expect(page.locator("#" + await fmriNode.getAttribute("aria-describedby"))).toContainText("Components 2 same.");
     const eegKey = await eeg.getAttribute("data-key");
     await plot.locator(`path.qv-edge-hit[data-claim="${derivation.uri}"][data-to="${eegKey.split("|")[0]}"]`).dispatchEvent("click");
     await expect(inspector).toContainText("Coverage");
@@ -1312,6 +1318,8 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(inspector.locator(".qv-drops")).toContainText("response_models.electromagnetic.Modality");
     await expect(inspector.locator(".qv-drops")).toContainText("Superseded by eeg.forward.predict");
     await expect(inspector.getByRole("link", { name: "Open as module graph" })).toHaveAttribute("href", /view=modules/);
+    await page.keyboard.press("Escape");
+    await expect(inspector).toBeHidden();
     // The list fallback carries every edge and opens the same details.
     const list = page.locator(".qv-network-list");
     await list.locator("summary").click();
@@ -1320,6 +1328,63 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(inspector).toContainText("2 same");
     await expect(inspector.locator(".qv-components caption")).toHaveText(["fmri.balloon", "fmri.hrf"]);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("provenance-desktop.png") });
+});
+
+test("claim details preserve the connection list and distinguish attestation from verification", async ({ page }, testInfo) => {
+    const { provenanceNetwork, attestation, MOVER } = await import("./fixtures.js");
+    const { ATTESTATION, ENDORSEMENT, INDEX } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { newPackage, succession } = network.records;
+    const records = network.repositories.get(MOVER);
+    records.set(ENDORSEMENT, records.get(ENDORSEMENT).filter(row => row.value.subject.uri !== succession.uri));
+    const evidence = attestation(42, succession, "attests", { standsFor: [MOVER], checks: ["records", "content"] });
+    network.put(INDEX, ATTESTATION, evidence);
+    await serveProvenance(page, network);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri, view: "provenance" }));
+    await expect(page.locator('.qv-network-node[data-direction="same-package"]')).toHaveCount(1);
+    await page.getByTitle("Use dark mode", { exact: true }).click();
+    const list = page.locator(".qv-network-list");
+    await list.locator("summary").click();
+    const row = list.locator('li[data-kind="succession"]');
+    const open = row.getByRole("button", { name: "Claim details for timecourse 0.1.0" });
+    await expect(row.locator("dt")).toHaveText(["Publisher", "Attested by", "Attested for", "Verified by"]);
+    await expect(row.locator("dd")).toHaveText(["@aaronstevenwhite.io", "quivers.dev", "aaronstevenwhite.io", "quivers.dev"]);
+    await expect(row.getByRole("link")).toHaveText("timecourse 0.1.0");
+    await expect(row.locator("small")).toHaveCount(0);
+    await expect(open).toHaveAttribute("aria-haspopup", "dialog");
+    await open.scrollIntoViewIfNeeded();
+    const dialog = page.getByRole("dialog", { name: "Claim details" });
+    const close = dialog.getByRole("button", { name: "Close" });
+    for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 800 });
+        await list.scrollIntoViewIfNeeded();
+        if (process.env.QVR_SCREENSHOTS) await list.screenshot({ path: testInfo.outputPath("claim-list-" + width + ".png") });
+        await open.focus();
+        const top = await page.evaluate(() => window.scrollY);
+        await open.press("Enter");
+        await expect(close).toBeFocused();
+        await expect(dialog).toBeInViewport();
+        await expect(dialog.locator(".qv-evidence")).toBeHidden();
+        await expect(dialog.locator("dt")).toHaveText(["Predecessor", "Successor", "Claimed by", "Attested by",
+            "Attested for", "Verified by", "Note"]);
+        await dialog.getByText("Record identifiers and dates").click();
+        await expect(dialog.locator(".qv-evidence code")).toHaveText([succession.uri, evidence.uri]);
+        await expect(dialog.locator(".qv-evidence time")).toHaveText(["2026-12-16", "2026-12-17"]);
+        expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await dialog.locator("dd").evaluateAll(values => new Set(values.map(value =>
+            Math.round(value.getBoundingClientRect().left))).size)).toBe(1);
+        if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("claim-dialog-" + width + ".png") });
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(open).toBeFocused();
+        expect(await page.evaluate(() => window.scrollY)).toBe(top);
+        await open.click();
+        await expect(dialog.locator(".qv-evidence")).toBeHidden();
+        await page.mouse.click(3, 3);
+        await expect(dialog).toBeHidden();
+        await expect(open).toBeFocused();
+    }
 });
 
 test("a predecessor points to its head, keeps its orphans apart, and a lineage reads each version from its own repository", async ({ page }) => {
@@ -1561,7 +1626,11 @@ test("the catalog graph, the module graph, and withdrawn claims draw provenance 
     await expect(paths).toHaveCount(5);
     for (const path of await paths.all()) await expect(path).toHaveAttribute("data-state", "disputed");
     await page.locator(`.qv-network-plot path.qv-edge-hit[data-claim="${derivation.uri}"]`).first().dispatchEvent("click");
-    await expect(page.locator(".qv-edge-inspector")).toContainText("Dispute by quivers.dev");
+    const dialog = page.getByRole("dialog", { name: "Claim details" });
+    await expect(dialog.locator("dt", { hasText: "Disputed by" })).toBeVisible();
+    await dialog.getByText("Record identifiers and dates").click();
+    await expect(dialog.getByText("Dispute by quivers.dev")).toBeVisible();
+    await expect(dialog.getByText("Not the same content.")).toBeVisible();
 });
 
 test("examples and descriptions come from qvr.toml, else from the metadata record, else from the release's files", async ({ page }, testInfo) => {

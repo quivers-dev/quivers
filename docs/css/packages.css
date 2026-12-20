@@ -809,7 +809,7 @@
 .qv-network-caption { min-block-size: 2.45rem; margin: .5rem 0 .55rem; }
 #qv-packages .qv-network-status { margin: 0; color: var(--qv-muted); font-size: .72rem; }
 .qv-network-tooltip { color: var(--qv-muted); font-size: .72rem; overflow-wrap: anywhere; }
-.qv-network-tooltip-heading, .qv-network-tooltip dl > div, .qv-network-tooltip dd {
+.qv-network-tooltip-heading, .qv-network-tooltip dd {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -817,7 +817,12 @@
 }
 .qv-network-tooltip strong, .qv-network-tooltip dd { color: var(--qv-ink); }
 #qv-packages .qv-network-tooltip :is(dl, dd, p) { margin: 0; }
-.qv-network-tooltip dt { font-weight: 600; }
+.qv-network-tooltip dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: .1rem .65rem;
+}
+#qv-packages .qv-network-tooltip dt { margin: 0; font-weight: 600; }
 .qv-network-tooltip dd span { color: var(--qv-muted); }
 .qv-network-inspector {
     margin: .65rem 0;
@@ -856,8 +861,36 @@
     grid-template-areas: "version" "name" "dot";
 }
 .qv-network-node[data-identical] small { color: var(--qv-success); }
-#qv-packages .qv-claim-details { margin-inline-start: .5rem; padding: .1rem .4rem; font-size: .66rem; }
-.qv-network-list li[data-state="claimed"] > a { text-decoration-style: dashed; }
+#qv-packages .qv-claim-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--qv-rail);
+}
+#qv-packages .qv-claim-list > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .25rem .7rem;
+    align-items: center;
+    padding: .6rem 0;
+    margin: 0;
+    border-bottom: 1px solid var(--qv-faint);
+}
+.qv-claim-heading, .qv-claim-endpoint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .2rem .55rem;
+    overflow-wrap: anywhere;
+}
+.qv-claim-heading a { font-size: .83rem; font-weight: 600; }
+.qv-claim-heading .qv-version { font-size: .73rem; font-weight: 400; }
+#qv-packages .qv-claim-list .qv-claim-facts {
+    grid-column: 1 / -1;
+    grid-template-columns: 5.4rem minmax(0, 1fr);
+}
+#qv-packages .qv-claim-details { padding: .32rem .55rem; font-size: .72rem; }
+.qv-claim-list li[data-state="claimed"] a { text-decoration-style: dashed; }
 
 .qv-chip {
     display: inline-block;
@@ -932,17 +965,87 @@
 #qv-packages .qv-orphans h4 { margin: .7rem 0 .3rem; font-size: .76rem; }
 #qv-packages .qv-orphans p { margin: 0 0 .3rem; color: var(--qv-muted); font-size: .72rem; }
 
-.qv-claim { display: grid; gap: .35rem; }
-#qv-packages .qv-claim :is(h4, p) { margin: .3rem 0 .1rem; }
-#qv-packages .qv-claim h4 { font-size: .75rem; }
-#qv-packages .qv-edge-label { color: var(--qv-ink); font-weight: 600; }
-.qv-claim-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem .7rem; margin: 0; font-size: .72rem; }
-.qv-claim-facts dt { color: var(--qv-muted); }
+/* A graph edge and its list entry open the same dialog, without moving the page. */
+html:has(.qv-edge-inspector[open]) { overflow: hidden; }
+#qv-packages .qv-edge-inspector {
+    width: min(36rem, 100% - 1.4rem);
+    max-width: none;
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--qv-rail);
+    border-radius: var(--qv-radius);
+    background: var(--qv-surface);
+    color: var(--qv-ink);
+    font: inherit;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    --inset: clamp(.75rem, 3vw, 1.2rem);
+}
+.qv-edge-inspector::backdrop { background: rgb(10 18 30 / 55%); }
+.qv-edge-inspector > header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .65rem var(--inset);
+    background: var(--qv-surface);
+    border-bottom: 1px solid var(--qv-rail);
+}
+#qv-packages .qv-edge-title { font-size: 1rem; margin: 0; }
+#qv-packages .qv-edge-inspector header button { font-size: .74rem; padding: .3rem .65rem; }
+#qv-packages .qv-edge-inspector :focus { scroll-margin-top: 4rem; }
+.qv-claim {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .55rem;
+    padding: .85rem var(--inset) var(--inset);
+}
+#qv-packages .qv-claim :is(h4, p) { margin: 0; }
+#qv-packages .qv-claim h4 { font-size: .8rem; margin-top: .4rem; }
+#qv-packages .qv-claim-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: .15rem .85rem;
+    margin: 0;
+    font-size: .74rem;
+}
+#qv-packages .qv-claim-facts dt { margin: 0; color: var(--qv-muted); font-weight: 400; }
 #qv-packages .qv-claim-facts dd { margin: 0; overflow-wrap: anywhere; }
-#qv-packages :is(.qv-evidence, .qv-coverage, .qv-carried, .qv-drops, .qv-member-map) { margin: 0; padding-inline-start: 1rem; font-size: .72rem; }
-.qv-evidence li { display: flex; flex-wrap: wrap; gap: .1rem .5rem; }
-#qv-packages .qv-evidence code { font-size: .64rem; overflow-wrap: anywhere; }
+#qv-packages .qv-claim .qv-claim-facts { grid-template-columns: 5.4rem minmax(0, 1fr); gap: .35rem .75rem; }
+#qv-packages .qv-claim-facts + .qv-claim-facts { border-top: 1px solid var(--qv-faint); padding-top: .55rem; }
+.qv-claim-endpoint span { color: var(--qv-muted); font-weight: 400; }
+#qv-packages .qv-claim-records { margin: 0; padding-bottom: .5rem; border-bottom: 1px solid var(--qv-faint); border-radius: 0; }
+#qv-packages .qv-evidence { margin: 0; padding: 0; list-style: none; }
+#qv-packages .qv-evidence li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .15rem .6rem;
+    margin: .45rem 0;
+}
+#qv-packages .qv-evidence code {
+    display: block;
+    width: 100%;
+    padding: .32rem .45rem;
+    font-size: .66rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .qv-evidence time { color: var(--qv-muted); }
+#qv-packages :is(.qv-coverage, .qv-carried, .qv-drops, .qv-member-map) { margin: 0; padding-inline-start: 1rem; font-size: .74rem; }
+#qv-packages .qv-claim :is(ul, ol) > li { margin-inline-start: 0; }
+#qv-packages .qv-claim .qv-chip { white-space: normal; }
+@media (max-width: 30rem) {
+    #qv-packages .qv-claim-list > li { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+    #qv-packages .qv-claim-details { grid-row: 3; justify-self: start; }
+    #qv-packages .qv-claim .qv-claim-facts { grid-template-columns: minmax(0, 1fr); gap: .05rem; }
+    #qv-packages .qv-claim .qv-claim-facts dd + dt { margin-top: .35rem; }
+}
 .qv-drops li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; }
 .qv-drops small { flex-basis: 100%; color: var(--qv-muted); }
 .qv-component-table { overflow-x: auto; }

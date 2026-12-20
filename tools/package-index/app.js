@@ -1135,6 +1135,13 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     function paint() {
         frame = null;
         if (controller.signal.aborted) return;
+        // Replacing a graph would dismiss its modal and lose the opener.
+        // Apply any records that arrived during inspection when it closes.
+        const dialog = output.querySelector(".qv-edge-inspector[open]");
+        if (dialog) {
+            dialog.addEventListener("close", schedule, { once: true });
+            return;
+        }
         const notes = [];
         if (finished.get("official") === false) notes.push("Official index incomplete. Short names may be missing.");
         else if (finished.has("official")) notes.push(grants.size + (grants.size === 1 ? " grant." : " grants."));

@@ -55,3 +55,14 @@ export function avatarIcon(label, source) {
     });
     return fallback;
 }
+
+export function facts(rows) {
+    const list = el("dl", null, "qv-claim-facts");
+    for (const [term, value] of rows) {
+        if (value === undefined || value === "") continue;
+        const detail = el("dd");
+        detail.append(value);
+        list.append(el("dt", term), detail);
+    }
+    return list;
+}
