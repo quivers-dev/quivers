@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from quivers.dsl import loads
+from quivers.qiec import _tensor_compile, run_named, ExecutionFailure
 from quivers.qiec._tensor_compile import TensorCompileError
 from tests.qiec.tensor_example import SOURCE, case, reference
 
@@ -36,7 +37,7 @@ def test_compiled_reuse_and_vjps(model, banks, width):
     f = model.compile_tensor("transform", static_arguments=spec)
 
     def run(*xs):
-        return model.run("transform", *xs, static_arguments=spec).value
+        return model.run("transform", *xs, static_arguments=spec, fuel=100000).value
 
     compare(f, run, t.values())
     # Same callable, changed assignment, non-contiguous weights and an empty row.
@@ -176,3 +177,117 @@ define ratio(x : Real[Fin 3], d : Real[Fin 3]) : Real[Fin 3] !{} =
         ratio(one.to_sparse(), one)
     with pytest.raises(ValueError, match="same device"):
         ratio(one, one.to("meta"))
+
+
+# The handler resumes the two reads with distinct states. The call between
+# requests contains a head traversal and a nested normalization call.
+STATE = """
+effect Cell[T : Type]
+    get : Unit -> T
+    put : T -> Unit
+
+handler state[T : Type, A : Type] for Cell[T] : A -> A with (s : T) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return x
+    get resumes 1 =>
+        resume(s) with (s)
+    put(v : T) resumes 1 =>
+        resume(unit) with (v)
+
+family X : Type = Real[Fin 5,Fin 7]
+define outer(x : X, q : Real[Fin 4,Fin 7,Fin 3], key : Real[Fin 2,Fin 7,Fin 3], val : Real[Fin 2,Fin 7,Fin 3], out : Real[Fin 4,Fin 3,Fin 7], ix : Int[Fin 4], mask : Bool[Fin 5,Fin 5], a : Real[Fin 7], b : Real[Fin 7], up : Real[Fin 7,Fin 9], down : Real[Fin 9,Fin 7]) : X !{} =
+    with instance c : Cell[X] in
+        handle c with state[X, X](x) in
+            let before <- perform c.get()
+            let result <- transform[5,7,4,2,3,9](before,q,key,val,out,ix,mask,a,b,up,down)
+            perform c.put(result)
+            let after <- perform c.get()
+            return after
+"""
+
+
+def trace(run):
+    return [event.to_data() for event in run.result.trace]
+
+
+def test_automatic_region_inside_resuming_handler(monkeypatch):
+    model = loads(SOURCE + STATE)
+    _, data = case(5, 7, 4, 2, 3, 9)
+    calls = []
+    execute = _tensor_compile.try_region
+
+    def record(*args):
+        value = execute(*args)
+        if value is not None:
+            calls.append(value.shape)
+        return value
+
+    monkeypatch.setattr(_tensor_compile, "try_region", record)
+    for row in (0, 3):
+        data["mask"][row] = False
+        data["ix"][1] = row % 2
+        args = [x.detach().requires_grad_(x.is_floating_point()) for x in data.values()]
+        leaves = [x for x in args if x.requires_grad]
+        # A step budget forces the independent small-step machine.
+        control = model.run("outer", *args, fuel=100000)
+        assert not calls
+        actual = model.run("outer", *args)
+        assert calls == [(5, 7)]
+        calls.clear()
+        assert trace(actual) == trace(control)
+        torch.testing.assert_close(actual.value, control.value, rtol=0, atol=0)
+        vector = torch.randn_like(actual.value)
+
+        def vjp(run):
+            return torch.autograd.grad(run.value, leaves, vector)
+
+        torch.testing.assert_close(vjp(actual), vjp(control), rtol=1e-9, atol=1e-10)
+
+
+def test_automatic_cache_reuses_code_only(monkeypatch):
+    model = loads("""
+define batch[n : Nat](x : Real[Fin n,Fin 4]) : Real[Fin n,Fin 4] !{} =
+    let row = rms_norm(x)
+    return row + x
+""")
+    emitted = []
+    emit = _tensor_compile._emit
+
+    def record(*args, **kwargs):
+        emitted.append(kwargs["reference"])
+        return emit(*args, **kwargs)
+
+    monkeypatch.setattr(_tensor_compile, "_emit", record)
+    _tensor_compile._region.cache_clear()
+    for n in (2, 2, 3):
+        x = torch.randn(n, 4, dtype=torch.float64, requires_grad=True)
+        y = model.run("batch", x, static_arguments=(f"n={n}",)).value
+        expected = x + x / torch.sqrt((x * x).mean(-1, keepdim=True) + 1e-6)
+        torch.testing.assert_close(y, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(y.sum(), x), torch.autograd.grad(expected.sum(), x)
+        )
+    assert emitted == [True, True]
+
+
+def test_observer_budget_and_evaluation_failures(monkeypatch):
+    model = loads("""
+define ratio(x : Real[Fin 3], d : Real[Fin 3]) : Real[Fin 3] !{} =
+    return for i : Fin 3. sqrt(x[i]) / d[i]
+""")
+    x = torch.ones(3, dtype=torch.float64)
+    with pytest.raises(ExecutionFailure) as fast:
+        model.run("ratio", x, x * 0)
+    with pytest.raises(ExecutionFailure) as slow:
+        model.run("ratio", x, x * 0, fuel=10000)
+    assert str(fast.value) == str(slow.value)
+
+    def forbidden(*_):
+        pytest.fail("entered the tensor compiler under a live observer or fuel budget")
+
+    monkeypatch.setattr(_tensor_compile, "try_region", forbidden)
+    seen = []
+    run_named(model.qiec, "ratio", (x, x), observer=seen.append)
+    assert seen
+    with pytest.raises(ExecutionFailure, match="steps"):
+        model.run("ratio", x, x, fuel=0)

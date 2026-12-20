@@ -9,7 +9,8 @@ host scalar extraction is involved.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from functools import lru_cache
 from dataclasses import dataclass
 import math
 import operator
@@ -698,7 +699,68 @@ class _Lower:
         raise TensorCompileError(f"unsupported tensor term {type(v).__name__}")
 
 
-def _emit(inputs: tuple[_Expr, ...], result: _Expr) -> Callable[..., torch.Tensor]:
+def _rms(x: torch.Tensor, eps: float, gain: torch.Tensor | None = None) -> torch.Tensor:
+    """Keep the written quotient, including its zero-divisor check.
+
+    Parameters
+    ----------
+    x
+        Rows to normalize.
+    eps
+        Regularizer added to each mean square.
+    gain
+        Optional last-axis weight.
+
+    Returns
+    -------
+    torch.Tensor
+        Normalized rows.
+    """
+    y = _divide(x, torch.sqrt((x * x).mean(-1, keepdim=True) + eps))
+    return y if gain is None else y * gain
+
+
+def _attention(
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask: torch.Tensor | None = None
+) -> torch.Tensor:
+    """Batch the original masked normalization without changing its arithmetic.
+
+    PyTorch's fused implementations may reassociate the scaling, handle
+    nonfinite scores differently, or lack a second derivative. A later
+    effect can inspect the result, including a comparison at a boundary.
+
+    Parameters
+    ----------
+    q, k, v
+        Queries, keys and values, possibly with a leading head axis.
+    mask
+        Visibility matrix shared by the heads.
+
+    Returns
+    -------
+    torch.Tensor
+        The weighted values.
+    """
+    # The source traverses heads. A single batched product can round
+    # differently from those separate matrix products, even on CPU.
+    if q.ndim > 2:
+        return torch.stack(
+            [_attention(a, b, c, mask) for a, b, c in zip(q, k, v, strict=True)]
+        )
+    scores = (q @ k.mT) / math.sqrt(q.shape[-1])
+    if mask is None:
+        return scores.softmax(-1) @ v
+    low = scores.amin(-1, keepdim=True)
+    peak = torch.where(mask, scores, low).amax(-1, keepdim=True)
+    delta = torch.where(mask, scores, peak) - peak
+    mass = torch.where(mask, delta.exp(), 0.0)
+    total = mass.sum(-1, keepdim=True)
+    return (mass / torch.where(total > 0, total, 1.0)) @ v
+
+
+def _emit(
+    inputs: tuple[_Expr, ...], result: _Expr, *, reference: bool
+) -> Callable[..., torch.Tensor]:
     """Generate a positional Torch function from a tensor graph.
 
     Parameters
@@ -707,6 +769,8 @@ def _emit(inputs: tuple[_Expr, ...], result: _Expr) -> Callable[..., torch.Tenso
         Parameters in declaration order.
     result
         Graph root.
+    reference
+        Keep the source arithmetic and higher derivatives for ordinary evaluation.
 
     Returns
     -------
@@ -773,7 +837,9 @@ def _emit(inputs: tuple[_Expr, ...], result: _Expr) -> Callable[..., torch.Tenso
             # h*m*k input adjoints before summing over h. When this
             # exceeds the h*k*n weights, let matmul fold the right
             # operand into a matrix instead of forcing the expansion.
-            if len(b.shape) == 3 and len(a.shape) == 2 and a.shape[0] <= b.shape[2]:
+            if reference:
+                node = graph.call_function(operator.matmul, args)
+            elif len(b.shape) == 3 and len(a.shape) == 2 and a.shape[0] <= b.shape[2]:
                 key = (a, b.shape[0])
                 if key not in batches:
                     batches[key] = graph.call_method(
@@ -800,12 +866,16 @@ def _emit(inputs: tuple[_Expr, ...], result: _Expr) -> Callable[..., torch.Tenso
             node = graph.call_function(operator.truediv, args)
         elif x.op == "softmax_axis":
             node = graph.call_function(torch.softmax, (args[0], -1))
+        elif x.op == "attention" and reference:
+            node = graph.call_function(_attention, args)
         elif x.op == "attention":
             node = graph.call_function(
                 F.scaled_dot_product_attention,
                 args[:3],
                 {"attn_mask": args[3] if len(args) == 4 else None},
             )
+        elif x.op == "rms" and reference:
+            node = graph.call_function(_rms, (args[0], x.number, *args[1:]))
         elif x.op == "rms":
             gain = args[1] if len(args) == 2 else None
             node = graph.call_function(
@@ -855,14 +925,41 @@ def compile_tensor(
         raise TensorCompileError("expected a closed pure computation")
     static = parse_static_arguments(module, name, static_arguments)
     ps, body = _instantiate_computation(function, static)
+    return _prepare(module, ps, body, reference=False)
+
+
+def _prepare(
+    module: QiecModule, ps: tuple[Local, ...], body: Computation, *, reference: bool
+) -> Callable[..., torch.Tensor]:
+    """Compile an open region with explicit lexical inputs.
+
+    Parameters
+    ----------
+    module
+        Validated definitions available to calls.
+    ps
+        Free tensor variables in argument order.
+    body
+        Specialized computation.
+    reference
+        Preserve source arithmetic for the reference machine.
+
+    Returns
+    -------
+    Callable
+        A checked positional tensor function.
+
+    Raises
+    ------
+    TensorCompileError
+        The region cannot be lowered to dense tensor operations.
+    """
     inputs = tuple(_Expr("parameter", _shape(p.type)) for p in ps)
     lower = _Lower(module)
-    result = lower.computation(
-        body, dict(zip(ps, inputs, strict=True)), frozenset({function.id})
-    )
+    result = lower.computation(body, dict(zip(ps, inputs, strict=True)), frozenset())
     if not result.shape:
         raise TensorCompileError("expected a tensor result")
-    kernel = _emit(inputs, result)
+    kernel = _emit(inputs, result, reference=reference)
     reals = []
     specs = []
     for i, p in enumerate(ps):
@@ -926,3 +1023,98 @@ def compile_tensor(
         return kernel(*args)
 
     return checked
+
+
+@lru_cache(maxsize=256)
+def _region(
+    module: QiecModule, body: Computation
+) -> tuple[tuple[Local, ...], Callable[..., torch.Tensor]] | None:
+    """Plan a checked subtree once, including negative decisions.
+
+    Parameters
+    ----------
+    module
+        Module identifying the environment of named declarations.
+    body
+        Specialized subtree, including every extent and effect row.
+
+    Returns
+    -------
+    tuple or None
+        Ordered free locals and code. No runtime environment is retained.
+    """
+    # A single contraction already takes the native dense path. Keep
+    # its domain and layout checks without preparing another graph.
+    if (
+        isinstance(body, Return)
+        and isinstance(body.value, Comprehension)
+        and _operands(body.value) is not None
+    ):
+        return None
+    try:
+        parameters = free_locals(body)
+        if not parameters:
+            return None
+        return parameters, _prepare(module, parameters, body, reference=True)
+    except ValueError, TypeError, KeyError, OverflowError, RecursionError:
+        return None
+
+
+def try_region(
+    module: QiecModule,
+    body: Computation,
+    env: Mapping[Local, object],
+    numbers: NumberDomain,
+) -> torch.Tensor | None:
+    """Run a compiled pure region or leave the machine at its original step.
+
+    Parameters
+    ----------
+    module
+        Validated declarations.
+    body
+        Current computation.
+    env
+        Current lexical scope, possibly including unrelated handlers.
+    numbers
+        Number domain of the current run.
+
+    Returns
+    -------
+    torch.Tensor or None
+        Tensor on success. A refusal leaves diagnostics to the evaluator.
+    """
+    if (
+        numbers.torch_device.type != "cpu"
+        or torch.is_autocast_enabled("cpu")
+        or (
+            numbers.real == "float32"
+            and torch.get_float32_matmul_precision() != "highest"
+        )
+        or torch._C._are_functorch_transforms_active()
+        or torch.autograd.forward_ad._current_level >= 0
+        or torch.overrides._is_torch_function_mode_enabled()
+        or torch.utils._python_dispatch.is_in_torch_dispatch_mode()
+        or torch.jit.is_tracing()
+        or torch.compiler.is_compiling()
+    ):
+        return None
+    plan = _region(module, body)
+    if plan is None:
+        return None
+    ps, kernel = plan
+    args = tuple(env.get(p) for p in ps)
+    for x in args:
+        if (
+            not isinstance(x, torch.Tensor)
+            or type(x) not in (torch.Tensor, torch.nn.Parameter)
+            or x.device != numbers.torch_device
+            or (x.is_floating_point() and x.dtype != numbers.real_dtype)
+        ):
+            return None
+    try:
+        return kernel(*args)
+    except ValueError, ArithmeticError, TypeError, RuntimeError, IndexError:
+        # Ordinary evaluation locates the first failing term, with the
+        # correct call stack. No effect or trace has yet been executed.
+        return None

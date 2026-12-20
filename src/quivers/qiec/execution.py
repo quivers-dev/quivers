@@ -14,6 +14,7 @@ or ambient attachment registry is consulted by ``run_named``.
 from __future__ import annotations
 
 from fractions import Fraction
+from functools import lru_cache
 
 from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
@@ -2144,6 +2145,7 @@ def run_named(
         fuel=fuel,
         type_validator=lambda type_: _validator_for(type_, providers),
     )
+    evaluator._passive_trace = observer is None
     try:
         value = evaluator.evaluate_checked(specialized_body, registry, environment)
     except ExecutionFailure, ContractNotMet, PositionDependentControl:
@@ -2778,6 +2780,7 @@ def _binder_sort(binder: TypeBinder | IndexBinder | EffectBinder) -> str:
     return "Effect"
 
 
+@lru_cache(maxsize=256)
 def _specialize_computation(
     computation: NamedComputation,
     substitution: StaticSubstitution,

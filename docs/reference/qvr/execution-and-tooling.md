@@ -213,7 +213,24 @@ converts the tensors to plain data for the payload that `qvr run --json` prints.
 
 ## Compile a tensor computation
 
-For repeated calls to a pure computation, specialize its static arguments once
+The reference machine automatically compiles eligible tensor computations,
+including those inside an effectful computation. For instance, a handler may
+read a weight, resume a computation that projects a batch of inputs with that
+weight, then receive another request. The machine performs both requests.
+The compiled code reads the weight of the current resumption each time.
+
+The compiler caches code by checked module and specialized computation.
+It keeps the machine's calls, traversals and trace events in order. A step
+budget, a live observer or an exact number domain keeps execution on the
+interpreter. Automatic compilation currently targets ordinary CPU tensors in
+single or double precision. Where a rewrite could affect a later decision
+or a higher derivative, the machine retains the source operations. For
+instance, a traversal computes its attention scores separately for each
+head. An unsupported region leaves its subcomputations eligible for
+compilation.
+
+For a pure computation called repeatedly from Python, you can also
+specialize its static arguments once
 with [`Program.compile_tensor`][quivers.program.Program.compile_tensor].
 Pass the tensors in declaration order. Each call constructs the gradient graph
 for the current inputs when PyTorch has gradient tracking enabled.
@@ -251,7 +268,7 @@ attention, including a guarded masked normalization that returns zero on
 an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
-The entry must have positive static extents and return a single tensor.
+The explicit entry must have positive static extents and return a single tensor.
 Unsupported computations raise `ValueError` during preparation. Use
 [`Program.run`][quivers.program.Program.run] for effect handlers, traces,
 exact arithmetic and other computations outside this fragment.

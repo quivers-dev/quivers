@@ -225,10 +225,11 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
-    from quivers.qiec import _traversal_batching
+    from quivers.qiec import _tensor_compile, _traversal_batching
 else:
     # a traversal of relation queries reads the runtime values defined
     # here, so the batcher loads once this module has
+    _tensor_compile = lazy_module("quivers.qiec._tensor_compile")
     _traversal_batching = lazy_module("quivers.qiec._traversal_batching")
 
 
@@ -3793,6 +3794,8 @@ class Evaluator:
         )
         self.handler_manifest = handler_manifest
         self.trace_hook = trace_hook
+        # Only the built-in recorder can delay an event past tensor work.
+        self._passive_trace = False
         self.fuel = fuel
         self._type_validator = type_validator
         self._computations: Mapping[ComputationId, NamedComputation] = {}
@@ -5967,6 +5970,18 @@ class Evaluator:
             value fails validation.
         """
         env: Scope[Local, HeldValue] = environment
+        tensor_result: torch.Tensor | None = None
+        boundary = -1
+        module = self._module
+        can_compile = (
+            module is not None
+            and self._registry is not None
+            and self.fuel is None
+            and not self._holes_live
+            and (self.trace_hook is None or self._passive_trace)
+            and not evaluating()
+            and self.numbers.real in ("float32", "float64")
+        )
         while True:
             self._tick()
             if self._holes_live and delimiter is None:
@@ -5978,6 +5993,11 @@ class Evaluator:
                     )
             if isinstance(current, _Returned):
                 value = current.value
+                if tensor_result is not None and len(stack) == boundary:
+                    # Only the outer continuation sees the region result.
+                    value = tensor_result
+                    current = _Returned(value=value)
+                    tensor_result = None
                 if not stack:
                     return value
                 frame = stack.pop()
@@ -5989,7 +6009,8 @@ class Evaluator:
                     current = _Returned(value=frame.hook(value))
                     continue
                 if isinstance(frame, _BindFrame):
-                    env = Scope.of(frame.environment).bind(frame.binder, value)
+                    if tensor_result is None:
+                        env = Scope.of(frame.environment).bind(frame.binder, value)
                     current = frame.then
                     continue
                 if isinstance(frame, _TraverseFrame):
@@ -5997,7 +6018,9 @@ class Evaluator:
                     env = Scope.of(frame.environment)
                     if len(results) == frame.extent:
                         current = _Returned(
-                            value=_stacked(
+                            value=None
+                            if tensor_result is not None
+                            else _stacked(
                                 list(results),
                                 frame.traversal.result_type,
                                 self.numbers,
@@ -6134,8 +6157,36 @@ class Evaluator:
                     resumption_path = frame.resumption_path
                     continue
                 raise AssertionError(f"unknown evaluator frame {frame!r}")
+            # Lower only the data path. Even a pure call can replace a
+            # tail frame or advance the addresses of a later operation.
+            # Traverse the same control frames, skipping their data until
+            # we return to the continuation that requested this region.
+            if (
+                can_compile
+                and tensor_result is None
+                and module is not None
+                and (
+                    isinstance(current, Traverse)
+                    or isinstance(current, Bind)
+                    and isinstance(current.first, (Return, Call, Bind, Traverse))
+                    and (
+                        tensor_shape(current.binder.type) is not None
+                        or isinstance(current.binder.type, RecordType)
+                    )
+                    or isinstance(current, Return)
+                    and isinstance(current.value, (Comprehension, LetValue))
+                )
+            ):
+                tensor_result = _tensor_compile.try_region(
+                    module, current, env, self.numbers
+                )
+                boundary = len(stack)
             if isinstance(current, Return):
-                current = _Returned(value=self._held(current.value, env))
+                current = _Returned(
+                    value=None
+                    if tensor_result is not None
+                    else self._held(current.value, env)
+                )
                 continue
             if isinstance(current, Bind):
                 stack.append(
@@ -6154,18 +6205,22 @@ class Evaluator:
                         value=_stacked([], current.result_type, self.numbers)
                     )
                     continue
-                batched = _traversal_batching.batched_traversal(
-                    current,
-                    extent,
-                    self._computations,
-                    _instantiate_computation,
-                    self._handler_for,
-                    self._value,
-                    lambda term, scope: self._run(
-                        term, Scope(scope.items()), [], resumption_path
-                    ),
-                    env,
-                    lambda position: self.numbers.number("integer", position),
+                batched = (
+                    None
+                    if tensor_result is not None
+                    else _traversal_batching.batched_traversal(
+                        current,
+                        extent,
+                        self._computations,
+                        _instantiate_computation,
+                        self._handler_for,
+                        self._value,
+                        lambda term, scope: self._run(
+                            term, Scope(scope.items()), [], resumption_path
+                        ),
+                        env,
+                        lambda position: self.numbers.number("integer", position),
+                    )
                 )
                 if batched is not None:
                     # a traversal of relation queries is one engine request
@@ -6437,11 +6492,13 @@ class Evaluator:
                         f"{len(current.arguments)} arguments; the computation "
                         f"takes {len(callee.parameters)}"
                     )
-                arguments = tuple(
-                    self._held(argument, env) for argument in current.arguments
-                )
+                if tensor_result is None:
+                    arguments = tuple(
+                        self._held(argument, env) for argument in current.arguments
+                    )
                 self._enter_call(callee.id, callee.name, current.origin, env, stack)
-                env = Scope(zip(parameters, arguments, strict=True))
+                if tensor_result is None:
+                    env = Scope(zip(parameters, arguments, strict=True))
                 current = body
                 continue
             if isinstance(current, Apply):
