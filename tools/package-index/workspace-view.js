@@ -86,22 +86,28 @@ export function workspaceRelease(item, release, options) {
         toggle.open = Boolean(options.graphOpen);
         page.append(toggle);
     }
+    page.append(options.navigation);
+    if (options.documentFirst) page.append(options.article);
     page.append(el("h2", "Pinned members"));
 
     const list = el("ul", null, "qv-members");
     for (const member of release.members) {
         const row = el("li", null, "qv-member");
-        const { release: pinned, mismatch } = verifyMember(member, options.packageRecord(member.uri));
+        const pkg = options.packageRecord(member.uri);
+        const { release: pinned, mismatch } = verifyMember(member, pkg);
         const name = pinned ? options.memberLink(member, item, release) : el("strong", member.name);
         const identification = el("span", null, "qv-member-id");
         identification.append(name, el("span", member.version, "qv-version"));
         const path = el("code", member.path, "qv-member-path");
         row.append(identification, path);
+        const description = pinned && options.summary(pkg, pinned);
+        if (description) row.append(el("p", description, "qv-member-description"));
         const note = mismatch ? "Record pin mismatch" : pinned?.yanked ? "Yanked version" :
             !pinned ? options.finished ? "Version unavailable" : "Checking version…" : "";
         if (note) row.append(el("small", note, "qv-member-note"));
         list.append(row);
     }
     page.append(list);
+    if (!options.documentFirst) page.append(options.article);
     return page;
 }

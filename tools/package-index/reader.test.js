@@ -275,3 +275,44 @@ test("listing a plain module only probes for a Markdown file and retries transie
     assert.equal(reads.length, 2);
     assert.ok(reads.every(url => url.endsWith("/grammar.qvr.md")));
 });
+
+test("a changelog keeps dated releases, historical identifiers, and Markdown at the package pin", async () => {
+    const history = [
+        "# Changelog", "## Unreleased", "## 0.9.0 - 2026-11-23", "### Changed",
+        "- **Breaking** Use [rules](src/grammar/rules.qvr.md#case) in place of `parse`.",
+        "### Fixed", "- **Escaped** <script>bad()</script>", "## v0.8 (preview)", "### Fixed",
+        "- [Start here](README.md#getting-started)", "~~~text\n## 1.0.0 - 2026-12-12\n~~~",
+    ].join("\n\n");
+    const docs = await reader(release, signal, async url => {
+        const path = url.slice(source(release).raw.length);
+        return new Response(({ "qvr.toml": manifest, "README.md": "[Changes](CHANGELOG.md#unreleased)",
+            "CHANGELOG.md": history, "src/grammar.qvr.md": "[History](../CHANGELOG.md)" })[path]);
+    });
+    assert.equal(docs.destination("CHANGELOG.md"), "CHANGELOG.md");
+    assert.equal(docs.destination("src/CHANGELOG.md"), null);
+    assert.match((await docs.open("", go)).html, /href="\?module=CHANGELOG.md#qvr-doc-unreleased"/);
+    assert.match((await docs.open("grammar", go)).html, /href="\?module=CHANGELOG.md"/);
+    const { html, sections, url } = await docs.open("CHANGELOG.md", go);
+    assert.equal(url, source(release).view + "CHANGELOG.md");
+    assert.deepEqual(sections.map(s => s.title), ["Changelog", "Unreleased", "0.9.0 - 2026-11-23", "v0.8 (preview)"]);
+    assert.match(html, /<time datetime="2026-11-23">2026-11-23<\/time>/);
+    assert.equal(html.match(/<time/g).length, 1);
+    assert.match(html, /id="qvr-doc-fixed-2" class="qv-change-category"/);
+    assert.match(html, /<strong class="qv-breaking">Breaking<\/strong>/);
+    assert.match(html, /<strong>Escaped<\/strong> &lt;script&gt;/);
+    assert.match(html, /href="\?module=grammar.rules#qvr-doc-case"/);
+    assert.match(html, /href="\?module=#qvr-doc-getting-started"/);
+    assert.doesNotMatch(render(history, "README.md", new Map(), "", go).html, /qv-change-|qv-breaking|<time/);
+    assert.throws(() => docs.imports("CHANGELOG.md", () => []), /Unknown module/);
+});
+
+test("a missing changelog never falls back to an extensionless file", async () => {
+    const requests = [];
+    const docs = await reader(release, signal, async url => {
+        if (url.endsWith("toml")) return new Response(manifest);
+        requests.push(url);
+        return new Response(null, { status: 404 });
+    });
+    await assert.rejects(docs.open("CHANGELOG.md", go), /404/);
+    assert.deepEqual(requests, [source(release).raw + "CHANGELOG.md"]);
+});

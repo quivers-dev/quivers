@@ -918,6 +918,7 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(page.locator(".qv-member")).toHaveCount(4);
     await expect(page.locator(".qv-member").first()).toContainText("0.1.1");
     await expect(page.locator(".qv-member").first()).toContainText("packages/state_measures");
+    await expect(page.locator(".qv-member-description")).toHaveText(["Pinned state measures documentation."]);
     await expect(page.getByRole("link", { name: "state_measures" })).toHaveAttribute("href", /version=0\.1\.1/);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-desktop.png") });
     await version.selectOption("0.1.0");
@@ -1652,7 +1653,7 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await expect(titles).toHaveText(["Agreement in features", "Charts", "Movement"]);
     await expect(disclosure).toHaveText("Examples");
     await expect(titles.first()).toBeHidden();
-    await expect(modules.getByRole("link")).toHaveText(["Readme", "grammar", "grammar.rules", longModule]);
+    await expect(modules.getByRole("link")).toHaveText(["Readme", "Changelog", "grammar", "grammar.rules", longModule]);
     await expect(modules.locator(".qv-page-description")).toHaveText(["How number and person constrain agreement."]);
     await expect(modules).toHaveCSS("border-bottom-width", "1px");
     await expect(examples.locator("details")).toHaveCSS("border-top-width", "0px");
@@ -1765,7 +1766,7 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await expect(page.locator(".qv-publication").filter({ hasText: "grammar" }).first()).toContainText("Grammar from the manifest.");
 });
 
-test("a direct visit resolves relative workspace links when the pinned snapshot arrives", async ({ page }) => {
+test("a direct visit resolves relative workspace links when the pinned snapshot arrives", async ({ page }, testInfo) => {
     const { workspaceFixture } = await import("./workspace-fixture.js");
     const { PACKAGE, RELEASE, WORKSPACE, WORKSPACE_RELEASE } = await import("./catalog.js");
     const { base, releases, packages, versions } = workspaceFixture();
@@ -1801,10 +1802,23 @@ test("a direct visit resolves relative workspace links when the pinned snapshot 
         if (url.hostname === "raw.githubusercontent.com") {
             requests.push(url.pathname);
             const reply = body => route.fulfill({ body, contentType: "text/plain" });
+            if (url.pathname === "/example/parser-linking/" + SHA + "/README.md")
+                return reply("# Parser linking\n\n[Client](examples/demo/src/demo.qvr.md)\n\n[History](CHANGELOG.md)");
+            if (url.pathname.endsWith("/examples/demo/src/demo.qvr.md"))
+                return reply("# Worked client\n\n[Workspace](../../../README.md)");
+            if (url.pathname === "/example/parser-linking/" + SHA + "/CHANGELOG.md")
+                return reply("# Changelog\n\n## Unreleased\n\n### Added\n\n- [Observer changes](packages/parser_observers/CHANGELOG.md#030---2026-12-01)");
             if (url.pathname.endsWith("/timecourse/qvr.toml")) return reply('[package]\nname="timecourse"\nversion="1.0.0"');
             if (url.pathname.endsWith("/timecourse/README.md")) return reply(body);
             if (!url.pathname.includes(observer.value.commit)) return route.fulfill({ status: 404 });
-            if (url.pathname.endsWith("/parser_observers/qvr.toml")) return reply('[package]\nname="parser_observers"\nversion="0.3.0"');
+            if (url.pathname.endsWith("/parser_observers/qvr.toml"))
+                return reply('[package]\nname="parser_observers"\nversion="0.3.0"\ndescription="Relate parser states to reading times."');
+            if (url.pathname.endsWith("/parser_observers/CHANGELOG.md")) return reply([
+                "# Changelog", "## Unreleased", "## 0.3.0 - 2026-12-01", "### Changed",
+                "- **Breaking** Replace `start` with [initial state](parser_observers/runs.qvr.md#initial-state).",
+                "### Fixed", "- Include the final observation in each run.",
+                "## 0.2.0 - 2026-11-12", "### Added", "- [Workspace history](../../CHANGELOG.md#unreleased)",
+            ].join("\n\n"));
             if (url.pathname.endsWith("/runs.qvr.md")) return reply("---\ntitle: Parser runs\n---\n\n## Initial state");
             if (url.pathname.endsWith("/words.qvr.md")) return reply("# Words\n\n[Time](../../../timecourse/README.md)\n\n[Workspace](../../../../README.md)");
             return reply("# Observer documentation");
@@ -1844,4 +1858,34 @@ test("a direct visit resolves relative workspace links when the pinned snapshot 
     await anchor("Workspace").click();
     await expect(page.getByLabel("Workspace version")).toHaveValue("0.2.0");
     await expect(page).toHaveURL(browser + new URLSearchParams({ workspace: base.uri, version: "0.2.0" }));
+    const member = page.locator(".qv-member").filter({ hasText: "parser_observers" });
+    await expect(member.locator(".qv-member-description")).toHaveText("Relate parser states to reading times.");
+    await expect(member).toContainText("0.3.0");
+    await anchor("Client").click();
+    await expect(prose.locator("h2")).toHaveText("Worked client");
+    await anchor("Workspace").click();
+    await anchor("History").click();
+    await expect(page.getByRole("navigation", { name: "Workspace documentation" }).locator("[aria-current]")).toHaveText("Changelog");
+    await expect(anchor("Observer changes")).toHaveAttribute("href", "?" +
+        new URLSearchParams({ ...query, module: "CHANGELOG.md", ...context }) + "#qvr-doc-030---2026-12-01");
+    await anchor("Observer changes").click();
+    await expect(prose.locator("time").first()).toHaveAttribute("datetime", "2026-12-01");
+    await expect(prose.locator(".qv-breaking")).toHaveText("Breaking");
+    await expect(page.locator(".qv-doc-source")).toHaveAttribute("href", new RegExp(observer.value.commit + "/packages/parser_observers/CHANGELOG.md$"));
+    const versionsNav = page.getByRole("navigation", { name: "Versions", exact: true });
+    await expect(versionsNav.getByRole("link")).toHaveCount(3);
+    await expect(versionsNav.locator("[aria-current]")).toHaveText("0.3.0 - 2026-12-01");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("changelog.png"), fullPage: true });
+    await page.setViewportSize({ width: 375, height: 860 });
+    await versionsNav.getByText("0.2.0 - 2026-11-12").click();
+    await expect(prose.locator("#qvr-doc-0-2-0-2026-11-12")).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await anchor("Workspace history").click();
+    await expect(prose.locator("#qvr-doc-unreleased")).toBeInViewport();
+    await expect(page.getByLabel("Workspace version")).toHaveValue("0.2.0");
+    await page.getByLabel("Workspace version").selectOption("0.1.0");
+    await expect(anchor("Observer changes")).toBeVisible();
+    await expect(anchor("Observer changes")).not.toHaveAttribute("href");
+    await expect(page).toHaveURL(url => url.searchParams.get("module") === "CHANGELOG.md" && url.searchParams.get("version") === "0.1.0");
+    expect(requests.some(path => path.endsWith("parser_observers/CHANGELOG.md") && !path.includes(observer.value.commit))).toBe(false);
 });

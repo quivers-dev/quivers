@@ -91,7 +91,11 @@ test("relative links use the workspace paths and both members' strong references
     pin.subdir = "elsewhere";
     pin.modules.push("parser_observers.runs");
     assert.deepEqual(resolve()(sibling), { workspace: options, pkg: target, pin, document: "README.md", section: undefined });
-    assert.deepEqual(resolve()("../../README.md"), { workspace: options });
+    assert.deepEqual(resolve()("../../README.md"), { workspace: options, document: "README.md", section: undefined });
+    assert.deepEqual(resolve()("../../CHANGELOG.md#unreleased"),
+        { workspace: options, document: "CHANGELOG.md", section: "unreleased" });
+    assert.deepEqual(resolve()("../parser_observers/CHANGELOG.md#fixed"),
+        { workspace: options, pkg: target, pin, document: "CHANGELOG.md", section: "fixed" });
     assert.equal(resolve()("timecourse/examples/../../" + module + "#%CE%B1").section, "α");
     assert.equal(resolve()(module).pin.version, "0.3.0");
     assert.equal(resolve()(module).document, "src/parser_observers/runs.qvr.md");
@@ -133,4 +137,37 @@ test("a reused release needs an explicit snapshot or an unambiguous origin", () 
     earlier.git = release.git.replace(/\.git$/, "");
     assert.equal(resolve()("../../README.md").workspace.version, earlier.version);
     assert.equal(resolve(latest.version)("../../README.md").workspace.version, latest.version);
+});
+
+test("workspace documents read just the root and client entry points, and defer member links to verified pins", async () => {
+    const { base, packages, versions, releases } = workspaceFixture();
+    const [work] = workspacePublications(BOB, [base], releases);
+    const [release] = work.versions;
+    release.subdir = "workspaces/parsing";
+    const requests = [];
+    const docs = await reader(release, new AbortController().signal, async url => {
+        requests.push(url);
+        if (url.endsWith("/README.md")) return new Response("[Client](examples/demo/src/demo.qvr.md)");
+        if (url.endsWith("/CHANGELOG.md")) return new Response("[Member](packages/timecourse/CHANGELOG.md#unreleased)");
+        return new Response("[History](../../../CHANGELOG.md)\n\n[Outside](../../../../README.md)");
+    });
+    const go = path => "?module=" + path;
+    const client = "examples/demo/src/demo.qvr.md";
+    assert.match((await docs.open("", go)).html, /href="\?module=examples\/demo\/src\/demo.qvr.md"/);
+    const page = await docs.open(client, go);
+    assert.match(page.html, /href="\?module=CHANGELOG.md"/);
+    assert.doesNotMatch(page.html, /href="[^"]*README/);
+    const link = "packages/timecourse/CHANGELOG.md#unreleased";
+    assert.ok((await docs.open("CHANGELOG.md", go)).html.includes('data-qv-relative="' + link + '"'));
+    const records = new Map(publications(BOB, packages, versions, []).map(pkg => [pkg.uri, pkg]));
+    const resolve = docs.workspaceLinks(work, [work], null, records);
+    assert.equal(resolve(link).pin.version, "1.0.0");
+    assert.equal(resolve(link).section, "unreleased");
+    assert.equal(resolve("../../../../README.md"), null);
+    release.members.find(member => member.name === "timecourse").release.cid = "mismatch";
+    assert.equal(resolve(link), null);
+    for (const name of ["examples/demo/src/private.qvr.md", "../README.md", "packages/timecourse/CHANGELOG.md",
+        "examples/%2e%2e/src/%2e%2e.qvr.md", "qvr-workspace.toml"]) await assert.rejects(docs.open(name, go));
+    assert.deepEqual(requests, ["README.md", client, "CHANGELOG.md"].map(file =>
+        "https://raw.githubusercontent.com/example/parser-linking/" + release.commit + "/workspaces/parsing/" + file));
 });

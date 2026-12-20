@@ -155,7 +155,13 @@ function listing(content, label, language, diagram = false) {
         '<pre tabindex="0"><code>' + escapeHtml(content) + "</code></pre></div>";
 }
 
-export function render(text, location, links, sourceRoot, navigate, example = () => null) {
+// Changelogs keep the document's own order and identifiers. Only conventional
+// release headings and categories get special treatment.
+const releaseHeading = /^(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})$/;
+const category = /^(Added|Changed|Deprecated|Removed|Fixed|Security)$/;
+
+export function render(text, location, links, sourceRoot, navigate, example = () => null, memberPath = () => false) {
+    const changelog = location === "CHANGELOG.md";
     const md = new MarkdownIt({ html: false, linkify: false, maxNesting: 32 }).use(dollarMath);
     const headings = new Set();
     const sections = [];
@@ -168,10 +174,31 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
         let id = name, n = 1;
         while (headings.has(id)) id = name + "-" + ++n;
         headings.add(id);
-        if (level <= 3) sections.push({ id, title, level });
+        if (level <= (changelog ? 2 : 3)) sections.push({ id, title, level });
+        if (changelog && !tokens[i].level) {
+            if (level === 2) {
+                const release = releaseHeading.exec(heading.content);
+                if (release) {
+                    // GitHub drops the periods and keeps all three hyphens.
+                    // The pattern admits only digits, dots and hyphens in these fields.
+                    const [, version, date] = release;
+                    const github = version.replaceAll(".", "") + "---" + date;
+                    heading.children = [];
+                    return `<h3 id="qvr-doc-${id}" class="qv-change-version" data-qv-github="${github}">` +
+                        `<span>${version}</span> <time datetime="${date}">${date}</time>`;
+                }
+                return `<h3 id="qvr-doc-${id}" class="qv-change-version">`;
+            }
+            if (level === 3 && category.test(heading.content))
+                return `<h4 id="qvr-doc-${id}" class="qv-change-category">`;
+        }
         return `<h${depth} id="qvr-doc-${id}">`;
     };
     md.renderer.rules.heading_close = (tokens, i) => `</h${Math.min(Number(tokens[i].tag.slice(1)) + 1, 6)}>`;
+    if (changelog) {
+        md.renderer.rules.strong_open = (tokens, i) => tokens[i + 1]?.content === "Breaking" &&
+            tokens[i + 2]?.type === "strong_close" ? '<strong class="qv-breaking">' : "<strong>";
+    }
     md.renderer.rules.table_open = () => '<div class="qv-table" tabindex="0" role="region" aria-label="Scrollable table"><table>';
     md.renderer.rules.table_close = () => "</table></div>";
     // No remote images, raw HTML, implicit links, embedded media or arbitrary protocols.
@@ -185,9 +212,9 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
             try { anchor = fragment && decodeURIComponent(fragment); } catch { return "<a>"; }
             const file = !relative ? location : location.slice(0, location.lastIndexOf("/") + 1) + relative;
             const path = safePath(file);
-            // A relative path outside this package needs a workspace root.
-            // Keep it inert until the publisher's snapshot has been checked.
-            if (path === null && file.split("/").includes(".."))
+            // A link between a workspace and its members stays inert until
+            // the publisher's snapshot and the member pins have been checked.
+            if ((path === null && file.split("/").includes("..")) || (path && memberPath(path)))
                 return '<a data-qv-relative="' + escapeHtml(file + (fragment ? "#" + fragment : "")) + '">';
             if (path && links.has(path)) href = navigate(links.get(path), anchor);
             else if (path && example(path)) href = navigate(example(path), anchor);
@@ -219,7 +246,7 @@ export function render(text, location, links, sourceRoot, navigate, example = ()
         tokens.splice(0, replace ? 3 : 0, ...heading);
     }
     const html = md.renderer.render(tokens, md.options, env);
-    return { html, sections };
+    return { html, sections, changelog };
 }
 
 export function readmeDescription(text) {
@@ -263,27 +290,35 @@ export function workspaceLinks(release, publication, workspaces, context, packag
     const matches = exact.length ? exact : candidates;
     if (matches.length !== 1) return null;
     const { work, version, member } = matches[0];
+    return snapshotLinks(work, version, packages, member.path);
+}
+
+function memberPaths(version, path) {
+    return version.members.filter(entry => {
+        const prefix = safePath(entry.path);
+        return prefix !== null && (!prefix || path.startsWith(prefix + "/"));
+    });
+}
+
+function snapshotLinks(work, version, packages, directory) {
     const workspace = { uri: work.uri, version: version.version };
     return relative => {
         const [file, fragment] = relative.split("#", 2);
-        const path = safePath(member.path + "/" + file);
+        const path = safePath(directory ? directory + "/" + file : file);
+        let section;
+        try { section = fragment && decodeURIComponent(fragment); } catch { return null; }
         if (!path) return null;
         // Resolve against the member path in this snapshot. Its pinned
         // package may have been published earlier, under a different path.
-        if (path === "README.md") return { workspace };
-        const members = version.members.filter(entry => {
-            const prefix = safePath(entry.path);
-            return prefix !== null && (!prefix || path.startsWith(prefix + "/"));
-        });
+        if (path === "README.md" || path === "CHANGELOG.md") return { workspace, document: path, section };
+        const members = memberPaths(version, path);
         if (members.length !== 1) return null;
         const [target] = members;
         const pkg = packages.get(target.uri);
         const pin = verifyMember(target, pkg).release;
         if (!pin) return null;
         const document = target.path === "." ? path : path.slice(safePath(target.path).length + 1);
-        if (document !== "README.md" && !document.endsWith(".qvr.md")) return null;
-        let section;
-        try { section = fragment && decodeURIComponent(fragment); } catch { return null; }
+        if (document !== "README.md" && document !== "CHANGELOG.md" && !document.endsWith(".qvr.md")) return null;
         return { workspace, pkg, pin, document, section };
     };
 }
@@ -295,6 +330,22 @@ export async function reader(release, signal, fetcher = fetch) {
     const load = (path, bytes) => readText(fetcher, repo ? api + "temp.git.getBlob?" + new URLSearchParams({
         repo, ref: release.commit, path: decodeURIComponent((urls.root ? urls.root + "/" : "") + path),
     }) : urls.raw + path, signal, bytes);
+    // A workspace has no package manifest. Only its two root documents and
+    // the literate entry point of an external client are readable here.
+    if (release.members) {
+        const links = new Map([["README.md", ""], ["CHANGELOG.md", "CHANGELOG.md"]]);
+        const client = path => /^examples\/([a-z_]\w*)\/src\/\1\.qvr\.md$/.test(path) ? path : null;
+        const member = path => path.startsWith("packages/") || (!links.has(path) && memberPaths(release, path).length > 0);
+        return {
+            workspaceLinks: (work, _workspaces, _context, packages) => snapshotLinks(work, release, packages),
+            async open(name, navigate) {
+                const path = !name ? "README.md" : name === "CHANGELOG.md" ? name : client(name);
+                if (!path) throw new Error("Unknown workspace document");
+                const page = render(await load(path), path, links, urls.view, navigate, client, member);
+                return { ...page, url: urls.view + path };
+            },
+        };
+    }
     const manifest = await load("qvr.toml");
     const { paths, examples: prefix, catalog } = files(manifest, release);
     // Example modules are ordinary private source files. Follow links to them
@@ -304,7 +355,7 @@ export async function reader(release, signal, fetcher = fetch) {
         const file = path.slice(prefix.length);
         return /^[a-zA-Z_]\w*\.qvr\.md$/.test(file) ? "examples/" + file : null;
     }
-    const links = new Map();
+    const links = new Map([["CHANGELOG.md", "CHANGELOG.md"]]);
     for (const [name, path] of paths) {
         links.set(path, name);
         if (name) links.set(path.slice(0, -3), name);
@@ -317,7 +368,7 @@ export async function reader(release, signal, fetcher = fetch) {
         return pending.get(path);
     }
     async function file(name) {
-        let path = paths.get(name);
+        let path = name === "CHANGELOG.md" ? name : paths.get(name);
         if (!path && name.startsWith("examples/")) {
             const candidate = prefix + name.slice("examples/".length);
             if (example(candidate) === name) path = candidate;
@@ -326,7 +377,7 @@ export async function reader(release, signal, fetcher = fetch) {
         try {
             return { path, text: await sourceText(path) };
         } catch (error) {
-            if (!name || error.status !== 404) throw error;
+            if (!path.endsWith(".qvr.md") || error.status !== 404) throw error;
             path = path.slice(0, -3);
             return { path, text: await sourceText(path) };
         }
