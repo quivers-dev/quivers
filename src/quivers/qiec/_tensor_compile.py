@@ -18,6 +18,7 @@ import operator
 import torch
 from torch import fx
 from torch.nn import functional as F
+from torch.utils._python_dispatch import is_in_torch_dispatch_mode
 
 from quivers.qiec._tensor_contraction import _operands
 from quivers.qiec._tensor_operands import _gather_chain, _tabulation
@@ -1094,7 +1095,7 @@ def try_region(
         or torch._C._are_functorch_transforms_active()
         or torch.autograd.forward_ad._current_level >= 0
         or torch.overrides._is_torch_function_mode_enabled()
-        or torch.utils._python_dispatch.is_in_torch_dispatch_mode()
+        or is_in_torch_dispatch_mode()
         or torch.jit.is_tracing()
         or torch.compiler.is_compiling()
     ):
