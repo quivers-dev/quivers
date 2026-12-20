@@ -1186,11 +1186,8 @@ mode as a function.
 
 #### Declare provenance
 
-List JSON files under `[provenance].claims`.
-[`Declaration`][quivers.packages.ci_provenance.Declaration] describes the
-inputs to [`ClaimResolution`][quivers.packages.ci_provenance.ClaimResolution].
-Each file holds one claim, so
-a symbol map can be reviewed separately from the CI settings. Its
+List JSON files under `[provenance].claims`. Each file holds one claim,
+so a symbol map can be reviewed separately from the CI settings. Its
 `release` is the repository's workspace release version or, for a
 single-package repository, the package's manifest version. Files for
 earlier versions may stay in the repository. CI selects the files for

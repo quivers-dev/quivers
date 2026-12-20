@@ -1439,3 +1439,6 @@ class ClaimResolution:
                 paths,
             ),
         }
+
+
+__all__ = ["CiError"]
