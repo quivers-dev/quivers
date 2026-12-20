@@ -9,7 +9,9 @@
     "syntax": "python build_syntax.py"
   },
   "dependencies": {
+    "@atproto/common-web": "0.5.22",
     "@atproto/oauth-client-browser": "0.6.0",
+    "fflate": "0.8.2",
     "markdown-it": "15.0.3",
     "mermaid": "13.0.0",
     "prismjs": "1.30.0",

@@ -227,7 +227,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const workspaceResults = new Map(), workspacesByPublisher = new Map(), workspaceFailures = new Set();
     const handles = new Map(), summaries = new Map(), profiles = new Map(), readers = new Map();
     let query, selected, workspace, publisher, topic, catalogView, selection = 0, pageController, position, displayedSearch;
-    let pageNumber = 1, editing, pendingEditor, pendingDescription, graphController, resolvedSearch = null;
+    let pageNumber = 1, editing, resumeManagement, pendingEditor, pendingDescription, graphController, resolvedSearch = null;
     let drawCatalogGraph, workspaceGraphOpen = false, workspaceGraphController;
     const output = root.querySelector("[data-results]");
     const status = root.querySelector("[data-status]");
@@ -501,6 +501,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         }
     }
 
+    function manageRoute(action, subject) {
+        return "?" + new URLSearchParams({ view: "manage", action, subject });
+    }
     function workspacePage(item) {
         const version = query.get("version");
         const release = version ? item.versions.find(candidate => candidate.version === version) : item.versions[0];
@@ -551,6 +554,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
                 link(member.name, route(member.uri, member.version, "", "", "", { uri: owner.uri, version: version.version })),
             changeVersion: version => navigate(workspaceRoute(item.uri, version, name), ".qv-workspace-head select"),
         });
+        if (account.session()?.sub === item.did)
+            page.querySelector(".qv-workspace-head > div").append(link("Manage workspace", manageRoute("workspace", item.uri)));
         loadDescriptions();
         replaceBrowse(page);
         if (focused) focused.focus({ preventScroll: true });
@@ -567,7 +572,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
 
     function provenanceContext(state) {
         return {
-            name: accountName, view: state.view, fileURL,
+            name: accountName, view: state.view, fileURL, manageRoute, actor: () => account.session()?.sub,
             moduleRoute: target => route(target.publication, target.version, "", "", "modules") + "&sources=1",
         };
     }
@@ -930,8 +935,9 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         });
         title.append(description.edit);
         function resumeDescription() {
-            if (pendingDescription !== item.uri || !page.isConnected || !account.editableDescription(item.did)) return;
+            if (pendingDescription !== item.uri || !page.isConnected) return;
             pendingDescription = undefined;
+            if (!account.editableDescription(item.did) && query.get("edit") !== "metadata") return;
             void description.open();
         }
         function present(draw) {
@@ -945,6 +951,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             settle(null, intent);
             resumeDescription();
         }
+        const manage = link("Manage release", manageRoute("release", release.uri));
+        title.append(manage);
         page.append(back, head, label, description.element);
         const topics = el("ul", null, "qv-package-topics");
         topics.setAttribute("aria-label", "Package topics");
@@ -954,6 +962,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         let shownTags, sourceCatalog, examples;
         function updateMetadata() {
             const metadata = results.get(item.uri)?.metadata;
+            manage.hidden = account.session()?.sub !== item.did;
             description.paint(sourceCatalog === undefined ? "" : sourceCatalog?.description || metadata?.description || "");
             examples?.refresh();
             if (shownTags === metadata?.tags) return;
@@ -1132,9 +1141,42 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         }
     }
 
+    let management;
+    function managePage() {
+        const did = account.session()?.sub;
+        if (management?.page === pageController && management.did === did) return;
+        management?.abort.abort();
+        const abort = new AbortController();
+        management = { page: pageController, did, abort };
+        const current = AbortSignal.any([pageController.signal, abort.signal]);
+        const container = el("section", null, "qv-manage");
+        const title = el("h1", "Manage publications");
+        title.tabIndex = -1;
+        container.append(title);
+        settle(container, position);
+        if (!did) {
+            const login = el("button", "Sign in to publish");
+            login.onclick = account.login;
+            container.append(login);
+            return;
+        }
+        const message = el("p", "Reading your publications…");
+        container.append(message);
+        void import("./manage.js").then(({ manage }) => {
+            if (current.aborted) return;
+            message.remove();
+            const resume = resumeManagement;
+            resumeManagement = false;
+            return manage(container, { resume, account, did, client, signal: current, query, publisherName, provenance,
+                packages: results, workspaces: workspaceResults, navigate, route, workspaceRoute, publisherRoute, update });
+        }).catch(error => {
+            if (!current.aborted) container.append(empty(error.message || "Could not load the publishing tools."));
+        });
+    }
     function paint() {
         frame = null;
         if (controller.signal.aborted) return;
+        if (catalogView === "manage" && !selected && !workspace && !publisher) return managePage();
         // Replacing a graph would dismiss its modal and lose the opener.
         // Apply any records that arrived during inspection when it closes.
         const dialog = output.querySelector(".qv-edge-inspector[open]");
@@ -1260,8 +1302,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         catalogView = query.get("view");
         topic = !selected && !workspace && !publisher && !catalogView ? readTopic(query) : null;
         position = intent;
-        root.dataset.view = selected ? "package" : workspace ? "workspace" : publisher ? "publisher" : topic ? "topic" : "catalogue";
-        filters.hidden = Boolean(selected || workspace || publisher || topic);
+        root.dataset.view = catalogView === "manage" ? "manage" : selected ? "package" : workspace ? "workspace" : publisher ? "publisher" : topic ? "topic" : "catalogue";
+        filters.hidden = Boolean(selected || workspace || publisher || topic || catalogView === "manage");
         progress.hidden = filters.hidden;
         const publisherSearch = catalogView === "publishers";
         const workspaceSearch = catalogView === "workspaces";
@@ -1271,7 +1313,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             workspaceSearch ? "Find a workspace" : "Find a package";
         search.placeholder = publisherSearch ? "Handle or DID" :
             workspaceSearch ? "Workspace, member or publisher" : "Package, module or publisher";
-        const current = publisher || publisherSearch ? "?view=publishers" : workspace || workspaceSearch ? "?view=workspaces" :
+        const current = catalogView === "manage" ? "?view=manage" : publisher || publisherSearch ? "?view=publishers" : workspace || workspaceSearch ? "?view=workspaces" :
             !selected && catalogView === "graph" ? "?view=graph" : "?";
         for (const a of tabs.querySelectorAll("a")) {
             if ((a.search || "?") === current) a.setAttribute("aria-current", "page");
@@ -1367,10 +1409,14 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
             else if (a.closest(".qv-index-views")) focus = ".qv-index-views [aria-current]";
             else if (href.startsWith("?publisher=")) focus = ".qv-publisher h1";
             else if (href.startsWith("?workspace=")) focus = ".qv-workspace h1";
+            else if (href.startsWith("?view=manage")) focus = ".qv-manage h1";
             else if (href === "?view=workspaces") focus = ".qv-workspace-list a";
             else if (href === pathname) focus = ".qv-catalog a";
             else if (!href.includes("#qvr-doc-")) focus = ".qv-package-head h1";
         }
+        const params = new URLSearchParams(a.search);
+        if (a.closest(".qv-manage") && params.get("edit") === "metadata")
+            pendingDescription = reference(params.get("package"))?.uri;
         navigate(href, focus);
     }, { capture: true, signal: controller.signal });
     root.addEventListener("quivers:history", event => {
@@ -1382,6 +1428,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, packageRoute: route, navigate, signal,
         changed: target => {
             editing = undefined;
+            resumeManagement = Boolean(target?.manage);
             pendingEditor = target?.collection === PROFILE ? target.did : undefined;
             pendingDescription = target?.collection === METADATA ? target.uri : undefined;
             schedule();
