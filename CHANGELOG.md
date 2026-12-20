@@ -8,6 +8,9 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - The package index follows relative Markdown links to the workspace overview and to another member's README, public modules, and examples at the versions the workspace release pins. `qvr ci layout` accepts these links when the files exist.
 - The package index reads optional `title` and `description` fields from YAML front matter in `.qvr.md` files. It lists public modules by import path and numbered examples by title, with a description under each link whose file provides one. **Examples** starts collapsed. Both lists use two columns on wide screens and one on narrow screens.
+- `qvr ci` checks a package at a workspace's root alongside the members. List `.` in `[source].packages`: the root package gets its own source check, which a release requires, and is never published. Every source check locks, fetches, and builds with `--package .`, so a package at a workspace root is locked as itself, and tests only the module files whose nearest `qvr.toml` is its own. `qvr ci layout` refuses a module file below a checked package that belongs to a package no source check runs, and parses each further package's manifest as a build does.
+- A `[bootstrap]` pin in `.github/qvr-ci.toml` takes `workspace = true` to provide every member of a pinned workspace repository whose own `qvr-ci.toml` releases the workspace of that name. `qvr ci source` links each `[workspaces]` entry, including one a `qvr-workspace.toml` adds to its members, to the pinned members after checking the entry's publisher and minimum against the pinned release, and refuses a workspace dependency without a pin, a `path` on a workspace pin, a non-boolean `workspace`, and a package two pins provide.
+- Commands of a source check see `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, and `QVR_CI_SOURCE_ROOT`, the original checkout with the authored manifests.
 
 ### Changed
 
@@ -16,6 +19,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - Mermaid diagrams render in package documentation. A diagram the reader cannot render remains available as source.
+- `qvr build`, and every package command, reports a module the QIEC checker rejects as `qvr: <file>:<line>:<column>: [<code>] <message>` and exits 1. A call whose argument count differs from the declaration of an imported function no longer ends in a Python traceback.
 
 ## [0.92.0] - 2026-12-18
 

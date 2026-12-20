@@ -1126,8 +1126,13 @@ repository = "example/worlds"
 commit = "<40 hexadecimal digits>"
 path = "packages/worlds"                # where its qvr.toml is; "." by default
 
+[bootstrap.timeseries]                  # a workspace checked from a reviewed commit
+repository = "quivers-dev/timeseries"
+commit = "<40 hexadecimal digits>"
+workspace = true                        # every member; no path
+
 [source]
-packages = ["examples/proof_ports"]     # further packages checked, never published
+packages = [".", "examples/proof_ports"]  # further packages checked, never published
 environment = { HF_HUB_OFFLINE = "1" }  # set for every command a check runs
 
 [checks]
@@ -1142,10 +1147,34 @@ A single package takes its release version from its manifest and has no
 `[checks]` may rename the jobs a release requires (`layout_job`, `layout_step`,
 `source_job` with `{member}` and `{system}` fields, `source_step`).
 
+A bootstrap pin provides either one package or a whole workspace. A package
+pin's package is the directory `path` of the pinned checkout, and its manifest
+must name the pin. A workspace pin (`workspace = true`, which takes no `path`)
+provides every member of a workspace repository that `qvr ci` itself checks:
+the checkout's root holds `qvr-workspace.toml`, and its `.github/qvr-ci.toml`
+releases the workspace the pin names. A `[workspaces]` entry of a staged
+manifest, or one its `qvr-workspace.toml` adds to a member, must name a pinned
+workspace by the publisher that releases it (its DID, or its `handle`), and the
+pinned `[release].version` must satisfy the entry's minimum. Each member then
+becomes a path dependency. A pin key outside `repository`, `commit`, `path`,
+and `workspace` is refused, as is a `workspace` value that is not a boolean.
+
+A workspace whose root directory is also a package lists `.` in
+`[source].packages`. The root package is then a further package like any
+other: it has its own source check, which the release requires, and it is never
+published. A source check locks, fetches, and builds with `--package .`, so the
+root package is locked as itself rather than as the workspace's members, and it
+tests only the module files the package owns, those whose nearest `qvr.toml` is
+its own. Since a package directory may hold other packages (the root holds every
+member), each package whose module files lie below a checked package must be a
+source check too; otherwise `layout` refuses the repository and names the
+package to add. A package that holds no module files, such as a data package,
+needs no source check.
+
 | Mode | What it checks or does |
 | --- | --- |
-| `layout` | Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
-| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each pin's `path` names the pinned package, and rewrites every dependency of every member, further package, and pin to a path dependency whose version must satisfy the declared minimum. A dependency with neither a sibling nor a pin, and a pin nothing reaches, are refused. Then, in the member's directory: `qvr lock`, `qvr fetch`, `qvr build --offline`, `qvr test --no-cache .`, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. |
+| `layout` | Each further package: a manifest that a build accepts, a name no other source check has, and no module file below it that belongs to a package no source check runs. Each member: under the members' directory, named like its directory, a stable version, public modules equal to its literate files outside the private directory, no plain `.qvr` sources, relative links in its README, changelog, and literate files that resolve inside it or to a [workspace page](#link-to-another-workspace-member), and a manifest that a build accepts. A member that lists `package.examples` needs a file for each listed example and may leave no `<name>.qvr.md` of its `examples` directory unlisted, so that a page is never dropped from the index by accident; such a member also needs `private` to be `examples`. Each sibling dependency names the workspace publisher (`{ version = "...", package = "@<publisher>/<name>" }`) with a minimum the sibling satisfies, and the dependencies have no cycle. The workspace version states the member changes since the newest earlier workspace release, by the rule of `qvr publish-workspace`. Prints the source checks in dependency order as JSON, and writes them as the `members` output under GitHub Actions. |
+| `source [--member NAME]` | Copies the repository (without `.git`, `.qvr`, `qvr.lock`, virtual environments, and caches), fetches each bootstrap pin once per repository and commit, checks that the manifest at each package pin's `path` names the pinned package and that each workspace pin's configuration releases the pinned workspace, and rewrites every dependency of every member, further package, and pinned package to a path dependency whose version must satisfy the declared minimum. Each `[workspaces]` entry becomes a path dependency on every member of its pinned workspace and is removed, with those of the staged `qvr-workspace.toml` files, so no build resolves a workspace from the network. A dependency with neither a sibling nor a pin, a workspace dependency with no workspace pin or on another publisher, a package that two pins (or a pin and the repository) provide, and a pin nothing reaches are refused. Then, in the package's directory: `qvr lock --package .`, `qvr fetch --package .`, `qvr build --offline --package .`, `qvr test --no-cache` over the module files the package owns, and `python -m pytest -q checks` when `checks/` exists; the build and tests run with git transports disabled. Every command sees `QVR_CI_PACKAGES`, a JSON object from each staged package's name to its directory, through which a check finds a sibling or a pinned package, and `QVR_CI_SOURCE_ROOT`, the checkout whose manifests were staged. |
 | `require-main-ci` | The repository is public, and one successful push run of the workflow at the release commit on the release branch has every required job with its named step successful: the layout job, and one source job per source check and system, computed from the manifests at the release commit. |
 | `plan --plan FILE` | From a published, stable GitHub release tagged exactly `v<version>` (a member tag such as `grammar/v0.3.1`, or a tag of another version, is refused) whose commit is the checkout, the tag, and on the release branch: requires the main CI, reuses each member record already written at this source (at the release commit, or unless `exact_members` at a commit with the same member tree) and, unless `exact_members`, a record from another repository or directory whose content is what the member directory would publish, computes the version record of each member whose siblings are published, and writes the plan with its SHA-256 as the `sha256` output. |
 | `publish --plan FILE` | With the publisher's credentials and the approved plan's digest in `QVR_PUBLICATION_PLAN_SHA256`: refuses a plan of another release, other members, or published versions that changed since planning; writes each member in dependency order (reusing records an interrupted run wrote, computing each unplanned record against the public records just before writing it), reads each back, installs every member in a fresh consumer, publishes the workspace release after a dry run, and requests a grant for each member the index has not granted. |
