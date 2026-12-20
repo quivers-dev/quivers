@@ -172,7 +172,7 @@ function mappingEditor(fields, draft) {
     update();
 }
 
-function workflowFiles(container, repo, request) {
+export function workflowFiles(container, repo, request) {
     const { github, base, path } = repository(repo);
     const yaml = checkWorkflow(github, assets.runner);
     const json = pretty(request);

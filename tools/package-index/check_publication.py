@@ -4,7 +4,9 @@ import argparse
 import base64
 import gzip
 import json
+import re
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +14,10 @@ from quivers.cli import provenance as cli
 from quivers.packages import atindex
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.atrepo import RecordRepository
+from quivers.packages.git import run_git
 from quivers.packages.index import PackageIndexError
-from quivers.packages.release import publish_record
+from quivers.packages.lineage import content_differences
+from quivers.packages.release import content_entry, publish_record, record_pin
 from quivers.packages.versions import Version
 
 
@@ -80,6 +84,56 @@ class Review(cli._Context):
         )
 
 
+def mirror_check(context: Review, proposal: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild the original release from an explicitly selected alternate."""
+    version = context.release(proposal["release"]["uri"])
+    entry = version.entry
+    if proposal != {
+        "release": {"uri": version.uri, "cid": version.cid},
+        "original": entry.url,
+        "commit": entry.commit,
+        "subdir": entry.subdir,
+        "alternate": proposal["alternate"],
+    }:
+        raise ValueError("The historical release or its source pins changed.")
+    url = proposal["alternate"]
+    if not re.fullmatch(
+        r"https://(?:github\.com|tangled\.org)/[\w.:-]+/[\w.-]+/?", url, re.ASCII
+    ) or url.rstrip("/").removesuffix(".git") == entry.url.rstrip("/").removesuffix(
+        ".git"
+    ):
+        raise ValueError("Select a different GitHub or Tangled repository.")
+    mirror = context.cache.fetch(url)
+    if not run_git(
+        [
+            "for-each-ref",
+            "--contains",
+            entry.commit,
+            "--count=1",
+            "--format=%(refname)",
+        ],
+        cwd=mirror,
+    ):
+        raise ValueError("The exact commit is missing from the alternate's refs.")
+    built = content_entry(
+        url, entry.commit, entry.subdir, context.cache, pin=record_pin
+    )
+    differences = content_differences(entry, built, lambda uri: uri)
+    if (
+        built.name != entry.name
+        or built.version != entry.version
+        or built.subdir != entry.subdir
+        or built.workspaces != entry.workspaces
+        or differences
+    ):
+        raise ValueError("The manifest or pins differ. " + " ".join(differences))
+    return {
+        "proposal": proposal,
+        "checkedAt": datetime.now(UTC).isoformat(),
+        "result": "pins-match",
+    }
+
+
 def check(request: dict[str, Any]) -> dict[str, Any]:
     """Return the reviewed request, checks and exact records for the browser."""
     context = Review(request)
@@ -118,6 +172,8 @@ def check(request: dict[str, Any]) -> dict[str, Any]:
             subdir=request.get("subdir", ""),
             exact_members=request.get("exact", False),
         )
+    elif action == "mirrors":
+        report = [mirror_check(context, row) for row in request["proposals"]]
     elif action == "derive":
         report = json.loads(cli._derive(context).payload)
     elif action == "mapping":

@@ -1127,6 +1127,8 @@ html:has(.qv-edge-inspector[open]) { overflow: hidden; }
 @media (max-width: 34rem) {
     #qv-packages .qv-manage .qv-owned { grid-template-columns: minmax(0, 1fr); }
     #qv-packages .qv-manage .qv-owned .qv-form-actions { gap: clamp(0px, 10vw - 30px, .2rem); }
+    #qv-packages .qv-manage .qv-owned .qv-edit-button { flex: 0 1 2.2rem; }
+    #qv-packages .qv-manage .qv-owned .qv-form-actions { flex-wrap: nowrap; }
     #qv-packages .qv-manage .qv-edit-button { inline-size: 2.2rem; block-size: 2.2rem; }
     #qv-packages .qv-package-title { flex-wrap: wrap; }
 }

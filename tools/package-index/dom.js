@@ -19,6 +19,7 @@ const icons = {
     eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
     tag: "M3 4a1 1 0 0 1 1-1h7l10 10-8 8L3 11Zm5 3.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0",
     download: "M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
+    archive: "M3 4h18v4H3zM5 8v12h14V8m-9 4h4",
     members: "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4",
     refresh: "M20 7v5h-5m5 0a8 8 0 1 0-2 5",
     resume: "M3 11a9 9 0 1 1 3 8m-3-8V5m0 6h6m3-4v5l3 2",

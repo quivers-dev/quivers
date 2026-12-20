@@ -12,7 +12,7 @@ const sections = [
     ["Publications", [["home", "My publications"], ["create", "Create a package"], ["package", "Publish a package version"],
         ["workspaceRelease", "Publish a workspace release"], ["workspace", "Edit workspace metadata"],
         ["release", "Yank or restore a version"], ["request", "Request a short name"]]],
-    ["Provenance", [["inbox", "Review inbox"], ["move", "Move a package or workspace"],
+    ["Provenance", [["inbox", "Review inbox"], ["move", "Move a package or workspace"], ["retire", "Plan repository retirement"],
         ["derive", "Derive, split or merge packages"], ["mapping", "Edit a derivation draft"],
         ["members", "Split, gather or merge workspaces"], ["endorse", "Endorse a claim"],
         ["revoke", "Revoke a record"], ["verify", "Check sources"], ["show", "Export provenance"]]],
@@ -108,7 +108,8 @@ export async function manage(container, context) {
                 if (workspace) actions.append(action("members", "Member history", "members", latest.uri));
                 else actions.append(action("eye", "Manage availability", "release", latest.uri),
                     action("tag", "Request short name", "request", item.uri),
-                    action("download", "Export history", "show", latest.uri));
+                    action("download", "Export history", "show", latest.uri),
+                    action("archive", "Plan retirement", "retire", latest.uri));
                 actions.setAttribute("role", "group");
                 actions.setAttribute("aria-label", "Actions for " + item.name);
                 const summary = el("div");
@@ -210,6 +211,10 @@ export async function manage(container, context) {
         if (action === "home") return home(host);
         if (action === "records") return records(host, subject);
         if (action === "inbox") return inbox(host, ctx);
+        if (action === "retire") {
+            const { retirement } = await import("./retirement.js");
+            return retirement(host, ctx, { subject, draft, options, releases, find });
+        }
         if (action === "create") return scaffold(host, ctx);
         const mine = owned(packages), spaces = owned(workspaces);
         const myVersions = mine.flatMap(item => item.versions);

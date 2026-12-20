@@ -76,3 +76,58 @@ def test_publication_check_is_read_only(
         assert not network.keys(ALICE, kind)
         report = check({**plan, "action": "verify", "subject": claim})["report"]
         assert report["claims"][0]["establishment"]["state"] == "claimed"
+
+
+def test_mirror_requires_the_exact_historical_record_and_commit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from quivers.packages.git import GitCache
+
+    runner = Path(__file__).parents[2] / "tools/package-index/check_publication.py"
+    check = runpy.run_path(str(runner))["check"]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for network in fake_network(monkeypatch, tmp_path):
+        source = tmp_path / "models"
+        write_package(
+            source,
+            package_manifest("models", "0.1.0", modules=("models",)),
+            {"models": "export define value() : Real !{} =\n    return 0.0\n"},
+        )
+        commit = commit_all(source, "publish", tag="v0.1.0")
+        url = bare_clone(source, tmp_path / "models.git")
+        alternate = "https://github.com/demo/alternate"
+        cache = GitCache(tmp_path / ".cache/quivers/packages")
+        cache.mirror_path(alternate).parent.mkdir(parents=True, exist_ok=True)
+        bare_clone(source, cache.mirror_path(alternate))
+        identity, version = check(
+            {
+                "action": "package",
+                "did": ALICE,
+                "name": "models",
+                "version": "0.1.0",
+                "git": url,
+                "commit": commit,
+            }
+        )["records"]
+        repo = network.repository(ALICE)
+        version[2]["package"]["cid"] = repo.create_record(*identity).cid
+        saved = repo.create_record(*version)
+        uri = f"at://{ALICE}/{version[0]}/{version[1]}"
+        proposal = {
+            "original": url,
+            "alternate": alternate,
+            "release": {"uri": uri, "cid": saved.cid},
+            "commit": commit,
+            "subdir": "",
+        }
+        request = {"action": "mirrors", "did": BOB, "proposals": [proposal]}
+        plan = check(request)
+        assert not plan["records"]
+        assert plan["report"][0]["result"] == "pins-match"
+        for change in (
+            {"release": {"uri": uri, "cid": "stale"}},
+            {"subdir": "other"},
+            {"commit": "0" * 40},
+        ):
+            with pytest.raises(ValueError, match="source pins changed"):
+                check({**request, "proposals": [{**proposal, **change}]})
