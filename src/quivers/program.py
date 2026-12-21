@@ -201,6 +201,40 @@ class Program(nn.Module):
         """
         return entry_point(self._checked_module(), name)
 
+    def compile_tensor(
+        self, name: str, *, static_arguments: Sequence[str] = ()
+    ) -> Callable[..., torch.Tensor]:
+        """Compile a pure tensor computation for repeated PyTorch calls.
+
+        Parameters
+        ----------
+        name
+            Name of a checked computation with static tensor shapes.
+        static_arguments
+            Complete specialization of the static telescope as NAME=TERM
+            assignments. A monomorphic entry needs no assignments.
+
+        Returns
+        -------
+        Callable[..., torch.Tensor]
+            A positional tensor function in declaration order. The caller
+            provides tensors of the specialized shapes and kinds. All Real
+            tensors must use one floating dtype on one device. The function
+            returns a tensor with its native autograd graph. Use finite
+            inputs and finite intermediate scores. Fused operations may
+            round differently from the reference machine.
+
+        Raises
+        ------
+        ValueError
+            If the computation cannot be compiled as dense tensor operations.
+        ExecutionFailure
+            If the program has no checked module or specialization fails.
+        """
+        from quivers.qiec._tensor_compile import compile_tensor
+
+        return compile_tensor(self._checked_module(), name, tuple(static_arguments))
+
     def run(
         self,
         name: str,

@@ -211,6 +211,68 @@ It returns an [`EntryRun`][quivers.qiec.entries.EntryRun]. Numeric values and th
 remain tensors. The trace holds the events that `qvr run --trace` prints. The `to_data()` method
 converts the tensors to plain data for the payload that `qvr run --json` prints.
 
+## Compile a tensor computation
+
+The reference machine automatically compiles eligible tensor computations,
+including those inside an effectful computation. For instance, a handler may
+read a weight, resume a computation that projects a batch of inputs with that
+weight, then receive another request. The machine performs both requests.
+The compiled code reads the weight of the current resumption each time.
+
+The compiler caches code by checked module and specialized computation.
+It keeps the machine's calls, traversals and trace events in order. A step
+budget, a live observer or an exact number domain keeps execution on the
+interpreter. Automatic compilation currently targets ordinary CPU tensors in
+single or double precision. Where a rewrite could affect a later decision
+or a higher derivative, the machine retains the source operations. For
+instance, a traversal computes its attention scores separately for each
+head. An unsupported region leaves its subcomputations eligible for
+compilation.
+
+For a pure computation called repeatedly from Python, you can also
+specialize its static arguments once
+with [`Program.compile_tensor`][quivers.program.Program.compile_tensor].
+Pass the tensors in declaration order. Each call constructs the gradient graph
+for the current inputs when PyTorch has gradient tracking enabled.
+
+```python
+import torch
+from quivers.dsl import loads
+
+model = loads("""
+define project[n : Nat](x : Real[Fin n, Fin 4], w : Real[Fin 4, Fin 3]) : Real[Fin n, Fin 3] !{} =
+    return matmul(x, w)
+""")
+project = model.compile_tensor("project", static_arguments=("n=8",))
+x = torch.randn(8, 4)
+w = torch.randn(4, 3, requires_grad=True)
+y = project(x, w)
+torch.testing.assert_close(y, x @ w)
+y.square().sum().backward()
+assert w.grad is not None
+```
+
+The callable accepts dense tensors of the specialized shapes on the same
+device. Use a single floating dtype for `Real`, `torch.int64` for `Int` and
+`torch.bool` for `Bool`. At least one input must be real. Prepare a new
+callable when the static arguments change. The compiler reads the checked
+declarations before seeing any tensor data. A change to the weights, row
+indices or visibility mask thus requires no recompilation.
+
+The supported fragment includes nonrecursive pure calls, projections from
+records of tensor parameters, dense contractions, and comprehensions and
+traversals that the compiler can express as whole tensor operations. A full
+axis traversal can cancel a gather. A traversal of a prefix cannot. The
+compiler may fuse root mean square normalization and scaled dot product
+attention, including a guarded masked normalization that returns zero on
+an empty row. Use finite inputs and intermediate scores. Evaluation order
+and floating point rounding may differ from the reference machine.
+
+The explicit entry must have positive static extents and return a single tensor.
+Unsupported computations raise `ValueError` during preparation. Use
+[`Program.run`][quivers.program.Program.run] for effect handlers, traces,
+exact arithmetic and other computations outside this fragment.
+
 ## Test a module
 
 `qvr test` runs the [`test`, `property` and `example` declarations](testing.md) a module states
