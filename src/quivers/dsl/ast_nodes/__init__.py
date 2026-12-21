@@ -403,6 +403,8 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.ast_nodes.plans import AgendaPlan
     from quivers.dsl.ast_nodes.deduction_parts import (
+        INT_FIELD,
+        LABEL_SEPARATOR,
         DataSlot,
         DeductionCore,
         DeductionDataConstructor,
@@ -866,6 +868,8 @@ __all__ += [
     "DeductionDataSlot",
     "DeductionDataType",
     "DeductionItemConstructor",
+    "INT_FIELD",
+    "LABEL_SEPARATOR",
     "DataSlot",
     "IntSlot",
     "ItemSlot",

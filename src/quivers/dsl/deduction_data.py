@@ -30,6 +30,7 @@ from collections.abc import Mapping
 from typing import NoReturn
 
 from quivers.dsl.ast_nodes import (
+    INT_FIELD,
     DataSlot,
     DeductionDataConstructor,
     DeductionDataSlot,
@@ -56,13 +57,6 @@ from quivers.dsl.compiler._deduction_positions import (
     pattern_symbol,
 )
 
-#: The key of the ``Int`` field type.
-INT_KEY = "Int"
-
-#: The separator between a data type's key and a constructor's name in the
-#: label of the constructor's term, which no identifier contains.
-LABEL_SEPARATOR = "::"
-
 
 class DataTypeError(ValueError):
     """A data slot whose type is not first-order data.
@@ -81,25 +75,6 @@ class DataTypeError(ValueError):
         super().__init__(message)
         self.line = line
         self.col = col
-
-
-def data_label(key: str, constructor: str) -> str:
-    """Name a data constructor's term in a deduction's term sort.
-
-    Parameters
-    ----------
-    key : str
-        The data type's key.
-    constructor : str
-        The constructor's name.
-
-    Returns
-    -------
-    str
-        ``<key>::<constructor>``; the separator occurs in no identifier, so a
-        label never names an atom or an item constructor.
-    """
-    return f"{key}{LABEL_SEPARATOR}{constructor}"
 
 
 type _Where = tuple[int, int]
@@ -195,8 +170,8 @@ class _Describer:
         DataTypeError
             If the type is not first-order data.
         """
-        if isinstance(type_expr, QiecTypeName) and type_expr.name == INT_KEY:
-            return INT_KEY
+        if isinstance(type_expr, QiecTypeName) and type_expr.name == INT_FIELD:
+            return INT_FIELD
         if (
             isinstance(type_expr, QiecTypeName)
             and type_expr.name in _REFUSED_PRIMITIVES
@@ -725,7 +700,7 @@ class _Typing:
         for index, (argument, field) in enumerate(
             zip(arguments, constructor.fields, strict=True), 1
         ):
-            kind = _PLAIN if field == INT_KEY else _data_kind(field)
+            kind = _PLAIN if field == INT_FIELD else _data_kind(field)
             found = self.walk(argument, kind, variables, node)
             if found is not None:
                 self.unify(
@@ -812,8 +787,8 @@ class _Labeler:
         Returns
         -------
         ObjectExpr
-            The pattern with every data constructor spelled by its label,
-            a nullary one as an application to no arguments.
+            The pattern with every data constructor spelled by its label;
+            a nullary one stays an identifier, which names a constant.
         """
         typing = self.typing
         if isinstance(expr, TypeName):
@@ -826,12 +801,7 @@ class _Labeler:
                     for constructor in typing.types[expected[1]].constructors
                 )
             ):
-                return ObjectEffectApply(
-                    effect=data_label(expected[1], expr.name),
-                    args=(),
-                    line=expr.line,
-                    col=expr.col,
-                )
+                return expr.with_(name=typing.types[expected[1]].label(expr.name))
             return expr
         symbol = pattern_symbol(expr)
         if symbol is None:
@@ -854,10 +824,10 @@ class _Labeler:
                 item for item in typing.types[key].constructors if item.name == symbol
             )
             return ObjectEffectApply(
-                effect=data_label(key, symbol),
+                effect=typing.types[key].label(symbol),
                 args=tuple(
                     self.rewrite(
-                        argument, _PLAIN if field == INT_KEY else _data_kind(field)
+                        argument, _PLAIN if field == INT_FIELD else _data_kind(field)
                     )
                     for argument, field in zip(
                         arguments, constructor.fields, strict=True
@@ -955,10 +925,7 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
 
 
 __all__ = [
-    "INT_KEY",
-    "LABEL_SEPARATOR",
     "DataTypeError",
-    "data_label",
     "describe_data",
     "slot_data_keys",
     "slot_key",

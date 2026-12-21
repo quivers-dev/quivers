@@ -54,6 +54,8 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
+    IntSlot,
+    SubItemSlot,
     LetExprCall,
     LetExprNode,
     LetExprVar,
@@ -463,7 +465,12 @@ class _Reader:
             for index, positional in enumerate(flags)
             if positional
         }
-        declared = {item.name for item in decl.item_constructors}
+        labels = {
+            data.label(constructor.name): constructor
+            for data in decl.data
+            for constructor in data.constructors
+        }
+        declared = {item.name for item in decl.item_constructors} | set(labels)
         pending = [
             argument
             for rule in decl.rules
@@ -490,6 +497,11 @@ class _Reader:
         self.term_arities = {
             item.name: len(item.slots) for item in decl.item_constructors
         }
+        for label, constructor in labels.items():
+            self.forms[label] = TermForm(
+                kind="application" if constructor.fields else "atom", text=label
+            )
+            self.term_arities[label] = len(constructor.fields)
         self.lexical_arities: dict[str, int] = {}
         self.families: dict[str, list[bool]] = {}
         self.uses_forms = bool(decl.binders) or any(
@@ -1151,9 +1163,10 @@ def deduction_presentation(
         for position, (positional, sort) in enumerate(
             zip(flags, item.slots, strict=True), 1
         ):
-            if positional and sort != "Int":
+            if positional and not isinstance(sort, IntSlot):
+                held = "Item" if isinstance(sort, SubItemSlot) else "data"
                 raise DeductionPresentationError(
-                    f"argument {position} of {item.name!r} is declared Item and is used as Int",
+                    f"argument {position} of {item.name!r} is declared {held} and is used as Int",
                     item.line,
                     item.col,
                 )

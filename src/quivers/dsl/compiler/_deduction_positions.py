@@ -24,6 +24,8 @@ from __future__ import annotations
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
+    INT_FIELD,
+    LABEL_SEPARATOR,
     DeductionDecl,
     IntSlot,
     ObjectEffectApply,
@@ -120,12 +122,15 @@ def is_pattern_variable(expr: ObjectExpr, atoms: frozenset[str]) -> bool:
     Returns
     -------
     bool
-        ``True`` for a variable.
+        ``True`` for a variable. The label of a nullary data constructor
+        (`DeductionDataType.label`) is a constant: its separator occurs in
+        no identifier a rule can write.
     """
     return (
         isinstance(expr, TypeName)
         and expr.name not in atoms
         and not expr.name.isdigit()
+        and LABEL_SEPARATOR not in expr.name
     )
 
 
@@ -149,6 +154,11 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
         item.name: [isinstance(slot, IntSlot) for slot in item.slots]
         for item in decl.item_constructors
     }
+    for data in decl.data:
+        for constructor in data.constructors:
+            slots[data.label(constructor.name)] = [
+                field == INT_FIELD for field in constructor.fields
+            ]
 
     def ensure(symbol: str, arity: int) -> list[bool]:
         """The flags of a symbol, grown to an arity.

@@ -143,6 +143,14 @@ class DeductionItemConstructor(dx.Model):
     col: int = 0
 
 
+#: The field type of a data constructor's integer fields.
+INT_FIELD = "Int"
+
+#: The separator between a data type's key and a constructor's name in the
+#: label of the constructor's term; no identifier contains it.
+LABEL_SEPARATOR = "::"
+
+
 class DeductionDataConstructor(dx.Model):
     """A constructor of a data type that a deduction's item slots hold.
 
@@ -181,6 +189,22 @@ class DeductionDataType(dx.Model):
     key: str
     type: QiecTypeExpr
     constructors: tuple[DeductionDataConstructor, ...] = ()
+
+    def label(self, constructor: str) -> str:
+        """Name one of the type's constructors in the deduction's term sort.
+
+        Parameters
+        ----------
+        constructor : str
+            The constructor's name.
+
+        Returns
+        -------
+        str
+            ``KEY::NAME``. The separator occurs in no identifier, so a label
+            never names an atom or an item constructor.
+        """
+        return f"{self.key}{LABEL_SEPARATOR}{constructor}"
 
 
 class DeductionDataSlot(dx.Model):
@@ -409,6 +433,8 @@ class DeductionStructure(dx.Model):
 
 
 __all__ = [
+    "INT_FIELD",
+    "LABEL_SEPARATOR",
     "DataSlot",
     "DeductionCore",
     "DeductionStructure",
