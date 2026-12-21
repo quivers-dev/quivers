@@ -28,6 +28,8 @@ def infer(
     tuple
         Element kind and host residence.
     """
+    if op == "range":
+        return "integer", False
     if op == "literal":
         return (
             "truth"
@@ -44,6 +46,9 @@ def infer(
     if op in ("gt_real", "structure:mask"):
         return "truth", False
     if args and op in (
+        "slice_first",
+        "concat_first",
+        "fill_metadata",
         "fixed_column",
         "select_columns",
         "select_rows",
@@ -116,6 +121,23 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             return ()
         case (("literal" | "literal_sqrt"), ()):
             return ()
+        case "range", () if len(x.shape) == 1:
+            return x.shape
+        case "fill_metadata", (a,) if (
+            a.op == "literal" and a.kind in ("integer", "truth") and x.shape
+        ):
+            return x.shape
+        case "slice_first", (a,) if (
+            a.shape
+            and x.shape
+            and type(x.number) is int
+            and 0 <= x.number <= a.shape[0] - x.shape[0]
+        ):
+            return (x.shape[0], *a.shape[1:])
+        case "concat_first", (a, b) if (
+            a.kind == b.kind and a.shape and b.shape and a.shape[1:] == b.shape[1:]
+        ):
+            return (a.shape[0] + b.shape[0], *a.shape[1:])
         case "structure:fill", (a,) if real:
             return x.shape
         case "structure:mask", (a, b) if kinds == ("real", "truth") and b.host:
@@ -266,6 +288,7 @@ def verify(plan: TensorPlan) -> None:
                 "literal",
                 "literal_sqrt",
                 "fixed_column",
+                "slice_first",
                 "structure:write",
                 "structure:fill",
                 "rms",
@@ -277,7 +300,7 @@ def verify(plan: TensorPlan) -> None:
         if i < plan.input_count:
             if not x.args and (
                 x.op == "parameter"
-                and x.shape
+                and (x.shape or x.kind == "real")
                 and not x.host
                 and x.kind in ("integer", "truth", "real")
                 or x.op == "metadata"

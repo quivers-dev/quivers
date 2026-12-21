@@ -293,7 +293,22 @@ def emit(
         if x.op == "literal":
             nodes[index] = x.number
             continue
-        if x.op == "literal_sqrt":
+        if x.op == "range":
+            device = graph.call_function(getattr, (nodes[real_input], "device"))
+            node = graph.call_function(torch.arange, (x.shape[0],), {"device": device})
+        elif x.op == "fill_metadata":
+            dtype = torch.bool if x.kind == "truth" else torch.int64
+            node = graph.call_method(
+                "new_full", (nodes[real_input], x.shape, args[0]), {"dtype": dtype}
+            )
+        elif x.op == "slice_first":
+            part = graph.call_function(torch.narrow, (args[0], 0, x.number, x.shape[0]))
+            node = graph.call_function(
+                torch.clone, (part,), {"memory_format": torch.contiguous_format}
+            )
+        elif x.op == "concat_first":
+            node = graph.call_function(torch.cat, (args, 0))
+        elif x.op == "literal_sqrt":
             scalar = graph.call_method("new_tensor", (nodes[real_input], x.number))
             node = graph.call_function(_sqrt, (scalar,))
         elif x.op in _POINTWISE:

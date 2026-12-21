@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import cast
 
 import torch
@@ -30,7 +31,7 @@ from quivers.qiec._tensor_lower import (
     _parameter,
     _shape,
 )
-from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan
+from quivers.qiec._tensor_plan import TensorCompileError, TensorPlan, _Expr, build_plan
 from quivers.qiec._tensor_torch import emit
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.evaluator import RuntimeRecord
@@ -354,6 +355,12 @@ class _Product(_Lower):
                     if len(axes) == 2 and axes[0].number == 1 and not x.uses(axes[0]):
                         row = _lift(axes[1], x)
                         return _Expr("structure:row", (1, *row.shape), (row,))
+                if isinstance(body, LiteralValue) and type(body.value) in (int, bool):
+                    return _Expr(
+                        "fill_metadata",
+                        _shape(v.result_type),
+                        (self.value(body, local),),
+                    )
                 if isinstance(body, LiteralValue) and isinstance(body.value, float):
                     return _Expr(
                         "structure:fill",
@@ -372,25 +379,37 @@ class _Product(_Lower):
         return result
 
 
-def prepare_record(
-    module: QiecModule, ps: tuple[Local, ...], body: Computation
-) -> Callable[..., RuntimeRecord]:
-    """Compile a pure tensor program that returns a closed record.
+@dataclass(frozen=True)
+class Decision:
+    """Choose one continuation after evaluating a metadata condition.
 
     Parameters
     ----------
-    module, ps, body
-        Checked module, specialized arguments and computation body.
+    test, yes, no
+        Plans over the same ordered input leaves.
+    """
+
+    test: TensorPlan
+    yes: TensorPlan | Decision
+    no: TensorPlan | Decision
+
+
+def flatten_inputs(
+    ps: tuple[Local, ...], *, scalar_reals: bool = False
+) -> tuple[
+    dict[Local, _Expr], tuple[_Expr, ...], tuple[TypeExpr, ...], tuple[type, ...]
+]:
+    """Form a common parameter tree and its ordered leaves.
+
+    Parameters
+    ----------
+    ps, scalar_reals
+        Specialized parameters and whether Real scalars can occupy input slots.
 
     Returns
     -------
-    Callable
-        A prepared routine accepting canonical records and tensor arguments.
-
-    Raises
-    ------
-    TensorCompileError
-        Control flow or types fall outside the supported fragment.
+    tuple
+        Environment, inputs, tensor types and host metadata types.
     """
     tensors: list[_Expr] = []
     types: list[TypeExpr] = []
@@ -423,11 +442,90 @@ def prepare_record(
             )
             kinds.append(int if t == INT else bool)
             return metadata[-1]
-        tensors.append(_parameter(t))
+        tensors.append(
+            _Expr("parameter", ()) if scalar_reals and t == REAL else _parameter(t)
+        )
         types.append(t)
         return tensors[-1]
 
     env = {p: flatten(p.type) for p in ps}
+    return env, tuple(tensors + metadata), tuple(types), tuple(kinds)
+
+
+def lower_product(
+    module: QiecModule,
+    body: Computation,
+    env: dict[Local, _Expr],
+    inputs: tuple[_Expr, ...],
+    like: _Expr,
+    *,
+    values_only: bool = False,
+    path: tuple[bool, ...] = (),
+) -> TensorPlan | Decision:
+    """Specialize a tree of pure computations before choosing a backend.
+
+    Parameters
+    ----------
+    module, body, env, inputs, like
+        Specialized region, argument identities and real allocation exemplar.
+    values_only, path
+        Permit erasure of unused discharge addresses and record decisions.
+
+    Returns
+    -------
+    TensorPlan or Decision
+        Verified leaves and any bounded host control.
+
+    Raises
+    ------
+    TensorCompileError
+        More decisions are needed than the compiler supports.
+    """
+    lower = _Product(module, like, path)
+    lower.values_only = values_only
+    try:
+        result = lower.computation(body, env, frozenset())
+    except _Split as split:
+        if len(path) >= 2:
+            raise TensorCompileError("too many host decisions") from None
+        yes, no = (
+            lower_product(
+                module,
+                body,
+                env,
+                inputs,
+                like,
+                values_only=values_only,
+                path=(*path, choice),
+            )
+            for choice in (True, False)
+        )
+        return Decision(build_plan(inputs, split.args[0]), yes, no)
+    return build_plan(inputs, result, strict=tuple(lower.strict))
+
+
+def prepare_record(
+    module: QiecModule, ps: tuple[Local, ...], body: Computation
+) -> Callable[..., RuntimeRecord]:
+    """Compile a pure tensor program that returns a closed record.
+
+    Parameters
+    ----------
+    module, ps, body
+        Checked module, specialized arguments and computation body.
+
+    Returns
+    -------
+    Callable
+        A prepared routine accepting canonical records and tensor arguments.
+
+    Raises
+    ------
+    TensorCompileError
+        Control flow or types fall outside the supported fragment.
+    """
+    env, inputs, types, kinds = flatten_inputs(ps)
+    tensors = inputs[: len(types)]
     like = next(
         (
             x
@@ -438,38 +536,28 @@ def prepare_record(
     )
     if like is None:
         raise TensorCompileError("expected a real tensor")
-    inputs = tuple(tensors + metadata)
 
-    def build(path: tuple[bool, ...]) -> Callable[..., RuntimeRecord]:
-        """Compile all leaves below this prefix of host decisions.
+    def build(tree: TensorPlan | Decision) -> Callable[..., RuntimeRecord]:
+        """Compile each leaf once and select a branch at invocation.
 
         Parameters
         ----------
-        path
-            Static decision prefix.
+        tree
+            Numerical plans and metadata decisions.
 
         Returns
         -------
         Callable
-            The generated branch or a dispatch between two continuations.
+            A positional record kernel.
 
         Raises
         ------
         TensorCompileError
-            A path exceeds the branch limit or lacks a product result.
+            A leaf lacks a record result.
         """
-        lower = _Product(module, like, path)
-        try:
-            result = lower.computation(body, env, frozenset())
-        except _Split as split:
-            if len(path) >= 2:
-                raise TensorCompileError("too many host decisions") from None
-            condition = emit(
-                build_plan(inputs, split.args[0]),
-                reference=False,
-                real_input=inputs.index(like),
-            )
-            yes, no = build((*path, True)), build((*path, False))
+        if isinstance(tree, Decision):
+            condition = emit(tree.test, reference=False, real_input=inputs.index(like))
+            yes, no = build(tree.yes), build(tree.no)
 
             def branch(*args: object) -> RuntimeRecord:
                 """Evaluate only the chosen continuation.
@@ -487,18 +575,14 @@ def prepare_record(
                 return (yes if condition(*args) else no)(*args)
 
             return branch
-        if result.op != "record":
+        if tree.nodes[tree.result].op != "record":
             raise TensorCompileError("expected a record result")
         return cast(
             Callable[..., RuntimeRecord],
-            emit(
-                build_plan(inputs, result, strict=tuple(lower.strict)),
-                reference=False,
-                real_input=inputs.index(like),
-            ),
+            emit(tree, reference=False, real_input=inputs.index(like)),
         )
 
-    invoke = build(())
+    invoke = build(lower_product(module, body, env, inputs, like))
     validate = _guarded(
         tuple(types), tuple(x.shape for x in tensors), lambda *args: args[0]
     )

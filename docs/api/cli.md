@@ -9,6 +9,11 @@ command writes target source, while `repl` and `lsp` expose the interactive and 
 interfaces. Posterior fitting by stochastic variational inference (SVI) or Markov chain Monte
 Carlo (MCMC) uses the [inference API](inference/svi.md).
 
+## `qvr compile FILE --target wasm`
+
+[Compile one or more public computations to WebAssembly](wasm.md). Each `--export` names
+a computation and fixes its static arguments. Use `--out` to name the binary.
+
 ## `qvr check FILES...`
 
 Parse, run the constraint solver on, and compile each `.qvr` or `.qvr.md` file.

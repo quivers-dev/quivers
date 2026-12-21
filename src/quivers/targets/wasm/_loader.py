@@ -1,0 +1,205 @@
+"""Generate a browser binding and type declarations from one frame schema."""
+
+from __future__ import annotations
+
+import json
+
+# Keep the manifest private. In particular user code cannot substitute an
+# input offset or another digest after the module has been verified.
+_LOADER = r"""
+const arrays = {real: Float64Array, integer: BigInt64Array, truth: Uint8Array};
+const own = (v, key) => v != null && Object.hasOwn(v, key);
+
+function scalar(kind, v) {
+  if (kind === "integer" && typeof v === "bigint" && BigInt.asIntN(64, v) === v) return v;
+  if (kind === "real" && typeof v === "number") return v;
+  if (kind === "truth" && typeof v === "boolean") return Number(v);
+  throw new TypeError("Invalid " + kind + " scalar");
+}
+
+function setInput(buffer, leaf, args) {
+  let v = args;
+  for (const field of leaf.path) {
+    if (!own(v, field)) throw new TypeError("Missing input " + leaf.path.join("."));
+    v = v[field];
+  }
+  const A = arrays[leaf.kind];
+  const target = new A(buffer, leaf.offset, leaf.size / A.BYTES_PER_ELEMENT);
+  if (!leaf.shape.length) {
+    target[0] = scalar(leaf.kind, v);
+    return;
+  }
+  const {data, shape} = v;
+  if (!(data instanceof A) || data.length !== target.length || !Array.isArray(shape) ||
+      shape.length !== leaf.shape.length || leaf.shape.some((d,i) => d !== shape[i])) {
+    throw new TypeError("Invalid shape or type for " + leaf.path.join("."));
+  }
+  target.set(data);
+}
+
+function read(buffer, entry) {
+  const result = Object.create(null);
+  for (const leaf of entry.outputs.leaves) {
+    const A = arrays[leaf.kind];
+    const raw = new A(buffer, entry.inputs.size + leaf.offset, leaf.size / A.BYTES_PER_ELEMENT);
+    const value = leaf.shape.length ? {shape: leaf.shape.slice(), data: raw.slice()}
+      : leaf.kind === "truth" ? Boolean(raw[0]) : raw[0];
+    if (!leaf.path.length) return value;
+    let parent = result;
+    for (const field of leaf.path.slice(0, -1)) parent = parent[field] ??= Object.create(null);
+    parent[leaf.path.at(-1)] = value;
+  }
+  return result;
+}
+
+export async function instantiate(bytes) {
+  const copy = new Uint8Array(bytes).slice();
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", copy));
+  if (Array.from(digest, n => n.toString(16).padStart(2,"0")).join("") !== abi.sha256)
+    throw new Error("Wasm module and QVR interface disagree");
+  const module = await WebAssembly.compile(copy);
+  const imports = WebAssembly.Module.imports(module);
+  if (imports.length !== abi.imports.length || imports.some((x,i) =>
+      x.module !== "math" || x.kind !== "function" || x.name !== abi.imports[i]))
+    throw new Error("Unexpected Wasm imports");
+  const math = Object.fromEntries(abi.imports.map(k => [k, Math[k]]));
+  return {
+    bind(name, fixed = {}) {
+      if (!own(abi.exports, name)) throw new RangeError("Unknown QVR export");
+      const entry = abi.exports[name];
+      const wasm = new WebAssembly.Instance(module, {math}).exports;
+      const fields = new Set(entry.inputs.leaves.map(l => l.path[0]));
+      const resident = new Set(Object.keys(fixed));
+      for (const k of resident) if (!fields.has(k)) throw new TypeError("Unknown input " + k);
+      const pending = [];
+      for (const leaf of entry.inputs.leaves) {
+        if (resident.has(leaf.path[0])) setInput(wasm.memory.buffer, leaf, fixed);
+        else pending.push(leaf);
+      }
+      let busy = false;
+      return function run(args) {
+        if (busy) throw new Error("Concurrent use of a QVR frame");
+        busy = true;
+        try {
+          for (const k of Object.keys(args))
+            if (!fields.has(k) || resident.has(k)) throw new TypeError("Unexpected input " + k);
+          for (const leaf of pending) setInput(wasm.memory.buffer, leaf, args);
+          const status = wasm[name](0, entry.inputs.size, entry.inputs.size + entry.outputs.size);
+          if (status) {
+            const id = (status >>> 8) - 1;
+            const at = id < 0 ? "" : " at " + entry.instructions[id] + " #" + id;
+            const reason = abi.status[status & 255];
+            throw Object.assign(new RangeError(name + ": " + reason + at),
+              {status, instruction: id, line: entry.line, module: entry.module});
+          }
+          return read(wasm.memory.buffer, entry);
+        } finally { busy = false; }
+      };
+    }
+  };
+}
+"""
+
+
+def loader(manifest: str) -> str:
+    """Bind the expected layout and module digest into the ES module.
+
+    Parameters
+    ----------
+    manifest
+        Canonical interface JSON.
+
+    Returns
+    -------
+    str
+        Self-contained browser loader.
+    """
+    return "const abi = JSON.parse(" + json.dumps(manifest) + ");\n" + _LOADER
+
+
+def _type(frame: dict) -> str:
+    """Describe nested record and tensor shapes for TypeScript.
+
+    Parameters
+    ----------
+    frame
+        One serialized frame layout.
+
+    Returns
+    -------
+    str
+        Structural type expression.
+    """
+    root: dict = {}
+    for v in frame["leaves"]:
+        k = v["kind"]
+        rep = {"integer": "bigint", "truth": "boolean", "real": "number"}[k]
+        if v["shape"]:
+            array = {
+                "integer": "BigInt64Array",
+                "truth": "Uint8Array",
+                "real": "Float64Array",
+            }[k]
+            rep = (
+                "{data: " + array + ", shape: readonly " + json.dumps(v["shape"]) + "}"
+            )
+        if not v["path"]:
+            return rep
+        tree = root
+        for key in v["path"][:-1]:
+            tree = tree.setdefault(key, {})
+        tree[v["path"][-1]] = rep
+    return _record(root)
+
+
+def _record(fields: dict) -> str:
+    """Render a product type.
+
+    Parameters
+    ----------
+    fields
+        Nested field types.
+
+    Returns
+    -------
+    str
+        TypeScript object type.
+    """
+    return (
+        "{"
+        + ", ".join(
+            json.dumps(k) + ": " + (_record(v) if isinstance(v, dict) else v)
+            for k, v in fields.items()
+        )
+        + "}"
+    )
+
+
+def declarations(manifest: str) -> str:
+    """Generate one typed overload per requested export.
+
+    Parameters
+    ----------
+    manifest
+        Versioned interface JSON.
+
+    Returns
+    -------
+    str
+        Type declarations paired with the loader.
+    """
+    text = ["export interface Compiled {"]
+    for name, entry in json.loads(manifest)["exports"].items():
+        inputs = _type(entry["inputs"])
+        result = _type(entry["outputs"])
+        text.append(
+            f'  bind<K extends keyof {inputs} = never>(name: "{name}", fixed?: Pick<{inputs}, K>): (args: Omit<{inputs}, K>) => {result};'
+        )
+    return "\n".join(
+        [
+            *text,
+            "}",
+            "export function instantiate(bytes: Uint8Array | ArrayBuffer): Promise<Compiled>;",
+            "",
+        ]
+    )

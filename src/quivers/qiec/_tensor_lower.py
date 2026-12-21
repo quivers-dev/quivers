@@ -23,6 +23,7 @@ from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
     Bind,
     Call,
+    CallAddress,
     Comprehension,
     Computation,
     FieldProjection,
@@ -547,6 +548,7 @@ class _Lower:
     """
 
     def __init__(self, module: QiecModule) -> None:
+        self.values_only = False
         self.bindings: list[_Expr] = []
         self.functions = {c.id: c for c in module.computations}
 
@@ -578,6 +580,14 @@ class _Lower:
             return self.value(c.value, env)
         if isinstance(c, Bind):
             if c.binder not in free_locals(c.then):
+                # A closed value export has no trace or address observer.
+                # Never discard a chained address or a resumption check.
+                if (
+                    self.values_only
+                    and isinstance(c.first, CallAddress)
+                    and c.first.previous is None
+                ):
+                    return self.computation(c.then, env, active)
                 # Evidence passing can leave a return of an already bound
                 # local at the end of a handler clause. Reading this local
                 # cannot fail. Keep refusing unused computed arguments.
@@ -680,6 +690,21 @@ class _Lower:
             return _point(v.name, shape, args)
         if isinstance(v, TensorKernel):
             args = tuple(self.value(t, env) for t in v.arguments)
+            if v.kernel in ("window", "concat_axis") and len(args) == 2:
+                a, b = args
+                options = {o.name: o.value for o in v.options}
+                if a.shape and options.get("axis") == -len(a.shape):
+                    shape = _shape(v.result_type)
+                    if v.kernel == "concat_axis" and set(options) == {"axis"}:
+                        return _Expr("concat_first", shape, (a, b))
+                    if (
+                        v.kernel == "window"
+                        and set(options) == {"axis", "length"}
+                        and b.op == "literal"
+                        and type(b.number) is int
+                        and 0 <= b.number <= a.shape[0] - shape[0]
+                    ):
+                        return _Expr("slice_first", shape, (a,), b.number)
             if v.kernel == "transpose" and not v.options and len(args[0].shape) == 2:
                 return _Expr("transpose", _shape(v.result_type), args)
             if v.kernel in (

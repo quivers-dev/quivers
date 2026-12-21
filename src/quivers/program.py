@@ -37,6 +37,7 @@ from quivers.structural.runtime import (
     host_result,
     structural_runtime_configuration,
 )
+from quivers.targets.artifact import Export, WasmArtifact
 
 
 class Program(nn.Module):
@@ -201,6 +202,39 @@ class Program(nn.Module):
             module, or ``qiec-run-computation`` for an unknown name.
         """
         return entry_point(self._checked_module(), name)
+
+    def compile_wasm(
+        self,
+        exports: str | Export | Sequence[str | Export],
+        *,
+        max_memory: int = 256 * 1024 * 1024,
+    ) -> WasmArtifact:
+        """Compile selected closed computations into one WebAssembly module.
+
+        Parameters
+        ----------
+        exports
+            Entry names or quivers.targets.wasm.Export specializations.
+        max_memory
+            Limit on linear memory in bytes.
+
+        Returns
+        -------
+        WasmArtifact
+            Validated binary, layout, browser loader and TypeScript interface.
+
+        Raises
+        ------
+        ValueError
+            A selected computation cannot run under the numerical profile.
+        ExecutionFailure
+            There is no checked program or a specialization is invalid.
+        ImportError
+            The optional wasm dependency is missing.
+        """
+        from quivers.targets.wasm import compile_wasm
+
+        return compile_wasm(self._checked_module(), exports, max_memory=max_memory)
 
     def compile_tensor(
         self, name: str, *, static_arguments: Sequence[str] = ()

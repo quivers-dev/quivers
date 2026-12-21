@@ -42,8 +42,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+wasm = ["wasmtime>=30"]
 arcweight = ["arcweight>=0.4"]
 dev = [
+    "wasmtime>=30",
     "pytest>=7.0",
     "jsonschema>=4.26",
     "roc-validator>=0.14",
@@ -193,5 +195,6 @@ reportRedeclaration = "warning"
 
 [dependency-groups]
 dev = [
+    "wasmtime>=30",
     "pytest>=9.0.3",
 ]
