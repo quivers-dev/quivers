@@ -12,32 +12,33 @@ fields retain the floating operand's dtype and device.
 """
 
 from __future__ import annotations
-from collections.abc import Callable
+
 import operator
+from collections.abc import Callable
 from typing import cast
 
 import torch
-from torch import fx
 
-from quivers.qiec._tensor_compile import (
-    TensorCompileError,
-    _Expr,
-    _Lower,
-    _emit,
+from quivers.qiec._tensor_compile import _guarded
+from quivers.qiec._tensor_contraction import _operands
+from quivers.qiec._tensor_lower import (
     _extent,
     _gather,
-    _guarded,
     _lift,
     _literal,
+    _Lower,
+    _parameter,
     _shape,
 )
-from quivers.qiec._tensor_contraction import _operands
+from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan
+from quivers.qiec._tensor_torch import emit
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.module import QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
-    Computation,
     Comprehension,
+    Computation,
     Gather,
     If,
     LiteralValue,
@@ -50,7 +51,6 @@ from quivers.qiec.terms import (
     Value,
 )
 from quivers.qiec.types import BOOL, INT, REAL, RecordType, TypeExpr
-from quivers.qiec.canonical import tensor_shape
 
 _INT64 = torch.iinfo(torch.int64)
 
@@ -105,81 +105,6 @@ _HOST = {
     "add_int": _add_int,
     "select_int": _choose,
 }
-
-
-def _write(
-    x: torch.Tensor, slot: int, value: torch.Tensor | int | bool, axis: int
-) -> torch.Tensor:
-    """Copy the selected source slice into a new tensor.
-
-    Parameters
-    ----------
-    x, slot, value, axis
-        Original tensor, index, replacement and indexed axis.
-
-    Returns
-    -------
-    torch.Tensor
-        An independent tensor, unchanged for an index outside the axis.
-    """
-    result = x.clone()
-    if 0 <= slot < x.shape[axis]:
-        if axis == 0:
-            result[slot] = value
-        else:
-            result[:, slot : slot + 1, :] = value
-    elif axis == 1 and isinstance(value, torch.Tensor):
-        # The original select evaluates both branches. An empty copy keeps
-        # its zero derivative for an unselected row, even if only the row
-        # requires gradients. Multiplying by zero could alter the result.
-        result[:, :0, :] = value[:, :0, :]
-    return result
-
-
-def emit_structure(
-    graph: fx.Graph, x: _Expr, args: tuple[fx.Node | float | int, ...]
-) -> fx.Node:
-    """Emit a product, host operation or immutable slice replacement.
-
-    Parameters
-    ----------
-    graph, x, args
-        Destination, checked expression and its emitted operands.
-
-    Returns
-    -------
-    fx.Node
-        The value in the generated function.
-
-    Raises
-    ------
-    TensorCompileError
-        An operation is outside the supported product fragment.
-    """
-    if x.op == "record":
-        return graph.call_function(
-            RuntimeRecord, (), {"labels": x.labels, "values": args}
-        )
-    if x.op == "structure:write":
-        return graph.call_function(_write, (*args, x.number))
-    if x.op == "structure:fill":
-        return graph.call_method("new_full", (args[0], x.shape, x.number))
-    if x.op == "structure:mask":
-        return graph.call_method("new_tensor", args, {"dtype": torch.bool})
-    if x.op == "structure:row":
-        return graph.call_method("unsqueeze", (args[0], 0))
-    if x.op.startswith("host:"):
-        name = x.op[5:]
-        if name == "add_int" and not _host(x):
-            return graph.call_function(operator.add, args)
-        if name == "not" and not _host(x):
-            return graph.call_function(torch.logical_not, args)
-        if name == "select_int" and not _host(x):
-            # A zero-dimensional tensor still requires a device read to
-            # decide a host choice, even though its shape is empty.
-            raise TensorCompileError("expected a host integer choice")
-        return graph.call_function(_HOST[name], args)
-    raise TensorCompileError("unsupported structured operation")
 
 
 def _host(x: _Expr) -> bool:
@@ -493,10 +418,12 @@ def prepare_record(
                 labels=tuple(f.label for f in t.row.fields),
             )
         if t == INT or t == BOOL:
-            metadata.append(_Expr("metadata", ()))
+            metadata.append(
+                _Expr("metadata", (), kind="integer" if t == INT else "truth")
+            )
             kinds.append(int if t == INT else bool)
             return metadata[-1]
-        tensors.append(_Expr("parameter", _shape(t)))
+        tensors.append(_parameter(t))
         types.append(t)
         return tensors[-1]
 
@@ -537,8 +464,10 @@ def prepare_record(
         except _Split as split:
             if len(path) >= 2:
                 raise TensorCompileError("too many host decisions") from None
-            condition = _emit(
-                inputs, split.args[0], reference=False, real_input=inputs.index(like)
+            condition = emit(
+                build_plan(inputs, split.args[0]),
+                reference=False,
+                real_input=inputs.index(like),
             )
             yes, no = build((*path, True)), build((*path, False))
 
@@ -562,17 +491,17 @@ def prepare_record(
             raise TensorCompileError("expected a record result")
         return cast(
             Callable[..., RuntimeRecord],
-            _emit(
-                inputs,
-                result,
+            emit(
+                build_plan(inputs, result, strict=tuple(lower.strict)),
                 reference=False,
-                strict=tuple(lower.strict),
                 real_input=inputs.index(like),
             ),
         )
 
     invoke = build(())
-    validate = _guarded(tuple(types), tuple(tensors), lambda *args: args[0])
+    validate = _guarded(
+        tuple(types), tuple(x.shape for x in tensors), lambda *args: args[0]
+    )
     plan = tuple(env.values())
 
     def checked(*args: object) -> RuntimeRecord:
