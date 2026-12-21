@@ -52,7 +52,8 @@ export async function manage(container, context) {
     const loading = hint("Reading records…");
     const banner = el("p", "", "qv-field-hint");
     banner.setAttribute("role", "status");
-    const bar = group(select, button("Refresh choices", () => open(select.value, subject, draftValues())));
+    const actionButton = (icon, label, click) => iconAction(button("", click), icon, label);
+    const bar = group(select, actionButton("refresh", "Refresh choices", () => open(select.value, subject, draftValues())));
     container.append(bar, banner, loading, stage);
     let subject, generation = 0, prior;
     const draftValues = () => stage.querySelector("form") ? values(stage.querySelector("form")) : {};
@@ -82,8 +83,12 @@ export async function manage(container, context) {
     const profileEdit = () => iconAction(link("", context.publisherRoute(did) + "&edit=profile"), "pencil", "Edit profile");
     const metadataEdit = (href, name) => iconAction(link("", href + "&edit=metadata"), "pencil", "Edit metadata for " + name);
     function home(host) {
-        host.append(group(jump("create"), jump("package", "", "Publish version"), jump("inbox"),
-            profileEdit()));
+        host.append(group(
+            actionButton("packagePlus", "Create a package", () => open("create")),
+            actionButton("upload", "Publish version", () => open("package")),
+            actionButton("inbox", "Review inbox", () => open("inbox")),
+            profileEdit(),
+        ));
         for (const [heading, items, workspace] of [["Packages", owned(packages), false], ["Workspaces", owned(workspaces), true]]) {
             host.append(el("h2", heading));
             if (!items.length) host.append(hint("No publications found."));
@@ -391,7 +396,7 @@ export async function manage(container, context) {
         } catch { banner.textContent = "Select a downloaded draft belonging to this account."; }
         upload.value = "";
     };
-    bar.append(button("Resume draft", resume), button("Import draft", () => upload.click()), upload);
+    bar.append(actionButton("resume", "Resume draft", resume), actionButton("import", "Import draft", () => upload.click()), upload);
     select.onchange = () => open(select.value);
     select.disabled = true;
     await loadOwner(context);

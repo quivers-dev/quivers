@@ -1998,6 +1998,33 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
     const panel = page.locator(".qv-manage");
     const action = panel.getByRole("combobox", { name: "Publishing action" });
     await expect(action).toBeEnabled();
+    for (const name of ["Refresh choices", "Resume draft", "Import draft", "Create a package", "Publish version", "Review inbox"]) {
+        const icon = panel.getByRole("button", { name, exact: true });
+        await expect(icon.locator("svg")).toBeVisible();
+        await expect(icon).toHaveAttribute("title", name);
+        await expect(icon).toHaveText("");
+    }
+    await panel.getByRole("button", { name: "Review inbox" }).click();
+    await expect(panel.getByRole("heading", { name: "Claims about your releases" })).toBeVisible();
+    await action.selectOption("home");
+    await panel.getByRole("button", { name: "Publish version" }).click();
+    await expect(panel.getByLabel("Full source commit")).toBeVisible();
+    await action.selectOption("home");
+    await panel.getByRole("button", { name: "Create a package" }).click();
+    await panel.getByLabel("Package name").fill("draft_example");
+    await panel.getByRole("button", { name: "Refresh choices" }).click();
+    await expect(panel.getByLabel("Package name")).toHaveValue("draft_example");
+    await panel.getByRole("button", { name: "Save draft in this tab" }).click();
+    await action.selectOption("home");
+    await panel.getByRole("button", { name: "Resume draft" }).click();
+    await expect(panel.getByLabel("Package name")).toHaveValue("draft_example");
+    const chooser = page.waitForEvent("filechooser");
+    await panel.getByRole("button", { name: "Import draft" }).click();
+    await (await chooser).setFiles({
+        name: "draft.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({ did: INDEX, action: "create", subject: "", data: { name: "imported_example" } })),
+    });
+    await expect(panel.getByLabel("Package name")).toHaveValue("imported_example");
     await action.selectOption("workspace");
     await panel.getByRole("combobox", {name: "Workspace", exact: true }).selectOption(network.records.grammarWorkspace.value.workspace.uri);
     await panel.getByLabel("Display name").fill("New grammars");

@@ -20,6 +20,12 @@ const icons = {
     tag: "M3 4a1 1 0 0 1 1-1h7l10 10-8 8L3 11Zm5 3.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0",
     download: "M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
     members: "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4m-6 4v-4h12v4",
+    refresh: "M20 7v5h-5m5 0a8 8 0 1 0-2 5",
+    resume: "M3 11a9 9 0 1 1 3 8m-3-8V5m0 6h6m3-4v5l3 2",
+    import: "M13 21h6V7l-4-4H7v5m8-5v4h4M3 14h11m-4-4 4 4-4 4",
+    packagePlus: "M17 9V6l-7-3-7 3v11l7 4 3-2M3 6l7 4 7-4m-7 4v11m7-9v8m-4-4h8",
+    upload: "M12 16V3m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
+    inbox: "M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5",
 };
 
 export function iconAction(control, icon, label) {
