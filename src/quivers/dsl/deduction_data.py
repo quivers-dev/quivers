@@ -27,19 +27,33 @@ tensor, record, variant, and indexed types.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import NoReturn
 
 from quivers.dsl.ast_nodes import (
     DataSlot,
     DeductionDataConstructor,
+    DeductionDataSlot,
     DeductionDataType,
     DeductionDecl,
     DeductionItemConstructor,
+    LexiconCategoryFixed,
+    ObjectEffectApply,
+    ObjectExpr,
+    ObjectProduct,
+    ObjectSlash,
     QiecFamilyDecl,
     QiecTypeApplication,
     QiecTypeBinder,
     QiecTypeExpr,
     QiecTypeName,
+    SequentRule,
     Statement,
+    TypeName,
+)
+from quivers.dsl.compiler._deduction_positions import (
+    is_pattern_variable,
+    pattern_arguments,
+    pattern_symbol,
 )
 
 #: The key of the ``Int`` field type.
@@ -420,7 +434,7 @@ def describe_data(
             f"slot {position} of item constructor {constructor.name!r}",
             (constructor.line, constructor.col),
         )
-    return deduction.with_(data=tuple(describer.described.values()))
+    return type_patterns(deduction.with_(data=tuple(describer.described.values())))
 
 
 def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, ...]:
@@ -445,6 +459,501 @@ def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, .
     )
 
 
+type _Kind = tuple[str, ...]
+"""A slot's kind in the data inference: ``("data", key)`` for a data type,
+``("plain",)`` for a position or an item."""
+
+_PLAIN: _Kind = ("plain",)
+
+
+def _data_kind(key: str) -> _Kind:
+    """The kind of a slot that holds values of a data type.
+
+    Parameters
+    ----------
+    key : str
+        The data type's key.
+
+    Returns
+    -------
+    tuple[str, ...]
+        ``("data", key)``.
+    """
+    return ("data", key)
+
+
+class _Typing:
+    """Infer which slots of a deduction's patterns hold data, and of which type.
+
+    The inference is the least fixed point of four clauses over the slots a
+    shared variable connects: a declared item constructor fixes each slot; a
+    data constructor written in a slot fixes the slot to its type and its
+    arguments to its field types; an atom, a declared item constructor or a
+    numeral fixes a plain slot; a variable gives every slot it fills one
+    kind. A slot no clause fixes is plain, as every slot was before data
+    slots existed.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        The deduction, with its data described.
+    """
+
+    def __init__(self, deduction: DeductionDecl) -> None:
+        self.deduction = deduction
+        self.types = {data.key: data for data in deduction.data}
+        self.items: dict[str, list[_Kind | None]] = {
+            constructor.name: [
+                _data_kind(slot_key(slot.type, (constructor.line, constructor.col)))
+                if isinstance(slot, DataSlot)
+                else _PLAIN
+                for slot in constructor.slots
+            ]
+            for constructor in deduction.item_constructors
+        }
+        self.declared = frozenset(self.items)
+        self.atoms = frozenset((*deduction.atoms, *deduction.binders))
+        self.owners: dict[str, list[str]] = {}
+        for data in deduction.data:
+            for constructor in data.constructors:
+                self.owners.setdefault(constructor.name, []).append(data.key)
+        self.changed = True
+
+    def fail(self, message: str, node: SequentRule | DeductionDecl) -> NoReturn:
+        """Refuse the deduction at a rule or at the declaration.
+
+        Parameters
+        ----------
+        message : str
+            What is wrong.
+        node : SequentRule | DeductionDecl
+            Where.
+
+        Raises
+        ------
+        DataTypeError
+            Always.
+        """
+        raise DataTypeError(
+            f"deduction {self.deduction.name!r}: {message}", node.line, node.col
+        )
+
+    def constructor(
+        self, key: str, name: str, node: SequentRule | DeductionDecl
+    ) -> DeductionDataConstructor:
+        """The constructor of a data type that a pattern names.
+
+        Parameters
+        ----------
+        key : str
+            The data type's key.
+        name : str
+            The name written.
+        node : SequentRule | DeductionDecl
+            Where, for diagnostics.
+
+        Returns
+        -------
+        DeductionDataConstructor
+            The constructor.
+
+        Raises
+        ------
+        DataTypeError
+            If the type has no constructor of that name.
+        """
+        for constructor in self.types[key].constructors:
+            if constructor.name == name:
+                return constructor
+        self.fail(
+            f"{name!r} is written where a {key} is expected, and {key} has no "
+            "constructor of that name",
+            node,
+        )
+
+    def unify(
+        self,
+        known: _Kind | None,
+        found: _Kind,
+        what: str,
+        node: SequentRule | DeductionDecl,
+    ) -> _Kind:
+        """Join a slot's kind with a new constraint.
+
+        Parameters
+        ----------
+        known : tuple[str, ...] | None
+            The kind so far, or ``None`` when nothing has fixed it.
+        found : tuple[str, ...]
+            The constraint.
+        what : str
+            The slot or variable, for diagnostics.
+        node : SequentRule | DeductionDecl
+            Where.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The kind.
+
+        Raises
+        ------
+        DataTypeError
+            If the two kinds differ.
+        """
+        if known is None:
+            self.changed = True
+            return found
+        if known != found:
+            self.fail(f"{what} holds both {_spell(known)} and {_spell(found)}", node)
+        return known
+
+    def walk(
+        self,
+        expr: ObjectExpr,
+        expected: _Kind | None,
+        variables: dict[str, _Kind | None],
+        node: SequentRule | DeductionDecl,
+    ) -> _Kind | None:
+        """Constrain the slots of one pattern written where a kind is expected.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The pattern.
+        expected : tuple[str, ...] | None
+            The kind of the slot it fills, or ``None`` when not yet known.
+        variables : dict[str, tuple[str, ...] | None]
+            The rule's variables' kinds, updated in place.
+        node : SequentRule | DeductionDecl
+            The rule, for diagnostics.
+
+        Returns
+        -------
+        tuple[str, ...] | None
+            The pattern's own kind, when it determines one.
+        """
+        if isinstance(expr, TypeName):
+            if expr.name.isdigit() or expr.name in self.atoms:
+                return _PLAIN
+            if expected is not None and expected[0] == "data":
+                if any(
+                    constructor.name == expr.name and not constructor.fields
+                    for constructor in self.types[expected[1]].constructors
+                ):
+                    return expected
+            if is_pattern_variable(expr, self.atoms):
+                known = variables.get(expr.name)
+                if expected is not None:
+                    variables[expr.name] = self.unify(
+                        known, expected, f"variable {expr.name!r}", node
+                    )
+                return variables.get(expr.name)
+            return _PLAIN
+        symbol = pattern_symbol(expr)
+        arguments = pattern_arguments(expr)
+        if symbol is None:
+            return _PLAIN
+        if expected is not None and expected[0] == "data":
+            if not isinstance(expr, ObjectEffectApply):
+                self.fail(
+                    f"a {expected[1]} is expected, and {symbol!r} builds an item",
+                    node,
+                )
+            constructor = self.constructor(expected[1], symbol, node)
+            self.arguments(constructor, arguments, variables, node)
+            return expected
+        if (
+            isinstance(expr, ObjectEffectApply)
+            and symbol not in self.declared
+            and symbol not in self.atoms
+            and symbol in self.owners
+        ):
+            owners = self.owners[symbol]
+            if len(owners) > 1:
+                self.fail(
+                    f"{symbol!r} is a constructor of {', '.join(owners)}, and the "
+                    "slot it fills does not say which",
+                    node,
+                )
+            constructor = self.constructor(owners[0], symbol, node)
+            self.arguments(constructor, arguments, variables, node)
+            return _data_kind(owners[0])
+        kinds = self.items.setdefault(symbol, [None] * len(arguments))
+        if len(kinds) < len(arguments):
+            kinds.extend([None] * (len(arguments) - len(kinds)))
+        for index, argument in enumerate(arguments):
+            found = self.walk(argument, kinds[index], variables, node)
+            if found is not None:
+                kinds[index] = self.unify(
+                    kinds[index], found, f"slot {index + 1} of {symbol!r}", node
+                )
+        return _PLAIN
+
+    def arguments(
+        self,
+        constructor: DeductionDataConstructor,
+        arguments: tuple[ObjectExpr, ...],
+        variables: dict[str, _Kind | None],
+        node: SequentRule | DeductionDecl,
+    ) -> None:
+        """Constrain the arguments of a data constructor by its field types.
+
+        Parameters
+        ----------
+        constructor : DeductionDataConstructor
+            The constructor.
+        arguments : tuple[ObjectExpr, ...]
+            Its arguments as written.
+        variables : dict[str, tuple[str, ...] | None]
+            The rule's variables' kinds.
+        node : SequentRule | DeductionDecl
+            The rule.
+
+        Raises
+        ------
+        DataTypeError
+            If the constructor is applied at the wrong arity, or an argument
+            has another kind than its field.
+        """
+        if len(arguments) != len(constructor.fields):
+            self.fail(
+                f"{constructor.name!r} takes {len(constructor.fields)} arguments "
+                f"and is applied to {len(arguments)}",
+                node,
+            )
+        for index, (argument, field) in enumerate(
+            zip(arguments, constructor.fields, strict=True), 1
+        ):
+            kind = _PLAIN if field == INT_KEY else _data_kind(field)
+            found = self.walk(argument, kind, variables, node)
+            if found is not None:
+                self.unify(
+                    kind,
+                    found,
+                    f"argument {index} of {constructor.name!r}",
+                    node,
+                )
+
+    def patterns(self) -> tuple[tuple[SequentRule | DeductionDecl, ObjectExpr], ...]:
+        """Every item pattern of the deduction, with the node that writes it.
+
+        Returns
+        -------
+        tuple[tuple[SequentRule | DeductionDecl, ObjectExpr], ...]
+            The premises and conclusion of each rule, then each fixed
+            lexical category.
+        """
+        found: list[tuple[SequentRule | DeductionDecl, ObjectExpr]] = []
+        for rule in self.deduction.rules:
+            found.extend((rule, premise) for premise in rule.premises)
+            found.append((rule, rule.conclusion))
+        for entry in self.deduction.lexicon:
+            if isinstance(entry.category, LexiconCategoryFixed):
+                found.append((self.deduction, entry.category.category))
+        return tuple(found)
+
+    def solve(self) -> dict[int, dict[str, _Kind | None]]:
+        """Run the inference to its fixed point.
+
+        Returns
+        -------
+        dict[int, dict[str, tuple[str, ...] | None]]
+            The kinds of each pattern group's variables, keyed by the
+            identity of the rule or declaration that writes the patterns.
+        """
+        scopes: dict[int, dict[str, _Kind | None]] = {}
+        while self.changed:
+            self.changed = False
+            for node, pattern in self.patterns():
+                variables = scopes.setdefault(id(node), {})
+                self.walk(pattern, _PLAIN, variables, node)
+        return scopes
+
+
+def _spell(kind: _Kind) -> str:
+    """Name a kind in a diagnostic.
+
+    Parameters
+    ----------
+    kind : tuple[str, ...]
+        The kind.
+
+    Returns
+    -------
+    str
+        ``a value of KEY`` or ``a position or an item``.
+    """
+    return f"a value of {kind[1]}" if kind[0] == "data" else "a position or an item"
+
+
+class _Labeler:
+    """Rewrite the data constructors of a deduction's patterns to their labels.
+
+    Parameters
+    ----------
+    typing : _Typing
+        The solved inference.
+    """
+
+    def __init__(self, typing: _Typing) -> None:
+        self.typing = typing
+
+    def rewrite(self, expr: ObjectExpr, expected: _Kind | None) -> ObjectExpr:
+        """Rewrite one pattern filling a slot of a known kind.
+
+        Parameters
+        ----------
+        expr : ObjectExpr
+            The pattern.
+        expected : tuple[str, ...] | None
+            The kind of the slot it fills.
+
+        Returns
+        -------
+        ObjectExpr
+            The pattern with every data constructor spelled by its label,
+            a nullary one as an application to no arguments.
+        """
+        typing = self.typing
+        if isinstance(expr, TypeName):
+            if (
+                expected is not None
+                and expected[0] == "data"
+                and expr.name not in typing.atoms
+                and any(
+                    constructor.name == expr.name and not constructor.fields
+                    for constructor in typing.types[expected[1]].constructors
+                )
+            ):
+                return ObjectEffectApply(
+                    effect=data_label(expected[1], expr.name),
+                    args=(),
+                    line=expr.line,
+                    col=expr.col,
+                )
+            return expr
+        symbol = pattern_symbol(expr)
+        if symbol is None:
+            return expr
+        arguments = pattern_arguments(expr)
+        if isinstance(expr, ObjectEffectApply) and (
+            (expected is not None and expected[0] == "data")
+            or (
+                symbol not in typing.declared
+                and symbol not in typing.atoms
+                and symbol in typing.owners
+            )
+        ):
+            key = (
+                expected[1]
+                if expected is not None and expected[0] == "data"
+                else typing.owners[symbol][0]
+            )
+            constructor = next(
+                item for item in typing.types[key].constructors if item.name == symbol
+            )
+            return ObjectEffectApply(
+                effect=data_label(key, symbol),
+                args=tuple(
+                    self.rewrite(
+                        argument, _PLAIN if field == INT_KEY else _data_kind(field)
+                    )
+                    for argument, field in zip(
+                        arguments, constructor.fields, strict=True
+                    )
+                ),
+                line=expr.line,
+                col=expr.col,
+            )
+        kinds = typing.items.get(symbol, [])
+        rewritten = tuple(
+            self.rewrite(argument, kinds[index] if index < len(kinds) else None)
+            for index, argument in enumerate(arguments)
+        )
+        if isinstance(expr, ObjectEffectApply):
+            return expr.with_(args=rewritten)
+        if isinstance(expr, ObjectSlash):
+            return expr.with_(result=rewritten[0], argument=rewritten[1])
+        if isinstance(expr, ObjectProduct):
+            return expr.with_(components=rewritten)
+        return expr
+
+
+def _resolved_slots(typing: _Typing) -> tuple[DeductionDataSlot, ...]:
+    """The data slots of every item symbol, declared or implicit.
+
+    Parameters
+    ----------
+    typing : _Typing
+        The solved inference.
+
+    Returns
+    -------
+    tuple[DeductionDataSlot, ...]
+        One entry per slot that holds data, in symbol then slot order.
+    """
+    return tuple(
+        DeductionDataSlot(symbol=symbol, slot=index, key=kind[1])
+        for symbol, kinds in typing.items.items()
+        for index, kind in enumerate(kinds)
+        if kind is not None and kind[0] == "data"
+    )
+
+
+def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
+    """Fix which slots hold data and spell data constructors by their labels.
+
+    Parameters
+    ----------
+    deduction : DeductionDecl
+        A deduction whose data types `describe_data` has described.
+
+    Returns
+    -------
+    DeductionDecl
+        The deduction with each rule and fixed lexical category rewritten so
+        that a data constructor is applied under its label, and with
+        ``data_slots`` recording every item slot, declared or implicit, that
+        holds a value of a data type; the deduction itself when it has no
+        data.
+
+    Raises
+    ------
+    DataTypeError
+        If a slot or a variable holds two kinds, a data constructor is
+        applied at the wrong arity or names no constructor of the type its
+        slot holds, or a constructor name is ambiguous between two types.
+    """
+    if not deduction.data:
+        return deduction
+    typing = _Typing(deduction)
+    typing.solve()
+    labeler = _Labeler(typing)
+    rules = tuple(
+        rule.with_(
+            premises=tuple(
+                labeler.rewrite(premise, _PLAIN) for premise in rule.premises
+            ),
+            conclusion=labeler.rewrite(rule.conclusion, _PLAIN),
+        )
+        for rule in deduction.rules
+    )
+    lexicon = tuple(
+        entry.with_(
+            category=entry.category.with_(
+                category=labeler.rewrite(entry.category.category, _PLAIN)
+            )
+        )
+        if isinstance(entry.category, LexiconCategoryFixed)
+        else entry
+        for entry in deduction.lexicon
+    )
+    return deduction.with_(
+        rules=rules, lexicon=lexicon, data_slots=_resolved_slots(typing)
+    )
+
+
 __all__ = [
     "INT_KEY",
     "LABEL_SEPARATOR",
@@ -454,4 +963,5 @@ __all__ = [
     "slot_data_keys",
     "slot_key",
     "type_key",
+    "type_patterns",
 ]

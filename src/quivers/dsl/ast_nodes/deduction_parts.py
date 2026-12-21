@@ -183,6 +183,24 @@ class DeductionDataType(dx.Model):
     constructors: tuple[DeductionDataConstructor, ...] = ()
 
 
+class DeductionDataSlot(dx.Model):
+    """An item slot, declared or implicit, that holds a value of a data type.
+
+    Parameters
+    ----------
+    symbol
+        The item symbol.
+    slot
+        The slot's index, from zero.
+    key
+        The key of the data type it holds.
+    """
+
+    symbol: str
+    slot: int
+    key: str
+
+
 class DeductionExtension(dx.Model):
     """One entry of an ``extends`` line: a signature and its restriction.
 
@@ -395,6 +413,7 @@ __all__ = [
     "DeductionCore",
     "DeductionStructure",
     "DeductionDataConstructor",
+    "DeductionDataSlot",
     "DeductionDataType",
     "DeductionExtension",
     "DeductionItemConstructor",
