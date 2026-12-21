@@ -28,9 +28,10 @@ from quivers.qiec.entries import (
     entry_points,
     invoke_entry,
 )
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
 from quivers.qiec.execution import ExecutionDiagnostic, ExecutionFailure
 from quivers.qiec.module import QiecModule
+from quivers.qiec.numbers import NumberDomain
 from quivers.structural.runtime import (
     host_arguments,
     host_result,
@@ -203,7 +204,7 @@ class Program(nn.Module):
 
     def compile_tensor(
         self, name: str, *, static_arguments: Sequence[str] = ()
-    ) -> Callable[..., torch.Tensor]:
+    ) -> Callable[..., torch.Tensor | RuntimeRecord]:
         """Compile a pure tensor computation for repeated PyTorch calls.
 
         Parameters
@@ -216,11 +217,13 @@ class Program(nn.Module):
 
         Returns
         -------
-        Callable[..., torch.Tensor]
+        Callable[..., torch.Tensor | RuntimeRecord]
             A positional tensor function in declaration order. The caller
             provides tensors of the specialized shapes and kinds. All Real
             tensors must use one floating dtype on one device. The function
-            returns a tensor with its native autograd graph. Use finite
+            returns a tensor or closed RuntimeRecord with native autograd.
+            Record computations can also take RuntimeRecord arguments and
+            Python integer and Boolean metadata. Use finite
             inputs and finite intermediate scores. Fused operations may
             round differently from the reference machine.
 
@@ -244,6 +247,7 @@ class Program(nn.Module):
         static_arguments: Sequence[str] = (),
         fuel: int | None = None,
         seed: int | None = None,
+        numbers: NumberDomain | None = None,
     ) -> EntryRun:
         """Invoke an entry point on the reference machine.
 
@@ -274,6 +278,11 @@ class Program(nn.Module):
             A step budget for the run.
         seed : int | None
             A seed for the reference generator the run draws with.
+        numbers : NumberDomain | None
+            Numeric domain of a computation. The default uses float64 on
+            the CPU with source arithmetic. With ``NumberDomain(fused=True)``,
+            eligible pure regions may use fused PyTorch kernels. A change
+            in rounding may change subsequent decisions.
 
         Returns
         -------
@@ -298,8 +307,10 @@ class Program(nn.Module):
             runtime=structural_runtime_configuration(module, self),
             fuel=fuel,
             seed=seed,
+            numbers=numbers,
         )
-        return run.with_(value=host_result(module, self, run.value))
+        value = host_result(module, self, run.value)
+        return run if value is run.value else run.with_(value=value)
 
     @property
     def morphism(self) -> Morphism | ContinuousMorphism | nn.Module | None:

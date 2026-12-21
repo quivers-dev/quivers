@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import weakref
+from functools import lru_cache
 from fractions import Fraction
 from collections.abc import Mapping, Sequence
 from typing import Literal, NoReturn, cast
@@ -25,7 +26,12 @@ import torch
 
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
+from quivers._positions import evaluating
 from quivers.qiec.execution import (
+    _DEFAULT_NUMBERS,
+    _TensorEntry,
+    _TENSOR_ENTRIES,
+    _tensor_compile,
     ExecutionDiagnostic,
     ExecutionFailure,
     ExecutionResult,
@@ -37,6 +43,8 @@ from quivers.qiec.execution import (
     run_named,
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
+from quivers.qiec.axes import named_dimensions
+from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.builtins import RANDOM_SAMPLE
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.effects import (
@@ -569,6 +577,72 @@ def _with_draw_handler(runtime: RuntimeConfiguration) -> RuntimeConfiguration | 
     return None
 
 
+_PASSIVE_RUNS: weakref.WeakKeyDictionary[
+    QiecModule, dict[str, tuple[_TensorEntry, EntryRun]]
+] = weakref.WeakKeyDictionary()
+
+
+def _repeat_run(
+    module: QiecModule,
+    arguments: tuple[HostValue, ...],
+    numbers: NumberDomain,
+    entry: _TensorEntry,
+    template: EntryRun,
+) -> EntryRun | None:
+    """Reuse a validated entry layout for a passive positional invocation.
+
+    Parameters
+    ----------
+    module
+        Checked module.
+    arguments
+        Unconverted positional arguments.
+    numbers
+        Numeric policy for this invocation.
+    entry
+        Checked input positions and result validator.
+    template
+        A previous checked result stripped of tensor values.
+
+    Returns
+    -------
+    EntryRun or None
+        A fresh result, or None to retain full alignment and diagnostics.
+    """
+    if (
+        len(arguments) != len(entry.selected.parameters)
+        or type(numbers) is not NumberDomain
+        or numbers.is_exact
+        or evaluating()
+        or not _tensor_compile._eligible(numbers)
+    ):
+        return None
+    # The kernel guard checks every shape, element kind, and common device.
+    # The public boundary additionally fixes the domain of its real inputs,
+    # and must never bypass a caller's labeled coordinates.
+    for arg in arguments:
+        if (
+            type(arg) is not torch.Tensor
+            and type(arg) is not torch.nn.Parameter
+            or hasattr(arg, "dims")
+            or hasattr(arg, "columns")
+        ):
+            return None
+    real = cast(torch.Tensor, arguments[entry.real])
+    if real.dtype != numbers.real_dtype or real.device != numbers.torch_device:
+        return None
+    plan = _tensor_compile._region(weakref.ref(module), entry.body, numbers.fused)
+    if plan is None:
+        return None
+    try:
+        value = plan[1](*entry.order(arguments))
+    except ValueError, ArithmeticError, TypeError, RuntimeError, IndexError:
+        return None
+    if entry.validate(value) is False:
+        return None
+    return template.rebound(value=value, result=template.result.rebound(value=value))
+
+
 def invoke_entry(
     module: QiecModule,
     name: str,
@@ -646,6 +720,28 @@ def invoke_entry(
         module with typed holes, and the codes of
         [`run_named`][quivers.qiec.execution.run_named] for the run.
     """
+    passive = (
+        runtime is not None
+        and type(runtime) is RuntimeConfiguration
+        and not runtime.providers
+        and len(runtime.selections) == 1
+        and type(runtime.selections[0]) is RuntimeSelection
+        and runtime.selections[0].provider == "core"
+        and not runtime.selections[0].options
+        and data is None
+        and sites is None
+        and not static_arguments
+        and observer is None
+        and seed is None
+        and fuel is None
+        and type(arguments) is tuple
+    )
+    if passive and (template := _PASSIVE_RUNS.get(module, {}).get(name)) is not None:
+        repeated = _repeat_run(
+            module, tuple(arguments), numbers or _DEFAULT_NUMBERS, *template
+        )
+        if repeated is not None:
+            return repeated
     entry = entry_point(module, name)
     if seed is not None:
         seed_reference_rng(seed)
@@ -685,12 +781,24 @@ def invoke_entry(
         )
         if target_name != name:
             result = result.with_(computation=name)
-        return EntryRun(
+        run = EntryRun(
             entry=entry,
             value=result.value,
             log_joint=None,
             result=result,
         )
+        if (
+            passive
+            and target is module
+            and (cached := _TENSOR_ENTRIES.get(module, {}).get(name)) is not None
+            and cached.trace is result.trace
+            and _positional_parameters(cached.selected)
+        ):
+            _PASSIVE_RUNS.setdefault(module, {})[name] = (
+                cached,
+                run.rebound(value=None, result=result.rebound(value=None)),
+            )
+        return run
     if numbers is not None and numbers.is_exact:
         _refuse(
             name,
@@ -860,6 +968,27 @@ def computation_statics(
         ) from error
 
 
+@lru_cache(maxsize=128)
+def _positional_parameters(computation: NamedComputation) -> bool:
+    """Determine whether this entry accepts ordinary positional tensors.
+
+    Parameters
+    ----------
+    computation
+        Named entry before specialization.
+
+    Returns
+    -------
+    bool
+        False if any parameter needs labeled coordinates.
+    """
+    return not any(
+        named_dimensions(shape[1])
+        for p in computation.parameters
+        if (shape := tensor_shape(p.type)) is not None
+    )
+
+
 def aligned_arguments(
     module: QiecModule, name: str, arguments: Sequence[HostValue]
 ) -> tuple[HostValue, ...]:
@@ -891,6 +1020,20 @@ def aligned_arguments(
     )
     if computation is None:
         return tuple(arguments)
+    # Avoid inspecting the full labeled-array and table protocols on every
+    # tensor. Keep the full checks for user-attached labels and subclasses.
+    if (
+        type(arguments) is tuple
+        and arguments
+        and all(
+            type(x) in (torch.Tensor, torch.nn.Parameter)
+            and not hasattr(x, "dims")
+            and not hasattr(x, "columns")
+            for x in arguments
+        )
+        and _positional_parameters(computation)
+    ):
+        return arguments
     declarations = ModuleDeclarations(module)
     try:
         return tuple(

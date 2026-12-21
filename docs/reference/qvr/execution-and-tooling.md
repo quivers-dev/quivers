@@ -229,6 +229,26 @@ instance, a traversal computes its attention scores separately for each
 head. An unsupported region leaves its subcomputations eligible for
 compilation.
 
+By default, automatic compilation preserves the order of floating point
+operations. If you can tolerate a change in rounding, pass a number
+domain that permits fusion. For instance, given a computation that
+updates a cache under a handler, you can write
+
+```python
+from quivers.qiec import NumberDomain
+
+domain = NumberDomain(real="float32", fused=True)
+step = model.run("decode", *inputs, numbers=domain)
+```
+
+This choice applies to eligible pure tensor regions in the invocation.
+The machine continues to run the handler. Use finite inputs and intermediate
+scores. A difference in the last bit of a score can affect a comparison
+and thus which operations the handler sees. Leave fusion off if your
+program relies on those decisions or on higher derivatives of an
+operation whose fused kernel implements only first derivatives. Exact
+rational arithmetic precludes fusion.
+
 For a pure computation called repeatedly from Python, you can also
 specialize its static arguments once
 with [`Program.compile_tensor`][quivers.program.Program.compile_tensor].
@@ -268,7 +288,21 @@ attention, including a guarded masked normalization that returns zero on
 an empty row. Use finite inputs and intermediate scores. Evaluation order
 and floating point rounding may differ from the reference machine.
 
-The explicit entry must have positive static extents and return a single tensor.
+The explicit entry must have positive static extents. It can return a
+tensor or a closed record. For a record result, the inputs can themselves
+include closed records and scalar `Int` or `Bool` metadata. For instance,
+one invocation of a decoder can return its next state as a field of a
+`RuntimeRecord`. Pass that state directly to the next invocation. Field
+labels must match the declaration. An integer cursor is a signed 64-bit
+value. A compiled call keeps this cursor on the host. A call through
+`Program.run` represents it as a scalar tensor. The prepared call accepts
+either a Python integer or a scalar CPU tensor of the corresponding type.
+
+In a record computation the compiler can specialize up to two successive
+decisions on host metadata along each execution path. It declines to
+read a tensor to choose a branch. A launch thus need not synchronize an
+accelerator to decide which continuation to run.
+
 Unsupported computations raise `ValueError` during preparation. Use
 [`Program.run`][quivers.program.Program.run] for effect handlers, traces,
 exact arithmetic and other computations outside this fragment.

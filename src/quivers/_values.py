@@ -571,20 +571,35 @@ def _direct_plan(model_cls: type[dx.Model]) -> _DirectPlan | None:
 
 
 @cache
-def _rebindable_refusals(model_cls: type[dx.Model]) -> frozenset[str]:
-    """The fields of a model class that `ValueModel.rebound` cannot replace.
+def _rebindable_fields(model_cls: type[dx.Model]) -> frozenset[str]:
+    """Find the identity fields a validated instance can rebind.
 
     Parameters
     ----------
-    model_cls : type[dx.Model]
+    model_cls
         The model class.
 
     Returns
     -------
     frozenset[str]
-        The fields compared by value, which construction freezes.
+        Opaque fields compared by identity. Encoded fields retain their
+        original storage. As for direct construction, exclude models with
+        indexes, derived state or custom validation protocols.
     """
-    return frozenset(name for name, _ in _value_fields(model_cls))
+    specs = model_cls.__field_specs__
+    if (
+        any("IndexedBy" in spec.extras for spec in specs.values())
+        or model_cls.__class_axioms__
+        or model_cls.__computed_fields__
+        or model_cls.__derived_field_names__
+        or model_cls.__model_config__ != dx.Model.__model_config__
+        or model_cls._validate_instance is not dx.Model._validate_instance
+    ):
+        return frozenset()
+    by_value = {name for name, _ in _value_fields(model_cls)}
+    return frozenset(
+        name for name, spec in specs.items() if spec.is_opaque and name not in by_value
+    )
 
 
 class ValueModel(dx.Model):
@@ -683,19 +698,14 @@ class ValueModel(dx.Model):
         Raises
         ------
         TypeError
-            If the class has an encoded field, or a replaced field is not
-            an opaque field compared by identity.
+            If the class has derived state or a replaced field is not an
+            opaque field compared by identity.
         """
         cls = type(self)
         declared = cast("type[dx.Model]", cls)
-        plan = _direct_plan(declared)
-        if plan is None:
-            raise TypeError(
-                f"{cls.__name__} has fields didactic encodes; build it, do not rebind it"
-            )
-        by_value = _rebindable_refusals(declared)
+        allowed = _rebindable_fields(declared)
         for name in changes:
-            if name not in plan.names or name in by_value:
+            if name not in allowed:
                 raise TypeError(
                     f"{cls.__name__}.{name} is not an opaque field compared by "
                     "identity, so it cannot be rebound without validation"
@@ -705,10 +715,10 @@ class ValueModel(dx.Model):
         )
         fields = {**held, **changes}
         model = object.__new__(cls)
-        object.__setattr__(model, "_storage", plan.storage)
+        object.__setattr__(model, "_storage", object.__getattribute__(self, "_storage"))
         object.__setattr__(model, "_derived_cache", {})
         object.__setattr__(model, "_opaque_storage", fields)
-        # Every field is opaque, so each read answers the object held, which
+        # Each opaque read answers the object held, which
         # `__getattr__` would keep in the instance dictionary on first read.
         model.__dict__.update(fields)
         return model

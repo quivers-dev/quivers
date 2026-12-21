@@ -3,6 +3,7 @@
 import gc
 import weakref
 
+import didactic.api as dx
 import pytest
 import torch
 
@@ -54,6 +55,65 @@ def test_compiled_reuse_and_vjps(model, banks, width):
     compare(f, lambda *xs: reference(dict(zip(t, xs, strict=True))), t.values())
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("rows, columns", [(16, 16), (7, 32), (8, 12), (1, 512)])
+def test_masked_heads_keep_separate_products(rows, columns, dtype):
+    rng = torch.Generator().manual_seed(7789)
+    q, k, v = [
+        torch.randn(4, n, 13, dtype=dtype, generator=rng, requires_grad=True)
+        for n in (rows, columns, columns)
+    ]
+    keep = torch.rand(rows, columns, generator=rng) > 0.3
+    if rows > 1:
+        keep[0] = False
+    original = torch.get_num_threads()
+    try:
+        torch.set_num_threads(1)
+        actual = _tensor_compile._attention(q, k, v, keep)
+        expected = torch.stack(
+            [
+                _tensor_compile._attention(a, b, c, keep)
+                for a, b, c in zip(q, k, v, strict=True)
+            ]
+        )
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+        def derivatives(y):
+            first = torch.autograd.grad(y.square().sum(), (q, k, v), create_graph=True)
+            second = torch.autograd.grad(sum(x.sum() for x in first), (q, k, v))
+            return first, second
+
+        torch.testing.assert_close(
+            derivatives(actual), derivatives(expected), rtol=0, atol=0
+        )
+    finally:
+        torch.set_num_threads(original)
+
+
+def test_mapped_block_keeps_batch_distinct_from_banks():
+    program = loads(
+        SOURCE
+        + """
+define many[m : Nat](x : Real[Fin m,Fin 5,Fin 7], q : Real[Fin 4,Fin 7,Fin 3], key : Real[Fin 2,Fin 7,Fin 3], val : Real[Fin 2,Fin 7,Fin 3], out : Real[Fin 4,Fin 3,Fin 7], ix : Int[Fin 4], mask : Bool[Fin 5,Fin 5], a : Real[Fin 7], b : Real[Fin 7], up : Real[Fin 7,Fin 9], down : Real[Fin 9,Fin 7]) : Real[Fin m,Fin 5,Fin 7] !{} =
+    let ids = for i : Fin m. i
+    traverse(ids, i -> transform(x[i],q,key,val,out,ix,mask,a,b,up,down))
+"""
+    )
+    _, t = case(5, 7, 4, 2, 3, 9)
+    t["x"] = torch.stack([t["x"], t["x"].flip(0), -t["x"]])
+    t["mask"][1] = False
+    f = program.compile_tensor("many", static_arguments=("m=3",))
+
+    def direct(x, *rest):
+        return torch.stack(
+            [reference(dict(zip(t, (row, *rest), strict=True))) for row in x]
+        )
+
+    compare(f, direct, t.values())
+    t["ix"][2:] = 0
+    compare(f, direct, t.values())
+
+
 def test_dynamic_indices_and_shapes(model):
     spec, t = case(4, 7, 4, 2, 3, 8)
     f = model.compile_tensor("transform", static_arguments=spec)
@@ -80,6 +140,46 @@ def test_fully_masked_normalization(model):
     y = f(x, keep)
     torch.testing.assert_close(y, x.new_tensor([[0.0, 0.5, 0.5], [0.0, 0.0, 0.0]]))
     torch.testing.assert_close(torch.autograd.grad(y.sum(), x)[0], torch.zeros_like(x))
+
+
+@pytest.mark.parametrize("anomaly", [False, True])
+def test_smallest_finite_visible_logit_and_empty_gradient(model, anomaly):
+    f = model.compile_tensor("probabilities", static_arguments=("a=2", "b=3"))
+    x = torch.full((2, 3), torch.finfo(torch.float64).min, dtype=torch.float64)
+    x.requires_grad_()
+    keep = torch.tensor([[True, False, True], [False, False, False]])
+    with torch.autograd.set_detect_anomaly(anomaly):
+        y = f(x, keep)
+        torch.testing.assert_close(y, x.new_tensor([[0.5, 0, 0.5], [0, 0, 0]]))
+        grad = torch.autograd.grad(y[:, 0].sum(), x)[0]
+        torch.testing.assert_close(grad, x.new_tensor([[0.25, 0, -0.25], [0, 0, 0]]))
+
+
+def test_revalidate_after_warmup():
+    program = loads("""
+define add(x : Real[Fin 4], y : Real[Fin 4]) : Real[Fin 4] !{} =
+    return x + y
+""")
+    f = program.compile_tensor("add")
+    x, y = torch.ones(4), torch.zeros(4)
+    for _ in range(2):
+        torch.testing.assert_close(f(x, y), x)
+    y.add_(3)
+    torch.testing.assert_close(f(x, y), x + 3)
+    with pytest.raises(ValueError):
+        f(x, y[:1])  # broadcastable but outside the specialized type
+    with pytest.raises(ValueError):
+        f(x, y.double())
+    with pytest.raises(TypeError):
+        f(x, None)
+    with pytest.raises(TypeError):
+        f(x, y.to_sparse())
+    with pytest.raises(ValueError):
+        f(x, y.to("meta"))
+    torch.testing.assert_close(f(y, y), 2 * y)
+    x.requires_grad_()
+    torch.testing.assert_close(torch.autograd.grad(f(x, x).sum(), x)[0], 2 * x)
+    torch.testing.assert_close(f(y.double(), x.double()), (x + y).double())
 
 
 def test_plain_softmax_and_nonstandard_scale():
@@ -143,6 +243,22 @@ def test_real_argument_contract(model):
     data["x"] = data["x"].long()
     with pytest.raises(TypeError):
         f(*data.values())
+
+
+def test_aligned_token_scores():
+    p = loads("""
+define aligned(x : Real[Fin 4, Fin 5], target : Int[Fin 4]) : Real[Fin 4] !{} =
+    let logp = log_softmax(x, axis=1)
+    return for i : Fin 4. logp[i,target[i]]
+""")
+    f = p.compile_tensor("aligned")
+    x = torch.randn(5, 4, dtype=torch.float64).mT
+    target = torch.tensor([0, 4, 2, 2])
+    compare(f, lambda *xs: p.run("aligned", *xs).value, (x, target))
+    for bad in (-1, 5):
+        target[2] = bad
+        with pytest.raises((IndexError, RuntimeError)):
+            f(x, target)
 
 
 def test_factor_projection_across_a_call():
@@ -323,14 +439,17 @@ def test_automatic_region_inside_resuming_handler(monkeypatch):
         torch.testing.assert_close(vjp(actual), vjp(control), rtol=1e-9, atol=1e-10)
 
 
-def test_automatic_cache_releases_checked_module():
+@pytest.mark.parametrize("fused", [False, True])
+def test_automatic_cache_releases_checked_module(fused):
     model = loads("""
 define twice(x : Real[Fin 3]) : Real[Fin 3] !{} =
     return for i : Fin 3. x[i] + x[i]
 """)
     ref = weakref.ref(model.qiec)
     x = torch.arange(3, dtype=torch.float64, requires_grad=True)
-    result = model.run("twice", x).value
+    numbers = NumberDomain(fused=fused)
+    model.run("twice", x, numbers=numbers)
+    result = model.run("twice", x, numbers=numbers).value
     del model
     gc.collect()
     assert ref() is None
@@ -387,3 +506,79 @@ define ratio(x : Real[Fin 3], d : Real[Fin 3]) : Real[Fin 3] !{} =
     assert seen
     with pytest.raises(ExecutionFailure, match="steps"):
         model.run("ratio", x, x, fuel=0)
+
+
+def test_fused_numeric_domain_inside_handler(monkeypatch):
+    model = loads(SOURCE + STATE)
+    _, data = case(5, 7, 4, 2, 3, 9)
+    data["mask"][3] = False
+    inputs = [x.detach().requires_grad_(x.is_floating_point()) for x in data.values()]
+    leaves = tuple(x for x in inputs if x.requires_grad)
+    calls = []
+    emit = _tensor_compile._emit
+
+    def record(*args, **kwargs):
+        calls.append(kwargs["reference"])
+        return emit(*args, **kwargs)
+
+    _tensor_compile._region.cache_clear()
+    monkeypatch.setattr(_tensor_compile, "_emit", record)
+    ordinary = model.run("outer", *inputs, fuel=100000)
+    assert not calls
+    fast = model.run("outer", *inputs, numbers=NumberDomain(fused=True))
+    assert False in calls
+    standard = model.run("outer", *inputs)
+    assert True in calls
+    assert trace(ordinary) == trace(fast) == trace(standard)
+    torch.testing.assert_close(standard.value, ordinary.value, rtol=0, atol=0)
+    torch.testing.assert_close(fast.value, ordinary.value, rtol=1e-9, atol=1e-10)
+    vector = torch.randn_like(fast.value)
+    torch.testing.assert_close(
+        torch.autograd.grad(fast.value, leaves, vector),
+        torch.autograd.grad(ordinary.value, leaves, vector),
+        rtol=1e-9,
+        atol=1e-10,
+    )
+
+
+def test_no_floating_fusion_for_rationals():
+    with pytest.raises(dx.ValidationError, match="floating point"):
+        NumberDomain(real="rational", fused=True)
+
+
+def test_ignore_only_bound_variable_returns():
+    p = loads("""
+define root(x : Real[Fin 2]) : Real[Fin 2] !{} =
+    return for i : Fin 2. sqrt(x[i])
+define used(x : Real[Fin 2]) : Real[Fin 2] !{} =
+    let unused = x
+    return x + x
+define checked(x : Real[Fin 2]) : Real[Fin 2] !{} =
+    let unused <- root(x)
+    return x + x
+""")
+    x = torch.ones(2)
+    torch.testing.assert_close(p.compile_tensor("used")(x), x + x)
+    with pytest.raises(TensorCompileError, match="unused strict binding"):
+        p.compile_tensor("checked")
+
+
+@pytest.mark.parametrize(
+    ("rows", "width", "block", "expand"),
+    [(16, 64, 16, True), (64, 256, 64, False), (65, 8, 64, False)],
+)
+def test_materialized_input_adjoint_bound(rows, width, block, expand):
+    expr = _tensor_compile._Expr
+    x = expr("parameter", (rows, width))
+    w = expr("parameter", (4, width, block))
+    product = expr("matmul", (4, rows, block), (x, w))
+    kernel = _tensor_compile._emit((x, w), product, reference=False, real_input=0)
+    assert any(n.target == "expand" for n in kernel.__self__.graph.nodes) is expand
+    compare(
+        kernel,
+        lambda a, b: a @ b,
+        (
+            torch.randn(rows, width, dtype=torch.float64),
+            torch.randn(4, width, block, dtype=torch.float64),
+        ),
+    )

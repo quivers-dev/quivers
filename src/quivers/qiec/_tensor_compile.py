@@ -49,7 +49,16 @@ from quivers.qiec.terms import (
     Value,
     Var,
 )
-from quivers.qiec.types import BOOL, INT, REAL, IndexLiteral, IndexTerm, TypeExpr
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    IndexLiteral,
+    IndexTerm,
+    RecordType,
+    TypeExpr,
+)
+from quivers.qiec.evaluator import RuntimeRecord
 
 
 class TensorCompileError(ValueError):
@@ -447,6 +456,8 @@ _POINTWISE = {
     "gt_real": operator.gt,
     "sqrt": _sqrt,
     "exp": torch.exp,
+    "softplus": F.softplus,
+    "sigmoid": torch.sigmoid,
     "relu": torch.relu,
     "neg_real": operator.neg,
 }
@@ -473,46 +484,112 @@ def _lift(axis: _Expr, body: _Expr) -> _Expr:
         The mapping cannot be vectorized safely.
     """
     n = int(axis.number)
-    shape = (n, *body.shape)
-    if not body.uses(axis):
-        raise TensorCompileError("a constant tabulation requires explicit expansion")
-    if body is axis:
-        return _Expr("range", shape)
-    if body.op == "gather":
-        src, i = body.args
-        if not src.uses(axis):
-            if i is axis and src.shape[0] == n:
-                return src
-            if i is not axis and i.uses(axis):
-                ix = _lift(axis, i)
-                if ix.shape == (n,):
-                    return _Expr("select_rows", shape, (src, ix))
-    if body.op in _POINTWISE:
-        args = []
-        for x in body.args:
-            if x.uses(axis):
-                y = _lift(axis, x)
-                # Each mapped scalar may broadcast only over the inner axes.
-                for _ in range(len(body.shape) - len(x.shape)):
-                    y = _column(y)
-                args.append(y)
-            else:
-                args.append(x)
-        return _point(body.op, shape, tuple(args))
-    if body.op in ("column", "mean", "softmax_axis") and body.args[0].uses(axis):
-        child = _lift(axis, body.args[0])
-        return _Expr(body.op, shape, (child,))
-    if body.op == "attention":
-        q, k, v, *masks = body.args
-        if all(t.uses(axis) for t in (q, k, v)) and not any(
-            m.uses(axis) for m in masks
-        ):
-            return _Expr(
-                "attention",
-                shape,
-                (_lift(axis, q), _lift(axis, k), _lift(axis, v), *masks),
+
+    # Memoize by binding identity within this axis. Independently lifting
+    # three projections of one normalized input would repeat its entire DAG.
+    @lru_cache(maxsize=None)
+    def lift(x: _Expr) -> _Expr:
+        """Lift one slice through this traversal.
+
+        Parameters
+        ----------
+        x
+            Operand in the body.
+
+        Returns
+        -------
+        _Expr
+            The same operand over the outer axis.
+
+        Raises
+        ------
+        TensorCompileError
+            The operand has no supported batched form.
+        """
+        body = x
+        shape = (n, *body.shape)
+        if not body.uses(axis):
+            raise TensorCompileError(
+                "a constant tabulation requires explicit expansion"
             )
-    raise TensorCompileError(f"cannot lift a mapped axis through {body.op}")
+        if body is axis:
+            return _Expr("range", shape)
+        if body.op == "gather":
+            src, i = body.args
+            # A separate index for each row, as in logp[row, target[row]].
+            # Neither a prefix traversal nor one common index is this operation.
+            if (
+                src.op == "gather"
+                and src.args[1] is axis
+                and len(src.args[0].shape) == 2
+                and src.args[0].shape[0] == n
+                and not src.args[0].uses(axis)
+                and i.uses(axis)
+            ):
+                ix = lift(i)
+                if ix.shape == (n,):
+                    return _Expr("select_columns", shape, (src.args[0], ix))
+            if not src.uses(axis):
+                if i is axis and src.shape[0] == n:
+                    return src
+                if i is not axis and i.uses(axis):
+                    ix = lift(i)
+                    if ix.shape == (n,):
+                        return _Expr("select_rows", shape, (src, ix))
+        if body.op in _POINTWISE or body.op.startswith("host:"):
+            args = []
+            for x in body.args:
+                if x.uses(axis):
+                    y = lift(x)
+                    # Each mapped scalar may broadcast only over the inner axes.
+                    for _ in range(len(body.shape) - len(x.shape)):
+                        y = _column(y)
+                    args.append(y)
+                else:
+                    args.append(x)
+            return _point(body.op, shape, tuple(args))
+        if body.op in ("column", "mean", "softmax_axis") and body.args[0].uses(axis):
+            child = lift(body.args[0])
+            return _Expr(body.op, shape, (child,))
+        if body.op == "rms":
+            x, *weights = body.args
+            if x.uses(axis) and not any(w.uses(axis) for w in weights):
+                return _Expr("mapped_rms", shape, (lift(x), *weights), body.number)
+        if body.op == "matmul":
+            x, w = body.args
+            if (
+                x.uses(axis)
+                and not w.uses(axis)
+                and len(x.shape) in (2, 3)
+                and len(w.shape) in (2, 3)
+            ):
+                # An outer example axis must not broadcast against the bank axis.
+                left = lift(x)
+                if len(x.shape) == 2 and len(w.shape) == 3:
+                    left = _Expr("expand_bank", (n, 1, *x.shape), (left,))
+                return _Expr("mapped_matmul", shape, (left, w))
+        if body.op == "select_rows":
+            source, ix = body.args
+            if source.uses(axis) and not ix.uses(axis):
+                return _Expr("mapped_select", shape, (lift(source), ix))
+        if body.op == "sum_first":
+            return _Expr("mapped_sum", shape, (lift(body.args[0]),))
+        if body.op == "attention":
+            q, k, v, *masks = body.args
+            if all(t.uses(axis) for t in (q, k, v)) and not any(
+                m.uses(axis) for m in masks
+            ):
+                return _Expr(
+                    "attention",
+                    shape,
+                    (lift(q), lift(k), lift(v), *masks),
+                )
+        raise TensorCompileError(f"cannot lift a mapped axis through {body.op}")
+
+    try:
+        return lift(body)
+    finally:
+        lift.cache_clear()
 
 
 def _sum_axis(term: Comprehension, env: dict[Local, _Expr]) -> _Expr | None:
@@ -591,6 +668,15 @@ class _Lower:
             return self.value(c.value, env)
         if isinstance(c, Bind):
             if c.binder not in free_locals(c.then):
+                # Evidence passing can leave a return of an already bound
+                # local at the end of a handler clause. Reading this local
+                # cannot fail. Keep refusing unused computed arguments.
+                if (
+                    isinstance(c.first, Return)
+                    and isinstance(c.first.value, Var)
+                    and c.first.value.local in env
+                ):
+                    return self.computation(c.then, env, active)
                 raise TensorCompileError("unused strict binding")
             v = self.computation(c.first, env, active)
             return self.computation(c.then, {**env, c.binder: v}, active)
@@ -684,9 +770,13 @@ class _Lower:
             args = tuple(self.value(t, env) for t in v.arguments)
             if v.kernel == "transpose" and not v.options and len(args[0].shape) == 2:
                 return _Expr("transpose", _shape(v.result_type), args)
-            if v.kernel in ("sum_axis", "amax", "amin", "softmax_axis") and tuple(
-                (o.name, o.value) for o in v.options
-            ) == (("axis", -1),):
+            if v.kernel in (
+                "sum_axis",
+                "amax",
+                "amin",
+                "softmax_axis",
+                "log_softmax_axis",
+            ) and tuple((o.name, o.value) for o in v.options) == (("axis", -1),):
                 return _Expr(v.kernel, _shape(v.result_type), args)
         if isinstance(v, Comprehension):
             product = _operands(v)
@@ -755,11 +845,26 @@ def _attention(
     """
     # The source traverses heads. A single batched product can round
     # differently from those separate matrix products, even on CPU.
-    if q.ndim > 2:
+    # Stack only complete contiguous score planes. All reductions still
+    # operate on the original last axis. Keep an incomplete vector tail
+    # or a higher-rank mapping on the per-head path.
+    together = (
+        q.ndim == 3
+        and mask is not None
+        and mask.is_contiguous()
+        and mask.numel() % 32 == 0
+        and torch.get_num_threads() == 1
+    )
+    if q.ndim > 2 and not together:
         return torch.stack(
             [_attention(a, b, c, mask) for a, b, c in zip(q, k, v, strict=True)]
         )
-    scores = (q @ k.mT) / math.sqrt(q.shape[-1])
+    dots = (
+        torch.stack([a @ b.mT for a, b in zip(q, k, strict=True)])
+        if together
+        else q @ k.mT
+    )
+    scores = dots / math.sqrt(q.shape[-1])
     if mask is None:
         return scores.softmax(-1) @ v
     low = scores.amin(-1, keepdim=True)
@@ -767,11 +872,44 @@ def _attention(
     delta = torch.where(mask, scores, peak) - peak
     mass = torch.where(mask, delta.exp(), 0.0)
     total = mass.sum(-1, keepdim=True)
-    return (mass / torch.where(total > 0, total, 1.0)) @ v
+    probabilities = mass / torch.where(total > 0, total, 1.0)
+    if together:
+        return torch.stack([a @ b for a, b in zip(probabilities, v, strict=True)])
+    return probabilities @ v
+
+
+def _masked_softmax(scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Normalize visible finite scores and return zero on an empty row.
+
+    Parameters
+    ----------
+    scores
+        A matrix with vocabulary or key positions on its last axis.
+    mask
+        A boolean matrix of the same shape, true at visible positions.
+
+    Returns
+    -------
+    torch.Tensor
+        Probabilities with a zero derivative at hidden positions.
+    """
+    hidden = ~mask
+    # Even the smallest finite score must beat an excluded position.
+    # The second fill erases empty rows, the first cuts off their adjoints.
+    # Anomaly detection also observes the intermediate softmax backward.
+    masked = scores.masked_fill(hidden, -math.inf)
+    if torch.is_anomaly_enabled():
+        masked = masked.masked_fill(hidden.all(-1, keepdim=True), 0.0)
+    return masked.softmax(-1).masked_fill(hidden, 0.0)
 
 
 def _emit(
-    inputs: tuple[_Expr, ...], result: _Expr, *, reference: bool, real_input: int
+    inputs: tuple[_Expr, ...],
+    result: _Expr,
+    *,
+    reference: bool,
+    real_input: int,
+    strict: tuple[_Expr, ...] = (),
 ) -> Callable[..., torch.Tensor]:
     """Generate a positional Torch function from a tensor graph.
 
@@ -785,6 +923,8 @@ def _emit(
         Keep the source arithmetic and higher derivatives for ordinary evaluation.
     real_input
         Position of an operand determining the floating dtype and device.
+    strict
+        Additional evaluated operands in a structured computation.
 
     Returns
     -------
@@ -823,7 +963,9 @@ def _emit(
         """
         if x in nodes:
             return nodes[x]
-        operands = x.args[2:] if x.op == "masked_softmax" else x.args
+        operands = x.args
+        if x.op == "masked_softmax":
+            operands = x.args[2:] if reference else x.args[:2]
         args = tuple(emit(a) for a in operands)
         if x.op == "literal":
             return x.number
@@ -854,6 +996,17 @@ def _emit(
             ):
                 raise TensorCompileError("expected a tensor mask and a tensor branch")
             node = graph.call_function(target, args)
+        elif reference and (x.op.startswith("mapped_") or x.op == "expand_bank"):
+            # Batching independent contractions can change rounding.
+            raise TensorCompileError("mapped operation needs prepared execution")
+        elif x.op == "expand_bank":
+            node = graph.call_method("unsqueeze", (args[0], 1))
+        elif x.op == "mapped_matmul":
+            node = graph.call_function(operator.matmul, args)
+        elif x.op == "mapped_select":
+            node = graph.call_method("index_select", (args[0], 1, args[1]))
+        elif x.op == "mapped_sum":
+            node = graph.call_method("sum", (args[0], 1))
         elif x.op == "matmul":
             # A shared left matrix can be expanded once for all projections
             # with this batch size. bmm avoids reshape/expand work in matmul
@@ -861,11 +1014,20 @@ def _emit(
             a, b = x.args
             # For (m, k) @ (h, k, n), reverse mode can materialize
             # h*m*k input adjoints before summing over h. When this
-            # exceeds the h*k*n weights, let matmul fold the right
-            # operand into a matrix instead of forcing the expansion.
+            # exceeds the h*k*n weights, or the expanded gradient is
+            # large in its own right, let matmul fold the right operand
+            # into a matrix. Cap forced expansion at 8192 elements
+            # (64 KiB in float64). At 4 x 64 x 256, the pullback through
+            # eight decoder transitions exceeded the timing budget even
+            # though a single isolated product was competitive.
             if reference:
                 node = graph.call_function(operator.matmul, args)
-            elif len(b.shape) == 3 and len(a.shape) == 2 and a.shape[0] <= b.shape[2]:
+            elif (
+                len(b.shape) == 3
+                and len(a.shape) == 2
+                and a.shape[0] <= b.shape[2]
+                and b.shape[0] * a.shape[0] * a.shape[1] <= 8192
+            ):
                 key = (a, b.shape[0])
                 if key not in batches:
                     batches[key] = graph.call_method(
@@ -886,6 +1048,10 @@ def _emit(
             node = graph.call_function(torch.unsqueeze, (args[0], -1))
         elif x.op == "select_rows":
             node = graph.call_method("index_select", (args[0], 0, args[1]))
+        elif x.op == "select_columns":
+            columns = graph.call_method("unsqueeze", (args[1], 1))
+            selected = graph.call_method("gather", (args[0], 1, columns))
+            node = graph.call_method("squeeze", (selected, 1))
         elif x.op == "sum_first":
             node = graph.call_method("sum", (args[0], 0))
         elif x.op in ("mean", "sum_axis", "amin", "amax"):
@@ -893,9 +1059,13 @@ def _emit(
                 "sum" if x.op == "sum_axis" else x.op, (args[0], -1)
             )
         elif x.op == "masked_softmax":
-            node = graph.call_function(operator.truediv, args)
+            node = graph.call_function(
+                operator.truediv if reference else _masked_softmax, args
+            )
         elif x.op == "softmax_axis":
             node = graph.call_function(torch.softmax, (args[0], -1))
+        elif x.op == "log_softmax_axis":
+            node = graph.call_function(torch.log_softmax, (args[0], -1))
         elif x.op == "attention" and reference:
             node = graph.call_function(_attention, args)
         elif x.op == "attention":
@@ -906,16 +1076,22 @@ def _emit(
             )
         elif x.op == "rms" and reference:
             node = graph.call_function(_rms, (args[0], x.number, *args[1:]))
-        elif x.op == "rms":
+        elif x.op in ("rms", "mapped_rms"):
             gain = args[1] if len(args) == 2 else None
             node = graph.call_function(
                 F.rms_norm, (args[0], x.shape[-1:], gain, x.number)
             )
+        elif x.op == "record" or x.op.startswith(("host:", "structure:")):
+            from quivers.qiec._tensor_records import emit_structure
+
+            node = emit_structure(graph, x, args)
         else:
             raise TensorCompileError(f"cannot emit {x.op}")
         nodes[x] = node
         return node
 
+    for operand in strict:
+        emit(operand)
     output = emit(result)
     if not isinstance(output, fx.Node):
         raise TensorCompileError("expected a tensor result")
@@ -925,7 +1101,7 @@ def _emit(
 
 def compile_tensor(
     module: QiecModule, name: str, static_arguments: tuple[str, ...] = ()
-) -> Callable[..., torch.Tensor]:
+) -> Callable[..., torch.Tensor | RuntimeRecord]:
     """Prepare a specialized tensor entry with native autograd.
 
     Parameters
@@ -955,6 +1131,10 @@ def compile_tensor(
         raise TensorCompileError("expected a closed pure computation")
     static = parse_static_arguments(module, name, static_arguments)
     ps, body = _instantiate_computation(function, static)
+    if isinstance(function.type.result, RecordType):
+        from quivers.qiec._tensor_records import prepare_record
+
+        return prepare_record(module, ps, body)
     return _prepare(module, ps, body, reference=False)
 
 
@@ -989,10 +1169,48 @@ def _prepare(
     result = lower.computation(body, dict(zip(ps, inputs, strict=True)), frozenset())
     if not result.shape:
         raise TensorCompileError("expected a tensor result")
+    real_input = next(
+        (
+            i
+            for i, p in enumerate(ps)
+            if (split := tensor_shape(p.type)) and split[0] == REAL
+        ),
+        None,
+    )
+    if real_input is None:
+        raise TensorCompileError("expected at least one real tensor")
+    kernel = _emit(inputs, result, reference=reference, real_input=real_input)
+    return _guarded(tuple(p.type for p in ps), inputs, kernel)
+
+
+def _guarded(
+    types: tuple[TypeExpr, ...],
+    inputs: tuple[_Expr, ...],
+    kernel: Callable[..., torch.Tensor],
+) -> Callable[..., torch.Tensor]:
+    """Validate dense inputs before dispatching a prepared tensor graph.
+
+    Parameters
+    ----------
+    types, inputs
+        Element types and specialized operands in graph order.
+    kernel
+        A callable accepting the validated tensors.
+
+    Returns
+    -------
+    Callable
+        The same operation with a checked argument boundary.
+
+    Raises
+    ------
+    TensorCompileError
+        A tensor type is unsupported or no floating tensor is present.
+    """
     reals = []
     specs = []
-    for i, p in enumerate(ps):
-        split = tensor_shape(p.type)
+    for i, t in enumerate(types):
+        split = tensor_shape(t)
         if split is None:
             raise TensorCompileError("expected tensor parameters")
         element, _ = split
@@ -1009,7 +1227,15 @@ def _prepare(
     if not reals:
         raise TensorCompileError("expected at least one real tensor")
     first = reals[0]
-    kernel = _emit(inputs, result, reference=reference, real_input=first)
+    # A successful native guard checks the full tensor signature, including
+    # extents, strides, device, dispatch keys, dtype and gradient mode. A miss
+    # still gets the ordinary checks and diagnostics. Never cache tensor data.
+    guard_type = getattr(
+        getattr(getattr(torch._C, "_dynamo", None), "guards", None),
+        "TensorGuards",
+        None,
+    )
+    matches = None
 
     def checked(*args: torch.Tensor) -> torch.Tensor:
         """Validate the tensor signature before running the graph.
@@ -1031,8 +1257,12 @@ def _prepare(
         ValueError
             Tensor extents or element kinds disagree.
         """
+        nonlocal matches
         if len(args) != len(specs):
             raise TypeError("wrong number of tensor arguments")
+        check = matches
+        if check is not None and check(*args):
+            return kernel(*args)
         if not isinstance(args[first], torch.Tensor):
             raise TypeError("expected tensor arguments")
         device = args[first].device
@@ -1050,6 +1280,19 @@ def _prepare(
                 raise ValueError("expected all tensors on the same device")
             if arg.shape != shape or arg.dtype != (kind or real):
                 raise ValueError(f"expected {kind or real} tensor of shape {shape}")
+        if (
+            guard_type is not None
+            and device.type in ("cpu", "cuda")
+            and all(type(arg) is torch.Tensor for arg in args)
+            and len(set(map(id, args))) == len(args)
+        ):
+            try:
+                matches = guard_type(
+                    *args, dynamic_dims_sizes=None, dynamic_dims_strides=None
+                ).check
+            except TypeError, RuntimeError:
+                # Some PyTorch builds omit or change the optional native guard.
+                matches = None
         return kernel(*args)
 
     return checked
@@ -1057,7 +1300,7 @@ def _prepare(
 
 @lru_cache(maxsize=256)
 def _region(
-    owner: weakref.ReferenceType[QiecModule], body: Computation
+    owner: weakref.ReferenceType[QiecModule], body: Computation, fused: bool = False
 ) -> tuple[tuple[Local, ...], Callable[..., torch.Tensor]] | None:
     """Plan a checked subtree once, including negative decisions.
 
@@ -1069,6 +1312,8 @@ def _region(
         validation and evaluation tables alive.
     body
         Specialized subtree, including every extent and effect row.
+    fused
+        Whether this run permits reassociation in floating point.
 
     Returns
     -------
@@ -1090,7 +1335,7 @@ def _region(
         parameters = free_locals(body)
         if not parameters:
             return None
-        return parameters, _prepare(module, parameters, body, reference=True)
+        return parameters, _prepare(module, parameters, body, reference=not fused)
     except ValueError, TypeError, KeyError, OverflowError, RecursionError:
         return None
 
@@ -1101,6 +1346,37 @@ def _region(
 _SAVED_TENSOR_HOOKS = getattr(
     getattr(torch._C, "_autograd", None), "_top_saved_tensors_default_hooks", None
 )
+
+
+def _eligible(numbers: NumberDomain) -> bool:
+    """Check arithmetic and observer state before running native operations.
+
+    Parameters
+    ----------
+    numbers
+        The current run's number domain.
+
+    Returns
+    -------
+    bool
+        Whether region execution preserves the active PyTorch protocols.
+    """
+    return not (
+        numbers.torch_device.type != "cpu"
+        or _SAVED_TENSOR_HOOKS is None
+        or _SAVED_TENSOR_HOOKS(False) is not None
+        or torch.is_autocast_enabled("cpu")
+        or (
+            numbers.real == "float32"
+            and torch.get_float32_matmul_precision() != "highest"
+        )
+        or torch._C._are_functorch_transforms_active()
+        or torch.autograd.forward_ad._current_level >= 0
+        or torch.overrides._is_torch_function_mode_enabled()
+        or is_in_torch_dispatch_mode()
+        or torch.jit.is_tracing()
+        or torch.compiler.is_compiling()
+    )
 
 
 def try_region(
@@ -1127,24 +1403,9 @@ def try_region(
     torch.Tensor or None
         Tensor on success. A refusal leaves diagnostics to the evaluator.
     """
-    if (
-        numbers.torch_device.type != "cpu"
-        or _SAVED_TENSOR_HOOKS is None
-        or _SAVED_TENSOR_HOOKS(False) is not None
-        or torch.is_autocast_enabled("cpu")
-        or (
-            numbers.real == "float32"
-            and torch.get_float32_matmul_precision() != "highest"
-        )
-        or torch._C._are_functorch_transforms_active()
-        or torch.autograd.forward_ad._current_level >= 0
-        or torch.overrides._is_torch_function_mode_enabled()
-        or is_in_torch_dispatch_mode()
-        or torch.jit.is_tracing()
-        or torch.compiler.is_compiling()
-    ):
+    if not _eligible(numbers):
         return None
-    plan = _region(weakref.ref(module), body)
+    plan = _region(weakref.ref(module), body, numbers.fused)
     if plan is None:
         return None
     ps, kernel = plan
