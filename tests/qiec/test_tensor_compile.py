@@ -129,6 +129,27 @@ def test_dynamic_indices_and_shapes(model):
         f(*t.values())
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_reference_regularizer_preserves_the_quotient(dtype, monkeypatch):
+    x = torch.tensor(
+        [[0.0, 0.0], [3.0, 4.0], [torch.inf, 1.0], [torch.nan, 2.0]], dtype=dtype
+    )
+    gain = torch.tensor([2.0, 3.0], dtype=dtype)
+    expected = x / torch.sqrt((x * x).mean(-1, keepdim=True) + 1e-6) * gain
+
+    def redundant(*args):
+        raise AssertionError("regularized scale cannot vanish")
+
+    monkeypatch.setattr(_tensor_compile, "_divide", redundant)
+    actual = _tensor_compile._rms(x, 1e-6, gain)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
+
+
+def test_reference_regularizer_can_round_to_zero():
+    with pytest.raises(ZeroDivisionError):
+        _tensor_compile._rms(torch.zeros((1, 3), dtype=torch.float32), 1e-60)
+
+
 def test_fully_masked_normalization(model):
     f = model.compile_tensor("probabilities", static_arguments=("a=2", "b=3"))
     x = torch.tensor(

@@ -818,7 +818,15 @@ def _rms(x: torch.Tensor, eps: float, gain: torch.Tensor | None = None) -> torch
     torch.Tensor
         Normalized rows.
     """
-    y = _divide(x, torch.sqrt((x * x).mean(-1, keepdim=True) + eps))
+    scale = torch.sqrt((x * x).mean(-1, keepdim=True) + eps)
+    # The mean square is nonnegative or NaN. A positive normal epsilon
+    # in the working dtype prevents a zero divisor even with denormal
+    # flushing. A NaN already passes the nonzero check and propagates.
+    # Keep the check when a positive source literal can round to zero.
+    if x.dtype in (torch.float32, torch.float64) and eps >= 2.0**-126:
+        y = x / scale
+    else:
+        y = _divide(x, scale)
     return y if gain is None else y * gain
 
 
@@ -860,7 +868,7 @@ def _attention(
             [_attention(a, b, c, mask) for a, b, c in zip(q, k, v, strict=True)]
         )
     dots = (
-        torch.stack([a @ b.mT for a, b in zip(q, k, strict=True)])
+        torch.stack([a @ b.mT for a, b in zip(q.unbind(), k.unbind(), strict=True)])
         if together
         else q @ k.mT
     )
@@ -874,7 +882,9 @@ def _attention(
     total = mass.sum(-1, keepdim=True)
     probabilities = mass / torch.where(total > 0, total, 1.0)
     if together:
-        return torch.stack([a @ b for a, b in zip(probabilities, v, strict=True)])
+        return torch.stack(
+            [a @ b for a, b in zip(probabilities.unbind(), v.unbind(), strict=True)]
+        )
     return probabilities @ v
 
 
