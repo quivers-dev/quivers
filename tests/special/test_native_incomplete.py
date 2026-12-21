@@ -72,8 +72,13 @@ def test_beta_cpu_preserves_promotion_and_point_gradient(
     torch.testing.assert_close(slope, 2 * (1 - x.detach()), rtol=0, atol=0)
 
 
-def test_dispatch_operators_capture_with_torch_compile() -> None:
+def test_dispatch_operators_capture_with_torch_compile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Fake tensors give both native ops the same output metadata as eager mode."""
+    # Dynamo can disable distribution validation for the entire pytest worker.
+    distribution = torch.distributions.Distribution
+    monkeypatch.setattr(distribution, "_validate_args", distribution._validate_args)
 
     def evaluate(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Compose both dispatcher ops at one dynamic, strided input.
