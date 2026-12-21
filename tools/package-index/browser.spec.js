@@ -103,6 +103,10 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
         await expect(center).toHaveAccessibleName("ccg 0.2.0");
         await expect.poll(() => page.evaluate(() => window.graphTraversal.animated)).toBe(true);
         await expectAnchor();
+        // Reproduce the docs theme saving only scroll coordinates, before
+        // the new heading finished laying out. Keep the graph in view even
+        // if the saved page offset is one line out of date.
+        await page.evaluate(() => history.replaceState({ x: window.scrollX, y: window.scrollY - 31 }, ""));
         await page.goBack();
         await expect(center).toHaveAccessibleName("grammar 0.2.0");
         await expectAnchor();
@@ -401,7 +405,7 @@ for (const width of [1280, 375, 320]) test(`browse versions and sources at ${wid
     await expect(page.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
     await indexViews.getByRole("link", { name: "Packages", exact: true }).click();
     await rows.last().locator(".qv-package-link").click();
-    await expect(page.locator(".qv-install code")).toHaveText("qvr add @" + BOB + "/grammar@0.10.0");
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add @bob.example/grammar@0.10.0");
     expect(requests.filter(path => path === "/packages/")).toHaveLength(1);
     expect(errors).toEqual([]);
 });
@@ -910,11 +914,15 @@ test("browse an ungranted workspace and follow its exact package pins", async ({
     await expect(version).toHaveValue("0.2.0");
     await expect(page.locator("[data-filters]")).toBeHidden();
     await expect(page.getByRole("heading", { name: "Parser linking", exact: true })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Source repository" })).toBeHidden();
+    await page.locator(".qv-workspace .qv-release > summary").press("Enter");
     await expect(page.getByRole("link", { name: "Source repository" })).toHaveAttribute("href", WORKSPACE_GIT);
+    await expect(page.locator(".qv-workspace .qv-release-pins time")).toHaveAttribute("datetime", "2026-12-12T00:00:00.000Z");
     await expect(page.getByRole("link", { name: "Release documentation" })).toHaveAttribute("href", "https://example.com/parser-linking/0.2.0/");
     await expect(page.locator(".qv-member")).toHaveCount(4);
     await expect(page.locator(".qv-member").first()).toContainText("0.1.1");
     await expect(page.locator(".qv-member").first()).toContainText("packages/state_measures");
+    await expect(page.locator(".qv-member-description")).toHaveText(["Pinned state measures documentation."]);
     await expect(page.getByRole("link", { name: "state_measures" })).toHaveAttribute("href", /version=0\.1\.1/);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-desktop.png") });
     await version.selectOption("0.1.0");
@@ -1168,6 +1176,51 @@ async function serveProvenance(page, network, { grant = network.records.oldPacka
     return reads;
 }
 
+test("package documentation renders Mermaid fences as images and retains invalid source", async ({ page }, testInfo) => {
+    const { provenanceNetwork } = await import("./fixtures.js");
+    const network = provenanceNetwork();
+    const documentation = [
+        "# Timecourse",
+        "",
+        "```mermaid",
+        "flowchart TD",
+        "accTitle: Timed predictor",
+        'report["Prefix report: occurrence, availability, value"] --> mark["Mark"]',
+        "```",
+        "",
+        "```mermaid",
+        "sequenceDiagram",
+        "    Speaker->>Listener: Report",
+        "```",
+        "",
+        "```mermaid",
+        "not a diagram",
+        "```",
+    ].join("\n");
+    await page.setViewportSize({ width: 320, height: 820 });
+    await serveProvenance(page, network, { documentation: () => documentation });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: network.records.newPackage.uri }));
+
+    const prose = page.locator(".qv-prose");
+    await expect(prose.locator(".qv-package-diagram img")).toHaveCount(2);
+    const graph = prose.getByRole("img", { name: "Timed predictor" });
+    await expect(graph).toBeVisible();
+    const light = await graph.getAttribute("src");
+    expect(decodeURIComponent(light)).toContain("Prefix report");
+    await expect(prose.locator("[data-qv-mermaid] pre")).toHaveText("not a diagram");
+    await expect(prose.locator("svg")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await page.getByTitle("Use dark mode", { exact: true }).click();
+    await expect(graph).not.toHaveAttribute("src", light);
+    if (process.env.QVR_SCREENSHOTS) {
+        await graph.screenshot({ path: testInfo.outputPath("package-mermaid-dark.png") });
+    }
+
+    await page.getByRole("link", { name: "timecourse.alignment", exact: true }).click();
+    await expect(page).toHaveURL(url => url.searchParams.has("module"));
+    await expect(prose.getByRole("img", { name: "Timed predictor" })).toBeVisible();
+});
+
 test("a moved package is one lineage, and the provenance tab draws its succession and derivations", async ({ page }, testInfo) => {
     const { provenanceNetwork, OLD_COMMIT } = await import("./fixtures.js");
     const { INDEX, METADATA } = await import("./catalog.js");
@@ -1185,7 +1238,7 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await search.fill("timecourse");
     // One row per lineage: the head, official through the predecessor's grant.
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("moved from aaronstevenwhite.io");
+    await expect(rows.first()).not.toContainText("aaronstevenwhite.io");
     await expect(rows.first()).toContainText("Official");
     // A search for the predecessor's publisher finds the lineage.
     await search.fill("aaronstevenwhite.io");
@@ -1193,19 +1246,31 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri }));
     const heading = page.getByRole("heading", { name: "timecourse", exact: true });
     await expect(heading).toBeVisible();
-    const moved = page.locator(".qv-moved-from");
-    await expect(moved).toHaveText("Moved from aaronstevenwhite.io at 0.1.0 · endorsed by both accounts");
-    await expect(moved.getByRole("link")).toHaveAttribute("href", /view=provenance/);
-    await expect(page.locator(".qv-developed-in")).toHaveText("Developed in github.com/example/recordings");
+    const release = page.locator(".qv-release");
+    const history = release.locator(".qv-history");
+    const move = history.locator('[data-kind="succession"]');
+    await expect(history).toBeHidden();
+    await expect(page.locator(".qv-package-head")).not.toContainText("aaronstevenwhite.io");
+    await release.locator(":scope > summary").click();
+    await expect(history.getByRole("heading", { name: "Publication history" })).toBeVisible();
+    await expect(move.locator("dd").nth(0)).toContainText("aaronstevenwhite.io");
+    await expect(move.locator("dd").nth(1)).toContainText("quivers.dev");
+    await move.getByText("Evidence", { exact: true }).click();
+    await expect(move.getByText("Endorsed by", { exact: true })).toBeVisible();
+    await expect(history.getByRole("link", { name: "View provenance graph" })).toHaveAttribute("href", /view=provenance/);
+    await expect(release.getByText("Developed in", { exact: false })).toContainText("github.com/example/recordings");
     const versions = page.getByLabel("Package version");
-    await expect(versions.locator("option")).toHaveText(["0.1.0 · aaronstevenwhite.io, republished by quivers.dev"]);
+    await expect(versions.locator("option")).toHaveText(["0.1.0"]);
     // The orphan published by the predecessor after the move is not a version here.
     await expect(versions.locator("option", { hasText: "0.2.0" })).toHaveCount(0);
     await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
-    const release = page.locator(".qv-release");
-    await release.locator("summary").click();
     await expect(release).toContainText(OLD_COMMIT);
-    await expect(release.locator("dt", { hasText: "Republished by" }).locator("xpath=following-sibling::dd[1]")).toContainText("@quivers.dev");
+    await expect(release.locator("dt", { hasText: /^Published$/ }).locator("xpath=following-sibling::dd[1]/time"))
+        .toHaveAttribute("datetime", "2026-12-15T09:15:00.000Z");
+    const republication = release.locator(".qv-republication");
+    await expect(republication).toContainText("@quivers.dev");
+    await expect(republication.locator("time")).toHaveText("2026-12-16 14:10:30 UTC");
+    await expect(republication.locator("time")).toHaveAttribute("datetime", "2026-12-16T14:10:30.000Z");
 
     await page.getByRole("navigation", { name: "Package views" }).getByRole("link", { name: "Provenance" }).click();
     await expect(page).toHaveURL(url => url.searchParams.get("view") === "provenance");
@@ -1216,14 +1281,20 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     const same = plot.locator(`.qv-network-node[data-direction="same-package"]`);
     await expect(same).toHaveCount(1);
     const description = page.locator("#" + await same.getAttribute("aria-describedby"));
-    await expect(description).toContainText("Same package as timecourse 0.1.0 by aaronstevenwhite.io (same package, endorsed by both accounts).");
+    await expect(description).toContainText("Same package as timecourse 0.1.0 by @quivers.dev.");
+    await expect(description).toContainText("Endorsed by aaronstevenwhite.io.");
     await plot.locator(`path.qv-edge-hit[data-claim="${succession.uri}"]`).dispatchEvent("click");
-    const inspector = page.locator(".qv-edge-inspector");
-    await expect(inspector).toContainText("same package · endorsed by both accounts");
+    const inspector = page.getByRole("dialog", { name: "Claim details" });
+    await expect(inspector).toBeVisible();
+    await expect(inspector.locator(".qv-claim-endpoint")).toHaveText([
+        "timecourse 0.1.0 @aaronstevenwhite.io", "timecourse 0.1.0 @quivers.dev",
+    ]);
+    await expect(inspector.locator(".qv-claim-heading")).toContainText("Same package");
     await expect(inspector).toContainText("established");
     await expect(inspector).toContainText("Endorsement by aaronstevenwhite.io");
     await expect(inspector).toContainText("0.1.0 · republished by quivers.dev with the same content");
     await inspector.getByRole("button", { name: "Close" }).click();
+    await expect(plot.locator(".qv-center")).toBeFocused();
 
     // The derivation is drawn from the release of response_models.
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace("timecourse", "response_models"),
@@ -1238,9 +1309,9 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(intoNodes).toHaveCount(5);
     const eeg = intoNodes.filter({ hasText: "eeg" });
     await expect(page.locator("#" + await eeg.getAttribute("aria-describedby"))).toHaveText(
-        /\. Version 0\.1\.0\. Derived into eeg 0\.1\.0 \(1 adapted, 1 dropped\)\.$/);
+        /Derived from response_models 0\.1\.0\. State established\. Components 1 adapted, 1 dropped\./);
     const fmriNode = intoNodes.filter({ hasText: "fmri" });
-    await expect(page.locator("#" + await fmriNode.getAttribute("aria-describedby"))).toContainText("Derived into fmri 0.1.0 (2 same).");
+    await expect(page.locator("#" + await fmriNode.getAttribute("aria-describedby"))).toContainText("Components 2 same.");
     const eegKey = await eeg.getAttribute("data-key");
     await plot.locator(`path.qv-edge-hit[data-claim="${derivation.uri}"][data-to="${eegKey.split("|")[0]}"]`).dispatchEvent("click");
     await expect(inspector).toContainText("Coverage");
@@ -1251,6 +1322,8 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(inspector.locator(".qv-drops")).toContainText("response_models.electromagnetic.Modality");
     await expect(inspector.locator(".qv-drops")).toContainText("Superseded by eeg.forward.predict");
     await expect(inspector.getByRole("link", { name: "Open as module graph" })).toHaveAttribute("href", /view=modules/);
+    await page.keyboard.press("Escape");
+    await expect(inspector).toBeHidden();
     // The list fallback carries every edge and opens the same details.
     const list = page.locator(".qv-network-list");
     await list.locator("summary").click();
@@ -1259,6 +1332,63 @@ test("a moved package is one lineage, and the provenance tab draws its successio
     await expect(inspector).toContainText("2 same");
     await expect(inspector.locator(".qv-components caption")).toHaveText(["fmri.balloon", "fmri.hrf"]);
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("provenance-desktop.png") });
+});
+
+test("claim details preserve the connection list and distinguish attestation from verification", async ({ page }, testInfo) => {
+    const { provenanceNetwork, attestation, MOVER } = await import("./fixtures.js");
+    const { ATTESTATION, ENDORSEMENT, INDEX } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { newPackage, succession } = network.records;
+    const records = network.repositories.get(MOVER);
+    records.set(ENDORSEMENT, records.get(ENDORSEMENT).filter(row => row.value.subject.uri !== succession.uri));
+    const evidence = attestation(42, succession, "attests", { standsFor: [MOVER], checks: ["records", "content"] });
+    network.put(INDEX, ATTESTATION, evidence);
+    await serveProvenance(page, network);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri, view: "provenance" }));
+    await expect(page.locator('.qv-network-node[data-direction="same-package"]')).toHaveCount(1);
+    await page.getByTitle("Use dark mode", { exact: true }).click();
+    const list = page.locator(".qv-network-list");
+    await list.locator("summary").click();
+    const row = list.locator('li[data-kind="succession"]');
+    const open = row.getByRole("button", { name: "Claim details for timecourse 0.1.0" });
+    await expect(row.locator("dt")).toHaveText(["Publisher", "Attested by", "Attested for", "Verified by"]);
+    await expect(row.locator("dd")).toHaveText(["@aaronstevenwhite.io", "quivers.dev", "aaronstevenwhite.io", "quivers.dev"]);
+    await expect(row.getByRole("link")).toHaveText("timecourse 0.1.0");
+    await expect(row.locator("small")).toHaveCount(0);
+    await expect(open).toHaveAttribute("aria-haspopup", "dialog");
+    await open.scrollIntoViewIfNeeded();
+    const dialog = page.getByRole("dialog", { name: "Claim details" });
+    const close = dialog.getByRole("button", { name: "Close" });
+    for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 800 });
+        await list.scrollIntoViewIfNeeded();
+        if (process.env.QVR_SCREENSHOTS) await list.screenshot({ path: testInfo.outputPath("claim-list-" + width + ".png") });
+        await open.focus();
+        const top = await page.evaluate(() => window.scrollY);
+        await open.press("Enter");
+        await expect(close).toBeFocused();
+        await expect(dialog).toBeInViewport();
+        await expect(dialog.locator(".qv-evidence")).toBeHidden();
+        await expect(dialog.locator("dt")).toHaveText(["Predecessor", "Successor", "Claimed by", "Attested by",
+            "Attested for", "Verified by", "Note"]);
+        await dialog.getByText("Record identifiers and dates").click();
+        await expect(dialog.locator(".qv-evidence code")).toHaveText([succession.uri, evidence.uri]);
+        await expect(dialog.locator(".qv-evidence time")).toHaveText(["2026-12-16", "2026-12-17"]);
+        expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await dialog.locator("dd").evaluateAll(values => new Set(values.map(value =>
+            Math.round(value.getBoundingClientRect().left))).size)).toBe(1);
+        if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("claim-dialog-" + width + ".png") });
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(open).toBeFocused();
+        expect(await page.evaluate(() => window.scrollY)).toBe(top);
+        await open.click();
+        await expect(dialog.locator(".qv-evidence")).toBeHidden();
+        await page.mouse.click(3, 3);
+        await expect(dialog).toBeHidden();
+        await expect(open).toBeFocused();
+    }
 });
 
 test("a predecessor points to its head, keeps its orphans apart, and a lineage reads each version from its own repository", async ({ page }) => {
@@ -1275,9 +1405,10 @@ test("a predecessor points to its head, keeps its orphans apart, and a lineage r
     await serveProvenance(page, network, { documentation: url => "# Readme\n\nRead from " + url.pathname });
 
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri }));
-    const banner = page.locator(".qv-moved-banner");
-    await expect(banner).toContainText("This package moved to quivers.dev at 0.1.0. Its versions here remain available to locked builds.");
-    await expect(banner.getByRole("link", { name: "Open timecourse by quivers.dev" })).toHaveAttribute("href",
+    const release = page.locator(".qv-release");
+    await release.locator(":scope > summary").click();
+    const currentPublication = release.getByRole("link", { name: "Open current publication by quivers.dev" });
+    await expect(currentPublication).toHaveAttribute("href",
         "?" + new URLSearchParams({ package: newPackage.uri, version: "0.1.0" }));
     // A locked build may still use these versions, but a new one installs the head.
     await expect(page.locator(".qv-install code")).toHaveText("qvr add timecourse@0.1.0");
@@ -1285,12 +1416,9 @@ test("a predecessor points to its head, keeps its orphans apart, and a lineage r
     await expect(orphans.getByRole("heading", { name: "Published here after the move" })).toBeVisible();
     await expect(orphans.getByRole("link")).toHaveText(["timecourse 0.2.0"]);
 
-    await banner.getByRole("link").click();
+    await currentPublication.click();
     const versions = page.getByLabel("Package version");
-    await expect(versions.locator("option")).toHaveText([
-        "0.1.0 · aaronstevenwhite.io, republished by quivers.dev",
-        "0.0.9 · published by aaronstevenwhite.io",
-    ]);
+    await expect(versions.locator("option")).toHaveText(["0.1.0", "0.0.9"]);
     // The release details stay closed; their links are read in place.
     const repository = page.locator(".qv-release-links a", { hasText: "Source repository" });
     const prose = page.locator(".qv-prose");
@@ -1321,12 +1449,14 @@ test("a succession its predecessor has not endorsed is only noted", async ({ pag
     await page.getByRole("searchbox", { name: "Find a package" }).fill("timecourse");
     await expect(page.locator(".qv-publication")).toHaveCount(2);
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri }));
-    await expect(page.locator(".qv-claimed-note")).toHaveText(
-        "quivers.dev claims to succeed this package; aaronstevenwhite.io has not endorsed it.");
-    await expect(page.locator(".qv-moved-banner")).toHaveCount(0);
+    const disclosure = page.locator(".qv-release");
+    await disclosure.locator(":scope > summary").click();
+    const claim = disclosure.locator('[data-kind="succession"]');
+    await expect(claim).toHaveAttribute("data-state", "claimed");
+    await expect(claim.locator("dd").nth(1)).toContainText("quivers.dev");
+    await expect(disclosure.getByRole("link", { name: /Open current publication/ })).toHaveCount(0);
     await expect(page.getByLabel("Package version").locator("option")).toHaveText(["0.2.0", "0.1.0"]);
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newPackage.uri, view: "provenance" }));
-    await expect(page.locator(".qv-moved-from")).toHaveCount(0);
     const path = page.locator(`.qv-network-plot path[data-claim="${succession.uri}"][data-kind="succession"]:not(.qv-edge-hit)`);
     await expect(path).toHaveAttribute("data-state", "claimed");
     await expect(path).toHaveCSS("stroke-dasharray", /\d/);
@@ -1343,20 +1473,20 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     await page.setViewportSize({ width: 1280, height: 900 });
     await serveProvenance(page, network);
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: recordings.value.workspace.uri, version: "0.1.0" }));
-    const section = page.locator(".qv-workspace-provenance");
-    await expect(section.getByRole("heading", { name: "Provenance" })).toBeVisible();
-    const claim = section.locator(".qv-workspace-claims > li");
-    await expect(claim.locator("p").first()).toHaveText("Factored out of parser_linking 0.1.0 (aaronstevenwhite.io) · endorsed");
+    const disclosure = page.locator(".qv-workspace .qv-release");
+    const section = disclosure.locator(".qv-history");
+    await expect(section).toBeHidden();
+    await disclosure.locator(":scope > summary").click();
+    await expect(section.getByRole("heading", { name: "Publication history" })).toBeVisible();
+    const claim = section.locator('[data-kind="factored"]');
+    await expect(claim.getByRole("heading", { name: "Workspace split" })).toBeVisible();
+    await expect(claim.locator("dd").nth(0)).toContainText("parser_linking");
+    await expect(claim.locator("dd").nth(1)).toContainText("recordings");
+    await claim.getByText("Member history", { exact: true }).click();
     await expect(claim.locator(".qv-member-map li")).toHaveText([
         /^timecourse 0\.1\.0 → timecourse 0\.1\.0 \(same package · history continues\)$/,
         /^response_models 0\.1\.0 → eeg 0\.1\.0, meg 0\.1\.0, fmri 0\.1\.0, reading 0\.1\.0, response_core 0\.1\.0 \(derivation\)$/,
     ]);
-    // The section stands above the pinned members.
-    expect(await page.evaluate(() => {
-        const provenance = document.querySelector(".qv-workspace-provenance");
-        const members = [...document.querySelectorAll("h2")].find(h => h.textContent === "Pinned members");
-        return Boolean(provenance.compareDocumentPosition(members) & Node.DOCUMENT_POSITION_FOLLOWING);
-    })).toBe(true);
     await page.locator(".qv-workspace-graph summary").click();
     const source = page.locator('.qv-network-node[data-kind="workspace"][data-direction="derived-from"]');
     await expect(source).toContainText("parser_linking");
@@ -1365,14 +1495,96 @@ test("a workspace page shows where the workspace came from and draws it as a gra
     await expect(page.locator('.qv-network-plot path[data-kind="factored"]:not(.qv-edge-hit)')).toHaveAttribute("data-state", "established");
     if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("workspace-provenance.png"), fullPage: true });
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: oldPackage.uri.replace(oldPackage.uri.split("/")[2], INDEX) }));
-    await expect(page.locator(".qv-moved-from")).toHaveText(
-        "Moved from aaronstevenwhite.io at 0.1.0 · endorsed by both accounts · verified by quivers.dev · history continues");
+    await page.locator(".qv-release > summary").click();
+    const move = page.locator('.qv-history-entry[data-kind="succession"]');
+    await expect(move.getByText("History continues", { exact: true })).toBeVisible();
+    await move.getByText("Evidence", { exact: true }).click();
+    await expect(move.getByText("Verified by", { exact: true })).toBeVisible();
 
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: parserLinking.value.workspace.uri, version: "0.1.0" }));
-    await expect(page.locator(".qv-workspace-claims > li p").first()).toHaveText("Factored into recordings 0.1.0 (quivers.dev) · endorsed");
+    await disclosure.locator(":scope > summary").click();
+    await expect(disclosure.locator('[data-kind="factored"] dd').nth(1).getByRole("link")).toHaveText("recordings");
     await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: grammarWorkspace.value.workspace.uri, version: "0.1.0" }));
-    await expect(page.locator(".qv-workspace-claims > li p").first()).toHaveText(
-        "Gathered from grammar 0.3.0, categorial 0.3.0, ccg 0.3.0, mg 0.3.0, tlg 0.3.0 · their histories continue");
+    await disclosure.locator(":scope > summary").click();
+    await expect(disclosure.locator('[data-kind="gathered"] dd').first().getByRole("link")).toHaveText([
+        "grammar", "categorial", "ccg", "mg", "tlg",
+    ]);
+});
+
+test("the current publication lists each move in a multi-hop package lineage", async ({ page }, testInfo) => {
+    const { provenanceNetwork, NEW_GIT, NEW_COMMIT } = await import("./fixtures.js");
+    const { ENDORSEMENT, INDEX, SUCCESSION } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { newPackage, newTimecourse } = network.records;
+    const nextPublisher = "did:plc:abcdefghijklmnopqrstuvwx";
+    const newest = network.publish(nextPublisher, "timecourse", "0.1.0",
+        { git: NEW_GIT, commit: NEW_COMMIT, subdir: newTimecourse.value.subdir,
+            modules: newTimecourse.value.modules.map(module => module.path) });
+    const move = network.put(nextPublisher, SUCCESSION, {
+        uri: "at://" + nextPublisher + "/" + SUCCESSION + "/2222222222244", cid: "claim-second-move",
+        value: { $type: SUCCESSION, predecessor: network.strong(newPackage), successor: newest.value.package,
+            carried: [{ release: network.strong(newTimecourse), republished: network.strong(newest) }],
+            createdAt: "2026-12-17T00:00:00Z" },
+    });
+    network.put(INDEX, ENDORSEMENT, {
+        uri: "at://" + INDEX + "/" + ENDORSEMENT + "/2222222222245", cid: "endorse-second-move",
+        value: { $type: ENDORSEMENT, subject: network.strong(move), createdAt: "2026-12-17T00:00:00Z" },
+    });
+    await serveProvenance(page, network);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: newest.value.package.uri }));
+    const disclosure = page.locator(".qv-release");
+    await disclosure.locator(":scope > summary").press("Enter");
+    const moves = disclosure.locator('[data-kind="succession"]');
+    await expect(moves).toHaveCount(2);
+    await expect(moves.nth(0).locator("dd").nth(0)).toContainText("aaronstevenwhite.io");
+    await expect(moves.nth(0).locator("dd").nth(1)).toContainText("quivers.dev");
+    await expect(moves.nth(1).locator("dd").nth(0)).toContainText("quivers.dev");
+    await expect(moves.nth(1).locator("dd").nth(1)).toContainText(nextPublisher);
+    if (process.env.QVR_SCREENSHOTS) {
+        await disclosure.screenshot({ path: testInfo.outputPath("publication-history.png"), animations: "disabled" });
+    }
+});
+
+test("workspace history connects a split to a merge without flattening its sources", async ({ page }) => {
+    const { provenanceNetwork, NEW_GIT, NEW_COMMIT } = await import("./fixtures.js");
+    const { INDEX, WORKSPACE_DERIVATION } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const { recordings, grammarWorkspace, newTimecourse, targetReleases, grammars } = network.records;
+    const combined = network.workspace(INDEX, "combined", "0.1.0", [newTimecourse, ...targetReleases, ...grammars],
+        { git: NEW_GIT, commit: NEW_COMMIT });
+    network.put(INDEX, WORKSPACE_DERIVATION, {
+        uri: "at://" + INDEX + "/" + WORKSPACE_DERIVATION + "/2222222222243", cid: "claim-merged",
+        value: { $type: WORKSPACE_DERIVATION, kind: "merged", target: network.strong(combined),
+            sources: [recordings, grammarWorkspace].map(network.strong), createdAt: "2026-12-17T00:00:00Z" },
+    });
+    await page.setViewportSize({ width: 320, height: 820 });
+    await serveProvenance(page, network);
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ workspace: combined.value.workspace.uri, version: "0.1.0" }));
+    const history = page.locator(".qv-history");
+    await expect(history).toBeHidden();
+    await page.locator(".qv-workspace .qv-release > summary").press("Enter");
+    await expect(history.getByRole("heading", { level: 4, name: /^Workspace/ })).toHaveText([
+        "Workspace split", "Workspace gathering", "Workspace merge",
+    ]);
+    const merge = history.locator('[data-kind="merged"]');
+    await expect(merge).toHaveAttribute("data-state", "established");
+    await expect(merge.locator("dd").first().getByRole("link")).toHaveText(["recordings", "grammars"]);
+    await expect(merge.locator("dd").nth(1).getByRole("link")).toHaveText("combined");
+    await expect(history.locator('[data-kind="factored"] dd').first().getByRole("link")).toHaveText("parser_linking");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("a community install command falls back to the DID if the advertised handle fails verification", async ({ page }) => {
+    const { provenanceNetwork, MOVER } = await import("./fixtures.js");
+    const { INDEX } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    await serveProvenance(page, network, { grant: network.records.grammars[0] });
+    const lookup = url => url.hostname === "public.api.bsky.app" && url.searchParams.get("handle") === "quivers.dev";
+    await page.route(lookup, route => route.fulfill({ json: { did: MOVER } }));
+    const checked = page.waitForResponse(response => lookup(new URL(response.url())));
+    await page.goto("https://quivers.dev/packages/?" + new URLSearchParams({ package: network.records.newPackage.uri }));
+    await checked;
+    await expect(page.locator(".qv-install code")).toHaveText("qvr add @" + INDEX + "/timecourse@0.1.0");
 });
 
 test("the catalog graph, the module graph, and withdrawn claims draw provenance on request", async ({ page }) => {
@@ -1418,7 +1630,11 @@ test("the catalog graph, the module graph, and withdrawn claims draw provenance 
     await expect(paths).toHaveCount(5);
     for (const path of await paths.all()) await expect(path).toHaveAttribute("data-state", "disputed");
     await page.locator(`.qv-network-plot path.qv-edge-hit[data-claim="${derivation.uri}"]`).first().dispatchEvent("click");
-    await expect(page.locator(".qv-edge-inspector")).toContainText("Dispute by quivers.dev");
+    const dialog = page.getByRole("dialog", { name: "Claim details" });
+    await expect(dialog.locator("dt", { hasText: "Disputed by" })).toBeVisible();
+    await dialog.getByText("Record identifiers and dates").click();
+    await expect(dialog.getByText("Dispute by quivers.dev")).toBeVisible();
+    await expect(dialog.getByText("Not the same content.")).toBeVisible();
 });
 
 test("examples and descriptions come from qvr.toml, else from the metadata record, else from the release's files", async ({ page }, testInfo) => {
@@ -1426,10 +1642,12 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     const uri = `at://${ALICE}/${METADATA}/grammar`;
     const listed = "d".repeat(40);
     owner.releases[0].value.commit = listed;
+    const longModule = "grammar.rules.agreement_with_the_head_of_a_complex_noun_phrase";
+    for (const release of owner.releases) release.value.modules.push({ path: longModule });
     const pages = {
-        movement: "# Movement\n\nWh-movement leaves a trace. It is checked below.",
+        movement: "---\ntitle: Movement\ndescription: How a moved phrase leaves a trace.\n---\n\nWh-movement leaves a trace.",
         agreement: "# Agreement in features\n\nSubjects agree with verbs.",
-        charts: "# Charts\n\nA chart parser for the grammar, with a long opening sentence that runs on to show how the summary is clamped where it is narrow.",
+        charts: "---\ntitle: Charts\n---\n\n# Charts\n\nA chart parser for the grammar.",
     };
     const writes = [];
     const listings = [];
@@ -1477,6 +1695,8 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
                 '[package]\nname = "grammar"\nversion = "0.9.0"\n' });
             const example = /\/grammar\/examples\/(\w+)\.qvr(?:\.md)?$/.exec(url.pathname)?.[1];
             if (example) return pages[example] ? route.fulfill({ body: pages[example], contentType: "text/plain" }) : route.fulfill({ status: 404 });
+            if (url.pathname.endsWith("/grammar/rules.qvr.md")) return route.fulfill({ contentType: "text/plain",
+                body: "---\ntitle: Rules for agreement\ndescription: How number and person constrain agreement.\n---\n\n## Cases\n\nWe start with nominatives." });
             return route.fulfill({ body: "# Grammar\n\nA README summary that the record and manifest outrank.", contentType: "text/plain" });
         }
         if (["plc.directory", "bob.example", "pds.example", "constellation.microcosm.blue", "bsky.network", "public.api.bsky.app"].includes(url.hostname)) {
@@ -1487,7 +1707,14 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     });
     const routeFor = version => "https://quivers.dev/packages/?" + new URLSearchParams({ package: owner.pkg.uri, version });
     const examples = page.getByRole("navigation", { name: "Examples" });
+    const disclosure = examples.locator("summary");
+    const modules = page.getByRole("navigation", { name: "Published modules" });
     const titles = examples.locator(".qv-example-title");
+    const movement = "How a moved phrase leaves a trace.";
+    const positions = list => list.locator("li").evaluateAll(rows => rows.map(row => {
+        const { top, left } = row.getBoundingClientRect();
+        return { top, left };
+    }));
     const summary = page.locator(".qv-package-summary");
     const edit = page.getByRole("button", { name: "Edit description, tags, and examples" });
     const description = page.getByRole("textbox", { name: "Short description" });
@@ -1497,8 +1724,25 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await page.goto(routeFor("0.9.0"));
     await expect(summary).toHaveText("Recorded description.");
     await expect(titles).toHaveText(["Agreement in features", "Charts", "Movement"]);
-    await expect(examples.locator(".qv-example-summary").first()).toHaveText("Subjects agree with verbs.");
-    await expect(page.getByRole("navigation", { name: "Published modules" }).getByRole("link")).toHaveText(["Readme", "grammar", "grammar.rules"]);
+    await expect(disclosure).toHaveText("Examples");
+    await expect(titles.first()).toBeHidden();
+    await expect(modules.getByRole("link")).toHaveText(["Readme", "Changelog", "grammar", "grammar.rules", longModule]);
+    await expect(modules.locator(".qv-page-description")).toHaveText(["How number and person constrain agreement."]);
+    await expect(modules).toHaveCSS("border-bottom-width", "1px");
+    await expect(examples.locator("details")).toHaveCSS("border-top-width", "0px");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("collapsed.png"), fullPage: true, animations: "disabled" });
+    await disclosure.press("Enter");
+    await expect(titles.first()).toBeVisible();
+    await expect(examples.locator(".qv-page-description")).toHaveText([movement]);
+    for (const list of [modules, examples]) {
+        const [one, two, three] = await positions(list);
+        expect(two.top).toBe(one.top);
+        expect(two.left).toBeGreaterThan(one.left);
+        expect(three.left).toBe(one.left);
+        expect(three.top).toBeGreaterThan(one.top);
+    }
+    await disclosure.press("Space");
+    await expect(titles.first()).toBeHidden();
     expect(listings).toEqual(["/repos/quivers-dev/grammar/contents/grammar/examples?ref=" + listed]);
     await expect(titles.last()).toHaveAttribute("href", "?" + new URLSearchParams({ package: owner.pkg.uri, version: "0.9.0", module: "examples/movement.qvr.md" }));
 
@@ -1534,23 +1778,36 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     metadata = { ...metadata, cid: "with-gone", value: { ...metadata.value, examples: ["charts", "gone", "movement"] } };
     await page.goto(routeFor("0.9.0"));
     await expect(titles).toHaveText(["Charts", "Movement"]);
-    await titles.first().click();
+    await disclosure.press("Enter");
+    await titles.first().press("Enter");
+    await expect(titles.first()).toBeFocused();
+    await expect(page.locator(".qv-prose h2")).toHaveCount(1);
     await expect(page.locator(".qv-prose h2").first()).toHaveText("Charts");
     await expect(titles.first()).toHaveAttribute("aria-current", "page");
     await expect(titles).toHaveText(["Charts", "Movement"]);
     await expect(page.getByRole("navigation", { name: "Published modules" }).getByText(/^Example ·/)).toBeHidden();
     await page.setViewportSize({ width: 375, height: 820 });
-    await expect(examples.locator(".qv-example-summary").first()).toBeHidden();
+    await expect(examples.locator(".qv-page-description")).toBeVisible();
+    await expect(examples.locator(".qv-page-description")).toHaveText([movement]);
+    for (const list of [modules, examples]) {
+        const [one, two] = await positions(list);
+        expect(two.top).toBeGreaterThan(one.top);
+        expect(two.left).toBe(one.left);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-phone.png"), fullPage: true });
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-phone.png"), fullPage: true, animations: "disabled" });
     await page.setViewportSize({ width: 1280, height: 900 });
 
     // The release's qvr.toml decides both fields, and the editor shows them read-only.
     await page.goto(routeFor("0.10.0"));
     await expect(summary).toHaveText("Grammar from the manifest.");
     await expect(titles).toHaveText(["Movement", "Agreement in features"]);
-    await expect(examples.locator(".qv-example-summary").first()).toHaveText("Wh-movement leaves a trace.");
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-desktop.png"), fullPage: true });
+    await expect(titles.first()).toBeHidden();
+    await disclosure.click();
+    await expect(examples.locator(".qv-page-description")).toHaveText([movement]);
+    const [one, two] = await positions(examples);
+    expect(two.top).toBe(one.top);
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("examples-desktop.png"), fullPage: true, animations: "disabled" });
     await edit.click();
     await expect(description).toHaveValue("Grammar from the manifest.");
     await expect(description).toHaveAttribute("readonly", "");
@@ -1566,7 +1823,379 @@ test("examples and descriptions come from qvr.toml, else from the metadata recor
     await expect(page.getByText("Package metadata saved.")).toBeVisible();
     expect(writes.at(-1).record).toEqual({ ...writes[0].record, tags: [{ label: "Syntax" }], examples: ["charts", "gone", "movement"] });
 
+    await page.goto(routeFor("0.10.0") + "&module=grammar.rules#qvr-doc-cases");
+    await expect(modules.locator("[aria-current]")).toHaveText("grammar.rules");
+    await expect(titles.first()).toBeHidden();
+    await expect(page.locator(".qv-prose h2")).toHaveText("Rules for agreement");
+    await expect(page.locator("#qvr-doc-cases")).toHaveText("Cases");
+    await expect(page.locator(".qv-prose")).not.toContainText("description:");
+    await page.goto(routeFor("0.10.0") + "&module=examples%2Fmovement.qvr.md");
+    await expect(titles.first()).toBeVisible();
+    await expect(titles.first()).toHaveAttribute("aria-current", "page");
+    await expect(page.locator(".qv-prose h2")).toHaveText("Movement");
+
     // The catalog row describes the package by its newest release's qvr.toml.
     await page.getByRole("link", { name: "All packages" }).click();
     await expect(page.locator(".qv-publication").filter({ hasText: "grammar" }).first()).toContainText("Grammar from the manifest.");
+});
+
+test("a direct visit resolves relative workspace links when the pinned snapshot arrives", async ({ page }, testInfo) => {
+    const { workspaceFixture } = await import("./workspace-fixture.js");
+    const { PACKAGE, RELEASE, WORKSPACE, WORKSPACE_RELEASE } = await import("./catalog.js");
+    const { base, releases, packages, versions } = workspaceFixture();
+    const [, observers, timecourse] = packages;
+    const later = Promise.withResolvers();
+    const observer = versions.find(row => row.value.name === "parser_observers" && row.value.version === "0.3.0");
+    observer.value.modules.push({ path: "parser_observers.runs" });
+    observer.value.commit = "d".repeat(40);
+    const absolute = "https://github.com/example/parser-linking/blob/main/packages/parser_observers/README.md";
+    const body = [
+        "# Time courses", "[Observers](../parser_observers/README.md)",
+        "[Runs](../parser_observers/parser_observers/runs.qvr.md#initial-state)",
+        "[Example](../parser_observers/parser_observers/examples/words.qvr.md)",
+        "[Workspace](../../README.md)", "[GitHub](" + absolute + ")",
+        "[Private](../parser_observers/parser_observers/private.qvr.md)",
+        "[Outside](../../../README.md)", "[Notes](../parser_observers/notes.md)",
+    ].join("\n\n");
+    const requests = [];
+    await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://quivers.dev") {
+            const path = resolve(root, "." + url.pathname, url.pathname.endsWith("/") ? "index.html" : "");
+            if (!path.startsWith(root.endsWith(sep) ? root : root + sep)) return route.abort();
+            try { return route.fulfill({ body: await readFile(path), contentType: mime[extname(path)] }); }
+            catch { return route.fulfill({ status: 404 }); }
+        }
+        if (url.hostname === "pds.example" && url.searchParams.get("repo") === BOB) {
+            const collection = url.searchParams.get("collection");
+            if (collection === WORKSPACE_RELEASE) await later.promise;
+            const records = { [PACKAGE]: packages, [RELEASE]: versions, [WORKSPACE]: [base], [WORKSPACE_RELEASE]: releases }[collection];
+            if (records) return route.fulfill({ json: { records } });
+        }
+        if (url.hostname === "raw.githubusercontent.com") {
+            requests.push(url.pathname);
+            const reply = body => route.fulfill({ body, contentType: "text/plain" });
+            if (url.pathname === "/example/parser-linking/" + SHA + "/README.md")
+                return reply("# Parser linking\n\n[Client](examples/demo/src/demo.qvr.md)\n\n[History](CHANGELOG.md)");
+            if (url.pathname.endsWith("/examples/demo/src/demo.qvr.md"))
+                return reply("# Worked client\n\n[Workspace](../../../README.md)");
+            if (url.pathname === "/example/parser-linking/" + SHA + "/CHANGELOG.md")
+                return reply("# Changelog\n\n## Unreleased\n\n### Added\n\n- [Observer changes](packages/parser_observers/CHANGELOG.md#030---2026-12-01)");
+            if (url.pathname.endsWith("/timecourse/qvr.toml")) return reply('[package]\nname="timecourse"\nversion="1.0.0"');
+            if (url.pathname.endsWith("/timecourse/README.md")) return reply(body);
+            if (!url.pathname.includes(observer.value.commit)) return route.fulfill({ status: 404 });
+            if (url.pathname.endsWith("/parser_observers/qvr.toml"))
+                return reply('[package]\nname="parser_observers"\nversion="0.3.0"\ndescription="Relate parser states to reading times."');
+            if (url.pathname.endsWith("/parser_observers/CHANGELOG.md")) return reply([
+                "# Changelog", "## Unreleased", "## 0.3.0 - 2026-12-01", "### Changed",
+                "- **Breaking** Replace `start` with [initial state](parser_observers/runs.qvr.md#initial-state).",
+                "### Fixed", "- Include the final observation in each run.",
+                "## 0.2.0 - 2026-11-12", "### Added", "- [Workspace history](../../CHANGELOG.md#unreleased)",
+            ].join("\n\n"));
+            if (url.pathname.endsWith("/runs.qvr.md")) return reply("---\ntitle: Parser runs\n---\n\n## Initial state");
+            if (url.pathname.endsWith("/words.qvr.md")) return reply("# Words\n\n[Time](../../../timecourse/README.md)\n\n[Workspace](../../../../README.md)");
+            return reply("# Observer documentation");
+        }
+        if (["plc.directory", "bob.example", "pds.example", "public.api.bsky.app", "constellation.microcosm.blue", "bsky.network"].includes(url.hostname)) {
+            const data = respond(url.href);
+            return route.fulfill({ status: data.error ? 400 : 200, json: data });
+        }
+        return route.abort();
+    });
+    const prose = page.locator(".qv-prose");
+    const anchor = name => prose.getByText(name, { exact: true });
+    const browser = "https://quivers.dev/packages/?";
+    await page.goto(browser + new URLSearchParams({ package: timecourse.uri, version: "1.0.0" }));
+    await expect(anchor("Observers")).toBeVisible();
+    await expect(anchor("Observers")).not.toHaveAttribute("href");
+    later.resolve();
+    const query = { package: observers.uri, version: "0.3.0" };
+    const context = { workspace: base.uri, workspace_version: "0.2.0" };
+    await expect(anchor("Observers")).toHaveAttribute("href", "?" + new URLSearchParams({ ...query, ...context }));
+    const module = "?" + new URLSearchParams({ ...query, module: "parser_observers.runs", ...context }) + "#qvr-doc-initial-state";
+    await expect(anchor("Runs")).toHaveAttribute("href", module);
+    await expect(anchor("GitHub")).toHaveAttribute("href", absolute);
+    await expect(anchor("GitHub")).toHaveAttribute("target", "_blank");
+    for (const name of ["Private", "Outside", "Notes"]) await expect(anchor(name)).not.toHaveAttribute("href");
+    expect(requests.filter(path => path.endsWith("/parser_observers/qvr.toml"))).toHaveLength(1);
+    expect(requests.some(path => path.endsWith("/private.qvr.md"))).toBe(false);
+    await anchor("Runs").press("Enter");
+    await expect(page).toHaveURL(browser.slice(0, -1) + module);
+    await expect(prose.locator("h2")).toHaveText("Parser runs");
+    await expect(prose.locator("#qvr-doc-initial-state")).toBeVisible();
+    await page.goBack();
+    await anchor("Example").click();
+    await expect(prose.locator("h2")).toHaveText("Words");
+    await anchor("Time").click();
+    await expect(prose.locator("h2")).toHaveText("Time courses");
+    await anchor("Workspace").click();
+    await expect(page.getByLabel("Workspace version")).toHaveValue("0.2.0");
+    await expect(page).toHaveURL(browser + new URLSearchParams({ workspace: base.uri, version: "0.2.0" }));
+    const member = page.locator(".qv-member").filter({ hasText: "parser_observers" });
+    await expect(member.locator(".qv-member-description")).toHaveText("Relate parser states to reading times.");
+    await expect(member).toContainText("0.3.0");
+    await anchor("Client").click();
+    await expect(prose.locator("h2")).toHaveText("Worked client");
+    await anchor("Workspace").click();
+    await anchor("History").click();
+    await expect(page.getByRole("navigation", { name: "Workspace documentation" }).locator("[aria-current]")).toHaveText("Changelog");
+    await expect(anchor("Observer changes")).toHaveAttribute("href", "?" +
+        new URLSearchParams({ ...query, module: "CHANGELOG.md", ...context }) + "#qvr-doc-030---2026-12-01");
+    await anchor("Observer changes").click();
+    await expect(prose.locator("time").first()).toHaveAttribute("datetime", "2026-12-01");
+    await expect(prose.locator(".qv-breaking")).toHaveText("Breaking");
+    await expect(page.locator(".qv-doc-source")).toHaveAttribute("href", new RegExp(observer.value.commit + "/packages/parser_observers/CHANGELOG.md$"));
+    const versionsNav = page.getByRole("navigation", { name: "Versions", exact: true });
+    await expect(versionsNav.getByRole("link")).toHaveCount(3);
+    await expect(versionsNav.locator("[aria-current]")).toHaveText("0.3.0 - 2026-12-01");
+    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("changelog.png"), fullPage: true });
+    await page.setViewportSize({ width: 375, height: 860 });
+    await versionsNav.getByText("0.2.0 - 2026-11-12").click();
+    await expect(prose.locator("#qvr-doc-0-2-0-2026-11-12")).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await anchor("Workspace history").click();
+    await expect(prose.locator("#qvr-doc-unreleased")).toBeInViewport();
+    await expect(page.getByLabel("Workspace version")).toHaveValue("0.2.0");
+    await page.getByLabel("Workspace version").selectOption("0.1.0");
+    await expect(anchor("Observer changes")).toBeVisible();
+    await expect(anchor("Observer changes")).not.toHaveAttribute("href");
+    await expect(page).toHaveURL(url => url.searchParams.get("module") === "CHANGELOG.md" && url.searchParams.get("version") === "0.1.0");
+    expect(requests.some(path => path.endsWith("parser_observers/CHANGELOG.md") && !path.includes(observer.value.commit))).toBe(false);
+});
+
+test("publisher tools review writes, resume consent, and generate both CI workflows", async ({ page }, testInfo) => {
+    const { provenanceNetwork } = await import("./fixtures.js");
+    const { INDEX, WORKSPACE_METADATA, YANK } = await import("./catalog.js");
+    const network = provenanceNetwork();
+    const writes = [];
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.addInitScript(did => localStorage.setItem("qv-index-account", did), INDEX);
+    await serveProvenance(page, network);
+    await page.route(/\/oauth-[^/]+\.js$/, route => route.fulfill({
+        contentType: "text/javascript", body: [
+            "export async function profileOAuth(){",
+            "const grant = JSON.parse(sessionStorage.getItem('test-grant'));",
+            "const session = { sub: " + JSON.stringify(INDEX) + ",",
+            "getTokenInfo: async () => ({scope: grant?.scope ?? 'atproto'}),",
+            "fetchHandler: (path, request) => fetch(path, request) };",
+            "return {restored:{session, state:grant?.state},client:{signIn:async(did, options)=>{",
+            "sessionStorage.setItem('test-grant',JSON.stringify(options));location.href='/packages/'",
+            "}}}}",
+        ].join("\n"),
+    }));
+    await page.route("**/com.atproto.repo.getRecord?*", route => {
+        const query = new URL(route.request().url()).searchParams;
+        const row = network.list(query.get("repo"), query.get("collection")).find(r => r.uri.endsWith("/" + query.get("rkey")));
+        return route.fulfill(row ? { json: row } : { status: 400, json: { error: "RecordNotFound" } });
+    });
+    await page.route(/\/com.atproto.repo.(put|create)Record$/, route => {
+        const input = route.request().postDataJSON();
+        writes.push(input);
+        const uri = "at://" + input.repo + "/" + input.collection + "/" + input.rkey;
+        const row = { uri, cid: "saved-" + writes.length, value: input.record };
+        network.put(input.repo, input.collection, row);
+        return route.fulfill({ json: { uri, cid: row.cid } });
+    });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.goto("https://quivers.dev/packages/?view=manage");
+    const panel = page.locator(".qv-manage");
+    const action = panel.getByRole("combobox", { name: "Publishing action" });
+    await expect(action).toBeEnabled();
+    const toolbar = panel.getByRole("group", { name: "Publishing controls" });
+    const more = toolbar.getByLabel("More publishing actions");
+    const utilities = ["Refresh choices", "Resume draft", "Import draft"];
+    const shortcuts = ["Create a package", "Publish version", "Review inbox"];
+    for (const name of [...utilities, ...shortcuts]) {
+        const icon = panel.getByRole("button", { name, exact: true });
+        await expect(icon.locator("svg")).toBeVisible();
+        await expect(icon).toHaveAttribute("title", name);
+        await expect(icon).toHaveText("");
+    }
+    const visibleControls = toolbar.locator(":is(button, a, select, summary):visible");
+    const centers = () => visibleControls.evaluateAll(elements => elements.map(el => {
+        const { top, height } = el.getBoundingClientRect();
+        return top + height / 2;
+    }));
+    for (const width of [1280, 750]) {
+        await page.setViewportSize({ width, height: 840 });
+        await expect(visibleControls).toHaveCount(8);
+        const rows = await centers();
+        expect(Math.max(...rows) - Math.min(...rows)).toBeLessThan(1);
+        await expect(more).toBeHidden();
+    }
+    for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 840 });
+        await expect(visibleControls).toHaveCount(6);
+        const [selectCenter, ...icons] = await centers();
+        expect(selectCenter).toBeLessThan(icons[0]);
+        expect(Math.max(...icons) - Math.min(...icons)).toBeLessThan(1);
+        const targets = await visibleControls.evaluateAll(elements => elements.slice(1).map(el => {
+            const { width, height } = el.getBoundingClientRect();
+            return Math.min(width, height);
+        }));
+        expect(targets.every(size => size >= 44)).toBeTruthy();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await more.focus();
+        await page.keyboard.press("Enter");
+        const refresh = toolbar.getByRole("button", { name: utilities[0] });
+        await expect(refresh).toBeVisible();
+        await expect(refresh).toHaveText(utilities[0]);
+        await page.keyboard.press("Tab");
+        await expect(refresh).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(refresh).toBeHidden();
+        await expect(more).toBeFocused();
+        if (process.env.QVR_SCREENSHOTS) await toolbar.screenshot({ path: testInfo.outputPath("toolbar-" + width + ".png") });
+    }
+    await page.setViewportSize({ width: 375, height: 840 });
+    const runUtility = async name => {
+        if (await more.isVisible()) await more.click();
+        await toolbar.getByRole("button", { name, exact: true }).click();
+    };
+    await panel.getByRole("button", { name: "Review inbox" }).click();
+    await expect(panel.getByRole("heading", { name: "Claims about your releases" })).toBeVisible();
+    await action.selectOption("home");
+    await panel.getByRole("button", { name: "Publish version" }).click();
+    await expect(panel.getByLabel("Full source commit")).toBeVisible();
+    await action.selectOption("home");
+    await panel.getByRole("button", { name: "Create a package" }).click();
+    await panel.getByLabel("Package name").fill("draft_example");
+    await runUtility("Refresh choices");
+    await expect(panel.getByLabel("Package name")).toHaveValue("draft_example");
+    await panel.getByRole("button", { name: "Save draft in this tab" }).click();
+    await action.selectOption("home");
+    await runUtility("Resume draft");
+    await expect(panel.getByLabel("Package name")).toHaveValue("draft_example");
+    const chooser = page.waitForEvent("filechooser");
+    await runUtility("Import draft");
+    await (await chooser).setFiles({
+        name: "draft.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({ did: INDEX, action: "create", subject: "", data: { name: "imported_example" } })),
+    });
+    await expect(panel.getByLabel("Package name")).toHaveValue("imported_example");
+    await action.selectOption("workspace");
+    await panel.getByRole("combobox", {name: "Workspace", exact: true }).selectOption(network.records.grammarWorkspace.value.workspace.uri);
+    await panel.getByLabel("Display name").fill("New grammars");
+    await panel.getByLabel("Short description").fill("Grammars for parsing.");
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText("New grammars", { exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
+    await panel.getByText("Grant permission").click();
+    await expect(panel.getByLabel("Display name")).toHaveValue("New grammars");
+    expect(writes).toEqual([]);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await panel.getByText("Publish changes").click();
+    await expect(panel.getByText("Refresh index")).toBeVisible();
+    expect(writes[0]).toMatchObject({ repo: INDEX, collection: WORKSPACE_METADATA, swapRecord: null,
+        record: { displayName: "New grammars", workspace: network.records.grammarWorkspace.value.workspace.uri } });
+    await action.selectOption("release");
+    await panel.getByRole("combobox", {name: "Version", exact: true }).selectOption(network.records.newTimecourse.uri);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText(YANK, { exact: true })).toBeVisible();
+    await panel.getByText("Back to draft").click();
+    await action.selectOption("create");
+    await panel.getByLabel("GitHub or Tangled repository").fill("https://tangled.org/lab.example/measurements");
+    await panel.getByLabel("Package name").fill("smoothing");
+    await panel.getByLabel("Short description").fill("Smooth a time series.");
+    await panel.getByText("Preview files").click();
+    await expect(panel.getByText("src/smoothing.qvr.md", { exact: true })).toBeVisible();
+    await panel.getByText("Prepare release").click();
+    await panel.getByLabel("Full source commit").fill(SHA);
+    await panel.getByText("Prepare check files").click();
+    await expect(panel.getByText(".tangled/workflows/quivers-publication.yml", { exact: true })).toBeVisible();
+    await panel.getByLabel("Source repository").fill("https://github.com/example/measurements");
+    await panel.getByText("Prepare check files").click();
+    await expect(panel.getByText(".github/workflows/quivers-publication.yml", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (process.env.QVR_SCREENSHOTS) await panel.screenshot({ path: testInfo.outputPath("publication-mobile.png") });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    const { gzipSync } = await import("node:zlib");
+    const { ANCHOR, PACKAGE, RELEASE } = await import("./catalog.js");
+    const request = JSON.parse(await panel.locator(".qv-source-check details").last().locator("pre").textContent());
+    const ownerURI = "at://" + INDEX + "/" + PACKAGE + "/smoothing";
+    const identity = { $type: PACKAGE, name: request.name, registry: ANCHOR, source: request.git,
+        createdAt: "2026-12-20T00:00:00Z" };
+    const version = { $type: RELEASE, name: request.name, version: request.version, git: request.git, commit: request.commit,
+        modules: [{ path: request.name, core: "aa", interface: "bb" }], package: { uri: ownerURI, cid: "(dry run)" },
+        createdAt: identity.createdAt };
+    const result = { request, records: [[PACKAGE, "smoothing", identity], [RELEASE, "smoothing:0.1.0", version]] };
+    const output = "QVR-PLAN-0 " + gzipSync(JSON.stringify(result)).toString("base64") + "\nQVR-END";
+    await panel.getByLabel("Result from your workflow").fill(output);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText("Create public record")).toHaveCount(2);
+    await panel.getByText("Grant permission").click();
+    await expect(panel.getByLabel("Result from your workflow")).toHaveValue(output);
+    expect(writes).toHaveLength(1);
+    await panel.getByText("Review changes", { exact: true }).click();
+    await panel.getByText("Publish changes").click();
+    await expect(panel.getByText("Refresh index")).toBeVisible();
+    expect(writes).toHaveLength(3);
+    expect(writes[1].collection).toBe(PACKAGE);
+    expect(writes[2].record.package).toEqual({uri: ownerURI, cid: "saved-2"});
+    await action.selectOption("attest");
+    await panel.getByRole("combobox", {name: "Claim", exact: true }).selectOption(network.records.succession.uri);
+    await panel.getByLabel("Verdict").selectOption("disputes");
+    await panel.getByLabel("Reason", { exact: true }).fill("Check the content.");
+    await panel.getByText("Review changes", { exact: true }).click();
+    await expect(panel.getByText("Check the content.", { exact: true })).toBeVisible();
+    expect(writes).toHaveLength(3);
+    await action.selectOption("home");
+    await panel.getByRole("button", { name: "Plan retirement for timecourse" }).click();
+    const historical = [network.records.oldTimecourse.uri, network.records.responseModels.uri];
+    const targets = [network.records.newTimecourse.uri, network.records.targetReleases[0].uri];
+    await panel.getByLabel("Historical package versions").selectOption(historical);
+    await panel.getByLabel("Target package versions").selectOption(targets);
+    const derivationSources = panel.getByLabel(/Derivation sources for/);
+    await expect(derivationSources).toHaveValues(historical.slice(1));
+    await derivationSources.selectOption(historical);
+    await panel.getByRole("button", { name: "Refresh choices" }).click();
+    await expect(derivationSources).toHaveValues(historical);
+    await panel.getByLabel("Alternate GitHub or Tangled repository").fill("https://github.com/example/recordings");
+    await panel.getByText("Prepare mirror checks").click();
+    await expect(panel.getByText(".quivers/publication.json", { exact: true })).toBeVisible();
+    await panel.getByText("Preview retirement").click();
+    await expect(panel.getByText("Publisher transfer", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Pending mirror endorsement", { exact: true })).toHaveCount(2);
+    await expect(panel.getByText("Download preview")).toBeVisible();
+    await panel.getByText("Complete preview", { exact: true }).click();
+    const { review } = JSON.parse(await panel.locator("details").filter({ hasText: "Complete preview" }).locator("pre").textContent());
+    expect(review.claims[0].sources.map(row => row.uri)).toEqual(historical.slice(0, 1));
+    expect(review.claims[1].sources.map(row => row.uri)).toEqual(historical);
+    await panel.getByRole("combobox", { name: "Status", exact: true }).selectOption("deleted");
+    await expect(panel.getByText("Download preview")).toHaveCount(0);
+    await panel.getByText("Preview retirement").click();
+    await expect(panel.getByText(/Only the original publisher/)).toBeVisible();
+    expect(writes).toHaveLength(3);
+    await action.selectOption("home");
+    const profile = panel.getByRole("link", { name: "Edit profile" });
+    await expect(profile.locator("svg")).toBeVisible();
+    const tools = panel.getByRole("group", { name: "Actions for timecourse" });
+    const workspaceTools = panel.getByRole("group", { name: "Actions for grammars" });
+    await expect(tools.locator("svg")).toHaveCount(7);
+    await expect(workspaceTools.locator("svg")).toHaveCount(4);
+    await expect(panel.getByText("More actions")).toHaveCount(0);
+    await expect(panel.getByRole("heading", { name: "Workspaces", exact: true })).toHaveCSS("border-top-width", "0px");
+    for (const width of [1280, 375, 320]) {
+        await page.setViewportSize({ width, height: 840 });
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        const icons = await tools.locator("[aria-label]").evaluateAll(items => items.map(item => ({
+            top: item.getBoundingClientRect().top, width: item.getBoundingClientRect().width,
+            title: item.title, name: item.getAttribute("aria-label"),
+        })));
+        expect(icons.every(i => i.width >= 32 && i.title && i.title === i.name)).toBeTruthy();
+        expect(new Set(icons.map(i => i.top)).size).toBe(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("actions-" + width + ".png") });
+    }
+    await tools.getByRole("button", { name: "New release for timecourse" }).click();
+    await expect(panel.getByLabel("Package name")).toHaveValue("timecourse");
+    await action.selectOption("home");
+    await workspaceTools.getByRole("button", { name: "Edit metadata for grammars" }).click();
+    await expect(panel.getByRole("combobox", { name: "Workspace", exact: true })).toHaveValue(network.records.grammarWorkspace.value.workspace.uri);
+    await action.selectOption("home");
+    await tools.getByRole("button", { name: "Manage availability for timecourse" }).click();
+    await expect(panel.getByRole("combobox", { name: "Version", exact: true })).toHaveValue(network.records.newTimecourse.uri);
+    expect(writes).toHaveLength(3);
+    expect(errors).toEqual([]);
 });

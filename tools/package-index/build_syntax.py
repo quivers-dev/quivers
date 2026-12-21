@@ -20,6 +20,15 @@ GRAMMAR = HERE.parents[1] / "grammars" / "qvr"
 def main() -> None:
     """Build the browser assets from the same checkout as MkDocs."""
     BUILD.mkdir(exist_ok=True)
+    (BUILD / "publication.json").write_text(
+        json.dumps(
+            {
+                "license": (HERE.parents[1] / "LICENSE").read_text(encoding="utf-8"),
+                "runner": (HERE / "check_publication.py").read_text(encoding="utf-8"),
+            }
+        ),
+        encoding="utf-8",
+    )
     subprocess.run(
         ["tree-sitter", "build", "--wasm", "-o", str(BUILD / "qvr.wasm")],
         cwd=GRAMMAR,

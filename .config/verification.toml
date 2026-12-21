@@ -30,10 +30,12 @@ jobs = 4
 workers = 2
 tools = "languages"
 
-# Keep long-running library workers on shorter hosted runner jobs.
+# Keep the same test partition but limit concurrent interpreters and
+# their subprocesses on each hosted runner.
 [[bucket]]
 name = "library"
 jobs = 10
+workers = 2
 
 # Gates run on a change that can affect them, and on every change to `main`.
 # A gate claims the collected tests that carry its `marker`, that stand under

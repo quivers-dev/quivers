@@ -18,6 +18,7 @@ hide:
     <a href="?view=workspaces">Workspaces</a>
     <a href="?view=graph">Dependency graph</a>
     <a href="?view=publishers">Publishers</a>
+    <a href="?view=manage">Publish</a>
     <a href="../" class="qv-return-docs">Quivers docs <span aria-hidden="true">↗</span></a>
   </nav>
   <div data-filters>

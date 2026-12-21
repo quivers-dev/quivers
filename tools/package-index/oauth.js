@@ -1,13 +1,12 @@
 import { AtprotoDohHandleResolver, BrowserOAuthClient } from "@atproto/oauth-client-browser";
-import { METADATA, PROFILE } from "./catalog.js";
-import { recordEditScope } from "./record-edit.js";
+import { editCollections, recordEditScope } from "./record-edit.js";
 
 export const METADATA_URL = "https://quivers.dev/packages/client-metadata.json";
 
 function clientIdentifier(location) {
     if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return METADATA_URL;
     return "http://localhost?" + new URLSearchParams({
-        redirect_uri: location.origin + location.pathname, scope: recordEditScope(new Set([PROFILE, METADATA])),
+        redirect_uri: location.origin + location.pathname, scope: recordEditScope(new Set(editCollections)),
     });
 }
 

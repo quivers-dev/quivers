@@ -862,7 +862,7 @@ into a finite-height model.
 ### Finding and replaying a finite proof
 
 A Boolean deduction may reach a ground judgment even when its rules give that
-judgment infinitely many derivations. `D.witness` records the first supporting
+judgment infinitely many derivations. `D.Certificate.search` records the first supporting
 rule or occurrence when it discovers each item. At that point it has already
 discovered all the rule's premises, so the recorded edges give a finite proof
 even when the rule graph contains cycles.
@@ -881,12 +881,12 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain [start=done]
 
 define proved() : Bool !{} =
     let goal = D.done(D.a)
-    let result <- D.witness(D.weighted_nil, goal, 100, 1000)
+    let result <- D.Certificate.search(D.weighted_nil, goal, 100, 1000)
     case result
-        D.Proved(proof) =>
-            let checked <- D.check_certificate(D.weighted_nil, goal, proof)
+        D.WitnessResult.Proved(proof) =>
+            let checked <- D.Certificate.check(D.weighted_nil, goal, proof)
             case checked
-                D.Valid =>
+                D.WitnessResult.Valid =>
                     return true
                 _ =>
                     return false
@@ -897,12 +897,17 @@ test "the cycle has a finite proof from its seed" =
     expect proved()
 ```
 
-Here `done(b)` would return `D.Refuted` once the closure is complete. An item
-limit of one would give `D.Incomplete("item limit")` for `done(a)`. Work limits
-charge agenda and join steps, and a declared depth bound can also make a search
-incomplete. A supplied certificate is checked independently of those limits.
-The caller can inspect the successful certificate by matching on its rule and
-occurrence constructors.
+Here `done(b)` would return `D.WitnessResult.Refuted` once the closure is
+complete. An item limit of one would give
+`D.WitnessResult.Incomplete("item limit")` for `done(a)`, and work limits charge
+agenda and join steps. The declared `depth` belongs to the deduction rather than
+to the search: a conclusion deeper than the bound is not derivable, so a search
+that exhausts the bounded closure without the goal returns
+`D.WitnessResult.Refuted`, and a certificate with such a conclusion is invalid,
+with a reason that names the bound. A supplied certificate is checked
+independently of the item and work limits. The caller can inspect the
+successful certificate by matching on its rule and occurrence constructors,
+such as `D.Certificate.rule.finish`.
 
 In Python, `quivers.qiec.deduction_certificate_value(module, certificate)`
 converts a runtime certificate into a checked QIEC constructor value for

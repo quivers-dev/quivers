@@ -519,6 +519,38 @@ export chain
     assert float(chart.goal_weight()) == pytest.approx(math.log(0.25))
 
 
+@pytest.mark.parametrize(
+    "category",
+    ("hold(a, nil)", "hold(3, a)"),
+)
+def test_a_lexicon_category_needs_a_number_in_a_position_slot(category: str) -> None:
+    """An atom in a position slot of a lexicon category is refused by name.
+
+    Rules putting an atom in a position slot were already refused, so this
+    rejects no program that compiled before.
+    """
+    source = f"""\
+import std.semiring
+
+object Word : FinSet 4
+
+deduction D[W = std.semiring.Boolean] : Word -> Word [start=g]
+    atoms leaf, g, nil, a
+    constructor hold : Int * Item -> Item
+    rule r : span(I, J, hold(K, X)) |- g
+    lexicon
+        "x" : {category} = leaf
+"""
+    if category == "hold(3, a)":
+        load_program(source)
+        return
+    with pytest.raises(
+        QiecDiagnosticError,
+        match="a lexicon category puts 'a' in a chart position slot",
+    ):
+        load_program(source)
+
+
 def test_a_program_scores_the_weight_a_deduction_answers() -> None:
     module = _module(FIT)
     entry = program_entry(module, "fit")

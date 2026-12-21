@@ -1,4 +1,4 @@
-import { EXAMPLE, EXAMPLE_LIMIT, METADATA, packageMetadataURI, packageTopicURI, reference, wikidataEntityURI } from "./catalog.js";
+import { EXAMPLE, EXAMPLE_LIMIT, METADATA, packageMetadataURI, packageTopicURI, publicURL, reference, wikidataEntityURI } from "./catalog.js";
 import { editButton, el } from "./dom.js";
 import { exampleFields } from "./example-fields.js";
 import { putEditableRecord, recordWriteCollections } from "./record-edit.js";
@@ -40,7 +40,7 @@ function normalizedExamples(names) {
 
 // A field left undefined keeps the record's value; the record's other
 // fields, including ones this editor does not know, are kept as they are.
-export async function saveMetadata(session, packageURI, { description, tags, examples }, existing, signal) {
+export async function saveMetadata(session, packageURI, { description, tags, examples, source }, existing, signal) {
     const pack = reference(packageURI);
     const uri = packageMetadataURI(packageURI);
     if (!pack || session?.sub !== pack.did)
@@ -57,6 +57,14 @@ export async function saveMetadata(session, packageURI, { description, tags, exa
 
     const value = { ...existing?.value, $type: METADATA, package: packageURI };
     if (description !== undefined) value.description = description.trim();
+    if (source !== undefined) {
+        const address = source.trim();
+        const url = publicURL(address);
+        if (address && (!url || url.search || url.hash || byteCount.encode(address).length > 2048))
+            throw new Error("Enter the public HTTPS repository URL without a query or fragment.");
+        if (address) value.source = address;
+        else delete value.source;
+    }
     if (tags !== undefined) value.tags = normalizedTags(tags, existing?.value.tags);
     if (examples?.length) value.examples = normalizedExamples(examples);
     else if (examples) delete value.examples;
@@ -99,7 +107,12 @@ export function packageMetadataEditor(item, version, { account, registry, releas
     const examples = exampleFields();
     const guidance = el("div", null, "qv-description-guidance");
     guidance.append(help, count);
-    form.append(label, input, guidance, tags.fieldset, examples.fieldset, controlsRow);
+    const repository = el("label", "Current source repository");
+    const source = el("input");
+    source.type = "url";
+    source.placeholder = "https://github.com/owner/repository";
+    repository.append(source, el("small", "Leave blank to use the original repository. Released versions keep their source commits.", "qv-field-hint"));
+    form.append(label, input, guidance, repository, tags.fieldset, examples.fieldset, controlsRow);
     element.append(summary, form, status);
     const shown = item.name + " " + version;
     const fieldsets = [tags.fieldset, examples.fieldset];
@@ -131,7 +144,7 @@ export function packageMetadataEditor(item, version, { account, registry, releas
         edit.setAttribute("aria-expanded", "true");
         form.hidden = false;
         reload.hidden = true;
-        input.disabled = true;
+        source.disabled = input.disabled = true;
         validate();
         for (const fieldset of fieldsets) fieldset.disabled = true;
         status.textContent = "Reading package metadata…";
@@ -150,6 +163,7 @@ export function packageMetadataEditor(item, version, { account, registry, releas
                 typeof record?.value.description === "string" ? record.value.description : "";
             help.textContent = fixed ? "Set by package.description in the qvr.toml of " + shown + ". Change it there." :
                 "Leave blank to use the README summary in the package list.";
+            source.value = record?.value.source ?? "";
             tags.load(record?.value.tags);
             examples.load({
                 names: (Array.isArray(record?.value.examples) ? record.value.examples : [])
@@ -166,7 +180,7 @@ export function packageMetadataEditor(item, version, { account, registry, releas
                 },
             });
             for (const fieldset of fieldsets) fieldset.disabled = false;
-            input.disabled = false;
+            source.disabled = input.disabled = false;
             validate();
             input.focus({ preventScroll: true });
             status.textContent = "";
@@ -184,13 +198,14 @@ export function packageMetadataEditor(item, version, { account, registry, releas
         event.preventDefault();
         if (!validate() || save.disabled) return;
         submitting = true;
-        edit.disabled = cancel.disabled = input.disabled = true;
+        edit.disabled = cancel.disabled = source.disabled = input.disabled = true;
         for (const fieldset of fieldsets) fieldset.disabled = true;
         validate();
         status.textContent = "Saving changes…";
         try {
             const record = await saveMetadata(account.session(), item.uri, {
                 description: fixed ? undefined : input.value, tags: tags.edited(), examples: examples.edited(),
+                source: source.value === (existing?.value.source ?? "") ? undefined : source.value,
             }, existing, signal);
             if (signal.aborted) return;
             saved(record);
@@ -207,7 +222,7 @@ export function packageMetadataEditor(item, version, { account, registry, releas
             }
         } finally {
             submitting = false;
-            edit.disabled = cancel.disabled = input.disabled = false;
+            edit.disabled = cancel.disabled = source.disabled = input.disabled = false;
             for (const fieldset of fieldsets) fieldset.disabled = false;
             validate();
         }

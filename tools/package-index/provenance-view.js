@@ -1,8 +1,7 @@
-// Provenance on the package and workspace pages: the header and banners of
-// moved packages, the version labels of a lineage, the edge inspector of the
-// provenance view, and the provenance section of a workspace release.
-import { el } from "./dom.js";
-import { INDEX, publicURL } from "./catalog.js";
+// Provenance histories for package and workspace pages, and details for the
+// graph's claim edges.
+import { el, facts, timestamp } from "./dom.js";
+import { INDEX } from "./catalog.js";
 import { compareVersions, componentTable, countPhrase, coverage, edgeCounts, lineageEntry, moduleSources, provenanceGraph } from "./provenance.js";
 
 const STATE_LABELS = {
@@ -28,105 +27,150 @@ function chip(label, kind) {
 const joinNames = names => names.length < 2 ? names.join("") :
     names.slice(0, -1).join(", ") + " and " + names.at(-1);
 
-// How a claim stands, in words: who endorsed or attested it.
-export function evidencePhrase(result, name) {
-    const { claim, state } = result;
-    if (state === "revoked") return result.revocation ? "revoked by " + name(claim.author) : "endorsement revoked";
-    if (state === "disputed") return "disputed by " + joinNames([...new Set(result.disputes.map(record => name(record.author)))]);
-    if (state === "claimed") return "claimed by " + name(claim.author);
-    if (state === "inconsistent") return "inconsistent";
-    const endorsed = result.support.filter(row => row.endorsements.length).map(row => row.party);
-    const attested = result.support.filter(row => !row.endorsements.length && row.attestations.length);
-    const parts = [];
-    if (!result.support.length) parts.push("published by " + name(claim.author));
-    else if (endorsed.length === result.support.length && claim.parties.length === 1) parts.push("endorsed by both accounts");
-    else if (endorsed.length) parts.push("endorsed by " + joinNames(endorsed.map(name)));
-    for (const row of attested)
-        parts.push("attested by " + joinNames([...new Set(row.attestations.map(record => name(record.author)))]) + " for " + name(row.party));
-    if (result.verified) parts.push("verified by " + name(INDEX));
-    if (result.continues && claim.kind !== "derivation") parts.push("history continues");
-    return parts.join(" · ");
+// Keep the parties separate from the accounts attesting for them. The
+// graph, connection list and dialog all read the same labeled values.
+function evidenceFacts(result, name) {
+    const rows = [];
+    const authors = records => joinNames([...new Set(records.map(record => name(record.author)))]);
+    const endorsed = result.support.flatMap(row => row.endorsements);
+    if (endorsed.length) rows.push(["Endorsed by", authors(endorsed)]);
+    for (const row of result.support) {
+        if (!row.attestations.length) continue;
+        rows.push(["Attested by", authors(row.attestations)], ["Attested for", name(row.party)]);
+    }
+    if (result.verified) rows.push(["Verified by", name(INDEX)]);
+    if (result.continues && result.claim.kind !== "derivation") rows.push(["History", "Continues"]);
+    if (result.disputes.length) rows.push(["Disputed by", authors(result.disputes)]);
+    if (result.revocation) rows.push(["Revoked by", name(result.revocation.author)]);
+    else if (result.state === "revoked") rows.push(["Endorsement", "Revoked"]);
+    return rows;
 }
 
-// The label of one entry of a lineage's version select.
-export function versionLabel(entry, head, name) {
-    const yanked = entry.yanked ? " · yanked" : "";
-    if (!entry.publisher || entry.publisher === head.did) return entry.version + yanked;
-    const republished = entry.pairs.filter(pair => pair.publisher !== entry.publisher);
-    if (republished.length)
-        return entry.version + " · " + name(entry.publisher) + ", republished by " + joinNames(republished.map(pair => name(pair.publisher))) + yanked;
-    return entry.version + " · published by " + name(entry.publisher) + yanked;
+function endpointList(endpoints, { name }) {
+    const list = el("ul", null, "qv-history-endpoints");
+    for (const endpoint of endpoints) {
+        const row = el("li");
+        const label = endpoint.displayName || endpoint.name;
+        row.append(endpoint.href ? anchor(label, endpoint.href) : el("span", label));
+        if (endpoint.version) row.append(el("span", endpoint.version, "qv-version"));
+        if (endpoint.did) row.append(el("small", name(endpoint.did)));
+        list.append(row);
+    }
+    return list;
 }
 
-// The successions into and out of one publication, with their results.
-export function successionsOf(uri, results) {
-    const rows = [...results.values()].filter(({ claim, state }) => claim.kind === "succession" && state !== "inconsistent" &&
-        (claim.predecessor.uri === uri || claim.successor.uri === uri));
-    return {
-        into: rows.filter(({ claim }) => claim.successor.uri === uri),
-        out: rows.filter(({ claim }) => claim.predecessor.uri === uri),
+function historyEndpoints(claim, { view, packageRoute, workspaceRoute, fileURL }) {
+    if (claim.kind === "succession") {
+        const version = claim.carried.map(row => row.release.version).sort(compareVersions).at(-1);
+        const pair = claim.carried.find(row => row.release.version === version)?.republished;
+        const route = claim.scope === "workspace" ? workspaceRoute : packageRoute;
+        const publication = (ref, pinned) => ({
+            ...ref, displayName: view.record(ref.uri)?.item.displayName, version: pinned,
+            href: route(ref.uri, pinned),
+        });
+        return [[publication(claim.predecessor, version)], [publication(claim.successor, pair?.version)]];
+    }
+    const release = ref => {
+        const found = view.record(ref.ref?.uri ?? ref.uri);
+        const route = found?.kind === "workspace-release" || ref.workspace || ref === claim.target ? workspaceRoute : packageRoute;
+        return { ...ref, displayName: found?.item.displayName, href: route(ref.publication, ref.version) };
     };
+    if (claim.kind === "workspace") return [claim.sources.map(release), [release(claim.target)]];
+    const files = claim.fileSources.map(file => ({
+        name: file.path, version: file.commit.slice(0, 7), href: fileURL?.(file),
+    }));
+    return [[...claim.sources.map(release), ...files], claim.targets.map(release)];
 }
 
-const newestCarried = claim => claim.carried.map(row => row.release.version).sort(compareVersions).at(-1);
+function historyHeading(claim) {
+    if (claim.kind === "succession") return "Publication move";
+    if (claim.kind === "workspace") return { factored: "Workspace split", gathered: "Workspace gathering", merged: "Workspace merge" }[claim.relation];
+    if (claim.targets.length > 1) return claim.sources.length > 1 ? "Package split and merge" : "Package split";
+    return claim.sources.length > 1 ? "Package merge" : "Package derivation";
+}
 
-// The lines under a package header: where it moved from or to, what is only
-// claimed, and where it is developed.
-export function packageNotices(item, { results, lineages, name, route, packageRoute, metadata }) {
-    const notices = [];
-    const lineage = lineages.byURI.get(item.uri);
-    const { into, out } = successionsOf(item.uri, results);
-    const joined = lineage && lineage.publications.length > 1;
-    if (joined && lineage.head.uri === item.uri) {
-        for (const step of lineage.successions) {
-            const result = results.get(step.claim.uri);
-            const line = el("p", null, "qv-moved-from");
-            const text = "Moved from " + name(step.claim.predecessor.did) + " at " + newestCarried(step.claim) + " · " +
-                evidencePhrase(result, name);
-            line.append(anchor(text, route("provenance")));
-            notices.push(line);
+function historyEvidence(result, name) {
+    return [
+        ["Claimed by", name(result.claim.author)],
+        ...evidenceFacts(result, name),
+        ["Revocation", result.revocation?.reason],
+        ["Note", result.claim.note],
+    ];
+}
+
+function historySection(results, context, extra = []) {
+    if (!results.length && !extra.length) return null;
+    const section = el("section", null, "qv-history");
+    section.append(el("h3", "Publication history"));
+    if (results.length) {
+        const list = el("ol", null, "qv-history-list");
+        const ordered = [...results].sort((a, b) =>
+            Date.parse(a.claim.createdAt) - Date.parse(b.claim.createdAt) || a.claim.uri.localeCompare(b.claim.uri));
+        for (const result of ordered) {
+            const { claim, state } = result;
+            const entry = el("li", null, "qv-history-entry");
+            entry.dataset.kind = claim.kind === "workspace" ? claim.relation : claim.kind;
+            entry.dataset.state = state;
+            const heading = el("div", null, "qv-history-heading");
+            heading.append(el("h4", historyHeading(claim)), timestamp(claim.createdAt), chip(STATE_LABELS[state], state));
+            if (result.continues && claim.kind !== "derivation") heading.append(chip("History continues", "verified"));
+            const [from, to] = historyEndpoints(claim, context);
+            entry.append(heading, facts([["From", endpointList(from, context)], ["To", endpointList(to, context)]]));
+            if (claim.kind === "succession" && claim.carried.length > 1) {
+                const versions = claim.carried.map(row => row.release.version).sort(compareVersions);
+                entry.append(facts([["Carried versions", versions.join(", ")]]));
+            }
+            const evidence = el("details", null, "qv-history-evidence");
+            evidence.append(el("summary", "Evidence"), facts(historyEvidence(result, context.name)));
+            entry.append(evidence);
+            if (claim.kind === "workspace" && claim.relation !== "gathered" && (result.edges?.length || claim.new.length)) {
+                const members = el("details", null, "qv-history-evidence");
+                members.append(el("summary", "Member history"), memberMap(result, context.view));
+                entry.append(members);
+            }
+            list.append(entry);
         }
+        section.append(list);
     }
-    if (joined && lineage.head.uri !== item.uri) {
+    section.append(...extra);
+    return section;
+}
+
+export function packageHistory(item, release, state, context) {
+    const lineage = state.lineages.byURI.get(item.uri);
+    const publications = new Set((lineage?.publications ?? [item]).map(publication => publication.uri));
+    const entry = lineageEntry(lineage, release.uri);
+    const versions = new Set([release.uri, ...(entry ? [entry.uri, ...entry.pairs.map(pair => pair.uri)] : [])]);
+    const results = [...state.results.values()].filter(({ claim, state }) => state !== "inconsistent" && (
+        claim.kind === "succession" && claim.scope === "package" &&
+            (publications.has(claim.predecessor.uri) || publications.has(claim.successor.uri)) ||
+        claim.kind === "derivation" && [...claim.sources, ...claim.targets].some(ref => versions.has(ref.ref.uri))
+    ));
+    const extra = [];
+    if (lineage && lineage.head.uri !== item.uri) {
         const head = lineage.head;
-        const index = lineage.publications.findIndex(publication => publication.uri === item.uri);
-        const step = lineage.successions[index];
-        const banner = el("div", null, "qv-banner qv-moved-banner");
-        banner.setAttribute("role", "note");
-        const target = lineage.publications[index + 1];
-        banner.append(el("p", "This package moved to " + name(target.did) + " at " + newestCarried(step.claim) +
-            ". Its versions here remain available to locked builds."));
         const latest = lineage.versions.find(entry => !entry.yanked) ?? lineage.versions[0];
-        banner.append(anchor("Open " + head.name + " by " + name(head.did), packageRoute(head.uri, latest?.version)));
-        notices.push(banner);
+        const line = el("p");
+        line.append(anchor("Open current publication by " + context.name(head.did), context.packageRoute(head.uri, latest?.version)));
+        extra.push(line);
     }
-    // A claim not established joins nothing; it is only noted.
-    for (const result of [...into, ...out]) {
-        if (result.state !== "claimed") continue;
-        const { claim } = result;
-        const party = name(claim.predecessor.did), author = name(claim.author);
-        const text = claim.predecessor.uri === item.uri
-            ? author + " claims to succeed this package; " + party + " has not endorsed it."
-            : "This package claims to succeed " + claim.predecessor.name + " by " + party + "; " + party + " has not endorsed it.";
-        const note = el("p", text, "qv-banner qv-claimed-note");
-        note.setAttribute("role", "note");
-        notices.push(note);
+    const orphan = orphanSection(item, state.lineages, context.packageRoute);
+    if (orphan) extra.push(orphan);
+    if (results.length) {
+        const line = el("p");
+        line.append(anchor("View provenance graph", context.graphRoute));
+        extra.push(line);
     }
-    if (metadata?.source) {
-        const line = el("p", "Developed in ", "qv-developed-in");
-        line.append(anchor(publicURL(metadata.source).host + publicURL(metadata.source).pathname.replace(/\/$/, ""), metadata.source));
-        notices.push(line);
-    }
-    return notices;
+    return historySection(results, { ...context, view: state.view }, extra);
 }
 
 // The releases a predecessor published after the move.
-export function orphanSection(item, lineages, packageRoute) {
+function orphanSection(item, lineages, packageRoute) {
     const lineage = lineages.byURI.get(item.uri);
     const orphans = lineage?.orphans.get(item.uri);
     if (!orphans?.length) return null;
     const section = el("section", null, "qv-orphans");
-    section.append(el("h2", "Published here after the move"),
+    section.append(el("h4", "Published here after the move"),
         el("p", "These releases are not versions of the package that moved; builds do not select them."));
     const list = el("ul");
     for (const release of orphans) {
@@ -138,54 +182,23 @@ export function orphanSection(item, lineages, packageRoute) {
     return section;
 }
 
-function evidenceList(result, name) {
+function claimRecords(result, name) {
+    const details = el("details", null, "qv-history-evidence qv-claim-records");
     const list = el("ul", null, "qv-evidence");
-    for (const record of result.evidence) {
+    function add(kind, record) {
         const row = el("li");
-        const kind = record.uri.includes("/dev.quivers.index.attestation/") ? "Attestation" : "Endorsement";
-        row.append(el("span", kind + " by " + name(record.author)), el("code", record.uri),
-            el("time", record.createdAt.slice(0, 10)));
-        row.lastElementChild.dateTime = record.createdAt;
+        const date = el("time", record.createdAt.slice(0, 10));
+        date.dateTime = record.createdAt;
+        row.append(el("span", kind + " by " + name(record.author)), date, el("code", record.uri));
+        if (record.reason) row.append(el("span", record.reason));
         list.append(row);
     }
-    for (const record of result.disputes) {
-        const row = el("li");
-        row.append(el("span", "Dispute by " + name(record.author)), el("code", record.uri), el("time", record.createdAt.slice(0, 10)));
-        list.append(row);
-    }
-    if (result.revocation) {
-        const row = el("li");
-        row.append(el("span", "Revoked by " + name(result.revocation.author) + ": " + result.revocation.reason),
-            el("code", result.revocation.uri));
-        list.append(row);
-    }
-    return list.children.length ? list : el("p", "No endorsement or attestation pins this claim.");
-}
-
-function facts(rows) {
-    const list = el("dl", null, "qv-claim-facts");
-    for (const [term, value] of rows) {
-        if (value === undefined || value === "") continue;
-        const detail = el("dd");
-        detail.append(value);
-        list.append(el("dt", term), detail);
-    }
-    return list;
-}
-
-function claimHeader(result, name) {
-    const { claim, state } = result;
-    const stateValue = el("span");
-    stateValue.append(chip(STATE_LABELS[state], state));
-    if (result.verified) stateValue.append(" ", chip("verified by " + name(INDEX), "verified"));
-    if (result.continues && claim.kind !== "derivation") stateValue.append(" ", chip("history continues", "verified"));
-    return facts([
-        ["Claim", el("code", claim.uri)],
-        ["Author", name(claim.author)],
-        ["State", stateValue],
-        ["Evidence", evidenceList(result, name)],
-        ["Note", claim.note],
-    ]);
+    add("Claim", result.claim);
+    for (const record of result.evidence) add(record.verdict ? "Attestation" : "Endorsement", record);
+    for (const record of result.disputes) add("Dispute", record);
+    if (result.revocation) add("Revocation", result.revocation);
+    details.append(el("summary", "Record identifiers and dates"), list);
+    return details;
 }
 
 function relationChip(row) {
@@ -261,7 +274,21 @@ export function edgeDetails(node, results, context) {
     const { name } = context;
     const body = el("div", null, "qv-claim");
     body.dataset.kind = claim.kind;
-    body.append(el("p", node.edge.label, "qv-edge-label"), claimHeader(result, name));
+    body.append(facts([
+        ["Claimed by", node.edge.author],
+        ...node.edge.facts,
+        ["Note", claim.note],
+    ]), claimRecords(result, name));
+    const actor = context.actor?.();
+    if (actor) {
+        const tools = el("div", null, "qv-form-actions");
+        const action = (text, kind) => anchor(text, context.manageRoute(kind, claim.uri));
+        tools.append(action("Check sources", "verify"));
+        if (!result.revocation && claim.parties.includes(actor)) tools.append(action("Review endorsement", "endorse"));
+        if (!result.revocation && claim.author === actor) tools.append(action("Review revocation", "revoke"));
+        if (actor === INDEX) tools.append(action("Review attestation", "attest"));
+        body.append(tools);
+    }
     if (claim.kind === "succession") {
         const list = el("ul", null, "qv-carried");
         for (const row of claim.carried) {
@@ -294,19 +321,20 @@ export function edgeDetails(node, results, context) {
     return body;
 }
 
-// Edge labels in the words of the tooltip and the inspector.
-export function labelEdges(graph, results, name) {
-    for (const nodes of Object.values(graph.sides)) for (const node of nodes) {
-        const result = results.get(node.edge.claim);
-        const { claim } = result;
-        const evidence = evidencePhrase(result, name);
-        if (node.edge.kind === "succession") node.edge.label = "same package · " + evidence;
-        else if (claim.kind === "workspace") node.edge.label = claim.relation + " · " + evidence;
-        else {
-            const counts = node.edge.counts ?? edgeCounts(claim, node.edge.source, node.edge.target);
-            node.edge.label = countPhrase(counts) + (result.state === "established" ? "" : " · " + evidence);
-        }
+function labelEdge(edge, result, name) {
+    const { claim } = result;
+    edge.author = name(claim.author);
+    edge.title = claim.kind === "succession" ? "Same package" : historyHeading(claim);
+    edge.facts = evidenceFacts(result, name);
+    if (claim.kind === "derivation") {
+        const counts = edge.counts ?? edgeCounts(claim, edge.source, edge.target);
+        edge.facts.unshift(["Components", countPhrase(counts)]);
     }
+}
+
+export function labelEdges(graph, results, name) {
+    for (const nodes of Object.values(graph.sides)) for (const node of nodes)
+        labelEdge(node.edge, results.get(node.edge.claim), name);
     return graph;
 }
 
@@ -339,7 +367,7 @@ export function problemList(releaseURIs, results) {
 // The provenance pane of a package page. Returns a refresh function that
 // redraws when the claims about the release change.
 export function provenancePane(container, item, release, context, draw) {
-    let previous, controller, inspected;
+    let previous, controller;
     context.signal.addEventListener("abort", () => controller?.abort(), { once: true });
     return state => {
         const graph = labelEdges(provenanceGraph(item, release,
@@ -350,25 +378,17 @@ export function provenancePane(container, item, release, context, draw) {
         const entry = lineageEntry(state.lineages.byURI.get(item.uri), release.uri);
         const own = new Set([release.uri, ...(entry ? [entry.uri, ...entry.pairs.map(pair => pair.uri)] : [])]);
         const problems = problemList(own, state.results);
-        const key = JSON.stringify([graph, problems?.textContent ?? ""]);
+        const publishers = [graph.center, ...Object.values(graph.sides).flat()]
+            .filter(node => node.did).map(node => context.name(node.did));
+        const key = JSON.stringify([graph, publishers, problems?.textContent ?? ""]);
         if (key === previous) return;
         previous = key;
         controller?.abort();
         controller = new AbortController();
-        // Names and claims arrive after the first drawing; an edge whose
-        // details are open stays open when the view is drawn again.
-        const open = container.querySelector(".qv-edge-inspector:not([hidden])") ? inspected : undefined;
         container.replaceChildren();
-        const diagram = draw(container, graph, AbortSignal.any([context.signal, controller.signal]), (node, direction) => {
-            inspected = { claim: node.edge?.claim, key: node.key ?? node.uri + "|" + node.version, direction: direction?.key };
-            return edgeDetails(node, state.results, { ...context, view: state.view });
-        });
+        draw(container, graph, AbortSignal.any([context.signal, controller.signal]), node =>
+            edgeDetails(node, state.results, { ...context, view: state.view }));
         if (problems) container.append(problems);
-        if (!open) return;
-        const node = graph.sides[open.direction]?.find(entry => entry.edge?.claim === open.claim &&
-            (entry.key ?? entry.uri + "|" + entry.version) === open.key);
-        const direction = diagram.directions?.find(entry => entry.key === open.direction);
-        if (node && direction) diagram.inspect(node, direction);
     };
 }
 
@@ -417,49 +437,27 @@ export function workspaceClaims(release, results) {
 
 const WITHDRAWN = new Set(["disputed", "revoked"]);
 
-// The Provenance section of a workspace page, above its pinned members.
-export function workspaceProvenance(release, state, context) {
-    const { from, into } = workspaceClaims(release, state.results);
-    const problems = problemList(new Set([release.uri]), state.results);
-    if (!from.length && !into.length && !problems) return null;
-    const { name, workspaceRoute } = context;
-    const section = el("section", null, "qv-workspace-provenance");
-    section.append(el("h2", "Provenance"));
-    const label = ref => {
-        const found = state.view.record(ref.uri);
-        return found ? found.item.name + " " + found.release.version : ref.name + " " + ref.version;
-    };
-    const list = el("ul", null, "qv-workspace-claims");
-    for (const result of [...from, ...into]) {
-        const { claim, state: standing } = result;
-        const row = el("li");
-        row.dataset.state = standing;
-        row.dataset.kind = claim.relation;
-        if (WITHDRAWN.has(standing)) row.classList.add("qv-withdrawn");
-        const outgoing = claim.target.uri !== release.uri;
-        let text;
-        if (outgoing) {
-            const verb = claim.relation === "merged" ? "Merged into " : "Factored into ";
-            text = verb + label(claim.target) + " (" + name(claim.author) + ")";
-        } else if (claim.relation === "gathered") {
-            text = "Gathered from " + claim.sources.map(label).join(", ") + " · their histories continue";
-        } else {
-            const verb = claim.relation === "merged" ? "Merged from " : "Factored out of ";
-            text = verb + claim.sources.map(source => label(source) + " (" + name(source.did) + ")").join(", ");
-        }
-        const phrase = evidencePhrase(result, name);
-        const heading = el("p");
-        const target = state.view.record(claim.target.uri);
-        heading.append(outgoing && target ? anchor(text, workspaceRoute(target.item.uri, target.release.version)) : text);
-        if (!(claim.relation === "gathered" && standing === "established") && phrase) heading.append(" · " + (standing === "established" &&
-            phrase.startsWith("endorsed by both") ? "endorsed" : phrase));
-        row.append(heading);
-        if (!outgoing && claim.relation !== "gathered") row.append(memberMap(result, state.view));
-        list.append(row);
+// Walk established workspace relations so a split followed by a merge can be
+// read together. Other claims are visible at their endpoints.
+export function workspaceProvenance(item, release, state, context) {
+    const candidates = [...state.results.values()].filter(({ claim, state }) => state !== "inconsistent" &&
+        (claim.kind === "workspace" || claim.kind === "succession" && claim.scope === "workspace"));
+    const endpoints = claim => claim.kind === "workspace" ?
+        [claim.target.publication, ...claim.sources.filter(source => source.workspace).map(source => source.publication)] :
+        [claim.predecessor.uri, claim.successor.uri];
+    const byPublication = new Map();
+    for (const result of candidates) for (const uri of endpoints(result.claim)) {
+        if (!byPublication.has(uri)) byPublication.set(uri, []);
+        byPublication.get(uri).push(result);
     }
-    section.append(list);
-    if (problems) section.append(problems);
-    return section;
+    const reached = new Set([item.uri]), selected = new Set();
+    for (const uri of reached) for (const result of byPublication.get(uri) ?? []) {
+        if (selected.has(result)) continue;
+        selected.add(result);
+        if (result.state === "established") for (const endpoint of endpoints(result.claim)) reached.add(endpoint);
+    }
+    const problems = problemList(new Set([release.uri]), state.results);
+    return historySection([...selected], { ...context, view: state.view }, problems ? [problems] : []);
 }
 
 // The workspace graph: workspace releases joined by workspace claims, and
@@ -494,7 +492,7 @@ export function workspaceGraph(item, release, state, context) {
         key: item.uri + "|" + release.version }, sides, edges: [] };
     for (const nodes of [sides["derived-from"], sides["derived-into"]]) for (const entry of nodes) {
         const result = state.results.get(entry.edge.claim);
-        entry.edge.label = result.claim.relation + " · " + evidencePhrase(result, context.name);
+        labelEdge(entry.edge, result, context.name);
     }
     return graph;
 }

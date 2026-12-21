@@ -116,13 +116,14 @@ function fileSource(value) {
 }
 
 function derivationClaim(did, { uri, cid, value }) {
-    const sources = array(value.sources, 1, 64), targets = array(value.targets, 1, 64);
+    const sources = array(value.sources, 0, 64), targets = array(value.targets, 1, 64);
     const pairRows = array(value.pairs, 0, 8192);
     const dropRows = value.dropped === undefined ? [] : array(value.dropped, 0, 8192);
     const complete = value.complete === undefined ? [] : array(value.complete, 0, 64);
     const fileRows = value.fileSources === undefined ? [] : array(value.fileSources, 0, 64);
     const fromRows = value.fromFiles === undefined ? [] : array(value.fromFiles, 0, 8192);
     if (!sources || !targets || !pairRows || !dropRows || !complete || !fileRows || !fromRows ||
+        (!sources.length && !fileRows.length) ||
         complete.some(index => !Number.isSafeInteger(index) || index < 0)) return null;
     const parsed = {
         sources: every(sources, release), targets: every(targets, release),

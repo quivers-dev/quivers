@@ -1,0 +1,1439 @@
+"""Compile a closed tensor computation once, before any tensor data is available.
+
+Inline calls at their checked specialization, eliminate tabulation axes, then
+lower the resulting tensor DAG to Torch. Only whole-axis identities can
+cancel a gather. An unsupported term fails compilation, including a dead
+binding whose evaluation could fail. No sampling, replay of tensor data or
+host scalar extraction is involved.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from functools import lru_cache
+from dataclasses import dataclass
+import math
+import operator
+import weakref
+
+import torch
+from torch import fx
+from torch.nn import functional as F
+from torch.utils._python_dispatch import is_in_torch_dispatch_mode
+
+from quivers.qiec._tensor_contraction import _operands
+from quivers.qiec._tensor_operands import _gather_chain, _tabulation
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.elimination import free_locals
+from quivers.qiec.evaluator import _instantiate_computation
+from quivers.qiec.execution import parse_static_arguments
+from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.numbers import NumberDomain, static_shape
+from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor, primitive
+from quivers.qiec.terms import (
+    Bind,
+    Call,
+    Comprehension,
+    Computation,
+    FieldProjection,
+    Gather,
+    LetValue,
+    LiteralValue,
+    Local,
+    PrimitiveApplication,
+    RecordValue,
+    Reduction,
+    Return,
+    TensorKernel,
+    Traverse,
+    Value,
+    Var,
+)
+from quivers.qiec.types import (
+    BOOL,
+    INT,
+    REAL,
+    IndexLiteral,
+    IndexTerm,
+    RecordType,
+    TypeExpr,
+)
+from quivers.qiec.evaluator import RuntimeRecord
+
+
+class TensorCompileError(ValueError):
+    """A checked computation lies outside the dense tensor fragment."""
+
+
+type Shape = tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Expr:
+    """Represent a tensor operation, sharing terms by binding identity.
+
+    Parameters
+    ----------
+    op
+        Operation name.
+    shape
+        Specialized extents.
+    args
+        Operand nodes in evaluation order.
+    number
+        Literal value, axis size or normalization epsilon.
+    labels
+        Field names for a closed record of tensor parameters.
+    """
+
+    op: str
+    shape: Shape
+    args: tuple[_Expr, ...] = ()
+    number: int | float = 0
+    labels: tuple[str, ...] = ()
+
+    def uses(self, axis: _Expr) -> bool:
+        """Check dependence without revisiting shared subexpressions.
+
+        Parameters
+        ----------
+        axis
+            Symbolic index bound by a surrounding map.
+
+        Returns
+        -------
+        bool
+            Whether the index occurs in this graph.
+        """
+        pending: list[_Expr] = [self]
+        seen = set()
+        while pending:
+            item = pending.pop()
+            if item is axis:
+                return True
+            if item not in seen:
+                seen.add(item)
+                pending.extend(item.args)
+        return False
+
+
+def _extent(index: IndexTerm) -> int:
+    """Read a specialized axis size.
+
+    Parameters
+    ----------
+    index
+        Checked extent.
+
+    Returns
+    -------
+    int
+        Positive size.
+
+    Raises
+    ------
+    TensorCompileError
+        Size is unresolved or nonpositive.
+    """
+    if (
+        isinstance(index, IndexLiteral)
+        and isinstance(index.value, int)
+        and index.value > 0
+    ):
+        return index.value
+    raise TensorCompileError("expected a positive static extent")
+
+
+def _shape(t: TypeExpr) -> Shape:
+    """Read the extents of a dense tensor.
+
+    Parameters
+    ----------
+    t
+        Specialized type.
+
+    Returns
+    -------
+    Shape
+        Nonempty shape.
+
+    Raises
+    ------
+    TensorCompileError
+        The shape is empty, unresolved or contains a zero.
+    """
+    shape = static_shape(t)
+    if shape is None or not shape or min(shape) < 1:
+        raise TensorCompileError("expected a nonempty static tensor")
+    return shape
+
+
+def _literal(n: float | int) -> _Expr:
+    """Embed a numeric constant.
+
+    Parameters
+    ----------
+    n
+        Scalar value.
+
+    Returns
+    -------
+    _Expr
+        Constant node.
+    """
+    return _Expr("literal", (), number=n)
+
+
+def _gather(x: _Expr, i: _Expr) -> _Expr:
+    """Index one leading dimension, simplifying identity ranges.
+
+    Parameters
+    ----------
+    x
+        Source node.
+    i
+        Symbolic index.
+
+    Returns
+    -------
+    _Expr
+        The selected element or slice.
+    """
+    if x.op == "range" and i.op == "axis" and i.number == x.shape[0]:
+        return i
+    return _Expr("gather", x.shape[1:], (x, i))
+
+
+def _column(x: _Expr) -> _Expr:
+    """Append a singleton axis for broadcasting.
+
+    Parameters
+    ----------
+    x
+        Source node.
+
+    Returns
+    -------
+    _Expr
+        A view with a trailing axis.
+    """
+    return _Expr("column", (*x.shape, 1), (x,))
+
+
+def _is_column(x: _Expr, y: _Expr) -> bool:
+    """Check for a particular broadcast operand.
+
+    Parameters
+    ----------
+    x
+        Candidate view.
+    y
+        Expected source.
+
+    Returns
+    -------
+    bool
+        Whether x appends one axis to y.
+    """
+    return x.op == "column" and x.args[0] is y
+
+
+def _masked_probabilities(mass: _Expr, denom: _Expr) -> tuple[_Expr, _Expr] | None:
+    # Recognize stable normalization with an explicit zero for an empty row.
+    # Require the SAME mask at the maximum, the safe subtraction and the
+    # exponential. A merely similar division has different derivatives.
+    """Match the guarded normalization of a matrix of finite scores.
+
+    Parameters
+    ----------
+    mass
+        Candidate masked exponentials.
+    denom
+        Candidate guarded row totals.
+
+    Returns
+    -------
+    tuple[_Expr, _Expr] or None
+        Original scores and visibility mask on an exact match.
+    """
+    if mass.op != "select_real" or denom.op != "column":
+        return None
+    guard = denom.args[0]
+    if guard.op != "select_real":
+        return None
+    pred, total, one = guard.args
+    if (
+        pred.op != "gt_real"
+        or pred.args[0] is not total
+        or pred.args[1].op != "literal"
+        or pred.args[1].number != 0
+        or total.op != "sum_axis"
+        or total.args[0] is not mass
+        or one.op != "literal"
+        or one.number != 1
+    ):
+        return None
+    mask, ex, zero = mass.args
+    if zero.op != "literal" or zero.number != 0 or ex.op != "exp":
+        return None
+    delta = ex.args[0]
+    if delta.op != "sub_real":
+        return None
+    safe, shift = delta.args
+    if safe.op != "select_real" or safe.args[0] is not mask or shift.op != "column":
+        return None
+    scores = safe.args[1]
+    peak = shift.args[0]
+    if peak.op != "amax" or not _is_column(safe.args[2], peak):
+        return None
+    allowed = peak.args[0]
+    if allowed.op != "select_real" or allowed.args[:2] != (mask, scores):
+        return None
+    floor = allowed.args[2]
+    if (
+        floor.op != "column"
+        or floor.args[0].op != "amin"
+        or floor.args[0].args != (scores,)
+    ):
+        return None
+    if mask.shape != scores.shape or len(scores.shape) != 2:
+        return None
+    return scores, mask
+
+
+def _normalization(x: _Expr, denom: _Expr) -> _Expr | None:
+    """Recognize division by a regularized root mean square.
+
+    Parameters
+    ----------
+    x
+        Numerator.
+    denom
+        Broadcast divisor.
+
+    Returns
+    -------
+    _Expr or None
+        A normalization node on an exact match.
+    """
+    if denom.op != "column" or denom.args[0].op != "sqrt":
+        return None
+    shifted = denom.args[0].args[0]
+    if shifted.op != "add_real":
+        return None
+    mean, eps = shifted.args
+    if mean.op != "mean" or eps.op != "literal" or eps.number <= 0:
+        return None
+    square = mean.args[0]
+    if square.op != "mul_real" or square.args != (x, x):
+        return None
+    return _Expr("rms", x.shape, (x,), eps.number)
+
+
+def _point(op: str, shape: Shape, args: tuple[_Expr, ...]) -> _Expr:
+    """Build a pointwise expression, folding known constants and normalizations.
+
+    Parameters
+    ----------
+    op
+        Primitive name.
+    shape
+        Output extents.
+    args
+        Ordered operands.
+
+    Returns
+    -------
+    _Expr
+        Simplified expression.
+    """
+    if op in ("int_to_real", "sqrt") and args[0].op == "literal":
+        value = float(args[0].number)
+        # An attention width fits exactly in a float32 significand. For
+        # arbitrary constants round the operand in the execution domain
+        # *before* taking its square root, as the evaluator does.
+        if op == "sqrt" and not (value.is_integer() and 0 <= value <= 2**24):
+            return _Expr("literal_sqrt", (), number=value)
+        return _literal(math.sqrt(value) if op == "sqrt" else value)
+    if op == "div_real":
+        x, denom = args
+        norm = _normalization(x, denom)
+        if norm is not None:
+            return norm
+        masked = _masked_probabilities(x, denom)
+        if masked is not None:
+            return _Expr("masked_softmax", shape, (*masked, x, denom))
+    if (
+        op == "mul_real"
+        and args[0].op == "rms"
+        and len(args[0].args) == 1
+        and args[1].shape == shape[-1:]
+    ):
+        return _Expr("rms", shape, (args[0].args[0], args[1]), args[0].number)
+    return _Expr(op, shape, args)
+
+
+def _product(left: _Expr, right: _Expr, shape: Shape) -> _Expr:
+    """Fuse a normalized scaled dot product with its value projection if possible.
+
+    Parameters
+    ----------
+    left
+        Left matrix or batch.
+    right
+        Right matrix or batch.
+    shape
+        Output extents.
+
+    Returns
+    -------
+    _Expr
+        Attention or ordinary matrix product.
+    """
+    if left.op in ("masked_softmax", "softmax_axis"):
+        scores = left.args[0]
+        masks = left.args[1:2]
+        if scores.op == "div_real":
+            dots, scale = scores.args
+            if (
+                dots.op == "matmul"
+                and dots.args[1].op == "transpose"
+                and scale.op == "literal"
+            ):
+                q, kt = dots.args
+                k = kt.args[0]
+                if (
+                    len(q.shape) == len(k.shape) == len(right.shape) == 2
+                    and q.shape[1] == k.shape[1]
+                    and right.shape[0] == k.shape[0]
+                    and scale.number == math.sqrt(q.shape[1])
+                ):
+                    return _Expr("attention", shape, (q, k, right, *masks))
+    return _Expr("matmul", shape, (left, right))
+
+
+def _sqrt(value: torch.Tensor) -> torch.Tensor:
+    """Keep the domain check on a square root outside a fused normalization.
+
+    Parameters
+    ----------
+    value
+        Tensor of radicands.
+
+    Returns
+    -------
+    torch.Tensor
+        Elementwise square roots.
+    """
+    return _real_sqrt(NumberDomain.of(value), value)
+
+
+def _divide(left: torch.Tensor | float, right: torch.Tensor) -> torch.Tensor:
+    """Check a tensor divisor before evaluating a quotient.
+
+    Parameters
+    ----------
+    left
+        Numerator.
+    right
+        Divisor.
+
+    Returns
+    -------
+    torch.Tensor
+        Elementwise quotients.
+    """
+    _refuse_zero_divisor("div_real", right)
+    return left / right
+
+
+_POINTWISE = {
+    "mul_real": operator.mul,
+    "div_real": operator.truediv,
+    "add_real": operator.add,
+    "sub_real": operator.sub,
+    "select_real": torch.where,
+    "gt_real": operator.gt,
+    "sqrt": _sqrt,
+    "exp": torch.exp,
+    "softplus": F.softplus,
+    "sigmoid": torch.sigmoid,
+    "relu": torch.relu,
+    "neg_real": operator.neg,
+}
+
+
+def _lift(axis: _Expr, body: _Expr) -> _Expr:
+    """Eliminate one mapped axis, preserving the alignment of inner axes.
+
+    Parameters
+    ----------
+    axis
+        Bound index.
+    body
+        Expression for one slice.
+
+    Returns
+    -------
+    _Expr
+        Expression for the complete tensor.
+
+    Raises
+    ------
+    TensorCompileError
+        The mapping cannot be vectorized safely.
+    """
+    n = int(axis.number)
+
+    # Memoize by binding identity within this axis. Independently lifting
+    # three projections of one normalized input would repeat its entire DAG.
+    @lru_cache(maxsize=None)
+    def lift(x: _Expr) -> _Expr:
+        """Lift one slice through this traversal.
+
+        Parameters
+        ----------
+        x
+            Operand in the body.
+
+        Returns
+        -------
+        _Expr
+            The same operand over the outer axis.
+
+        Raises
+        ------
+        TensorCompileError
+            The operand has no supported batched form.
+        """
+        body = x
+        shape = (n, *body.shape)
+        if not body.uses(axis):
+            raise TensorCompileError(
+                "a constant tabulation requires explicit expansion"
+            )
+        if body is axis:
+            return _Expr("range", shape)
+        if body.op == "gather":
+            src, i = body.args
+            # A separate index for each row, as in logp[row, target[row]].
+            # Neither a prefix traversal nor one common index is this operation.
+            if (
+                src.op == "gather"
+                and src.args[1] is axis
+                and len(src.args[0].shape) == 2
+                and src.args[0].shape[0] == n
+                and not src.args[0].uses(axis)
+                and i.uses(axis)
+            ):
+                ix = lift(i)
+                if ix.shape == (n,):
+                    return _Expr("select_columns", shape, (src.args[0], ix))
+            if not src.uses(axis):
+                if i is axis and src.shape[0] == n:
+                    return src
+                if i is not axis and i.uses(axis):
+                    ix = lift(i)
+                    if ix.shape == (n,):
+                        return _Expr("select_rows", shape, (src, ix))
+        if body.op in _POINTWISE or body.op.startswith("host:"):
+            args = []
+            for x in body.args:
+                if x.uses(axis):
+                    y = lift(x)
+                    # Each mapped scalar may broadcast only over the inner axes.
+                    for _ in range(len(body.shape) - len(x.shape)):
+                        y = _column(y)
+                    args.append(y)
+                else:
+                    args.append(x)
+            return _point(body.op, shape, tuple(args))
+        if body.op in ("column", "mean", "softmax_axis") and body.args[0].uses(axis):
+            child = lift(body.args[0])
+            return _Expr(body.op, shape, (child,))
+        if body.op == "rms":
+            x, *weights = body.args
+            if x.uses(axis) and not any(w.uses(axis) for w in weights):
+                return _Expr("mapped_rms", shape, (lift(x), *weights), body.number)
+        if body.op == "matmul":
+            x, w = body.args
+            if (
+                x.uses(axis)
+                and not w.uses(axis)
+                and len(x.shape) in (2, 3)
+                and len(w.shape) in (2, 3)
+            ):
+                # An outer example axis must not broadcast against the bank axis.
+                left = lift(x)
+                if len(x.shape) == 2 and len(w.shape) == 3:
+                    left = _Expr("expand_bank", (n, 1, *x.shape), (left,))
+                return _Expr("mapped_matmul", shape, (left, w))
+        if body.op == "select_rows":
+            source, ix = body.args
+            if source.uses(axis) and not ix.uses(axis):
+                return _Expr("mapped_select", shape, (lift(source), ix))
+        if body.op == "sum_first":
+            return _Expr("mapped_sum", shape, (lift(body.args[0]),))
+        if body.op == "attention":
+            q, k, v, *masks = body.args
+            if all(t.uses(axis) for t in (q, k, v)) and not any(
+                m.uses(axis) for m in masks
+            ):
+                return _Expr(
+                    "attention",
+                    shape,
+                    (lift(q), lift(k), lift(v), *masks),
+                )
+        raise TensorCompileError(f"cannot lift a mapped axis through {body.op}")
+
+    try:
+        return lift(body)
+    finally:
+        lift.cache_clear()
+
+
+def _sum_axis(term: Comprehension, env: dict[Local, _Expr]) -> _Expr | None:
+    """Collapse a sum of slices only if it visits every axis in order.
+
+    Parameters
+    ----------
+    term
+        Outer comprehension.
+    env
+        Available bindings.
+
+    Returns
+    -------
+    _Expr or None
+        Reduction over the first axis on a full match.
+    """
+    axes, body = _tabulation(term)
+    if (
+        not isinstance(body, Reduction)
+        or body.operator != "sum"
+        or not isinstance(body.value, Comprehension)
+    ):
+        return None
+    reduced = body.value
+    source, indices = _gather_chain(reduced.body)
+    if not isinstance(source, Var) or source.local not in env:
+        return None
+    x = env[source.local]
+    expected = (reduced, *axes)
+    if (
+        indices != tuple(Var(local=a.binder) for a in expected)
+        or tuple(_extent(a.extent) for a in expected) != x.shape
+    ):
+        return None
+    return _Expr("sum_first", x.shape[1:], (x,))
+
+
+class _Lower:
+    """Inline calls by declaration identity and keep indices symbolic until lifting.
+
+    Parameters
+    ----------
+    module
+        Validated module containing the called definitions.
+    """
+
+    def __init__(self, module: QiecModule) -> None:
+        self.functions = {c.id: c for c in module.computations}
+
+    def computation(
+        self, c: Computation, env: dict[Local, _Expr], active: frozenset
+    ) -> _Expr:
+        """Inline a pure computation at its static arguments.
+
+        Parameters
+        ----------
+        c
+            Specialized computation.
+        env
+            Current bindings.
+        active
+            Declaration identities on the call stack.
+
+        Returns
+        -------
+        _Expr
+            Tensor result.
+
+        Raises
+        ------
+        TensorCompileError
+            The call recurses or leaves the supported fragment.
+        """
+        if isinstance(c, Return):
+            return self.value(c.value, env)
+        if isinstance(c, Bind):
+            if c.binder not in free_locals(c.then):
+                # Evidence passing can leave a return of an already bound
+                # local at the end of a handler clause. Reading this local
+                # cannot fail. Keep refusing unused computed arguments.
+                if (
+                    isinstance(c.first, Return)
+                    and isinstance(c.first.value, Var)
+                    and c.first.value.local in env
+                ):
+                    return self.computation(c.then, env, active)
+                raise TensorCompileError("unused strict binding")
+            v = self.computation(c.first, env, active)
+            return self.computation(c.then, {**env, c.binder: v}, active)
+        if isinstance(c, Call):
+            if c.callee in active:
+                raise TensorCompileError("recursive call")
+            if c.effects.entries or c.effects.tail is not None:
+                raise TensorCompileError("effectful call")
+            ps, body = _instantiate_computation(
+                self.functions[c.callee], c.static_arguments
+            )
+            used = free_locals(body)
+            if any(p not in used for p in ps):
+                raise TensorCompileError("unused call argument")
+            actual = {
+                p: self.value(v, env) for p, v in zip(ps, c.arguments, strict=True)
+            }
+            return self.computation(body, actual, active | {c.callee})
+        if isinstance(c, Traverse):
+            axis = _Expr("axis", (), number=_extent(c.extent))
+            body = self.computation(c.body, {**env, c.binder: axis}, active)
+            lifted = _lift(axis, body)
+            if body.op == "gather" and lifted is body.args[0]:
+                # Traversal stacks its results. Cancelling the gather in
+                # an identity traversal must not expose the input storage.
+                return _Expr("copy", lifted.shape, (lifted,))
+            return lifted
+        raise TensorCompileError(f"unsupported computation {type(c).__name__}")
+
+    def value(self, v: Value, env: dict[Local, _Expr]) -> _Expr:
+        """Lower one checked value in its lexical environment.
+
+        Parameters
+        ----------
+        v
+            Value term.
+        env
+            Current bindings.
+
+        Returns
+        -------
+        _Expr
+            Tensor or symbolic operand.
+
+        Raises
+        ------
+        TensorCompileError
+            The value cannot be represented by the available operations.
+        """
+        if isinstance(v, Var):
+            return env[v.local]
+        if isinstance(v, LiteralValue) and isinstance(v.value, (float, int)):
+            return _literal(v.value)
+        if isinstance(v, LetValue):
+            local = env.copy()
+            used = set(free_locals(v.body))
+            for binding in reversed(v.bindings):
+                if binding.binder not in used:
+                    raise TensorCompileError("unused strict value binding")
+                used.update(free_locals(binding.value))
+            for binding in v.bindings:
+                local[binding.binder] = self.value(binding.value, local)
+            return self.value(v.body, local)
+        if isinstance(v, RecordValue):
+            fields = tuple(self.value(f.value, env) for f in v.fields)
+            # Projection may discard a field. A computed field could raise
+            # on evaluation even when no later projection reads it.
+            if any(field.op != "parameter" for field in fields):
+                raise TensorCompileError("expected a record of tensor parameters")
+            return _Expr("record", (), fields, labels=tuple(f.label for f in v.fields))
+        if isinstance(v, FieldProjection):
+            source = self.value(v.record, env)
+            if source.op != "record" or v.label not in source.labels:
+                raise TensorCompileError("unresolved record projection")
+            return source.args[source.labels.index(v.label)]
+        if isinstance(v, Gather):
+            x = self.value(v.value, env)
+            index = self.value(v.index, env)
+            return _gather(x, index)
+        if isinstance(v, PrimitiveApplication):
+            if v.name not in _POINTWISE and v.name != "int_to_real":
+                raise TensorCompileError(f"unsupported primitive {v.name}")
+            if v.primitive != primitive(v.name).id:
+                raise TensorCompileError("nonstandard primitive")
+            args = tuple(self.value(t, env) for t in v.arguments)
+            shape = static_shape(v.result_type)
+            if shape is None:
+                raise TensorCompileError("unresolved primitive shape")
+            return _point(v.name, shape, args)
+        if isinstance(v, TensorKernel):
+            args = tuple(self.value(t, env) for t in v.arguments)
+            if v.kernel == "transpose" and not v.options and len(args[0].shape) == 2:
+                return _Expr("transpose", _shape(v.result_type), args)
+            if v.kernel in (
+                "sum_axis",
+                "amax",
+                "amin",
+                "softmax_axis",
+                "log_softmax_axis",
+            ) and tuple((o.name, o.value) for o in v.options) == (("axis", -1),):
+                return _Expr(v.kernel, _shape(v.result_type), args)
+        if isinstance(v, Comprehension):
+            product = _operands(v)
+            if product is not None and not product[2]:
+                (a, _), (b, _), _ = product
+                return _product(env[a], env[b], _shape(v.result_type))
+            summed = _sum_axis(v, env)
+            if summed is not None:
+                return summed
+            axis = _Expr("axis", (), number=_extent(v.extent))
+            body = self.value(v.body, {**env, v.binder: axis})
+            return _lift(axis, body)
+        if isinstance(v, Reduction):
+            if v.operator == "mean":
+                item = self.value(v.value, env)
+                if len(item.shape) == 1:
+                    return _Expr("mean", (), (item,))
+            if v.operator == "sum" and isinstance(v.value, Comprehension):
+                value = v.value.body
+                if isinstance(value, LiteralValue) and value.value == 1:
+                    return _literal(_extent(v.value.extent))
+        raise TensorCompileError(f"unsupported tensor term {type(v).__name__}")
+
+
+def _rms(x: torch.Tensor, eps: float, gain: torch.Tensor | None = None) -> torch.Tensor:
+    """Keep the written quotient, including its zero-divisor check.
+
+    Parameters
+    ----------
+    x
+        Rows to normalize.
+    eps
+        Regularizer added to each mean square.
+    gain
+        Optional last-axis weight.
+
+    Returns
+    -------
+    torch.Tensor
+        Normalized rows.
+    """
+    scale = torch.sqrt((x * x).mean(-1, keepdim=True) + eps)
+    # The mean square is nonnegative or NaN. A positive normal epsilon
+    # in the working dtype prevents a zero divisor even with denormal
+    # flushing. A NaN already passes the nonzero check and propagates.
+    # Keep the check when a positive source literal can round to zero.
+    if x.dtype in (torch.float32, torch.float64) and eps >= 2.0**-126:
+        y = x / scale
+    else:
+        y = _divide(x, scale)
+    return y if gain is None else y * gain
+
+
+def _attention(
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, mask: torch.Tensor | None = None
+) -> torch.Tensor:
+    """Batch the original masked normalization without changing its arithmetic.
+
+    PyTorch's fused implementations may reassociate the scaling, handle
+    nonfinite scores differently, or lack a second derivative. A later
+    effect can inspect the result, including a comparison at a boundary.
+
+    Parameters
+    ----------
+    q, k, v
+        Queries, keys and values, possibly with a leading head axis.
+    mask
+        Visibility matrix shared by the heads.
+
+    Returns
+    -------
+    torch.Tensor
+        The weighted values.
+    """
+    # The source traverses heads. A single batched product can round
+    # differently from those separate matrix products, even on CPU.
+    # Stack only complete contiguous score planes. All reductions still
+    # operate on the original last axis. Keep an incomplete vector tail
+    # or a higher-rank mapping on the per-head path.
+    together = (
+        q.ndim == 3
+        and mask is not None
+        and mask.is_contiguous()
+        and mask.numel() % 32 == 0
+        and torch.get_num_threads() == 1
+    )
+    if q.ndim > 2 and not together:
+        return torch.stack(
+            [_attention(a, b, c, mask) for a, b, c in zip(q, k, v, strict=True)]
+        )
+    dots = (
+        torch.stack([a @ b.mT for a, b in zip(q.unbind(), k.unbind(), strict=True)])
+        if together
+        else q @ k.mT
+    )
+    scores = dots / math.sqrt(q.shape[-1])
+    if mask is None:
+        return scores.softmax(-1) @ v
+    low = scores.amin(-1, keepdim=True)
+    peak = torch.where(mask, scores, low).amax(-1, keepdim=True)
+    delta = torch.where(mask, scores, peak) - peak
+    mass = torch.where(mask, delta.exp(), 0.0)
+    total = mass.sum(-1, keepdim=True)
+    probabilities = mass / torch.where(total > 0, total, 1.0)
+    if together:
+        return torch.stack(
+            [a @ b for a, b in zip(probabilities.unbind(), v.unbind(), strict=True)]
+        )
+    return probabilities @ v
+
+
+def _masked_softmax(scores: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Normalize visible finite scores and return zero on an empty row.
+
+    Parameters
+    ----------
+    scores
+        A matrix with vocabulary or key positions on its last axis.
+    mask
+        A boolean matrix of the same shape, true at visible positions.
+
+    Returns
+    -------
+    torch.Tensor
+        Probabilities with a zero derivative at hidden positions.
+    """
+    hidden = ~mask
+    # Even the smallest finite score must beat an excluded position.
+    # The second fill erases empty rows, the first cuts off their adjoints.
+    # Anomaly detection also observes the intermediate softmax backward.
+    masked = scores.masked_fill(hidden, -math.inf)
+    if torch.is_anomaly_enabled():
+        masked = masked.masked_fill(hidden.all(-1, keepdim=True), 0.0)
+    return masked.softmax(-1).masked_fill(hidden, 0.0)
+
+
+def _emit(
+    inputs: tuple[_Expr, ...],
+    result: _Expr,
+    *,
+    reference: bool,
+    real_input: int,
+    strict: tuple[_Expr, ...] = (),
+) -> Callable[..., torch.Tensor]:
+    """Generate a positional Torch function from a tensor graph.
+
+    Parameters
+    ----------
+    inputs
+        Parameters in declaration order.
+    result
+        Graph root.
+    reference
+        Keep the source arithmetic and higher derivatives for ordinary evaluation.
+    real_input
+        Position of an operand determining the floating dtype and device.
+    strict
+        Additional evaluated operands in a structured computation.
+
+    Returns
+    -------
+    Callable
+        A function retaining ordinary Torch gradients.
+
+    Raises
+    ------
+    TensorCompileError
+        The result is unsupported or contains an unresolved index.
+    """
+    graph = fx.Graph()
+    nodes: dict[_Expr, fx.Node | float | int] = {
+        x: graph.placeholder(f"arg{i}") for i, x in enumerate(inputs)
+    }
+
+    batches: dict[tuple[_Expr, int], fx.Node] = {}
+
+    def emit(x: _Expr) -> fx.Node | float | int:
+        """Emit an operand once per binding.
+
+        Parameters
+        ----------
+        x
+            Tensor expression.
+
+        Returns
+        -------
+        fx.Node or float or int
+            Torch operation or inline literal.
+
+        Raises
+        ------
+        TensorCompileError
+            An expression lacks a tensor lowering.
+        """
+        if x in nodes:
+            return nodes[x]
+        operands = x.args
+        if x.op == "masked_softmax":
+            operands = x.args[2:] if reference else x.args[:2]
+        args = tuple(emit(a) for a in operands)
+        if x.op == "literal":
+            return x.number
+        if x.op == "literal_sqrt":
+            scalar = graph.call_method(
+                "new_tensor", (nodes[inputs[real_input]], x.number)
+            )
+            node = graph.call_function(_sqrt, (scalar,))
+        elif x.op in _POINTWISE:
+            target = _POINTWISE[x.op]
+            if x.op == "div_real":
+                if isinstance(args[1], fx.Node):
+                    target = _divide
+                elif args[1] == 0:
+                    raise TensorCompileError("division by a literal zero")
+                elif abs(args[1]) < 2**-14:
+                    # A nonzero literal can round to zero in a narrow dtype.
+                    divisor = graph.call_method(
+                        "new_tensor", (nodes[inputs[real_input]], args[1])
+                    )
+                    args = (args[0], divisor)
+                    target = _divide
+            if not any(isinstance(arg, fx.Node) for arg in args):
+                raise TensorCompileError("unsupported constant expression")
+            if x.op == "select_real" and (
+                not isinstance(args[0], fx.Node)
+                or not any(isinstance(arg, fx.Node) for arg in args[1:])
+            ):
+                raise TensorCompileError("expected a tensor mask and a tensor branch")
+            node = graph.call_function(target, args)
+        elif reference and (x.op.startswith("mapped_") or x.op == "expand_bank"):
+            # Batching independent contractions can change rounding.
+            raise TensorCompileError("mapped operation needs prepared execution")
+        elif x.op == "expand_bank":
+            node = graph.call_method("unsqueeze", (args[0], 1))
+        elif x.op == "mapped_matmul":
+            node = graph.call_function(operator.matmul, args)
+        elif x.op == "mapped_select":
+            node = graph.call_method("index_select", (args[0], 1, args[1]))
+        elif x.op == "mapped_sum":
+            node = graph.call_method("sum", (args[0], 1))
+        elif x.op == "matmul":
+            # A shared left matrix can be expanded once for all projections
+            # with this batch size. bmm avoids reshape/expand work in matmul
+            # and gives one reduction of the shared view in reverse mode.
+            a, b = x.args
+            # For (m, k) @ (h, k, n), reverse mode can materialize
+            # h*m*k input adjoints before summing over h. When this
+            # exceeds the h*k*n weights, or the expanded gradient is
+            # large in its own right, let matmul fold the right operand
+            # into a matrix. Cap forced expansion at 8192 elements
+            # (64 KiB in float64). At 4 x 64 x 256, the pullback through
+            # eight decoder transitions exceeded the timing budget even
+            # though a single isolated product was competitive.
+            # Equal, explicit batch axes need no broadcasting or folding.
+            # Keep a rank-two operand on matmul in reference mode, since
+            # folding the other operand can change the reduction order.
+            if len(a.shape) == len(b.shape) == 3 and a.shape[0] == b.shape[0]:
+                node = graph.call_function(torch.bmm, args)
+            elif reference:
+                node = graph.call_function(operator.matmul, args)
+            elif (
+                len(b.shape) == 3
+                and len(a.shape) == 2
+                and a.shape[0] <= b.shape[2]
+                and b.shape[0] * a.shape[0] * a.shape[1] <= 8192
+            ):
+                key = (a, b.shape[0])
+                if key not in batches:
+                    batches[key] = graph.call_method(
+                        "expand", (args[0], b.shape[0], -1, -1)
+                    )
+                node = graph.call_function(torch.bmm, (batches[key], args[1]))
+            else:
+                node = graph.call_function(operator.matmul, args)
+        elif x.op == "copy":
+            node = graph.call_function(
+                torch.clone, args, {"memory_format": torch.contiguous_format}
+            )
+        elif x.op == "transpose":
+            node = graph.call_function(torch.transpose, (args[0], -2, -1))
+        elif x.op == "column":
+            node = graph.call_function(torch.unsqueeze, (args[0], -1))
+        elif x.op == "select_rows":
+            node = graph.call_method("index_select", (args[0], 0, args[1]))
+        elif x.op == "select_columns":
+            columns = graph.call_method("unsqueeze", (args[1], 1))
+            selected = graph.call_method("gather", (args[0], 1, columns))
+            node = graph.call_method("squeeze", (selected, 1))
+        elif x.op == "sum_first":
+            node = graph.call_method("sum", (args[0], 0))
+        elif x.op in ("mean", "sum_axis", "amin", "amax"):
+            node = graph.call_method(
+                "sum" if x.op == "sum_axis" else x.op, (args[0], -1)
+            )
+        elif x.op == "masked_softmax":
+            node = graph.call_function(
+                operator.truediv if reference else _masked_softmax, args
+            )
+        elif x.op == "softmax_axis":
+            node = graph.call_function(torch.softmax, (args[0], -1))
+        elif x.op == "log_softmax_axis":
+            node = graph.call_function(torch.log_softmax, (args[0], -1))
+        elif x.op == "attention" and reference:
+            node = graph.call_function(_attention, args)
+        elif x.op == "attention":
+            node = graph.call_function(
+                F.scaled_dot_product_attention,
+                args[:3],
+                {"attn_mask": args[3] if len(args) == 4 else None},
+            )
+        elif x.op == "rms" and reference:
+            node = graph.call_function(_rms, (args[0], x.number, *args[1:]))
+        elif x.op in ("rms", "mapped_rms"):
+            gain = args[1] if len(args) == 2 else None
+            node = graph.call_function(
+                F.rms_norm, (args[0], x.shape[-1:], gain, x.number)
+            )
+        elif x.op == "record" or x.op.startswith(("host:", "structure:")):
+            from quivers.qiec._tensor_records import emit_structure
+
+            node = emit_structure(graph, x, args)
+        else:
+            raise TensorCompileError(f"cannot emit {x.op}")
+        nodes[x] = node
+        return node
+
+    for operand in strict:
+        emit(operand)
+    output = emit(result)
+    if not isinstance(output, fx.Node):
+        raise TensorCompileError("expected a tensor result")
+    graph.output(output)
+    return fx.GraphModule({}, graph).forward
+
+
+def compile_tensor(
+    module: QiecModule, name: str, static_arguments: tuple[str, ...] = ()
+) -> Callable[..., torch.Tensor | RuntimeRecord]:
+    """Prepare a specialized tensor entry with native autograd.
+
+    Parameters
+    ----------
+    module
+        Checked source module.
+    name
+        Computation to specialize.
+    static_arguments
+        Static telescope assignments.
+
+    Returns
+    -------
+    Callable
+        A positional tensor function.
+
+    Raises
+    ------
+    TensorCompileError
+        The entry is outside the supported tensor fragment.
+    """
+    validate_module(module)
+    function = next((c for c in module.computations if c.name == name), None)
+    if function is None:
+        raise TensorCompileError(f"unknown computation {name!r}")
+    if function.type.effects.entries or function.type.effects.tail is not None:
+        raise TensorCompileError("expected a closed pure computation")
+    static = parse_static_arguments(module, name, static_arguments)
+    ps, body = _instantiate_computation(function, static)
+    if isinstance(function.type.result, RecordType):
+        from quivers.qiec._tensor_records import prepare_record
+
+        return prepare_record(module, ps, body)
+    return _prepare(module, ps, body, reference=False)
+
+
+def _prepare(
+    module: QiecModule, ps: tuple[Local, ...], body: Computation, *, reference: bool
+) -> Callable[..., torch.Tensor]:
+    """Compile an open region with explicit lexical inputs.
+
+    Parameters
+    ----------
+    module
+        Validated definitions available to calls.
+    ps
+        Free tensor variables in argument order.
+    body
+        Specialized computation.
+    reference
+        Preserve source arithmetic for the reference machine.
+
+    Returns
+    -------
+    Callable
+        A checked positional tensor function.
+
+    Raises
+    ------
+    TensorCompileError
+        The region cannot be lowered to dense tensor operations.
+    """
+    inputs = tuple(_Expr("parameter", _shape(p.type)) for p in ps)
+    lower = _Lower(module)
+    result = lower.computation(body, dict(zip(ps, inputs, strict=True)), frozenset())
+    if not result.shape:
+        raise TensorCompileError("expected a tensor result")
+    real_input = next(
+        (
+            i
+            for i, p in enumerate(ps)
+            if (split := tensor_shape(p.type)) and split[0] == REAL
+        ),
+        None,
+    )
+    if real_input is None:
+        raise TensorCompileError("expected at least one real tensor")
+    kernel = _emit(inputs, result, reference=reference, real_input=real_input)
+    return _guarded(tuple(p.type for p in ps), inputs, kernel)
+
+
+def _guarded(
+    types: tuple[TypeExpr, ...],
+    inputs: tuple[_Expr, ...],
+    kernel: Callable[..., torch.Tensor],
+) -> Callable[..., torch.Tensor]:
+    """Validate dense inputs before dispatching a prepared tensor graph.
+
+    Parameters
+    ----------
+    types, inputs
+        Element types and specialized operands in graph order.
+    kernel
+        A callable accepting the validated tensors.
+
+    Returns
+    -------
+    Callable
+        The same operation with a checked argument boundary.
+
+    Raises
+    ------
+    TensorCompileError
+        A tensor type is unsupported or no floating tensor is present.
+    """
+    reals = []
+    specs = []
+    for i, t in enumerate(types):
+        split = tensor_shape(t)
+        if split is None:
+            raise TensorCompileError("expected tensor parameters")
+        element, _ = split
+        if element == REAL:
+            reals.append(i)
+            dtype = None
+        elif element == INT:
+            dtype = torch.int64
+        elif element == BOOL:
+            dtype = torch.bool
+        else:
+            raise TensorCompileError("unsupported tensor element type")
+        specs.append((inputs[i].shape, dtype))
+    if not reals:
+        raise TensorCompileError("expected at least one real tensor")
+    first = reals[0]
+    # A successful native guard checks the full tensor signature, including
+    # extents, strides, device, dispatch keys, dtype and gradient mode. A miss
+    # still gets the ordinary checks and diagnostics. Never cache tensor data.
+    guard_type = getattr(
+        getattr(getattr(torch._C, "_dynamo", None), "guards", None),
+        "TensorGuards",
+        None,
+    )
+    matches = None
+
+    def checked(*args: torch.Tensor) -> torch.Tensor:
+        """Validate the tensor signature before running the graph.
+
+        Parameters
+        ----------
+        *args
+            Tensors in parameter order.
+
+        Returns
+        -------
+        torch.Tensor
+            The computed value.
+
+        Raises
+        ------
+        TypeError
+            Arity or floating kind is invalid.
+        ValueError
+            Tensor extents or element kinds disagree.
+        """
+        nonlocal matches
+        if len(args) != len(specs):
+            raise TypeError("wrong number of tensor arguments")
+        check = matches
+        if check is not None and check(*args):
+            return kernel(*args)
+        if not isinstance(args[first], torch.Tensor):
+            raise TypeError("expected tensor arguments")
+        device = args[first].device
+        real = args[first].dtype
+        if not real.is_floating_point:
+            raise TypeError("expected floating point parameters")
+        for arg, (shape, kind) in zip(args, specs):
+            if (
+                not isinstance(arg, torch.Tensor)
+                or arg.layout != torch.strided
+                or arg.is_nested
+            ):
+                raise TypeError("expected dense tensor arguments")
+            if arg.device != device:
+                raise ValueError("expected all tensors on the same device")
+            if arg.shape != shape or arg.dtype != (kind or real):
+                raise ValueError(f"expected {kind or real} tensor of shape {shape}")
+        if (
+            guard_type is not None
+            and device.type in ("cpu", "cuda")
+            and all(type(arg) is torch.Tensor for arg in args)
+            and len(set(map(id, args))) == len(args)
+        ):
+            try:
+                matches = guard_type(
+                    *args, dynamic_dims_sizes=None, dynamic_dims_strides=None
+                ).check
+            except TypeError, RuntimeError:
+                # Some PyTorch builds omit or change the optional native guard.
+                matches = None
+        return kernel(*args)
+
+    return checked
+
+
+@lru_cache(maxsize=256)
+def _region(
+    owner: weakref.ReferenceType[QiecModule], body: Computation, fused: bool = False
+) -> tuple[tuple[Local, ...], Callable[..., torch.Tensor]] | None:
+    """Plan a checked subtree once, including negative decisions.
+
+    Parameters
+    ----------
+    owner
+        Weak reference to the module defining the named computations.
+        Caching a region must not keep all declarations and the module's
+        validation and evaluation tables alive.
+    body
+        Specialized subtree, including every extent and effect row.
+    fused
+        Whether this run permits reassociation in floating point.
+
+    Returns
+    -------
+    tuple or None
+        Ordered free locals and code. No runtime environment is retained.
+    """
+    module = owner()
+    if module is None:
+        return None
+    # A single contraction already takes the native dense path. Keep
+    # its domain and layout checks without preparing another graph.
+    if (
+        isinstance(body, Return)
+        and isinstance(body.value, Comprehension)
+        and _operands(body.value) is not None
+    ):
+        return None
+    try:
+        parameters = free_locals(body)
+        if not parameters:
+            return None
+        return parameters, _prepare(module, parameters, body, reference=not fused)
+    except ValueError, TypeError, KeyError, OverflowError, RecursionError:
+        return None
+
+
+# Retrying a failed graph to produce the machine's diagnostic would call
+# a saved-tensor pack hook twice. A successful fusion could also change
+# which intermediates it sees. Decline if hook state cannot be observed.
+_SAVED_TENSOR_HOOKS = getattr(
+    getattr(torch._C, "_autograd", None), "_top_saved_tensors_default_hooks", None
+)
+
+
+def _eligible(numbers: NumberDomain) -> bool:
+    """Check arithmetic and observer state before running native operations.
+
+    Parameters
+    ----------
+    numbers
+        The current run's number domain.
+
+    Returns
+    -------
+    bool
+        Whether region execution preserves the active PyTorch protocols.
+    """
+    return not (
+        numbers.torch_device.type != "cpu"
+        or _SAVED_TENSOR_HOOKS is None
+        or _SAVED_TENSOR_HOOKS(False) is not None
+        or torch.is_autocast_enabled("cpu")
+        or (
+            numbers.real == "float32"
+            and torch.get_float32_matmul_precision() != "highest"
+        )
+        or torch._C._are_functorch_transforms_active()
+        or torch.autograd.forward_ad._current_level >= 0
+        or torch.overrides._is_torch_function_mode_enabled()
+        or is_in_torch_dispatch_mode()
+        or torch.jit.is_tracing()
+        or torch.compiler.is_compiling()
+    )
+
+
+def try_region(
+    module: QiecModule,
+    body: Computation,
+    env: Mapping[Local, object],
+    numbers: NumberDomain,
+) -> torch.Tensor | None:
+    """Run a compiled pure region or leave the machine at its original step.
+
+    Parameters
+    ----------
+    module
+        Validated declarations.
+    body
+        Current computation.
+    env
+        Current lexical scope, possibly including unrelated handlers.
+    numbers
+        Number domain of the current run.
+
+    Returns
+    -------
+    torch.Tensor or None
+        Tensor on success. A refusal leaves diagnostics to the evaluator.
+    """
+    if not _eligible(numbers):
+        return None
+    plan = _region(weakref.ref(module), body, numbers.fused)
+    if plan is None:
+        return None
+    ps, kernel = plan
+    args = tuple(env.get(p) for p in ps)
+    for x in args:
+        if (
+            not isinstance(x, torch.Tensor)
+            or type(x) not in (torch.Tensor, torch.nn.Parameter)
+            or x.device != numbers.torch_device
+            or (x.is_floating_point() and x.dtype != numbers.real_dtype)
+        ):
+            return None
+    try:
+        return kernel(*args)
+    except ValueError, ArithmeticError, TypeError, RuntimeError, IndexError:
+        # Ordinary evaluation locates the first failing term, with the
+        # correct call stack. No effect or trace has yet been executed.
+        return None

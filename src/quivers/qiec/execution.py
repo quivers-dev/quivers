@@ -13,7 +13,10 @@ or ambient attachment registry is consulted by ``run_named``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from operator import itemgetter
 from fractions import Fraction
+from functools import lru_cache
 
 from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
@@ -27,6 +30,7 @@ import didactic.api as dx
 import torch
 
 from quivers._lazy import lazy_module
+from quivers._positions import evaluating
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.evaluator import (
@@ -47,6 +51,7 @@ from quivers.qiec.evaluator import (
     RuntimeTypeMismatch,
     RuntimeValidator,
     Resumption,
+    _instantiate_computation,
 )
 from quivers.qiec.builtins import (
     BUILTIN_EFFECTS,
@@ -141,9 +146,11 @@ from quivers.qiec.substitution import (
     substitute_value,
 )
 from quivers.qiec.terms import (
+    Call,
     Computation,
     Local,
     Value,
+    Var,
 )
 from quivers.qiec.types import (
     render_static,
@@ -170,13 +177,23 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
-    from quivers.qiec import _string_graph_queries, _tape_symbols, _text_relation
+    from quivers.qiec import (
+        _deduction_witness,
+        _string_graph_queries,
+        _tape_symbols,
+        _tensor_compile,
+        _text_relation,
+    )
 else:
+    # finite witnesses derive their nominal layout from a serialized
+    # fingerprint, and serialization imports this module
+    _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
     # the query runtimes of relations and string graphs load the relation
     # engine, and with it NumPy, when a handler is installed for a run;
     # importing and checking a module reads only their contracts
     _string_graph_queries = lazy_module("quivers.qiec._string_graph_queries")
     _tape_symbols = lazy_module("quivers.qiec._tape_symbols")
+    _tensor_compile = lazy_module("quivers.qiec._tensor_compile")
     _text_relation = lazy_module("quivers.qiec._text_relation")
 
 
@@ -769,9 +786,7 @@ class CoreRuntimeProvider(QiecModel):
                 module.constructors,
             )
         if isinstance(semantics, DeductionWitness):
-            from quivers.qiec._deduction_witness import witness_handler
-
-            return witness_handler(
+            return _deduction_witness.witness_handler(
                 definition,
                 self._single_clause(definition, ResumptionGrade.LINEAR),
                 semantics,
@@ -1886,6 +1901,141 @@ class ExecutionResult(QiecModel):
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _TensorEntry:
+    """Static part of one validated, monomorphic tensor run.
+
+    Parameters
+    ----------
+    body
+        The complete region evaluated by the machine.
+    bindings
+        Region inputs and their positions among the entry's arguments.
+    result_type
+        The checked type of the returned tensor.
+    validate
+        The core result validator.
+    trace
+        Passive events determined entirely by the static call tree.
+    selected
+        The checked, monomorphic public declaration.
+    real
+        Index of a real tensor in the original argument list.
+    order
+        Place the caller's tensors in the order the region expects.
+    """
+
+    body: Computation
+    bindings: tuple[tuple[Local, int], ...]
+    result_type: TypeExpr
+    validate: RuntimeValidator
+    trace: tuple[ExecutionTraceEvent, ...]
+    selected: NamedComputation
+    real: int
+    order: Callable[[tuple[object, ...]], tuple[torch.Tensor, ...]]
+
+
+_TENSOR_ENTRIES: weakref.WeakKeyDictionary[QiecModule, dict[str, _TensorEntry]] = (
+    weakref.WeakKeyDictionary()
+)
+_DEFAULT_NUMBERS = NumberDomain()
+
+
+def _remember_tensor_entry(
+    module: QiecModule,
+    selected: NamedComputation,
+    body: Computation,
+    result: ExecutionResult,
+    fused: bool,
+) -> None:
+    """Remember only complete regions with a static argument map.
+
+    Parameters
+    ----------
+    module
+        Validated module, used as a weak cache key.
+    selected
+        Named computation already run under the bare core provider.
+    body
+        Region the automatic compiler successfully executed.
+    result
+        Successful run. Only the type and static trace survive this call.
+    fused
+        Arithmetic policy of the executed region.
+    """
+    if (
+        selected.telescope
+        or selected.type.effects.entries
+        or selected.type.effects.tail is not None
+        or not isinstance(result.value, torch.Tensor)
+        or number_kind(result.result_type) is None
+        or any(number_kind(p.type) is None for p in selected.parameters)
+    ):
+        return
+    params = selected.parameters
+    positions = tuple(range(len(params)))
+    source = selected.body
+    # A public monomorphic entry often just forwards to a polymorphic block.
+    # Only variables can be forwarded. Computing even one argument here
+    # could require a cast, a check or an operation absent from the region.
+    if isinstance(source, Call):
+        actuals = tuple(a.local for a in source.arguments if isinstance(a, Var))
+        if len(actuals) != len(source.arguments) or set(actuals) != set(params):
+            return
+        positions = tuple(params.index(a) for a in actuals)
+        callee = next(c for c in module.computations if c.id == source.callee)
+        params, source = _instantiate_computation(callee, source.static_arguments)
+    if source != body:
+        return
+    # The compiler checks all free tensors. Never bypass validation of an
+    # unused parameter, or a binder whose type is outside this fragment.
+    region = _tensor_compile._region(weakref.ref(module), body, fused)
+    if region is None or set(region[0]) != set(params):
+        return
+    validate = _core_validator(result.result_type)
+    if validate is None:
+        return
+    if any(
+        event.event
+        not in {
+            "run.started",
+            "runtime.attached",
+            "argument.validated",
+            "call.entered",
+            "call.returned",
+            "run.completed",
+        }
+        or any(type(v) not in (str, int, bool) for v in event.detail.values())
+        for event in result.trace
+    ):
+        return
+    # Use the very locals the cached region expects. Instantiation can build
+    # equal locals with different identities and deeply nested types.
+    indices = dict(zip(params, positions, strict=True))
+    real = next(
+        (i for i, p in enumerate(selected.parameters) if number_kind(p.type) == "real"),
+        None,
+    )
+    if real is None:
+        return
+    ordered = tuple(indices[p] for p in region[0])
+    if not ordered:
+        return
+    first = ordered[0]
+    _TENSOR_ENTRIES.setdefault(module, {})[selected.name] = _TensorEntry(
+        body,
+        tuple((p, indices[p]) for p in region[0]),
+        result.result_type,
+        validate,
+        result.trace,
+        selected,
+        real,
+        itemgetter(*ordered)
+        if len(ordered) > 1
+        else lambda args: (cast(torch.Tensor, args[first]),),
+    )
+
+
 def run_named(
     module: QiecModule,
     computation: str,
@@ -1901,9 +2051,11 @@ def run_named(
 ) -> ExecutionResult:
     """Validate and execute one named computation from ``module``.
 
-    The attachment table and every configured provider instance are allocated
-    inside this call.  Mutable handler state can thus never leak from one named
-    invocation to the next.
+    Each invocation builds its own attachments and configured providers.
+    For a complete, statically shaped tensor computation with only the core
+    validators, repeated calls can reuse the static trace of a successful
+    run. The computation still reads its arguments and builds the result
+    anew. A live observer or a step budget always uses the machine.
 
     Parameters
     ----------
@@ -1978,6 +2130,47 @@ def run_named(
         )
     assert selected is not None
     config = runtime or RuntimeConfiguration()
+    # A passive, bare-core invocation of a whole static tensor region has no
+    # provider state or data-dependent control. Keep the exact arithmetic
+    # and guards of the evaluator. Any mismatch returns to the machine for
+    # host conversions, validation and diagnostics at the original call site.
+    reusable = (
+        observer is None
+        and fuel is None
+        and (
+            numbers is None or (type(numbers) is NumberDomain and not numbers.is_exact)
+        )
+        and distributions is None
+        and record_trace
+        and not static_arguments
+        and type(arguments) is tuple
+        and len(arguments) == len(selected.parameters)
+        and bool(arguments)
+        and type(arguments[0]) in (torch.Tensor, torch.nn.Parameter)
+        and type(config) is RuntimeConfiguration
+        and not config.providers
+        and len(config.selections) == 1
+        and type(config.selections[0]) is RuntimeSelection
+        and config.selections[0].provider == "core"
+        and not config.selections[0].options
+        and not evaluating()
+    )
+    if reusable and (entry := _TENSOR_ENTRIES.get(module, {}).get(computation)):
+        inputs = {p: arguments[i] for p, i in entry.bindings}
+        tensor = _tensor_compile.try_region(
+            module,
+            entry.body,
+            inputs,
+            numbers if numbers is not None else _DEFAULT_NUMBERS,
+        )
+        if tensor is not None and entry.validate(tensor) is not False:
+            return ExecutionResult(
+                computation=selected.name,
+                value=tensor,
+                result_type=entry.result_type,
+                runtime="core",
+                trace=entry.trace,
+            )
     recorder = ExecutionTraceRecorder()
     traced = record_trace or observer is not None
     sequence = 0
@@ -2148,6 +2341,7 @@ def run_named(
         fuel=fuel,
         type_validator=lambda type_: _validator_for(type_, providers),
     )
+    evaluator._passive_trace = observer is None
     try:
         value = evaluator.evaluate_checked(specialized_body, registry, environment)
     except ExecutionFailure, ContractNotMet, PositionDependentControl:
@@ -2205,13 +2399,18 @@ def run_named(
         )
     _validate_result(value, specialized_result, tuple(providers), selected)
     emit("run.completed", {"result_type": _render_type(specialized_result)})
-    return ExecutionResult(
+    result = ExecutionResult(
         computation=selected.name,
         value=value,
         result_type=specialized_result,
         runtime=config.label,
         trace=tuple(recorder.events),
     )
+    if reusable and evaluator._entry_region is not None:
+        _remember_tensor_entry(
+            module, selected, evaluator._entry_region, result, evaluator.numbers.fused
+        )
+    return result
 
 
 def _validate_result(
@@ -2782,6 +2981,7 @@ def _binder_sort(binder: TypeBinder | IndexBinder | EffectBinder) -> str:
     return "Effect"
 
 
+@lru_cache(maxsize=256)
 def _specialize_computation(
     computation: NamedComputation,
     substitution: StaticSubstitution,
@@ -3136,6 +3336,12 @@ def _number_validator(
         for integers, ``bool`` for truth values.
     """
 
+    literal_shape = tuple(
+        index.value
+        for index in dimensions
+        if isinstance(index, IndexLiteral) and type(index.value) is int
+    )
+
     def validate(value: object) -> bool:
         """Check a machine value against the kind and the shape.
 
@@ -3161,6 +3367,8 @@ def _number_validator(
             dtype_fits = value.dtype == torch.bool
         if not dtype_fits:
             return False
+        if len(literal_shape) == len(dimensions) and type(value) is torch.Tensor:
+            return value.shape == literal_shape
         return all(
             not isinstance(dimension, IndexLiteral)
             or not isinstance(dimension.value, int)

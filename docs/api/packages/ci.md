@@ -7,6 +7,11 @@ later release's commit in the later release's repository.
 
 ::: quivers.packages.ci
 
+
+## Release provenance
+
+::: quivers.packages.ci_provenance
+
 ::: quivers.packages.continuity
 
 `qvr provenance verify --source` and `qvr provenance attest --check-content` build

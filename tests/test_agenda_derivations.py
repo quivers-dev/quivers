@@ -19,6 +19,7 @@ import itertools
 import math
 from collections.abc import Callable
 
+import didactic.api as dx
 import pytest
 import torch
 
@@ -591,6 +592,27 @@ def test_ground_rule_is_an_application_with_a_differentiable_weight() -> None:
     assert float(goal.detach()) == pytest.approx(0.0, abs=1e-7)
     (expected_uses,) = torch.autograd.grad(goal, weight)
     assert float(expected_uses) == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize(
+    ("premises", "message"),
+    (
+        ((), "variable 'X', which a rule without premises cannot bind"),
+        ((("q", Wildcard(name="Y")),), "variable 'X', which no premise binds"),
+    ),
+)
+def test_a_conclusion_variable_no_premise_binds_is_refused(premises, message) -> None:
+    """The rule is refused when it is built, naming the rule and the variable.
+
+    Mutation caught: accepting the rule and failing with a bare lookup error
+    when the agenda first tries to build its conclusion.
+    """
+    with pytest.raises(
+        dx.ValidationError, match=f"rule 'free' concludes with {message}"
+    ):
+        InferenceRule(
+            name="free", premises=premises, conclusion=("p", Wildcard(name="X"))
+        )
 
 
 def test_rule_callback_runs_once_per_application() -> None:

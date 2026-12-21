@@ -160,40 +160,50 @@ goals.
 
 | Computation | Argument order |
 | --- | --- |
-| `D.witness` | Facts, goal, positive item limit, positive work limit |
-| `D.check_certificate` | Facts, goal, certificate |
-| `D.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
+| `D.Certificate.search` | Facts, goal, positive item limit, positive work limit |
+| `D.Certificate.check` | Facts, goal, certificate |
+| `D.Certificate.check_step` | Goal, rule name as `String`, ordered premises as `D.Item[Fin n]` |
 
-On a lexical deduction, pass the sentence tensor first to `D.witness` and
-`D.check_certificate`. The static lexicon contributes one occurrence for each
-entry matching a token at its position. `D.check_step` checks the rule with the
-given premises as hypotheses and does not search for subproofs.
+On a lexical deduction, pass the sentence tensor first to `D.Certificate.search`
+and `D.Certificate.check`. The static lexicon contributes one occurrence for each
+entry matching a token at its position. `D.Certificate.check_step` checks the
+rule with the given premises as hypotheses and does not search for subproofs.
 
 All three computations return `D.WitnessResult`. Search returns
-`D.Proved(certificate)` at the first discovery of the goal. It returns
-`D.Refuted` after complete closure without the goal and `D.Incomplete(reason)`
-when a search limit cuts off closure. A malformed query gives
-`D.Invalid_query(reason)`. The checkers return `D.Valid` or
-`D.Invalid_certificate(path, reason)` and use `D.Invalid_query` for malformed
-certificate-checking inputs. A path uses `D.path_root` and
-`D.path_child(index, tail)` to identify a node by zero-based premise positions.
-Exhausting QIEC execution fuel raises an execution error.
+`D.WitnessResult.Proved(certificate)` at the first discovery of the goal. It
+returns `D.WitnessResult.Refuted` once the closure under the rules and the
+declared `depth` is complete without the goal, and
+`D.WitnessResult.Incomplete(reason)` when the item or work limit of the query
+cuts the closure off. A malformed query gives
+`D.WitnessResult.Invalid_query(reason)`. The checkers return
+`D.WitnessResult.Valid` or `D.WitnessResult.Invalid_certificate(path, reason)`
+and use `D.WitnessResult.Invalid_query` for malformed certificate-checking
+inputs. A path uses `D.CertificatePath.root` and
+`D.CertificatePath.child(index, tail)` to identify a node by zero-based premise
+positions. Exhausting QIEC execution fuel raises an execution error.
 
-The `D.Certificate` constructor for rule `r` is `D.certificate_rule_r`. Its
+The `D.Certificate` constructor for rule `r` is `D.Certificate.rule.r`. Its
 fields hold the conclusion item, the ground bindings in telescope order, and
-the child certificates in source premise order. A specialized rule name uses
-`__` in its certificate constructor where its presentation name uses `@`.
-`D.certificate_fact(item, occurrence)` records a true row in the caller's facts.
-`D.certificate_lexical(item, position, entry)` records a lexical occurrence by
+the child certificates in source premise order. An instance of a rule schema,
+whose presentation name joins the rule and its judgment forms with `@`, has
+one member segment per part: `shape@span` becomes `D.Certificate.rule.shape.span`.
+`D.Certificate.fact(item, occurrence)` records a true row in the caller's facts.
+`D.Certificate.lexical(item, position, entry)` records a lexical occurrence by
 its zero-based token position and lexicon entry ordinal. Premise-free rules have
 their own rule constructors. Certificate checks reconstruct a shared rule
-substitution and evaluate the rule's guard. They accept finite derivations
-independently of the witness search order and its limits.
+substitution, evaluate the rule's guard, and require each rule conclusion to
+respect the declared `depth`. They accept finite derivations independently of
+the search order and its limits.
 
-The supported rules have closed premises, checked guards, and constructor slots
-that preserve their judgment sorts. Existing declarations take precedence when
-a generated witness member would use the same name. The checked interpreter runs these queries.
-An emitter without this runtime reports a capability diagnostic.
+A deduction provides these members only when the program names one of them.
+Every member lies below `D.Certificate`, `D.CertificatePath`, or
+`D.WitnessResult`, so an atom such as `Proved` or a rule such as `search`
+never shares a name with a generated member. The supported rules have closed
+premises, checked guards, and constructor slots that preserve their judgment
+sorts. A deduction outside this fragment, one weighted in another semiring,
+or one whose terms embed numerals or binder levels reports a diagnostic at the
+first reference to the surface, naming the reason. The checked interpreter runs
+these queries. An emitter without this runtime reports a capability diagnostic.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
 
 ## Inline rule guards

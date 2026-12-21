@@ -164,6 +164,49 @@ class InferenceRule(QiecModel):
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
 
+    @dx.model_validator()
+    def _check_conclusion_bound(self) -> None:
+        """Require every variable of the conclusion to occur in a premise.
+
+        Raises
+        ------
+        ValueError
+            If the conclusion has a wildcard that no premise binds, so the
+            rule could never build its conclusion. A rule without premises
+            must therefore have a ground conclusion.
+        """
+        bound = set().union(*map(_wildcard_names, self.premises))
+        free = sorted(_wildcard_names(self.conclusion) - bound)
+        if free:
+            raise ValueError(
+                f"rule {self.name!r} concludes with variable {free[0]!r}, which "
+                + (
+                    "a rule without premises cannot bind"
+                    if not self.premises
+                    else "no premise binds"
+                )
+            )
+
+
+def _wildcard_names(pattern: HeldValue) -> set[str]:
+    """Collect the names of the wildcards in a pattern.
+
+    Parameters
+    ----------
+    pattern : HeldValue
+        A pattern, a tuple of patterns, or a leaf value.
+
+    Returns
+    -------
+    set[str]
+        The name of every wildcard occurring in it.
+    """
+    if isinstance(pattern, Wildcard):
+        return {pattern.name}
+    if isinstance(pattern, tuple):
+        return set().union(*map(_wildcard_names, pattern))
+    return set()
+
 
 def instantiate(pattern: Pattern, bindings: Bindings) -> Item:
     """Substitute wildcards in a pattern with their bound values.

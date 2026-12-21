@@ -191,6 +191,7 @@ from quivers.core.algebras import LOG_PROB
 from quivers.core.laws import DISTRIBUTIVE, ZERO_ANNIHILATES, ZERO_SUM_FREE, Law
 from quivers.qiec.canonical import LOG_WEIGHT, tensor_type
 from quivers.qiec.foreign import (
+    LexicalField,
     PRODUCT_LAWS,
     SUM_LAWS,
     DeductionLinearGoal,
@@ -232,7 +233,7 @@ from quivers.qiec.module import (
     NamedEffectInstance,
     _first_handled_call,
 )
-from quivers.qiec.checking import ComputationSignature
+from quivers.qiec.checking import ComputationSignature, KernelError
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -403,6 +404,36 @@ class _App(ValueModel):
 
 
 type Pattern = _Atom | _Wild | _Lit | _Bound | _App
+
+
+def ground_pattern(pattern: Pattern) -> LexicalField:
+    """Read a closed lexicon pattern as the ground term a chart item holds.
+
+    Parameters
+    ----------
+    pattern : Pattern
+        A category or logical form of a lexicon entry.
+
+    Returns
+    -------
+    LexicalField
+        An atom's name, a literal's value, a bound variable as
+        ``(BOUND, index)``, or an application's symbol and arguments.
+
+    Raises
+    ------
+    KernelError
+        If the pattern holds a variable.
+    """
+    if isinstance(pattern, _Atom):
+        return pattern.name
+    if isinstance(pattern, _Lit):
+        return pattern.value
+    if isinstance(pattern, _App):
+        return (pattern.symbol, *map(ground_pattern, pattern.args))
+    if isinstance(pattern, _Bound):
+        return (BOUND, pattern.index)
+    raise KernelError("a lexical entry of a deduction must be closed")
 
 
 class _Rule(QiecModel):
@@ -1668,7 +1699,22 @@ class _DeductionElaboration:
             if not system.searched:
                 declare_chart(self, system)
                 declare_quotient(self, system)
-            self._witness_queries[declaration.name] = witness_queries(self, system)
+            self._witness_queries[declaration.name] = witness_queries(
+                self,
+                system,
+                tuple(
+                    (
+                        entry.word,
+                        (ground_pattern(entry.category),)
+                        if entry.form is None
+                        else (
+                            ground_pattern(entry.category),
+                            ground_pattern(entry.form),
+                        ),
+                    )
+                    for entry in system.entries
+                ),
+            )
             if system.chained:
                 self._declare_chain_family(system)
             self._declare_deduction_instances(system)

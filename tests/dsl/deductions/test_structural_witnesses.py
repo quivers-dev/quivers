@@ -169,7 +169,9 @@ def _replace(
 
 def _step(module: QiecModule, proof: RuntimeConstructor) -> RuntimeConstructor:
     (step,) = [
-        node for node in _nodes(proof) if _label(module, node) == "D.conversion_step"
+        node
+        for node in _nodes(proof)
+        if _label(module, node) == "D.StructuralConversion.next"
     ]
     return step
 
@@ -188,7 +190,7 @@ def test_the_certificate_records_the_law_direction_substitution_and_position(
     bound = {
         node.fields[0]: _label(nlp, node.fields[1].fields[0])
         for node in _nodes(substitution)
-        if _label(nlp, node) == "D.substitution_entry"
+        if _label(nlp, node) == "D.StructuralSubstitution.next"
         and isinstance(node.fields[1], RuntimeConstructor)
         and isinstance(node.fields[1].fields[0], RuntimeConstructor)
     }
@@ -196,10 +198,10 @@ def test_the_certificate_records_the_law_direction_substitution_and_position(
     indices = [
         host_index(node.fields[0], "a position index")
         for node in _nodes(position)
-        if _label(nlp, node) == "D.position_index"
+        if _label(nlp, node) == "D.StructuralPosition.next"
     ]
     assert indices == [0, 0]
-    assert _label(nlp, tail) == "D.conversion_end"
+    assert _label(nlp, tail) == "D.StructuralConversion.end"
     assert _verdict(nlp, proof) == "D.Valid"
 
 

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
+from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -63,6 +64,7 @@ from quivers.qiec.types import (
     INT,
     REAL,
     IndexLiteral,
+    RecordType,
     TypeApplication,
     TypeExpr,
 )
@@ -120,11 +122,16 @@ class NumberDomain(QiecModel):
         The floating dtype of ``Real`` and ``LogWeight`` values, or
         ``"rational"`` for exact rationals.
     device
-        The device of every number; an exact domain is on the CPU.
+        The device of every number. An exact domain is on the CPU.
+    fused
+        Permit fused PyTorch arithmetic within pure tensor regions. Use
+        finite inputs and intermediates. Rounding can affect later control
+        decisions. This option is unavailable for exact rationals.
     """
 
     real: RealDtype = "float64"
     device: str = "cpu"
+    fused: bool = False
 
     @dx.model_validator()
     def _exact_on_host(self) -> None:
@@ -133,8 +140,10 @@ class NumberDomain(QiecModel):
         Raises
         ------
         ValueError
-            If an exact domain names another device.
+            If an exact domain names another device or requests floating fusion.
         """
+        if self.real == "rational" and self.fused:
+            raise ValueError("fused tensor arithmetic requires floating point")
         if self.real == "rational" and self.device != "cpu":
             raise ValueError(
                 f"an exact domain holds its rationals on the CPU, not {self.device!r}"
@@ -232,7 +241,7 @@ class NumberDomain(QiecModel):
         """
         return cls(real=_dtype_name(torch.get_default_dtype()))
 
-    @property
+    @cached_property
     def real_dtype(self) -> torch.dtype:
         """The floating dtype.
 
@@ -246,7 +255,7 @@ class NumberDomain(QiecModel):
             return NOMINAL_DTYPE
         return getattr(torch, self.real)
 
-    @property
+    @cached_property
     def torch_device(self) -> torch.device:
         """The device.
 
@@ -607,7 +616,9 @@ def machine_value(type_: TypeExpr, value: object, domain: NumberDomain) -> objec
 
     The value is converted where it enters the machine: a run's argument,
     an attachment, the environment of a host evaluation. A tensor keeps its
-    gradient; only its dtype and device are made the run's.
+    gradient; only its dtype and device are made the run's. A compiled
+    record can carry Int and Bool fields as host scalars. Restore these
+    fields on the run's device when the declared row is closed.
 
     Parameters
     ----------
@@ -630,6 +641,32 @@ def machine_value(type_: TypeExpr, value: object, domain: NumberDomain) -> objec
     kind = number_kind(type_)
     if kind is not None:
         return _number(type_, kind, value, domain)
+    if isinstance(type_, RecordType) and type_.row.tail is None:
+        # The evaluator imports the number domain during initialization.
+        from quivers.qiec.evaluator import RuntimeRecord
+
+        fields = type_.row.fields
+        if (
+            not isinstance(value, RuntimeRecord)
+            or value.labels != tuple(field.label for field in fields)
+            or len(value.values) != len(fields)
+        ):
+            return value
+        # Preserve existing machine fields and leave ill-typed metadata to
+        # the argument validator. In particular, bool is a subclass of int.
+        items = tuple(
+            machine_value(field.type, item, domain)
+            if isinstance(field.type, RecordType)
+            or (field.type == BOOL and type(item) is bool)
+            or (
+                field.type == INT and type(item) is int and -(1 << 63) <= item < 1 << 63
+            )
+            else item
+            for field, item in zip(fields, value.values, strict=True)
+        )
+        if all(a is b for a, b in zip(items, value.values, strict=True)):
+            return value
+        return value.with_(values=items)
     if (
         isinstance(type_, TypeApplication)
         and type_.constructor.name.startswith("Product")

@@ -29,6 +29,8 @@ from quivers.dsl.ast_nodes import (
     ExportDecl,
     MetaDecl,
     CallStep,
+    LetExprCall,
+    LetExprVar,
     QiecIndexName,
     QiecTypeName,
     TypeName,
@@ -48,7 +50,7 @@ from quivers.dsl.modules.elaborate import (
     ModuleSystem,
     uses_module_language,
 )
-from quivers.dsl.modules.errors import SourceLocation
+from quivers.dsl.modules.errors import SourceLocation, module_error
 from quivers.dsl.modules.graph import ModuleGraph
 from quivers.dsl.modules.identity import (
     HoleModule,
@@ -370,6 +372,41 @@ class _Hygiene:
         """
         if isinstance(statement, QiecRelationDecl):
             return self._anchor_table(statement)
+        if (
+            isinstance(statement, SpliceDecl)
+            and "declared_payloads" not in self.names.computations
+        ):
+            # Before concatenating files, require the selector to denote
+            # a declaration of this file. A public computation in a
+            # dependency can mention instances private to that module.
+            for arg in statement.arguments:
+                if (
+                    isinstance(arg, LetExprCall)
+                    and arg.func == "declared_payloads"
+                    and arg.args
+                    and isinstance(arg.args[0], LetExprVar)
+                ):
+                    source = self.graph.checked.get(self.identity)
+                    if source is None or not any(
+                        arg.args[0].name
+                        == (
+                            d.name
+                            if self.identity == self.graph.root
+                            else flat_name(self.identity, d.name)
+                        )
+                        for d in source.names.declarations
+                    ):
+                        raise module_error(
+                            "name-unknown",
+                            "declared_payloads requires a computation declared in this file",
+                            SourceLocation(
+                                file=source.source.label
+                                if source is not None
+                                else "<module>",
+                                line=max(arg.line - self.line_offset, 1),
+                                column=arg.col,
+                            ),
+                        )
         if (
             not isinstance(statement, MetaDecl | SpliceDecl | StaticAssertDecl)
             or self.identity not in self.graph.checked

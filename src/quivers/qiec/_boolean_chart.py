@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import cache
 
+import didactic.api as dx
+
+from quivers._values import OPAQUE_BY_VALUE
+from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import KernelError, KernelRegistry
 from quivers.qiec.declarations import ConstructorDecl
@@ -27,7 +30,6 @@ from quivers.qiec.kinds import NAT, IndexBinder
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
 from quivers.qiec.numbers import NumberDomain, decide, host_index
 from quivers.qiec.rules import (
-    Binding,
     Ground,
     Item,
     Rule,
@@ -50,23 +52,47 @@ _SPAN = "span"
 _TERM = "_term"
 
 
-@dataclass(frozen=True)
-class BooleanInference:
+class BooleanInference(QiecModel):
     """One admitted rule instance, with the premises in source order.
 
     Parameters
     ----------
     rule : Rule
         The checked presentation rule that produced the item.
-    binding : Binding
+    binding : Mapping[str, Ground]
         The ground substitution shared by the premises and conclusion.
     premises : tuple[Item, ...]
         The admitted premise items in source order.
     """
 
-    rule: Rule
-    binding: Binding
-    premises: tuple[Item, ...]
+    rule: Rule = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    binding: Mapping[str, Ground] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    premises: tuple[Item, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+@cache
+def chart_depth(term: Ground) -> int:
+    """Measure a ground conclusion against a deduction's depth bound.
+
+    Parameters
+    ----------
+    term : Ground
+        The conclusion or one of its subterms.
+
+    Returns
+    -------
+    int
+        The constructor depth. A span measures its category, and a binder
+        level or a nullary term has depth zero.
+    """
+    if isinstance(term, (int, str)):
+        return 0
+    label, fields = _application(term)
+    if label == _SPAN:
+        return chart_depth(fields[2])
+    if label == "bound" or not fields:
+        return 0
+    return 1 + max(map(chart_depth, fields))
 
 
 def boolean_discoveries[T](
@@ -136,7 +162,7 @@ def boolean_discoveries[T](
             yield item, source
     for rule in chart.presentation.rules:
         if not rule.premises and chart.holds(rule, {}):
-            yield from conclude(BooleanInference(rule, {}, ()))
+            yield from conclude(BooleanInference(rule=rule, binding={}, premises=()))
     by_premise = chart.presentation.rules_by_premise
     while agenda:
         spend_step()
@@ -149,7 +175,9 @@ def boolean_discoveries[T](
             for binding, premises in chart.instances(
                 rule, position, item, admitted.__contains__
             ):
-                yield from conclude(BooleanInference(rule, binding, premises))
+                yield from conclude(
+                    BooleanInference(rule=rule, binding=binding, premises=premises)
+                )
 
 
 def validate_boolean_chart(
@@ -484,29 +512,6 @@ def boolean_chart_handler(
         ):
             raise InvalidHandlerError("malformed indexed Boolean chart query")
 
-        @cache
-        def depth_of(term: Ground) -> int:
-            """Measure a rule's conclusion as the ordinary chart does.
-
-            Parameters
-            ----------
-            term
-                The conclusion or one of its subterms.
-
-            Returns
-            -------
-            int
-                The depth, which for a span is the depth of its category.
-            """
-            if isinstance(term, (int, str)):
-                return 0
-            label, fields = _application(term)
-            if label == _SPAN:
-                return depth_of(fields[2])
-            if label == "bound" or not fields:
-                return 0
-            return 1 + max(map(depth_of, fields))
-
         chart = IndexedChart(presentation)
 
         def term_of(item: Item) -> Ground:
@@ -572,7 +577,7 @@ def boolean_chart_handler(
                 chart,
                 inputs,
                 lambda item: (
-                    adapter.depth is None or depth_of(term_of(item)) <= adapter.depth
+                    adapter.depth is None or chart_depth(term_of(item)) <= adapter.depth
                 ),
                 context.spend_step,
             )

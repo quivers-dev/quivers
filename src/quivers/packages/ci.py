@@ -72,6 +72,14 @@ from quivers.packages import atindex
 from quivers.packages._grant_requests import request_grant
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.bump import BumpError
+from quivers.packages.ci_provenance import (
+    CiError,
+    ClaimResolution,
+    Declaration,
+    ResolvedClaim,
+    matches_approval,
+    read_declarations,
+)
 from quivers.packages.atnames import (
     ENTRY_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
@@ -141,13 +149,6 @@ type TomlTable = dict[str, TomlValue]
 
 type GitHubApi = Callable[[str], JsonObject]
 """Read one GitHub REST path (``repos/<slug>/...``) as JSON."""
-
-
-class CiError(ValueError):
-    """A repository, configuration, or release event that a CI mode refuses.
-
-    Its message names the file, member, record, or job at fault.
-    """
 
 
 class BootstrapPin(dx.Model):
@@ -296,6 +297,8 @@ class CiConfig(dx.Model):
         Further source-checked packages and the checks' environment.
     checks : CheckSettings
         The jobs a release requires.
+    provenance : tuple[str, ...]
+        Release declaration files, relative to the repository root.
     workspace : bool
         Whether the repository root is a workspace.
     """
@@ -305,6 +308,7 @@ class CiConfig(dx.Model):
     layout: LayoutSettings = LayoutSettings()
     source: SourceSettings = SourceSettings()
     checks: CheckSettings = CheckSettings()
+    provenance: tuple[str, ...] = ()
     workspace: bool = False
 
 
@@ -403,12 +407,15 @@ class Plan(dx.Model):
     versions : dict[str, dict[str, str]]
         Each member's published versions and their record CIDs when
         planning; a release refuses to write once they change.
+    provenance : tuple[ResolvedClaim, ...]
+        Reviewed claim bodies and evidence policies.
     """
 
     identity: ReleaseIdentity
     members: tuple[Member, ...]
     records: dict[str, str] = {}
     versions: dict[str, dict[str, str]] = {}
+    provenance: tuple[ResolvedClaim, ...] = ()
 
 
 def _repository_url(repository: str) -> str:
@@ -478,7 +485,14 @@ def read_config(root: Path) -> CiConfig:
     path = root / CONFIG_PATH
     where = str(path)
     document = _read_toml(path)
-    unknown = set(document) - {"release", "bootstrap", "layout", "source", "checks"}
+    unknown = set(document) - {
+        "release",
+        "bootstrap",
+        "layout",
+        "source",
+        "checks",
+        "provenance",
+    }
     if unknown:
         raise CiError(f"{where} has unknown tables: {', '.join(sorted(unknown))}")
     workspace = (root / WORKSPACE_MANIFEST).is_file()
@@ -608,12 +622,22 @@ def read_config(root: Path) -> CiConfig:
             f"{where} [checks].source_job must contain {{system}} when the checks "
             "run on several systems"
         )
+    provenance_row = _table(document.get("provenance"), f"{where} [provenance]")
+    if unknown := set(provenance_row) - {"claims"}:
+        raise CiError(
+            f"{where} [provenance] has unknown keys: {', '.join(sorted(unknown))}"
+        )
+    provenance = tuple(
+        _relative(item, "[provenance].claims")
+        for item in _texts(provenance_row, "claims", "[provenance]") or ()
+    )
     return CiConfig(
         release=release,
         bootstrap=tuple(sorted(pins, key=lambda pin: pin.name)),
         layout=layout,
         source=SourceSettings(packages=extra, environment=variables),
         checks=checks,
+        provenance=provenance,
         workspace=workspace,
     )
 
@@ -627,8 +651,8 @@ def _relative(path: str, where: str) -> str:
 
 def _check_literate(
     root: Path, directory: Path, name: str, package: TomlTable, private: str
-) -> None:
-    """Check a package's public modules, source spelling, and relative links."""
+) -> tuple[Path, ...]:
+    """Check a package's public modules and return the pages to check for links."""
     modules = _texts(package, "modules", f"{name} [package]") or ()
     source = directory / _text(package, "source", f"{name} [package]", default=".")
     if not modules or not source.resolve().is_relative_to(directory.resolve()):
@@ -661,7 +685,35 @@ def _check_literate(
             f"{name} must keep its modules in .qvr.md; generated .qvr copies do not "
             f"belong in git: {', '.join(sorted(str(f.relative_to(root)) for f in plain))}"
         )
-    pages = [directory / "README.md", directory / "CHANGELOG.md", *sorted(literate)]
+    return (directory / "README.md", directory / "CHANGELOG.md", *sorted(literate))
+
+
+def _workspace_pages(directory: Path, manifest: Manifest) -> set[Path]:
+    """The member pages another member can address in the package index."""
+    source = directory / manifest.source
+    examples = source / manifest.name / EXAMPLES_DIRECTORY
+    return {
+        directory / "README.md",
+        *(
+            source / (module.replace(".", "/") + ".qvr.md")
+            for module in manifest.modules
+        ),
+        *(
+            path
+            for path in examples.glob("*.qvr.md")
+            if re.fullmatch(r"[A-Za-z_]\w*\.qvr\.md", path.name, re.ASCII)
+        ),
+    }
+
+
+def _check_links(
+    root: Path,
+    member: Member,
+    pages: Sequence[Path],
+    workspace_pages: set[Path],
+) -> None:
+    """Check links once every member has declared its public pages."""
+    directory = root / member.path
     for page in pages:
         if not page.is_file():
             continue
@@ -669,15 +721,25 @@ def _check_literate(
             "", _CODE_BLOCK.sub("", page.read_text(encoding="utf-8"))
         )
         for link in _LINK.findall(prose):
-            resolved = (page.parent / link).resolve()
+            target = page.parent / link
+            resolved = target.resolve()
+            if resolved.is_relative_to(directory) and resolved.is_file():
+                continue
+            # A browser follows the path in the repository, not local symlinks.
+            # Require both readings to identify the same published page.
+            relative = Path(os.path.normpath(page.parent.relative_to(root) / link))
             if (
-                not resolved.is_relative_to(directory.resolve())
-                or not resolved.is_file()
+                not relative.is_absolute()
+                and ".." not in relative.parts
+                and resolved in workspace_pages
+                and root / relative == resolved
+                and resolved.is_file()
             ):
-                raise CiError(
-                    f"{page.relative_to(root)} has a link that does not resolve "
-                    f"inside {name}: {link}"
-                )
+                continue
+            raise CiError(
+                f"{page.relative_to(root)} has a link that does not resolve "
+                f"inside {member.name} or to a published workspace page: {link}"
+            )
 
 
 def _check_examples(
@@ -725,7 +787,7 @@ def _check_examples(
         )
 
 
-def _check_manifest(root: Path, directory: Path, config: CiConfig) -> None:
+def _check_manifest(root: Path, directory: Path, config: CiConfig) -> Manifest:
     """Parse a member's manifest as a build would, and check its examples."""
     path = directory / "qvr.toml"
     try:
@@ -733,6 +795,7 @@ def _check_manifest(root: Path, directory: Path, config: CiConfig) -> None:
     except ManifestError as error:
         raise CiError(str(error)) from error
     _check_examples(root, directory, manifest, config.layout.private)
+    return manifest
 
 
 def _manifest(directory: Path) -> TomlTable:
@@ -745,7 +808,7 @@ def _package_table(manifest: TomlTable, where: str) -> TomlTable:
 
 def _member(
     root: Path, directory: Path, manifest: TomlTable, config: CiConfig
-) -> Member:
+) -> tuple[Member, tuple[Path, ...]]:
     """Check one published package's manifest and literate files."""
     where = str(directory / "qvr.toml")
     package = _package_table(manifest, where)
@@ -757,20 +820,21 @@ def _member(
         raise CiError(
             f"{name} needs a stable version MAJOR.MINOR.PATCH, not {version!r}"
         )
-    _check_literate(root, directory, name, package, config.layout.private)
+    pages = _check_literate(root, directory, name, package, config.layout.private)
     dependencies: list[MemberDependency] = []
     for dependency, declaration in _table(
         manifest.get("dependencies"), f"{where} [dependencies]"
     ).items():
         dependencies.append(_dependency(name, dependency, declaration))
     relative = directory.resolve().relative_to(root.resolve()).as_posix()
-    return Member(
+    member = Member(
         name=name,
         version=version,
         path=relative or ".",
         modules=tuple(sorted(_texts(package, "modules", where) or ())),
         dependencies=tuple(sorted(dependencies, key=lambda item: item.name)),
     )
+    return member, pages
 
 
 def _dependency(owner: str, name: str, declaration: TomlValue) -> MemberDependency:
@@ -806,7 +870,8 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     ``config.layout.directory`` whose name is the package name; a single
     package is the root. Each must have a stable version, public modules
     equal to its literate files outside its private directory, no plain
-    ``.qvr`` sources, relative links that resolve inside it, and a manifest
+    ``.qvr`` sources, relative links that resolve within the member or to
+    pages published by the same workspace, and a manifest
     `parse_manifest` accepts. A manifest that lists ``package.examples``
     needs a file for each listed example, ``<source>/<name>/examples/
     <example>.qvr.md``, and may leave no example file of that directory
@@ -831,7 +896,8 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
     """
     root = root.resolve()
     if not config.workspace:
-        single = _member(root, root, _manifest(root), config)
+        single, pages = _member(root, root, _manifest(root), config)
+        _check_links(root, single, pages, set())
         _check_manifest(root, root, config)
         return (single,)
     workspace = _read_toml(root / WORKSPACE_MANIFEST)
@@ -844,6 +910,8 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
         raise CiError(f"{WORKSPACE_MANIFEST} must list at least one member")
     parent = root / config.layout.directory
     members: dict[str, Member] = {}
+    documents: dict[str, tuple[Path, ...]] = {}
+    targets = {root / "README.md"}
     for relative in paths:
         directory = (root / relative).resolve()
         if directory.parent != parent.resolve():
@@ -851,7 +919,7 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
                 f"member {relative} must be a directory directly under "
                 f"{config.layout.directory}/"
             )
-        member = _member(root, directory, _manifest(directory), config)
+        member, pages = _member(root, directory, _manifest(directory), config)
         if member.name != directory.name:
             raise CiError(
                 f"member {relative} names its package {member.name}; a member's "
@@ -859,8 +927,12 @@ def member_manifests(root: Path, config: CiConfig) -> tuple[Member, ...]:
             )
         if member.name in members:
             raise CiError(f"{WORKSPACE_MANIFEST} lists {member.name} twice")
-        _check_manifest(root, directory, config)
+        manifest = _check_manifest(root, directory, config)
+        targets.update(_workspace_pages(directory, manifest))
+        documents[member.name] = pages
         members[member.name] = member
+    for name, member in members.items():
+        _check_links(root, member, documents[name], targets)
     return tuple(members.values())
 
 
@@ -955,6 +1027,7 @@ def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
         If a member or further package is malformed.
     """
     members = ordered_members(member_manifests(root, config), config.release.publisher)
+    read_declarations(root, config.provenance, config.release, members)
     names = [member.name for member in members]
     for relative in config.source.packages:
         package = _package_table(_manifest(root / relative), relative)
@@ -1767,7 +1840,121 @@ def _tree(root: Path, commit: str, member: Member) -> str:
 
 
 def _plan_bytes(plan: Plan) -> bytes:
-    return json.dumps(json.loads(plan.model_dump_json()), sort_keys=True).encode()
+    value = json.loads(plan.model_dump_json())
+    if not plan.provenance:
+        del value["provenance"]
+    return json.dumps(value, sort_keys=True).encode()
+
+
+def _release_declarations(
+    root: Path,
+    config: CiConfig,
+    identity: ReleaseIdentity,
+    members: Sequence[Member],
+    cache: GitCache,
+) -> tuple[Path, tuple[Declaration, ...]]:
+    if not config.provenance:
+        committed = tomllib.loads(
+            _git(root, "show", f"{identity.commit}:{CONFIG_PATH}")
+        )
+        if not _table(committed.get("provenance"), "[provenance]").get("claims"):
+            return root, ()
+        raise CiError(
+            f"{CONFIG_PATH} removes the tagged release's provenance declarations"
+        )
+    snapshot = cache.checkout(str(root), identity.commit)
+    committed = read_config(snapshot)
+    if committed != config:
+        raise CiError(f"{CONFIG_PATH} differs from the tagged release")
+    declared = read_declarations(
+        snapshot, committed.provenance, committed.release, members
+    )
+    if declared != read_declarations(root, config.provenance, config.release, members):
+        raise CiError(
+            "the checkout's provenance declarations differ from the tagged release"
+        )
+    return snapshot, declared
+
+
+def _plan_claims(
+    snapshot: Path,
+    config: CiConfig,
+    identity: ReleaseIdentity,
+    members: Sequence[Member],
+    declarations: Sequence[Declaration],
+    cache: GitCache,
+    records: Mapping[str, str],
+) -> tuple[ResolvedClaim, ...]:
+    if not declarations:
+        return ()
+    republications = {item.targets[0].name for item in declarations if item.republish}
+    planned_entries = {
+        name: atindex.parse_record(
+            json.loads(records[name]),
+            where="publication plan",
+            package=package_uri(identity.settings.publisher, name),
+        )
+        for name in sorted(republications & records.keys())
+    }
+    with tempfile.TemporaryDirectory(prefix="qvr-ci-provenance-") as staging:
+        directories = stage_sources(snapshot, config, Path(staging))
+        return ClaimResolution(config.release, cache).prepare(
+            declarations,
+            members,
+            identity.git,
+            identity.commit,
+            directories,
+            planned_entries,
+        )
+
+
+def draft_provenance(
+    root: Path,
+    config: CiConfig,
+    name: str,
+    sources: Sequence[str],
+    targets: Sequence[str],
+) -> JsonObject:
+    """Draft a declaration using published sources and local working-tree targets.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        The repository configuration.
+    name : str
+        The local claim name.
+    sources : Sequence[str]
+        Published releases written as ``@DID/name@version``.
+    targets : Sequence[str]
+        Local member names.
+
+    Returns
+    -------
+    JsonObject
+        A declaration draft with required pairs and unaccounted symbols.
+
+    Raises
+    ------
+    CiError
+        If a target is not local or the source or target cannot be built.
+    """
+    members = member_manifests(root, config)
+    local = {member.name: member.version for member in members}
+    for target in targets:
+        if target not in local:
+            raise CiError(f"{name}: {target} is not a local member")
+    with tempfile.TemporaryDirectory(prefix="qvr-ci-provenance-") as staging:
+        directory = Path(staging)
+        packages = stage_sources(root, config, directory)
+        return ClaimResolution(config.release, GitCache(directory / "git")).draft(
+            name,
+            config.release.version or members[0].version,
+            sources,
+            [f"{target}@{local[target]}" for target in targets],
+            packages,
+        )
 
 
 def _published_versions(
@@ -1885,11 +2072,18 @@ def plan(
                 ),
                 sort_keys=True,
             )
+    snapshot, declarations = _release_declarations(
+        root, config, identity, members, cache
+    )
+    claims = _plan_claims(
+        snapshot, config, identity, members, declarations, cache, records
+    )
     planned = Plan(
         identity=identity,
         members=members,
         records=records,
         versions=_published_versions(publisher, members),
+        provenance=claims,
     )
     data = _plan_bytes(planned)
     output.write_bytes(data)
@@ -2084,10 +2278,33 @@ def publish(
     )
     actor = f"at://{identity.settings.publisher}"
     public = atindex.connect_repository(actor)
-    owned = atindex.connect_owned_repository(actor)
     if _published_versions(atindex.Publisher(public), members) != approved.versions:
         raise CiError("the members' published versions changed since planning")
     cache = GitCache(root / ".qvr" / "publish")
+    snapshot, declarations = _release_declarations(
+        root, config, identity, members, cache
+    )
+    claims = _plan_claims(
+        snapshot, config, identity, members, declarations, cache, approved.records
+    )
+    by_name = {claim.name: claim for claim in claims}
+    approved_by_name = {claim.name: claim for claim in approved.provenance}
+    drift = set(by_name) ^ set(approved_by_name)
+    drift.update(
+        name
+        for name in set(by_name) & set(approved_by_name)
+        if not matches_approval(approved_by_name[name], by_name[name])
+    )
+    if drift:
+        raise CiError(
+            "the resolved provenance differs from the approved plan for "
+            + ", ".join(sorted(drift))
+        )
+    owned = atindex.connect_owned_repository(actor)
+    if declarations and owned.did != identity.settings.publisher:
+        raise CiError(
+            f"sign in as {identity.settings.publisher} to publish the declared claims"
+        )
     written: list[str] = []
     records: dict[str, atindex.PublishedVersion] = {}
     for member in members:
@@ -2120,6 +2337,10 @@ def publish(
         _workspace_release(identity, public, cache, dry_run=True)
         result = _workspace_release(identity, owned, cache)
         print(f"{result['status']} {result['uri']}", flush=True)
+    if declarations:
+        ClaimResolution(config.release, cache).finish(
+            declarations, approved.provenance, owned
+        )
     for name in request_grants(config, members):
         print(f"requested a grant of {name}", flush=True)
     return tuple(written)
@@ -2231,6 +2452,8 @@ def verify(
     members = ordered_members(
         member_manifests(root, config), identity.settings.publisher
     )
+    cache = GitCache(root / ".qvr" / "publish")
+    _, declarations = _release_declarations(root, config, identity, members, cache)
     public = atindex.connect_repository(f"at://{identity.settings.publisher}")
     records: dict[str, atindex.PublishedVersion] = {}
     for member in members:
@@ -2240,9 +2463,9 @@ def verify(
         records[member.name] = record
     install_as_consumer(identity, members, records, environ)
     if config.workspace:
-        _workspace_release(
-            identity, public, GitCache(root / ".qvr" / "publish"), check=True
-        )
+        _workspace_release(identity, public, cache, check=True)
+    if declarations:
+        ClaimResolution(config.release, cache).finish(declarations)
 
 
 __all__ = ["CiError"]

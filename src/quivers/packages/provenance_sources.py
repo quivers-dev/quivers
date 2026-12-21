@@ -541,9 +541,9 @@ def _table(value: JsonValue, where: str) -> dict[str, JsonValue]:
 
 def _list(table: Mapping[str, JsonValue], key: str, where: str) -> list[JsonValue]:
     found = table.get(key, [])
-    if not isinstance(found, list):
+    if not isinstance(found, (list, tuple)):
         raise DraftError("provenance-malformed", f"{where}: {key} must be a list")
-    return found
+    return list(found)
 
 
 def _complete_symbol(

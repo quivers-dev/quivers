@@ -1002,6 +1002,10 @@ def structural_runtime_provider(
     return types.with_(runtimes=tuple(runtimes))
 
 
+_CORE_RUNTIME = RuntimeConfiguration()
+_HAS_STRUCTURAL: WeakKeyDictionary[QiecModule, bool] = WeakKeyDictionary()
+
+
 def structural_runtime_configuration(
     module: QiecModule,
     program: quivers.program.Program,
@@ -1022,6 +1026,16 @@ def structural_runtime_configuration(
         structural runtimes, or no providers otherwise.
     """
 
+    # A module fixes the set of instances. Host attachments may still
+    # change, so cache only whether we need to inspect those attachments.
+    structural = _HAS_STRUCTURAL.get(module)
+    if structural is None:
+        structural = any(
+            i.origin.structural_path[:1] == ("structural",) for i in module.instances
+        )
+        _HAS_STRUCTURAL[module] = structural
+    if not structural:
+        return _CORE_RUNTIME
     provider = structural_runtime_provider(module, program)
     return RuntimeConfiguration(
         providers=(provider,) if provider.runtimes else (),
@@ -1056,6 +1070,8 @@ def host_arguments(
     tuple
         The arguments, terms converted.
     """
+    if not getattr(program, "syntaxes", None):
+        return tuple(arguments)
     computation = next((c for c in module.computations if c.name == name), None)
     if computation is None:
         return tuple(arguments)

@@ -480,51 +480,6 @@ record(
 )
 
 
-def _nullary() -> Facts:
-    """The weight of an item derived by a rule without premises.
-
-    Returns
-    -------
-    Facts
-        The weight, or ``"absent"``.
-    """
-    result = run_agenda(
-        [(("A",), scalar(1.0))],
-        [rule("unit", (), ("B",)), rule("use", (("A",), ("B",)), ("C",))],
-        semiring=COUNTING,
-    )
-    value = result.chart.get(("C",))
-    return {
-        "weight over a rule without premises": "absent"
-        if value is None
-        else number(value)
-    }
-
-
-record(
-    "nullary-rule-never-fires",
-    "stochastic/agenda.py: run_agenda",
-    "a rule without premises never fires, though its weight function returns the unit",
-    {"weight over a rule without premises": "absent"},
-    {"weight over a rule without premises": "1"},
-    _nullary,
-    lambda: {
-        "weight over a rule without premises": number(
-            len(
-                derivations.derivations(
-                    [("a", ("A",))],
-                    [
-                        ("unit", (), ("B",), None),
-                        ("use", (("A",), ("B",)), ("C",), None),
-                    ],
-                    ("C",),
-                )
-            )
-        )
-    },
-)
-
-
 #: A rule whose weight is keyed by the categories it binds.
 BINDING_WEIGHTS = """
 object Term : FinSet 8

@@ -526,7 +526,7 @@ The runner returns a nominal `RuntimeConstructor` for a finite Boolean witness.
 value as a checked `ConstructorValue` suitable for `quivers.qiec.dumps`. To
 replay it, load the term, check and evaluate it in the module that declares
 its certificate constructors, and run the deduction's
-`check_certificate` with the expected judgment and inputs.
+`D.Certificate.check` with the expected judgment and inputs.
 See [Finding and replaying a finite proof](../../guides/deduction.md#finding-and-replaying-a-finite-proof).
 
 ## Equations

@@ -1,8 +1,8 @@
-"""Migrate released v0.91.0 QVR to the working grammar."""
+"""Migrate released v0.95.0 QVR to the working grammar."""
 
 from quivers.cli.migrations._features import discover_features, migrate_with
 
-SOURCE_REVISION = "v0.91.0"
+SOURCE_REVISION = "v0.95.0"
 TARGET_REVISION = "HEAD"
 FEATURES = discover_features(__name__, __path__)
 SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
@@ -16,7 +16,7 @@ def migrate(source: bytes) -> bytes:
     Parameters
     ----------
     source : bytes
-        A whole file of v0.91.0 source.
+        A whole file of v0.95.0 source.
 
     Returns
     -------
@@ -26,7 +26,7 @@ def migrate(source: bytes) -> bytes:
     Raises
     ------
     MigrationError
-        If the source does not parse at v0.91.0, a feature refuses a
+        If the source does not parse at v0.95.0, a feature refuses a
         construct, two edits overlap, the output ends a line in whitespace,
         or the output does not parse at HEAD.
     """

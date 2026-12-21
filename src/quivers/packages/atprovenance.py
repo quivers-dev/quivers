@@ -1114,14 +1114,62 @@ def workspace_establishment(
     """
     trusted = tuple(sorted(set(trust)))
     claim = read_workspace_derivation(view, uri)
-    workspaces = (
-        [claim.target] if claim.kind == "gathered" else [*claim.sources, claim.target]
+    _, _, _, problems = workspace_checks(view, claim, trusted)
+    return establish_claim(
+        claim.claim,
+        parties=claim.parties(),
+        problems=problems,
+        view=view,
+        trust=trusted,
     )
+
+
+def workspace_checks(
+    view: ProvenanceView,
+    claim: WorkspaceDerivation,
+    trust: tuple[str, ...],
+    *,
+    target_members: tuple[StrongRef, ...] | None = None,
+) -> tuple[
+    dict[str, tuple[StrongRef, ...]],
+    tuple[Witness, ...],
+    frozenset[ReleasePair],
+    tuple[Problem, ...],
+]:
+    """Read the evidence and check a workspace derivation.
+
+    Parameters
+    ----------
+    view : ProvenanceView
+        The releases and witnesses.
+    claim : WorkspaceDerivation
+        The claim.
+    trust : tuple[str, ...]
+        Trusted indexes.
+    target_members : tuple[StrongRef, ...] | None
+        Reviewed membership of a planned workspace release, when supplied.
+
+    Returns
+    -------
+    tuple
+        Membership, witnesses, release order, and the problems with the claim.
+
+    Raises
+    ------
+    PackageIndexError
+        A referenced record is malformed.
+    """
+    workspaces = () if claim.kind == "gathered" else claim.sources
     membership = {item.uri: workspace_members(view, item.uri) for item in workspaces}
+    membership[claim.target.uri] = (
+        workspace_members(view, claim.target.uri)
+        if target_members is None
+        else target_members
+    )
     members = {member.uri for pinned in membership.values() for member in pinned}
     if claim.kind == "gathered":
         members |= {item.uri for item in claim.sources}
-    witnesses = [_witness(view, reference, trusted) for reference in claim.witnesses]
+    witnesses = tuple(_witness(view, reference, trust) for reference in claim.witnesses)
     references = [
         claim.target.uri,
         *(item.uri for item in claim.sources),
@@ -1131,20 +1179,15 @@ def workspace_establishment(
     if claim.members is not None:
         references += [edge.source.uri for edge in claim.members]
         references += [edge.target.uri for edge in claim.members]
+    order = release_order(view, members, trust)
     problems = check_workspace_derivation(
         claim,
         records=view.live(references),
         membership=membership,
         witnesses=witnesses,
-        order=release_order(view, members, trusted),
+        order=order,
     )
-    return establish_claim(
-        claim.claim,
-        parties=claim.parties(),
-        problems=problems,
-        view=view,
-        trust=trusted,
-    )
+    return membership, witnesses, order, problems
 
 
 def publish_workspace_derivation(
@@ -1213,25 +1256,7 @@ def publish_workspace_derivation(
         ),
         value,
     )
-    workspaces = [target] if kind == "gathered" else [*source_refs, target]
-    membership = {item.uri: workspace_members(view, item.uri) for item in workspaces}
-    members = {member.uri for pinned in membership.values() for member in pinned}
-    if kind == "gathered":
-        members |= {item.uri for item in source_refs}
-    witness_values = [_witness(view, reference, trusted) for reference in witness_refs]
-    order = release_order(view, members, trusted)
-    problems = check_workspace_derivation(
-        draft,
-        records=view.live(
-            [
-                target.uri,
-                *(item.uri for item in (*source_refs, *witness_refs, *new_refs)),
-            ]
-        ),
-        membership=membership,
-        witnesses=witness_values,
-        order=order,
-    )
+    membership, witness_values, order, problems = workspace_checks(view, draft, trusted)
     if problems:
         raise ProvenanceAuthoringError(
             "the workspace derivation would not hold: "

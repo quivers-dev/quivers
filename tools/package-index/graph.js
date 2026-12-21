@@ -1,4 +1,4 @@
-import { el } from "./dom.js";
+import { el, facts } from "./dom.js";
 import { moveGraph } from "./graph-motion.js";
 import { graphNodeKey, moduleGraph, packageGraph } from "./connections.js";
 import { graphDimensions, radialLayout, routeArrow } from "./graph-layout.js";
@@ -16,21 +16,29 @@ const MODULE_DIRECTIONS = [
     { key: "incoming", label: "Imported by", inverse: "Imports", flow: "in" },
 ];
 export const PROVENANCE_DIRECTIONS = [
-    { key: "derived-from", label: "Derived from", phrase: "Derived from", flow: "in", release: true },
-    { key: "derived-into", label: "Derived into", phrase: "Derived into", flow: "out", release: true },
-    { key: "same-package", label: "Same package", phrase: "Same package as", flow: "none", release: true, publisher: true },
+    { key: "derived-from", label: "Derived from", inverse: "Source for", flow: "in", release: true },
+    { key: "derived-into", label: "Derived into", inverse: "Derived from", flow: "out", release: true },
+    { key: "same-package", label: "Same package", inverse: "Same package as", flow: "none", release: true },
 ];
-// A claim edge is described from the center: the phrase names the neighbor.
+// Optional overlays name the neighboring source module or workspace member.
 const SOURCE_DIRECTION = { key: "sources", label: "Show sources", phrase: "Source module", flow: "in", optional: true };
 const MEMBER_DIRECTION = { key: "members", label: "Members", phrase: "Pinned member", flow: "out", optional: true, release: true };
 const svgNode = name => document.createElementNS(SVG, name);
 let nextGraph = 0;
 
 function describe({ publisher, version, links, note }) {
-    const relations = links.map(({ direction, name, minimum, detail }) => direction + " " + name +
-        (minimum ? " (declared minimum " + minimum + ")" : detail ? " (" + detail.replaceAll(" · ", ", ") + ")" : "") + ".");
+    const relations = links.flatMap(({ direction, name, minimum, fields }) => [
+        direction + " " + name + (minimum ? " (declared minimum " + minimum + ")" : "") + ".",
+        ...fields.map(([term, value]) => term + " " + value.replaceAll(" · ", ", ") + "."),
+    ]);
     return [publisher && publisher + ".", version && "Version " + version + ".", ...relations, note]
         .filter(Boolean).join(" ");
+}
+
+function claimState(edge) {
+    const state = el("span", edge.state, "qv-chip");
+    state.dataset.state = edge.state;
+    return state;
 }
 
 function tooltipFor(caption, status, signal) {
@@ -55,14 +63,12 @@ function tooltipFor(caption, status, signal) {
         version.textContent = target.version ?? "";
         version.hidden = !target.version;
         relations.hidden = !target.links.length;
-        relations.replaceChildren(...target.links.map(({ direction, name, minimum, detail }) => {
-            const item = el("div");
-            const value = el("dd", name);
-            if (minimum) value.append(el("span", "Minimum " + minimum));
-            else if (detail) value.append(el("span", detail));
-            item.append(el("dt", direction), value);
-            return item;
-        }));
+        relations.replaceChildren(...target.links.flatMap(({ direction, name, minimum, fields }) =>
+            [[direction, name], ...fields].flatMap(([term, text], i) => {
+                const value = el("dd", text);
+                if (!i && minimum) value.append(el("span", "Minimum " + minimum));
+                return [el("dt", term), value];
+            })));
         note.textContent = target.note ?? "";
         note.hidden = !target.note;
     }
@@ -95,7 +101,7 @@ function tooltipFor(caption, status, signal) {
 const WITHDRAWN = new Set(["disputed", "revoked"]);
 
 // An ego graph with a list fallback. graph.sides maps each direction key to
-// its neighbors; a neighbor may carry an edge ({ kind, state, label }) that
+// its neighbors; a neighbor may carry an edge ({ kind, state, title, facts }) that
 // the path records as data-kind and data-state, and a kind that its mark
 // records as data-kind. options.inspect(node, direction) returns the details
 // of one edge for the inspector, opened from the edge or from the list.
@@ -194,35 +200,50 @@ export function networkDiagram(graph, urls, signal, options = {}) {
     if (!module) inspector.append(el("p", (urls.publisher?.(center.did) || center.did) + " · " + center.version));
     inspector.append(inspectorActions);
 
-    // The details of one edge, opened from its path or from the list.
-    const edgeInspector = el("section", null, "qv-network-inspector qv-edge-inspector");
+    // Keep both the graph and the connections list in place during inspection.
+    const edgeInspector = el("dialog", null, "qv-edge-inspector");
     edgeInspector.id = prefix + "-edge";
-    edgeInspector.hidden = true;
-    let returnFocus;
+    edgeInspector.setAttribute("closedby", "any");
+    const header = el("header");
+    const heading = el("h3", "Claim details", "qv-edge-title");
+    heading.id = prefix + "-edge-title";
+    edgeInspector.setAttribute("aria-labelledby", heading.id);
+    const done = el("button", "Close");
+    done.type = "button";
+    done.autofocus = true;
+    done.onclick = () => edgeInspector.close();
+    header.append(heading, done);
+    const publisher = node => module || node.kind === "file" ? undefined : urls.publisher?.(node.did) || node.did;
+    function endpoint(node) {
+        const value = el("span", null, "qv-claim-endpoint");
+        value.append(el("strong", name(node)));
+        const account = publisher(node);
+        if (account) value.append(" ", el("span", account));
+        return value;
+    }
     function inspectEdge(node, direction, origin) {
         const content = options.inspect?.(node, direction);
         if (!content) return;
         tooltip.clear();
-        const heading = el("h3", direction.flow === "out" ? center.name + " → " + node.name :
-            direction.flow === "in" ? node.name + " → " + center.name : node.name + " · " + center.name, "qv-edge-title");
-        heading.tabIndex = -1;
-        heading.id = prefix + "-edge-title";
-        edgeInspector.setAttribute("aria-labelledby", heading.id);
-        const done = el("button", "Close");
-        done.type = "button";
-        done.onclick = () => {
-            edgeInspector.hidden = true;
-            (returnFocus?.isConnected ? returnFocus : marks.querySelector(".qv-center"))?.focus({ preventScroll: true });
+        const { edge } = node;
+        const first = direction.flow === "in" || edge.direction === "predecessor";
+        const labels = edge.kind === "succession" ? ["Predecessor", "Successor"] : ["Source", "Target"];
+        const relation = el("div", null, "qv-claim-heading");
+        relation.append(el("strong", edge.title), claimState(edge));
+        content.prepend(relation, facts([
+            [labels[0], endpoint(first ? node : center)],
+            [labels[1], endpoint(first ? center : node)],
+        ]));
+        edgeInspector.replaceChildren(header, content);
+        edgeInspector.dataset.kind = edge.kind;
+        edgeInspector.onclose = () => {
+            if (!signal.aborted)
+                (origin?.isConnected ? origin : marks.querySelector(".qv-center"))?.focus({ preventScroll: true });
         };
-        const actions = el("div");
-        actions.append(done);
-        edgeInspector.replaceChildren(heading, content, actions);
-        edgeInspector.dataset.kind = node.edge?.kind ?? "";
-        edgeInspector.hidden = false;
-        returnFocus = origin;
-        heading.focus({ preventScroll: true });
-        edgeInspector.scrollIntoView({ block: "nearest" });
+        edgeInspector.showModal();
+        edgeInspector.scrollTop = 0;
     }
+    signal.addEventListener("abort", () => edgeInspector.close(), { once: true });
     const trail = el("div", null, "qv-network-trail");
     if (previous) {
         const back = el("a", name(previous), "qv-node-link");
@@ -236,17 +257,14 @@ export function networkDiagram(graph, urls, signal, options = {}) {
         return {
             name: node.name,
             version: node.version,
-            publisher: module || node.kind === "file" ? undefined : urls.publisher?.(node.did) || node.did,
-            links: sides.map(([direction, entry]) => direction.phrase ? {
-                direction: direction.phrase,
-                name: name(node) + (direction.publisher && node.did ? " by " + (urls.publisher?.(node.did) || node.did).replace(/^@/, "") : ""),
-                detail: entry.edge?.label,
-            } : {
-                direction: direction.inverse,
-                name: centerName(direction) + (direction.publisher && center.did ? " by " + (urls.publisher?.(center.did) || center.did) : ""),
+            publisher: publisher(node),
+            links: sides.map(([direction, entry]) => ({
+                direction: direction.phrase ?? direction.inverse,
+                name: direction.phrase ? name(node) : centerName(direction) +
+                    (direction.key === "same-package" ? " by " + publisher(center) : ""),
                 minimum: entry.edge ? undefined : entry.minimum,
-                detail: entry.edge?.label,
-            }),
+                fields: entry.edge?.facts ? [["State", entry.edge.state], ...entry.edge.facts] : [],
+            })),
             note: centered ? (module ? "Open module details." : "Open package details.") :
                 node.note ?? (linkable(node) ? "" : "No compatible release available."),
         };
@@ -421,7 +439,7 @@ export function networkDiagram(graph, urls, signal, options = {}) {
         all.hidden = !matching.size;
         all.firstElementChild.textContent = leaves.size < matching.size ? "List all connections" : "List connections";
         if (all.hidden) all.open = false;
-        if (all.open) renderList();
+        if (all.open && !edgeInspector.open) renderList();
         if (focused) (markers.get(focused) ?? centerMark).element.focus({ preventScroll: true });
         if (transition?.center && transition.center !== centerKey)
             stopMotion = moveGraph(transition, { plot, marks, arrows, markers, positions, centerKey });
@@ -442,15 +460,24 @@ export function networkDiagram(graph, urls, signal, options = {}) {
                     item.className = "qv-node-link";
                     item.href = node.href ?? urls.focus(node);
                 }
-                row.append(item);
                 if (node.edge?.claim && options.inspect) {
+                    if (node.version) item.replaceChildren(node.name, " ", el("span", node.version, "qv-version"));
+                    items.className = "qv-claim-list";
+                    const heading = el("div", null, "qv-claim-heading");
+                    heading.append(item, claimState(node.edge));
                     const open = el("button", "Claim details", "qv-claim-details");
                     open.type = "button";
+                    open.setAttribute("aria-haspopup", "dialog");
                     open.setAttribute("aria-controls", edgeInspector.id);
+                    open.setAttribute("aria-label", "Claim details for " + name(node));
                     open.onclick = () => inspectEdge(node, direction, open);
-                    row.append(open);
-                }
-                row.append(el("small", describe(details(node, [[direction, node]]))));
+                    const fields = [["Publisher", publisher(node)]];
+                    if (node.edge.state === "claimed") fields.push(["Claimed by", node.edge.author]);
+                    if (node.edge.kind !== "succession" && node.edge.kind !== "derivation")
+                        fields.push(["Relationship", node.edge.title]);
+                    fields.push(...node.edge.facts);
+                    row.append(heading, open, facts(fields));
+                } else row.append(item, el("small", describe(details(node, [[direction, node]]))));
                 if (node.edge) row.dataset.kind = node.edge.kind;
                 if (node.edge?.state) row.dataset.state = node.edge.state;
                 items.append(row);
@@ -461,7 +488,7 @@ export function networkDiagram(graph, urls, signal, options = {}) {
         all.lastElementChild.replaceChildren(...rows);
     }
     all.ontoggle = () => { if (all.open) renderList(); };
-    return { frame, directions, inspect: inspectEdge, connect() {
+    return { frame, connect() {
         const observer = new ResizeObserver(() => { if (lastWidth !== plot.clientWidth) draw(); });
         observer.observe(plot);
         signal.addEventListener("abort", () => {

@@ -2,6 +2,7 @@
 // repository. Only the index's own entry can confer a short name.
 export const INDEX = "did:plc:f5ikyd5ukm7tugfwrqb5mbpq";
 export const ANCHOR = "https://quivers.dev/packages/";
+export const REQUEST = "dev.quivers.package.grantRequest";
 export const ENTRY = "dev.quivers.index.entry";
 export const PACKAGE = "dev.quivers.package.package";
 export const METADATA = "dev.quivers.package.metadata";
@@ -233,6 +234,10 @@ function dataPins(rows) {
     });
 }
 
+function recordTimestamp(value) {
+    return typeof value === "string" && value.length <= 64 && Number.isFinite(Date.parse(value)) ? value : undefined;
+}
+
 export function publications(did, packages, releases, yanks, metadata = []) {
     if (!identity(did)) return [];
     const byURI = new Map();
@@ -274,6 +279,7 @@ export function publications(did, packages, releases, yanks, metadata = []) {
             typeof d.minimum === "string" && VERSION.test(d.minimum));
         owner.versions.push({
             version: v.version, name: v.name, git: v.git, commit: v.commit, uri, cid,
+            createdAt: recordTimestamp(v.createdAt),
             subdir: v.subdir ?? "", quivers: typeof v.quivers === "string" ? v.quivers : "",
             documentation: publicURL(v.documentation)?.href, dependencies, data: dataPins(v.data),
             modules: [...new Set(modules)].sort(), pins, yanked: unavailable.get(uri) === cid,
@@ -341,6 +347,7 @@ export function workspacePublications(did, workspaces, releases, metadata = []) 
         if (!git || git.search || git.hash || !members) continue;
         owner.versions.push({
             version: value.version, uri, cid, git: git.href, commit: value.commit, members,
+            createdAt: recordTimestamp(value.createdAt),
             subdir: value.subdir || "", documentation: publicURL(value.documentation)?.href,
         });
     }
@@ -387,6 +394,21 @@ export function registry(fetcher, signal) {
         if (record?.uri !== profileURI(did) || record.value?.$type !== PROFILE || typeof record.cid !== "string" || !record.cid)
             throw new Error("Invalid publisher profile record");
         return record;
+    }
+    async function record(did, collection, rkey, requestSignal = signal) {
+        const { base } = await account(did);
+        const query = new URLSearchParams({ repo: did, collection, rkey });
+        const fresh = (url, options) => fetcher(url, { ...options, cache: "no-store" });
+        let row;
+        try {
+            row = JSON.parse(await readText(fresh, base + "/xrpc/com.atproto.repo.getRecord?" + query, requestSignal));
+        } catch (error) {
+            if (error.code === "RecordNotFound") return null;
+            throw error;
+        }
+        if (row?.uri !== `at://${did}/${collection}/${rkey}` || row.value?.$type !== collection ||
+            typeof row.cid !== "string" || !row.cid) throw new Error("Invalid record from the publisher’s repository.");
+        return row;
     }
     async function packageMetadata(packageURI, requestSignal = signal) {
         const pack = reference(packageURI);
@@ -603,5 +625,5 @@ export function registry(fetcher, signal) {
             ["workspace-relay", discover(relay(WORKSPACE), seen, hydrate)],
         ], update);
     }
-    return { scan, scanWorkspaces, publisher, provenance, attestations, linking, workspaces, handle, profile, avatar, packageMetadata };
+    return { scan, scanWorkspaces, record, list, discover, relay, publisher, provenance, attestations, linking, workspaces, handle, profile, avatar, packageMetadata };
 }

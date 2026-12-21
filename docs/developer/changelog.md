@@ -6,12 +6,54 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Added
 
-- Checked Boolean deductions can find a finite proof of a ground judgment with `D.witness`, including when the rules admit cycles. The result distinguishes a completed refutation from an incomplete search. `D.check_certificate` replays an offered proof against the conclusion, rules, guards, and input occurrences. `D.check_step` checks an individual rule application against its ordered premises. The nominal certificates expose source rules and ground bindings to typed interpretations and can be serialized as checked core values.
+- A deduction can be taken modulo the equations of a theory. A `view` whose codomain is a deduction signature sends the theory's sort to `Item` and each operation to a linear item template, and naming the view in an `extends` line beside that signature makes the image of every equation a structural law of the deduction's items. Each law keeps its name and the theory that declares it. The chart keeps one entry per class of items, and a premise matches an item once for each distinct way of matching its class, so a law applied and undone adds no derivation and no weight, while equal-labelled occurrences and distinct rules keep their contributions. Weights in every semiring are computed on the agenda, with gradients, and on the checked chart. A rule that derives an item equal to its premise up to the laws counts as a cycle, so such a deduction needs a semiring with a guaranteed fixed point. Laws must be permutative: exchange and associativity are accepted, and a unit law, idempotence or absorption is refused with its name and theory. A class with more than 100,000 top decompositions stops the run with the class and the limit. Finite witnesses record each structural step a rule application uses, with its law, direction, substitution and position, and the checker replays them. A guard may read only natural-number coordinates of such a deduction. An interpretation of its proofs, or an index map over its items, is refused with the unmet law and its theory unless the checker establishes the law. Editor hovers and the REPL's `:info` list the laws of a deduction or a view. Transpilers report a capability diagnostic.
+
+## [0.95.0] - 2026-12-21
+
+### Added
+
+- A QVR splice can use `declared_payloads(computation, interface)` to derive a record type from a closed, monomorphic effect row. Repeated requests on one instance contribute one field.
+- `Program.compile_tensor` accepts batched traversals with shared projections, selection of a log probability per row and closed records of tensors and scalar metadata. A decoder can return its output and its updated key and value cache in one call.
+- `Program.run` accepts a number domain for a computation. Passing `numbers=NumberDomain(fused=True)` permits fused floating point operations in eligible regions, including those inside handlers. The default preserves the written arithmetic.
+
+### Changed
+
+- Repeated calls to a pure tensor computation can reuse the checked argument order and passive trace. Each call gets its own result and gradient graph.
+- Batched projections limit the size of the intermediate gradient with respect to a shared input. Equal matrix batches dispatch directly to a batched product, and regularized normalization skips a zero check when the regularizer cannot underflow.
+
+## [0.94.0] - 2026-12-21
+
+### Added
+
+- Package repositories can declare moves, splits, and merges for `qvr ci` to check, include in the approved plan, publish, and verify. `qvr ci provenance-draft` drafts a symbol map from published sources and working-tree members before the targets are released.
+
+## [0.93.0] - 2026-12-20
+
+### Added
+
+- `Program.compile_tensor` specializes a pure tensor computation for repeated PyTorch calls with native gradients. This interface can fuse root mean square normalization and scaled dot product attention. Weights, indices and masks remain arguments to the compiled function.
+- The package index follows relative Markdown links to the workspace overview and to another member's README, public modules, and examples at the versions the workspace release pins. `qvr ci layout` accepts these links when the files exist.
+- The package index reads optional `title` and `description` fields from YAML front matter in `.qvr.md` files. It lists public modules by import path and numbered examples by title, with a description under each link whose file provides one. **Examples** starts collapsed. Both lists use two columns on wide screens and one on narrow screens.
+
+### Changed
+
+- The evaluator automatically compiles eligible tensor computations, including those within an effectful program. The evaluator still runs the handlers and records the calls in the execution trace. A computation outside the supported fragment continues to run on the reference machine.
+- Package and workspace pages show publication moves, splits, and merges in a structured history under **Dependencies and source**. The disclosure also shows release and republication timestamps. Catalog rows omit past publishers. Community install commands use the verified publisher handle when available.
 
 ### Fixed
 
-- The Python deduction agenda applies each rule with no premises once, even on empty input. A rule and an input axiom deriving the same item contribute separately to its weight. Checked deductions retain derivations that use a premise-free rule to produce an empty span.
-- A deduction can carry chart positions inside a recursive item and match them in a later rule or inspect them in a guard. Declare an `Int` field when a nested slot holds both literal coordinates and position variables. The checked core records the natural-number fields of each constructor. Sorts with only recursive fields retain their previous serialization and content hashes.
+- Mermaid diagrams render in package documentation. A diagram the reader cannot render remains available as source.
+
+## [0.92.0] - 2026-12-18
+
+### Added
+
+- Checked Boolean deductions can find a finite proof of a ground judgment with `D.Certificate.search`, including when the rules admit cycles. Search returns a refutation once the closure under the rules and the declared `depth` is complete without the goal, and reports an incomplete search only when an item or work limit cuts the closure off. `D.Certificate.check` replays an offered proof against the conclusion, rules, guards, depth bound, and input occurrences. `D.Certificate.check_step` checks an individual rule application against its ordered premises. The nominal certificates expose source rules and ground bindings to typed interpretations and can be serialized as checked core values. A deduction provides these members only when the program names one of them, and every member lies below `D.Certificate`, `D.CertificatePath`, or `D.WitnessResult`, so no atom or rule of the deduction shares a name with one.
+
+### Fixed
+
+- The Python deduction agenda applies each rule with no premises once, even on empty input. A rule and an input axiom deriving the same item contribute separately to its weight. Checked deductions retain derivations that use a premise-free rule to produce an empty span. An `InferenceRule` whose conclusion has a variable that no premise binds is refused when it is built, with an error naming the rule and the variable.
+- A deduction can carry chart positions inside a recursive item and match them in a later rule or inspect them in a guard. Declare an `Int` field when a nested slot holds both literal coordinates and position variables. The checked core records the natural-number fields of each constructor, and the transpiler IR, package interface shapes, and the checked GADT projection read each field at its own sort. A sort whose fields are all recursive serializes and hashes without the record.
 
 ## [0.91.0] - 2026-12-17
 
