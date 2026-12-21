@@ -2065,6 +2065,34 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
     await expect(panel.getByText("Check the content.", { exact: true })).toBeVisible();
     expect(writes).toHaveLength(3);
     await action.selectOption("home");
-    if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("publication-desktop.png") });
+    const profile = panel.getByRole("link", { name: "Edit profile" });
+    await expect(profile.locator("svg")).toBeVisible();
+    const tools = panel.getByRole("group", { name: "Actions for timecourse" });
+    const workspaceTools = panel.getByRole("group", { name: "Actions for grammars" });
+    await expect(tools.locator("svg")).toHaveCount(6);
+    await expect(workspaceTools.locator("svg")).toHaveCount(4);
+    await expect(panel.getByText("More actions")).toHaveCount(0);
+    await expect(panel.getByRole("heading", { name: "Workspaces", exact: true })).toHaveCSS("border-top-width", "0px");
+    for (const width of [1280, 375, 320]) {
+        await page.setViewportSize({ width, height: 840 });
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        const icons = await tools.locator("[aria-label]").evaluateAll(items => items.map(item => ({
+            top: item.getBoundingClientRect().top, width: item.getBoundingClientRect().width,
+            title: item.title, name: item.getAttribute("aria-label"),
+        })));
+        expect(icons.every(i => i.width >= 32 && i.title && i.title === i.name)).toBeTruthy();
+        expect(new Set(icons.map(i => i.top)).size).toBe(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (process.env.QVR_SCREENSHOTS) await page.screenshot({ path: testInfo.outputPath("actions-" + width + ".png") });
+    }
+    await tools.getByRole("button", { name: "New release for timecourse" }).click();
+    await expect(panel.getByLabel("Package name")).toHaveValue("timecourse");
+    await action.selectOption("home");
+    await workspaceTools.getByRole("button", { name: "Edit metadata for grammars" }).click();
+    await expect(panel.getByRole("combobox", { name: "Workspace", exact: true })).toHaveValue(network.records.grammarWorkspace.value.workspace.uri);
+    await action.selectOption("home");
+    await tools.getByRole("button", { name: "Manage availability for timecourse" }).click();
+    await expect(panel.getByRole("combobox", { name: "Version", exact: true })).toHaveValue(network.records.newTimecourse.uri);
+    expect(writes).toHaveLength(3);
     expect(errors).toEqual([]);
 });

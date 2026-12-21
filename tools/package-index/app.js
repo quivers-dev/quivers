@@ -807,7 +807,7 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         if (ownedWorkspaces.length)
             page.append(el("h2", "Workspaces"), workspaceRows(ownedWorkspaces, { open: openWorkspace, publisherLink }));
         replaceBrowse(page);
-        if (pendingEditor === did && openEditor && account.editable(did)) {
+        if (pendingEditor === did && openEditor) {
             pendingEditor = undefined;
             openEditor();
         }
@@ -1417,6 +1417,8 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
         const params = new URLSearchParams(a.search);
         if (a.closest(".qv-manage") && params.get("edit") === "metadata")
             pendingDescription = reference(params.get("package"))?.uri;
+        if (a.closest(".qv-manage") && params.get("edit") === "profile" && params.get("publisher") === account.session()?.sub)
+            pendingEditor = params.get("publisher");
         navigate(href, focus);
     }, { capture: true, signal: controller.signal });
     root.addEventListener("quivers:history", event => {
