@@ -317,7 +317,11 @@ def emit(
                 or not any(isinstance(arg, fx.Node) for arg in args[1:])
             ):
                 raise TensorCompileError("expected a tensor mask and a tensor branch")
-            node = graph.call_function(target, args)
+            if not reference and x.op == "relu" and x.shape[:-1] == (1,):
+                # Single-token decoding is sensitive to Python dispatch.
+                node = graph.call_method("relu", args)
+            else:
+                node = graph.call_function(target, args)
         elif reference and (x.op.startswith("mapped_") or x.op == "expand_bank"):
             # Batching independent contractions can change rounding.
             raise TensorCompileError("mapped operation needs prepared execution")
@@ -349,6 +353,10 @@ def emit(
                 node = graph.call_function(torch.bmm, args)
             elif reference:
                 node = graph.call_function(operator.matmul, args)
+            elif a.shape[:-1] == (1,) and len(b.shape) == 2:
+                # A single-row projection needs neither rank dispatch nor
+                # broadcasting. Keep the row dimension for its pullback.
+                node = graph.call_function(torch.mm, args)
             elif (
                 len(b.shape) == 3
                 and len(a.shape) == 2

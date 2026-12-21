@@ -233,3 +233,27 @@ def test_equal_expressions_are_not_merged_across_bindings():
     result = run(torch.ones(4))
     assert result.field("a") is result.field("c")
     assert result.field("a").data_ptr() != result.field("b").data_ptr()
+
+
+def test_single_row_projections_preserve_gradients():
+    x = _Expr("parameter", (1, 7))
+    w = _Expr("parameter", (7, 5))
+    dot = _Expr("matmul", (1, 5), (x, w))
+    plan = build_plan((x, w), _Expr("relu", dot.shape, (dot,)))
+    inputs = (
+        torch.randn(1, 14, dtype=torch.float64)[:, ::2].requires_grad_(),
+        torch.randn(5, 7, dtype=torch.float64).T.requires_grad_(),
+    )
+    expected = (inputs[0] @ inputs[1]).relu()
+    cotangent = torch.randn_like(expected)
+    vjp = torch.autograd.grad(expected, inputs, cotangent)
+    for reference in (True, False):
+        run = _tensor_torch.emit(plan, reference=reference, real_input=0)
+        ops = [n.target for n in run.__self__.graph.nodes]
+        assert (torch.mm in ops) == (not reference)
+        assert ("relu" in ops) == (not reference)
+        y = run(*inputs)
+        torch.testing.assert_close(y, expected, rtol=0, atol=0)
+        torch.testing.assert_close(
+            torch.autograd.grad(y, inputs, cotangent), vjp, rtol=0, atol=0
+        )
