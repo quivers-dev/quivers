@@ -153,6 +153,51 @@ code leaves the digest unchanged and changing any meta input changes it.
 [`expand_meta`][quivers.dsl.meta.expand_meta] returns the generated declarations with their
 [`MetaProvenance`][quivers.dsl.meta.MetaProvenance].
 
+### Declared effect payloads
+
+Suppose two computations have the same row `!{slot}`. Which type should a
+parameter record assign to `slot`? The quoted row gives us the name. To
+obtain the type, we need the application of the interface in the instance
+declaration.
+
+<!-- compile: qiec -->
+```qvr
+effect Reader[A : Type]
+    ask : Unit -> A
+
+instance slot : Reader[Real]
+
+define touch() : Unit !{slot} =
+    let value <- perform slot.ask()
+    return unit
+
+meta define expose(fields : Seq[SynLabeled]) : SynDecl !{} =
+    let env = TypeRecord(TypeRowClosed(fields))
+    let args = SeqCons(Param("env", env), SeqNil)
+    return DeclComputation("identity", SeqNil, args, env, RowClosed(SeqNil), CompReturn(ValueVar("env")))
+
+$expose(declared_payloads(touch, Reader))
+```
+
+Here `identity` takes and returns a record of type `{slot : Real}`. Change
+`Reader[Real]` to `Reader[Bool]` and the record type changes to
+`{slot : Bool}`. A second request on `slot` leaves this type unchanged.
+
+Use `declared_payloads` directly in the argument list of a splice. The
+computation and its instances must be declared in the same file before
+the splice. The interface may be imported. Each instance in the closed
+row of the monomorphic computation must apply that interface to a single
+type. The projection accepts `Unit`, `Bool`, `Int`, `Real` and `String`
+and tensors of primitive elements with literal `Fin` extents. A named
+axis or an abstract payload would require preserving a reference to a
+declaration beyond the projection.
+
+The generator receives one `LabeledType` per instance in the order
+written in the header. Thus two instances of `Reader[Real]` yield two
+fields, even if a run reads just one. The checker validates both the
+original body and each generated declaration. The splice digest depends
+on the selected row and its instance and interface declarations.
+
 ## Deriving
 
 `deriving (...)` derives instances of classes for a family. It ends the header of a family, ends the
