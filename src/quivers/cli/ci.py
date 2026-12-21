@@ -25,6 +25,7 @@ from quivers.packages.bump import BumpError
 from quivers.packages.ci import (
     CONFIG_PATH,
     CiError,
+    draft_provenance,
     layout,
     plan,
     publish,
@@ -73,6 +74,19 @@ def main(args: argparse.Namespace) -> int:
     if (args.plan is None) == (mode in ("plan", "publish")):
         print("qvr ci: --plan is required by plan and publish only", file=sys.stderr)
         return 2
+    if mode == "provenance-draft":
+        if not args.claim or not args.sources or not args.targets:
+            print(
+                "qvr ci: provenance-draft requires --claim, --from and --to",
+                file=sys.stderr,
+            )
+            return 2
+    elif args.claim or args.sources or args.targets:
+        print(
+            "qvr ci: --claim, --from and --to apply only to provenance-draft",
+            file=sys.stderr,
+        )
+        return 2
     try:
         root = _root(args.root)
         config = read_config(root)
@@ -94,6 +108,11 @@ def main(args: argparse.Namespace) -> int:
         elif mode == "publish":
             written = publish(root, config, Path(args.plan))
             print(f"wrote {', '.join(written) or 'no new version records'}")
+        elif mode == "provenance-draft":
+            value = draft_provenance(
+                root, config, args.claim, args.sources, args.targets
+            )
+            print(json.dumps(value, indent=2))
         else:
             verify(root, config)
             print("verified the published release from the public records")

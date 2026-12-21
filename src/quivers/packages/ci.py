@@ -72,6 +72,14 @@ from quivers.packages import atindex
 from quivers.packages._grant_requests import request_grant
 from quivers.packages._workspace_release import publish_workspace
 from quivers.packages.bump import BumpError
+from quivers.packages.ci_provenance import (
+    CiError,
+    ClaimResolution,
+    Declaration,
+    ResolvedClaim,
+    matches_approval,
+    read_declarations,
+)
 from quivers.packages.atnames import (
     ENTRY_COLLECTION,
     WORKSPACE_RELEASE_COLLECTION,
@@ -141,13 +149,6 @@ type TomlTable = dict[str, TomlValue]
 
 type GitHubApi = Callable[[str], JsonObject]
 """Read one GitHub REST path (``repos/<slug>/...``) as JSON."""
-
-
-class CiError(ValueError):
-    """A repository, configuration, or release event that a CI mode refuses.
-
-    Its message names the file, member, record, or job at fault.
-    """
 
 
 class BootstrapPin(dx.Model):
@@ -296,6 +297,8 @@ class CiConfig(dx.Model):
         Further source-checked packages and the checks' environment.
     checks : CheckSettings
         The jobs a release requires.
+    provenance : tuple[str, ...]
+        Release declaration files, relative to the repository root.
     workspace : bool
         Whether the repository root is a workspace.
     """
@@ -305,6 +308,7 @@ class CiConfig(dx.Model):
     layout: LayoutSettings = LayoutSettings()
     source: SourceSettings = SourceSettings()
     checks: CheckSettings = CheckSettings()
+    provenance: tuple[str, ...] = ()
     workspace: bool = False
 
 
@@ -403,12 +407,15 @@ class Plan(dx.Model):
     versions : dict[str, dict[str, str]]
         Each member's published versions and their record CIDs when
         planning; a release refuses to write once they change.
+    provenance : tuple[ResolvedClaim, ...]
+        Reviewed claim bodies and evidence policies.
     """
 
     identity: ReleaseIdentity
     members: tuple[Member, ...]
     records: dict[str, str] = {}
     versions: dict[str, dict[str, str]] = {}
+    provenance: tuple[ResolvedClaim, ...] = ()
 
 
 def _repository_url(repository: str) -> str:
@@ -478,7 +485,14 @@ def read_config(root: Path) -> CiConfig:
     path = root / CONFIG_PATH
     where = str(path)
     document = _read_toml(path)
-    unknown = set(document) - {"release", "bootstrap", "layout", "source", "checks"}
+    unknown = set(document) - {
+        "release",
+        "bootstrap",
+        "layout",
+        "source",
+        "checks",
+        "provenance",
+    }
     if unknown:
         raise CiError(f"{where} has unknown tables: {', '.join(sorted(unknown))}")
     workspace = (root / WORKSPACE_MANIFEST).is_file()
@@ -608,12 +622,22 @@ def read_config(root: Path) -> CiConfig:
             f"{where} [checks].source_job must contain {{system}} when the checks "
             "run on several systems"
         )
+    provenance_row = _table(document.get("provenance"), f"{where} [provenance]")
+    if unknown := set(provenance_row) - {"claims"}:
+        raise CiError(
+            f"{where} [provenance] has unknown keys: {', '.join(sorted(unknown))}"
+        )
+    provenance = tuple(
+        _relative(item, "[provenance].claims")
+        for item in _texts(provenance_row, "claims", "[provenance]") or ()
+    )
     return CiConfig(
         release=release,
         bootstrap=tuple(sorted(pins, key=lambda pin: pin.name)),
         layout=layout,
         source=SourceSettings(packages=extra, environment=variables),
         checks=checks,
+        provenance=provenance,
         workspace=workspace,
     )
 
@@ -1003,6 +1027,7 @@ def source_checks(root: Path, config: CiConfig) -> tuple[str, ...]:
         If a member or further package is malformed.
     """
     members = ordered_members(member_manifests(root, config), config.release.publisher)
+    read_declarations(root, config.provenance, config.release, members)
     names = [member.name for member in members]
     for relative in config.source.packages:
         package = _package_table(_manifest(root / relative), relative)
@@ -1815,7 +1840,121 @@ def _tree(root: Path, commit: str, member: Member) -> str:
 
 
 def _plan_bytes(plan: Plan) -> bytes:
-    return json.dumps(json.loads(plan.model_dump_json()), sort_keys=True).encode()
+    value = json.loads(plan.model_dump_json())
+    if not plan.provenance:
+        del value["provenance"]
+    return json.dumps(value, sort_keys=True).encode()
+
+
+def _release_declarations(
+    root: Path,
+    config: CiConfig,
+    identity: ReleaseIdentity,
+    members: Sequence[Member],
+    cache: GitCache,
+) -> tuple[Path, tuple[Declaration, ...]]:
+    if not config.provenance:
+        committed = tomllib.loads(
+            _git(root, "show", f"{identity.commit}:{CONFIG_PATH}")
+        )
+        if not _table(committed.get("provenance"), "[provenance]").get("claims"):
+            return root, ()
+        raise CiError(
+            f"{CONFIG_PATH} removes the tagged release's provenance declarations"
+        )
+    snapshot = cache.checkout(str(root), identity.commit)
+    committed = read_config(snapshot)
+    if committed != config:
+        raise CiError(f"{CONFIG_PATH} differs from the tagged release")
+    declared = read_declarations(
+        snapshot, committed.provenance, committed.release, members
+    )
+    if declared != read_declarations(root, config.provenance, config.release, members):
+        raise CiError(
+            "the checkout's provenance declarations differ from the tagged release"
+        )
+    return snapshot, declared
+
+
+def _plan_claims(
+    snapshot: Path,
+    config: CiConfig,
+    identity: ReleaseIdentity,
+    members: Sequence[Member],
+    declarations: Sequence[Declaration],
+    cache: GitCache,
+    records: Mapping[str, str],
+) -> tuple[ResolvedClaim, ...]:
+    if not declarations:
+        return ()
+    republications = {item.targets[0].name for item in declarations if item.republish}
+    planned_entries = {
+        name: atindex.parse_record(
+            json.loads(records[name]),
+            where="publication plan",
+            package=package_uri(identity.settings.publisher, name),
+        )
+        for name in sorted(republications & records.keys())
+    }
+    with tempfile.TemporaryDirectory(prefix="qvr-ci-provenance-") as staging:
+        directories = stage_sources(snapshot, config, Path(staging))
+        return ClaimResolution(config.release, cache).prepare(
+            declarations,
+            members,
+            identity.git,
+            identity.commit,
+            directories,
+            planned_entries,
+        )
+
+
+def draft_provenance(
+    root: Path,
+    config: CiConfig,
+    name: str,
+    sources: Sequence[str],
+    targets: Sequence[str],
+) -> JsonObject:
+    """Draft a declaration using published sources and local working-tree targets.
+
+    Parameters
+    ----------
+    root : Path
+        The repository root.
+    config : CiConfig
+        The repository configuration.
+    name : str
+        The local claim name.
+    sources : Sequence[str]
+        Published releases written as ``@DID/name@version``.
+    targets : Sequence[str]
+        Local member names.
+
+    Returns
+    -------
+    JsonObject
+        A declaration draft with required pairs and unaccounted symbols.
+
+    Raises
+    ------
+    CiError
+        If a target is not local or the source or target cannot be built.
+    """
+    members = member_manifests(root, config)
+    local = {member.name: member.version for member in members}
+    for target in targets:
+        if target not in local:
+            raise CiError(f"{name}: {target} is not a local member")
+    with tempfile.TemporaryDirectory(prefix="qvr-ci-provenance-") as staging:
+        directory = Path(staging)
+        packages = stage_sources(root, config, directory)
+        return ClaimResolution(config.release, GitCache(directory / "git")).draft(
+            name,
+            config.release.version or members[0].version,
+            sources,
+            [f"{target}@{local[target]}" for target in targets],
+            packages,
+        )
 
 
 def _published_versions(
@@ -1933,11 +2072,18 @@ def plan(
                 ),
                 sort_keys=True,
             )
+    snapshot, declarations = _release_declarations(
+        root, config, identity, members, cache
+    )
+    claims = _plan_claims(
+        snapshot, config, identity, members, declarations, cache, records
+    )
     planned = Plan(
         identity=identity,
         members=members,
         records=records,
         versions=_published_versions(publisher, members),
+        provenance=claims,
     )
     data = _plan_bytes(planned)
     output.write_bytes(data)
@@ -2132,10 +2278,33 @@ def publish(
     )
     actor = f"at://{identity.settings.publisher}"
     public = atindex.connect_repository(actor)
-    owned = atindex.connect_owned_repository(actor)
     if _published_versions(atindex.Publisher(public), members) != approved.versions:
         raise CiError("the members' published versions changed since planning")
     cache = GitCache(root / ".qvr" / "publish")
+    snapshot, declarations = _release_declarations(
+        root, config, identity, members, cache
+    )
+    claims = _plan_claims(
+        snapshot, config, identity, members, declarations, cache, approved.records
+    )
+    by_name = {claim.name: claim for claim in claims}
+    approved_by_name = {claim.name: claim for claim in approved.provenance}
+    drift = set(by_name) ^ set(approved_by_name)
+    drift.update(
+        name
+        for name in set(by_name) & set(approved_by_name)
+        if not matches_approval(approved_by_name[name], by_name[name])
+    )
+    if drift:
+        raise CiError(
+            "the resolved provenance differs from the approved plan for "
+            + ", ".join(sorted(drift))
+        )
+    owned = atindex.connect_owned_repository(actor)
+    if declarations and owned.did != identity.settings.publisher:
+        raise CiError(
+            f"sign in as {identity.settings.publisher} to publish the declared claims"
+        )
     written: list[str] = []
     records: dict[str, atindex.PublishedVersion] = {}
     for member in members:
@@ -2168,6 +2337,10 @@ def publish(
         _workspace_release(identity, public, cache, dry_run=True)
         result = _workspace_release(identity, owned, cache)
         print(f"{result['status']} {result['uri']}", flush=True)
+    if declarations:
+        ClaimResolution(config.release, cache).finish(
+            declarations, approved.provenance, owned
+        )
     for name in request_grants(config, members):
         print(f"requested a grant of {name}", flush=True)
     return tuple(written)
@@ -2279,6 +2452,8 @@ def verify(
     members = ordered_members(
         member_manifests(root, config), identity.settings.publisher
     )
+    cache = GitCache(root / ".qvr" / "publish")
+    _, declarations = _release_declarations(root, config, identity, members, cache)
     public = atindex.connect_repository(f"at://{identity.settings.publisher}")
     records: dict[str, atindex.PublishedVersion] = {}
     for member in members:
@@ -2288,9 +2463,9 @@ def verify(
         records[member.name] = record
     install_as_consumer(identity, members, records, environ)
     if config.workspace:
-        _workspace_release(
-            identity, public, GitCache(root / ".qvr" / "publish"), check=True
-        )
+        _workspace_release(identity, public, cache, check=True)
+    if declarations:
+        ClaimResolution(config.release, cache).finish(declarations)
 
 
 __all__ = ["CiError"]

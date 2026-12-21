@@ -4,6 +4,12 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.94.0] - 2026-12-21
+
+### Added
+
+- Package repositories can declare moves, splits, and merges for `qvr ci` to check, include in the approved plan, publish, and verify. `qvr ci provenance-draft` drafts a symbol map from published sources and working-tree members before the targets are released.
+
 ## [0.93.0] - 2026-12-20
 
 ### Added
