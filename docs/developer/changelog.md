@@ -39,6 +39,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - Mermaid diagrams render in package documentation. A diagram the reader cannot render remains available as source.
+- Custom deriving handlers resolve in the module that requests them, including when the module is imported. Built-in classes keep their prelude meanings.
+- A module can build a Boolean deduction's `D.WeightedItems` facts and export them for another module to use in a certificate query. The fact list is available when the builder is checked on its own.
 
 ## [0.92.0] - 2026-12-18
 
