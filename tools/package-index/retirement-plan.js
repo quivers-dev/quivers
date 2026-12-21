@@ -9,6 +9,35 @@ const same = (a, b) => a.uri === b.uri && a.cid === b.cid;
 const tidy = url => url.replace(/\/$/, "").replace(/\.git$/, "");
 const pin = row => ({ release: strongRef(row), original: row.git, commit: row.commit, subdir: row.subdir });
 const unique = rows => [...new Map(rows.map(row => [row.uri, row])).values()];
+export const derivationField = author => "derivationSources:" + author;
+
+export function packageChanges(sources, targets) {
+    const moves = new Map();
+    const successors = new Set();
+    for (const source of sources) {
+        const original = ref(source);
+        for (const target of targets) {
+            const dest = ref(target);
+            if (original.name !== dest.name || original.did === dest.did) continue;
+            const successor = moves.get(original.publication);
+            if (successor && successor !== dest.publication) throw new Error("Choose one successor per publication.");
+            moves.set(original.publication, dest.publication);
+            successors.add(dest.publication);
+        }
+    }
+    const derivations = new Map();
+    for (const target of targets) {
+        const { publication, did } = ref(target);
+        if (successors.has(publication)) continue;
+        if (!derivations.has(did)) derivations.set(did, []);
+        derivations.get(did).push(target);
+    }
+    const remaining = sources.filter(source => !moves.has(ref(source).publication));
+    // Suggest releases without a transfer first. Publishers can include
+    // transferred releases in a derivation as well.
+    const suggestedSources = remaining.length ? remaining : sources;
+    return { moves, derivations, suggestedSources };
+}
 const digest = async text => {
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
     return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
@@ -97,33 +126,20 @@ export async function retirementPlan({ did, data, sources, targets, prior, next,
         checkedAt: checks[i]?.checkedAt, usable: false,
     }));
     const claims = [];
-    const moved = new Set();
-    for (const source of sources) {
-        const original = ref(source);
-        for (const target of targets) {
-            const dest = ref(target);
-            if (original.name !== dest.name || original.did === dest.did) continue;
-            const from = publications.get(original.publication), to = publications.get(dest.publication);
-            if (!from || !to) throw new Error("Refresh publications before reviewing this move.");
-            if (moved.has(from.uri)) {
-                if (!claims.some(c => c.predecessor.uri === from.uri && c.successor.uri === to.uri))
-                    throw new Error("Choose one successor per publication.");
-                continue;
-            }
-            moved.add(from.uri);
-            claims.push(relationship(SUCCESSION, sources.filter(s => ref(s).publication === from.uri),
-                targets.filter(t => ref(t).publication === to.uri), results,
-                { predecessor: strongRef(from), successor: strongRef(to) }));
-        }
+    const { moves, derivations, suggestedSources } = packageChanges(sources, targets);
+    for (const [predecessor, successor] of moves) {
+        const from = publications.get(predecessor), to = publications.get(successor);
+        if (!from || !to) throw new Error("Refresh publications before reviewing this move.");
+        claims.push(relationship(SUCCESSION, sources.filter(s => ref(s).publication === predecessor),
+            targets.filter(t => ref(t).publication === successor), results,
+            { predecessor: strongRef(from), successor: strongRef(to) }));
     }
-    const remaining = sources.filter(s => !moved.has(ref(s).publication));
-    const into = targets.filter(t => !claims.some(c => c.successor.uri === ref(t).publication));
-    // A package can keep its name under a successor while also splitting off
-    // new packages. The additional targets still need a derivation.
-    const from = remaining.length ? remaining : sources;
-    if (into.length) {
-        for (const owner of new Set(into.map(row => ref(row).did)))
-            claims.push(relationship(DERIVATION, from, into.filter(row => ref(row).did === owner), results));
+    for (const [author, into] of derivations) {
+        const chosen = data[derivationField(author)];
+        const from = chosen === undefined ? suggestedSources : sources.filter(source => chosen.includes(source.uri));
+        if (!from.length || (chosen !== undefined && from.length !== chosen.length))
+            throw new Error("Select current historical releases as sources for the derivation.");
+        claims.push(relationship(DERIVATION, from, into, results));
     }
     const witnesses = claims.filter(c => c.review === "Established relationship").map(c => strongRef(c.matches[0]));
     for (const target of next) {

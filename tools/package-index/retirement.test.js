@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { DERIVATION, INDEX, PACKAGE, RELEASE, SUCCESSION, WORKSPACE, WORKSPACE_DERIVATION, WORKSPACE_RELEASE,
     publications, workspacePublications } from "./catalog.js";
 import { MOVER, provenanceNetwork } from "./fixtures.js";
-import { mirrorRequest, retirementPlan, reviewedCI } from "./retirement-plan.js";
+import { derivationField, mirrorRequest, retirementPlan, reviewedCI } from "./retirement-plan.js";
 
 function example() {
     const { list, records } = provenanceNetwork();
@@ -41,6 +41,20 @@ test("retirement separates package transfers from splits and workspace witnesses
     await assert.rejects(retirementPlan(options), /destination/);
     Object.assign(options.data, { checked: true, destination: options.targets[0].git });
     assert.equal((await retirementPlan(options)).review.statuses[0].status, "moved");
+});
+
+test("a transferred release can also be selected as a source of a derivation", async () => {
+    const options = example();
+    const chosen = options.sources.map(row => row.uri);
+    const key = derivationField(INDEX);
+    const plan = await retirementPlan(options);
+    assert.deepEqual(plan.review.claims[1].sources.map(row => row.uri), chosen.slice(1));
+    options.data[key] = chosen;
+    const { review } = await retirementPlan(options);
+    assert.deepEqual(review.claims[0].sources.map(row => row.uri), chosen.slice(0, 1));
+    assert.deepEqual(review.claims[1].sources.map(row => row.uri), chosen);
+    options.data[key] = [...chosen, "unselected-source"];
+    await assert.rejects(retirementPlan(options), /current historical releases/);
 });
 
 test("a check from a different release cannot activate a mirror", async () => {

@@ -3,7 +3,7 @@ import { decodeResult } from "./checks.js";
 import { el, facts } from "./dom.js";
 import { button, disclosure, download, editor, field, hint, link, values } from "./editor.js";
 import { pinnedRecords, readRecord } from "./publishing.js";
-import { mirrorRequest, retirementPlan } from "./retirement-plan.js";
+import { derivationField, mirrorRequest, packageChanges, retirementPlan } from "./retirement-plan.js";
 import { workflowFiles } from "./source-editor.js";
 
 const heading = claim => claim.type === SUCCESSION ? "Publisher transfer" : claim.type === DERIVATION ?
@@ -85,11 +85,38 @@ export function retirement(host, context, { subject, draft, options, releases, f
     const sources = list("sources", "Historical package versions", releases(packages), false, draft.sources ?? (subject ? [subject] : []));
     const pins = el("div");
     fields.append(pins);
-    const selected = () => [...sources.selectedOptions].map(option => find(option.value));
-    sources.onchange = () => pins.replaceChildren(...selected().map(row =>
-        facts([["Original URL", row.git], ["Commit", row.commit], ["Directory", row.subdir || "Repository root"]])));
+    const targets = list("targets", "Target package versions", releases(packages), true, draft.targets);
+    const derivations = el("div");
+    fields.append(derivations);
+    const choices = new Map();
+    const selectedURIs = control => Array.from(control.selectedOptions, option => option.value);
+    const selected = () => selectedURIs(sources).map(find);
+    function updateDerivations() {
+        derivations.replaceChildren();
+        const historical = selected();
+        if (!historical.length) return;
+        try {
+            const { derivations: groups, suggestedSources } = packageChanges(historical, selectedURIs(targets).map(find));
+            for (const [author, releases] of groups) {
+                const name = derivationField(author);
+                const defaults = suggestedSources.map(row => row.uri);
+                const input = field(derivations, name, "Derivation sources for " + context.publisherName(author), {
+                    choices: options(historical), multiple: true, value: choices.get(name) ?? draft[name] ?? defaults,
+                    help: "Targets " + releases.map(row => row.name + " " + row.version).join(", "),
+                });
+                input.onchange = () => choices.set(name, selectedURIs(input));
+            }
+        } catch (error) {
+            derivations.append(hint(error.message));
+        }
+    }
+    sources.onchange = () => {
+        pins.replaceChildren(...selected().map(row =>
+            facts([["Original URL", row.git], ["Commit", row.commit], ["Directory", row.subdir || "Repository root"]])));
+        updateDerivations();
+    };
+    targets.onchange = updateDerivations;
     sources.onchange();
-    list("targets", "Target package versions", releases(packages));
     list("prior", "Original workspace releases", releases(workspaces));
     list("next", "Target workspace releases", releases(workspaces));
     fields.append(el("h3", "Source status"));
