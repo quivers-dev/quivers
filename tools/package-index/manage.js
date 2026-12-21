@@ -53,8 +53,6 @@ export async function manage(container, context) {
     const banner = el("p", "", "qv-field-hint");
     banner.setAttribute("role", "status");
     const actionButton = (icon, label, click) => iconAction(button("", click), icon, label);
-    const bar = group(select, actionButton("refresh", "Refresh choices", () => open(select.value, subject, draftValues())));
-    container.append(bar, banner, loading, stage);
     let subject, generation = 0, prior;
     const draftValues = () => stage.querySelector("form") ? values(stage.querySelector("form")) : {};
     function saveDraft(data) {
@@ -82,13 +80,14 @@ export async function manage(container, context) {
     };
     const profileEdit = () => iconAction(link("", context.publisherRoute(did) + "&edit=profile"), "pencil", "Edit profile");
     const metadataEdit = (href, name) => iconAction(link("", href + "&edit=metadata"), "pencil", "Edit metadata for " + name);
+    const shortcuts = el("div", null, "qv-publish-buttons qv-publish-shortcuts");
+    shortcuts.append(
+        actionButton("packagePlus", "Create a package", () => open("create")),
+        actionButton("upload", "Publish version", () => open("package")),
+        actionButton("inbox", "Review inbox", () => open("inbox")),
+        profileEdit(),
+    );
     function home(host) {
-        host.append(group(
-            actionButton("packagePlus", "Create a package", () => open("create")),
-            actionButton("upload", "Publish version", () => open("package")),
-            actionButton("inbox", "Review inbox", () => open("inbox")),
-            profileEdit(),
-        ));
         for (const [heading, items, workspace] of [["Packages", owned(packages), false], ["Workspaces", owned(workspaces), true]]) {
             host.append(el("h2", heading));
             if (!items.length) host.append(hint("No publications found."));
@@ -361,6 +360,7 @@ export async function manage(container, context) {
         const current = AbortSignal.any([signal, prior.signal]);
         subject = target || "";
         select.value = action;
+        shortcuts.hidden = action !== "home";
         banner.textContent = context.partial ? "Some repositories did not respond. Reload to retry." : "";
         const host = el("div");
         stage.replaceChildren(host);
@@ -401,7 +401,41 @@ export async function manage(container, context) {
         } catch { banner.textContent = "Select a downloaded draft belonging to this account."; }
         upload.value = "";
     };
-    bar.append(actionButton("resume", "Resume draft", resume), actionButton("import", "Import draft", () => upload.click()), upload);
+    const utilities = [
+        ["refresh", "Refresh choices", () => open(select.value, subject, draftValues())],
+        ["resume", "Resume draft", resume],
+        ["import", "Import draft", () => upload.click()],
+    ];
+    const icons = el("div", null, "qv-publish-buttons qv-publish-utilities");
+    const overflow = el("details", null, "qv-publish-overflow");
+    const trigger = iconAction(el("summary"), "more", "More publishing actions");
+    const menu = el("div", null, "qv-publish-menu");
+    for (const [icon, label, run] of utilities) {
+        icons.append(actionButton(icon, label, run));
+        menu.append(button(label, () => {
+            overflow.open = false;
+            trigger.focus();
+            run();
+        }));
+    }
+    overflow.append(trigger, menu);
+    overflow.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !overflow.open) return;
+        event.preventDefault();
+        overflow.open = false;
+        trigger.focus();
+    }, { signal });
+    overflow.addEventListener("focusout", event => {
+        if (event.relatedTarget && !overflow.contains(event.relatedTarget)) overflow.open = false;
+    }, { signal });
+    document.addEventListener("pointerdown", event => {
+        if (!overflow.contains(event.target)) overflow.open = false;
+    }, { signal });
+    const bar = el("div", null, "qv-publish-toolbar");
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Publishing controls");
+    bar.append(select, icons, shortcuts, overflow, upload);
+    container.append(bar, banner, loading, stage);
     select.onchange = () => open(select.value);
     select.disabled = true;
     await loadOwner(context);

@@ -27,6 +27,7 @@ const icons = {
     packagePlus: "M17 9V6l-7-3-7 3v11l7 4 3-2M3 6l7 4 7-4m-7 4v11m7-9v8m-4-4h8",
     upload: "M12 16V3m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
     inbox: "M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5",
+    more: "M5 12h.1m6.9 0h.1m6.9 0h.1",
 };
 
 export function iconAction(control, icon, label) {

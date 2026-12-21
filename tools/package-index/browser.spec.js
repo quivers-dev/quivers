@@ -1993,17 +1993,62 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
         network.put(input.repo, input.collection, row);
         return route.fulfill({ json: { uri, cid: row.cid } });
     });
-    await page.setViewportSize({ width: 375, height: 840 });
+    await page.setViewportSize({ width: 1280, height: 840 });
     await page.goto("https://quivers.dev/packages/?view=manage");
     const panel = page.locator(".qv-manage");
     const action = panel.getByRole("combobox", { name: "Publishing action" });
     await expect(action).toBeEnabled();
-    for (const name of ["Refresh choices", "Resume draft", "Import draft", "Create a package", "Publish version", "Review inbox"]) {
+    const toolbar = panel.getByRole("group", { name: "Publishing controls" });
+    const more = toolbar.getByLabel("More publishing actions");
+    const utilities = ["Refresh choices", "Resume draft", "Import draft"];
+    const shortcuts = ["Create a package", "Publish version", "Review inbox"];
+    for (const name of [...utilities, ...shortcuts]) {
         const icon = panel.getByRole("button", { name, exact: true });
         await expect(icon.locator("svg")).toBeVisible();
         await expect(icon).toHaveAttribute("title", name);
         await expect(icon).toHaveText("");
     }
+    const visibleControls = toolbar.locator(":is(button, a, select, summary):visible");
+    const centers = () => visibleControls.evaluateAll(elements => elements.map(el => {
+        const { top, height } = el.getBoundingClientRect();
+        return top + height / 2;
+    }));
+    for (const width of [1280, 750]) {
+        await page.setViewportSize({ width, height: 840 });
+        await expect(visibleControls).toHaveCount(8);
+        const rows = await centers();
+        expect(Math.max(...rows) - Math.min(...rows)).toBeLessThan(1);
+        await expect(more).toBeHidden();
+    }
+    for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 840 });
+        await expect(visibleControls).toHaveCount(6);
+        const [selectCenter, ...icons] = await centers();
+        expect(selectCenter).toBeLessThan(icons[0]);
+        expect(Math.max(...icons) - Math.min(...icons)).toBeLessThan(1);
+        const targets = await visibleControls.evaluateAll(elements => elements.slice(1).map(el => {
+            const { width, height } = el.getBoundingClientRect();
+            return Math.min(width, height);
+        }));
+        expect(targets.every(size => size >= 44)).toBeTruthy();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await more.focus();
+        await page.keyboard.press("Enter");
+        const refresh = toolbar.getByRole("button", { name: utilities[0] });
+        await expect(refresh).toBeVisible();
+        await expect(refresh).toHaveText(utilities[0]);
+        await page.keyboard.press("Tab");
+        await expect(refresh).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(refresh).toBeHidden();
+        await expect(more).toBeFocused();
+        if (process.env.QVR_SCREENSHOTS) await toolbar.screenshot({ path: testInfo.outputPath("toolbar-" + width + ".png") });
+    }
+    await page.setViewportSize({ width: 375, height: 840 });
+    const runUtility = async name => {
+        if (await more.isVisible()) await more.click();
+        await toolbar.getByRole("button", { name, exact: true }).click();
+    };
     await panel.getByRole("button", { name: "Review inbox" }).click();
     await expect(panel.getByRole("heading", { name: "Claims about your releases" })).toBeVisible();
     await action.selectOption("home");
@@ -2012,14 +2057,14 @@ test("publisher tools review writes, resume consent, and generate both CI workfl
     await action.selectOption("home");
     await panel.getByRole("button", { name: "Create a package" }).click();
     await panel.getByLabel("Package name").fill("draft_example");
-    await panel.getByRole("button", { name: "Refresh choices" }).click();
+    await runUtility("Refresh choices");
     await expect(panel.getByLabel("Package name")).toHaveValue("draft_example");
     await panel.getByRole("button", { name: "Save draft in this tab" }).click();
     await action.selectOption("home");
-    await panel.getByRole("button", { name: "Resume draft" }).click();
+    await runUtility("Resume draft");
     await expect(panel.getByLabel("Package name")).toHaveValue("draft_example");
     const chooser = page.waitForEvent("filechooser");
-    await panel.getByRole("button", { name: "Import draft" }).click();
+    await runUtility("Import draft");
     await (await chooser).setFiles({
         name: "draft.json", mimeType: "application/json",
         buffer: Buffer.from(JSON.stringify({ did: INDEX, action: "create", subject: "", data: { name: "imported_example" } })),

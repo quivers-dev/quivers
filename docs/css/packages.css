@@ -1064,7 +1064,7 @@ html:has(.qv-edge-inspector[open]) { overflow: hidden; }
 
 /* Publisher tools share the index reading width and surface palette. */
 .md-content__inner:has(#qv-packages[data-view="manage"]) > h1:first-of-type { display: none; }
-#qv-packages .qv-manage { overflow-wrap: anywhere; min-width: 0; }
+#qv-packages .qv-manage { container-type: inline-size; overflow-wrap: anywhere; min-width: 0; }
 #qv-packages .qv-manage h1 { margin: .4rem 0 .8rem; font-size: 1.48rem; }
 #qv-packages .qv-manage h2 { margin: .85rem 0 .35rem; font-size: 1.04rem; }
 #qv-packages .qv-manage h3 { margin: 0; font-size: .9rem; }
@@ -1124,6 +1124,38 @@ html:has(.qv-edge-inspector[open]) { overflow: hidden; }
     text-decoration: none;
 }
 #qv-packages .qv-manage .qv-edit-button:focus-visible { background: var(--qv-arrow-soft); color: var(--qv-arrow); }
+#qv-packages .qv-publish-toolbar { display: flex; align-items: center; gap: .4rem; margin: .45rem 0; }
+#qv-packages .qv-publish-toolbar > select { flex: 0 1 16rem; text-overflow: ellipsis; }
+#qv-packages .qv-publish-buttons { display: flex; align-items: center; gap: .25rem; }
+#qv-packages .qv-publish-shortcuts { margin-inline-start: auto; }
+#qv-packages .qv-publish-overflow { display: none; }
+@container (max-width: 30rem) {
+    #qv-packages .qv-publish-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+    #qv-packages .qv-publish-toolbar > select { grid-column: 1 / -1; inline-size: 100%; }
+    #qv-packages .qv-publish-toolbar:has(.qv-publish-shortcuts[hidden]) > select { grid-column: 1; }
+    #qv-packages .qv-publish-utilities { display: none; }
+    #qv-packages .qv-publish-shortcuts { margin: 0; }
+    #qv-packages .qv-publish-toolbar .qv-edit-button { inline-size: 44px; block-size: 44px; }
+    #qv-packages .qv-publish-overflow {
+        display: block; position: relative; grid-column: 2; margin: 0; padding: 0;
+        background: transparent; border: 0; box-shadow: none; overflow: visible;
+    }
+    #qv-packages .qv-publish-overflow > summary { margin: 0; list-style: none; cursor: pointer; }
+    #qv-packages .qv-publish-overflow > summary svg { stroke-width: 3; }
+    #qv-packages .qv-publish-overflow > summary::before,
+    #qv-packages .qv-publish-overflow > summary::after { display: none; }
+    #qv-packages .qv-publish-overflow > summary::-webkit-details-marker { display: none; }
+    #qv-packages .qv-publish-menu {
+        position: absolute; z-index: 5; inset-inline-end: 0; inset-block-start: calc(100% + .2rem);
+        min-inline-size: 10rem; padding: .25rem;
+        background: var(--qv-surface); border: 1px solid var(--qv-rail); border-radius: var(--qv-radius);
+        box-shadow: 0 .3rem 1rem var(--qv-rail);
+    }
+    #qv-packages .qv-publish-menu > button {
+        display: block; inline-size: 100%; min-block-size: 44px; text-align: start; border-color: transparent;
+    }
+    #qv-packages .qv-publish-menu > button:is(:hover, :focus-visible) { background: var(--qv-arrow-soft); }
+}
 @media (max-width: 34rem) {
     #qv-packages .qv-manage .qv-owned { grid-template-columns: minmax(0, 1fr); }
     #qv-packages .qv-manage .qv-owned .qv-form-actions { gap: clamp(0px, 10vw - 30px, .2rem); }
