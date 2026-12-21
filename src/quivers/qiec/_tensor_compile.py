@@ -14,6 +14,7 @@ from functools import lru_cache
 from dataclasses import dataclass
 import math
 import operator
+import weakref
 
 import torch
 from torch import fx
@@ -1056,14 +1057,16 @@ def _prepare(
 
 @lru_cache(maxsize=256)
 def _region(
-    module: QiecModule, body: Computation
+    owner: weakref.ReferenceType[QiecModule], body: Computation
 ) -> tuple[tuple[Local, ...], Callable[..., torch.Tensor]] | None:
     """Plan a checked subtree once, including negative decisions.
 
     Parameters
     ----------
-    module
-        Module identifying the environment of named declarations.
+    owner
+        Weak reference to the module defining the named computations.
+        Caching a region must not keep all declarations and the module's
+        validation and evaluation tables alive.
     body
         Specialized subtree, including every extent and effect row.
 
@@ -1072,6 +1075,9 @@ def _region(
     tuple or None
         Ordered free locals and code. No runtime environment is retained.
     """
+    module = owner()
+    if module is None:
+        return None
     # A single contraction already takes the native dense path. Keep
     # its domain and layout checks without preparing another graph.
     if (
@@ -1138,7 +1144,7 @@ def try_region(
         or torch.compiler.is_compiling()
     ):
         return None
-    plan = _region(module, body)
+    plan = _region(weakref.ref(module), body)
     if plan is None:
         return None
     ps, kernel = plan

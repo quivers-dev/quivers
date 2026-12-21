@@ -1,5 +1,8 @@
 """Numerical and refusal tests for the prepared tensor entry point."""
 
+import gc
+import weakref
+
 import pytest
 import torch
 
@@ -318,6 +321,23 @@ def test_automatic_region_inside_resuming_handler(monkeypatch):
             return torch.autograd.grad(run.value, leaves, vector)
 
         torch.testing.assert_close(vjp(actual), vjp(control), rtol=1e-9, atol=1e-10)
+
+
+def test_automatic_cache_releases_checked_module():
+    model = loads("""
+define twice(x : Real[Fin 3]) : Real[Fin 3] !{} =
+    return for i : Fin 3. x[i] + x[i]
+""")
+    ref = weakref.ref(model.qiec)
+    x = torch.arange(3, dtype=torch.float64, requires_grad=True)
+    result = model.run("twice", x).value
+    del model
+    gc.collect()
+    assert ref() is None
+    torch.testing.assert_close(result, 2 * x)
+    torch.testing.assert_close(
+        torch.autograd.grad(result.sum(), x)[0], torch.full_like(x, 2)
+    )
 
 
 def test_automatic_cache_reuses_code_only(monkeypatch):
