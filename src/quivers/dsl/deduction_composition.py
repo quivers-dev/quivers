@@ -53,6 +53,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 
 from quivers.dsl.ast_nodes import (
+    DataSlot,
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
@@ -97,6 +98,7 @@ from quivers.dsl.compiler._deduction_positions import (
     position_slots,
     rule_position_variables,
 )
+from quivers.dsl.deduction_data import DataTypeError, describe_data
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
 from quivers.dsl.deduction_structure import (
     StructureError,
@@ -961,7 +963,7 @@ def compose_deductions(module: Module) -> Module:
         or its instantiation is ill-formed.
     """
     if not any(_needs_composition(statement) for statement in module.statements):
-        return module
+        return _described(module)
     signatures = {
         statement.name: statement
         for statement in module.statements
@@ -1009,8 +1011,51 @@ def compose_deductions(module: Module) -> Module:
             statements.extend(guards)
         statements.append(statement)
     try:
-        return reify_cores(module.with_(statements=tuple(statements)))
+        return reify_cores(_described(module.with_(statements=tuple(statements))))
     except ReificationError as error:
+        raise CompositionError(str(error), error.line, error.col) from error
+
+
+def _described(module: Module) -> Module:
+    """Record on each deduction the data types its item slots hold.
+
+    Parameters
+    ----------
+    module : Module
+        A flat module whose deductions are composed.
+
+    Returns
+    -------
+    Module
+        The module with `describe_data` applied to every deduction; the
+        module itself when no deduction declares a data slot.
+
+    Raises
+    ------
+    CompositionError
+        If a data slot's type is not first-order data.
+    """
+    statements = module.statements
+    if not any(
+        isinstance(statement, DeductionDecl)
+        and any(
+            isinstance(slot, DataSlot)
+            for constructor in statement.item_constructors
+            for slot in constructor.slots
+        )
+        for statement in statements
+    ):
+        return module
+    try:
+        return module.with_(
+            statements=tuple(
+                describe_data(statements, statement)
+                if isinstance(statement, DeductionDecl)
+                else statement
+                for statement in statements
+            )
+        )
+    except DataTypeError as error:
         raise CompositionError(str(error), error.line, error.col) from error
 
 

@@ -50,6 +50,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionStructure,
     DeductionCore,
     DeductionExtension,
+    DeductionDataType,
     DeductionItemConstructor,
     LexiconReference,
     RuleInstantiation,
@@ -590,6 +591,10 @@ class DeductionDecl(Statement):
     ``rule_origins``, the signatures extended in ``cores``, and the
     structural laws of each view extended in ``structure``.
 
+    ``data`` describes the first-order data types the item constructors'
+    slots hold, closed under field types; composition
+    (`quivers.dsl.deduction_data.describe_data`) resolves it.
+
     ``category_sets``, ``semantics``, ``templates``, ``lexical_rules``,
     ``features``, and ``refines`` are the body's ``categories``,
     ``semantics``, ``template``, ``lexical rule``, featured ``atoms``, and
@@ -603,6 +608,7 @@ class DeductionDecl(Statement):
     options: tuple[OptionEntry, ...] = ()
     atoms: tuple[str, ...] = ()
     item_constructors: tuple[DeductionItemConstructor, ...] = ()
+    data: tuple[DeductionDataType, ...] = ()
     binders: tuple[str, ...] = ()
     rules: tuple[SequentRule, ...] = ()
     lexicon: tuple[LexiconEntry, ...] = ()
