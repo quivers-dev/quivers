@@ -4,6 +4,19 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.95.0] - 2026-12-21
+
+### Added
+
+- A QVR splice can use `declared_payloads(computation, interface)` to derive a record type from a closed, monomorphic effect row. Repeated requests on one instance contribute one field.
+- `Program.compile_tensor` accepts batched traversals with shared projections, selection of a log probability per row and closed records of tensors and scalar metadata. A decoder can return its output and its updated key and value cache in one call.
+- `Program.run` accepts a number domain for a computation. Passing `numbers=NumberDomain(fused=True)` permits fused floating point operations in eligible regions, including those inside handlers. The default preserves the written arithmetic.
+
+### Changed
+
+- Repeated calls to a pure tensor computation can reuse the checked argument order and passive trace. Each call gets its own result and gradient graph.
+- Batched projections limit the size of the intermediate gradient with respect to a shared input. Equal matrix batches dispatch directly to a batched product, and regularized normalization skips a zero check when the regularizer cannot underflow.
+
 ## [0.94.0] - 2026-12-21
 
 ### Added

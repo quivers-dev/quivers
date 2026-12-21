@@ -26,7 +26,7 @@ import json
 import re
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import Protocol
+from typing import Protocol, TypeGuard
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -63,6 +63,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecConstructorPattern,
     QiecConstructorValue,
     QiecEffectBinder,
+    QiecEffectDecl,
+    QiecEffectInstanceDecl,
     QiecEffectRow,
     QiecFamilyDecl,
     QiecHandleComputation,
@@ -99,6 +101,7 @@ from quivers.dsl.meta.reflect import (
     describe_family,
     read_declarations,
     syn_type,
+    syn_type_of_kernel,
 )
 from quivers.dsl.meta.universe import MetaUniverse, MetaValueError
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
@@ -125,6 +128,7 @@ from quivers.qiec.terms import (
     Return,
 )
 from quivers.qiec.identifiers import FamilyId
+from quivers.qiec.types import render_static
 
 
 META_FUEL = 20_000_000
@@ -460,7 +464,7 @@ class _MetaPhase:
         for position, item, wrapper in zip(
             splice_positions, self.splices, splice_wrappers, strict=True
         ):
-            produced = self._splice(checked, universe, item, wrapper)
+            produced = self._splice(checked, universe, item, wrapper, position)
             placed.setdefault(position, []).extend(produced)
         if self.requests:
             spliced: dict[str, Statement] = {}
@@ -1101,6 +1105,118 @@ class _MetaPhase:
         )
         raise self._fail(detail, code="qiec-meta", line=line, col=col)
 
+    def _selects_payloads(self, argument: LetExprNode) -> TypeGuard[LetExprCall]:
+        """Recognize an unshadowed splice selector.
+
+        Parameters
+        ----------
+        argument : LetExprNode
+            A direct argument to the splice.
+
+        Returns
+        -------
+        bool
+            Whether the argument needs a checked header as input.
+        """
+        return (
+            isinstance(argument, LetExprCall)
+            and argument.func == "declared_payloads"
+            and argument.func not in self.meta_computations
+            and not any(
+                isinstance(decl, QiecComputationDecl) and decl.name == argument.func
+                for decl in self.runtime
+            )
+        )
+
+    def _payload_argument(
+        self,
+        universe: MetaUniverse,
+        position: int,
+        argument: LetExprCall,
+        dependencies: list[str],
+    ) -> RuntimeConstructor:
+        """Bind a direct splice selector before running its generator.
+
+        Parameters
+        ----------
+        universe : MetaUniverse
+            The checked meta families.
+        position : int
+            The position of the splice in the resolved module.
+        argument : LetExprCall
+            A declared_payloads call with two resolved names.
+        dependencies : list[str]
+            Receives the resolved header inputs for splice provenance.
+
+        Returns
+        -------
+        RuntimeConstructor
+            A value of type Seq[SynLabeled].
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If either argument is computed or the prefix has no such header.
+        """
+        line, col = argument.line, argument.col
+        args = argument.args
+        if (
+            argument.arg_names
+            or len(args) != 2
+            or not isinstance(args[0], LetExprVar)
+            or not isinstance(args[1], LetExprVar)
+        ):
+            raise self._fail(
+                "declared_payloads requires a computation name and an effect name",
+                code="qiec-splice",
+                line=line,
+                col=col,
+            )
+        name, interface = args[0].name, args[1].name
+        before = tuple(
+            decl
+            for decl in self.source.statements[:position]
+            if not isinstance(decl, META_STATEMENT_TYPES)
+        )
+        subjects = [
+            decl
+            for decl in before
+            if isinstance(decl, QiecComputationDecl) and decl.name == name
+        ]
+        if len(subjects) != 1:
+            raise self._fail(
+                "declared_payloads requires one preceding computation header",
+                code="qiec-splice",
+                line=line,
+                col=col,
+            )
+        subject = subjects[0]
+        fields = lowering.declared_payloads(
+            Module(statements=before),
+            subject,
+            interface,
+            module_name=self.module_name,
+            file_path=self.file_path,
+        )
+        owners = {entry.instance for entry in subject.effects.entries}
+        dependencies.append(
+            canonical_syntax((subject.parameters, subject.result_type, subject.effects))
+        )
+        dependencies.extend(render_static(ty) for _, ty in fields)
+        dependencies.extend(
+            canonical_syntax(decl)
+            for decl in before
+            if (isinstance(decl, QiecEffectInstanceDecl) and decl.name in owners)
+            or (isinstance(decl, QiecEffectDecl) and decl.name == interface)
+        )
+        return universe.seq(
+            tuple(
+                universe.make("LabeledType", (name, syn_type_of_kernel(universe, ty)))
+                for name, ty in fields
+            ),
+            universe.family_type("SynLabeled"),
+        )
+
     def _splice_wrapper(self, item: SpliceDecl) -> QiecComputationDecl:
         """The computation a splice evaluates.
 
@@ -1133,7 +1249,30 @@ class _MetaPhase:
             )
         lifted: list[tuple[str, LetExprCall]] = []
         arguments: list[LetExprNode] = []
+        parameters: list[QiecValueParameter] = []
         for argument in item.arguments:
+            if self._selects_payloads(argument):
+                line, col = argument.line, argument.col
+                parameter = QiecValueParameter(
+                    name=self._fresh("payloads"),
+                    type_expr=QiecTypeApplication(
+                        constructor=_SEQUENCE,
+                        static_arguments=(
+                            QiecTypeName(name="SynLabeled", line=line, col=col),
+                        ),
+                        line=line,
+                        col=col,
+                    ),
+                    line=line,
+                    col=col,
+                )
+                parameters.append(parameter)
+                arguments.append(
+                    LetExprVar(
+                        name=parameter.name, line=argument.line, col=argument.col
+                    )
+                )
+                continue
             calls, rewritten = self._lift(argument, item.line, item.col)
             lifted.extend(calls)
             arguments.append(rewritten)
@@ -1167,6 +1306,7 @@ class _MetaPhase:
             (item.generator, *(call.func for _, call in lifted)),
             line=item.line,
             col=item.col,
+            parameters=tuple(parameters),
         )
 
     def _deriving_wrapper(self, request: _DerivingRequest) -> QiecComputationDecl:
@@ -1453,6 +1593,7 @@ class _MetaPhase:
         universe: MetaUniverse,
         item: SpliceDecl,
         wrapper: QiecComputationDecl,
+        position: int,
     ) -> list[GeneratedDeclaration]:
         """Evaluate one splice and read the declarations it returns.
 
@@ -1466,14 +1607,27 @@ class _MetaPhase:
             The splice.
         wrapper : QiecComputationDecl
             Its computation.
+        position : int
+            The position of the splice in the resolved module.
 
         Returns
         -------
         list[GeneratedDeclaration]
             The generated declarations.
         """
+        dependencies = [canonical_syntax(item)]
+        arguments = tuple(
+            self._payload_argument(universe, position, argument, dependencies)
+            for argument in item.arguments
+            if self._selects_payloads(argument)
+        )
         outcome = self._evaluate(
-            checked, wrapper.name, (), code="qiec-splice", line=item.line, col=item.col
+            checked,
+            wrapper.name,
+            arguments,
+            code="qiec-splice",
+            line=item.line,
+            col=item.col,
         )
         value = self._outcome(
             universe,
@@ -1502,7 +1656,7 @@ class _MetaPhase:
             site_line=item.line,
             site_col=item.col,
             closure=self._closure(callees),
-            inputs=(canonical_syntax(item),),
+            inputs=tuple(dependencies),
             code="qiec-splice",
         )
 

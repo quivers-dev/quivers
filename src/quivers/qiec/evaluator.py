@@ -3796,6 +3796,9 @@ class Evaluator:
         self.trace_hook = trace_hook
         # Only the built-in recorder can delay an event past tensor work.
         self._passive_trace = False
+        # A named run may reuse static call events only after it has actually
+        # lowered the entire entry (possibly under a forwarding call).
+        self._entry_region: Computation | None = None
         self.fuel = fuel
         self._type_validator = type_validator
         self._computations: Mapping[ComputationId, NamedComputation] = {}
@@ -6208,6 +6211,10 @@ class Evaluator:
                     module, current, env, self.numbers
                 )
                 boundary = len(stack)
+                if tensor_result is not None and (
+                    not stack or boundary == 1 and isinstance(stack[0], _CallFrame)
+                ):
+                    self._entry_region = current
             current, env, resumption_path = self._reduce(
                 current, env, stack, resumption_path, compiled=tensor_result is not None
             )

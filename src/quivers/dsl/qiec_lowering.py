@@ -319,7 +319,7 @@ from quivers.qiec import (
     substitute_type,
     validate_module,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_module
 
 
 QVR_SOURCE_VERSION = "qvr-source/v0.22"
@@ -1508,6 +1508,106 @@ def declared_families(
         deduction_items=dict(elaborator.deduction_item_families()),
         computations=tuple(sorted(elaborator.computation_signatures)),
     )
+
+
+def declared_payloads(
+    prefix: surface.Module,
+    subject: surface.QiecComputationDecl,
+    interface: str,
+    *,
+    module_name: str,
+    file_path: str,
+) -> tuple[tuple[str, TypeApplication], ...]:
+    """Project the concrete arguments of a local, closed, unary effect row.
+
+    Parameters
+    ----------
+    prefix : surface.Module
+        Resolved run-time declarations preceding the splice.
+    subject : surface.QiecComputationDecl
+        The selected declaration in the prefix.
+    interface : str
+        Resolved effect name, including its module when imported.
+    module_name : str
+        The module whose lexical instances the elaborator allocates.
+    file_path : str
+        Diagnostic source.
+
+    Returns
+    -------
+    tuple[tuple[str, TypeApplication], ...]
+        Local field labels and checked types, in authored row order.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If the header is invalid, has an open row, names another
+        interface, or would require rebinding a nonlocal or abstract name.
+    """
+    _refuse_module_statements(prefix, file_path)
+    source = QvrQiecSource(
+        syntax=qiec_projection(prefix),
+        module_name=module_name,
+        file_path=file_path,
+        elaborate_programs=False,
+    )
+    elab = _Elaborator(source)
+    elab.declare_data_layer()
+    if subject.binders or subject.module_parameters or subject.effects.tail is not None:
+        elab._fail(
+            subject,
+            "declared_payloads requires a monomorphic closed header",
+            code="qiec-splice",
+        )
+    elab._declare_computation_signatures(only=frozenset({subject.name}))
+    effect = elab._effect(interface)
+    if (
+        effect is None
+        or len(effect.telescope) != 1
+        or not isinstance(effect.telescope[0], TypeBinder)
+    ):
+        elab._fail(
+            subject,
+            "declared_payloads requires an interface with one type argument",
+            code="qiec-splice",
+        )
+    # The signature checker has resolved each occurrence and refused duplicates.
+    # Only local labels are reified. A name stripped of its module cannot
+    # identify an imported instance, even when the applied types coincide.
+    declared = {
+        decl.name
+        for decl in prefix.statements
+        if isinstance(decl, surface.QiecEffectInstanceDecl)
+    }
+    fields: list[tuple[str, TypeApplication]] = []
+    scope, _ = split_module(subject.name)
+    for item in subject.effects.entries:
+        owner, label = split_module(item.instance)
+        applied = elab.instances[item.instance].entry.effect
+        if (
+            item.instance not in declared
+            or scope != owner
+            or applied.id != effect.ref.id
+        ):
+            elab._fail(
+                item,
+                "expected a local instance of the selected interface",
+                code="qiec-splice",
+            )
+        payload = applied.arguments[0]
+        if not isinstance(payload, TypeApplication):
+            elab._fail(item, "expected a concrete payload", code="qiec-splice")
+        element, shape = tensor_shape(payload) or (payload, ())
+        if element not in (UNIT, BOOL, INT, REAL, STRING) or not all(
+            type(index) is IndexLiteral for index in shape
+        ):
+            elab._fail(
+                item,
+                "expected a primitive payload or a tensor with literal extents",
+                code="qiec-splice",
+            )
+        fields.append((label, payload))
+    return tuple(fields)
 
 
 class _QvrQiecCompanionLowerer(QvrQiecLowerer):
