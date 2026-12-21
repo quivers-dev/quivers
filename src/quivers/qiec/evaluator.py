@@ -225,10 +225,11 @@ from quivers.qiec.types import (
 )
 
 if TYPE_CHECKING:
-    from quivers.qiec import _traversal_batching
+    from quivers.qiec import _tensor_compile, _traversal_batching
 else:
     # a traversal of relation queries reads the runtime values defined
     # here, so the batcher loads once this module has
+    _tensor_compile = lazy_module("quivers.qiec._tensor_compile")
     _traversal_batching = lazy_module("quivers.qiec._traversal_batching")
 
 
@@ -3793,6 +3794,8 @@ class Evaluator:
         )
         self.handler_manifest = handler_manifest
         self.trace_hook = trace_hook
+        # Only the built-in recorder can delay an event past tensor work.
+        self._passive_trace = False
         self.fuel = fuel
         self._type_validator = type_validator
         self._computations: Mapping[ComputationId, NamedComputation] = {}
@@ -5967,6 +5970,18 @@ class Evaluator:
             value fails validation.
         """
         env: Scope[Local, HeldValue] = environment
+        tensor_result: torch.Tensor | None = None
+        boundary = -1
+        module = self._module
+        can_compile = (
+            module is not None
+            and self._registry is not None
+            and self.fuel is None
+            and not self._holes_live
+            and (self.trace_hook is None or self._passive_trace)
+            and not evaluating()
+            and self.numbers.real in ("float32", "float64")
+        )
         while True:
             self._tick()
             if self._holes_live and delimiter is None:
@@ -5978,6 +5993,11 @@ class Evaluator:
                     )
             if isinstance(current, _Returned):
                 value = current.value
+                if tensor_result is not None and len(stack) == boundary:
+                    # Only the outer continuation sees the region result.
+                    value = tensor_result
+                    current = _Returned(value=value)
+                    tensor_result = None
                 if not stack:
                     return value
                 frame = stack.pop()
@@ -5989,7 +6009,8 @@ class Evaluator:
                     current = _Returned(value=frame.hook(value))
                     continue
                 if isinstance(frame, _BindFrame):
-                    env = Scope.of(frame.environment).bind(frame.binder, value)
+                    if tensor_result is None:
+                        env = Scope.of(frame.environment).bind(frame.binder, value)
                     current = frame.then
                     continue
                 if isinstance(frame, _TraverseFrame):
@@ -5997,7 +6018,9 @@ class Evaluator:
                     env = Scope.of(frame.environment)
                     if len(results) == frame.extent:
                         current = _Returned(
-                            value=_stacked(
+                            value=None
+                            if tensor_result is not None
+                            else _stacked(
                                 list(results),
                                 frame.traversal.result_type,
                                 self.numbers,
@@ -6134,427 +6157,6 @@ class Evaluator:
                     resumption_path = frame.resumption_path
                     continue
                 raise AssertionError(f"unknown evaluator frame {frame!r}")
-            if isinstance(current, Return):
-                current = _Returned(value=self._held(current.value, env))
-                continue
-            if isinstance(current, Bind):
-                stack.append(
-                    _BindFrame(
-                        binder=current.binder, then=current.then, environment=env
-                    )
-                )
-                current = current.first
-                continue
-            if isinstance(current, Traverse):
-                # the body runs at each index in order; the frame collects
-                # each run's result and starts the next
-                extent = _extent(PlateAxis(name="traverse", size=current.extent))
-                if extent == 0:
-                    current = _Returned(
-                        value=_stacked([], current.result_type, self.numbers)
-                    )
-                    continue
-                batched = _traversal_batching.batched_traversal(
-                    current,
-                    extent,
-                    self._computations,
-                    _instantiate_computation,
-                    self._handler_for,
-                    self._value,
-                    lambda term, scope: self._run(
-                        term, Scope(scope.items()), [], resumption_path
-                    ),
-                    env,
-                    lambda position: self.numbers.number("integer", position),
-                )
-                if batched is not None:
-                    # a traversal of relation queries is one engine request
-                    current = _Returned(value=batched)
-                    continue
-                self._iteration_serial += 1
-                stack.append(
-                    _TraverseFrame(
-                        traversal=current,
-                        extent=extent,
-                        results=(),
-                        environment=env,
-                        serial=self._iteration_serial,
-                    )
-                )
-                env = Scope.of(env).bind(
-                    current.binder, self.numbers.number("integer", 0)
-                )
-                current = current.body
-                continue
-            if isinstance(current, Loop):
-                # the body runs at each index in order, each run's result
-                # the next run's state
-                extent = (
-                    _extent(PlateAxis(name="loop", size=current.extent))
-                    if current.extent is not None
-                    else trip_count(self._value(cast(Value, current.count), env))
-                )
-                initial = self._held(current.initial, env)
-                if extent == 0:
-                    current = _Returned(
-                        value=_stacked([], current.result_type, self.numbers)
-                        if current.collect
-                        else initial
-                    )
-                    continue
-                self._iteration_serial += 1
-                stack.append(
-                    _LoopFrame(
-                        loop=current,
-                        extent=extent,
-                        position=0,
-                        states=(),
-                        environment=env,
-                        serial=self._iteration_serial,
-                    )
-                )
-                state, index = current.binders
-                env = (
-                    Scope.of(env)
-                    .bind(state, initial)
-                    .bind(index, self.numbers.number("integer", 0))
-                )
-                current = current.body
-                continue
-            if isinstance(current, Handle):
-                handler = self._handler_for(current.handler)
-                definition = self._instantiate_handler_definition(
-                    handler.definition,
-                    current.static_arguments,
-                )
-                if definition.implementation == "authored":
-                    handler = self._authored_runtime(handler, definition)
-                arguments = tuple(
-                    self._value(argument, env) for argument in current.arguments
-                )
-                self._validate_parameters(definition, arguments)
-                lifecycle = self._install_handler(handler)
-                if self.trace_hook is not None:
-                    self._emit_trace(
-                        "handler.entered",
-                        {
-                            "handler": definition.name,
-                            "handler_id": str(current.handler),
-                            "instance": str(current.instance),
-                        },
-                    )
-                stack.append(
-                    _HandlerFrame(
-                        instance=current.instance,
-                        lifecycle=lifecycle,
-                        definition=definition,
-                        environment=env,
-                        arguments=arguments,
-                        return_address=(
-                            self._next_return_address(definition.id)
-                            if _return_observes_address(definition)
-                            else None
-                        ),
-                    )
-                )
-                current = current.computation
-                continue
-            if isinstance(current, If):
-                condition = self._value(current.condition, env)
-                try:
-                    taken = decide(condition, "an if condition")
-                except TypeError as error:
-                    raise EvaluationError(
-                        "QIEC if condition did not evaluate to a Boolean"
-                    ) from error
-                current = current.then if taken else current.otherwise
-                continue
-            if isinstance(current, Case):
-                scrutinee = self._head(self._held(current.scrutinee, env))
-                if not isinstance(scrutinee, RuntimeConstructor):
-                    raise EvaluationError(
-                        "QIEC case scrutinee did not evaluate to a constructor"
-                    )
-                branch = next(
-                    (
-                        candidate
-                        for candidate in current.branches
-                        if candidate.constructor == scrutinee.constructor
-                    ),
-                    None,
-                )
-                if branch is None:
-                    raise EvaluationError(
-                        f"no reachable case branch for constructor "
-                        f"{scrutinee.constructor}"
-                    )
-                if len(branch.fields) != len(scrutinee.fields):
-                    raise EvaluationError(
-                        "checked case branch/runtime constructor arity mismatch"
-                    )
-                fields, body = branch.fields, branch.body
-                if branch.static_arguments:
-                    # The stored constructor arguments begin with the
-                    # family's parameters, which the branch does not bind.
-                    result = scrutinee.result_type
-                    if not isinstance(result, TypeApplication):
-                        raise EvaluationError(
-                            "a case constructor must inhabit an indexed family"
-                        )
-                    parameters = len(result.arguments) - len(current.motive.indices)
-                    actual = scrutinee.static_arguments
-                    if parameters < 0 or len(actual) != parameters + len(
-                        branch.static_arguments
-                    ):
-                        raise EvaluationError(
-                            "checked case branch/runtime constructor static arity mismatch"
-                        )
-                    fields, body = _instantiate_branch(branch, actual[parameters:])
-                env = env.extend(zip(fields, scrutinee.fields, strict=True))
-                current = body
-                continue
-            if isinstance(current, CallAddress):
-                callee = self._computations[current.callee]
-                history: tuple[tuple[ComputationId, SourceOrigin], ...] | None = (
-                    (callee.id, current.origin),
-                )
-                if current.previous is not None:
-                    previous = self._value(current.previous, env)
-                    if not isinstance(previous, _CallActivation):
-                        raise EvaluationError("invalid previous call address")
-                    history = _replaced_call_history(
-                        previous, callee.id, current.origin
-                    )
-                self._call_serial += 1
-                current = _Returned(
-                    value=_CallActivation(
-                        callee=callee.id,
-                        name=callee.name,
-                        serial=self._call_serial,
-                        call_history=history,
-                    )
-                )
-                continue
-            if isinstance(current, InstanceAddress):
-                self._instance_serial += 1
-                current = _Returned(
-                    value=DynamicAddressFrame(
-                        scope="instance", key=self._instance_serial
-                    )
-                )
-                continue
-            if isinstance(current, HandlerReturnAddress):
-                current = _Returned(value=self._next_return_address(current.handler))
-                continue
-            if isinstance(current, WithTraceAddresses):
-                addresses = tuple(
-                    self._value(address, env) for address in current.addresses
-                )
-                previous = (
-                    None
-                    if current.previous is None
-                    else self._value(current.previous, env)
-                )
-                if (
-                    not all(
-                        isinstance(address, _CallActivation)
-                        or isinstance(address, DynamicAddressFrame)
-                        and address.scope in ("instance", _RETURN_SCOPE)
-                        for address in addresses
-                    )
-                    or previous is not None
-                    and not isinstance(previous, _CallActivation)
-                ):
-                    raise EvaluationError("invalid restored trace addresses")
-                if current.resumptions or current.clauses:
-                    clauses = (
-                        (
-                            *self._clause_path(stack),
-                            *(
-                                self._resolve_clause_address(clause, env)
-                                for clause in current.clauses
-                            ),
-                        )
-                        if current.clauses
-                        else None
-                    )
-                    stack.append(
-                        _PathFrame(resumption_path=resumption_path, clause_path=clauses)
-                    )
-                    resumption_path = (*resumption_path, *current.resumptions)
-                stack.append(
-                    _RestoredTraceAddresses(
-                        addresses=cast(
-                            tuple[_CallActivation | DynamicAddressFrame, ...], addresses
-                        ),
-                        previous=previous,
-                    )
-                )
-                current = current.body
-                continue
-            if isinstance(current, ApplyPure):
-                callee = self._computations.get(current.callee)
-                if (
-                    callee is None
-                    or callee.telescope
-                    or callee.type.effects != EMPTY_ROW
-                    or callee.type.result != current.result_type
-                    or len(callee.parameters) != len(current.arguments)
-                    or (
-                        callee.id not in self._pure_callees
-                        and not _address_inert(callee.body, self._record_layouts())
-                    )
-                ):
-                    raise EvaluationError(
-                        f"invalid address-inert definition in pure application {current.callee}"
-                    )
-                self._pure_callees.add(callee.id)
-                arguments = tuple(
-                    self._held(argument, env) for argument in current.arguments
-                )
-                stack.append(_PureFrame(environment=env))
-                env = Scope(zip(callee.parameters, arguments, strict=True))
-                current = callee.body
-                continue
-            if isinstance(current, Call):
-                callee = self._computations.get(current.callee)
-                if callee is None:
-                    raise UnknownComputationError(
-                        f"call to {current.name!r} names computation "
-                        f"{current.callee}, which this evaluator has no body for"
-                    )
-                try:
-                    parameters, body = _instantiate_computation(
-                        callee, current.static_arguments
-                    )
-                except (TypeError, ValueError) as error:
-                    raise EvaluationError(
-                        f"invalid static arguments in call to {current.name!r}: {error}"
-                    ) from error
-                if len(current.arguments) != len(callee.parameters):
-                    raise EvaluationError(
-                        f"call to {current.name!r} supplies "
-                        f"{len(current.arguments)} arguments; the computation "
-                        f"takes {len(callee.parameters)}"
-                    )
-                arguments = tuple(
-                    self._held(argument, env) for argument in current.arguments
-                )
-                self._enter_call(callee.id, callee.name, current.origin, env, stack)
-                env = Scope(zip(parameters, arguments, strict=True))
-                current = body
-                continue
-            if isinstance(current, Apply):
-                closure = self._head(self._held(current.function, env))
-                if not isinstance(closure, RuntimeClosure):
-                    raise EvaluationError(
-                        "an application met a value that is not a function"
-                    )
-                argument = self._held(current.argument, env)
-                self._enter_call(
-                    closure.function.code,
-                    closure.function.name,
-                    current.origin,
-                    env,
-                    stack,
-                )
-                env = closure.bindings().bind(closure.function.parameter, argument)
-                current = closure.function.body
-                continue
-            if isinstance(current, VariantCase):
-                variant = self._variant(current.scrutinee, env)
-                chosen = next(
-                    (
-                        branch
-                        for branch in current.branches
-                        if branch.label == variant.label
-                    ),
-                    None,
-                )
-                if chosen is None:
-                    raise EvaluationError(
-                        f"no variant case branch for alternative {variant.label!r}"
-                    )
-                env = env.bind(chosen.binder, variant.payload)
-                current = chosen.body
-                continue
-            if isinstance(current, VariantSplit):
-                variant = self._variant(current.scrutinee, env)
-                side = (
-                    current.left
-                    if variant.label in _row_labels(current.left.binder.type)
-                    else current.right
-                )
-                if variant.label not in _row_labels(side.binder.type):
-                    raise EvaluationError(
-                        f"alternative {variant.label!r} is in neither part of a split"
-                    )
-                env = env.bind(side.binder, variant)
-                current = side.body
-                continue
-            if isinstance(current, LetRec):
-                env = env.extend(
-                    (
-                        binding.binder,
-                        RuntimeClosure(
-                            function=binding.function,
-                            environment=env,
-                            group=current.bindings,
-                        ),
-                    )
-                    for binding in current.bindings
-                )
-                current = current.body
-                continue
-            if isinstance(current, Mask):
-                stack.append(_MaskFrame(instance=current.instance))
-                current = current.body
-                continue
-            if isinstance(current, NewInstance):
-                self._instance_serial += 1
-                serial = self._instance_serial
-                if self.trace_hook is not None:
-                    self._emit_trace(
-                        "instance.allocated",
-                        {
-                            "instance": str(current.instance),
-                            "effect": current.effect.name,
-                            "serial": serial,
-                            "site": str(current.origin.site_id()),
-                        },
-                    )
-                stack.append(_InstanceFrame(instance=current.instance, serial=serial))
-                current = current.body
-                continue
-            if isinstance(current, Resume):
-                clause = next(
-                    (
-                        frame
-                        for frame in reversed(stack)
-                        if isinstance(frame, _ClauseFrame | _DelimiterFrame)
-                    ),
-                    None,
-                )
-                if not isinstance(clause, _ClauseFrame):
-                    raise ResumptionUsageError(
-                        "resume was reached outside an authored handler clause"
-                    )
-                value = self._value(current.value, env)
-                shot_frames, shot_path = clause.resumption._begin_shot(
-                    value,
-                    tuple(self._value(argument, env) for argument in current.arguments),
-                )
-                stack.append(
-                    _PathFrame(
-                        resumption_path=resumption_path,
-                        clause_path=self._clause_path(clause.resumption._outer_stack),
-                    )
-                )
-                stack.extend(shot_frames)
-                env = Scope.of(clause.resumption._captured_environment)
-                resumption_path = shot_path
-                current = _Returned(value=value)
-                continue
             if isinstance(current, Perform):
                 runtime_request = RuntimeRequest(
                     core=current.request,
@@ -6582,7 +6184,491 @@ class Evaluator:
                     resumption_path = outcome.resumption_path
                     continue
                 return outcome
-            raise TypeError(f"unsupported QIEC computation {type(current).__name__}")
+            # Lower only the data path. Even a pure call can replace a
+            # tail frame or advance the addresses of a later operation.
+            # Traverse the same control frames, skipping their data until
+            # we return to the continuation that requested this region.
+            if (
+                can_compile
+                and tensor_result is None
+                and module is not None
+                and (
+                    isinstance(current, Traverse)
+                    or isinstance(current, Bind)
+                    and isinstance(current.first, (Return, Call, Bind, Traverse))
+                    and (
+                        tensor_shape(current.binder.type) is not None
+                        or isinstance(current.binder.type, RecordType)
+                    )
+                    or isinstance(current, Return)
+                    and isinstance(current.value, (Comprehension, LetValue))
+                )
+            ):
+                tensor_result = _tensor_compile.try_region(
+                    module, current, env, self.numbers
+                )
+                boundary = len(stack)
+            current, env, resumption_path = self._reduce(
+                current, env, stack, resumption_path, compiled=tensor_result is not None
+            )
+
+    def _reduce(
+        self,
+        term: Computation,
+        env: Scope[Local, HeldValue],
+        stack: list[_Frame],
+        resumption_path: tuple[int, ...],
+        *,
+        compiled: bool,
+    ) -> tuple[Computation | _Returned, Scope[Local, HeldValue], tuple[int, ...]]:
+        """Take one machine step on a term other than an effect request.
+
+        Parameters
+        ----------
+        term
+            Computation to reduce.
+        env
+            Lexical bindings at this step.
+        stack
+            The machine stack. A step can push or replace a continuation.
+        resumption_path
+            Current resumption address.
+        compiled
+            The tensor graph already computed the data for this step.
+
+        Returns
+        -------
+        tuple
+            Next term or returned value, scope and resumption path.
+
+        Raises
+        ------
+        EvaluationError
+            The current term cannot be evaluated.
+        TypeError
+            The computation is unknown.
+        """
+        current: Computation | _Returned = term
+        if isinstance(current, Return):
+            current = _Returned(
+                value=None if compiled else self._held(current.value, env)
+            )
+            return current, env, resumption_path
+        if isinstance(current, Bind):
+            stack.append(
+                _BindFrame(binder=current.binder, then=current.then, environment=env)
+            )
+            current = current.first
+            return current, env, resumption_path
+        if isinstance(current, Traverse):
+            # the body runs at each index in order; the frame collects
+            # each run's result and starts the next
+            extent = _extent(PlateAxis(name="traverse", size=current.extent))
+            if extent == 0:
+                current = _Returned(
+                    value=_stacked([], current.result_type, self.numbers)
+                )
+                return current, env, resumption_path
+            batched = (
+                None
+                if compiled
+                else _traversal_batching.batched_traversal(
+                    current,
+                    extent,
+                    self._computations,
+                    _instantiate_computation,
+                    self._handler_for,
+                    self._value,
+                    lambda term, scope: self._run(
+                        term, Scope(scope.items()), [], resumption_path
+                    ),
+                    env,
+                    lambda position: self.numbers.number("integer", position),
+                )
+            )
+            if batched is not None:
+                # a traversal of relation queries is one engine request
+                current = _Returned(value=batched)
+                return current, env, resumption_path
+            self._iteration_serial += 1
+            stack.append(
+                _TraverseFrame(
+                    traversal=current,
+                    extent=extent,
+                    results=(),
+                    environment=env,
+                    serial=self._iteration_serial,
+                )
+            )
+            env = Scope.of(env).bind(current.binder, self.numbers.number("integer", 0))
+            current = current.body
+            return current, env, resumption_path
+        if isinstance(current, Loop):
+            # the body runs at each index in order, each run's result
+            # the next run's state
+            extent = (
+                _extent(PlateAxis(name="loop", size=current.extent))
+                if current.extent is not None
+                else trip_count(self._value(cast(Value, current.count), env))
+            )
+            initial = self._held(current.initial, env)
+            if extent == 0:
+                current = _Returned(
+                    value=_stacked([], current.result_type, self.numbers)
+                    if current.collect
+                    else initial
+                )
+                return current, env, resumption_path
+            self._iteration_serial += 1
+            stack.append(
+                _LoopFrame(
+                    loop=current,
+                    extent=extent,
+                    position=0,
+                    states=(),
+                    environment=env,
+                    serial=self._iteration_serial,
+                )
+            )
+            state, index = current.binders
+            env = (
+                Scope.of(env)
+                .bind(state, initial)
+                .bind(index, self.numbers.number("integer", 0))
+            )
+            current = current.body
+            return current, env, resumption_path
+        if isinstance(current, Handle):
+            handler = self._handler_for(current.handler)
+            definition = self._instantiate_handler_definition(
+                handler.definition,
+                current.static_arguments,
+            )
+            if definition.implementation == "authored":
+                handler = self._authored_runtime(handler, definition)
+            arguments = tuple(
+                self._value(argument, env) for argument in current.arguments
+            )
+            self._validate_parameters(definition, arguments)
+            lifecycle = self._install_handler(handler)
+            if self.trace_hook is not None:
+                self._emit_trace(
+                    "handler.entered",
+                    {
+                        "handler": definition.name,
+                        "handler_id": str(current.handler),
+                        "instance": str(current.instance),
+                    },
+                )
+            stack.append(
+                _HandlerFrame(
+                    instance=current.instance,
+                    lifecycle=lifecycle,
+                    definition=definition,
+                    environment=env,
+                    arguments=arguments,
+                    return_address=(
+                        self._next_return_address(definition.id)
+                        if _return_observes_address(definition)
+                        else None
+                    ),
+                )
+            )
+            current = current.computation
+            return current, env, resumption_path
+        if isinstance(current, If):
+            condition = self._value(current.condition, env)
+            try:
+                taken = decide(condition, "an if condition")
+            except TypeError as error:
+                raise EvaluationError(
+                    "QIEC if condition did not evaluate to a Boolean"
+                ) from error
+            current = current.then if taken else current.otherwise
+            return current, env, resumption_path
+        if isinstance(current, Case):
+            scrutinee = self._head(self._held(current.scrutinee, env))
+            if not isinstance(scrutinee, RuntimeConstructor):
+                raise EvaluationError(
+                    "QIEC case scrutinee did not evaluate to a constructor"
+                )
+            branch = next(
+                (
+                    candidate
+                    for candidate in current.branches
+                    if candidate.constructor == scrutinee.constructor
+                ),
+                None,
+            )
+            if branch is None:
+                raise EvaluationError(
+                    f"no reachable case branch for constructor {scrutinee.constructor}"
+                )
+            if len(branch.fields) != len(scrutinee.fields):
+                raise EvaluationError(
+                    "checked case branch/runtime constructor arity mismatch"
+                )
+            fields, body = branch.fields, branch.body
+            if branch.static_arguments:
+                # The stored constructor arguments begin with the
+                # family's parameters, which the branch does not bind.
+                result = scrutinee.result_type
+                if not isinstance(result, TypeApplication):
+                    raise EvaluationError(
+                        "a case constructor must inhabit an indexed family"
+                    )
+                parameters = len(result.arguments) - len(current.motive.indices)
+                actual = scrutinee.static_arguments
+                if parameters < 0 or len(actual) != parameters + len(
+                    branch.static_arguments
+                ):
+                    raise EvaluationError(
+                        "checked case branch/runtime constructor static arity mismatch"
+                    )
+                fields, body = _instantiate_branch(branch, actual[parameters:])
+            env = env.extend(zip(fields, scrutinee.fields, strict=True))
+            current = body
+            return current, env, resumption_path
+        if isinstance(current, CallAddress):
+            callee = self._computations[current.callee]
+            history: tuple[tuple[ComputationId, SourceOrigin], ...] | None = (
+                (callee.id, current.origin),
+            )
+            if current.previous is not None:
+                previous = self._value(current.previous, env)
+                if not isinstance(previous, _CallActivation):
+                    raise EvaluationError("invalid previous call address")
+                history = _replaced_call_history(previous, callee.id, current.origin)
+            self._call_serial += 1
+            current = _Returned(
+                value=_CallActivation(
+                    callee=callee.id,
+                    name=callee.name,
+                    serial=self._call_serial,
+                    call_history=history,
+                )
+            )
+            return current, env, resumption_path
+        if isinstance(current, InstanceAddress):
+            self._instance_serial += 1
+            current = _Returned(
+                value=DynamicAddressFrame(scope="instance", key=self._instance_serial)
+            )
+            return current, env, resumption_path
+        if isinstance(current, HandlerReturnAddress):
+            current = _Returned(value=self._next_return_address(current.handler))
+            return current, env, resumption_path
+        if isinstance(current, WithTraceAddresses):
+            addresses = tuple(
+                self._value(address, env) for address in current.addresses
+            )
+            previous = (
+                None if current.previous is None else self._value(current.previous, env)
+            )
+            if (
+                not all(
+                    isinstance(address, _CallActivation)
+                    or isinstance(address, DynamicAddressFrame)
+                    and address.scope in ("instance", _RETURN_SCOPE)
+                    for address in addresses
+                )
+                or previous is not None
+                and not isinstance(previous, _CallActivation)
+            ):
+                raise EvaluationError("invalid restored trace addresses")
+            if current.resumptions or current.clauses:
+                clauses = (
+                    (
+                        *self._clause_path(stack),
+                        *(
+                            self._resolve_clause_address(clause, env)
+                            for clause in current.clauses
+                        ),
+                    )
+                    if current.clauses
+                    else None
+                )
+                stack.append(
+                    _PathFrame(resumption_path=resumption_path, clause_path=clauses)
+                )
+                resumption_path = (*resumption_path, *current.resumptions)
+            stack.append(
+                _RestoredTraceAddresses(
+                    addresses=cast(
+                        tuple[_CallActivation | DynamicAddressFrame, ...], addresses
+                    ),
+                    previous=previous,
+                )
+            )
+            current = current.body
+            return current, env, resumption_path
+        if isinstance(current, ApplyPure):
+            callee = self._computations.get(current.callee)
+            if (
+                callee is None
+                or callee.telescope
+                or callee.type.effects != EMPTY_ROW
+                or callee.type.result != current.result_type
+                or len(callee.parameters) != len(current.arguments)
+                or (
+                    callee.id not in self._pure_callees
+                    and not _address_inert(callee.body, self._record_layouts())
+                )
+            ):
+                raise EvaluationError(
+                    f"invalid address-inert definition in pure application {current.callee}"
+                )
+            self._pure_callees.add(callee.id)
+            arguments = tuple(
+                self._held(argument, env) for argument in current.arguments
+            )
+            stack.append(_PureFrame(environment=env))
+            env = Scope(zip(callee.parameters, arguments, strict=True))
+            current = callee.body
+            return current, env, resumption_path
+        if isinstance(current, Call):
+            callee = self._computations.get(current.callee)
+            if callee is None:
+                raise UnknownComputationError(
+                    f"call to {current.name!r} names computation "
+                    f"{current.callee}, which this evaluator has no body for"
+                )
+            try:
+                parameters, body = _instantiate_computation(
+                    callee, current.static_arguments
+                )
+            except (TypeError, ValueError) as error:
+                raise EvaluationError(
+                    f"invalid static arguments in call to {current.name!r}: {error}"
+                ) from error
+            if len(current.arguments) != len(callee.parameters):
+                raise EvaluationError(
+                    f"call to {current.name!r} supplies "
+                    f"{len(current.arguments)} arguments; the computation "
+                    f"takes {len(callee.parameters)}"
+                )
+            bindings = (
+                None
+                if compiled
+                else tuple(self._held(argument, env) for argument in current.arguments)
+            )
+            self._enter_call(callee.id, callee.name, current.origin, env, stack)
+            if bindings is not None:
+                env = Scope(zip(parameters, bindings, strict=True))
+            current = body
+            return current, env, resumption_path
+        if isinstance(current, Apply):
+            closure = self._head(self._held(current.function, env))
+            if not isinstance(closure, RuntimeClosure):
+                raise EvaluationError(
+                    "an application met a value that is not a function"
+                )
+            argument = self._held(current.argument, env)
+            self._enter_call(
+                closure.function.code,
+                closure.function.name,
+                current.origin,
+                env,
+                stack,
+            )
+            env = closure.bindings().bind(closure.function.parameter, argument)
+            current = closure.function.body
+            return current, env, resumption_path
+        if isinstance(current, VariantCase):
+            variant = self._variant(current.scrutinee, env)
+            chosen = next(
+                (
+                    branch
+                    for branch in current.branches
+                    if branch.label == variant.label
+                ),
+                None,
+            )
+            if chosen is None:
+                raise EvaluationError(
+                    f"no variant case branch for alternative {variant.label!r}"
+                )
+            env = env.bind(chosen.binder, variant.payload)
+            current = chosen.body
+            return current, env, resumption_path
+        if isinstance(current, VariantSplit):
+            variant = self._variant(current.scrutinee, env)
+            side = (
+                current.left
+                if variant.label in _row_labels(current.left.binder.type)
+                else current.right
+            )
+            if variant.label not in _row_labels(side.binder.type):
+                raise EvaluationError(
+                    f"alternative {variant.label!r} is in neither part of a split"
+                )
+            env = env.bind(side.binder, variant)
+            current = side.body
+            return current, env, resumption_path
+        if isinstance(current, LetRec):
+            env = env.extend(
+                (
+                    binding.binder,
+                    RuntimeClosure(
+                        function=binding.function,
+                        environment=env,
+                        group=current.bindings,
+                    ),
+                )
+                for binding in current.bindings
+            )
+            current = current.body
+            return current, env, resumption_path
+        if isinstance(current, Mask):
+            stack.append(_MaskFrame(instance=current.instance))
+            current = current.body
+            return current, env, resumption_path
+        if isinstance(current, NewInstance):
+            self._instance_serial += 1
+            serial = self._instance_serial
+            if self.trace_hook is not None:
+                self._emit_trace(
+                    "instance.allocated",
+                    {
+                        "instance": str(current.instance),
+                        "effect": current.effect.name,
+                        "serial": serial,
+                        "site": str(current.origin.site_id()),
+                    },
+                )
+            stack.append(_InstanceFrame(instance=current.instance, serial=serial))
+            current = current.body
+            return current, env, resumption_path
+        if isinstance(current, Resume):
+            clause = next(
+                (
+                    frame
+                    for frame in reversed(stack)
+                    if isinstance(frame, _ClauseFrame | _DelimiterFrame)
+                ),
+                None,
+            )
+            if not isinstance(clause, _ClauseFrame):
+                raise ResumptionUsageError(
+                    "resume was reached outside an authored handler clause"
+                )
+            value = self._value(current.value, env)
+            shot_frames, shot_path = clause.resumption._begin_shot(
+                value,
+                tuple(self._value(argument, env) for argument in current.arguments),
+            )
+            stack.append(
+                _PathFrame(
+                    resumption_path=resumption_path,
+                    clause_path=self._clause_path(clause.resumption._outer_stack),
+                )
+            )
+            stack.extend(shot_frames)
+            env = Scope.of(clause.resumption._captured_environment)
+            resumption_path = shot_path
+            current = _Returned(value=value)
+            return current, env, resumption_path
+        raise TypeError(f"unsupported QIEC computation {type(current).__name__}")
 
     def _evaluate_member(
         self,

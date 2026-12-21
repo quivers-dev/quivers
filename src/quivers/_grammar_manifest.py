@@ -263,6 +263,7 @@ REVISION_SNAPSHOTS: dict[str, str] = {
     "v0.90.0": "v0.90.0",
     "v0.91.0": "v0.90.0",
     "v0.92.0": "v0.90.0",
+    "v0.93.0": "v0.90.0",
     "HEAD": "HEAD",
 }
 
@@ -317,6 +318,7 @@ SCHEMA_COMMITS: dict[str, str] = {
     "v0.90.0": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
     "v0.91.0": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
     "v0.92.0": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
+    "v0.93.0": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
     "HEAD": "1a0e8ec5192372e429a84989b8ae0eaba33b87075b8edea4f045e80177bb715c",
 }
 

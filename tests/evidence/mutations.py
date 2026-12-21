@@ -1158,18 +1158,18 @@ MUTATIONS: tuple[Mutation, ...] = (
         provenance="the machine copies a callee's immutable declaration at every "
         "call, so a call costs the size of the callee rather than of the steps "
         "it takes",
-        target="quivers.qiec.evaluator:Evaluator._run",
+        target="quivers.qiec.evaluator:Evaluator._reduce",
         rewrites=(
             Rewrite(
                 old=(
                     "callee = self._computations.get(current.callee)\n"
-                    "            if callee is None:"
+                    "        if callee is None:"
                 ),
                 new=(
                     "callee = self._computations.get(current.callee)\n"
-                    "            callee = callee.with_(name=callee.name) "
+                    "        callee = callee.with_(name=callee.name) "
                     "if callee is not None else None\n"
-                    "            if callee is None:"
+                    "        if callee is None:"
                 ),
             ),
         ),
