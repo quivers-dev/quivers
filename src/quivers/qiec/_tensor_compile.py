@@ -339,6 +339,11 @@ def _point(op: str, shape: Shape, args: tuple[_Expr, ...]) -> _Expr:
     """
     if op in ("int_to_real", "sqrt") and args[0].op == "literal":
         value = float(args[0].number)
+        # An attention width fits exactly in a float32 significand. For
+        # arbitrary constants round the operand in the execution domain
+        # *before* taking its square root, as the evaluator does.
+        if op == "sqrt" and not (value.is_integer() and 0 <= value <= 2**24):
+            return _Expr("literal_sqrt", (), number=value)
         return _literal(math.sqrt(value) if op == "sqrt" else value)
     if op == "div_real":
         x, denom = args
@@ -606,7 +611,12 @@ class _Lower:
         if isinstance(c, Traverse):
             axis = _Expr("axis", (), number=_extent(c.extent))
             body = self.computation(c.body, {**env, c.binder: axis}, active)
-            return _lift(axis, body)
+            lifted = _lift(axis, body)
+            if body.op == "gather" and lifted is body.args[0]:
+                # Traversal stacks its results. Cancelling the gather in
+                # an identity traversal must not expose the input storage.
+                return _Expr("copy", lifted.shape, (lifted,))
+            return lifted
         raise TensorCompileError(f"unsupported computation {type(c).__name__}")
 
     def value(self, v: Value, env: dict[Local, _Expr]) -> _Expr:
@@ -760,7 +770,7 @@ def _attention(
 
 
 def _emit(
-    inputs: tuple[_Expr, ...], result: _Expr, *, reference: bool
+    inputs: tuple[_Expr, ...], result: _Expr, *, reference: bool, real_input: int
 ) -> Callable[..., torch.Tensor]:
     """Generate a positional Torch function from a tensor graph.
 
@@ -772,6 +782,8 @@ def _emit(
         Graph root.
     reference
         Keep the source arithmetic and higher derivatives for ordinary evaluation.
+    real_input
+        Position of an operand determining the floating dtype and device.
 
     Returns
     -------
@@ -814,13 +826,25 @@ def _emit(
         args = tuple(emit(a) for a in operands)
         if x.op == "literal":
             return x.number
-        if x.op in _POINTWISE:
+        if x.op == "literal_sqrt":
+            scalar = graph.call_method(
+                "new_tensor", (nodes[inputs[real_input]], x.number)
+            )
+            node = graph.call_function(_sqrt, (scalar,))
+        elif x.op in _POINTWISE:
             target = _POINTWISE[x.op]
             if x.op == "div_real":
                 if isinstance(args[1], fx.Node):
                     target = _divide
                 elif args[1] == 0:
                     raise TensorCompileError("division by a literal zero")
+                elif abs(args[1]) < 2**-14:
+                    # A nonzero literal can round to zero in a narrow dtype.
+                    divisor = graph.call_method(
+                        "new_tensor", (nodes[inputs[real_input]], args[1])
+                    )
+                    args = (args[0], divisor)
+                    target = _divide
             if not any(isinstance(arg, fx.Node) for arg in args):
                 raise TensorCompileError("unsupported constant expression")
             if x.op == "select_real" and (
@@ -851,6 +875,10 @@ def _emit(
                 node = graph.call_function(torch.bmm, args)
             else:
                 node = graph.call_function(operator.matmul, args)
+        elif x.op == "copy":
+            node = graph.call_function(
+                torch.clone, args, {"memory_format": torch.contiguous_format}
+            )
         elif x.op == "transpose":
             node = graph.call_function(torch.transpose, (args[0], -2, -1))
         elif x.op == "column":
@@ -960,7 +988,6 @@ def _prepare(
     result = lower.computation(body, dict(zip(ps, inputs, strict=True)), frozenset())
     if not result.shape:
         raise TensorCompileError("expected a tensor result")
-    kernel = _emit(inputs, result, reference=reference)
     reals = []
     specs = []
     for i, p in enumerate(ps):
@@ -981,6 +1008,7 @@ def _prepare(
     if not reals:
         raise TensorCompileError("expected at least one real tensor")
     first = reals[0]
+    kernel = _emit(inputs, result, reference=reference, real_input=first)
 
     def checked(*args: torch.Tensor) -> torch.Tensor:
         """Validate the tensor signature before running the graph.
@@ -1061,6 +1089,14 @@ def _region(
         return None
 
 
+# Retrying a failed graph to produce the machine's diagnostic would call
+# a saved-tensor pack hook twice. A successful fusion could also change
+# which intermediates it sees. Decline if hook state cannot be observed.
+_SAVED_TENSOR_HOOKS = getattr(
+    getattr(torch._C, "_autograd", None), "_top_saved_tensors_default_hooks", None
+)
+
+
 def try_region(
     module: QiecModule,
     body: Computation,
@@ -1087,6 +1123,8 @@ def try_region(
     """
     if (
         numbers.torch_device.type != "cpu"
+        or _SAVED_TENSOR_HOOKS is None
+        or _SAVED_TENSOR_HOOKS(False) is not None
         or torch.is_autocast_enabled("cpu")
         or (
             numbers.real == "float32"

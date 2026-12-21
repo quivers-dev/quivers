@@ -6,6 +6,7 @@ import torch
 from quivers.dsl import loads
 from quivers.qiec import _tensor_compile, run_named, ExecutionFailure
 from quivers.qiec._tensor_compile import TensorCompileError
+from quivers.qiec.numbers import NumberDomain
 from tests.qiec.tensor_example import SOURCE, case, reference
 
 
@@ -157,6 +158,81 @@ define factored(x : Matrix, u : Matrix, v : Matrix) : Matrix !{} =
     xs = [torch.randn(5, 5, dtype=torch.float64) for _ in range(3)]
     compare(f, lambda *args: p.run("factored", *args).value, xs)
     compare(f, lambda x, u, v: x @ (u @ v), xs)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_saved_tensor_hooks_observe_only_the_machine(fails):
+    p = loads("""
+define ratio(x : Real[Fin 3], d : Real[Fin 3]) : Real[Fin 3] !{} =
+    return for i : Fin 3. sqrt(x[i]) / d[i]
+""")
+    x = torch.ones(3, dtype=torch.float64, requires_grad=True)
+    p.run("ratio", x, x)
+    d = x * 0 if fails else x
+
+    def recorded(fuel):
+        saved = []
+
+        def pack(value):
+            saved.append(value.shape)
+            return value
+
+        with torch.autograd.graph.saved_tensors_hooks(pack, lambda v: v):
+            if fails:
+                with pytest.raises(ExecutionFailure):
+                    p.run("ratio", x, d, fuel=fuel)
+            else:
+                p.run("ratio", x, d, fuel=fuel)
+        return saved
+
+    expected = recorded(10000)
+    assert expected
+    assert recorded(None) == expected
+
+
+def test_literal_rounding_precedes_operations():
+    p = loads("""
+define root(x : Real[Fin 3]) : Real[Fin 3] !{} =
+    return for i : Fin 3. x[i] / sqrt(1.00000014)
+define tiny(x : Real[Fin 3]) : Real[Fin 3] !{} =
+    return for i : Fin 3. x[i] / 1e-50
+""")
+    x = torch.tensor([-1.0, 3.0, 6.0], dtype=torch.float32)
+    numbers = NumberDomain(real="float32")
+    expected = run_named(p.qiec, "root", (x,), numbers=numbers, fuel=10000)
+    actual = run_named(p.qiec, "root", (x,), numbers=numbers)
+    assert torch.equal(actual.value, expected.value)
+    assert torch.equal(p.compile_tensor("root")(x), expected.value)
+    for fuel in (None, 10000):
+        with pytest.raises(ExecutionFailure, match="divides by zero"):
+            run_named(p.qiec, "tiny", (x,), numbers=numbers, fuel=fuel)
+    tiny = p.compile_tensor("tiny")
+    with pytest.raises(ZeroDivisionError):
+        tiny(x)
+    torch.testing.assert_close(tiny(x.double()), x.double() / 1e-50)
+
+
+def test_identity_traversal_materializes_independent_rows():
+    p = loads("""
+define identity(x : Real[Fin 3]) : Real[Fin 3] !{} =
+    return x
+define copy[n : Nat](x : Real[Fin n, Fin 3]) : Real[Fin n,Fin 3] !{} =
+    let ids = for i : Fin n. i
+    traverse(ids, i -> identity(x[i]))
+""")
+    x = torch.randn(3, 4, dtype=torch.float64).mT.requires_grad_()
+    spec = ("n=4",)
+    expected = p.run("copy", x, static_arguments=spec, fuel=10000).value
+    actual = p.run("copy", x, static_arguments=spec).value
+    for y in (actual, p.compile_tensor("copy", static_arguments=spec)(x)):
+        torch.testing.assert_close(y, expected, check_stride=True)
+        assert not y.is_leaf
+        torch.testing.assert_close(
+            torch.autograd.grad(y.sum(), x)[0], torch.ones_like(x)
+        )
+        with torch.no_grad():
+            y.zero_()
+        torch.testing.assert_close(x, expected)
 
 
 def test_unfused_domain_checks():
