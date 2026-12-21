@@ -25,6 +25,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
+    IntSlot,
     ObjectEffectApply,
     ObjectExpr,
     ObjectProduct,
@@ -145,7 +146,7 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
     """
     atoms = frozenset((*decl.atoms, *(item.name for item in decl.item_constructors)))
     slots: PositionSlots = {
-        item.name: [slot == "Int" for slot in item.slots]
+        item.name: [isinstance(slot, IntSlot) for slot in item.slots]
         for item in decl.item_constructors
     }
 

@@ -403,10 +403,15 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.ast_nodes.plans import AgendaPlan
     from quivers.dsl.ast_nodes.deduction_parts import (
+        DataSlot,
         DeductionCore,
+        DeductionDataConstructor,
+        DeductionDataType,
         DeductionExtension,
         DeductionItemConstructor,
         DeductionStructure,
+        IntSlot,
+        ItemSlot,
         LexiconReference,
         RuleInstantiation,
         SchemaCondition,
@@ -414,6 +419,7 @@ if TYPE_CHECKING:
         SchemaMembership,
         StructuralLawDecl,
         StructuralOperationDecl,
+        SubItemSlot,
         SymbolOrigin,
     )
     from quivers.dsl.ast_nodes.deduction_modules import (
@@ -855,7 +861,13 @@ __all__ += [
     "DeductionCore",
     "DeductionStructure",
     "DeductionExtension",
+    "DeductionDataConstructor",
+    "DeductionDataType",
     "DeductionItemConstructor",
+    "DataSlot",
+    "IntSlot",
+    "ItemSlot",
+    "SubItemSlot",
     "DeductionSignatureDecl",
     "LexiconDecl",
     "LexiconReference",

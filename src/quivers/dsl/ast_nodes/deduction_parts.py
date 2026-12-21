@@ -18,7 +18,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
 from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
-from quivers.dsl.ast_nodes.qiec import DerivingClass
+from quivers.dsl.ast_nodes.qiec import DerivingClass, QiecTypeExpr
 
 
 class SchemaConstraint(dx.TaggedUnion, discriminator="kind"):
@@ -77,13 +77,110 @@ type WeightMode = Literal["unweighted", "shared", "per instance"]
 """How an extending deduction weighs what it takes from a signature or lexicon."""
 
 
+class ItemSlot(dx.TaggedUnion, discriminator="kind"):
+    """A slot of an item constructor: an integer, an item, or a data value."""
+
+
+class IntSlot(ItemSlot):
+    """A slot written ``Int``, holding an integer such as a chart position.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"int_slot"``.
+    """
+
+    kind: Literal["int_slot"] = "int_slot"
+
+
+class SubItemSlot(ItemSlot):
+    """A slot written ``Item``, holding another item of the same deduction.
+
+    Parameters
+    ----------
+    kind
+        The discriminator; always ``"sub_item_slot"``.
+    """
+
+    kind: Literal["sub_item_slot"] = "sub_item_slot"
+
+
+class DataSlot(ItemSlot):
+    """A slot holding a value of a first-order data type.
+
+    Parameters
+    ----------
+    type
+        The slot's type, such as ``Formula`` or ``F.Formula``.
+    kind
+        The discriminator; always ``"data_slot"``.
+    """
+
+    type: QiecTypeExpr
+    kind: Literal["data_slot"] = "data_slot"
+
+
 class DeductionItemConstructor(dx.Model):
-    """An explicit constructor of a deduction's generated Item family."""
+    """An explicit constructor of a deduction's generated Item family.
+
+    Parameters
+    ----------
+    name
+        The constructor's name.
+    slots
+        Its slots in order: ``"Int"`` for a position, ``"Item"`` for an
+        item, or the type of a first-order data value such as a declared
+        family.
+    line
+        The 1-based source line, or 0 when unknown.
+    col
+        The 0-based source column, or 0 when unknown.
+    """
 
     name: str
-    slots: tuple[Literal["Int", "Item"], ...]
+    slots: tuple[ItemSlot, ...]
     line: int = 0
     col: int = 0
+
+
+class DeductionDataConstructor(dx.Model):
+    """A constructor of a data type that a deduction's item slots hold.
+
+    Parameters
+    ----------
+    name
+        The constructor's name, as the program spells it.
+    fields
+        The key of each field's type in order: ``"Int"``, or the key of
+        another data type of the same deduction.
+    """
+
+    name: str
+    fields: tuple[str, ...] = ()
+
+
+class DeductionDataType(dx.Model):
+    """A first-order data type that a deduction's item slots hold.
+
+    Composition resolves each data slot of a deduction's item constructors
+    to its declared family and records the family's constructors, closed
+    under field types, so every engine reads the same description.
+
+    Parameters
+    ----------
+    key
+        The type written canonically, such as ``Formula`` or
+        ``Pair[Formula]``; it names the type within the deduction.
+    type
+        The type, with the names of the flat program.
+    constructors
+        The family's constructors in declaration order, with their field
+        types after substituting the type's arguments.
+    """
+
+    key: str
+    type: QiecTypeExpr
+    constructors: tuple[DeductionDataConstructor, ...] = ()
 
 
 class DeductionExtension(dx.Model):
@@ -294,10 +391,15 @@ class DeductionStructure(dx.Model):
 
 
 __all__ = [
+    "DataSlot",
     "DeductionCore",
     "DeductionStructure",
+    "DeductionDataConstructor",
+    "DeductionDataType",
     "DeductionExtension",
     "DeductionItemConstructor",
+    "IntSlot",
+    "ItemSlot",
     "LexiconReference",
     "RuleInstantiation",
     "SchemaCondition",
@@ -305,5 +407,6 @@ __all__ = [
     "SchemaMembership",
     "StructuralLawDecl",
     "StructuralOperationDecl",
+    "SubItemSlot",
     "SymbolOrigin",
 ]

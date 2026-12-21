@@ -12,8 +12,6 @@ pattern of a rule schema and `quivers.dsl.parser.expressions` refuses it.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Literal, cast
-
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
@@ -35,12 +33,19 @@ from quivers.dsl.ast_nodes import (
     SchemaMembership,
     SequentRule,
 )
-from quivers.dsl.ast_nodes.deduction_parts import WeightMode
+from quivers.dsl.ast_nodes.deduction_parts import (
+    DataSlot,
+    IntSlot,
+    ItemSlot,
+    SubItemSlot,
+    WeightMode,
+)
 from quivers.dsl.parser._helpers import _required_text
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
 from quivers.dsl.parser.qiec import _walk_telescope_field, walk_deriving_field
+from quivers.dsl.parser.qiec import _walk_type as _walk_qiec_type
 
 type EntryWalker = Callable[[_Tree, str], LexiconEntry]
 """Walks one ``lexicon_entry`` vertex."""
@@ -206,6 +211,28 @@ def _walk_constraints(t: _Tree, vid: str) -> tuple[SchemaConstraint, ...]:
     return tuple(constraints)
 
 
+def _walk_item_slot(t: _Tree, vid: str) -> ItemSlot:
+    """Read one slot of an item constructor declaration.
+
+    Parameters
+    ----------
+    t : _Tree
+        The parse tree.
+    vid : str
+        The ``deduction_item_slot`` vertex.
+
+    Returns
+    -------
+    ItemSlot
+        An `IntSlot` or a `SubItemSlot` for the two keywords, and otherwise
+        a `DataSlot` holding the slot's type.
+    """
+    written = t.field(vid, "type")
+    if written is not None:
+        return DataSlot(type=_walk_qiec_type(t, written))
+    return IntSlot() if t.text(vid) == "Int" else SubItemSlot()
+
+
 def _walk_rule(t: _Tree, vid: str, pragma: PragmaWalker) -> SequentRule:
     """Walk one ``deduction_rule`` vertex."""
     name = _required_text(t, t.field(vid, "name"), vid, "name")
@@ -278,8 +305,7 @@ def walk_deduction_body(
                 DeductionItemConstructor(
                     name=_required_text(t, t.field(child, "name"), child, "name"),
                     slots=tuple(
-                        cast(Literal["Int", "Item"], t.text(slot))
-                        for slot in t.fields(child, "slots")
+                        _walk_item_slot(t, slot) for slot in t.fields(child, "slots")
                     ),
                     line=line,
                     col=col,

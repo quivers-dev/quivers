@@ -22187,6 +22187,14 @@
         {
           "type": "STRING",
           "value": "Item"
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_qiec_value_type"
+          }
         }
       ]
     },
