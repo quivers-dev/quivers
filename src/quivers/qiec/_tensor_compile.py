@@ -1030,7 +1030,12 @@ def _emit(
             # (64 KiB in float64). At 4 x 64 x 256, the pullback through
             # eight decoder transitions exceeded the timing budget even
             # though a single isolated product was competitive.
-            if reference:
+            # Equal, explicit batch axes need no broadcasting or folding.
+            # Keep a rank-two operand on matmul in reference mode, since
+            # folding the other operand can change the reduction order.
+            if len(a.shape) == len(b.shape) == 3 and a.shape[0] == b.shape[0]:
+                node = graph.call_function(torch.bmm, args)
+            elif reference:
                 node = graph.call_function(operator.matmul, args)
             elif (
                 len(b.shape) == 3
@@ -1044,8 +1049,6 @@ def _emit(
                         "expand", (args[0], b.shape[0], -1, -1)
                     )
                 node = graph.call_function(torch.bmm, (batches[key], args[1]))
-            elif len(a.shape) == len(b.shape) == 3 and a.shape[0] == b.shape[0]:
-                node = graph.call_function(torch.bmm, args)
             else:
                 node = graph.call_function(operator.matmul, args)
         elif x.op == "copy":

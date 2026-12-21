@@ -562,6 +562,33 @@ def test_fused_numeric_domain_inside_handler(monkeypatch):
     )
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("size", [1, 4])
+def test_reference_products_with_equal_explicit_batch_axes(dtype, size):
+    expr = _tensor_compile._Expr
+    x = expr("parameter", (size, 7, 13))
+    w = expr("parameter", (size, 13, 5))
+    dot = expr("matmul", (size, 7, 5), (x, w))
+    run = _tensor_compile._emit((x, w), dot, reference=True, real_input=0)
+    assert any(n.target == torch.bmm for n in run.__self__.graph.nodes)
+    rng = torch.Generator().manual_seed(112)
+    a = torch.randn(size, 13, 7, dtype=dtype, generator=rng).mT.requires_grad_()
+    b = (
+        torch.randn(1, 13, 5, dtype=dtype, generator=rng)
+        .expand(size, -1, -1)
+        .requires_grad_()
+    )
+    actual, expected = run(a, b), a @ b
+    seed = torch.randn(size, 7, 5, dtype=dtype, generator=rng)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0, check_stride=True)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, (a, b), seed),
+        torch.autograd.grad(expected, (a, b), seed),
+        rtol=0,
+        atol=0,
+    )
+
+
 def test_no_floating_fusion_for_rationals():
     with pytest.raises(dx.ValidationError, match="floating point"):
         NumberDomain(real="rational", fused=True)
