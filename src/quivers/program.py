@@ -209,7 +209,7 @@ class Program(nn.Module):
         *,
         max_memory: int = 256 * 1024 * 1024,
     ) -> WasmArtifact:
-        """Compile selected closed computations into one WebAssembly module.
+        """Compile computations and program drivers into one WebAssembly module.
 
         Parameters
         ----------
@@ -226,7 +226,7 @@ class Program(nn.Module):
         Raises
         ------
         ValueError
-            A selected computation cannot run under the numerical profile.
+            An entry needs an operation unavailable in the Wasm runtime.
         ExecutionFailure
             There is no checked program or a specialization is invalid.
         ImportError

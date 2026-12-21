@@ -30,12 +30,22 @@ def _export(text: str) -> Export:
     ValueError
         The request lacks a computation name or has malformed delimiters.
     """
+    text, separator, suffix = text.partition(":")
+    mode, assignment, count = suffix.partition("=")
+    if (separator and not mode) or (
+        assignment and (mode not in ("fit", "chain") or not count.isdecimal())
+    ):
+        raise ValueError("expected :mode or :fit=steps or :chain=steps")
     match = re.fullmatch(r"(?:(\w+)=)?([^\s:=\[\],]+)(?:\[(.+)\])?", text)
     if not match:
         raise ValueError(f"expected [alias=]name[n=64,...], got {text!r}")
     alias, name, terms = match.groups()
     return Export(
-        name, tuple(t.strip() for t in terms.split(",")) if terms else (), alias
+        name,
+        tuple(t.strip() for t in terms.split(",")) if terms else (),
+        alias,
+        mode=mode or "auto",
+        steps=int(count) if count else 1,
     )
 
 

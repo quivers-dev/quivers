@@ -505,7 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         required=True,
         metavar="ENTRY",
-        help="Export [alias=]name[n=64,...]. Repeat for multiple specializations.",
+        help="Export [alias=]name[n=64,...][:mode[=steps]]. Repeat for multiple entries.",
     )
     compile_sub.add_argument("--out", required=True, help="Path to the .wasm module.")
     compile_sub.add_argument(

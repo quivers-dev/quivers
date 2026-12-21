@@ -12,7 +12,9 @@ Carlo (MCMC) uses the [inference API](inference/svi.md).
 ## `qvr compile FILE --target wasm`
 
 [Compile one or more public computations to WebAssembly](wasm.md). Each `--export` names
-a computation and fixes its static arguments. Use `--out` to name the binary.
+a computation and fixes its static arguments. The form is
+`[alias=]name[n=64,...][:mode[=steps]]`. For instance, `--export 'fit=p:fit=20'`
+runs twenty gradient updates on the log joint of program `p`. Use `--out` to name the binary.
 
 ## `qvr check FILES...`
 

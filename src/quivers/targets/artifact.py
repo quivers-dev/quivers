@@ -20,11 +20,24 @@ class Export:
         Complete NAME=TERM assignments, as in Program.compile_tensor.
     alias
         Optional name in the compiled interface.
+    mode
+        Select automatic lowering, residual execution or a program driver.
+    condition
+        Sample labels replayed from position instead of drawing new values.
+    steps
+        Static number of Metropolis transitions or optimizer updates.
+    fuel, stack_bytes
+        Maximum control transfers and stack bytes for a residual call.
     """
 
     name: str
     static_arguments: tuple[str, ...] = ()
     alias: str | None = None
+    mode: str = "auto"
+    steps: int = 1
+    fuel: int = 1_000_000
+    stack_bytes: int = 1024 * 1024
+    condition: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

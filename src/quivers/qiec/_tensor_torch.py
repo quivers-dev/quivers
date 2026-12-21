@@ -16,6 +16,46 @@ from quivers.qiec.numbers import NumberDomain
 from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor
 
 
+def _gather_row(x: torch.Tensor, i: torch.Tensor | int) -> torch.Tensor:
+    """Read a checked leading-axis slice.
+
+    Parameters
+    ----------
+    x, i
+        Tensor and signed scalar index.
+
+    Returns
+    -------
+    torch.Tensor
+        Selected row with the leading axis removed.
+    """
+    index = torch.as_tensor(i, dtype=torch.long, device=x.device)
+    return x.index_select(0, index.reshape(1)).squeeze(0)
+
+
+def _positive_log(x: torch.Tensor) -> torch.Tensor:
+    """Check a distribution parameter before taking its logarithm.
+
+    Parameters
+    ----------
+    x
+        Scale tensor.
+
+    Returns
+    -------
+    torch.Tensor
+        Elementwise natural logarithm.
+
+    Raises
+    ------
+    ValueError
+        A scale is outside the positive half-line.
+    """
+    if not bool(torch.all(x > 0)):
+        raise ValueError("expected positive argument")
+    return torch.log(x)
+
+
 def _sqrt(value: torch.Tensor) -> torch.Tensor:
     """Keep the domain check on a square root outside a fused normalization.
 
@@ -244,6 +284,8 @@ def emit_structure(
         from quivers.qiec._tensor_records import _HOST
 
         name = x.op[5:]
+        if name == "sub_int" and not x.host:
+            return graph.call_function(operator.sub, args)
         if name == "add_int" and not x.host:
             return graph.call_function(operator.add, args)
         if name == "not" and not x.host:
@@ -400,6 +442,13 @@ def emit(
             node = graph.call_function(
                 torch.clone, (view,), {"memory_format": torch.contiguous_format}
             )
+        elif x.op == "gather":
+            node = graph.call_function(_gather_row, args)
+        elif x.op == "positive_log":
+            node = graph.call_function(_positive_log, args)
+        elif x.op == "scatter_rows":
+            zeros = graph.call_function(torch.zeros_like, (args[0],))
+            node = graph.call_method("index_add", (zeros, 0, args[1], args[2]))
         elif x.op == "select_rows":
             node = graph.call_method("index_select", (args[0], 0, args[1]))
         elif x.op == "select_columns":

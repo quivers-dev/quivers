@@ -41,7 +41,11 @@ def infer(
     if op == "record":
         return "record", False
     if op.startswith("host:"):
-        kind: Kind = "integer" if op in ("host:add_int", "host:select_int") else "truth"
+        kind: Kind = (
+            "integer"
+            if op in ("host:add_int", "host:sub_int", "host:select_int")
+            else "truth"
+        )
         return kind, all(a.host for a in args)
     if op in ("gt_real", "structure:mask"):
         return "truth", False
@@ -52,6 +56,7 @@ def infer(
         "fixed_column",
         "select_columns",
         "select_rows",
+        "gather",
         "mapped_select",
         "copy",
         "column",
@@ -164,6 +169,7 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
                 | "host:gt_int"
                 | "host:ge_int"
                 | "host:add_int"
+                | "host:sub_int"
             ),
             (_, _),
         ) if kinds == ("integer", "integer"):
@@ -222,6 +228,18 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             len(a.shape) == 2 and i.kind == "integer" and i.shape == a.shape[:1]
         ):
             return i.shape
+        case "gather", (a, i) if a.shape and i.kind == "integer" and not i.shape:
+            return a.shape[1:]
+        case "positive_log", (a,) if real:
+            return a.shape
+        case "scatter_rows", (a, i, g) if (
+            a.kind == g.kind == "real"
+            and a.shape
+            and i.kind == "integer"
+            and len(i.shape) == 1
+            and g.shape == (*i.shape, *a.shape[1:])
+        ):
+            return a.shape
         case "select_rows", (a, i) if (
             a.shape and i.kind == "integer" and len(i.shape) == 1
         ):

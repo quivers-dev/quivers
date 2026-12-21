@@ -34,10 +34,13 @@ from quivers.qiec._tensor_lower import (
 from quivers.qiec._tensor_plan import TensorCompileError, TensorPlan, _Expr, build_plan
 from quivers.qiec._tensor_torch import emit
 from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.elimination import free_locals
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.module import QiecModule
 from quivers.qiec.primitives import primitive
 from quivers.qiec.terms import (
+    Bind,
+    CallAddress,
     Comprehension,
     Computation,
     Gather,
@@ -45,10 +48,12 @@ from quivers.qiec.terms import (
     LiteralValue,
     Local,
     PrimitiveApplication,
+    Projection,
     RecordConcat,
     RecordValue,
     TensorValue,
     Traverse,
+    TupleValue,
     Value,
 )
 from quivers.qiec.types import BOOL, INT, REAL, RecordType, TypeExpr
@@ -104,6 +109,7 @@ _HOST = {
     "or": operator.or_,
     "not": operator.not_,
     "add_int": _add_int,
+    "sub_int": lambda a, b: _add_int(a, -b),
     "select_int": _choose,
 }
 
@@ -223,6 +229,16 @@ class _Product(_Lower):
         _Split, TensorCompileError
             A branch still needs a decision or depends on tensor data.
         """
+        if (
+            self.values_only
+            and not self.nested
+            and isinstance(c, Bind)
+            and not isinstance(c.first, CallAddress)
+            and c.binder not in free_locals(c.then)
+        ):
+            # A discharged clause may discard a reply. Evaluate it anyway.
+            self.computation(c.first, env, active)
+            return self.computation(c.then, env, active)
         if isinstance(c, If):
             test = self.value(c.condition, env)
             if not _host(test):
@@ -265,7 +281,7 @@ class _Product(_Lower):
             self.nested -= 1
         # Retain strict arguments even if the selected branch ignores them.
         # Projecting a computed product must not hide an invalid gather.
-        if result.op == "record" and isinstance(v, RecordValue):
+        if result.op == "record" and isinstance(v, (RecordValue, TupleValue)):
             self.strict.extend(result.args)
         elif not self.nested and result.op not in ("record", "singleton", "range"):
             self.strict.append(result)
@@ -292,6 +308,16 @@ class _Product(_Lower):
         if isinstance(v, LiteralValue) and type(v.value) is int:
             if not _INT64.min <= v.value <= _INT64.max:
                 raise TensorCompileError("expected a signed 64-bit integer literal")
+        if self.values_only and isinstance(v, TupleValue):
+            items = tuple(self.value(x, env) for x in v.items)
+            return _Expr(
+                "record", (), items, labels=tuple(f"item{i}" for i in range(len(items)))
+            )
+        if self.values_only and isinstance(v, Projection):
+            product = self.value(v.value, env)
+            if product.op != "record" or not 0 <= v.position < len(product.args):
+                raise TensorCompileError("unresolved product projection")
+            return product.args[v.position]
         if isinstance(v, RecordValue):
             items = tuple(self.value(f.value, env) for f in v.fields)
             items = tuple(

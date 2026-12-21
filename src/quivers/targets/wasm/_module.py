@@ -10,11 +10,14 @@ import re
 
 from quivers.qiec._tensor_plan import TensorCompileError, TensorPlan
 from quivers.qiec._tensor_records import Decision
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import QiecModule, validate_module
+from quivers.qiec.elimination import first_order_module
 from quivers.targets._prepare import Prepared, prepare
 from quivers.qiec.serialization import fingerprint
 from quivers.targets.artifact import Export, WasmArtifact
 
+from ._runtime import Machine
+from . import _stack, _inference
 from ._kernels import I, Region, fail, loop
 from ._layout import MAX_BYTES, PAGE, Frame, input_frame, outputs
 from ._loader import loader, declarations
@@ -26,6 +29,15 @@ STATUS = {
     3: "index outside axis",
     4: "zero divisor",
     5: "negative square root",
+    6: "control budget exhausted",
+    7: "runtime arena exhausted",
+    8: "unhandled operation",
+    9: "invalid resumption",
+    10: "negative loop count",
+    11: "expected positive scale or learning rate",
+    12: "invalid log joint",
+    13: "invalid seed or uniform draw",
+    14: "no matching constructor branch",
 }
 
 
@@ -166,32 +178,72 @@ def compile_wasm(
         ):
             raise TensorCompileError(f"invalid, reserved or duplicate export {alias!r}")
         aliases.append(alias)
-    kernels = prepare(module, requests)
-    return link(
-        dict(zip(aliases, kernels, strict=True)), fingerprint(module), max_memory
-    )
+
+    kernels: dict[str, Prepared | Export] = {}
+    cache = {}
+    for spec in requests:
+        if (
+            type(spec.fuel) is not int
+            or not 0 < spec.fuel <= 0xFFFFFFFF
+            or type(spec.stack_bytes) is not int
+            or spec.stack_bytes < 32
+            or spec.stack_bytes % 8
+        ):
+            raise TensorCompileError(
+                "expected positive wasm32 fuel and aligned stack_bytes >= 32"
+            )
+        if (
+            type(spec.steps) is not int
+            or not 1 <= spec.steps <= spec.fuel
+            or (spec.mode not in ("chain", "fit") and spec.steps != 1)
+        ):
+            raise TensorCompileError(
+                "steps must fit the budget and apply only to chain or fit"
+            )
+        if spec.condition and (
+            spec.mode != "sample" or len(set(spec.condition)) != len(spec.condition)
+        ):
+            raise TensorCompileError(
+                "condition requires distinct labels in sample mode"
+            )
+        if spec.mode not in ("auto", "runtime", "vjp", *_inference.MODES):
+            raise TensorCompileError(f"unknown Wasm mode {spec.mode!r}")
+    from quivers.targets._pullback import pullback
+
+    for alias, spec, kernel in zip(
+        aliases, requests, prepare(module, requests), strict=True
+    ):
+        if isinstance(kernel, Prepared):
+            key = (id(kernel), spec.mode)
+            if key not in cache:
+                cache[key] = pullback(kernel) if spec.mode == "vjp" else kernel
+        else:
+            key = (
+                spec.name,
+                tuple(spec.static_arguments),
+                spec.mode,
+                spec.steps,
+                spec.fuel,
+                spec.stack_bytes,
+                tuple(spec.condition),
+            )
+            cache.setdefault(key, spec)
+        kernels[alias] = cache[key]
+    return link(kernels, module, max_memory)
 
 
-def link(kernels: dict[str, Prepared], source: str, max_memory: int) -> WasmArtifact:
-    """Link verified numerical regions without access to QVR source or values.
+def function(symbol: str, code: str, locals_: str = "") -> str:
+    return f"""(func {symbol} (param $in i32) (param $out i32) (param $tmp i32) (result i32)
+                    (local $i i32) (local $j i32) (local $k i32)
+                    (local $acc f64) (local $peak f64) (local $total f64)
+                    {locals_} {code} (i32.const 0))"""
 
-    Parameters
-    ----------
-    kernels, source, max_memory
-        Trusted export table, checked source identity and memory limit in bytes.
 
-    Returns
-    -------
-    WasmArtifact
-        A module callable with frames owned by the host or a residual evaluator.
-
-    Raises
-    ------
-    ImportError
-        The optional Wasmtime dependency is absent.
-    TensorCompileError
-        A specialization exceeds the profile's resource or operation limits.
-    """
+def link(
+    kernels: dict[str, Prepared | Export], module: QiecModule, max_memory: int
+) -> WasmArtifact:
+    """Link verified numerical regions and residual machine entries."""
+    source = fingerprint(module)
     try:
         import wasmtime
     except ImportError as exc:
@@ -202,39 +254,97 @@ def link(kernels: dict[str, Prepared], source: str, max_memory: int) -> WasmArti
     pages = 1
     text = []
     budget = 32 * 1024 * 1024
+    first_order = None
+    declarations_by_name = {f.name: f for f in module.computations}
     for alias, kernel in kernels.items():
+        decl = declarations_by_name[kernel.name]
+        origin = decl.origin
         key = id(kernel)
         try:
             if key not in compiled:
                 symbol = f"$f{len(compiled)}"
-                frame = input_frame(dict(kernel.roots), kernel.inputs)
-                target = _Entry(frame, imports)
-                code = target.body(kernel.tree)
-                result = target.result
-                assert result is not None
-                needed = frame.size + result.size + target.scratch
+                if isinstance(kernel, Export):
+                    static = kernel.static_arguments
+                    driver = kernel.mode in _inference.MODES
+                    machine = (_inference.Driver if driver else Machine)(
+                        module, kernel, symbol, imports
+                    )
+                    try:
+                        frame, result, scratch, code = machine.build()
+                    except TensorCompileError:
+                        if driver:
+                            raise
+                        # Higher-order and open-row calls may need QIEC's own
+                        # closure conversion. Keep the caller's type intact.
+                        if first_order is None:
+                            first_order = first_order_module(module)
+                        rewritten = next(
+                            (
+                                c
+                                for c in first_order.computations
+                                if c.name == kernel.name
+                            ),
+                            None,
+                        )
+                        if (
+                            rewritten is None
+                            or rewritten == decl
+                            or rewritten.type != decl.type
+                            or rewritten.parameters != decl.parameters
+                        ):
+                            raise
+                        validate_module(first_order)
+                        machine = Machine(first_order, kernel, symbol, imports)
+                        frame, result, scratch, code = machine.build()
+                    origins = machine.origins
+                    text.extend(machine.helpers)
+                    locals_ = _inference.LOCALS if driver else _stack.LOCALS
+                    mode = kernel.mode if driver else "runtime"
+                else:
+                    origin = kernel.origin
+                    static = kernel.static
+                    frame = input_frame(dict(kernel.roots), kernel.inputs)
+                    target = _Entry(frame, imports)
+                    code = target.body(kernel.tree)
+                    result = target.result
+                    assert result is not None
+                    scratch = target.scratch
+                    origins = target.origins
+                    locals_ = ""
+                    mode = kernel.mode
+                needed = frame.size + result.size + scratch
                 pages = max(pages, (needed + PAGE - 1) // PAGE)
                 if pages > max_memory // PAGE:
                     raise TensorCompileError(
                         f"needs {needed} bytes, exceeds memory budget"
                     )
-                text.append(f"""(func {symbol} (param $in i32) (param $out i32) (param $tmp i32) (result i32)
-                    (local $i i32) (local $j i32) (local $k i32)
-                    (local $acc f64) (local $peak f64) (local $total f64)
-                    {_guards(frame, result, target.scratch)} {code} (i32.const 0))""")
+                text.append(
+                    function(symbol, _guards(frame, result, scratch) + code, locals_)
+                )
                 budget -= len(text[-1])
                 if budget < 0:
                     raise TensorCompileError("WebAssembly instruction budget exceeded")
                 metadata = dict(
                     name=kernel.name,
-                    static=sorted(kernel.static),
-                    module=kernel.origin.module,
-                    line=kernel.origin.line,
-                    column=kernel.origin.column,
+                    static=sorted(static),
+                    module=origin.module,
+                    line=origin.line,
+                    column=origin.column,
                     inputs=asdict(frame),
                     outputs=asdict(result),
-                    scratch=target.scratch,
-                    instructions=target.origins,
+                    scratch=scratch,
+                    mode=mode,
+                    instructions=origins,
+                    **(
+                        dict(fuel=kernel.fuel, stack_bytes=kernel.stack_bytes)
+                        if isinstance(kernel, Export) and mode == "runtime"
+                        else {}
+                    ),
+                    **(
+                        dict(steps=kernel.steps)
+                        if isinstance(kernel, Export) and mode in ("fit", "chain")
+                        else {}
+                    ),
                 )
                 compiled[key] = symbol, metadata
             symbol, metadata = compiled[key]
@@ -242,7 +352,7 @@ def link(kernels: dict[str, Prepared], source: str, max_memory: int) -> WasmArti
             text.append(f'(export "{alias}" (func {symbol}))')
         except TensorCompileError as exc:
             raise TensorCompileError(
-                f"{alias} ({kernel.name}, {kernel.origin.module}:{kernel.origin.line}): {exc}"
+                f"{alias} ({kernel.name}, {origin.module}:{origin.line}): {exc}"
             ) from exc
     math = sorted(imports)
     prelude = "".join(

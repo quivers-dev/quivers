@@ -1,4 +1,4 @@
-"""Compile closed numerical computations into WebAssembly."""
+"""Compile checked QVR computations and inference procedures into WebAssembly."""
 
 from quivers.targets.artifact import Export, WasmArtifact
 from ._module import compile_wasm

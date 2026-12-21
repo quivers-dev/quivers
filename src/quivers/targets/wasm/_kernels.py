@@ -29,6 +29,7 @@ BINARY = {
     "host:or": "i32.or",
     "host:eq_int": "i64.eq",
     "host:ne_int": "i64.ne",
+    "host:sub_int": "i64.sub",
     "host:add_int": "i64.add",
     "host:gt_int": "i64.gt_s",
     "host:ge_int": "i64.ge_s",
@@ -229,6 +230,14 @@ class Region:
         at = self.get
         if op == "range":
             value = f"(i64.extend_i32_u {I})"
+        elif op == "gather":
+            index = at(args[1], "(i32.const 0)")
+            check = fail(f"(i64.ge_u {index} (i64.const {shape[0]}))", self.base + n, 3)
+            value = at(a, stride(f"(i32.wrap_i64 {index})", prod(shape[1:]), I))
+        elif op == "positive_log":
+            self.imports.add("log")
+            check = fail(f"(i32.eqz (f64.gt {at(a)} (f64.const 0)))", self.base + n, 11)
+            value = f"(call $log {at(a)})"
         elif op == "fill_metadata":
             value = at(a, "(i32.const 0)")
         elif op == "slice_first":
@@ -515,6 +524,31 @@ class Region:
                 code.append(self.reduction(n, args[0]))
             elif op in ("rms", "mapped_rms", "softmax_axis", "log_softmax_axis"):
                 code.append(self.normalize(n, args))
+            elif op == "scatter_rows":
+                # Repeated gather indices must add to the same adjoint.
+                _, indices, updates = args
+                x = self.nodes[n]
+                tail = prod(x.shape[1:])
+                row = self.get(indices, f"(i32.div_u {I} (i32.const {tail}))")
+                dest = stride(f"(i32.wrap_i64 {row})", tail, axis(I, 1, tail))
+                check = fail(
+                    f"(i64.ge_u {row} (i64.const {x.shape[0]}))", self.base + n, 3
+                )
+                code.append(
+                    f"(memory.fill {self.pointer(n)} (i32.const 0) (i32.const {prod(x.shape) * 8}))"
+                )
+                code.append(
+                    loop(
+                        "i",
+                        prod(self.nodes[updates].shape),
+                        check
+                        + self.put(
+                            n,
+                            f"(f64.add {self.get(n, dest)} {self.get(updates)})",
+                            dest,
+                        ),
+                    )
+                )
             elif op == "attention":
                 code.append(self.attention(n, args))
             else:

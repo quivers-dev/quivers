@@ -28,6 +28,8 @@ class Prepared:
         Original computation, assignments and declaration site.
     roots, inputs, tree
         Formal parameter names and trees, flattened operands and verified plans.
+    mode
+        Evaluation or differentiation of the numerical plan.
     """
 
     name: str
@@ -36,9 +38,12 @@ class Prepared:
     roots: tuple[tuple[str, _Expr], ...]
     inputs: tuple[_Expr, ...]
     tree: TensorPlan | Decision
+    mode: str = "numerical"
 
 
-def prepare(module: QiecModule, requests: Sequence[Export]) -> tuple[Prepared, ...]:
+def prepare(
+    module: QiecModule, requests: Sequence[Export]
+) -> tuple[Prepared | Export, ...]:
     """Reuse a single specialization and discharge projection across aliases.
 
     Parameters
@@ -49,7 +54,7 @@ def prepare(module: QiecModule, requests: Sequence[Export]) -> tuple[Prepared, .
     Returns
     -------
     tuple
-        Prepared entries in request order. Aliases share object identity.
+        Numerical entries and residual requests in their original order.
 
     Raises
     ------
@@ -65,6 +70,9 @@ def prepare(module: QiecModule, requests: Sequence[Export]) -> tuple[Prepared, .
         c = functions.get(spec.name)
         if c is None:
             raise TensorCompileError(f"unknown computation {spec.name!r}")
+        if spec.mode not in ("auto", "vjp"):
+            results.append(spec)
+            continue
         try:
             if c.type.effects.entries or c.type.effects.tail is not None:
                 raise TensorCompileError("residual effect row needs a runtime")
@@ -116,6 +124,9 @@ def prepare(module: QiecModule, requests: Sequence[Export]) -> tuple[Prepared, .
             )
             results.append(cache[key])
         except TensorCompileError as exc:
+            if spec.mode == "auto":
+                results.append(spec)
+                continue
             where = f"{c.origin.module}:{c.origin.line or '?'}"
             raise TensorCompileError(
                 f"{spec.alias or spec.name} ({spec.name}, {where}): {exc}"

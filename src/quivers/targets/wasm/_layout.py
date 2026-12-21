@@ -7,6 +7,7 @@ from math import prod
 from collections.abc import Iterator
 
 from quivers.qiec._tensor_plan import (
+    Element,
     Instruction,
     Shape,
     TensorCompileError,
@@ -54,7 +55,7 @@ class Leaf:
     """
 
     path: tuple[str, ...]
-    kind: str
+    kind: Element
     shape: Shape
     offset: int
     size: int
@@ -99,6 +100,8 @@ class Frame:
         for path, x in items:
             if len(leaves) >= MAX_NODES or len(x.shape) > 32:
                 raise TensorCompileError("excessive number of leaves or axes")
+            if x.kind == "record":
+                raise TensorCompileError("unflattened frame product")
             size = prod(x.shape) * WIDTH[x.kind]
             leaves.append(Leaf(path, x.kind, x.shape, offset, size))
             offset = aligned(offset + size)
