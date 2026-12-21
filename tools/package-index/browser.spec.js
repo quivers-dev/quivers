@@ -103,6 +103,10 @@ for (const width of [1280, 375]) test(`draw direct dependencies between neighbor
         await expect(center).toHaveAccessibleName("ccg 0.2.0");
         await expect.poll(() => page.evaluate(() => window.graphTraversal.animated)).toBe(true);
         await expectAnchor();
+        // Reproduce the docs theme saving only scroll coordinates, before
+        // the new heading finished laying out. Keep the graph in view even
+        // if the saved page offset is one line out of date.
+        await page.evaluate(() => history.replaceState({ x: window.scrollX, y: window.scrollY - 31 }, ""));
         await page.goBack();
         await expect(center).toHaveAccessibleName("grammar 0.2.0");
         await expectAnchor();

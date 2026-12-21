@@ -1424,8 +1424,12 @@ export function mount(root, { oauth = () => import("./oauth.js").then(module => 
     root.addEventListener("quivers:history", event => {
         if (location.pathname !== pathname) return;
         event.preventDefault();
-        show({ top: event.detail?.y ?? (location.hash ? undefined : 0), graphTop: event.detail?.graphTop,
-            graph: graphPosition(currentPlot(), new URL(location.href)) });
+        // Material may replace the history state with just {x, y} after
+        // scrolling. On a traversal within a graph, keep its current viewport
+        // anchor in that case. The heading can change height between nodes.
+        const graph = graphPosition(currentPlot(), new URL(location.href));
+        show({ top: event.detail?.y ?? (location.hash ? undefined : 0),
+            graphTop: event.detail?.graphTop ?? graph?.top, graph });
     }, { signal: controller.signal });
     const account = indexAccount({ root, registry: client, load: oauth, publisherRoute, packageRoute: route, navigate, signal,
         changed: target => {
