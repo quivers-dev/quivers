@@ -7,8 +7,8 @@ the reference machine, and every transpile target see a single, fully
 qualified program.
 
 A module reached only through ``meta import`` serves the meta phase: its
-computations, families, and index sorts enter the flat program as meta
-declarations and its other declarations do not enter it.
+computations, families, index sorts, and meta declarations enter the flat
+program as meta declarations and its other declarations do not enter it.
 
 A declaration of the root module keeps its name; a declaration of any
 other module is named by the module and its name, ``syntax.lambda:Term``
@@ -597,18 +597,9 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
             if not is_root and isinstance(statement, ExportDecl):
                 continue
             if identity in phase_one:
-                if isinstance(
-                    statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
-                ):
-                    statements.append(
-                        hygiene.apply(
-                            MetaDecl(
-                                declaration=statement,
-                                line=statement.line,
-                                col=statement.col,
-                            )
-                        )
-                    )
+                meta = _meta_declaration(statement)
+                if meta is not None:
+                    statements.append(hygiene.apply(meta))
                 continue
             statements.append(hygiene.apply(statement))
         if is_root:
@@ -625,6 +616,32 @@ def interpret(graph: ModuleGraph) -> FlatProgram:
         source_map=SourceMap(spans=tuple(spans)),
         interfaces=tuple(graph.checked[identity].interface for identity in graph.order),
     )
+
+
+def _meta_declaration(statement: Statement) -> MetaDecl | None:
+    """The meta declaration a statement of a meta-only module contributes.
+
+    A meta-only module serves the meta phase of the modules that reach it.
+    Its computations, families, and index sorts become meta declarations,
+    and the declarations it already writes as ``meta`` stay meta
+    declarations. Its other statements have no meta-phase meaning.
+
+    Parameters
+    ----------
+    statement : Statement
+        A statement of a module reached only through meta imports.
+
+    Returns
+    -------
+    MetaDecl or None
+        The meta declaration, or ``None`` for a statement that does not
+        enter the meta phase.
+    """
+    if isinstance(statement, MetaDecl):
+        return statement
+    if isinstance(statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl):
+        return MetaDecl(declaration=statement, line=statement.line, col=statement.col)
+    return None
 
 
 def _assemble(
@@ -644,18 +661,9 @@ def _assemble(
         hygiene = _Hygiene(graph, identity, 0, names)
         for statement in emitted:
             if identity in phase_one:
-                if isinstance(
-                    statement, QiecComputationDecl | QiecFamilyDecl | QiecIndexDecl
-                ):
-                    statements.append(
-                        hygiene.apply(
-                            MetaDecl(
-                                declaration=statement,
-                                line=statement.line,
-                                col=statement.col,
-                            )
-                        )
-                    )
+                meta = _meta_declaration(statement)
+                if meta is not None:
+                    statements.append(hygiene.apply(meta))
                 continue
             statements.append(hygiene.apply(statement))
     return statements

@@ -210,6 +210,28 @@ export define probe() : Int !{} =
     assert as_int(program.run("probe").value) == 5
 
 
+@pytest.mark.parametrize(
+    "handler", [MARKER, MARKER.replace("export define", "export meta define")]
+)
+def test_a_meta_imported_module_serves_its_computations_and_meta_declarations(
+    handler: str,
+) -> None:
+    source = """meta import tools.marker (Marker)
+
+family Tree : Type
+    constructor Leaf : Tree
+
+deriving (Marker) for Tree
+
+define probe() : Int !{} =
+    marked()
+"""
+    program = loads(source, modules={"tools.marker": handler})
+    assert as_int(program.run("probe").value) == 5
+    assert program.qiec is not None
+    assert not any("Marker" in item.name for item in program.qiec.computations)
+
+
 def test_an_unknown_class_in_an_imported_module_is_refused_by_its_spelling() -> None:
     derived = """family Tree : Type
     constructor Leaf : Tree
