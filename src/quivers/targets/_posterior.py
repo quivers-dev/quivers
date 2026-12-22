@@ -23,6 +23,7 @@ from quivers.qiec.program_runtime import (
     CONDITION_HANDLER,
     DRAW_HANDLER,
 )
+from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.numbers import static_shape, number_kind
 
 from .artifact import Export
@@ -69,7 +70,8 @@ def _specialize(module: QiecModule, spec: Export) -> Posterior:
         raise TensorCompileError("dynamic decisions in a scored region") from None
 
 
-def _lower_program(module: QiecModule, spec: Export) -> Posterior:
+def program_body(module: QiecModule, spec: Export):
+    """Check the canonical program handlers and specialize the entry once."""
     draw = spec.mode in ("sample", "pathwise")
     try:
         entry = program_entry(module, spec.name)
@@ -101,8 +103,9 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
     formals, body = _instantiate_computation(f, current.static_arguments)
     if ps != formals or current.arguments != tuple(t.Var(local=p) for p in ps):
         raise TensorCompileError("unexpected wrapper argument projection")
-    env, inputs, _, _ = flatten_inputs(ps, scalar_reals=True)
-    roots = {p.name: x for p, x in env.items()}
+    result = substitute_type(
+        f.type.result, instantiate_telescope(f.telescope, current.static_arguments)
+    )
     reserved = {
         "pathwise": {"noise"},
         "sample": {"seed"},
@@ -113,8 +116,51 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         "hmc": {"seed", "rate"},
         "svi": {"seed", "rate", "log_scale"},
     }
-    if set(roots) & ({"position"} | reserved.get(spec.mode, set())):
+    if {p.name for p in ps} & ({"position"} | reserved.get(spec.mode, set())):
         raise TensorCompileError("model input collides with inference settings")
+    return wrapped, entry, ps, body, result
+
+
+def sample_shape(binder, site, sites):
+    """Validate the replay key and return its static dimensions."""
+    if (
+        not isinstance(site, t.SiteValue)
+        or site.label in sites
+        or number_kind(binder.type) != "real"
+    ):
+        raise TensorCompileError("expected distinct real sites")
+    dims = static_shape(binder.type)
+    if dims is None or any(d <= 0 for d in dims):
+        raise TensorCompileError("expected a concrete sample plate")
+    return dims
+
+
+def draw_value(spec, site, distribution, parameters, param):
+    """Read a fixed position or transform the caller's base draw."""
+    draw = spec.mode in ("sample", "pathwise")
+    value = param
+    if draw and site.label not in spec.condition:
+        if (
+            distribution.name != "Normal"
+            or distribution.family != FAMILIES["Normal"].id
+        ):
+            raise TensorCompileError("use trace for non-Normal random draws")
+        value = _add(parameters["loc"], _mul(parameters["scale"], param))
+    return value
+
+
+def check_sites(spec, sites):
+    if set(spec.condition) - sites.keys():
+        raise TensorCompileError("condition names an unknown sample")
+    if not sites and spec.mode != "joint":
+        raise TensorCompileError("no continuous sites")
+
+
+def _lower_program(module: QiecModule, spec: Export) -> Posterior:
+    wrapped, entry, ps, body, result_type = program_body(module, spec)
+    draw = spec.mode in ("sample", "pathwise")
+    env, inputs, _, _ = flatten_inputs(ps, scalar_reals=True)
+    roots = {p.name: x for p, x in env.items()}
     lower = Scoring(wrapped)
     sites = {}
     draws = {}
@@ -131,35 +177,17 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         if r.instance == entry.random_instance and r.operation == RANDOM_SAMPLE:
             site, distribution = r.arguments
             parameters = lower.parameters(distribution, env)
-            if (
-                not isinstance(site, t.SiteValue)
-                or site.label in sites
-                or number_kind(binder.type) != "real"
-            ):
-                raise TensorCompileError("expected distinct real sites")
-            dims = static_shape(binder.type)
-            if dims is None or any(d <= 0 for d in dims):
-                raise TensorCompileError("expected a concrete sample plate")
+            dims = sample_shape(binder, site, sites)
             param = _Expr("parameter", dims)
             sites[site.label] = param
-            value = param
-            if draw and site.label not in spec.condition:
-                if (
-                    distribution.name != "Normal"
-                    or distribution.family != FAMILIES["Normal"].id
-                ):
-                    raise TensorCompileError("use trace for non-Normal random draws")
-                value = _add(parameters["loc"], _mul(parameters["scale"], param))
+            value = draw_value(spec, site, distribution, parameters, param)
             draws[site.label] = env[binder] = value
             score = _add(score, lower.density(distribution, parameters, value, dims))
         elif r.instance == entry.score_instance and r.operation == SCORE_ADD:
             score = _add(score, lower.weight(r.arguments[0], env))
         else:
             raise TensorCompileError(f"unsupported request at {r.origin.origin}")
-    if set(spec.condition) - sites.keys():
-        raise TensorCompileError("condition names an unknown sample")
-    if not sites and spec.mode != "joint":
-        raise TensorCompileError("no continuous sites")
+    check_sites(spec, sites)
     if sites:
         roots["noise" if spec.mode == "pathwise" else "position"] = _record(sites)
         inputs = (*inputs, *sites.values())
@@ -176,11 +204,7 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
     if draw:
         fields["position"] = _record(draws)
     if spec.mode == "pathwise":
-        if (
-            result.shape
-            or result.op == "record"
-            or number_kind(f.type.result) != "real"
-        ):
+        if result.shape or result.op == "record" or number_kind(result_type) != "real":
             raise TensorCompileError("pathwise requires a scalar Real objective")
         params = {p.name: env[p] for p in ps if number_kind(p.type) == "real"}
         if not params:

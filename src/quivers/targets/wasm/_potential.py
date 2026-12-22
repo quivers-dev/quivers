@@ -20,7 +20,15 @@ def compile_potential(driver):
     module, spec = driver.module, driver.spec
     target = None
     if any(e.name == spec.name for e in module.entries):
-        model = posterior(module, spec)
+        try:
+            model = posterior(module, spec)
+        except TensorCompileError as original:
+            from ._replay import replay
+
+            try:
+                return replay(driver)
+            except TensorCompileError as exc:
+                raise TensorCompileError(f"{original}. Residual replay: {exc}") from exc
         frame = input_frame(model.roots, model.inputs)
         target = _Entry(frame, driver.imports)
         code = target.body(model.plan)

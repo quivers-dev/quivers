@@ -76,14 +76,17 @@ class Tape:
         f"(local ${name} i32)" for name in "shadow grad tape begin limit adj".split()
     )
 
-    def __init__(self, spec, frame, result, potential):
-        if (
-            len(result.leaves) != 1
-            or result.leaves[0].path
-            or result.leaves[0].kind != "real"
-        ):
+    def __init__(self, spec, frame, result, potential, *, objective=None):
+        if objective:
+            y = next(x for x in result.leaves if x.path == (objective,))
+            fields = list(result.leaves)
+        else:
+            if len(result.leaves) != 1 or result.leaves[0].path:
+                raise TensorCompileError("vjp expects one real result")
+            y = result.leaves[0]
+            fields = [replace(y, path=("log_joint" if potential else "value",))]
+        if y.kind != "real":
             raise TensorCompileError("vjp expects one real result")
-        y = result.leaves[0]
         if potential and y.shape:
             raise TensorCompileError("expected a scalar log density")
         if not potential and any(x.path[0] == "cotangent" for x in frame.leaves):
@@ -98,14 +101,18 @@ class Tape:
         )
         self.seed = None if potential else addr("in", frame.size)
         self.width = y.size
-        fields = [replace(y, path=("log_joint" if potential else "value",))]
+        self.seed_offset = y.offset
+        self.primal_size = result.size
         size = result.size
         self.slots = {}
         for x in frame.leaves:
-            if x.kind != "real" or (potential and x.path[0] != "position"):
+            if objective == "value":
+                if x.kind != "real" or x.path[0] == "noise":
+                    continue
+            elif x.kind != "real" or (potential and x.path[0] != "position"):
                 continue
             self.slots[x.path] = addr("grad", size)
-            path = x.path[1:] if potential else x.path
+            path = x.path[1:] if potential and objective != "value" else x.path
             fields.append(replace(x, path=("gradient", *path), offset=size))
             size = aligned(size + x.size)
         if not self.slots:
@@ -115,12 +122,12 @@ class Tape:
         self.init = ""
         self.blocks = []
 
-    def bind(self, name, layout, offset):
+    def bind(self, name, layout, offset, *, bank="mail", prefix=None):
         for x in layout.leaves:
             if x.kind == "real":
                 self.init += _point(
-                    addr("mail", offset + x.offset),
-                    self.slots.get((name, *x.path)),
+                    addr(bank, offset + x.offset),
+                    self.slots.get((*(prefix or (name,)), *x.path)),
                     x.size,
                 )
 
@@ -190,8 +197,10 @@ class Tape:
           (local.set $limit {addr("begin", self.capacity)})
           (memory.fill (local.get $grad) (i32.const 0) (i32.const {self.result.size}))
           {self.init}"""
-        commit = copy(addr("grad"), addr("mail"), self.width)
-        commit += _add_to(_shadow(addr("mail")), self.seed, self.width)
+        commit = copy(addr("grad"), addr("mail"), self.primal_size)
+        commit += _add_to(
+            _shadow(addr("mail", self.seed_offset)), self.seed, self.width
+        )
         if self.blocks:
             commit += f"""
               (block $finish (loop $back

@@ -511,11 +511,7 @@ class Machine:
         if self.spec.mode == "vjp" or (
             potential and len(result.leaves) == 1 and not result.leaves[0].path
         ):
-            from ._reverse import Tape
-
-            self.tape = Tape(self.spec, frame, result, potential)
-            self.locals += self.tape.locals
-            self.blocks[0] = _stack.pop(self.transfer)
+            self.differentiate(frame, result, potential)
         start = self.call(f, static)
         init = ""
         size = 0
@@ -524,6 +520,16 @@ class Machine:
             if self.tape is not None:
                 self.tape.bind(p.name, shape(p.type), size)
             size += self.width(p.type)
+        return self.assemble(frame, result, start, init)
+
+    def differentiate(self, frame, result, potential, *, objective=None):
+        from ._reverse import Tape
+
+        self.tape = Tape(self.spec, frame, result, potential, objective=objective)
+        self.locals += self.tape.locals
+        self.blocks[0] = _stack.pop(self.transfer)
+
+    def assemble(self, frame, result, start, init, collect=""):
         for pc, ident, op in self.requests:
             cases = "".join(
                 f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade, move=self.transfer)}))"
@@ -547,6 +553,6 @@ class Machine:
             self.spec.stack_bytes,
             self.spec.fuel,
             init,
-            commit,
+            collect + commit,
         )
         return frame, result, total, body

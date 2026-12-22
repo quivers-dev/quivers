@@ -282,8 +282,14 @@ RMS normalization, masked attention and immutable cache updates. A tabulation
 needs a recognized axis transformation. Each numerical region on a differentiable path needs a supported pullback.
 Derivatives treat branch decisions and loop counts as fixed.
 
-For joint scoring, the program needs a fixed sequence of real sites with static
-plates. Built-in scores cover Normal, Laplace, Cauchy, Gumbel, Bernoulli and
+Joint scoring requires a fixed sequence of real sample sites with static
+plates. The computation between two sites can make recursive calls and handle
+effects. For instance, changing the depth of a recursive predictor changes
+the tape and the likelihood while leaving the fields of `position` fixed.
+A program whose control flow changes which sites occur can use `trace` or
+`importance`.
+
+Built-in scores cover Normal, Laplace, Cauchy, Gumbel, Bernoulli and
 Categorical. Bernoulli and Categorical accept probabilities or logits. The
 `sample` and `pathwise` modes require Normal draws at unconditioned sites.
 
