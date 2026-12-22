@@ -56,7 +56,8 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers._family_schemas import PARAMETER_ALIASES, family_parameterizations
-from quivers.dsl.compiler._prelude import CompileError
+from quivers.continuous.inline import OPERATOR_FAMILIES
+from quivers.dsl.compiler._prelude import CompileError, _get_family_registry
 from quivers.dsl.let_expr_traversal import (
     map_let_expr,
     substitute_let_expr,
@@ -933,7 +934,8 @@ class _Lowering:
         Raises
         ------
         CallNotLowered
-            If the law is neither a construction nor a choice between laws.
+            If the law is neither a construction nor a choice between laws,
+            or it constructs a family the compiled runtime does not build.
         """
         if isinstance(value, ConditionalValue):
             value = self.choice(value)
@@ -941,6 +943,13 @@ class _Lowering:
             raise CallNotLowered(
                 f"draws from a law the compiled runtime holds as a "
                 f"{type(value).__name__}, which is not a family construction"
+            )
+        if value.name not in _get_family_registry() and value.name not in (
+            OPERATOR_FAMILIES
+        ):
+            raise CallNotLowered(
+                f"draws from a {value.name} law, a family the compiled "
+                "runtime has no construction for"
             )
         arguments: list[DrawArg] = []
         for parameter, argument in value.arguments:

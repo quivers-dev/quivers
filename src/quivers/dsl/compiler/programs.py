@@ -5048,6 +5048,7 @@ class _ProgramsMixin:
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
             or parameter_law
+            or decl.name in self._call_refusals
             or _uses_checked_tensors(
                 decl,
                 has_finite_arrow_type=self._has_finite_arrow_type,
@@ -5056,7 +5057,8 @@ class _ProgramsMixin:
                 ),
             )
         ):
-            # Named calls and marginal draws execute their checked computation.
+            # Named calls, marginal draws, and draws whose law the compiled
+            # runtime has no steps for execute their checked computation.
             self._bind_checked_program(decl, domain, codomain)
             return None
         bound_vars: dict[str, AnySpace | None] = {}
