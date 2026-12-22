@@ -38,7 +38,13 @@ Each argument of a constructor is one of:
 The binding arity is per argument, so `Let` binds `x` in its second argument only. Bound variable
 names are display names: terms are stored with [de Bruijn indices](https://en.wikipedia.org/wiki/De_Bruijn_index), so alpha-equivalent terms are
 equal. A constructor with no arguments is written `C : -> S`. The `sorts` block gives each sort the
-kind `object`, `data` (with an optional vocabulary `[vocab=["a", "b"]]`), or `index`.
+kind `object`, `data`, or `index`. A `data` sort may state the type of its values with
+`[type=Int]`, `[type=String]` or `[type=Real]`, and may close them with a vocabulary,
+`[vocab=["a", "b"]]`, or with both, `[type=Int, vocab=[0, 1, 2]]`. Without a stated type the
+values take the type of the vocabulary's literals, and `String` when there is no vocabulary. Every
+literal of the vocabulary must be a value of the stated type, and a value outside the vocabulary is
+refused: a literal where a program or a rule writes it, and any other value where it becomes a
+structural term.
 
 An argument of an `index` sort is a variable reference: its value is the de Bruijn index of a
 variable in scope whose sort is that index sort, bound by an argument such as `(h : Index).S`.
@@ -46,7 +52,9 @@ Shifting renumbers it like any variable, and substitution renames it: replacing 
 names by another variable gives it that variable's index. A term that is no variable cannot stand
 there, so a term whose index argument names a variable of an object sort is ill-sorted at it. A
 deduction gives an instantiation `P[t]` of such a body no instance. A plain number that no binder
-renames, such as a position in a list, is an argument of a `data` sort.
+renames, such as a position in a list, is an argument of a `data [type=Int]` sort: unlike an
+`index` argument it names no variable, so shifting, substitution and instantiation leave it as
+written.
 
 Terms of a syntax may also be written in user notation, `[| λx. x |]`, with binders by name; see
 [Notation and quotation](notation.md).
