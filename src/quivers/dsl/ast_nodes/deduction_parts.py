@@ -144,16 +144,16 @@ class DeductionItemConstructor(dx.Model):
     col: int = 0
 
 
-#: The field type of a data constructor's integer fields.
 INT_FIELD = "Int"
+"""The field type of a data constructor's integer fields."""
 
-#: The field type of a data constructor's string fields, and the key of an
-#: item slot that holds a string.
 TEXT_FIELD = "String"
+"""The field type of a data constructor's string fields, and the key of an
+item slot that holds a string."""
 
-#: The separator between a data type's key and a constructor's name in the
-#: label of the constructor's term; no identifier contains it.
 LABEL_SEPARATOR = "::"
+"""The separator between a data type's key and a constructor's name in the
+label of the constructor's term; no identifier contains it."""
 
 
 class DeductionDataConstructor(dx.Model):
