@@ -166,6 +166,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                 "tracked": {
                     path: checkout_files(build.ROOT, path)
                     for path in (
+                        ".",
                         "docs",
                         "README.md",
                         "grammars/qvr/vcs/.panproto/objects",

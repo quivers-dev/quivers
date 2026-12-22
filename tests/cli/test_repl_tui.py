@@ -25,8 +25,8 @@ direct regression tests here:
 
 from __future__ import annotations
 
-import asyncio
 import re
+import sys
 from pathlib import Path
 
 import pytest  # noqa: E402
@@ -39,6 +39,17 @@ LDA_PATH = "tests/fixtures/qvr/grouped_topic_mixture.qvr"
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+
+def _run(exercise):
+    """Let PyJS drive Textual on the worker's already running event loop."""
+    if sys.platform == "emscripten":
+        from pyjs import run_sync
+
+        return run_sync(exercise)
+    import asyncio
+
+    return asyncio.run(exercise)
 
 
 @pytest.fixture
@@ -408,7 +419,7 @@ def test_real_textual_app_executes_qiec_run_end_to_end(tmp_path: Path) -> None:
                 in str(status.render())
             )
 
-    asyncio.run(exercise())
+    _run(exercise())
 
 
 def test_real_textual_app_highlights_both_experiment_let_forms() -> None:
@@ -435,7 +446,7 @@ def test_real_textual_app_highlights_both_experiment_let_forms() -> None:
                 assert (4, 7, "keyword") in editor._highlights[row]  # noqa: SLF001
                 assert (8, 8 + len(binder), "variable") in editor._highlights[row]  # noqa: SLF001
 
-    asyncio.run(exercise())
+    _run(exercise())
 
 
 def test_real_textual_app_highlights_local_arrow_operators() -> None:
@@ -467,7 +478,7 @@ def test_real_textual_app_highlights_local_arrow_operators() -> None:
                 assert (column, column + len(symbol), role) in editor._highlights[row]  # noqa: SLF001
                 assert editor._theme.get_highlight(role) is not None  # noqa: SLF001
 
-    asyncio.run(exercise())
+    _run(exercise())
 
 
 def test_real_textual_app_exposes_reindexed_ccg_bindings() -> None:
@@ -567,7 +578,7 @@ def test_real_textual_app_exposes_reindexed_ccg_bindings() -> None:
             await pilot.press("tab")
             assert input_widget.text == ":info V1"
 
-    asyncio.run(exercise())
+    _run(exercise())
     assert forward_clause in session.info("Sem").body
 
 

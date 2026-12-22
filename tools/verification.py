@@ -347,8 +347,16 @@ class Suite:
             declaration = tomllib.load(stream)
         recorded = root / DURATIONS
         durations = json.loads(recorded.read_text()) if recorded.exists() else {}
-        listed = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True)
-        files = [path for path in listed.split("\0") if path and (root / path).exists()]
+        if sys.platform == "emscripten":
+            from tests._checkout import checkout_files
+
+            tracked = checkout_files(root, ".")
+        else:
+            listed = subprocess.check_output(
+                ["git", "ls-files", "-z"], cwd=root, text=True
+            )
+            tracked = listed.split("\0")
+        files = [path for path in tracked if path and (root / path).exists()]
         return cls(declaration, durations, files)
 
     def _tables(self, key: str) -> list[Table]:
