@@ -31,6 +31,7 @@ class Replay(Machine):
         pathwise = spec.mode == "pathwise"
         draw = pathwise or spec.mode == "sample"
         sites = {}
+        self.draws = {}
         self.requests_by_bind = {}
         current = body
         while isinstance(current, t.Bind):
@@ -146,6 +147,7 @@ class Replay(Machine):
         if sample:
             site, d = r.arguments
             parameters = lower.parameters(d, roots)
+            self.draws[site.label] = d.name
             value = roots[c.binder]
             draw = draw_value(self.spec, site, d, parameters, value)
             if draw is not value:
@@ -162,6 +164,7 @@ def replay(driver):
     wrapped, entry, ps, body, ty = program_body(driver.module, driver.spec)
     machine = Replay(wrapped, driver.spec, driver.symbol + "_replay", driver.imports)
     frame, result, space, code = machine.program(entry, ps, body, ty)
+    driver.families = machine.draws
     driver.origins = machine.origins
     driver.helpers.extend(machine.helpers)
     return frame, result, space, code, machine.locals

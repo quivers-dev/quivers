@@ -183,7 +183,7 @@ export above. The step count defaults to one and cannot exceed `fuel`.
 | `trace` | `seed` | One program value, log weight, event count, site indices, event values and final seed |
 | `importance` | `seed` | Program draws, log weights, normalized weights, event counts, starting seeds and final seed |
 | `sample` | `seed`, any conditioned sites | Program value, realized position, log joint and final seed |
-| `pathwise` | `noise` with a standard Normal variate per site component | Program value, position, log joint and gradient of the scalar return value with respect to real program arguments |
+| `pathwise` | `noise` with one base draw per site component | Program value, position, log joint and gradient of the scalar return value with respect to real program arguments |
 
 For posterior prediction, use `Export("p", mode="sample", condition=("b",))`
 and pass `position.b` from a posterior draw. The program reuses that value and
@@ -192,7 +192,8 @@ leaves no sites to draw. To generate a new outcome, include a sample site for it
 
 Seeds are integers from 1 through 2,147,483,646. Each uniform advances the state by
 multiplying by 48,271 modulo 2,147,483,647 and dividing the new state by the modulus.
-Each Normal variate uses two uniforms in the Box–Muller transform. Conditioned sites
+Normal and HalfNormal use two uniforms per variate in the Box–Muller transform.
+The remaining scalar continuous families use one. Conditioned sites
 consume none. A chain consumes one additional uniform per decision. For comparisons
 across engines, replay positions or pass noise explicitly. Math libraries may differ
 in rounding, and native PyTorch uses its own random number generator.
@@ -289,13 +290,20 @@ the tape and the likelihood while leaving the fields of `position` fixed.
 A program whose control flow changes which sites occur can use `trace` or
 `importance`.
 
-Built-in scores cover Normal, Laplace, Cauchy, Gumbel, Bernoulli and
-Categorical. Bernoulli and Categorical accept probabilities or logits. The
-`sample` and `pathwise` modes require Normal draws at unconditioned sites.
+For `pathwise`, each field of `noise` holds draws from the corresponding
+base distribution. The `sample` and `trace` drivers generate these draws from
+the seed. The table gives the value at a single site for a base draw $z$.
 
-The `trace` and `importance` modes handle open Random and Score instances even
-under data-dependent control. They can draw from the six families above and
-from HalfNormal, HalfCauchy, Uniform, Exponential and Logistic. A scalar real QVR distribution with
+| Family | Base | Value |
+|---|---|---|
+| Normal, Cauchy, Gumbel, Laplace, Logistic | Same family with location 0 and scale 1 | $\mu + \sigma z$ |
+| HalfNormal, HalfCauchy | Standard Normal or Cauchy, respectively | $\sigma \lvert z\rvert$ |
+| Exponential | Exponential with rate 1 | $z / \lambda$ |
+| Uniform | Uniform on $[0,1)$ | $a + (b-a) z$ |
+
+The scoring and tracing paths also handle Bernoulli and Categorical, with
+probabilities or logits. The `trace` and `importance` modes handle open Random
+and Score instances under data-dependent control. A scalar real QVR distribution with
 scalar real or positive parameters and no static binders can provide its own
 `sample` and `log_density` members if their bodies compile.
 

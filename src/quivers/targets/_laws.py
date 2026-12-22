@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import operator
 from functools import lru_cache
-from math import prod
+from math import prod, inf, log
 
 import torch.fx
 
@@ -45,6 +45,7 @@ def _normal(value, mean, scale):
 # Trace only the library's pure, pointwise formulas. FX proxies never receive
 # sample data, so a Python decision on a parameter cannot specialize the graph.
 _FORMULAS = {
+    "Exponential": formulas._exponential,
     "Laplace": formulas._laplace,
     "Cauchy": formulas._cauchy,
     "Gumbel": formulas._gumbel,
@@ -163,6 +164,42 @@ class Scoring(_Product):
             )
         elif d.name == "Normal":
             logp = _normal(value, params["loc"], params["scale"])
+        elif d.name in ("HalfNormal", "HalfCauchy", "Exponential"):
+            zero = _literal(0.0)
+            if d.name == "Exponential":
+                density = _lower_formula(d.name, params, value)
+            else:
+                density = (
+                    _normal(value, zero, params["scale"])
+                    if d.name == "HalfNormal"
+                    else _lower_formula("Cauchy", dict(params, loc=zero), value)
+                )
+                density = _add(density, _literal(log(2.0)))
+            logp = choose(_op("gt_real", zero, value), _literal(-inf), density)
+        elif d.name == "Uniform":
+            low, high = params["low"], params["high"]
+            width = _op("sub_real", high, low)
+            norm = _Expr("positive_log", width.shape, (width,))
+            self.strict.append(norm)
+            density = _Expr("neg_real", width.shape, (norm,))
+            outside = _literal(-inf)
+            logp = choose(
+                _op("gt_real", low, value),
+                outside,
+                choose(_op("gt_real", high, value), density, outside),
+            )
+        elif d.name == "Logistic":
+            scale = params["scale"]
+            z = _op("div_real", _op("sub_real", value, params["loc"]), scale)
+            # The reference evaluator adds log-sigmoid at both z and -z.
+            cost = _add(
+                _Expr("positive_log", scale.shape, (scale,)),
+                _add(
+                    _Expr("softplus", z.shape, (z,)),
+                    _Expr("softplus", z.shape, (_Expr("neg_real", z.shape, (z,)),)),
+                ),
+            )
+            logp = _Expr("neg_real", cost.shape, (cost,))
         elif d.name in _FORMULAS:
             logp = _lower_formula(d.name, params, value)
         elif d.name == "Categorical":

@@ -27,7 +27,7 @@ from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.numbers import static_shape, number_kind
 
 from .artifact import Export
-from ._pullback import _add, _mul, _record, _gradient
+from ._pullback import _add, _mul, _op, _record, _gradient
 from ._laws import Scoring
 
 
@@ -38,7 +38,7 @@ class Posterior:
     roots: dict[str, _Expr]
     inputs: tuple[_Expr, ...]
     plan: TensorPlan
-    sites: dict[str, _Expr]
+    families: dict[str, str]
 
 
 def posterior(module: QiecModule, spec: Export) -> Posterior:
@@ -138,15 +138,22 @@ def sample_shape(binder, site, sites):
 def draw_value(spec, site, distribution, parameters, param):
     """Read a fixed position or transform the caller's base draw."""
     draw = spec.mode in ("sample", "pathwise")
-    value = param
-    if draw and site.label not in spec.condition:
-        if (
-            distribution.name != "Normal"
-            or distribution.family != FAMILIES["Normal"].id
-        ):
-            raise TensorCompileError("use trace for non-Normal random draws")
-        value = _add(parameters["loc"], _mul(parameters["scale"], param))
-    return value
+    if not draw or site.label in spec.condition:
+        return param
+    name = distribution.name
+    if name not in FAMILIES or distribution.family != FAMILIES[name].id:
+        raise TensorCompileError("use trace for a declared sampler")
+    if name == "Uniform":
+        width = _op("sub_real", parameters["high"], parameters["low"])
+        return _add(parameters["low"], _mul(width, param))
+    if name == "Exponential":
+        return _op("div_real", param, parameters["rate"])
+    if name in ("HalfNormal", "HalfCauchy"):
+        scaled = _mul(parameters["scale"], param)
+        return _Expr("abs", scaled.shape, (scaled,))
+    if name in ("Normal", "Gumbel", "Laplace", "Logistic", "Cauchy"):
+        return _add(parameters["loc"], _mul(parameters["scale"], param))
+    raise TensorCompileError(f"unsupported base draw for {name}")
 
 
 def check_sites(spec, sites):
@@ -163,6 +170,7 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
     roots = {p.name: x for p, x in env.items()}
     lower = Scoring(wrapped)
     sites = {}
+    families = {}
     draws = {}
     score = _literal(0.0)
 
@@ -180,6 +188,7 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
             dims = sample_shape(binder, site, sites)
             param = _Expr("parameter", dims)
             sites[site.label] = param
+            families[site.label] = distribution.name
             value = draw_value(spec, site, distribution, parameters, param)
             draws[site.label] = env[binder] = value
             score = _add(score, lower.density(distribution, parameters, value, dims))
@@ -216,5 +225,5 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         roots,
         inputs,
         build_plan(inputs, _record(fields), strict=tuple(lower.strict)),
-        sites,
+        families,
     )

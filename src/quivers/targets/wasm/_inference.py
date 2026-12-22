@@ -27,6 +27,36 @@ def gaussian() -> str:
                          (call $cos (f64.mul (f64.const 6.283185307179586) {uniform()})))"""
 
 
+def standard_noise(family, imports):
+    """Emit the same parameter-free draw for tracing and posterior prediction."""
+    u = uniform()
+    before = ""
+    if family == "Uniform":
+        return before, u
+    if family == "Exponential":
+        imports.add("log")
+        return before, f"(f64.neg (call $log {u}))"
+    if family in ("Normal", "HalfNormal"):
+        imports.update(("log", "cos"))
+        z = gaussian()
+    elif family in ("Cauchy", "HalfCauchy"):
+        imports.add("tan")
+        z = f"(call $tan (f64.mul (f64.const 3.141592653589793) (f64.sub {u} (f64.const 0.5))))"
+    elif family in ("Gumbel", "Laplace", "Logistic"):
+        imports.add("log")
+        before = f"(local.set $acc {u})"
+        a = "(local.get $acc)"
+        if family == "Gumbel":
+            z = f"(f64.neg (call $log (f64.neg (call $log {a}))))"
+        elif family == "Logistic":
+            z = f"(call $log (f64.div {a} (f64.sub (f64.const 1) {a})))"
+        else:
+            z = f"(if (result f64) (f64.lt {a} (f64.const 0.5)) (then (call $log (f64.mul (f64.const 2) {a}))) (else (f64.neg (call $log (f64.mul (f64.const 2) (f64.sub (f64.const 1) {a}))))))"
+    else:
+        raise TensorCompileError(f"unsupported sampler {family}")
+    return before, z
+
+
 def index(frame: Frame, name: str):
     return {x.path: addr(name, x.offset) for x in frame.leaves}
 
@@ -50,6 +80,7 @@ class Driver:
         self.helpers = []
         self.origins: list[str] = []
         self.events: list[dict] = []
+        self.families: dict[str, str] = {}
 
     def build(self):
         from ._module import function
@@ -89,7 +120,7 @@ class Driver:
             output.extend(position)
             output.append((("log_joint",), scalar))
         if mode in ("chain", "sample", "hmc", "search", "svi"):
-            if len(self.spec.condition) < len(position):
+            if mode != "sample":
                 self.imports.update(("log", "cos"))
             settings.append((("seed",), seed))
             output.append((("seed",), seed))
@@ -160,11 +191,14 @@ class Driver:
              (if (i64.ge_u (i64.sub (local.get $seed) (i64.const 1)) (i64.const 2147483646))
                  (then (return (i32.const 13))))"""
         if mode == "sample":
-            code += "".join(
-                loop("j", prod(v.shape), f"(f64.store {element(args[k])} {gaussian()})")
-                for k, v in position
-                if k[1] not in self.spec.condition
-            )
+            for k, v in position:
+                if k[1] not in self.spec.condition:
+                    before, z = standard_noise(self.families[k[1]], self.imports)
+                    code += loop(
+                        "j",
+                        prod(v.shape),
+                        before + f"(f64.store {element(args[k])} {z})",
+                    )
             code += evaluate + "".join(
                 copy(staged[x.path], ret[x.path], x.size) for x in result.leaves
             )

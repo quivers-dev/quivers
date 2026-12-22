@@ -29,6 +29,7 @@ def compile_potential(driver):
                 return replay(driver)
             except TensorCompileError as exc:
                 raise TensorCompileError(f"{original}. Residual replay: {exc}") from exc
+        driver.families = model.families
         frame = input_frame(model.roots, model.inputs)
         target = _Entry(frame, driver.imports)
         code = target.body(model.plan)

@@ -18,7 +18,7 @@ from . import _stack
 from ._runtime import Machine, addr, copy
 from ._layout import Frame, aligned
 from ._kernels import I, broadcast, loop, stride
-from ._inference import gaussian, uniform, positive, real, index
+from ._inference import standard_noise, uniform, positive, real, index
 
 
 def offset(base, idx, width=8):
@@ -220,47 +220,22 @@ class Particle(Machine):
             value = f"(f64.convert_i32_u (i32.load8_u {dst}))"
         else:
             dst = offset(addr("mail"), I)
+            before, z = standard_noise(d.name, self.imports)
             if d.name == "Uniform":
                 scale = f"(f64.sub {args['high']} {args['low']})"
                 check = positive(scale)
-                sample = f"(f64.add {args['low']} (f64.mul {scale} {u}))"
+                sample = f"(f64.add {args['low']} (f64.mul {scale} {z}))"
             elif d.name == "Exponential":
-                self.imports.add("log")
                 check = positive(args["rate"])
-                sample = f"(f64.div (f64.neg (call $log {u})) {args['rate']})"
-            elif d.name in (
-                "Normal",
-                "Gumbel",
-                "Cauchy",
-                "Laplace",
-                "Logistic",
-                "HalfNormal",
-                "HalfCauchy",
-            ):
+                sample = f"(f64.div {z} {args['rate']})"
+            else:
                 check = positive(args["scale"])
-                if d.name in ("Normal", "HalfNormal"):
-                    self.imports.update(("log", "cos"))
-                    z = gaussian()
-                elif d.name in ("Cauchy", "HalfCauchy"):
-                    self.imports.add("tan")
-                    z = f"(call $tan (f64.mul (f64.const 3.141592653589793) (f64.sub {u} (f64.const 0.5))))"
-                else:
-                    self.imports.add("log")
-                    check += f"(local.set $acc {u})"
-                    a = "(local.get $acc)"
-                    if d.name == "Gumbel":
-                        z = f"(f64.neg (call $log (f64.neg (call $log {a}))))"
-                    elif d.name == "Logistic":
-                        z = f"(call $log (f64.div {a} (f64.sub (f64.const 1) {a})))"
-                    else:
-                        z = f"(if (result f64) (f64.lt {a} (f64.const 0.5)) (then (call $log (f64.mul (f64.const 2) {a}))) (else (f64.neg (call $log (f64.mul (f64.const 2) (f64.sub (f64.const 1) {a}))))))"
                 scaled = f"(f64.mul {args['scale']} {z})"
                 if d.name in ("HalfNormal", "HalfCauchy"):
                     sample = f"(f64.abs {scaled})"
                 else:
                     sample = f"(f64.add {args['loc']} {scaled})"
-            else:
-                raise TensorCompileError(f"unsupported sampler {d.name}")
+            check += before
             draw = f"(f64.store {dst} {sample})"
             value = real(dst)
         return (
