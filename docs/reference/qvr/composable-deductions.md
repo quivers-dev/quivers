@@ -716,8 +716,10 @@ unknown (`name-unknown`). Each call `category(CCG, item)` is specialized at the 
 deduction that does not extend `S`, a module passed instead of a deduction, and a deduction that
 types a core constructor's slots otherwise are refused (`signature-mismatch`).
 
-A constructor's slots are typed as `S`'s own rules type them. A slot they fill with a numeral (or
-a variable shared with such a slot) is `Int`; a slot they fill with an atom or an application, a
+A constructor's slots are typed as `S`'s own rules type them. A slot that holds data, such as the
+slot of `constructor hyp : Formula -> Item` or a slot the rules fill with a `Formula`, holds that
+type in every extension and in the skolem. A slot they fill with a numeral (or a variable shared
+with such a slot) is `Int`; a slot they fill with an atom or an application, a
 binder's bound variable, and any slot a variable connects to one, is an item; every other slot
 belongs to an *open class*, the slots a shared variable connects, whose sort each extension fixes.
 `span`'s first two slots are such a class in `CCGCore`: positions (`Int`) in a deduction reading a

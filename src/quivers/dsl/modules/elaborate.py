@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Literal, TypeAlias
 
 import didactic.api as dx
@@ -46,6 +46,8 @@ from quivers.dsl.ast_nodes import (
     QiecFamilyConstructor,
     DeductionDecl,
     DeductionExtension,
+    DataSlot,
+    DeductionItemConstructor,
     DeductionSignatureDecl,
     Module,
     QiecUserIndexSort,
@@ -79,10 +81,12 @@ from quivers.dsl.ast_nodes import (
     QiecIndexName,
     QiecStaticArgument,
     QiecTypeApplication,
+    TEXT_FIELD,
     QiecTypeExpr,
     QiecTypeName,
     QiecIndexDecl,
     Statement,
+    SyntaxDecl,
     CallStep,
     MarginalizeStep,
     MorphismParam,
@@ -104,7 +108,13 @@ from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.dsl.ast_nodes.experiments import ExperimentDecl
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
-from quivers.dsl.deduction_reification import open_atoms, slot_classes, slot_sorts
+from quivers.dsl.deduction_reification import (
+    is_fixed_sort,
+    open_atoms,
+    slot_classes,
+    slot_sorts,
+    sort_data_key,
+)
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.generic_uses import (
@@ -144,7 +154,7 @@ from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.parser.qiec import _walk_type
 from quivers.dsl.parser.scopes import FileNames, Region
 from quivers.dsl.parser.scopes import top_level_statements as top_level
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, split_member
 
 __all__: list[str] = []
 
@@ -2609,9 +2619,15 @@ class ModuleSystem:
                         declaration = self.declaration(symbol, "checking")
                         if declaration is not None:
                             sorts[binder.sort.name] = declaration
+        data = self._slot_data(
+            item
+            for part in (*parts, deduction)
+            if isinstance(part, DeductionSignatureDecl | DeductionDecl)
+            for item in part.item_constructors
+        )
         try:
             module = compose_deductions(
-                Module(statements=(*sorts.values(), *parts, deduction))
+                Module(statements=(*sorts.values(), *data, *parts, deduction))
             )
         except CompositionError as error:
             raise module_error(
@@ -2624,6 +2640,77 @@ class ModuleSystem:
         )
         self._composed_cache[identity] = composed
         return composed
+
+    def _slot_data(
+        self, constructors: Iterable[DeductionItemConstructor]
+    ) -> tuple[QiecFamilyDecl | SyntaxDecl, ...]:
+        """The declarations of the data that item constructors' slots hold.
+
+        A slot's type is a declared family or an object sort of a term
+        syntax, and the families its constructors' fields reach are data of
+        the slot too, so composing the constructors needs each of them as
+        the flat program declares it.
+
+        Parameters
+        ----------
+        constructors : Iterable[DeductionItemConstructor]
+            The item constructors, with flat names.
+
+        Returns
+        -------
+        tuple[QiecFamilyDecl | SyntaxDecl, ...]
+            The families and syntaxes their data slots reach, each once.
+        """
+        pending = [
+            name
+            for constructor in constructors
+            for slot in constructor.slots
+            if isinstance(slot, DataSlot)
+            for name in _qiec_type_names(slot.type)
+        ]
+        found: dict[str, QiecFamilyDecl | SyntaxDecl] = {}
+        seen: set[str] = set()
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            declaration = self._data_declaration(name)
+            if declaration is None or declaration.name in found:
+                continue
+            found[declaration.name] = declaration
+            if isinstance(declaration, QiecFamilyDecl):
+                pending.extend(_qiec_type_names(declaration))
+        return tuple(found.values())
+
+    def _data_declaration(self, name: str) -> QiecFamilyDecl | SyntaxDecl | None:
+        """The declaration of a type a data slot may name.
+
+        Parameters
+        ----------
+        name : str
+            A flat type name: a family, or a sort ``Sig.S`` of a syntax.
+
+        Returns
+        -------
+        QiecFamilyDecl | SyntaxDecl | None
+            The family, or the syntax declaring the sort; ``None`` for a
+            name that is neither, such as a type parameter, which the slot
+            check then refuses with the reason.
+        """
+        symbol = self._named.get(name)
+        if symbol is not None:
+            declaration = self.declaration(symbol, "checking")
+            if isinstance(declaration, QiecFamilyDecl | SyntaxDecl):
+                return declaration
+        parent = split_member(name)
+        if parent is None:
+            return None
+        symbol = self._named.get(parent[0])
+        if symbol is None:
+            return None
+        declaration = self.declaration(symbol, "checking")
+        return declaration if isinstance(declaration, SyntaxDecl) else None
 
     def deduction_signature_value(self, identity: NestedModule) -> SignatureValue:
         """The signature ``Deduction extends S`` of a deduction signature ``S``.
@@ -2766,12 +2853,20 @@ class ModuleSystem:
         family = flat_name(module, "Item")
         item = QiecTypeName(name=family)
         classes: dict[str, str] = {}
+        core = signature.identity
+        assert isinstance(core, NestedModule)
+        types = {data.key: data.type for data in self._composed(core).data}
 
-        def slot_type(sort: str) -> QiecTypeName:
+        def slot_type(sort: str) -> QiecTypeExpr:
             if sort == "int":
                 return QiecTypeName(name="Int")
             if sort == "item":
                 return item
+            key = sort_data_key(sort)
+            if key is not None:
+                return (
+                    QiecTypeName(name=TEXT_FIELD) if key == TEXT_FIELD else types[key]
+                )
             return QiecTypeName(name=classes.setdefault(sort, f"{family}#{sort}"))
 
         shapes = [
@@ -2871,7 +2966,7 @@ class ModuleSystem:
             actual = sorts.get(symbol.name, ())
             agrees = len(actual) == len(symbol.sorts)
             for given, required in zip(actual, symbol.sorts, strict=False):
-                if required in ("int", "item"):
+                if is_fixed_sort(required):
                     agrees = agrees and given == required
                 else:
                     agrees = agrees and fixed.setdefault(required, given) == given
@@ -3009,7 +3104,7 @@ class ModuleSystem:
             ):
                 agrees = (
                     given == sort
-                    if sort in ("int", "item")
+                    if is_fixed_sort(sort)
                     else fixed.setdefault(sort, given) == given
                 )
                 if agrees:
@@ -6614,3 +6709,28 @@ def _surface_environment(statement: Statement | TestDecl) -> dict[str, QiecTypeE
                 found.setdefault(binder.name, node.value.type_expr)
         stack.extend(ast_children(node))
     return found
+
+
+def _qiec_type_names(node: dx.Model) -> frozenset[str]:
+    """The type names a type expression or a declaration mentions.
+
+    Parameters
+    ----------
+    node : dx.Model
+        A type expression or a family declaration.
+
+    Returns
+    -------
+    frozenset[str]
+        Each named type and each applied type constructor.
+    """
+    found: set[str] = set()
+    stack: list[dx.Model] = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, QiecTypeName):
+            found.add(current.name)
+        elif isinstance(current, QiecTypeApplication):
+            found.add(current.constructor)
+        stack.extend(ast_children(current))
+    return frozenset(found)

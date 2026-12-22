@@ -70,6 +70,8 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes import (
     DeductionCore,
+    LABEL_SEPARATOR,
+    TEXT_FIELD,
     DeductionDecl,
     DerivingClass,
     DerivingDecl,
@@ -81,6 +83,7 @@ from quivers.dsl.ast_nodes import (
     ObjectExpr,
     QiecComputationDecl,
     QiecFamilyDecl,
+    QiecTypeExpr,
     QiecTypeName,
     Statement,
     TestDecl,
@@ -103,6 +106,91 @@ from quivers.qiec.names import (
 
 #: The generated family name each declaring placeholder stands for.
 _FAMILY = "__deduction_family"
+
+#: The prefix of the slot sort of a slot holding data, before the data
+#: type's key; a space occurs in no key and in no other sort.
+DATA_SORT = "data "
+
+
+def data_sort(key: str) -> str:
+    """The slot sort of a slot holding data of one type.
+
+    Parameters
+    ----------
+    key : str
+        The data type's key (`DeductionDataType.key`), or ``"String"``.
+
+    Returns
+    -------
+    str
+        ``data KEY``.
+    """
+    return DATA_SORT + key
+
+
+def sort_data_key(sort: str) -> str | None:
+    """The data type a slot sort holds.
+
+    Parameters
+    ----------
+    sort : str
+        A slot sort.
+
+    Returns
+    -------
+    str | None
+        The key of the data type, or ``None`` for a sort holding no data.
+    """
+    return sort.removeprefix(DATA_SORT) if sort.startswith(DATA_SORT) else None
+
+
+def is_fixed_sort(sort: str) -> bool:
+    """Whether a slot sort is fixed rather than an open class.
+
+    Parameters
+    ----------
+    sort : str
+        A slot sort (`slot_classes`).
+
+    Returns
+    -------
+    bool
+        ``True`` for ``int``, ``item`` and a data sort.
+    """
+    return sort in ("int", "item") or sort_data_key(sort) is not None
+
+
+def _is_label(symbol: str) -> bool:
+    """Whether a pattern head is the label of a data constructor.
+
+    Parameters
+    ----------
+    symbol : str
+        A pattern head.
+
+    Returns
+    -------
+    bool
+        ``True`` for ``KEY::NAME`` (`DeductionDataType.label`), which a
+        slot holding data holds and which is no item symbol.
+    """
+    return LABEL_SEPARATOR in symbol
+
+
+def _data_slots(decl: DeductionDecl) -> dict[tuple[str, int], str]:
+    """The slot sort of each slot of a deduction that holds data.
+
+    Parameters
+    ----------
+    decl : DeductionDecl
+        A composed deduction.
+
+    Returns
+    -------
+    dict[tuple[str, int], str]
+        The data sort (`data_sort`) by symbol and slot index.
+    """
+    return {(slot.symbol, slot.slot): data_sort(slot.key) for slot in decl.data_slots}
 
 
 class ReificationError(ValueError):
@@ -135,12 +223,13 @@ def _arities(decl: DeductionDecl) -> dict[str, int]:
     """
     arities: dict[str, int] = {atom: 0 for atom in decl.atoms}
     arities.update({binder: 0 for binder in decl.binders})
+    arities.update({item.name: len(item.slots) for item in decl.item_constructors})
     if decl.binders:
         arities[BOUND_SYMBOL] = 1
 
     def visit(expr: ObjectExpr) -> None:
         symbol = pattern_symbol(expr)
-        if symbol is None:
+        if symbol is None or _is_label(symbol):
             return
         arguments = pattern_arguments(expr)
         arities[symbol] = max(arities.get(symbol, 0), len(arguments))
@@ -204,8 +293,9 @@ def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     """Each symbol of a deduction and the sorts of its slots.
 
     A slot is ``Int`` where it holds a chart position (`position_slots`)
-    or a bound variable's number, and an item otherwise. This is the item
-    family the deduction's elaboration declares.
+    or a bound variable's number, the data sort of its type (`data_sort`)
+    where it holds data, and an item otherwise. This is the item family
+    the deduction's elaboration declares.
 
     Parameters
     ----------
@@ -215,10 +305,12 @@ def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     Returns
     -------
     dict[str, tuple[str, ...]]
-        ``"int"`` or ``"item"`` per slot, by symbol: atoms in declaration
-        order, then binders, then the bound-variable item.
+        ``"int"``, ``"item"`` or a data sort per slot, by symbol: atoms in
+        declaration order, then binders, item constructors and the
+        bound-variable item.
     """
     flags = position_slots(decl)
+    data = _data_slots(decl)
     sorts: dict[str, tuple[str, ...]] = {}
     for symbol, arity in _arities(decl).items():
         if symbol == BOUND_SYMBOL and decl.binders:
@@ -226,7 +318,10 @@ def slot_sorts(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
             continue
         marks = flags.get(symbol, [])
         sorts[symbol] = tuple(
-            "int" if position < len(marks) and marks[position] else "item"
+            data.get(
+                (symbol, position),
+                "int" if position < len(marks) and marks[position] else "item",
+            )
             for position in range(arity)
         )
     return sorts
@@ -243,6 +338,9 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
 
     * ``"int"`` when the signature's rules make it a position (a numeral
       fills it, or a variable shared with such a slot);
+    * the data sort of a type (`data_sort`) when the slot holds data,
+      which a declared item constructor's slot or the typing of the
+      signature's patterns decides (`DeductionDecl.data_slots`);
     * ``"item"`` when they fill it with an atom or an application (which
       no position slot holds), when it is a binder's bound variable, or
       when a variable connects it with such a slot;
@@ -276,8 +374,10 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
     def union(left: tuple[str, int], right: tuple[str, int]) -> None:
         parent[find(left)] = find(right)
 
-    forced: dict[tuple[str, int], str] = {}
+    forced: dict[tuple[str, int], str] = dict(_data_slots(decl))
     for symbol, marks in flags.items():
+        if _is_label(symbol):
+            continue
         for position, positional in enumerate(marks):
             if positional:
                 forced[(symbol, position)] = "int"
@@ -289,12 +389,16 @@ def slot_classes(decl: DeductionDecl) -> dict[str, tuple[str, ...]]:
 
         def visit(expr: ObjectExpr) -> None:
             symbol = pattern_symbol(expr)
-            if symbol is None:
+            if symbol is None or _is_label(symbol):
                 return
             for position, argument in enumerate(pattern_arguments(expr)):
                 slot = (symbol, position)
                 find(slot)
-                if isinstance(argument, TypeName) and argument.name not in atoms:
+                if (
+                    isinstance(argument, TypeName)
+                    and argument.name not in atoms
+                    and not _is_label(argument.name)
+                ):
                     if argument.name.isdigit():
                         forced[slot] = "int"
                     elif argument.name in variables:
@@ -565,7 +669,7 @@ def _instantiation(
     for symbol, classes in slot_classes(probe).items():
         given = sorts.get(symbol, ())
         for sort, required in zip(given, classes, strict=False):
-            if required in ("int", "item"):
+            if is_fixed_sort(required):
                 continue
             if assignment.setdefault(required, sort) != sort:
                 raise ReificationError(
@@ -638,14 +742,19 @@ def _family(
     """The core's item family at one instantiation, ``prefix.Item``.
 
     Its constructors, ``prefix.<atom>``, are typed as the extension types
-    them.
+    them: a slot holding data holds the data type.
     """
+    types = {data.key: data.type for data in deduction.data}
     family = member_name(prefix, "Item")
     spelling = _Spelling()
     spelled = spelling(family)
     lines = [f"family {_FAMILY} : Type"]
     for position, symbol in enumerate(_core_constructors(core, deduction)):
-        fields = ["Int" if sort == "int" else spelled for sort in sorts.get(symbol, ())]
+        # A data slot is parsed as Int and given its type below.
+        fields = [
+            spelled if sort == "item" or sort.startswith("slot") else "Int"
+            for sort in sorts.get(symbol, ())
+        ]
         signature = " * ".join(fields) + f" -> {spelled}" if fields else spelled
         lines.append(f"    constructor __c{position} : {signature}")
     (statement,) = _parse_statements(
@@ -654,13 +763,43 @@ def _family(
     assert isinstance(statement, QiecFamilyDecl)
     constructors = tuple(
         constructor.with_(
-            name=member_name(prefix, symbol), line=deduction.line, col=deduction.col
+            name=member_name(prefix, symbol),
+            arguments=tuple(
+                _data_type(sort, types) or argument
+                for argument, sort in zip(
+                    constructor.arguments, sorts.get(symbol, ()), strict=True
+                )
+            ),
+            line=deduction.line,
+            col=deduction.col,
         )
         for constructor, symbol in zip(
             statement.constructors, _core_constructors(core, deduction), strict=True
         )
     )
     return statement.with_(name=family, constructors=constructors)
+
+
+def _data_type(sort: str, types: Mapping[str, QiecTypeExpr]) -> QiecTypeExpr | None:
+    """The type of the data a slot sort holds.
+
+    Parameters
+    ----------
+    sort : str
+        A slot sort.
+    types : Mapping[str, QiecTypeExpr]
+        Each data type of the deduction by key.
+
+    Returns
+    -------
+    QiecTypeExpr | None
+        The data type, ``String`` for text, or ``None`` for a sort holding
+        no data.
+    """
+    key = sort_data_key(sort)
+    if key is None:
+        return None
+    return QiecTypeName(name=TEXT_FIELD) if key == TEXT_FIELD else types[key]
 
 
 def _inclusion(
@@ -687,7 +826,7 @@ def _inclusion(
         lines.append(f"        {source}({', '.join(names)}) =>")
         images: list[str] = []
         for position, sort in enumerate(fields):
-            if sort == "int":
+            if sort == "int" or sort_data_key(sort) is not None:
                 images.append(names[position])
                 continue
             lines.append(
