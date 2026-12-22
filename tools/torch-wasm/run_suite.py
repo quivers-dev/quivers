@@ -51,6 +51,10 @@ class Results:
 
 
 def run(args):
+    from tqdm import tqdm
+
+    # This CPython build runs on one worker thread.
+    tqdm.monitor_interval = 0
     options = json.loads(args)
     status = int(
         pytest.main(

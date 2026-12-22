@@ -54,7 +54,7 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
             host = PYODIDE if name.endswith(".whl") else FORGE
             deps[name] = (host + name, digest)
         needed.update(
-            """pytest iniconfig pluggy sortedcontainers attrs cattrs pygls
+            """pytest iniconfig pluggy hypothesis sortedcontainers attrs cattrs pygls
         lsprotocol jsonschema referencing jsonschema-specifications narwhals python-dateutil
         tzdata cloudpickle joblib threadpoolctl xarray pyro-api pyro-ppl opt-einsum tqdm
         requests certifi urllib3 idna lairs anyio bases dnspython h11 httpcore httpx markdown-it-py
@@ -72,7 +72,12 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
             deps[url.split("/")[-1]] = (url, source["hash"].removeprefix("sha256:"))
         if pkg["name"] in needed:
             needed.remove(pkg["name"])
-            (wheel,) = [w for w in pkg["wheels"] if w["url"].endswith("-none-any.whl")]
+            pure = [w for w in pkg["wheels"] if w["url"].endswith("-none-any.whl")]
+            (wheel,) = pure or [
+                w
+                for w in pkg["wheels"]
+                if w["url"].endswith("-cp314-cp314-pyemscripten_2026_0_wasm32.whl")
+            ]
             url = wheel["url"]
             deps[url.split("/")[-1]] = (url, wheel["hash"].removeprefix("sha256:"))
     if needed:

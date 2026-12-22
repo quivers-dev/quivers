@@ -55,6 +55,8 @@ python tools/torch-wasm/report.py --collect-only .venv/native.txt \
     .venv/collection.log .venv/collection.json
 ```
 
+The test archive uses the WebAssembly packages pinned in `test-lock.json` and the Python packages in `uv.lock`. Hypothesis ships a CPython 3.14 WebAssembly wheel in the repository lock. The archive also disables the background progress refresh in its copy of MNE. The final progress update, the permutation calculation and the comparison against Quivers all run in the worker.
+
 The launcher accepts pytest arguments after the two directories. With no arguments it runs the whole suite, including the slow tests. A single worker runs the tests in order. For a shorter run, pass individual files or pytest node IDs.
 
 ```sh

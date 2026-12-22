@@ -1,6 +1,7 @@
 """Prepare the existing test suite for the browser, separately from the application."""
 
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,40 @@ def add_gallery(bundle: tarfile.TarFile, gallery: Path) -> None:
                     bundle.add(file, str(source / name / rel), recursive=False)
 
 
+def _single_thread_progress(text: str) -> str:
+    """Keep MNE's progress counters and final refresh without a polling thread."""
+    # MNE 1.13.2 starts an updater even when progress output is disabled
+    # and n_jobs=1. Only change the copy unpacked for the browser.
+    for call in ("self._thread.start()", "self._thread.join()"):
+        line = f"        {call}\n"
+        if text.count(line) != 1:
+            raise ValueError(
+                "Review the MNE worker progress adapter after upgrading MNE"
+            )
+        text = text.replace(line, "")
+    return text
+
+
+def _add_wheel(bundle: tarfile.TarFile, path: Path) -> None:
+    """Stream each wheel into the worker filesystem without staging an unpacked copy."""
+    with zipfile.ZipFile(path) as wheel:
+        for member in wheel.infolist():
+            if member.is_dir():
+                continue
+            name = member.filename
+            if name.startswith("/") or ".." in Path(name).parts:
+                raise ValueError(f"Invalid path in {path}: {name}")
+            entry = tarfile.TarInfo(f"vendor/{name}")
+            entry.size = member.file_size
+            with wheel.open(member) as data:
+                if name == "mne/utils/progressbar.py":
+                    adapted = _single_thread_progress(data.read().decode()).encode()
+                    entry.size = len(adapted)
+                    bundle.addfile(entry, io.BytesIO(adapted))
+                else:
+                    bundle.addfile(entry, data)
+
+
 def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None:
     """Prepare a local test archive from the same checkout as the runtime."""
     out.mkdir(parents=True, exist_ok=True)
@@ -44,6 +79,7 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
     from tests._checkout import checkout_files
 
     urls = []
+    wheels = []
     os.environ.setdefault("EM_CACHE", str(cache.resolve() / "emscripten"))
     with tempfile.TemporaryDirectory() as tmp:
         for path in build.fetch(cache, offline, test=True):
@@ -69,13 +105,14 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
                     shutil.copyfile(lib, pkg / "_libipld.so")
                     shutil.copyfile(root / "LICENSE", pkg / "LICENSE")
             elif path.suffix == ".whl":
-                with zipfile.ZipFile(path) as z:
-                    z.extractall(tmp)
+                wheels.append(path)
             else:
                 urls.append(path.name)
                 shutil.copyfile(path, out / path.name)
         with tarfile.open(out / "suite.tar.gz", "w:gz", compresslevel=2) as bundle:
             bundle.add(tmp, "vendor")
+            for wheel in wheels:
+                _add_wheel(bundle, wheel)
             if gallery is not None:
                 add_gallery(bundle, gallery)
             paths = (
