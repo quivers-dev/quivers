@@ -26,14 +26,27 @@ class Quadratic(PotentialFn):
 
 
 @pytest.mark.parametrize(
-    "rate,warmup,depth", [(0.1, 0, 6), (0.25, 0, 2), (20.0, 0, 5), (0.15, 12, 5)]
+    "rate,warmup,depth,adaptation",
+    [
+        (0.1, 0, 6, "single"),
+        (0.25, 0, 2, "single"),
+        (20.0, 0, 5, "single"),
+        (0.15, 12, 5, "single"),
+        (0.1, 12, 5, "windowed"),
+        (0.2, 25, 5, "windowed"),
+    ],
 )
-def test_native_decisions(monkeypatch, rate, warmup, depth):
+def test_native_decisions(monkeypatch, rate, warmup, depth, adaptation):
     steps = 25
     engine = Engine(
         loads(SCORE).compile_wasm(
             Export(
-                "density", mode="nuts", warmup=warmup, steps=steps, max_tree_depth=depth
+                "density",
+                mode="nuts",
+                warmup=warmup,
+                steps=steps,
+                max_tree_depth=depth,
+                adaptation=adaptation,
             )
         )
     )
@@ -59,7 +72,7 @@ def test_native_decisions(monkeypatch, rate, warmup, depth):
         torch, "rand", lambda *a, **kw: torch.tensor(u(), dtype=torch.float64)
     )
     monkeypatch.setattr(torch, "randn", noise)
-    kernel = NUTSKernel(step_size=rate, max_tree_depth=depth)
+    kernel = NUTSKernel(step_size=rate, max_tree_depth=depth, adaptation=adaptation)
     model = _standard_normal_program(1)
     registry = LatentRegistry.from_model(model, set())
     z = torch.zeros(1, dtype=torch.float64)
@@ -87,10 +100,13 @@ def test_native_decisions(monkeypatch, rate, warmup, depth):
     assert actual["seed"].item() == seed
 
 
-def test_recursive_nuts():
+@pytest.mark.parametrize("adaptation", ["single", "windowed"])
+def test_recursive_nuts(adaptation):
     engine = Engine(
         loads(RECURSIVE).compile_wasm(
-            Export("density", mode="nuts", warmup=500, steps=10000)
+            Export(
+                "density", mode="nuts", warmup=500, steps=10000, adaptation=adaptation
+            )
         )
     )
     args = dict(position=dict(b=0.0), n=1, seed=17, rate=0.1)
@@ -111,6 +127,8 @@ def test_budget():
     engine = Engine(loads(SCORE).compile_wasm(Export("density", mode="nuts", fuel=1)))
     engine.call("density", ARGS, failure=6)
     for request in [
+        Export("density", mode="nuts", adaptation="windowed"),
+        Export("density", mode="nuts", adaptation="bad", warmup=100),
         Export("density", mode="nuts", max_tree_depth=0),
         Export("density", mode="nuts", warmup=-1),
         Export("density", mode="nuts", warmup=2, fuel=2),
@@ -146,3 +164,8 @@ def test_cli_warmup(tmp_path):
     assert main([*args, "--warmup", "posterior=12"]) == 0
     entry = json.loads(out.with_suffix(".json").read_text())["exports"]["posterior"]
     assert entry["warmup"] == 12
+    assert entry["adaptation"] == "single"
+    assert main([*args, "--windowed", "posterior"]) == 1
+    assert main([*args, "--warmup", "posterior=50", "--windowed", "posterior"]) == 0
+    entry = json.loads(out.with_suffix(".json").read_text())["exports"]["posterior"]
+    assert entry["adaptation"] == "windowed"

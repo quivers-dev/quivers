@@ -81,11 +81,15 @@ def _compile(args: Namespace) -> None:
         if name not in nuts or not count.isdecimal() or name in warmup:
             raise ValueError("--warmup requires NAME=COUNT once per NUTS export")
         warmup[name] = int(count)
+    windowed = set(args.windowed)
+    if windowed - warmup.keys():
+        raise ValueError("--windowed needs --warmup on the same NUTS export")
     requests = tuple(
         replace(
             req,
             unconstrained=(req.alias or req.name) in free,
             warmup=warmup.get(req.alias or req.name, 0),
+            adaptation="windowed" if (req.alias or req.name) in windowed else "single",
         )
         for req in requests
     )

@@ -10,7 +10,7 @@ from __future__ import annotations
 from math import prod
 from quivers.qiec._tensor_plan import Element, _Expr
 from quivers.inference.mcmc.adapt import DualAveraging, _covariance_weights
-from quivers.inference.mcmc.hmc import NUTSKernel
+from quivers.inference.mcmc.hmc import NUTSKernel, _STEP_SIZE_INIT_LOG_ACCEPT
 from ._runtime import addr, copy
 from ._layout import aligned
 from ._kernels import loop
@@ -20,7 +20,10 @@ from ._inference import element, real, gaussian, leapfrog, uniform
 LOCALS = "".join(
     f"(local ${name} {kind})"
     for kind, names in (
-        ("i32", "budget depth leaves count level node backward divergent iter"),
+        (
+            "i32",
+            "budget depth leaves count level node backward divergent iter start growing",
+        ),
         (
             "f64",
             "initial signed rate probability success left right distance proposal weight joint hbar mu m avg eta",
@@ -53,7 +56,34 @@ def _combine(left, right, choose_right):
         (then {choose_right}))"""
 
 
-def _adapt(spec, each, mean, m2, inv, position):
+def _restart(restore, momentum, joint, step):
+    """Reproduce the fresh-momentum bracketing in _HamiltonianKernel._initial_step_size."""
+    trial = f"""
+      (if (i32.eqz (local.get $budget)) (then (return (i32.const 6))))
+      (local.set $budget (i32.sub (local.get $budget) (i32.const 1)))
+      {restore}{momentum}{joint}
+      (local.set $initial (local.get $joint))
+      (local.set $signed (local.get $rate))
+      {step}{joint}
+      (local.set $delta (f64.sub (local.get $joint) (local.get $initial)))
+      (if (f64.ne (local.get $delta) (local.get $delta)) (then (local.set $delta (f64.const -inf))))"""
+    cutoff = f"(f64.const {_STEP_SIZE_INIT_LOG_ACCEPT})"
+    return f"""
+      {trial}
+      (local.set $growing (f64.gt (local.get $delta) {cutoff}))
+      (block $found (loop $bracket
+        {trial}
+        (br_if $found (select (f64.le (local.get $delta) {cutoff})
+                              (f64.ge (local.get $delta) {cutoff}) (local.get $growing)))
+        (local.set $rate (f64.mul (local.get $rate) (select (f64.const 2) (f64.const 0.5) (local.get $growing))))
+        (if (i32.or (f64.gt (local.get $rate) (f64.const 1e7)) (f64.eq (local.get $rate) (f64.const 0)))
+          (then (return (i32.const 26))))
+        (br $bracket)))
+      (local.set $mu (call $log (f64.mul (f64.const 10) (local.get $rate))))
+      (local.set $avg (f64.const 0))(local.set $hbar (f64.const 0))"""
+
+
+def _adapt(spec, each, mean, m2, inv, position, restart):
     if not spec.warmup:
         return ""
     config = DualAveraging(1.0, target_accept=spec.target_accept).state_dict()
@@ -68,18 +98,36 @@ def _adapt(spec, each, mean, m2, inv, position):
         (f64.store {a} (f64.add {real(a)} (f64.div (local.get $distance) (local.get $m))))
         (f64.store {b} (f64.add {real(b)} (f64.mul (local.get $distance) (f64.sub {x} {real(a)}))))"""
 
-    freeze = ""
-    if n >= 2:
-        shrink, jitter = _covariance_weights(n)
-        freeze = each(
-            lambda k: (
-                f"""(f64.store {element(inv[k])}
-        (f64.add (f64.const {jitter}) (f64.mul (f64.const {shrink}) (f64.div {real(element(m2[k]))} (f64.const {n - 1})))))"""
+    windows = NUTSKernel(adaptation=spec.adaptation).adaptation_windows(n)
+    metric = ""
+    for w in windows:
+        if not w.adapts_metric:
+            continue
+        size = w.stop - w.start
+        freeze = ""
+        if size >= 2:
+            shrink, jitter = _covariance_weights(size)
+            freeze = each(
+                lambda k: (
+                    f"""
+              (f64.store {element(inv[k])}
+                (f64.add (f64.const {jitter}) (f64.mul (f64.const {shrink}) (f64.div {real(element(m2[k]))} (f64.const {size - 1})))))
+              (f64.store {element(m2[k])} (f64.const 0))
+              (f64.store {element(mean[k])} (f64.const 0))"""
+                )
             )
-        )
+        metric += f"""
+          (if (i32.lt_u (i32.sub (local.get $iter) (i32.const {w.start})) (i32.const {size}))
+            (then
+              (local.set $m (f64.convert_i32_u (i32.sub (i32.add (local.get $iter) (i32.const 1)) (i32.const {w.start}))))
+              {each(update)}
+              (if (i32.eq (local.get $iter) (i32.const {w.stop - 1}))
+                (then {freeze} (local.set $start (i32.const {w.stop}))))))"""
+    reset = ""
+    if restart:
+        reset = f"""(if (i32.eq (local.get $start) (i32.add (local.get $iter) (i32.const 1))) (then {restart}))"""
     return f"""
-    (local.set $m (f64.convert_i32_u (i32.add (local.get $iter) (i32.const 1))))
-    {each(update)}
+    (local.set $m (f64.convert_i32_u (i32.sub (i32.add (local.get $iter) (i32.const 1)) (local.get $start))))
     (local.set $eta (f64.div (f64.const 1) (f64.add (local.get $m) (f64.const {config["t0"]}))))
     (local.set $hbar (f64.add
       (f64.mul (f64.sub (f64.const 1) (local.get $eta)) (local.get $hbar))
@@ -90,8 +138,9 @@ def _adapt(spec, each, mean, m2, inv, position):
     (local.set $avg (f64.add (f64.mul (local.get $eta) (local.get $rate))
        (f64.mul (f64.sub (f64.const 1) (local.get $eta)) (local.get $avg))))
     (if (i32.eq (local.get $iter) (i32.const {n - 1}))
-      (then {freeze} (local.set $rate (local.get $avg))))
-    (local.set $rate (call $exp (local.get $rate)))"""
+      (then (local.set $rate (local.get $avg))))
+    (local.set $rate (call $exp (local.get $rate)))
+    {metric}{reset}"""
 
 
 def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scratch):
@@ -270,13 +319,19 @@ def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scrat
             staged[k],
             size,
         )
-    adapt = _adapt(spec, each, mean, m2, inv, staged)
+    restart = (
+        _restart(move(args, staged) + evaluate, momentum, joint, step)
+        if spec.adaptation == "windowed"
+        else ""
+    )
+    adapt = _adapt(spec, each, mean, m2, inv, staged, restart)
     body = f"""
     (local.set $budget (i32.const {spec.fuel}))
     (local.set $rate {rate})
     (local.set $mu (call $log (f64.mul (f64.const 10) (local.get $rate))))
     (if (i32.eqz (f64.lt (f64.abs (local.get $previous)) (f64.const inf))) (then (return (i32.const 12))))
     {each(lambda k: f"(f64.store {element(inv[k])} (f64.const 1))(f64.store {element(mean[k])} (f64.const 0))(f64.store {element(m2[k])} (f64.const 0))")}
+    {restart}
     {loop("iter", spec.steps + spec.warmup, transition + f"(if (i32.lt_u (local.get $iter) (i32.const {spec.warmup})) (then {adapt}) (else {record}))")}
     (f64.store {staged["step_size",]} (local.get $rate))"""
     return body, scratch

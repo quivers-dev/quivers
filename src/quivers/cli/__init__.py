@@ -508,6 +508,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export [alias=]name[n=64,...][:mode[=steps]]. Repeat for multiple entries.",
     )
     compile_sub.add_argument(
+        "--windowed",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Use the native windowed adaptation schedule for this NUTS export.",
+    )
+    compile_sub.add_argument(
         "--warmup",
         action="append",
         default=[],

@@ -164,7 +164,13 @@ The No-U-Turn Sampler (NUTS) chooses the trajectory length on each transition.
 For instance, `Export("p", mode="nuts", warmup=500, steps=2000)` adapts the
 step size by dual averaging and estimates a diagonal inverse mass from the first
 500 positions. The sampler fixes both quantities before retaining 2,000 draws.
-This implements the native single warmup schedule. With the default of zero
+This is the native single warmup schedule. For the native windowed schedule,
+use `adaptation="windowed"` or `--warmup posterior=500 --windowed posterior`
+for an export named `posterior`. An initial search brackets a step size by
+drawing fresh momenta. At the end of each slow window the sampler installs a
+regularized diagonal metric, repeats the search and restarts dual averaging.
+Warmups shorter than 20 transitions have one fast window and retain unit mass.
+With the default of zero
 warmup iterations, the sampler uses unit mass and keeps the given step size.
 Use `max_tree_depth` to limit doubling (default 10) and `target_accept` to set
 the adaptation target (default 0.8). Every leapfrog step, including those
@@ -398,7 +404,7 @@ scalar real or positive parameters and no static binders can provide its own
 `sample` and `log_density` members if their bodies compile.
 
 The browser needs a precompiled module. Arbitrary Python providers, dense mass
-matrices and windowed adaptation are outside this interface. Compilation fails
+matrices and custom warmup schedules are outside this interface. Compilation fails
 if any requested entry cannot be implemented. There is no Python fallback in the browser.
 
 Use finite inputs and intermediate scores. Wasm reductions add terms in index order.

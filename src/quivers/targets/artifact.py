@@ -38,6 +38,8 @@ class Export:
     warmup, max_tree_depth, target_accept
         Discarded adaptation iterations, doubling limit and target acceptance
         probability for NUTS. Set warmup to zero to fix the step size.
+    adaptation
+        NUTS warmup schedule, either single or windowed.
     string_bytes
         Maximum encoded UTF-8 bytes per string in a residual computation.
     address_capacity
@@ -65,6 +67,7 @@ class Export:
     target_accept: float = 0.8
     address_capacity: int = 4096
     string_bytes: int = 4096
+    adaptation: str = "single"
 
 
 @dataclass(frozen=True, slots=True)

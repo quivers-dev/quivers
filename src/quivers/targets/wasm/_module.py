@@ -49,6 +49,7 @@ STATUS = {
     23: "no finite Gibbs conditional",
     24: "replay address or trace length mismatch",
     25: "replayed value outside sample support",
+    26: "step size initialization out of range",
 }
 
 
@@ -254,6 +255,8 @@ def compile_wasm(
         if (
             type(spec.warmup) is not int
             or spec.warmup < 0
+            or spec.adaptation not in ("single", "windowed")
+            or (spec.adaptation == "windowed" and not spec.warmup)
             or type(spec.max_tree_depth) is not int
             or not 1 <= spec.max_tree_depth <= 30
             or type(spec.target_accept) not in (int, float)
@@ -325,6 +328,7 @@ def compile_wasm(
                 spec.warmup,
                 spec.max_tree_depth,
                 spec.target_accept,
+                spec.adaptation,
                 spec.fuel,
                 spec.stack_bytes,
                 tuple(spec.condition),
@@ -481,6 +485,7 @@ def link(
                             **(
                                 dict(
                                     warmup=kernel.warmup,
+                                    adaptation=kernel.adaptation,
                                     max_tree_depth=kernel.max_tree_depth,
                                     target_accept=kernel.target_accept,
                                     fuel=kernel.fuel,
