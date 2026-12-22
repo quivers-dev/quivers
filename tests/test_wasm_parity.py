@@ -1,0 +1,80 @@
+"""The browser summary must account for the same tests as native CI."""
+
+import json
+from pathlib import Path
+import runpy
+import sys
+
+import pytest
+
+
+@pytest.fixture
+def runner(monkeypatch):
+    directory = Path(__file__).resolve().parents[1] / "tools/torch-wasm"
+    monkeypatch.syspath_prepend(str(directory))
+    monkeypatch.delitem(sys.modules, "report", raising=False)
+    try:
+        return runpy.run_path(str(directory / "ci.py"))
+    finally:
+        sys.modules.pop("report", None)
+
+
+def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
+    nodes = [f"tests/test_a.py::test_a[{i}]" for i in range(1801)]
+    other = ["tests/test_b.py::test_b"]
+    assert list(runner["batches"](nodes + other)) == [nodes, other]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "passed",
+        "declared skip",
+        "unexpected skip",
+        "missing job",
+        "missing exit",
+        "missing case",
+        "browser only",
+        "failed teardown",
+        "worker crash",
+        "duplicate",
+        "collection error",
+    ],
+)
+def test_incomplete_browser_runs_cannot_certify_parity(tmp_path, runner, condition):
+    case = "tests/test_a.py::test_a"
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"jobs": {"library": [case]}, "skips": ["no GPU"]}))
+
+    def save(index, events, status=0):
+        log = tmp_path / f"{index}-0.log"
+        log.write_text("".join("QVRTEST " + json.dumps(e) + "\n" for e in events))
+        data = runner["compare"]({case}, log)
+        data.update(job=index, status=status)
+        log.with_suffix(".json").write_text(json.dumps(data))
+
+    collection = [["count", 1], ["items", [case]]]
+    inventory = collection.copy()
+    if condition == "browser only":
+        inventory = [["count", 2], ["items", [case, "tests/test_b.py::test_b"]]]
+    if condition == "collection error":
+        inventory.append(["collection", "tests/test_b.py", "failed", "import error"])
+    save(0, [*inventory, ["exit", 0]])
+    events = [*collection, ["start", case]]
+    if "skip" in condition:
+        reason = "no GPU" if condition == "declared skip" else "unsupported"
+        events.append(["setup", case, "skipped", reason])
+    elif condition != "missing case":
+        events.append(["call", case, "passed", ""])
+    if condition == "failed teardown":
+        events.append(["teardown", case, "failed", "cleanup failed"])
+    if condition != "missing exit":
+        events.append(["exit", 0])
+    if condition != "missing job":
+        save(1, events, 137 if condition == "worker crash" else 0)
+    if condition == "duplicate":
+        (tmp_path / "1-1.json").write_bytes((tmp_path / "1-0.json").read_bytes())
+
+    assert runner["summarize"](plan, tmp_path) == (
+        condition in {"passed", "declared skip"}
+    )

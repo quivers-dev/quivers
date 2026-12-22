@@ -7,6 +7,7 @@ on:
       - "tools/torch-wasm/**"
       - "src/quivers/targets/wasm/**"
       - "tests/qiec/test_wasm*.py"
+      - "tests/test_wasm_parity.py"
   workflow_dispatch:
 
 permissions:
@@ -62,6 +63,16 @@ jobs:
           npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
           tools/package-index/node_modules/.bin/playwright install chromium
           node tools/torch-wasm/check.mjs "$RUNNER_TEMP/bundle/runtime"
+      # Check the complete collection here, before the execution jobs queue.
+      # The final job accounts for missing IDs alongside the individual results.
+      - name: Compare the full browser and native inventories
+        run: python tools/torch-wasm/ci.py run "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/collection" 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-results-0
+          path: ${{ runner.temp }}/collection/
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wasm-bundle

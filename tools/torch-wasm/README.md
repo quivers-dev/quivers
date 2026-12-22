@@ -23,7 +23,7 @@ The build checks the hashes in `lock.json` and the repository's `uv.lock`. After
 
 * [runtime.js](runtime.js) initializes pyjs, CPython, NumPy, LibTorch and PyTorch using the files in the build directory. A module worker can call `await loadQuivers()` and run trusted Python with the resulting runtime. Treat worker code and model packages as trusted application code.
 * [worker.js](worker.js) passes the program and observations as JSON arguments to [example.py](example.py). The latter calls the ordinary Quivers loader, scores a trace, fits an automatic normal guide with Adam and samples with the No-U-Turn Sampler. The example assumes the interface in [example.qvr](example.qvr), including a latent slope named `b` and two observations.
-* [build.py](build.py) compiles Quivers' grammar and C++ operators from the sources used by the native wheel. It also builds the locked Python BLAKE3 extension for CPython.
+* [build.py](build.py) compiles Quivers' grammar and C++ operators from the sources used by the native wheel. It also builds the Python extensions for BLAKE3 and ArcWeight from the sources pinned in `uv.lock`.
 * [panproto_build.py](panproto_build.py) compiles the parser registry and theory operations from Panproto's Rust crates and PyO3 bindings. The [v0.79.0 JavaScript API](https://github.com/panproto/panproto/blob/v0.79.0/crates/panproto-wasm/src/api/gat.rs) reports whether a morphism checks. [Quivers](../../src/quivers/gat/engine.py) also needs the witnesses for individual equations. The bridge registers the upstream Python operations that return those witnesses. Source selections in the build script depend on the pinned commit. Review them when upgrading Panproto.
 * Tree-sitter 0.26.13 selects its own C library for all targets starting with `wasm32-unknown`. That allocator grows linear memory without updating the JavaScript views in pyjs. The build changes the target check in a temporary copy of Tree-sitter's build script so the parser shares Emscripten's allocator with CPython. The Cargo registry and parser sources stay unchanged.
 
@@ -41,7 +41,15 @@ With Chrome installed, set `CHROME_CHANNEL=chrome` to use it instead. Run `pytho
 
 This build uses a prerelease Emscripten port of PyTorch. It does not include GPU execution, distributed workers, the full Panproto grammar catalogue or arbitrary native Python extensions. Applications that import additional QVR packages need to make them available in the worker filesystem. The checks cover a single chain and a small variational fit. They do not establish parity across all native inference methods, browsers or model sizes.
 
-## Run the repository tests in a browser
+## Run the suite on GitHub Actions
+
+The [WASM parity workflow](../../.github/workflows/wasm-parity.yml) builds the runtime once and runs the tests on hosted Linux runners. It starts on pull requests that change the workflow, browser tools, WASM target or its QIEC tests. Once the workflow is on the default branch, select **Run workflow** to test another revision. The runner fetches the gallery packages before collecting tests. Each test keeps the job that [the native planner](../verification.py) assigns it.
+
+A separate step in the build compares the complete sets of pytest IDs. Each subsequent job runs its assigned IDs in offline Chromium and records each test's outcome in a `wasm-results-*` artifact. The summary counts a test as passed only when its call succeeded and neither setup nor teardown failed or skipped. An interrupted job leaves its outstanding tests unresolved. The same [skip policy](../../.config/verification.toml) applies on both platforms. A missing external executable remains a failure.
+
+The build artifact expires after one day and the reports after three days. To inspect a failure, open the corresponding job and its report. The JSON files include pytest diagnostics and the logs retain the order of execution.
+
+## Reproduce a browser test locally
 
 Use one checkout for the native environment, browser build and test archive. The test archive includes the local tests and their fixtures, optional dependencies and a snapshot of the file lists that the grammar and documentation checks obtain from Git. Keep it local. The gallery examples use the lockfiles and extracted packages that Quivers prepares before the worker goes offline. Run the gallery command in a disposable checkout if you need to preserve existing example locks.
 

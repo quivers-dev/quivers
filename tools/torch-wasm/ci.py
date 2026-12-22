@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from report import compare
 
@@ -46,9 +46,7 @@ def plan(destination: Path) -> None:
         "skips": suite.patterns("skips", "reasons"),
     }
     (destination / "plan.json").write_text(json.dumps(manifest))
-    matrix = [{"index": 0, "name": "collection"}] + [
-        {"index": i, "name": name} for i, name in enumerate(sorted(jobs), 1)
-    ]
+    matrix = [{"index": i, "name": name} for i, name in enumerate(sorted(jobs), 1)]
     print(f"{len(nodes)} native tests in {len(jobs)} jobs")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print("matrix=" + json.dumps(matrix), file=output)
@@ -124,11 +122,22 @@ def run(bundle: Path, results: Path, index: int) -> None:
         )
         if report["exit"] is None:
             print(log.read_text()[-1500:])
+        for key in (
+            "collection_issues",
+            "missing",
+            "browser_only",
+            "failures",
+            "interrupted",
+        ):
+            if report[key]:
+                print(
+                    f"{key} ({len(report[key])}): {list(report[key])[:5]}", flush=True
+                )
     if not collect:
         selection.unlink()
 
 
-def summarize(plan_path: Path, results: Path) -> bool:
+def summarize(plan_path: Path, results: Path, only: int | None = None) -> bool:
     """Check each job and its expected IDs independently of the matrix status."""
     plan = json.loads(plan_path.read_bytes())
     jobs = list(plan["jobs"].items())
@@ -137,15 +146,19 @@ def summarize(plan_path: Path, results: Path) -> bool:
     for file in results.glob("*-*.json"):
         report = json.loads(file.read_bytes())
         reports[report["job"]].append(report)
-    success = True
+    expected = set(range(len(jobs) + 1)) if only is None else {only}
+    success = set(reports) == expected
+    failures = Counter()
     lines = [
         "| Job | Expected | Passed | Failed | Skipped | Unresolved | Complete |",
         "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for index, (name, nodes) in enumerate([("collection", all_nodes), *jobs]):
+        if index not in expected:
+            continue
         parts = reports[index]
         passed, failed, skipped = set(), set(), set()
-        ok = bool(parts)
+        ok = bool(parts) if index else len(parts) == 1
         for part in parts:
             ok &= (
                 part["complete_collection_log"]
@@ -177,11 +190,17 @@ def summarize(plan_path: Path, results: Path) -> bool:
         unresolved = set(nodes) - passed - failed - skipped
         if index:
             ok &= passed | failed | skipped == set(nodes)
+        failures.update(test_file(n) for n in failed)
         success &= ok
         pending = len(unresolved) if index else "—"
         lines.append(
             f"| {name} | {len(nodes)} | {len(passed)} | {len(failed)} | "
             f"{len(skipped)} | {pending} | {'yes' if ok else 'no'} |"
+        )
+    if failures:
+        lines.extend(["", "### Failures by test file", ""])
+        lines.extend(
+            f"- `{file}` ({count})" for file, count in failures.most_common(30)
         )
     print("\n".join(lines))
     return success
@@ -192,7 +211,12 @@ if __name__ == "__main__":
     if command == "plan":
         plan(Path(args[0]))
     elif command == "run":
-        run(Path(args[0]), Path(args[1]), int(args[2]))
+        bundle, results, index = Path(args[0]), Path(args[1]), int(args[2])
+        run(bundle, results, index)
+        # Collection discrepancies must fail the final gate while leaving
+        # the bundle available to diagnose the other tests.
+        if index:
+            sys.exit(not summarize(bundle / "plan.json", results, index))
     elif command == "summarize":
         sys.exit(not summarize(Path(args[0]), Path(args[1])))
     else:
