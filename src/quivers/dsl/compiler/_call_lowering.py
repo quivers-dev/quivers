@@ -944,8 +944,14 @@ class _Lowering:
                 f"draws from a law the compiled runtime holds as a "
                 f"{type(value).__name__}, which is not a family construction"
             )
-        if value.name not in _get_family_registry() and value.name not in (
-            OPERATOR_FAMILIES
+        # The compiled runtime constructs a built-in family it has a wrapper
+        # for, an operator family, and every family the module declares,
+        # which the compilation's family catalog builds.
+        declared = value.name in self.families and value.name not in FAMILIES
+        if (
+            value.name not in _get_family_registry()
+            and value.name not in OPERATOR_FAMILIES
+            and not declared
         ):
             raise CallNotLowered(
                 f"draws from a {value.name} law, a family the compiled "
@@ -1698,9 +1704,12 @@ class CallLowering:
         self.local_types = _local_types(module, program)
         module = first_order_module(module)
         self.module = module
+        # The module's families are those it was given and those it declares,
+        # as the kernel registry reads them.
         self.families = {
             **FAMILIES,
             **{item.name: item for item in module.distribution_families},
+            **{item.contract.name: item.contract for item in module.declared_families},
         }
         self.cards = cards
         self.occupied = occupied
