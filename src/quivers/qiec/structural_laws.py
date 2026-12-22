@@ -628,7 +628,11 @@ def _replaced(term: Term, position: tuple[int, ...], value: Term) -> Term:
 class StructuralQuotient:
     """Canonical members, matches and conversions modulo permutative laws.
 
-    The caches live as long as the quotient; one quotient serves one run.
+    The caches memoize functions of terms alone (canonical members,
+    decompositions, conversion paths, labelled classes), so they stay
+    valid for as long as the quotient lives; a compiled deduction keeps
+    one quotient for all its runs, and the caches grow with the distinct
+    terms those runs reach.
 
     Parameters
     ----------
@@ -675,6 +679,11 @@ class StructuralQuotient:
         self._canonical: dict[Term, Term] = {}
         self._decompositions: dict[Term, frozenset[tuple[str, tuple[Term, ...]]]] = {}
         self._paths: dict[Term, tuple[StructuralStep, ...]] = {}
+        self._labelled: dict[Term, Term] = {}
+        self._premises: dict[TermPattern, tuple[TermPattern, tuple[str, ...]]] = {}
+        self._ordered: dict[
+            Term, tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]
+        ] = {}
         self.largest_class = 0
 
     # -- images -------------------------------------------------------------
@@ -1029,10 +1038,7 @@ class StructuralQuotient:
             ):
                 yield extended, ("node", witnesses)
             return
-        for decomposition in sorted(
-            self.decompositions(term), key=lambda item: _order_key(self.build(*item))
-        ):
-            member = self.build(*decomposition)
+        for decomposition, member in self._ordered_members(term):
             assert isinstance(member, tuple)
             if len(member) != len(pattern):
                 continue
@@ -1045,6 +1051,85 @@ class StructuralQuotient:
                 canonical_variables=canonical_variables,
             ):
                 yield extended, ("image", decomposition, witnesses)
+
+    def _ordered_members(
+        self, term: Term
+    ) -> tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]:
+        """The top decompositions of a term's class with their members, ordered.
+
+        Parameters
+        ----------
+        term : Term
+            An operation's image.
+
+        Returns
+        -------
+        tuple of tuple of decomposition and Term
+            Each decomposition of the class with the member it builds, in
+            the order of the members, so matches are found in one order.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If the class has more decompositions than the limit.
+        """
+        found = self._ordered.get(term)
+        if found is None:
+            found = tuple(
+                sorted(
+                    (
+                        (decomposition, self.build(*decomposition))
+                        for decomposition in self.decompositions(term)
+                    ),
+                    key=lambda pair: _order_key(pair[1]),
+                )
+            )
+            self._ordered[term] = found
+        return found
+
+    def _labelled_canonical(self, term: Term) -> Term:
+        """The canonical member of a term's class with its occurrences labelled.
+
+        Parameters
+        ----------
+        term : Term
+            A term without tags.
+
+        Returns
+        -------
+        Term
+            The canonical member of the labelled term's class.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If a class reached has more decompositions than the limit.
+        """
+        found = self._labelled.get(term)
+        if found is None:
+            found = self.canonical(self.label(term))
+            self._labelled[term] = found
+        return found
+
+    def _premise(self, pattern: TermPattern) -> tuple[TermPattern, tuple[str, ...]]:
+        """A premise pattern with numbered occurrences, and its variables.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            A premise pattern.
+
+        Returns
+        -------
+        tuple of TermPattern and tuple of str
+            The pattern with its ``k``-th variable occurrence named ``"k"``,
+            and the variable each occurrence stands for, in order.
+        """
+        found = self._premises.get(pattern)
+        if found is None:
+            found = (_numbered(pattern, count()), tuple(_holes(pattern)))
+            self._premises[pattern] = found
+        return found
 
     def label(self, term: Term) -> Term:
         """Tag each occurrence of a term with a distinct label.
@@ -1097,18 +1182,79 @@ class StructuralQuotient:
         StructuralClassLimit
             If a class reached has more decompositions than the limit.
         """
-        numbered = _numbered(pattern, count())
-        names = _holes(pattern)
-        labelled = self.canonical(self.label(term))
-        found: dict[tuple[Term, ...], StructuralMatch] = {}
+        return tuple(
+            StructuralMatch(
+                member=_instantiate(pattern, erased),
+                bindings=tuple(erased.items()),
+                labelled=values,
+                witness=witness,
+            )
+            for values, erased, witness in self._distinct_matches(pattern, term)
+        )
+
+    def member_terms(self, pattern: TermPattern, term: Term) -> tuple[Term, ...]:
+        """The member of each match of a pattern against the class of a term.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            A premise pattern in the run's spelling.
+        term : Term
+            An item, canonical or not.
+
+        Returns
+        -------
+        tuple of Term
+            The `StructuralMatch.member` of each match `members` returns,
+            in the same order, without building the matches.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If a class reached has more decompositions than the limit.
+        """
+        return tuple(
+            _instantiate(pattern, erased)
+            for _values, erased, _witness in self._distinct_matches(pattern, term)
+        )
+
+    def _distinct_matches(
+        self, pattern: TermPattern, term: Term
+    ) -> Iterator[tuple[tuple[Term, ...], dict[str, Term], _Witness | None]]:
+        """The distinct matches of a pattern against the class of a term.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            A premise pattern in the run's spelling.
+        term : Term
+            An item, canonical or not.
+
+        Yields
+        ------
+        tuple of tuple of Term, dict of str to Term, and witness
+            The labelled value of each variable occurrence, the canonical
+            member bound to each variable, and the decompositions chosen,
+            once per distinct tuple of labelled values whose occurrences of
+            one variable agree.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If a class reached has more decompositions than the limit.
+        """
+        numbered, names = self._premise(pattern)
+        labelled = self._labelled_canonical(term)
+        seen: set[tuple[Term, ...]] = set()
         for binding, witness in self._match(
             numbered, labelled, {}, canonical_variables=False
         ):
             values = tuple(
                 self.canonical(binding[str(index)]) for index in range(len(names))
             )
-            if values in found:
+            if values in seen:
                 continue
+            seen.add(values)
             erased: dict[str, Term] = {}
             consistent = True
             for name, value in zip(names, values, strict=True):
@@ -1116,15 +1262,8 @@ class StructuralQuotient:
                 if erased.setdefault(name, plain) != plain:
                     consistent = False
                     break
-            if not consistent:
-                continue
-            found[values] = StructuralMatch(
-                member=_instantiate(pattern, erased),
-                bindings=tuple(erased.items()),
-                labelled=values,
-                witness=witness,
-            )
-        return tuple(found.values())
+            if consistent:
+                yield values, erased, witness
 
     # -- conversions --------------------------------------------------------
 

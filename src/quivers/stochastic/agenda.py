@@ -2151,10 +2151,10 @@ class _RuleJoins:
                 if bindings is not None:
                     found.append((rule_index, position, bindings))
                 continue
-            members = quotient.members(self._holes[rule_index, position], item)
+            members = quotient.member_terms(self._holes[rule_index, position], item)
             for ordinal, member in enumerate(members):
-                assert isinstance(member.member, tuple)
-                bindings = match(pattern, member.member)
+                assert isinstance(member, tuple)
+                bindings = match(pattern, member)
                 assert bindings is not None
                 bindings[match_variable(position)] = ordinal
                 found.append((rule_index, position, bindings))
