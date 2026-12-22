@@ -97,3 +97,25 @@ export async function loadQuivers(options = {}) {
   self.quiversChains = request => chains(bootstrap, request);
   return runtime;
 }
+
+// Send one complete UTF-8 Content-Length frame per call. The result may
+// contain multiple reply frames, or none for a notification.
+export function createLanguageServer(runtime) {
+  runtime.runPython(`
+import json as _json
+from quivers.lsp._worker import _WorkerSession
+def _qvr_lsp(frame, session=_WorkerSession()):
+    result = session.exchange(frame.encode("utf-8"))
+    return _json.dumps([session.exit_code, result.decode("utf-8")])
+`);
+  const exchange = runtime.runPython("_qvr_lsp");
+  let exitCode = null;
+  return {
+    get exitCode() { return exitCode; },
+    exchange(frame) {
+      const [code, output] = JSON.parse(exchange(frame));
+      exitCode = code;
+      return output;
+    }
+  };
+}

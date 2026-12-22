@@ -39,6 +39,10 @@ PURE = {
     "tomlkit",
     "pygments",
     "didactic",
+    "pygls",
+    "lsprotocol",
+    "attrs",
+    "cattrs",
 }
 
 
@@ -72,8 +76,8 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
                 name_on_registry = name
             deps[name] = (host + name_on_registry, digest)
         needed.update(
-            """pytest iniconfig pluggy hypothesis sortedcontainers attrs cattrs pygls
-        lsprotocol jsonschema referencing jsonschema-specifications narwhals python-dateutil
+            """pytest iniconfig pluggy hypothesis sortedcontainers
+        jsonschema referencing jsonschema-specifications narwhals python-dateutil
         tzdata cloudpickle joblib threadpoolctl xarray pyro-api pyro-ppl opt-einsum tqdm
         requests certifi urllib3 idna lairs anyio bases dnspython h11 httpcore httpx markdown-it-py
         mdit-py-plugins mdurl multiformats multiformats-config platformdirs rich textual
