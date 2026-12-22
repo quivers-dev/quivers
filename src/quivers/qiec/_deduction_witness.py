@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from contextlib import nullcontext
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal, cast
@@ -1941,7 +1942,27 @@ def witness_handler(
             If replay or evaluation exhausts the enclosing QIEC fuel.
         """
         query = _WitnessQuery(adapter, layout, bridge, context)
-        arguments = request.arguments
+        quotient = bridge.presentation.quotient
+        with (
+            nullcontext() if quotient is None else quotient.metered(context.spend_step)
+        ):
+            return _answer(query, request.arguments)
+
+    def _answer(query: _WitnessQuery, arguments: tuple[HeldValue, ...]) -> TailResume:
+        """Answer a request whose quotient work, if any, is metered.
+
+        Parameters
+        ----------
+        query : _WitnessQuery
+            The request's query state.
+        arguments : tuple[HeldValue, ...]
+            The operation's arguments.
+
+        Returns
+        -------
+        TailResume
+            The result of the requested operation or a query diagnostic.
+        """
         try:
             if adapter.mode == "check_step":
                 goal, name, premises = arguments

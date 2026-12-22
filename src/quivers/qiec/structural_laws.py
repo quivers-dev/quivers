@@ -63,7 +63,8 @@ permutation, is [Mac Lane (1963)](<https://www.jstor.org/stable/42744227>).
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from itertools import count
 from typing import Literal
 
@@ -397,7 +398,13 @@ def ground_pattern(term: IndexTerm) -> TermPattern:
     raise TypeError(f"a structural law has no term {term!r}")
 
 
-def _order_key(term: Term) -> tuple[int, int | str | tuple[object, ...]]:
+type OrderKey = tuple[
+    int, int | str | tuple[OrderKey, ...] | tuple[int | str, OrderKey]
+]
+"""The key of the total order on terms that canonical members minimize."""
+
+
+def _order_key(term: Term) -> OrderKey:
     """The key of the total order canonical members minimize.
 
     Parameters
@@ -635,10 +642,16 @@ class StructuralQuotient:
     """Canonical members, matches and conversions modulo permutative laws.
 
     The caches memoize functions of terms alone (canonical members,
-    decompositions, conversion paths, labelled classes), so they stay
-    valid for as long as the quotient lives; a compiled deduction keeps
-    one quotient for all its runs, and the caches grow with the distinct
-    terms those runs reach.
+    decompositions, conversion paths, labelled classes, order keys), so
+    they stay valid for as long as the quotient lives; a compiled
+    deduction keeps one quotient for all its runs, and the caches grow
+    with the distinct terms those runs reach.
+
+    Work modulo the laws is part of the run that asks for it: inside
+    `metered`, every class member a decomposition reaches, every law
+    step tried, and every match attempted spends one unit of the run's
+    budget, so a run bounded by fuel is bounded through its quotient
+    too.
 
     Parameters
     ----------
@@ -682,6 +695,8 @@ class StructuralQuotient:
             for name, lhs, rhs in self._laws
         }
         self.class_limit = class_limit
+        self._spend: Callable[[], None] | None = None
+        self._keys: dict[Term, OrderKey] = {}
         self._canonical: dict[Term, Term] = {}
         self._decompositions: dict[Term, frozenset[tuple[str, tuple[Term, ...]]]] = {}
         self._paths: dict[Term, tuple[StructuralStep, ...]] = {}
@@ -691,6 +706,59 @@ class StructuralQuotient:
             Term, tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]
         ] = {}
         self.largest_class = 0
+
+    @contextmanager
+    def metered(self, spend: Callable[[], None]) -> Iterator[None]:
+        """Charge the work of this quotient to a run's budget.
+
+        Parameters
+        ----------
+        spend : Callable[[], None]
+            Spends one unit of the run's budget; it raises when the budget
+            is exhausted, which ends the work modulo the laws with it.
+
+        Yields
+        ------
+        None
+            Within the block, quotient work spends through ``spend``; a
+            run nested in it charges its own budget until it ends.
+        """
+        enclosing = self._spend
+        self._spend = spend
+        try:
+            yield
+        finally:
+            self._spend = enclosing
+
+    def _tick(self) -> None:
+        """Spend one unit of the metering run's budget, if one meters."""
+        if self._spend is not None:
+            self._spend()
+
+    def order_key(self, term: Term) -> OrderKey:
+        """The key of a term in the order canonical members minimize.
+
+        Parameters
+        ----------
+        term : Term
+            A term.
+
+        Returns
+        -------
+        OrderKey
+            `_order_key` of the term, memoized for it and its subterms.
+        """
+        found = self._keys.get(term)
+        if found is not None:
+            return found
+        if isinstance(term, tuple):
+            key: OrderKey = (2, tuple(self.order_key(item) for item in term))
+        elif isinstance(term, Occurrence):
+            key = (3, (term.label, self.order_key(term.content)))
+        else:
+            key = _order_key(term)
+        self._keys[term] = key
+        return key
 
     # -- images -------------------------------------------------------------
 
@@ -757,6 +825,7 @@ class StructuralQuotient:
         found = self._canonical.get(term)
         if found is not None:
             return found
+        self._tick()
         if isinstance(term, Occurrence):
             result: Term = Occurrence(
                 label=term.label, content=self.canonical(term.content)
@@ -774,7 +843,7 @@ class StructuralQuotient:
                         self.build(*decomposition)
                         for decomposition in self.decompositions(inner)
                     ),
-                    key=_order_key,
+                    key=self.order_key,
                 )
         self._canonical[term] = result
         self._canonical[result] = result
@@ -811,6 +880,7 @@ class StructuralQuotient:
             for _law, _direction, binding, _witness, target in self._root_steps(
                 current
             ):
+                self._tick()
                 image = self.image(target)
                 assert image is not None
                 following = (
@@ -1007,6 +1077,7 @@ class StructuralQuotient:
         tuple of dict and witness
             Each binding, with the decompositions it chose.
         """
+        self._tick()
         if isinstance(pattern, PatternHole):
             found = binding.get(pattern.name)
             if found is None:
@@ -1087,7 +1158,7 @@ class StructuralQuotient:
                         (decomposition, self.build(*decomposition))
                         for decomposition in self.decompositions(term)
                     ),
-                    key=lambda pair: _order_key(pair[1]),
+                    key=lambda pair: self.order_key(pair[1]),
                 )
             )
             self._ordered[term] = found

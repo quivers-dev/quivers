@@ -225,6 +225,30 @@ def quotient_handler(
             premise is out of range.
         """
         context.spend_step()
+        with quotient.metered(context.spend_step):
+            return _answer(request, context)
+
+    def _answer(request: RuntimeRequest, context: ClauseContext) -> TailResume:
+        """Answer one request while the quotient's work spends the run's fuel.
+
+        Parameters
+        ----------
+        request : RuntimeRequest
+            The item, and for a members query the rule and premise.
+        context : ClauseContext
+            The numeric domain and fuel.
+
+        Returns
+        -------
+        TailResume
+            The canonical item, or the list of premise instances.
+
+        Raises
+        ------
+        KernelError
+            If the item is not one of the deduction's, or the rule or
+            premise is out of range.
+        """
         try:
             item = bridge.read_item(request.arguments[0])
         except _Malformed as error:
