@@ -2647,9 +2647,16 @@ class _RowElaboration:
                 )
             # A name that is exactly a computation's names it, dotted or not:
             # a generated member (`Term.eq`) or an imported declaration
-            # (`lib.data:sort`, whose module path has dots of its own).
+            # (`lib.data:sort`, whose module path has dots of its own). A
+            # constructor of the same name is declared in the source, so it
+            # wins here as it does in a call: a deduction's atom `goal` is
+            # `G.goal`, whatever the deduction generates under that name.
             signature = self.computation_signatures.get(authored.name)
-            if signature is not None and context.local_type(authored.name) is None:
+            if (
+                signature is not None
+                and context.local_type(authored.name) is None
+                and authored.name not in self.constructors
+            ):
                 return self._computation_as_function(
                     authored, signature, context, path, expected
                 )
