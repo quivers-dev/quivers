@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 import torch
 from scipy import stats
@@ -54,7 +55,8 @@ def test_integer_reader_preserves_exact_host_integers_and_boolean_carrier():
 @pytest.mark.parametrize("count", [1000001, 33554433, 2147483647])
 def test_scalar_and_inflated_poisson_share_stable_large_count_scores(count):
     backend = ReferenceBackend()
-    oracle = stats.poisson.logpmf(count, count)
+    # SciPy evaluates k + 1 in the input integer dtype on wasm32.
+    oracle = stats.poisson.logpmf(np.int64(count), count)
     assert backend.family_log_prob("Poisson", {"rate": count}, count) == pytest.approx(
         oracle, abs=5e-6
     )
