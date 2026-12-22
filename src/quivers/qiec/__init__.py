@@ -136,6 +136,13 @@ if TYPE_CHECKING:
         unquote_member,
         deduction_of,
         is_generated_by,
+        HIDDEN_MARK,
+        ValueReading,
+        is_hidden_name,
+        hidden_member,
+        hidden_member_name,
+        shown_names,
+        value_reading,
     )
     from quivers.qiec.contracts import (
         ALGEBRA_OPERATIONS,
@@ -346,6 +353,8 @@ if TYPE_CHECKING:
         required_structure,
         substitute_hypotheses,
         term_derivation,
+        UndefinedInstance,
+        instances_defined,
     )
     from quivers.qiec.coverage import (
         BranchPattern,
@@ -786,6 +795,7 @@ if TYPE_CHECKING:
         runtime_configuration_from_data,
         HoleRun,
         resume_run,
+        parse_static_argument,
     )
     from quivers.qiec.goals import HoleGoal, check_filling, hole_goals, type_hole_names
     from quivers.qiec.host_values import (
@@ -1095,6 +1105,9 @@ if TYPE_CHECKING:
         from_data,
         loads,
         to_data,
+        QIEC_SHARED_FORMAT,
+        from_shared_data,
+        to_shared_data,
     )
     from quivers.qiec.shared_continuation import (
         SharedForkLimit,
@@ -2083,6 +2096,19 @@ __all__ = [
     "deduction_of",
     "is_generated_by",
     "RuntimeClosure",
+    "QIEC_SHARED_FORMAT",
+    "from_shared_data",
+    "to_shared_data",
+    "HIDDEN_MARK",
+    "ValueReading",
+    "is_hidden_name",
+    "hidden_member",
+    "hidden_member_name",
+    "shown_names",
+    "value_reading",
+    "UndefinedInstance",
+    "instances_defined",
+    "parse_static_argument",
 ]
 __all__ += [
     "ClosedInterpretationBinding",

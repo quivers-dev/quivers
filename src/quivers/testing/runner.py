@@ -101,7 +101,7 @@ from quivers.testing.terms import (
     RunSettings,
     TermError,
     TermEvaluator,
-    structure_mismatch,
+    _structure_mismatch,
     values_equal,
 )
 from quivers.testing.values import TestValue, canonical, render
@@ -690,7 +690,7 @@ class _Body:
         if isinstance(subject, LetExprBinOp) and subject.op in _COMPARISONS:
             left, right = self.evaluator.operands(subject, scope)
             if subject.op in ("==", "!="):
-                mismatch = structure_mismatch(left, right)
+                mismatch = _structure_mismatch(left, right)
                 if mismatch is not None:
                     # A tensor, even of one entry, is compared with a
                     # tensor: `[0.5]`, not `0.5`.

@@ -220,14 +220,14 @@ def _number(value: TestValue, term: LetExprBinOp) -> Number:
     """
     if isinstance(value, bool) or not isinstance(value, Fraction | float | int):
         raise TermError(
-            f"`{term.op}` applies to numbers, not {describe_value(value)}",
+            f"`{term.op}` applies to numbers, not {_describe_value(value)}",
             term.line,
             term.col,
         )
     return value
 
 
-def describe_value(value: TestValue) -> str:
+def _describe_value(value: TestValue) -> str:
     """What kind of value a test value is, for a diagnostic.
 
     Parameters
@@ -259,7 +259,7 @@ def describe_value(value: TestValue) -> str:
     return f"a {type(value).__name__}"
 
 
-def structure_mismatch(left: TestValue, right: TestValue) -> str | None:
+def _structure_mismatch(left: TestValue, right: TestValue) -> str | None:
     """Where two compared values differ in kind, a number against a tensor.
 
     Parameters
@@ -280,14 +280,14 @@ def structure_mismatch(left: TestValue, right: TestValue) -> str | None:
         if len(left) != len(right):
             return None
         for a, b in zip(left, right, strict=True):
-            found = structure_mismatch(a, b)
+            found = _structure_mismatch(a, b)
             if found is not None:
                 return found
         return None
     if isinstance(left, tuple) != isinstance(right, tuple) and (
         _is_number(left) or _is_number(right)
     ):
-        return f"{describe_value(left)} with {describe_value(right)}"
+        return f"{_describe_value(left)} with {_describe_value(right)}"
     return None
 
 
@@ -602,19 +602,19 @@ class TermEvaluator:
             if not isinstance(value, tuple):
                 raise TermError(
                     f"indexing reads an entry of a tuple or tensor, not of "
-                    f"{describe_value(value)}",
+                    f"{_describe_value(value)}",
                     term.line,
                     term.col,
                 )
             if isinstance(index, bool) or not isinstance(index, int):
                 raise TermError(
-                    f"an index is an integer, not {describe_value(index)}",
+                    f"an index is an integer, not {_describe_value(index)}",
                     term.line,
                     term.col,
                 )
             if not 0 <= index < len(value):
                 raise TermError(
-                    f"index {index} is outside {describe_value(value)}",
+                    f"index {index} is outside {_describe_value(value)}",
                     term.line,
                     term.col,
                 )
@@ -682,7 +682,7 @@ class TermEvaluator:
             return right
         left, right = self.operands(term, scope)
         if term.op in ("==", "!="):
-            mismatch = structure_mismatch(left, right)
+            mismatch = _structure_mismatch(left, right)
             if mismatch is not None:
                 raise TermError(f"`{term.op}` compares {mismatch}", term.line, term.col)
             equal = values_equal(left, right)
@@ -1738,7 +1738,5 @@ __all__ = [
     "RunSettings",
     "TermError",
     "TermEvaluator",
-    "describe_value",
-    "structure_mismatch",
     "values_equal",
 ]
