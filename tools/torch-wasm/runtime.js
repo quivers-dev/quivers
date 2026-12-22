@@ -1,27 +1,94 @@
 // Import this module inside a dedicated module worker. All resources are local.
-import initialize from "./package/dist/wasm32.js";
+import initialize, {compileRuntime} from "./package/dist/wasm32.js";
 
 const asset = name => new URL(name, import.meta.url).href;
+const assetsUrl = asset("package/assets/");
+let bootstrap;
 
-export async function createInterpreter({onProgress, print, printErr, beforeImport} = {}) {
-  const response = await fetch(asset("packages.json"));
-  if (!response.ok) throw new Error(`Package manifest returned ${response.status}`);
-  const packages = await response.json();
-  const runtime = await initialize({
-    assetsUrl: asset("package/assets/"),
-    cdnFallback: false,
-    cache: false,
-    urls: packages.map(asset),
-    archives: [{url: asset("quivers.tar.gz"), path: "/lib/python3.14/site-packages"}],
-    onProgress, print, printErr,
-  });
-  // Optional dependencies are detected when Quivers modules first load.
-  await beforeImport?.(runtime);
-  return runtime;
+async function prepare({onProgress, print, printErr, archives = []}) {
+  const assets = new Map();
+  const fetchLocal = self.fetch.bind(self);
+  // Capture the actual packages pyjs reads, including the Python standard
+  // library. Blob references can be shared with workers without copying.
+  self.fetch = async (input, options) => {
+    const response = await fetchLocal(input, options);
+    if (response.ok) assets.set(new Request(input).url, response.clone().blob());
+    return response;
+  };
+  try {
+    const response = await fetch(asset("packages.json"));
+    if (!response.ok) throw Error("Package manifest returned " + response.status);
+    const packages = await response.json();
+    const worker = await fetchLocal(asset("chains.js"));
+    if (!worker.ok) throw Error("Chain worker returned " + worker.status);
+    const source = new Blob([await worker.blob()], {type: "text/javascript"});
+    const options = {
+      assetsUrl, cdnFallback: false, cache: false,
+      wasmModule: await compileRuntime({assetsUrl, cdnFallback: false}),
+      urls: packages.map(asset),
+      archives: [{url: asset("quivers.tar.gz"), path: "/lib/python3.14/site-packages"}, ...archives],
+    };
+    const runtime = await initialize({...options, onProgress, print, printErr});
+    for (const [url, blob] of assets) assets.set(url, await blob);
+    bootstrap = {source, options, assets};
+    return runtime;
+  } finally {
+    self.fetch = fetchLocal;
+  }
 }
 
-export async function loadQuivers(options) {
-  const runtime = await createInterpreter(options);
+async function chains(bundle, request) {
+  const {recipes, threads, paths} = JSON.parse(request);
+  const url = URL.createObjectURL(bundle.source);
+  const workers = [];
+  try {
+    const records = await Promise.all(recipes.map((recipe, index) =>
+      new Promise((resolve, reject) => {
+        const worker = new Worker(url, {type: "module"});
+        workers.push(worker);
+        const fail = message => reject({index, error: String(message)});
+        worker.onerror = event => fail(event.message);
+        worker.onmessageerror = () => fail("Unreadable chain records");
+        worker.onmessage = ({data}) => {
+          if (data.error) fail(data.error);
+          else if (data.code) reject({index, records: data.records});
+          else resolve(data.records);
+        };
+        worker.postMessage({assets: bundle.assets, options: bundle.options, recipe, threads, paths});
+      })
+    ));
+    return JSON.stringify({results: records});
+  } catch (failure) {
+    if (!Number.isInteger(failure.index)) throw failure;
+    return JSON.stringify(failure);
+  } finally {
+    for (const worker of workers) worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function createInterpreter({onProgress, print, printErr, beforeImport} = {}) {
+  if (!bootstrap) throw Error("Call loadQuivers before requesting another interpreter");
+  const {options, assets} = bootstrap;
+  const saved = self.fetch;
+  self.fetch = async input => {
+    const url = new Request(input).url;
+    if (!assets.has(url)) throw Error("Missing offline interpreter asset " + url);
+    return new Response(assets.get(url));
+  };
+  try {
+    const runtime = await initialize({...options, onProgress, print, printErr});
+    await beforeImport?.(runtime);
+    return runtime;
+  } finally {
+    self.fetch = saved;
+  }
+}
+
+export async function loadQuivers(options = {}) {
+  const runtime = await prepare(options);
+  await options.beforeImport?.(runtime);
   runtime.runPython("import quivers, torch\nfrom quivers.dsl import loads");
+  self.quiversChains = request => chains(bootstrap, request);
   return runtime;
 }

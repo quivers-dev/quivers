@@ -7,9 +7,9 @@ try {
   py.runPython("torch.set_default_dtype(torch.float64)");
   py.runPython(await response.text());
   const run = py.runPython("run_example");
-  self.onmessage = ({data}) => {
+  self.onmessage = async ({data}) => {
     try {
-      self.postMessage({result: JSON.parse(run(JSON.stringify(data)))});
+      self.postMessage({result: JSON.parse(await run.callPromising(JSON.stringify(data)))});
     } catch (error) {
       self.postMessage({error: String(error)});
     }

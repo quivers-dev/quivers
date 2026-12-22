@@ -247,6 +247,7 @@ def build(out: Path, work: Path, files: list[Path]) -> None:
     compile_extensions(work)
     archive(out, work, wheels)
     (out / "packages.json").write_text(json.dumps(packages))
+    subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
     for name in ("runtime.js", "example.py", "example.qvr", "worker.js", "index.html"):
         shutil.copyfile(HERE / name, out / name)
 

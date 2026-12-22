@@ -14,6 +14,7 @@ def fresh_python(
     ignore_warnings: bool = False,
     timeout: int | None = None,
     cwd: Path | None = None,
+    outputs: tuple[str, ...] = (),
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     options = ["-W", "ignore"] if ignore_warnings else []
@@ -35,12 +36,17 @@ def fresh_python(
     # The worker has its own virtual checkout and package search path.
     setup = f"import sys; sys.argv = {['-c', *arguments]!r}\n"
     if cwd is not None:
-        setup += f"import os; os.chdir({str(cwd)!r})\n"
+        setup += f"import os; os.makedirs({str(cwd)!r}, exist_ok=True)\n"
+        setup += f"os.chdir({str(cwd)!r})\n"
     if env is not None:
         setup += f"import os; os.environ.clear(); os.environ.update({env!r})\n"
         if env.get("PYTHONPATH"):
             setup += "sys.path[:0] = os.environ['PYTHONPATH'].split(os.pathsep)\n"
     if ignore_warnings:
         setup += "import warnings; warnings.simplefilter('ignore')\n"
-    result = json.loads(run_sync(js.freshPython(setup, script)))
+    result = json.loads(run_sync(js.freshPython(setup, script, json.dumps(outputs))))
+    for name, text in result.pop("files").items():
+        if name not in outputs:
+            raise ValueError(f"Unexpected interpreter output {name}")
+        ((cwd or Path.cwd()) / name).write_text(text)
     return subprocess.CompletedProcess(command, **result)

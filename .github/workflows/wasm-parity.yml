@@ -55,12 +55,12 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: "1.100.1"
         run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           python tools/torch-wasm/build.py "$RUNNER_TEMP/bundle/runtime" --panproto "$RUNNER_TEMP/panproto"
           python tools/torch-wasm/suite.py "$RUNNER_TEMP/bundle/suite" --gallery docs/examples/source
       - name: Verify offline training, gradients and inference
         run: |
-          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
           tools/package-index/node_modules/.bin/playwright install chromium
           node tools/torch-wasm/check.mjs "$RUNNER_TEMP/bundle/runtime"
       # Check the complete collection here, before the execution jobs queue.

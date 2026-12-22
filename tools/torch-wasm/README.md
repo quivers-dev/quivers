@@ -6,9 +6,10 @@ The [standalone compiler](../../docs/api/wasm.md) remains available for exportin
 
 ## Build and run
 
-From the Quivers repository root, use Python 3.14, Git, Rust with the Emscripten target and an active Emscripten SDK with `emcc` and `em++` on the path. The build reads Panproto from a Git checkout that contains the v0.79.0 commit. It leaves that checkout untouched.
+From the Quivers repository root, use Python 3.14, Git, Node.js, Rust with the Emscripten target and an active Emscripten SDK with `emcc` and `em++` on the path. The build reads Panproto from a Git checkout that contains the v0.79.0 commit. It leaves that checkout untouched.
 
 ```sh
+npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
 rustup target add wasm32-unknown-emscripten
 git clone --branch v0.79.0 --depth 1 https://github.com/panproto/panproto.git .venv/panproto
 python3.14 tools/torch-wasm/build.py .venv/browser --panproto .venv/panproto
@@ -22,6 +23,7 @@ The build checks the hashes in `lock.json` and the repository's `uv.lock`. After
 ## What runs in the worker
 
 * [runtime.js](runtime.js) initializes pyjs, CPython, NumPy, LibTorch and PyTorch using the files in the build directory. A module worker can call `await loadQuivers()` and run trusted Python with the resulting runtime. Treat worker code and model packages as trusted application code.
+* For multi-chain fits, invoke the Python entry point with `await run.callPromising(...)` so pyjs can suspend the caller. [runtime.js](runtime.js) shares the compiled CPython module and package blobs with one [worker](chains.js) per assignment. Each worker runs the native chain entry point in a separate interpreter. A failure stops the remaining workers. This requires module workers and permission to create workers from blob URLs. Each worker needs memory for its own Python heap and tensors.
 * [worker.js](worker.js) passes the program and observations as JSON arguments to [example.py](example.py). The latter calls the ordinary Quivers loader, scores a trace, fits an automatic normal guide with Adam and samples with the No-U-Turn Sampler. The example assumes the interface in [example.qvr](example.qvr), including a latent slope named `b` and two observations.
 * [build.py](build.py) compiles Quivers' grammar and C++ operators from the sources used by the native wheel. It also builds the Python extensions for BLAKE3 and ArcWeight from the sources pinned in `uv.lock`.
 * [panproto_build.py](panproto_build.py) compiles the parser registry and theory operations from Panproto's Rust crates and PyO3 bindings. The [v0.79.0 JavaScript API](https://github.com/panproto/panproto/blob/v0.79.0/crates/panproto-wasm/src/api/gat.rs) reports whether a morphism checks. [Quivers](../../src/quivers/gat/engine.py) also needs the witnesses for individual equations. The bridge registers the upstream Python operations that return those witnesses. Source selections in the build script depend on the pinned commit. Review them when upgrading Panproto.
