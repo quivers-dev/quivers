@@ -9,6 +9,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A custom deriving handler resolves in the module that requests it, also when that module is imported by another, including a handler from a meta-imported module. A bare built-in class such as `Eq` keeps its meta prelude meaning when the module also declares a run-time computation of that name.
 - A module reached only through `meta import` contributes its `meta` declarations to the meta phase as well as its computations, families and index sorts, so a `meta define` handler in such a module serves deriving requests, splices and static assertions.
 - `qvr check` reports a target as `OK` only when checking it, including the modules it imports, gives no diagnostics.
+- A module that builds or exports a Boolean deduction's `D.WeightedItems` facts without issuing a certificate query declares that fact list, so the module checks on its own and another module can pass the facts to `D.Certificate.search`. The declaration is refused when a name it generates is already taken by a declaration of the deduction.
 
 ## [0.95.0] - 2026-12-21
 

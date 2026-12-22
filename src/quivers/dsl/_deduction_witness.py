@@ -7,6 +7,9 @@ those members. Every member lies below one of the three family names, so no
 atom or constructor of ``D``, whose name is a single segment, can coincide
 with a generated name, and a deduction whose surface no one names elaborates
 to the checked core it has without the surface.
+
+A Boolean deduction can also declare its weighted fact list when a module
+uses that list without issuing a certificate query.
 """
 
 from __future__ import annotations
@@ -142,6 +145,68 @@ def _reference(elaborator: _Elaborator, names: Iterable[str]) -> dx.Model | None
     return None
 
 
+def _occupied_names(elaborator: _Elaborator) -> set[str]:
+    """The source names a generated family or member cannot replace.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The declarations already registered in the module.
+
+    Returns
+    -------
+    set[str]
+        Names already occupied by a declaration.
+    """
+    return {
+        *elaborator.families,
+        *elaborator.constructors,
+        *elaborator.effects,
+        *elaborator.instances,
+        *elaborator.handlers,
+        *elaborator.computation_signatures,
+    }
+
+
+def _declare_requested_facts(elaborator: _Elaborator, system: _System) -> None:
+    """Declare the fact list of a Boolean deduction used without a query.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module requesting the generated members.
+    system : _System
+        The deduction whose item type labels each entry.
+
+    Raises
+    ------
+    QiecDiagnosticError
+        If a generated member would replace a declaration of the same name,
+        located at the first use of the fact list.
+    """
+    family = system.name("WeightedItems")
+    if system.semiring.algebra != BOOLEAN.subject or family in elaborator.families:
+        return
+    members = (family, system.name("weighted_nil"), system.name("weighted_cons"))
+    requested = tuple(
+        name
+        for name in members
+        if name in elaborator.demanded_members and name not in elaborator.constructors
+    )
+    if not requested:
+        return
+    taken = sorted(set(members) & _occupied_names(elaborator))
+    if taken:
+        node = _reference(elaborator, requested)
+        elaborator._fail(
+            system.decl if node is None else node,
+            f"deduction {system.decl.name!r} cannot provide its weighted fact list: "
+            f"its generated declaration {taken[0]!r} would replace a declaration of the same name",
+            code=WITNESS_CODE,
+        )
+    declare_chart(elaborator, system, facts_only=True)
+
+
 def witness_queries(
     elaborator: _Elaborator,
     system: _System,
@@ -174,6 +239,7 @@ def witness_queries(
     """
     demanded = demanded_witness_members(elaborator, system)
     if not demanded:
+        _declare_requested_facts(elaborator, system)
         return ()
 
     def refuse(reason: str) -> NoReturn:
@@ -255,15 +321,7 @@ def witness_queries(
                 system.name("weighted_cons"),
             )
         )
-    occupied = {
-        *elaborator.families,
-        *elaborator.constructors,
-        *elaborator.effects,
-        *elaborator.instances,
-        *elaborator.handlers,
-        *elaborator.computation_signatures,
-    }
-    taken = sorted(name for name in generated if name in occupied)
+    taken = sorted(set(generated) & _occupied_names(elaborator))
     if taken:
         refuse(
             f"its generated declaration {taken[0]!r} would replace a declaration "
