@@ -3,33 +3,49 @@
 A deduction whose proofs are not lexical spans has no indexed proof family;
 its proofs are the finite certificates of its witness surface,
 ``D.Certificate``. An ``interpret`` declaration over such a deduction is a
-fold over that family. Each certificate constructor is one slot of the
-interpretation: ``rule r`` for every presentation rule from the source rule
-``r``, ``axiom fact`` for a fact leaf, and, for a deduction with a lexicon,
-``axiom lexical`` for a lexical leaf.
+fold over that family, the algebra of the presentation's polynomial functor
+at a constant carrier. Its slots are:
 
-The fold visits each node of a certificate once. At a rule node it folds
-the premise certificates in their declared order and calls the rule's
-operation on their values followed by the rule's conclusion item; at a fact
-leaf the operation receives the item and its zero-based position among the
-facts, and at a lexical leaf the item, the token position, and the lexicon
-entry. An operation takes a prefix of those arguments, at their types, and
-returns the carrier: an operation that needs only the premise values omits
-the conclusion. The fold reads a certificate without checking it;
-``D.Certificate.check`` decides whether a certificate proves its item.
+* ``rule r`` for every presentation rule from the source rule ``r``: the
+  operation takes the premise values in the rule's order, or the rule's
+  bindings in telescope order followed by the premise values;
+* ``axiom fact``: the operation takes a prefix of the fact's item and its
+  zero-based position among the facts;
+* ``axiom lexical``, for a deduction with a lexicon: the operation takes a
+  prefix of the item, the token position, and the lexicon entry;
+* ``rule l`` for a structural law ``l`` of the deduction: the operation
+  takes the value of the premise the step converts, or that value followed
+  by the step's direction, substitution, and position, and returns the
+  value of the converted item.
+
+A structural step without a clause leaves the value unchanged. That is the
+law's meaning in every interpretation whose operations take no argument of
+the item type: their values are built from premise values, bindings of
+other sorts and fact positions, none of which a law rewrites, so a value
+cannot tell two members of one class apart. An interpretation an operation
+of which takes an item may observe the members, and it gives every law a
+clause. The fold visits each node of a certificate once, and it reads a
+certificate without checking it; ``D.Certificate.check`` decides whether a
+certificate proves its item.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from quivers.dsl.ast_nodes import QiecInterpretationDecl
-from quivers.qiec._deduction_witness import CERTIFICATE
+from quivers.dsl.ast_nodes import QiecInterpretationClause, QiecInterpretationDecl
+from quivers.qiec._deduction_witness import (
+    CERTIFICATE,
+    CONVERSION_END,
+    CONVERSION_STEP,
+)
 from quivers.qiec.checking import ComputationSignature
 from quivers.qiec.declarations import ConstructorDecl
 from quivers.qiec.effects import EffectRow
 from quivers.qiec.identifiers import ComputationId, StaticScopeId
 from quivers.qiec.names import MEMBER_SEPARATOR, member_name
+from quivers.qiec.structural_laws import StructuralLaw
 from quivers.qiec.terms import (
     Bind,
     Call,
@@ -37,11 +53,19 @@ from quivers.qiec.terms import (
     CaseBranch,
     CaseMotive,
     Computation,
+    If,
+    LiteralValue,
     Local,
+    Return,
     Value,
     Var,
 )
-from quivers.qiec.types import TypeApplication, TypeExpr, render_static
+from quivers.qiec.types import (
+    STRING,
+    TypeApplication,
+    TypeExpr,
+    render_static,
+)
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -53,8 +77,19 @@ CODE = "qiec-interpretation"
 PREMISE = "premise"
 """The field name prefix of a certificate rule node's premise certificates."""
 
-ITEM = "item"
-"""The field name of a certificate node's proved item."""
+BINDING = "binding"
+"""The field name prefix of a certificate rule node's bindings."""
+
+CONVERSION = "conversion"
+"""The field name prefix of a certificate rule node's premise conversions."""
+
+CONVERT = "convert"
+"""The member, below the interpretation, of the fold over a conversion."""
+
+type _Source = tuple[str, int]
+"""Where an operand comes from: ``("value", k)``, the value of premise ``k``
+(or, in a law clause, the converted value), or ``("field", i)``, field ``i``
+of the node."""
 
 
 def _slot(local: str) -> tuple[str, str]:
@@ -80,10 +115,8 @@ def _slot(local: str) -> tuple[str, str]:
     return "axiom", head
 
 
-def _offered(
-    constructor: ConstructorDecl, kind: str, carrier: TypeExpr
-) -> tuple[tuple[TypeExpr, ...], tuple[int, ...], tuple[int, ...]]:
-    """What a certificate constructor offers its operation.
+def _forms(constructor: ConstructorDecl, kind: str) -> tuple[tuple[_Source, ...], ...]:
+    """The operand lists a certificate constructor offers its operation.
 
     Parameters
     ----------
@@ -91,44 +124,89 @@ def _offered(
         A constructor of the certificate family.
     kind : str
         ``"rule"`` for a rule node, ``"axiom"`` for a leaf.
-    carrier : TypeExpr
-        The interpretation's carrier.
 
     Returns
     -------
-    tuple
-        The offered argument types in order, the positions of the premise
-        fields, and the positions of the fields offered after the premise
-        values: the conclusion item of a rule node, every field of a leaf.
+    tuple[tuple[_Source, ...], ...]
+        Each admitted operand list: for a rule node the premise values, then
+        the bindings followed by the premise values; for a leaf each prefix
+        of its fields, the item and the fact's position, or the item, the
+        token position and the entry.
     """
-    premises = tuple(
-        index
-        for index, field in enumerate(constructor.fields)
-        if field.name.startswith(PREMISE)
-    )
-    values = (
-        tuple(
-            index
-            for index, field in enumerate(constructor.fields)
-            if field.name == ITEM
+    fields = constructor.fields
+    if kind == "rule":
+        values = tuple(
+            ("value", k)
+            for k, field in enumerate(f for f in fields if f.name.startswith(PREMISE))
         )
-        if kind == "rule"
-        else tuple(range(len(constructor.fields)))
+        bindings = tuple(
+            ("field", index)
+            for index, field in enumerate(fields)
+            if field.name.startswith(BINDING)
+        )
+        return (values, (*bindings, *values))
+    every = tuple(("field", index) for index in range(len(fields)))
+    return tuple(every[:length] for length in range(len(every) + 1))
+
+
+def _law_forms() -> tuple[tuple[_Source, ...], ...]:
+    """The operand lists a structural step offers its law's operation.
+
+    Returns
+    -------
+    tuple[tuple[_Source, ...], ...]
+        The converted value alone, and the value followed by the step's
+        direction, substitution and position (fields 1 to 3 of a
+        ``StructuralConversion.next`` node).
+    """
+    value: _Source = ("value", 0)
+    return ((value,), (value, ("field", 1), ("field", 2), ("field", 3)))
+
+
+def _types(
+    form: tuple[_Source, ...], fields: tuple[TypeExpr, ...], carrier: TypeExpr
+) -> tuple[TypeExpr, ...]:
+    """The types of an operand list.
+
+    Parameters
+    ----------
+    form : tuple[_Source, ...]
+        The operand list.
+    fields : tuple[TypeExpr, ...]
+        The node's field types.
+    carrier : TypeExpr
+        The interpretation's carrier, the type of every value.
+
+    Returns
+    -------
+    tuple[TypeExpr, ...]
+        The operand types in order.
+    """
+    return tuple(
+        carrier if source == "value" else fields[index] for source, index in form
     )
-    return (
-        (
-            *(carrier for _ in premises),
-            *(constructor.fields[index].type for index in values),
-        ),
-        premises,
-        values,
-    )
+
+
+def _render(types: tuple[TypeExpr, ...]) -> str:
+    """Spell a parameter list for a diagnostic.
+
+    Parameters
+    ----------
+    types : tuple[TypeExpr, ...]
+        The parameter types.
+
+    Returns
+    -------
+    str
+        ``(A, B)``.
+    """
+    return f"({', '.join(map(render_static, types))})"
 
 
 def lower_certificate_interpretation(
     elaborator: _Elaborator, declaration: QiecInterpretationDecl
-) -> NamedComputation:
-    """Lower an interpretation of a deduction's certificates to a checked fold.
+) -> tuple[NamedComputation, ...]:
+    """Lower an interpretation of a deduction's certificates to checked folds.
 
     Parameters
     ----------
@@ -140,18 +218,21 @@ def lower_certificate_interpretation(
 
     Returns
     -------
-    NamedComputation
-        The fold, ``name(proof : D.Certificate) : carrier``, whose signature
-        the registry holds.
+    tuple[NamedComputation, ...]
+        The fold, ``name(proof : D.Certificate) : carrier``, and, when a
+        structural law has a clause, the fold over a premise's conversion,
+        ``name.convert(value : carrier, steps : D.StructuralConversion)``.
+        The registry holds their signatures.
 
     Raises
     ------
     QiecDiagnosticError
-        If the declaration has options, a clause names no slot of the
-        certificates or names one twice, a slot has no clause, an operation
-        is unknown, binds static arguments, takes other than a prefix of
-        its slot's arguments, or returns other than the carrier, or the
-        carrier mentions an index, or the deduction has structural laws.
+        If the declaration has options; a clause names no slot or names one
+        twice; a name is both a rule and a structural law; an operation is
+        unknown, binds static arguments, takes none of its slot's operand
+        lists, or returns other than the carrier; a slot of a rule or a leaf
+        has no clause; or an operation takes an item and a structural law
+        has no clause.
     """
     deduction = declaration.deduction
     if declaration.options:
@@ -161,15 +242,10 @@ def lower_certificate_interpretation(
             "options; they configure the folds of lexical span proofs",
             code=CODE,
         )
-    presented = elaborator._deductions[deduction].presentation_cell[0]
-    if presented is not None and presented.presentation.quotient is not None:
-        elaborator._fail(
-            declaration,
-            f"{deduction!r} has structural laws, and a certificate converts each "
-            "premise through them, so an interpretation would have to respect "
-            "every law; interpret the certificates of its rules without laws",
-            code=CODE,
-        )
+    system = elaborator._deductions[deduction]
+    presented = system.presentation_cell[0]
+    assert presented is not None
+    presentation = presented.presentation
     family = elaborator.families[member_name(deduction, CERTIFICATE)]
     certificate = TypeApplication(constructor=family.type_constructor, arguments=())
     carrier = elaborator._lower_type(declaration.carrier, ())
@@ -182,11 +258,67 @@ def lower_certificate_interpretation(
         slots.setdefault(_slot(constructor.name.removeprefix(prefix)), []).append(
             constructor
         )
+    laws: dict[str, list[StructuralLaw]] = {}
+    if presentation.quotient is not None:
+        for law in presentation.laws.laws:
+            laws.setdefault(law.local, []).append(law)
+    for name in laws:
+        if ("rule", name) in slots:
+            elaborator._fail(
+                declaration,
+                f"{name!r} names both a rule and a structural law of "
+                f"{deduction!r}, so a clause `rule {name}` would be ambiguous",
+                code=CODE,
+            )
+    conversion = (
+        elaborator.families.get(member_name(deduction, "StructuralConversion"))
+        if laws
+        else None
+    )
 
-    chosen: dict[tuple[str, str], ComputationSignature] = {}
+    def check(
+        clause: QiecInterpretationClause,
+        operation: ComputationSignature,
+        offered: tuple[tuple[TypeExpr, ...], ...],
+    ) -> int:
+        """Choose the operand list an operation takes.
+
+        Parameters
+        ----------
+        clause : QiecInterpretationClause
+            The clause, for diagnostics.
+        operation : ComputationSignature
+            Its operation.
+        offered : tuple[tuple[TypeExpr, ...], ...]
+            The types of each admitted operand list.
+
+        Returns
+        -------
+        int
+            The position of the list the operation's parameters equal.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If they equal none of them.
+        """
+        for position, types in enumerate(offered):
+            if operation.parameters == types:
+                return position
+        elaborator._fail(
+            clause,
+            f"operation {clause.operation!r} takes "
+            f"{_render(operation.parameters)}, and {clause.constructor_kind} "
+            f"{clause.constructor!r} offers "
+            f"{' or '.join(dict.fromkeys(map(_render, offered)))}",
+            code=CODE,
+        )
+
+    chosen: dict[tuple[str, str], tuple[ComputationSignature, int]] = {}
     for clause in declaration.clauses:
         slot = clause.constructor_kind, clause.constructor
-        if slot not in slots:
+        law_slot = clause.constructor_kind == "rule" and clause.constructor in laws
+        if slot not in slots and not law_slot:
             elaborator._fail(
                 clause,
                 f"unknown {slot[0]} {slot[1]!r} in the certificates of {deduction!r}",
@@ -212,18 +344,6 @@ def lower_certificate_interpretation(
                 "certificate's nodes carry none to pass",
                 code=CODE,
             )
-        for constructor in slots[slot]:
-            offered, _, _ = _offered(constructor, slot[0], carrier)
-            taken = operation.parameters
-            if taken != offered[: len(taken)] or len(taken) > len(offered):
-                elaborator._fail(
-                    clause,
-                    f"operation {clause.operation!r} takes "
-                    f"({', '.join(map(render_static, taken))}), and {slot[0]} "
-                    f"{slot[1]!r} offers a prefix of "
-                    f"({', '.join(map(render_static, offered))})",
-                    code=CODE,
-                )
         if operation.result != carrier:
             elaborator._fail(
                 clause,
@@ -232,7 +352,35 @@ def lower_certificate_interpretation(
                 f"carrier is {render_static(carrier)}",
                 code=CODE,
             )
-        chosen[slot] = operation
+        if law_slot:
+            assert conversion is not None
+            step = elaborator.constructors[
+                member_name(deduction, *CONVERSION_STEP.split(MEMBER_SEPARATOR))
+            ]
+            fields = tuple(field.type for field in step.fields)
+            form = check(
+                clause,
+                operation,
+                tuple(_types(form, fields, carrier) for form in _law_forms()),
+            )
+        else:
+            forms: set[int] = set()
+            for constructor in slots[slot]:
+                fields = tuple(field.type for field in constructor.fields)
+                forms.add(
+                    check(
+                        clause,
+                        operation,
+                        tuple(
+                            _types(form, fields, carrier)
+                            for form in _forms(constructor, slot[0])
+                        ),
+                    )
+                )
+            # Two schema instances can offer one type list at two positions
+            # only if both lists are the same; the first is taken.
+            form = min(forms)
+        chosen[slot] = operation, form
     missing = tuple(
         f"{kind} {name!r}" for kind, name in slots if (kind, name) not in chosen
     )
@@ -242,9 +390,24 @@ def lower_certificate_interpretation(
             f"missing interpretation for {', '.join(missing)}",
             code=CODE,
         )
+    observers = sorted(
+        operation.name
+        for slot, (operation, _) in chosen.items()
+        if slot not in {("rule", name) for name in laws}
+        and system.item in operation.parameters
+    )
+    unread = tuple(name for name in laws if ("rule", name) not in chosen)
+    if observers and unread:
+        elaborator._fail(
+            declaration,
+            f"operation {observers[0]!r} takes a {render_static(system.item)}, "
+            f"which the structural law {laws[unread[0]][0].name!r} rewrites, so "
+            f"its steps need a clause `rule {unread[0]} = ...`",
+            code=CODE,
+        )
 
     effects = EffectRow(entries=())
-    for operation in chosen.values():
+    for operation, _ in chosen.values():
         effects = effects.union(operation.effects)
     module = elaborator.source.module_name
     signature = ComputationSignature(
@@ -255,15 +418,32 @@ def lower_certificate_interpretation(
         result=carrier,
         effects=effects,
     )
-    # The fold calls itself, so the registry holds its signature before its
-    # body is checked; the caller publishes its name.
+    # The folds call themselves, so the registry holds their signatures
+    # before their bodies are checked; the caller publishes their names.
     elaborator.registry.register_computation(signature)
+    converts = conversion is not None and any(("rule", name) in chosen for name in laws)
+    convert: ComputationSignature | None = None
+    if converts:
+        assert conversion is not None
+        name = member_name(declaration.name, CONVERT)
+        convert = ComputationSignature(
+            id=ComputationId.derive(module, "computation", name),
+            name=name,
+            telescope=(),
+            parameters=(
+                carrier,
+                TypeApplication(constructor=conversion.type_constructor, arguments=()),
+            ),
+            result=carrier,
+            effects=effects,
+        )
+        elaborator.registry.register_computation(convert)
     path: tuple[str | int, ...] = ("certificate_interpretations", declaration.name)
 
     def call(
         callee: ComputationSignature, arguments: tuple[Value, ...], *where: str | int
     ) -> Call:
-        """Call the fold or an operation at one site of the fold's body.
+        """Call a fold or an operation at one site of a fold's body.
 
         Parameters
         ----------
@@ -289,8 +469,70 @@ def lower_certificate_interpretation(
             origin=elaborator._origin(declaration, (*path, *where), "call"),
         )
 
-    def branch(position: int, constructor: ConstructorDecl) -> CaseBranch:
-        """Fold one constructor's premises and apply its operation.
+    def operands(
+        form: tuple[_Source, ...], values: tuple[Local, ...], fields: tuple[Local, ...]
+    ) -> tuple[Value, ...]:
+        """The operands of an operand list at a node.
+
+        Parameters
+        ----------
+        form : tuple[_Source, ...]
+            The operand list.
+        values : tuple[Local, ...]
+            The node's values.
+        fields : tuple[Local, ...]
+            The node's fields.
+
+        Returns
+        -------
+        tuple[Value, ...]
+            The operands.
+        """
+        return tuple(
+            Var(local=values[index] if source == "value" else fields[index])
+            for source, index in form
+        )
+
+    def branch(
+        position: int,
+        constructor: ConstructorDecl,
+        body: Callable[[tuple[Local, ...]], Computation],
+        *where: str | int,
+    ) -> CaseBranch:
+        """One branch of a fold's case.
+
+        Parameters
+        ----------
+        position : int
+            The constructor's position in its family.
+        constructor : ConstructorDecl
+            The constructor.
+        body : Callable[[tuple[Local, ...]], Computation]
+            The branch body over the locals bound to the fields.
+        *where : str | int
+            The case's path below the fold.
+
+        Returns
+        -------
+        CaseBranch
+            The branch.
+        """
+        fields = tuple(
+            Local(name=f"field{index}", type=field.type)
+            for index, field in enumerate(constructor.fields)
+        )
+        return CaseBranch(
+            constructor=constructor.id,
+            static_arguments=(),
+            fields=fields,
+            body=body(fields),
+            scope=StaticScopeId.derive(
+                module, (*path, *where), "branch", position, constructor.id
+            ),
+        )
+
+    def node(position: int, constructor: ConstructorDecl) -> CaseBranch:
+        """Fold one certificate node's premises and apply its operation.
 
         Parameters
         ----------
@@ -304,46 +546,136 @@ def lower_certificate_interpretation(
         CaseBranch
             The branch.
         """
-        slot = _slot(constructor.name.removeprefix(prefix))
-        operation = chosen[slot]
-        fields = tuple(
-            Local(name=f"field{index}", type=field.type)
+        operation, form = chosen[_slot(constructor.name.removeprefix(prefix))]
+        premises = tuple(
+            index
             for index, field in enumerate(constructor.fields)
+            if field.name.startswith(PREMISE)
         )
-        _, premises, values = _offered(constructor, slot[0], carrier)
-        folded = tuple(
-            Local(name=f"value{index}", type=carrier) for index in range(len(premises))
+        conversions = tuple(
+            index
+            for index, field in enumerate(constructor.fields)
+            if field.name.startswith(CONVERSION)
         )
-        offered = (
-            *(Var(local=local) for local in folded),
-            *(Var(local=fields[index]) for index in values),
-        )
-        body: Computation = call(
-            operation, offered[: len(operation.parameters)], position, "operation"
-        )
-        for local, index in reversed(tuple(zip(folded, premises, strict=True))):
-            body = Bind(
-                binder=local,
-                first=call(signature, (Var(local=fields[index]),), position, index),
-                then=body,
+        kind = _slot(constructor.name.removeprefix(prefix))[0]
+
+        def body(fields: tuple[Local, ...]) -> Computation:
+            values = tuple(
+                Local(name=f"value{k}", type=carrier) for k in range(len(premises))
             )
-        return CaseBranch(
-            constructor=constructor.id,
-            static_arguments=(),
-            fields=fields,
-            body=body,
-            scope=StaticScopeId.derive(
-                module, path, "branch", position, constructor.id
-            ),
-        )
+            result: Computation = call(
+                operation,
+                operands(_forms(constructor, kind)[form], values, fields),
+                position,
+                "operation",
+            )
+            for k in reversed(range(len(premises))):
+                folded: Computation = call(
+                    signature, (Var(local=fields[premises[k]]),), position, k
+                )
+                if convert is not None:
+                    raw = Local(name=f"raw{k}", type=carrier)
+                    folded = Bind(
+                        binder=raw,
+                        first=folded,
+                        then=call(
+                            convert,
+                            (Var(local=raw), Var(local=fields[conversions[k]])),
+                            position,
+                            k,
+                            CONVERT,
+                        ),
+                    )
+                result = Bind(binder=values[k], first=folded, then=result)
+            return result
+
+        return branch(position, constructor, body)
 
     proof = Local(name="proof", type=certificate)
-    body = Case(
-        scrutinee=Var(local=proof),
-        motive=CaseMotive(indices=(), result_type=carrier),
-        branches=tuple(
-            branch(position, constructor)
-            for position, constructor in enumerate(constructors)
-        ),
-    )
-    return elaborator._checked_computation(signature, (proof,), body, declaration, path)
+    folds = [
+        elaborator._checked_computation(
+            signature,
+            (proof,),
+            Case(
+                scrutinee=Var(local=proof),
+                motive=CaseMotive(indices=(), result_type=carrier),
+                branches=tuple(
+                    node(position, constructor)
+                    for position, constructor in enumerate(constructors)
+                ),
+            ),
+            declaration,
+            path,
+        )
+    ]
+    if convert is not None:
+        assert conversion is not None
+        end = elaborator.constructors[
+            member_name(deduction, *CONVERSION_END.split(MEMBER_SEPARATOR))
+        ]
+        step = elaborator.constructors[
+            member_name(deduction, *CONVERSION_STEP.split(MEMBER_SEPARATOR))
+        ]
+        value = Local(name="value", type=carrier)
+        steps = Local(name="steps", type=convert.parameters[1])
+
+        def stepped(fields: tuple[Local, ...]) -> Computation:
+            converted = Local(name="converted", type=carrier)
+            applied: Computation = Return(value=Var(local=value))
+            for name, laws_named in laws.items():
+                if ("rule", name) not in chosen:
+                    continue
+                operation, form = chosen["rule", name]
+                apply = call(
+                    operation,
+                    operands(_law_forms()[form], (value,), fields),
+                    CONVERT,
+                    name,
+                )
+                for law in laws_named:
+                    applied = If(
+                        condition=elaborator._primitive(
+                            "eq_string",
+                            (
+                                Var(local=fields[0]),
+                                LiteralValue(value=law.name, type=STRING),
+                            ),
+                            declaration,
+                            (*path, CONVERT, "laws", law.name),
+                        ),
+                        then=apply,
+                        otherwise=applied,
+                    )
+            return Bind(
+                binder=converted,
+                first=applied,
+                then=call(
+                    convert,
+                    (Var(local=converted), Var(local=fields[-1])),
+                    CONVERT,
+                    "tail",
+                ),
+            )
+
+        folds.append(
+            elaborator._checked_computation(
+                convert,
+                (value, steps),
+                Case(
+                    scrutinee=Var(local=steps),
+                    motive=CaseMotive(indices=(), result_type=carrier),
+                    branches=(
+                        branch(
+                            0,
+                            end,
+                            lambda _: Return(value=Var(local=value)),
+                            CONVERT,
+                        ),
+                        branch(1, step, stepped, CONVERT),
+                    ),
+                ),
+                declaration,
+                (*path, CONVERT),
+            )
+        )
+    return tuple(folds)

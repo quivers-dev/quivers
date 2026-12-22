@@ -12,10 +12,10 @@ CALCULUS = """import std.semiring
 object Domain : FinSet 1
 
 deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
-    atoms need, done, a, b, c
-    rule identity : need(a) |- done(a)
+    atoms need, done, both, a, b, c
+    rule identity : need(X) |- done(X)
     rule widen : need(b) |- need(a)
-    rule pair : need(b), need(c) |- done(b)
+    rule pair : need(b), need(c) |- both
 
 interpret size : G -> Int
     rule identity = one_premise
@@ -29,7 +29,7 @@ define one_premise(child : Int) : Int !{} =
 define two_premises(left : Int, right : Int) : Int !{} =
     return left + right + 1
 
-define leaf() : Int !{} =
+define leaf(item : G.Item) : Int !{} =
     return 1
 
 interpret label : G -> String
@@ -38,8 +38,8 @@ interpret label : G -> String
     rule pair = paired
     axiom fact = hypothesis
 
-define concluded(child : String, item : G.Item) : String !{} =
-    let shown <- G.show(item)
+define concluded(x : G.Item, child : String) : String !{} =
+    let shown <- G.show(x)
     return "(" + child + " |- " + shown + ")"
 
 define widened(child : String) : String !{} =
@@ -50,7 +50,10 @@ define paired(left : String, right : String) : String !{} =
 
 define hypothesis(item : G.Item, index : Int) : String !{} =
     let shown <- G.show(item)
-    return shown
+    if index == 0 then
+        return shown
+    else
+        return shown + "'"
 
 define measured(facts : G.WeightedItems, goal : G.Item) : Int !{} =
     let result <- G.Certificate.search(facts, goal, 10, 100)
@@ -84,7 +87,7 @@ define widened_size() : Int !{} =
 
 define paired_size() : Int !{} =
     let facts <- from_b_and_c()
-    measured(facts, G.done(G.b))
+    measured(facts, G.both)
 
 define widened_label() : String !{} =
     let facts <- from_b()
@@ -92,16 +95,16 @@ define widened_label() : String !{} =
 
 define paired_label() : String !{} =
     let facts <- from_b_and_c()
-    labelled(facts, G.done(G.b))
+    labelled(facts, G.both)
 
 test "a certificate is interpreted rule by rule" =
     expect direct() == 2
     expect widened_size() == 3
     expect paired_size() == 3
 
-test "an operation may take the conclusion and a leaf its fact" =
-    expect widened_label() == "(widen(need(b)) |- done(a))"
-    expect paired_label() == "pair(need(b), need(c))"
+test "an operation may take the bindings and a leaf its fact's position" =
+    expect widened_label() == "(widen(need(b)) |- a)"
+    expect paired_label() == "pair(need(b), need(c)')"
 """
 
 
@@ -182,21 +185,27 @@ REFUSALS = {
         "    axiom fact = leaf\n    axiom fact = leaf\n",
         "duplicate interpretation for axiom 'fact'",
     ),
-    "too many arguments": (
+    "conclusion is no operand": (
         "define two_premises(left : Int, right : Int) : Int !{} =",
-        "define two_premises(left : Int, right : Int, item : G.Item, extra : Int) : Int !{} =",
-        "operation 'two_premises' takes (Int, Int, G.Item, Int), and rule 'pair' "
-        "offers a prefix of (Int, Int, G.Item)",
+        "define two_premises(left : Int, right : Int, item : G.Item) : Int !{} =",
+        "operation 'two_premises' takes (Int, Int, G.Item), and rule 'pair' "
+        "offers (Int, Int)",
     ),
-    "wrong argument type": (
+    "bindings come first": (
         "define one_premise(child : Int) : Int !{} =",
-        "define one_premise(child : String) : Int !{} =",
-        "operation 'one_premise' takes (String), and rule 'identity' offers a "
-        "prefix of (Int, G.Item)",
+        "define one_premise(child : Int, x : G.Item) : Int !{} =",
+        "operation 'one_premise' takes (Int, G.Item), and rule 'identity' offers "
+        "(Int) or (G.Item, Int)",
+    ),
+    "a leaf offers a prefix of its fields": (
+        "define leaf(item : G.Item) : Int !{} =",
+        "define leaf(index : Int) : Int !{} =",
+        "operation 'leaf' takes (Int), and axiom 'fact' offers () or (G.Item) or "
+        "(G.Item, Int)",
     ),
     "wrong result": (
-        "define leaf() : Int !{} =\n    return 1",
-        'define leaf() : String !{} =\n    return "x"',
+        "define leaf(item : G.Item) : Int !{} =\n    return 1",
+        'define leaf(item : G.Item) : String !{} =\n    return "x"',
         "operation 'leaf' returns String, and the interpretation's carrier is Int",
     ),
 }
@@ -217,6 +226,8 @@ def test_a_deduction_without_finite_witnesses_has_no_certificates_to_interpret()
     with pytest.raises(QiecDiagnosticError) as error:
         _outcomes(source)
     assert "finite witnesses require the Boolean semiring" in str(error.value)
+
+
 
 
 LAWS = """import std.semiring
@@ -243,24 +254,90 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
     rule split : s(fork(plain, hyp(b), Y)) |- pair(Y)
     rule finish : pair(hyp(a)) |- done
 
-interpret size : D -> Int
-    rule seed = leaf
+interpret steps : D -> Int
+    rule seed = start
     rule split = step
     rule finish = step
-    axiom fact = leaf
+    axiom fact = given
 
-define leaf() : Int !{} =
-    return 1
+define start() : Int !{} =
+    return 0
 
 define step(child : Int) : Int !{} =
     return child + 1
+
+define given() : Int !{} =
+    return 100
+
+define counted() : Int !{} =
+    let result <- D.Certificate.search(D.weighted_nil, D.done, 10, 100)
+    case result
+        D.WitnessResult.Proved(proof) =>
+            steps(proof)
+        _ =>
+            return -1
+
+test "a step is the identity where no operation reads an item" =
+    expect counted() == 2
 """
 
+SWAPS = LAWS.replace(
+    "    axiom fact = given\n",
+    "    axiom fact = given\n    rule exchange = swapped\n",
+).replace(
+    "define start() : Int !{} =",
+    "define swapped(value : Int, direction : String, substitution : D.StructuralSubstitution, position : D.StructuralPosition) : Int !{} =\n"
+    "    return value + 10\n\n"
+    "define start() : Int !{} =",
+).replace(
+    "    expect counted() == 2", "    expect counted() == 12"
+)
 
-def test_a_deduction_with_structural_laws_is_refused_with_its_reason():
+
+def test_structural_steps_are_interpreted_by_their_laws():
+    assert _outcomes(LAWS) == {
+        "a step is the identity where no operation reads an item": "passed"
+    }
+    assert _outcomes(SWAPS) == {
+        "a step is the identity where no operation reads an item": "passed"
+    }
+
+
+LAW_REFUSALS = {
+    "an item reader needs every law": (
+        "    axiom fact = given\n",
+        "    axiom fact = read\n",
+        "define read(item : D.Item) : Int !{} =\n    return 100\n\n",
+        "operation 'read' takes a D.Item, which the structural law "
+        "'NLP.exchange' rewrites, so its steps need a clause `rule exchange = ...`",
+    ),
+    "a law operation takes the value": (
+        "    axiom fact = given\n",
+        "    axiom fact = given\n    rule exchange = given\n",
+        "",
+        "operation 'given' takes (), and rule 'exchange' offers (Int) or "
+        "(Int, String, D.StructuralSubstitution, D.StructuralPosition)",
+    ),
+    "a rule and a law share a name": (
+        "    rule finish : pair(hyp(a)) |- done\n",
+        "    rule finish : pair(hyp(a)) |- done\n    rule exchange : done |- done\n",
+        "",
+        "'exchange' names both a rule and a structural law of 'D', so a clause "
+        "`rule exchange` would be ambiguous",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "extra", "message"), LAW_REFUSALS.values(), ids=LAW_REFUSALS
+)
+def test_law_clauses_are_refused_where_ill_formed(
+    old: str, new: str, extra: str, message: str
+):
+    assert old in LAWS
+    source = LAWS.replace(old, new, 1).replace(
+        "define start() : Int !{} =", extra + "define start() : Int !{} =", 1
+    )
     with pytest.raises(QiecDiagnosticError) as error:
-        _outcomes(LAWS)
-    assert (
-        "'D' has structural laws, and a certificate converts each premise "
-        "through them, so an interpretation would have to respect every law"
-    ) in str(error.value)
+        _outcomes(source)
+    assert message in str(error.value)
