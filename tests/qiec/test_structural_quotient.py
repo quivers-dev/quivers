@@ -377,3 +377,47 @@ def test_a_leaf_pattern_meets_a_large_class_in_linear_work(leaves: int) -> None:
     assert len(quotient.members(fork(X, ("hyp", Y)), term)) == leaves
     with pytest.raises(StructuralClassLimit):
         quotient.members(fork(X, Y), term)
+
+
+def _work(quotient: StructuralQuotient, leaves: int) -> int:
+    """The quotient's work units to pick each hypothesis out of a context."""
+    spent = [0]
+
+    def spend() -> None:
+        spent[0] += 1
+
+    term = left_comb(leaves)
+    pick = fork(X, ("hyp", Y))
+    with quotient.metered(spend):
+        for match in quotient.members(pick, term):
+            quotient.conversion(term, pick, match)
+    return spent[0]
+
+
+@pytest.mark.parametrize(
+    ("calculus", "degree", "sizes"),
+    [("LP", 3, (16, 32)), ("L", 2, (16, 32, 64)), ("NLP", 1, (16, 32, 64))],
+)
+def test_picking_a_hypothesis_costs_polynomial_work(
+    calculus: str, degree: int, sizes: tuple[int, ...]
+) -> None:
+    """Doubling the context multiplies the work of matching and converting by
+    at most ``2 ** degree``: n matches, each converted by O(n^2) adjacent
+    exchanges under exchange and associativity, O(n) rotations under
+    associativity alone, and one exchange under exchange alone."""
+    laws = CALCULI[calculus]
+    work = [
+        _work(StructuralQuotient(OPERATIONS, laws, class_limit=10**9), leaves)
+        for leaves in sizes
+    ]
+    assert all(later <= 2**degree * earlier for earlier, later in zip(work, work[1:]))
+
+
+def test_enumerating_the_class_is_exponential() -> None:
+    """Mutation caught: the same laws read as arbitrary equations enumerate
+    the class, and the work at six hypotheses already exceeds the
+    recognized work at thirty-two."""
+    laws = [ASSOCIATE, EXCHANGE]
+    recognized = _work(StructuralQuotient(OPERATIONS, laws), 32)
+    enumerated = _work(_enumerating(StructuralQuotient(OPERATIONS, laws)), 6)
+    assert enumerated > recognized
