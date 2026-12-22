@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import didactic.api as dx
 import pytest
 
 from quivers.dsl import loads as load_source

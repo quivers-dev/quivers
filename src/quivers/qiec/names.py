@@ -125,8 +125,7 @@ def is_hidden_name(name: str) -> bool:
     """
     local = split_module(name)[1]
     return any(
-        segment.startswith(HIDDEN_MARK)
-        for segment in local.split(MEMBER_SEPARATOR)[1:]
+        segment.startswith(HIDDEN_MARK) for segment in local.split(MEMBER_SEPARATOR)[1:]
     )
 
 
