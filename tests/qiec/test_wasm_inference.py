@@ -1,8 +1,6 @@
 """Compare browser inference with the analytic posterior and checked QVR programs."""
 
 import math
-import shutil
-import subprocess
 
 import pytest
 import torch
@@ -11,7 +9,7 @@ from quivers.cli import main
 from quivers.qiec._tensor_plan import TensorCompileError
 from quivers.dsl import loads
 from quivers.targets.wasm import Export
-from tests.qiec.test_wasm import Engine
+from tests.qiec.test_wasm import Engine, run_loader
 from tests.qiec.test_wasm_runtime import REGRESSION
 
 SCORE = """
@@ -350,7 +348,6 @@ def test_wrong_derivative():
         p.compile_wasm(Export("density", mode="fit"))
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
 def test_particle_loader(tmp_path):
     path = tmp_path / "trial.qvr"
     path.write_text("""
@@ -381,19 +378,14 @@ export define trial(p : Real) : Real !{random,score} =
         )
         == 0
     )
-    subprocess.run(
-        ["node", "--input-type=module"],
-        cwd=tmp_path,
-        check=True,
-        text=True,
-        input="""
-import {instantiate} from './trial.mjs'
-import assert from 'node:assert/strict'
-import fs from 'node:fs'
-const trial=await instantiate(fs.readFileSync('trial.wasm'))
+    run_loader(
+        tmp_path,
+        "trial",
+        """
+const trial=await instantiate(bytes)
 const paths=trial.bind("paths")({p:0.5,seed:1n})
 const event=trial.bind("event",{p:0.5})
-const sites=JSON.parse(fs.readFileSync('trial.json')).exports.event.events
+const sites=JSON.parse(fixture).exports.event.events
 let mass = 0
 for (const [i, seed] of paths.seeds.data.entries()) {
   const t=event({seed})

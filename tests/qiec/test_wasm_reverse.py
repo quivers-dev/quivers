@@ -1,15 +1,12 @@
 """Check reverse traversal across the residual machine's control boundaries."""
 
-import shutil
-import subprocess
-
 import pytest
 import torch
 
 from quivers.dsl import loads
 from quivers.targets.wasm import Export
 from tests.qiec.test_compiled_loops import SOURCE, STEPS
-from tests.qiec.test_wasm import Engine, HANDLER
+from tests.qiec.test_wasm import Engine, HANDLER, run_loader
 from tests.qiec.test_wasm_runtime import READER
 from tests.qiec.test_wasm_inference import RECURSIVE
 
@@ -168,7 +165,6 @@ export objective
     assert conditioned["value"] == 9.0
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
 def test_loader_reuses_tape(tmp_path):
     source = (
         RECURSIVE.split("export")[0]
@@ -189,16 +185,11 @@ export model
             Export("model", alias="predict", mode="sample", condition=("b",)),
         ]
     ).write(tmp_path / "replay.wasm")
-    subprocess.run(
-        ["node", "--input-type=module"],
-        cwd=tmp_path,
-        check=True,
-        text=True,
-        input="""
-import {instantiate} from './replay.mjs'
-import assert from 'node:assert/strict'
-import fs from 'node:fs'
-const model=await instantiate(fs.readFileSync('replay.wasm'))
+    run_loader(
+        tmp_path,
+        "replay",
+        """
+const model=await instantiate(bytes)
 const evaluate=model.bind("evaluate")
 const predict=model.bind("predict")
 for (const n of [0n,1n,2n,1n]) {

@@ -10,6 +10,22 @@ const origin = "http://127.0.0.1:8075";
 const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 const worker = `
 import {loadQuivers} from "./runtime.js";
+import assert from "./jspm/package/nodelibs/browser/assert/strict.js";
+
+// Loader tests import the generated ES module after going offline. Both
+// files come from the test's private directory in the worker filesystem.
+self.checkLoader = async (loader, body, bytes, fixture) => {
+  const moduleURL = code => URL.createObjectURL(new Blob([code], {type:"text/javascript"}));
+  const url = moduleURL(loader);
+  const test = moduleURL("export default async function(instantiate,assert,bytes,fixture){\\n"+body+"\\n}");
+  try {
+    const {instantiate} = await import(url);
+    await (await import(test)).default(instantiate, assert, bytes, fixture);
+  } finally {
+    URL.revokeObjectURL(test);
+    URL.revokeObjectURL(url);
+  }
+};
 try {
   const runtime = await loadQuivers({
     async beforeImport(py) {
@@ -19,8 +35,8 @@ try {
   });
   runtime.runPython(await (await fetch("run_suite.py")).text());
   const run = runtime.runPython("run");
-  self.onmessage = ({data}) => {
-    try {postMessage({code:run(JSON.stringify(data))})}
+  self.onmessage = async ({data}) => {
+    try {postMessage({code:await run.callPromising(JSON.stringify(data))})}
     catch(e){postMessage({error:String(e)+" "+e.stack})}
   };
   postMessage({ready:true});
@@ -49,7 +65,8 @@ try {
       return route.fulfill({body: await readFile(new URL(name, import.meta.url), "utf8")});
     if (name === "packages.json")
       return route.fulfill({json: [...JSON.parse(await readFile(resolve(build, name))), ...files]});
-    const dir = resolve(files.includes(name) || name === "suite.tar.gz" ? suite : build);
+    const isTestAsset = files.includes(name) || name === "suite.tar.gz" || name.startsWith("jspm/");
+    const dir = resolve(isTestAsset ? suite : build);
     const path = resolve(dir, name);
     if (!path.startsWith(dir + sep)) return route.abort();
     return route.fulfill({path});

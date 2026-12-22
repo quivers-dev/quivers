@@ -52,7 +52,12 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
     if test:
         for name, digest in json.loads((HERE / "test-lock.json").read_bytes()).items():
             host = PYODIDE if name.endswith(".whl") else FORGE
-            deps[name] = (host + name, digest)
+            if name.startswith("jspm-core-"):
+                host = "https://registry.npmjs.org/@jspm/core/-/"
+                name_on_registry = name.removeprefix("jspm-")
+            else:
+                name_on_registry = name
+            deps[name] = (host + name_on_registry, digest)
         needed.update(
             """pytest iniconfig pluggy hypothesis sortedcontainers attrs cattrs pygls
         lsprotocol jsonschema referencing jsonschema-specifications narwhals python-dateutil

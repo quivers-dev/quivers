@@ -1,10 +1,5 @@
 """Compare native and Wasm provenance for stochastic resumptions."""
 
-import shutil
-import subprocess
-
-import pytest
-
 from quivers.targets.wasm import Export, compile_wasm
 from tests.qiec.test_bernoulli_authored_handlers import (
     _checked,
@@ -12,7 +7,7 @@ from tests.qiec.test_bernoulli_authored_handlers import (
     _SOURCE,
     _oracle,
 )
-from tests.qiec.test_wasm import Engine
+from tests.qiec.test_wasm import Engine, run_loader
 
 
 def addresses(engine, trace):
@@ -88,7 +83,6 @@ define subject(p : Real) : Real !{random} =
     ]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
 def test_browser_shots(tmp_path):
     from quivers.qiec.discharge import discharge_module
 
@@ -104,16 +98,11 @@ def test_browser_shots(tmp_path):
         )
         art.write(tmp_path / "trace.wasm")
         assert 'traceEvent(name: "subject"' in art.declarations
-        subprocess.run(
-            ["node", "--input-type=module"],
-            cwd=tmp_path,
-            check=True,
-            text=True,
-            input="""
-import {instantiate} from "./trace.mjs"
-import fs from "node:fs"
-import assert from "node:assert/strict"
-const api=await instantiate(fs.readFileSync("trace.wasm"))
+        run_loader(
+            tmp_path,
+            "trace",
+            """
+const api=await instantiate(bytes)
 const trace=api.bind("subject")({p:0.3,q:0.6,seed:17n})
 const event=i=>api.traceEvent("subject",trace,i)
 assert.deepEqual(event(0).resumptionPath,[0])
@@ -132,7 +121,6 @@ assert.throws(()=>again({trace}),/replay address/)
         )
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
 def test_dynamic_paths_match_native_before_and_after_discharge(tmp_path):
     import json
     from quivers.qiec import discharge_module
@@ -196,17 +184,12 @@ define native_{name}(x : Real) : {ty} !{{}} =
             [Export("browser_" + name, alias=name, mode="trace") for name in names],
         )
         artifact.write(tmp_path / "model.wasm")
-        subprocess.run(
-            ["node", "--input-type=module"],
-            cwd=tmp_path,
-            check=True,
-            text=True,
-            input="""
-import {instantiate} from "./model.mjs"
-import fs from "node:fs"
-import assert from "node:assert/strict"
-const api=await instantiate(fs.readFileSync("model.wasm"))
-const expected=JSON.parse(fs.readFileSync("native.json"))
+        run_loader(
+            tmp_path,
+            "model",
+            """
+const api=await instantiate(bytes)
+const expected=JSON.parse(fixture)
 for (const [name,addresses] of Object.entries(expected)) {
   const trace=api.bind(name)({x:1,seed:17n})
   const actual=Array.from({length:Number(trace.count)},(_,i)=>{
@@ -219,6 +202,7 @@ for (const [name,addresses] of Object.entries(expected)) {
   assert.throws(()=>api.traceEvent(name,trace,0),RangeError)
 }
 """,
+            sidecar="native",
         )
 
 

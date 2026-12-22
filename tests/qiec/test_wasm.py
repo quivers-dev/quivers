@@ -321,20 +321,48 @@ def test_refusals_before_publication(tmp_path):
         assert target.with_suffix(ext).is_file()
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
+def run_loader(
+    directory: Path, stem: str, body: str, *, sidecar: str | None = None
+) -> None:
+    """Run the identical loader assertions inside the browser or under Node."""
+    sidecar = sidecar or stem
+    if sys.platform == "emscripten":
+        from pyjs import run_sync
+
+        run_sync(
+            js.checkLoader(
+                (directory / f"{stem}.mjs").read_text(),
+                body,
+                to_js((directory / f"{stem}.wasm").read_bytes()),
+                (directory / f"{sidecar}.json").read_text(),
+            )
+        )
+        return
+    if shutil.which("node") is None:
+        pytest.skip("Node is unavailable")
+    subprocess.run(
+        ["node", "--input-type=module"],
+        cwd=directory,
+        check=True,
+        text=True,
+        input=f"""
+import {{instantiate}} from './{stem}.mjs'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+const bytes=fs.readFileSync('{stem}.wasm')
+const fixture=fs.readFileSync('{sidecar}.json','utf8')
+{body}
+""",
+    )
+
+
 def test_browser_loader(tmp_path: Path):
     art = loads(EMBEDDINGS).compile_wasm("prefix")
     art.write(tmp_path / "test.wasm")
-    subprocess.run(
-        ["node", "--input-type=module"],
-        cwd=tmp_path,
-        check=True,
-        text=True,
-        input="""
-import {instantiate} from './test.mjs'
-import assert from 'node:assert/strict'
-import fs from 'node:fs'
-const bytes=fs.readFileSync('test.wasm')
+    run_loader(
+        tmp_path,
+        "test",
+        """
 const module=await instantiate(bytes)
 const table={data:Float64Array.from({length:10},(_,i)=>i),shape:[5,2]}
 const ids={data:new BigInt64Array([1n,1n,0n,4n,2n,4n]),shape:[3,2]}

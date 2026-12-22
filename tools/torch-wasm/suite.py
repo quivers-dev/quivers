@@ -85,7 +85,15 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
         for path in build.fetch(cache, offline, test=True):
             if path.name in normal:
                 continue
-            if path.name.startswith("libipld-"):
+            if path.name.startswith("jspm-core-"):
+                with tarfile.open(path) as package:
+                    for entry in package:
+                        if (
+                            entry.name.startswith("package/nodelibs/browser/")
+                            or entry.name == "package/LICENSE"
+                        ):
+                            package.extract(entry, out / "jspm", filter="data")
+            elif path.name.startswith("libipld-"):
                 with tempfile.TemporaryDirectory() as work:
                     with tarfile.open(path) as crate:
                         crate.extractall(work, filter="data")

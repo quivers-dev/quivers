@@ -1,15 +1,12 @@
 """Check text and discrete computations at both Wasm entry points."""
 
 import json
-import shutil
-import subprocess
 
-import pytest
 
 from quivers.dsl import loads
 from quivers.qiec.primitives import string_hash_value
 from quivers.targets.wasm import Export
-from tests.qiec.test_wasm import Engine, Instance
+from tests.qiec.test_wasm import Engine, Instance, run_loader
 
 
 SOURCE = """
@@ -60,7 +57,6 @@ def test_raw_utf8():
         assert e.read(16, 32) == before
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
 def test_js_text(tmp_path):
     art = loads(SOURCE).compile_wasm(
         [Export(name, string_bytes=65) for name in ("code", "item", "copy")]
@@ -82,15 +78,11 @@ def test_js_text(tmp_path):
             ("\ufeff\x00!", "?"),
         ]
     ]
-    subprocess.run(
-        ["node", "--input-type=module"],
-        cwd=tmp_path,
-        check=True,
-        text=True,
-        input="""import {instantiate} from './text.mjs'
-import assert from 'node:assert/strict'
-import fs from 'node:fs'
-const m=await instantiate(fs.readFileSync('text.wasm'))
+    run_loader(
+        tmp_path,
+        "text",
+        """
+const m=await instantiate(bytes)
 const trace=m.bind('trace',{})
 const many=m.bind('many',{})
 const params={s:"λ",seed:73n}
