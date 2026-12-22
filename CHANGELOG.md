@@ -48,6 +48,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A program that inlines another program with a `marginalize` block more than once elaborates: each inlined latent's marginal helper is named by its binder path, such as `frequencies.first.a_marginal`, instead of failing on a generated name that is not an identifier.
 - A module that declares `instance random : Random` (or `score`) and has a `program` calling a computation over it stays importable: its programs draw through the module's own instance in every importer, as they do when it is checked alone, instead of the importer refusing the call.
 - `qvr test` checks the laws of the signatures a module's modules match, as loading and `qvr check` do, so a module whose finite instance breaks a law reports the `signature-mismatch` at the match and runs none of its tests.
+- A marginalized chain gives a record it cannot produce probability zero wherever the impossible position falls: a position whose evidence is minus infinity ends the forward recursion with that evidence, instead of normalizing the filter by it into NaN.
 
 ## [0.95.0] - 2026-12-21
 

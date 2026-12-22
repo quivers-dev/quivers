@@ -2357,40 +2357,49 @@ def _elaborate_marginal_chain(
                     operator="logsumexp", value=Var(local=table), result_type=REAL
                 )
             ),
-            then=Bind(
-                binder=following,
-                first=Return(
-                    value=Comprehension(
-                        binder=column,
-                        extent=states,
-                        body=elaborator._primitive(
-                            "sub_real",
-                            (
-                                Gather(
-                                    value=Var(local=table),
-                                    index=Var(local=column),
-                                    result_type=REAL,
-                                ),
-                                Var(local=evidence),
-                            ),
-                            node,
-                            (*path, "normalize"),
-                        ),
-                        result_type=filter_type,
-                    )
+            # A position no state can produce makes the record impossible:
+            # its evidence is minus infinity and so is the total, whatever
+            # follows, and normalizing by it would make the filter NaN.
+            then=If(
+                condition=elaborator._primitive(
+                    "finite", (Var(local=evidence),), node, (*path, "possible")
                 ),
                 then=Bind(
-                    binder=rest,
-                    first=recur,
-                    then=Return(
-                        value=elaborator._primitive(
-                            "add_real",
-                            (Var(local=evidence), Var(local=rest)),
-                            node,
-                            (*path, "accumulate"),
+                    binder=following,
+                    first=Return(
+                        value=Comprehension(
+                            binder=column,
+                            extent=states,
+                            body=elaborator._primitive(
+                                "sub_real",
+                                (
+                                    Gather(
+                                        value=Var(local=table),
+                                        index=Var(local=column),
+                                        result_type=REAL,
+                                    ),
+                                    Var(local=evidence),
+                                ),
+                                node,
+                                (*path, "normalize"),
+                            ),
+                            result_type=filter_type,
                         )
                     ),
+                    then=Bind(
+                        binder=rest,
+                        first=recur,
+                        then=Return(
+                            value=elaborator._primitive(
+                                "add_real",
+                                (Var(local=evidence), Var(local=rest)),
+                                node,
+                                (*path, "accumulate"),
+                            )
+                        ),
+                    ),
                 ),
+                otherwise=Return(value=Var(local=evidence)),
             ),
         ),
     )
