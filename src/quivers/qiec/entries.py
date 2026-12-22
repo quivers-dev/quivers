@@ -44,7 +44,7 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.axis_data import AxisDataError, ModuleDeclarations, align_value
 from quivers.qiec.axes import named_dimensions
-from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.canonical import RANDOM, tensor_shape
 from quivers.qiec.builtins import RANDOM_SAMPLE
 from quivers.qiec.distributions import seed_reference_rng
 from quivers.qiec.effects import (
@@ -53,7 +53,6 @@ from quivers.qiec.effects import (
     HandlerClauseDef,
     HandlerDef,
     ResumptionGrade,
-    RowEntry,
 )
 from quivers.qiec.identifiers import ComputationId, HandlerId, SourceOrigin
 from quivers.qiec.terms import Call, Handle, Local, Var
@@ -377,7 +376,7 @@ DRAW_WRAPPER_PREFIX = "__draw_"
 """The name prefix of the wrapper that runs a ``define`` drawing from ``random``."""
 
 DRAW_HANDLER = "__define_draw"
-"""The name of the wrapper's handler of the canonical ``random`` instance."""
+"""The name of the wrapper's handler of the ``Random`` instances it handles."""
 
 _DRAW_WRAPPERS: weakref.WeakKeyDictionary[
     QiecModule, dict[str, tuple[QiecModule, str] | None]
@@ -385,36 +384,17 @@ _DRAW_WRAPPERS: weakref.WeakKeyDictionary[
 """The draw wrapper of each computation of each module seen, or ``None``."""
 
 
-def _canonical_random(module: QiecModule) -> RowEntry | None:
-    """The module's canonical ``random`` instance, which a program's draws use.
-
-    Parameters
-    ----------
-    module : QiecModule
-        The module.
-
-    Returns
-    -------
-    RowEntry | None
-        The instance named ``random`` of the effect ``Random``, or ``None``
-        when the module declares none.
-    """
-    for instance in module.instances:
-        if instance.name == "random" and instance.entry.effect.name == "Random":
-            return instance.entry
-    return None
-
-
 def _draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str] | None:
-    """Extend a module with a wrapper drawing a computation's ``random`` requests.
+    """Extend a module with a wrapper drawing a computation's ``Random`` requests.
 
-    A ``define`` whose row names the module's canonical ``random`` instance
-    (a generated ``R.sample`` performs on it) leaves that instance to its
-    caller. Run directly, the wrapper is that caller: it takes the
-    computation's parameters, calls it, and handles the instance with a
-    total, linear foreign handler that the core provider serves with its
-    ``draw`` kind, so every draw comes from the reference generator a
-    seeded run seeds. A program calling the computation keeps its own
+    A ``define`` whose row names an instance of the prelude ``Random``
+    interface, such as a module's ``random`` (a generated ``R.sample``
+    performs on it) or the ``random`` of an imported module whose declared
+    sampler it is, leaves that instance to its caller. Run directly, the
+    wrapper is that caller: it takes the computation's parameters, calls it,
+    and handles each such instance with a total, linear foreign handler that
+    the core provider serves with its ``draw`` kind, so every draw comes
+    from the reference generator a seeded run seeds. A program calling the computation keeps its own
     handlers, since the wrapper is built only for a computation run as the
     entry. Built once per module and computation.
 
@@ -429,8 +409,8 @@ def _draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str] | Non
     -------
     tuple[QiecModule, str] | None
         The extended module and the wrapper's name, or ``None`` when the
-        computation's row does not name the canonical ``random`` instance
-        or its telescope binds anything but index variables.
+        computation's row names no ``Random`` instance or its telescope
+        binds anything but index variables.
     """
     built = _DRAW_WRAPPERS.setdefault(module, {})
     if name in built:
@@ -455,14 +435,14 @@ def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str]
     tuple[QiecModule, str] | None
         The extended module and the wrapper's name, or ``None``.
     """
-    random = _canonical_random(module)
     computation = next(
         (item for item in module.computations if item.name == name), None
     )
-    if random is None or computation is None:
+    if computation is None:
         return None
     row = computation.type.effects
-    if all(entry.instance != random.instance for entry in row.entries):
+    drawn = tuple(entry for entry in row.entries if entry.effect == RANDOM)
+    if not drawn:
         return None
     if not all(isinstance(binder, IndexBinder) for binder in computation.telescope):
         return None
@@ -475,7 +455,7 @@ def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str]
     handler = HandlerDef(
         id=HandlerId.derive(module.module, "handler", DRAW_HANDLER),
         name=DRAW_HANDLER,
-        effect=random.effect,
+        effect=RANDOM,
         clauses=(
             HandlerClauseDef(operation=RANDOM_SAMPLE, grade=ResumptionGrade.LINEAR),
         ),
@@ -505,12 +485,14 @@ def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str]
             source_protocol=module.source_protocol,
         ),
     )
-    body = Handle(
-        instance=random.instance,
-        handler=handler.id,
-        computation=call,
-        static_arguments=statics,
-    )
+    body: Call | Handle = call
+    for entry in drawn:
+        body = Handle(
+            instance=entry.instance,
+            handler=handler.id,
+            computation=body,
+            static_arguments=statics,
+        )
     wrapper = NamedComputation(
         id=ComputationId.derive(module.module, "computation", wrapper_name),
         name=wrapper_name,
@@ -519,9 +501,7 @@ def _build_draw_wrapper(module: QiecModule, name: str) -> tuple[QiecModule, str]
         body=body,
         type=ComputationType(
             effects=EffectRow(
-                entries=tuple(
-                    entry for entry in row.entries if entry.instance != random.instance
-                )
+                entries=tuple(entry for entry in row.entries if entry not in drawn)
             ),
             result=answer,
         ),
@@ -760,8 +740,8 @@ def invoke_entry(
         target, target_name = module, name
         wrapped = _draw_wrapper(module, name)
         if wrapped is not None:
-            # the computation leaves the canonical `random` instance to its
-            # caller, and run directly that caller is the draw wrapper
+            # the computation leaves its `Random` instances to its caller,
+            # and run directly that caller is the draw wrapper
             drawing = _with_draw_handler(
                 computation_runtime(*wrapped) if runtime is None else runtime
             )

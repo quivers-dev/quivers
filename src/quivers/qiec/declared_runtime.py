@@ -8,7 +8,11 @@ inside the evaluator that holds the law, through the ``evaluate`` callback
 it supplies. Over floating numbers it runs once over the whole plate, mapped over the
 plate's positions by `quivers._positions.map_position_values`, under which
 a branch, a check, and a draw are each a branch, check, or draw of one
-position. Over exact numbers it runs position by position: at each
+position. A member that decides a branch, or hands a reference family an
+argument, by a value that varies with the position cannot run once over
+the plate (`quivers.qiec.numbers.PositionDependentControl`), and runs
+position by position instead. Over exact numbers it runs position by
+position: at each
 position the backend slices every argument and the point, reads the
 static binders off their shapes, and runs the member computation.
 The ``sample`` member runs as its own computation under a handler that serves
@@ -26,12 +30,12 @@ from typing import TYPE_CHECKING, Literal, overload
 import torch
 
 from quivers._lazy import lazy_module
-from quivers._positions import map_position_values
+from quivers._positions import evaluating, map_position_values
 from quivers._values import HeldValue
 from quivers.qiec.declared_families import DeclaredFamily, solve_binders
 from quivers.qiec.distributions import DistributionBackend, RuntimeDistribution
 from quivers.qiec.identifiers import ComputationId
-from quivers.qiec.numbers import host_value
+from quivers.qiec.numbers import PositionDependentControl, host_value
 from quivers.qiec.canonical import tensor_shape
 from quivers.qiec.types import IndexLiteral, TypeExpr
 
@@ -573,6 +577,17 @@ class DeclaredFamilyBackend:
         ValueError
             If a mapped argument is not a tensor, or the function refuses a
             position.
+        PositionDependentControl
+            If the function reads a value that varies with the position as a
+            host value inside an enclosing evaluation at many positions,
+            which then evaluates its own positions one at a time.
+
+        Notes
+        -----
+        The function runs once over every position. When it reads a value
+        that varies with the position as a host value, to decide a branch
+        or to give a reference family an argument, it runs at each position
+        in turn instead.
         """
         if not any(mapped) and not every_position:
             single = torch.as_tensor(function(operands))
@@ -626,7 +641,13 @@ class DeclaredFamilyBackend:
             )
             return torch.as_tensor(function(arguments))
 
-        results, accepted = map_position_values(at, varying)
+        enclosed = evaluating()
+        try:
+            results, accepted = map_position_values(at, varying)
+        except PositionDependentControl:
+            if enclosed:
+                raise
+            return self._each_position(function, plate, operands, mapped, count)
         if not bool(accepted.all()):
             raise ValueError(
                 f"a member of distribution {self.family.name!r} refused a "
@@ -634,6 +655,50 @@ class DeclaredFamilyBackend:
             )
         assert isinstance(results, torch.Tensor)
         return results.reshape((*plate, *results.shape[1:]))
+
+    def _each_position(
+        self,
+        function: Callable[[tuple[HeldValue, ...]], HeldValue],
+        plate: tuple[int, ...],
+        operands: tuple[HeldValue, ...],
+        mapped: tuple[bool, ...],
+        count: int,
+    ) -> torch.Tensor:
+        """Evaluate a function of the arguments at each plate position in turn.
+
+        Parameters
+        ----------
+        function : Callable[[tuple[HeldValue, ...]], HeldValue]
+            The function at one position's arguments.
+        plate : tuple[int, ...]
+            The plate's shape.
+        operands : tuple[HeldValue, ...]
+            The arguments, a mapped one with its positions flattened leading.
+        mapped : tuple[bool, ...]
+            Which arguments vary with the position.
+        count : int
+            The number of positions.
+
+        Returns
+        -------
+        torch.Tensor
+            The results over the plate.
+        """
+        results = [
+            torch.as_tensor(
+                function(
+                    tuple(
+                        operand[index]
+                        if flag and isinstance(operand, torch.Tensor)
+                        else operand
+                        for operand, flag in zip(operands, mapped, strict=True)
+                    )
+                )
+            )
+            for index in range(count)
+        ]
+        stacked = torch.stack(results)
+        return stacked.reshape((*plate, *stacked.shape[1:]))
 
     def sample(
         self, distribution: RuntimeDistribution, rng: random.Random

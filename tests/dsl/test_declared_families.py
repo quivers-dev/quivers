@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from pathlib import Path
 
 import pytest
 import torch
@@ -18,7 +19,7 @@ from quivers._traced import TracedGraph
 from quivers.continuous.programs import MonadicProgram
 from quivers.dsl import loads as load_qvr
 from quivers.dsl import lower_flat_to_qiec
-from quivers.dsl.modules import interpret_source
+from quivers.dsl.modules import interpret, interpret_source, load_file_graph
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.effects.joint_plan import _JOINT_GRAPHS, JointPlan, compiled_joint
 from quivers.inference.prior import PriorDraws
@@ -81,7 +82,10 @@ def test_a_declared_family_scores_by_its_log_density() -> None:
 def test_a_declared_family_samples_by_its_sampler_as_one_site() -> None:
     """Draws follow the sampler, and its inner draw records no site."""
     module = _lower(FAMILY + PROGRAMS)
-    draws = [float(sample_program(module, "draw", data={}).value) for _ in range(2000)]
+    draws = [
+        float(torch.as_tensor(sample_program(module, "draw", data={}).value))
+        for _ in range(2000)
+    ]
     # The mean of 2000 draws of N(3, 0.5) lies within 4 standard errors.
     assert statistics.mean(draws) == pytest.approx(3.0, abs=4 * 0.5 / math.sqrt(2000))
     assert statistics.stdev(draws) == pytest.approx(0.5, rel=0.08)
@@ -89,7 +93,7 @@ def test_a_declared_family_samples_by_its_sampler_as_one_site() -> None:
     # The joint is the declared density of the one site; a recorded inner
     # draw would add its own normal density.
     assert float(run.log_joint) == pytest.approx(
-        _normal(float(run.value), 3.0, 0.5), rel=1e-12
+        _normal(float(torch.as_tensor(run.value)), 3.0, 0.5), rel=1e-12
     )
 
 
@@ -285,3 +289,97 @@ export score
     )
     assert trace.log_joint is not None
     assert float(trace.log_joint.sum()) == pytest.approx(expected, rel=1e-12)
+
+
+TWO_SIDED = """instance random : Random
+
+distribution TwoSided(loc : Real, scale : Real) [scale=positive] : Real
+    define log_density(y : Real) : Real !{} =
+        if y < loc then
+            return (y - loc) / scale - log(2.0 * scale)
+        else
+            return (loc - y) / scale - log(2.0 * scale)
+    define sample() : Real !{random} =
+        let u <- perform random.sample[Real](site("u"), Uniform(low=0.0, high=1.0))
+        let e <- perform random.sample[Real](site("e"), Exponential(rate=1.0 / scale))
+        if u < 0.5 then
+            return loc - e
+        else
+            return loc + e
+
+object Row : FinSet 3
+object Many : FinSet 2000
+program score(y : Real[Fin Row]) : Row -> Row
+    let mu <- sample Normal(loc=0.0, scale=1.0)
+    observe y : Row <- TwoSided(loc=mu, scale=2.0)
+    return mu
+program draws() : Many -> Many
+    let t : Many <- sample TwoSided(loc=1.0, scale=2.0)
+    return t
+export score
+export draws
+"""
+
+
+def _two_sided(x: float, loc: float, scale: float) -> float:
+    """The TwoSided log density, written out."""
+    return -abs(x - loc) / scale - math.log(2.0 * scale)
+
+
+def test_a_plate_scores_by_a_density_that_branches_on_each_point() -> None:
+    """Each row of the plate takes the branch its own point takes."""
+    y = [1.5, -0.25, 4.0]
+    run = run_program(_lower(TWO_SIDED), "score", data={"y": y}, sites={"mu": 0.3})
+    expected = _normal(0.3, 0.0, 1.0) + sum(_two_sided(v, 0.3, 2.0) for v in y)
+    assert float(run.log_joint) == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_plate_of_draws_runs_a_branching_sampler_at_each_position() -> None:
+    """The sampler branches on its own draw and passes its scale on, per draw."""
+    draws = torch.as_tensor(sample_program(_lower(TWO_SIDED), "draws", data={}).value)
+    assert draws.shape == (2000,)
+    # TwoSided(1, 2) has standard deviation 2 * sqrt(2); 4 standard errors.
+    spread = 2.0 * math.sqrt(2.0)
+    assert float(draws.mean()) == pytest.approx(1.0, abs=4 * spread / math.sqrt(2000))
+    assert float(draws.std()) == pytest.approx(spread, rel=0.1)
+    # Each sign of the branch is taken: about half the draws lie below loc.
+    below = float((draws < 1.0).double().mean())
+    assert below == pytest.approx(0.5, abs=4 * 0.5 / math.sqrt(2000))
+    assert len(set(draws.tolist())) == 2000
+
+
+CLIENT = """import shifted as S
+
+object One : FinSet 1
+object Row : FinSet 2000
+program one() : One -> One
+    let w <- sample S.Shifted(loc=3.0, scale=0.5)
+    return w
+program many() : Row -> Row
+    let w : Row <- sample S.Shifted(loc=3.0, scale=0.5)
+    return w
+export one
+export many
+"""
+
+
+def test_a_client_draws_from_a_family_an_imported_module_declares(
+    tmp_path: Path,
+) -> None:
+    """The sampler draws on its own module's ``random``, which the run serves."""
+    (tmp_path / "shifted.qvr").write_text(FAMILY + "\nexport Shifted\n")
+    client = tmp_path / "client.qvr"
+    client.write_text(CLIENT)
+    module = lower_flat_to_qiec(
+        interpret(load_file_graph(client, roots=(tmp_path,))),
+        module_name="client",
+        file_path=str(client),
+    )
+    run = sample_program(module, "one", data={})
+    assert float(run.log_joint) == pytest.approx(
+        _normal(float(torch.as_tensor(run.value)), 3.0, 0.5), rel=1e-12
+    )
+    draws = torch.as_tensor(sample_program(module, "many", data={}).value)
+    assert draws.shape == (2000,)
+    assert float(draws.mean()) == pytest.approx(3.0, abs=4 * 0.5 / math.sqrt(2000))
+    assert float(draws.std()) == pytest.approx(0.5, rel=0.08)

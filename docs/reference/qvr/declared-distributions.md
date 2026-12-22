@@ -81,8 +81,12 @@ module's content hash.
 The reference machine scores a law of a declared family by running `log_density` at every
 position of the law's plate, and draws from it by running `sample` with its draws served by the
 reference generator. The sampler's own draws record no site: a declared draw is one site, scored
-by the declared density. Over floating numbers both run once over the whole plate, mapped over
-its positions.
+by the declared density. The run serves every `Random` instance the sampler's row names, the
+declaring module's `random` included, so a module that imports a declared family draws from it
+as the declaring module does. Over floating numbers both run once over the whole plate, mapped
+over its positions. A member that takes a branch, or gives a registered family an argument, by
+a value that varies with the position, such as the point or one of its own draws, runs at each
+position in turn instead.
 
 The compiled runtime builds a [`DeclaredTorchDistribution`][quivers.continuous.declared_laws.DeclaredTorchDistribution]
 for each declared draw. Its `log_prob` runs `log_density` and keeps its gradient in the
