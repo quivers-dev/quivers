@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import math
 import pathlib
-import subprocess
 import sys
 from typing import cast
 
@@ -320,7 +319,7 @@ println(qiec_last(lst({DEEP}), -1; qiec_static_arguments=Any[INT]), " ",
         qiec_even_length(lst(8); qiec_static_arguments=Any[INT]), " ", qiec_counted(5))
 """
     )
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -441,7 +440,7 @@ def test_julia_expressions_and_branches(tmp_path: pathlib.Path) -> None:
         + f'\nprintln(qiec_triangle(10), " ", qiec_triangle({DEEP}), " ", '
         'qiec_mixed(-7, 2.5), " ", qiec_mixed(9, 1.0), " ", qiec_mixed(4, 0.1))\n'
     )
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -546,7 +545,7 @@ def test_julia_tensor_expressions(tmp_path: pathlib.Path) -> None:
         + transpile(parse(TENSORS), target="turing").decode()
         + f"\nprintln(qiec_stats({_TENSOR_POINT}))\n"
     )
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,

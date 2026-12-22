@@ -9,7 +9,6 @@ is a sum of at most a few dozen double-precision terms.
 
 from collections.abc import Callable
 from pathlib import Path
-import subprocess
 from types import ModuleType
 
 import numpy as np
@@ -540,7 +539,7 @@ def test_turing_renders_a_program_calling_every_kernel_it_spells_as_julia():
     # A kernel binding is the helper's whole result, not a broadcast of it.
     assert "  chol = qvr_cholesky(left)" in rendered
     assert "@. qvr_" not in rendered
-    result = subprocess.run(
+    result = run_tool(
         [
             require_tool("julia"),
             "--startup-file=no",
@@ -686,7 +685,7 @@ def test_the_julia_helpers_compute_each_kernel_as_the_runtime_does():
             *(f'println(join(string.(flat({call})), ","))' for call in cases),
         ]
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", "--quiet", "-e", script],
         capture_output=True,
         text=True,
@@ -902,7 +901,7 @@ def test_turing_binds_each_kernel_call_to_a_name_and_parses_as_julia():
     ):
         assert binding in compact, binding
     assert "@. qvr_" not in rendered
-    result = subprocess.run(
+    result = run_tool(
         [
             require_tool("julia"),
             "--startup-file=no",

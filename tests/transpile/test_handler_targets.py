@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import pathlib
 import re
-import subprocess
 
 import pytest
 
@@ -90,7 +89,7 @@ def test_jags_compiles_the_emitted_model(tmp_path: pathlib.Path) -> None:
     (tmp_path / "run.txt").write_text(
         'model in "model.txt"\ndata in "data.txt"\ncompile\ninitialize\nexit\n'
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [jags, "run.txt"], cwd=tmp_path, capture_output=True, text=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
@@ -268,7 +267,7 @@ def test_julia_threads_the_parameters(tmp_path: pathlib.Path) -> None:
             + transpile(parse(source), target="turing").decode()
             + f"\nprintln({called})\n"
         )
-        completed = subprocess.run(
+        completed = run_tool(
             ["julia", "--startup-file=no", str(script)],
             check=True,
             capture_output=True,

@@ -2,7 +2,6 @@
 
 import ast
 from pathlib import Path
-import subprocess
 
 import pytest
 import torch
@@ -107,7 +106,7 @@ def test_actual_julia_bridge_retains_replication_prefix(target, tmp_path):
         (ROOT / f"runtime_qiec_{target}.jl").read_text()
         + '\nstruct RawMass\n log_normalizer\nend\n@assert _qvr_qiec_log_mass(RawMass(() -> log(0.5)), 1, (2, 3)) == fill(3log(0.5), 2)\nprintln("ok")\n'
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         capture_output=True,
         text=True,

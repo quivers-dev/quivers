@@ -8,6 +8,8 @@ and a local checkout is expected to match it.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -31,10 +33,12 @@ def find_tool(name: str) -> str | None:
 
         if hasattr(js, "stanc"):
             return name
-    if sys.platform == "emscripten" and name == "scheme":
+    if sys.platform == "emscripten" and name == "python":
+        return name
+    if sys.platform == "emscripten" and name in {"scheme", "julia", "jags", "node"}:
         from tests.transpile._docker import _external
 
-        if _external("panproto-test-scheme"):
+        if _external("panproto-test-languages"):
             return name
     return shutil.which(name)
 
@@ -45,29 +49,57 @@ def run_tool(argv, **kwargs):
         from tests.transpile._stanc import compile_stan
 
         return compile_stan(argv, **kwargs)
-    if sys.platform == "emscripten" and argv[0] == "scheme":
-        return _scheme(argv, **kwargs)
+    if sys.platform == "emscripten":
+        if argv == ["python", "-c", "import ast, sys; ast.parse(sys.stdin.read())"]:
+            import ast
+
+            ast.parse(kwargs["input"].decode())
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        if argv[0] in {"scheme", "julia", "jags", "node"}:
+            return _language(argv, **kwargs)
     return subprocess.run(argv, **kwargs)
 
 
-def _scheme(argv, *, capture_output, check=False, text=False, timeout=120, input=None):
-    """Run just the Church output through the same Chez Scheme interpreter."""
-    import json
-    from pathlib import Path
-
+def _language(
+    argv, *, capture_output, check=False, text=False, timeout=120, input=None, cwd=None
+):
+    """Stage only the emitted program and its data for a foreign interpreter."""
     from tests.transpile._docker import _measure_target
 
-    if not capture_output or input or len(argv) != 3 or argv[1] != "--script":
-        raise ValueError("Expected a captured Chez Scheme script without stdin")
+    if not capture_output:
+        raise ValueError("The language probe needs captured outputs")
+    tool, *args = argv
+    files = {}
+    if "-e" not in args:
+        path = (Path(cwd or ".") / args[-1]).resolve()
+        args[-1] = path.name
+        files[path.name] = path.read_text()
+        if tool == "jags":
+            # The JAGS command file names data, model and CODA output files.
+            files[path.name] = files[path.name].replace(str(path.parent) + "/", "/io/")
+            for sibling in path.parent.iterdir():
+                if (
+                    sibling != path
+                    and sibling.is_file()
+                    and sibling.name in files[path.name]
+                ):
+                    files[sibling.name] = sibling.read_text()
     result = json.loads(
         _measure_target(
             {
-                "image": "scheme",
-                "source": Path(argv[2]).read_text(),
+                "image": "languages",
+                "tool": tool,
+                "args": args,
+                "files": files,
+                "input": input.decode() if isinstance(input, bytes) else input,
                 "timeout": timeout,
             }
         )
     )
+    for name, data in result.pop("files").items():
+        if tool != "jags" or name != Path(name).name or name in {"", ".", ".."}:
+            raise ValueError("Unexpected interpreter output")
+        (path.parent / name).write_text(data)
     if not text:
         for channel in ("stdout", "stderr"):
             result[channel] = result[channel].encode()

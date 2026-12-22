@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 import math
 import pathlib
-import subprocess
 from typing import cast
 
 import pytest
@@ -322,9 +321,7 @@ def test_fixture_emissions_pass_the_target_compilers(
             script.write_bytes(emitted)
             run_argv = [str(script) if a == _SOURCE_PATH else a for a in argv]
             stdin = b""
-        completed = subprocess.run(
-            run_argv, input=stdin, capture_output=True, timeout=120.0
-        )
+        completed = run_tool(run_argv, input=stdin, capture_output=True, timeout=120.0)
         assert completed.returncode == 0, (
             f"{target} rejected fixture {letter}: "
             f"{completed.stderr.decode('utf-8', errors='replace')}"

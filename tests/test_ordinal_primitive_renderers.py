@@ -7,7 +7,6 @@ from functools import lru_cache
 import json
 import math
 from pathlib import Path
-import subprocess
 
 import numpy as np
 import panproto
@@ -277,7 +276,7 @@ var error = function(message) { throw new Error(message); };
             else repr(value)
         )
         driver += f'var refused = false; try {{ _qvr_{name}_scalar({literal}); }} catch (e) {{ refused = true; }} if (!refused) {{ throw new Error("domain accepted"); }}\n'
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("node"), "-e", driver], capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0, result.stderr
@@ -416,7 +415,7 @@ def test_shared_julia_probability_runtime_executes_values_and_domains(tmp_path):
             source += f'\ntry; _qvr_{name}({literal}); error("domain accepted"); catch exception; exception isa ErrorException && exception.msg == "domain accepted" && rethrow(); end\n'
     path = tmp_path / "probability.jl"
     path.write_text(source)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(path)],
         capture_output=True,
         text=True,

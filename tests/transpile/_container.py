@@ -37,27 +37,63 @@ def probe_command(image, scratch, entry, extension=None, *, isolated=False):
     return [*argv, image, f"/io/{entry}"]
 
 
+def _language(request):
+    """Run a language CLI without access to the checkout or network."""
+    tool = request["tool"]
+    if tool not in {"scheme", "julia", "jags", "node"}:
+        raise ValueError("Unassigned language")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        for name, data in request["files"].items():
+            if name != Path(name).name or name in {"", ".", ".."}:
+                raise ValueError("Invalid language input name")
+            (scratch / name).write_text(data)
+        command = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network=none",
+            "--pull=never",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "-e",
+            "HOME=/tmp",
+            "-v",
+            f"{scratch.resolve()}:/io",
+            "-w",
+            "/io",
+            "panproto-test-languages",
+            "chezscheme" if tool == "scheme" else tool,
+            *request["args"],
+        ]
+        result = subprocess.run(
+            command,
+            input=request["input"] or "",
+            capture_output=True,
+            text=True,
+            timeout=min(float(request["timeout"]), 600),
+        )
+        return {
+            "returncode": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "files": {
+                path.name: path.read_text()
+                for path in scratch.iterdir()
+                if tool == "jags"
+                and path.name not in request["files"]
+                and not path.is_symlink()
+                and path.is_file()
+            },
+        }
+
+
 def measure(request, allowed):
     """Return only the foreign runtime's measurement, never a QVR result."""
     name = request["image"]
-    if name == "scheme" and name in allowed:
-        with tempfile.TemporaryDirectory() as tmp:
-            scratch = Path(tmp)
-            (scratch / "model.scm").write_text(request["source"])
-            result = subprocess.run(
-                probe_command(
-                    "panproto-test-scheme", scratch, "model.scm", isolated=True
-                ),
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=min(float(request["timeout"]), 600),
-            )
-            return {
-                "returncode": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-            }
+    if name == "languages" and name in allowed:
+        return _language(request)
     script = request["script"]
     if name not in allowed or script not in SCRIPTS.get(name, ()):
         raise ValueError("Unassigned comparison target")

@@ -137,7 +137,7 @@ jobs:
       - uses: ./.github/actions/probe-image
         with: { image: stan, images: "${{ matrix.job.oracles }}" }
       - uses: ./.github/actions/probe-image
-        with: { image: scheme, images: "${{ matrix.job.oracles }}" }
+        with: { image: languages, images: "${{ matrix.job.oracles }}" }
       - name: Run the assigned tests offline in Chromium
         env:
           INDEX: ${{ matrix.job.index }}

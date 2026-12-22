@@ -151,3 +151,29 @@ def test_comparison_uses_only_the_assigned_host(monkeypatch, tmp_path):
     argv = probe_command("panproto-test-stan", tmp_path, "probe.py", isolated=True)
     assert "PYTHONDONTWRITEBYTECODE=1" in argv
     assert "--network=none" in argv
+
+
+def test_language_probe_keeps_jags_data_and_outputs_together(tmp_path, monkeypatch):
+    from tests.transpile import _docker, _tools
+    from tests.transpile._container import measure
+
+    def probe(request):
+        assert request["files"] == {
+            "run.txt": 'model in "/io/model.jags"',
+            "model.jags": "model {}",
+        }
+        return json.dumps(
+            dict(returncode=0, stdout="ok", stderr="", files={"chain1.txt": "1"})
+        )
+
+    monkeypatch.setattr(_docker, "_measure_target", probe)
+    (tmp_path / "model.jags").write_text("model {}")
+    (tmp_path / "unrelated").write_text("private")
+    script = tmp_path / "run.txt"
+    script.write_text(f'model in "{tmp_path}/model.jags"')
+    result = _tools._language(["jags", str(script)], capture_output=True)
+    assert result.stdout == b"ok"
+    assert (tmp_path / "chain1.txt").read_text() == "1"
+
+    with pytest.raises(ValueError, match="Unassigned language"):
+        measure({"image": "languages", "tool": "python"}, ["languages"])

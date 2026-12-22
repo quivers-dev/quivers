@@ -2,7 +2,6 @@
 
 import ast
 import math
-import subprocess
 
 import pytest
 import torch
@@ -149,7 +148,7 @@ def test_actual_julia_lazy_branch_bindings(target, tmp_path):
         + _render(target)
         + b"\nprintln(qiec_guarded(-0.2))\nprintln(qiec_guarded(0.2))\n"
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         capture_output=True,
         text=True,

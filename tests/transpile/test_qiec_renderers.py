@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-import subprocess
 
 import pytest
 
@@ -1682,7 +1681,7 @@ def test_generated_julia_qiec_function_executes(
         + "\nprintln(qiec_answer())\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1709,7 +1708,7 @@ def test_generated_julia_effect_dispatch_uses_stable_ids(
         + "println(qiec_read(qiec_operations=operations))\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1734,7 +1733,7 @@ def test_generated_julia_attachment_is_typed_and_validated(
         + "println((qiec_answer(qiec_attachments=attachments), validated));\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1756,7 +1755,7 @@ def test_generated_julia_evidence_and_transport_execute(
         + '\nevidence = qiec_evidence(); println((evidence["qiec"], evidence["evidence"]["kind"], qiec_transport()))\n'
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1784,7 +1783,7 @@ def test_generated_julia_indexed_constructor_and_case_execute(
         + "println(qiec_head(singleton; qiec_static_arguments=Any[int_type, zero]))\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1814,7 +1813,7 @@ def test_generated_julia_existential_case_specializes_request(
         + "println(qiec_tag_box(box; qiec_operations=operations)); println(seen[] == Any[int_type]);\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1851,7 +1850,7 @@ def test_generated_julia_linear_grade_and_handler_specialization(
         + 'println(grade); println(result); println(length(seen[]["telescope"])); println(effect_argument["constructor"]["name"]);\n'
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1890,7 +1889,7 @@ def test_generated_julia_partial_handler_forwards_to_outer_handler(
         + "println(qiec_forwarded_result(qiec_handlers=handlers));\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,
@@ -1933,7 +1932,7 @@ def test_generated_julia_nested_mutable_state_is_branch_local(
         + 'println(join(filter(event -> occursin(":shot", event), events), ","));\n'
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         ["julia", "--startup-file=no", str(script)],
         check=True,
         capture_output=True,

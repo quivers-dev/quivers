@@ -6,7 +6,6 @@ import json
 import math
 import re
 from pathlib import Path
-import subprocess
 
 import panproto
 import pytest
@@ -321,7 +320,7 @@ println("ok")
     )
     path = tmp_path / "validators.jl"
     path.write_text(source)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(path)],
         capture_output=True,
         text=True,

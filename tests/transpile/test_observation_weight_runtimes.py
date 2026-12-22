@@ -6,7 +6,6 @@ from collections.abc import Callable
 import json
 import math
 from pathlib import Path
-import subprocess
 from typing import cast
 
 import pytest
@@ -84,7 +83,7 @@ console.log(JSON.stringify({
 }));
 """
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("node"), str(script)],
         check=True,
         capture_output=True,
@@ -167,7 +166,7 @@ invalid = Any[-1.0, Inf, -Inf, NaN, true, false, (0.0, -1.0), (0.0, NaN), (0.0, 
 println("validated")
 """
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         check=True,
         capture_output=True,

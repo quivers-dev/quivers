@@ -3,7 +3,6 @@
 from functools import lru_cache
 import ast
 import json
-import subprocess
 
 import numpy as np
 import pytest
@@ -182,7 +181,7 @@ def test_actual_julia_not_computes_scalar_and_array_booleans(target, source, tmp
     )
     script = tmp_path / "negation.jl"
     script.write_text(prelude + _rendered(target, source).decode() + "\n" + calls)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         capture_output=True,
         text=True,
@@ -237,7 +236,7 @@ def test_actual_jags_executes_both_graph_negation_dialects(target, source, tmp_p
     command.write_text(
         f'model in "{model}"\ndata in "{data}"\ncompile, nchains(1)\ninitialize\nmonitor mu\nupdate 1\ncoda *, stem("{stem}")\nexit\n'
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("jags"), str(command)],
         capture_output=True,
         text=True,

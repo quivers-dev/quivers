@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import json
-import subprocess
 
 from quivers.dsl import Compiler, parse
 from quivers.qiec.types import IndexSum
@@ -132,7 +131,7 @@ println("ok")
     )
     path = tmp_path / "index-sums.jl"
     path.write_text(script)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("julia"), "--startup-file=no", str(path)],
         capture_output=True,
         text=True,

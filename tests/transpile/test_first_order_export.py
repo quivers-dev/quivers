@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import pathlib
 import re
-import subprocess
 
 import pytest
 
@@ -156,7 +155,7 @@ def test_jags_compiles_the_row_program(tmp_path: pathlib.Path) -> None:
     (tmp_path / "run.txt").write_text(
         'model in "model.txt"\ndata in "data.txt"\ncompile\ninitialize\nexit\n'
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("jags"), "run.txt"],
         cwd=tmp_path,
         capture_output=True,

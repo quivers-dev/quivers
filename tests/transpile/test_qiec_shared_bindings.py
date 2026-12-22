@@ -13,7 +13,6 @@ from __future__ import annotations
 import ast
 import json
 import pathlib
-import subprocess
 
 import pytest
 
@@ -137,7 +136,7 @@ def test_julia_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
         + transpile(parse(SHARED), target="turing").decode()
         + f"\nprintln(qiec_shared({_POINT}))\n"
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("julia"), "--startup-file=no", str(script)],
         check=True,
         capture_output=True,

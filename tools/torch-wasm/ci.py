@@ -66,7 +66,7 @@ def plan(destination: Path) -> None:
         part, _ = find_job(suite, name)
         targets = [tag for tag in part.images if tag in SCRIPTS]
         if part.tools == "languages":
-            targets.append("scheme")
+            targets.append("languages")
         images = " ".join(targets)
         matrix.append({"index": i, "name": name, "oracles": images})
     # Interleave groups instead of waiting for every gallery fit before
