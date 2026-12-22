@@ -8,7 +8,7 @@ from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan, Ten
 from quivers.qiec._tensor_verify import _broadcast
 from quivers.qiec._tensor_lower import _literal
 from quivers.qiec._tensor_records import Decision
-from ._prepare import Prepared
+from ._prepare import Prepared, outputs
 
 
 def _record(fields: dict[str, _Expr]) -> _Expr:
@@ -98,25 +98,38 @@ def _gradient(
     loss: _Expr, sites: dict[str, _Expr], seed: _Expr | None = None
 ) -> dict[str, _Expr]:
     """Accumulate adjoints at shared uses and collapse broadcast axes."""
+    return _gradients([(loss, seed if seed is not None else _literal(1.0))], sites)
+
+
+def _gradients(results, sites):
+    """Accumulate all output cotangents in one reverse sweep of the shared DAG."""
     order = []
     seen = set()
-
-    def visit(x):
-        if x not in seen:
+    active = set(sites.values())
+    pending = [(x, False) for x, _ in results]
+    while pending:
+        x, ready = pending.pop()
+        if x in seen:
+            continue
+        if ready:
             seen.add(x)
-            for arg in x.args:
-                visit(arg)
+            if any(a in active for a in x.args):
+                active.add(x)
             order.append(x)
-
-    visit(loss)
-    adj = {loss: seed if seed is not None else _literal(1.0)}
+        else:
+            pending.append((x, True))
+            pending.extend((a, False) for a in x.args)
+    adj = {}
 
     def give(x, g):
-        if not any(x.uses(v) for v in sites.values()):
+        if x not in active:
             return
         if g.shape != x.shape:
             g = _unbroadcast(g, x.shape)
         adj[x] = _add(adj[x], g) if x in adj else g
+
+    for x, seed in results:
+        give(x, seed)
 
     def neg(x):
         return _Expr("neg_real", x.shape, (x,))
@@ -336,13 +349,41 @@ def pullback(kernel: Prepared, *, potential: bool = False) -> Prepared:
     example = kernel.tree
     while isinstance(example, Decision):
         example = example.yes
-    output = example.nodes[example.result]
-    if output.kind != "real":
-        raise TensorCompileError("vjp expects one real result")
-    if potential and output.shape:
+    if potential and (
+        example.nodes[example.result].kind != "real"
+        or example.nodes[example.result].shape
+    ):
         raise TensorCompileError("expected a scalar log density")
-    seed = _literal(1.0) if potential else _Expr("parameter", output.shape)
-    inputs = kernel.inputs if potential else (*kernel.inputs, seed)
+
+    def output_shapes(plan):
+        return {
+            p: plan.nodes[i].shape
+            for p, i in outputs(plan)
+            if plan.nodes[i].kind == "real"
+        }
+
+    shapes = output_shapes(example)
+    if not shapes:
+        raise TensorCompileError("vjp expects a real output leaf")
+    seeds = {
+        p: _literal(1.0) if potential else _Expr("parameter", s)
+        for p, s in shapes.items()
+    }
+    inputs = kernel.inputs if potential else (*kernel.inputs, *seeds.values())
+
+    def cotangent(i, path):
+        x = example.nodes[i]
+        if x.kind != "record":
+            return seeds.get(path)
+        fields = {}
+        for name, child in zip(x.labels, x.args, strict=True):
+            field = cotangent(child, (*path, name))
+            if field is not None:
+                fields[name] = field
+        return _record(fields) if fields else None
+
+    seed = cotangent(example.result, ())
+    assert seed is not None
 
     def transform(tree):
         if isinstance(tree, Decision):
@@ -356,9 +397,11 @@ def pullback(kernel: Prepared, *, potential: bool = False) -> Prepared:
         y = exprs[plan.result]
         value = y
         if back:
-            if y.shape != seed.shape or plan.nodes[plan.result].kind != "real":
+            if output_shapes(plan) != shapes:
                 raise TensorCompileError("incompatible branch cotangents")
-            flat = _gradient(y, real, seed)
+            flat = _gradients(
+                [(exprs[i], seeds[p]) for p, i in outputs(plan) if p in seeds], real
+            )
             by_leaf = {real[k]: v for k, v in flat.items()}
 
             def rebuild(fields):

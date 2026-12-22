@@ -239,3 +239,29 @@ export define flags(x : Bool, y : Bool) : Bool[Fin 2, Fin 3] !{} =
     flags = e.call("flags", dict(x=True, y=False))
     assert isinstance(flags, torch.Tensor)
     assert flags.tolist() == [[True, False, True], [False, False, True]]
+
+
+@pytest.mark.parametrize("recursive", [False, True])
+def test_record_cotangent_on_shared_result(recursive):
+    source = """
+
+export define subject(x : Real, n : Int) : {first : Real, pair : {again : Real, last : Real}, tag : Int} !{} =
+    let y = x * x
+    return {first=y, pair={again=y, last=y*x}, tag=n}
+"""
+    if recursive:
+        source = source.replace(
+            "    let y = x * x",
+            "    if n > 0 then\n        subject(x + 1.0, n - 1)\n    else\n        let y = x * x",
+        ).replace("    return {", "        return {")
+    e = Engine(loads(source).compile_wasm(Export("subject", mode="vjp")))
+    result = e.call(
+        "subject",
+        dict(x=2.0, n=3, cotangent=dict(first=2.0, pair=dict(again=3.0, last=-1.0))),
+    )
+    assert isinstance(result, dict)
+    x = 5.0 if recursive else 2.0
+    assert result["value"]["tag"] == (0 if recursive else 3)
+    assert result["value"]["pair"]["last"] == x**3
+    assert result["gradient"]["x"] == 10 * x - 3 * x**2
+    assert set(result["gradient"]) == {"x"}

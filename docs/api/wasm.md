@@ -81,7 +81,10 @@ Set these limits on the Python `Export` object. A call that exceeds either limit
 fails without committing any results. The storage becomes available again on return.
 
 For a vector–Jacobian product (`mode="vjp"`), pass a `cotangent` with the shape
-of the result. The runtime records the numerical calls it makes on a *tape*.
+of the real-valued part of the result. For instance, if a function returns
+`{mean : Real, variance : Real, count : Int}`, the cotangent
+`{mean: 1, variance: 0}` selects the derivative of the mean. Both real fields
+can contribute to a single reverse pass. The runtime records the numerical calls it makes on a *tape*.
 It then visits these calls in reverse order, applying the derivative of each
 call to the accumulated cotangent. If a handler resumes twice, for instance,
 each resumption contributes to the gradient of any input they share.
@@ -320,8 +323,9 @@ Exceeding any of these limits fails the call.
 
 ### Differentiating a numerical computation
 
-For a computation with a single real scalar or tensor result, `mode="vjp"` adds
-an input `cotangent` with the result's shape. The export returns the primal `value`
+For a computation returning a scalar, tensor or record, `mode="vjp"` adds
+an input `cotangent` with one leaf per real output. Nested records keep their
+field names and omit fields with no real leaves. The export returns the primal `value`
 and the vector–Jacobian product in `gradient`, indexed by the real input fields.
 For instance, compile `mix` above with `--export 'back=mix[n=2]:vjp'`. Passing
 `cotangent: {shape: [2], data: Float64Array.of(1, 0)}` along with the original

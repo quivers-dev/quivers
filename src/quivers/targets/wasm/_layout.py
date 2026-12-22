@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from math import prod
 from collections.abc import Iterator
 
+from quivers.targets._prepare import MAX_NODES, outputs
 from quivers.qiec._tensor_plan import (
     Element,
     Instruction,
@@ -18,7 +19,6 @@ from quivers.qiec._tensor_plan import (
 WIDTH = {"real": 8, "integer": 8, "truth": 1}
 PAGE = 65536
 MAX_BYTES = 32767 * PAGE
-MAX_NODES = 65536
 
 
 def aligned(size: int) -> int:
@@ -142,43 +142,6 @@ def input_frame(roots: dict[str, _Expr], inputs: tuple[_Expr, ...]) -> Frame:
         else:
             paths[x] = path
     return Frame.pack((paths[x], x) for x in inputs)
-
-
-def outputs(plan: TensorPlan) -> Iterator[tuple[tuple[str, ...], int]]:
-    """Visit returned leaves, including repeated uses of a shared result.
-
-    Parameters
-    ----------
-    plan
-        Verified numerical region.
-
-    Yields
-    ------
-    tuple
-        Field path and value number.
-
-    Raises
-    ------
-    TensorCompileError
-        A returned product is empty or too large.
-    """
-    pending: list[tuple[tuple[str, ...], int]] = [((), plan.result)]
-    count = 0
-    while pending:
-        path, i = pending.pop()
-        count += 1
-        if count > MAX_NODES:
-            raise TensorCompileError("excessive result tree")
-        x = plan.nodes[i]
-        if x.op == "record":
-            if not x.labels:
-                raise TensorCompileError("empty result record")
-            pending.extend(
-                ((*path, k), a)
-                for k, a in reversed(sorted(zip(x.labels, x.args, strict=True)))
-            )
-        else:
-            yield path, i
 
 
 @dataclass(frozen=True)

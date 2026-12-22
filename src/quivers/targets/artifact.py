@@ -34,7 +34,7 @@ class Export:
     leapfrog_steps
         Number of leapfrog steps per Hamiltonian proposal.
     unconstrained
-        Interpret program positions in unconstrained coordinates. SVI always does so.
+        Interpret program positions in unconstrained coordinates. SVI and NUTS always do so.
     warmup, max_tree_depth, target_accept
         Discarded adaptation iterations, doubling limit and target acceptance
         probability for NUTS. Set warmup to zero to fix the step size.

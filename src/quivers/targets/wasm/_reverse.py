@@ -13,7 +13,7 @@ from dataclasses import replace
 
 from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan
 from quivers.qiec._tensor_records import Decision
-from quivers.targets._pullback import _add, _gradient, _record, expressions
+from quivers.targets._pullback import _gradients, _record, expressions
 from . import _stack
 from ._kernels import loop
 from ._layout import Frame, aligned, outputs
@@ -28,11 +28,10 @@ def _reverse(tree, inputs, seeds):
         exprs = expressions(plan, inputs)
         value = exprs[plan.result]
         if back:
-            gradients = {}
-            for path, i in outputs(plan):
-                if path in seeds:
-                    for k, g in _gradient(exprs[i], real, seeds[path]).items():
-                        gradients[k] = _add(gradients[k], g) if k in gradients else g
+            gradients = _gradients(
+                [(exprs[i], seeds[path]) for path, i in outputs(plan) if path in seeds],
+                real,
+            )
             value = _record(gradients)
         return build_plan(extended, value, strict=tuple(exprs[i] for i in plan.strict))
 
@@ -77,31 +76,36 @@ class Tape:
     )
 
     def __init__(self, spec, frame, result, potential, *, objective=None):
-        if objective:
-            y = next(x for x in result.leaves if x.path == (objective,))
-            fields = list(result.leaves)
+        self.frame = frame
+        self.seeds = []
+        if potential:
+            if objective:
+                y = next(x for x in result.leaves if x.path == (objective,))
+                fields = list(result.leaves)
+            else:
+                if len(result.leaves) != 1 or result.leaves[0].path:
+                    raise TensorCompileError("expected a scalar log density")
+                y = result.leaves[0]
+                fields = [replace(y, path=("log_joint",))]
+            if y.kind != "real" or y.shape:
+                raise TensorCompileError("expected a scalar log density")
+            self.seeds.append((y.offset, None, y.size))
         else:
-            if len(result.leaves) != 1 or result.leaves[0].path:
-                raise TensorCompileError("vjp expects one real result")
-            y = result.leaves[0]
-            fields = [replace(y, path=("log_joint" if potential else "value",))]
-        if y.kind != "real":
-            raise TensorCompileError("vjp expects one real result")
-        if potential and y.shape:
-            raise TensorCompileError("expected a scalar log density")
-        if not potential and any(x.path[0] == "cotangent" for x in frame.leaves):
-            raise TensorCompileError("vjp reserves cotangent")
-        self.frame = (
-            frame
-            if potential
-            else Frame(
-                (*frame.leaves, replace(y, path=("cotangent",), offset=frame.size)),
-                aligned(frame.size + result.size),
-            )
-        )
-        self.seed = None if potential else addr("in", frame.size)
-        self.width = y.size
-        self.seed_offset = y.offset
+            if any(x.path[0] == "cotangent" for x in frame.leaves):
+                raise TensorCompileError("vjp reserves cotangent")
+            fields = [replace(x, path=("value", *x.path)) for x in result.leaves]
+            args = list(frame.leaves)
+            offset = frame.size
+            for leaf in result.leaves:
+                if leaf.kind == "real":
+                    args.append(
+                        replace(leaf, path=("cotangent", *leaf.path), offset=offset)
+                    )
+                    self.seeds.append((leaf.offset, addr("in", offset), leaf.size))
+                    offset = aligned(offset + leaf.size)
+            if not self.seeds:
+                raise TensorCompileError("vjp expects a real output leaf")
+            self.frame = Frame(tuple(args), offset)
         self.primal_size = result.size
         size = result.size
         self.slots = {}
@@ -198,9 +202,8 @@ class Tape:
           (memory.fill (local.get $grad) (i32.const 0) (i32.const {self.result.size}))
           {self.init}"""
         commit = copy(addr("grad"), addr("mail"), self.primal_size)
-        commit += _add_to(
-            _shadow(addr("mail", self.seed_offset)), self.seed, self.width
-        )
+        for offset, seed, width in self.seeds:
+            commit += _add_to(_shadow(addr("mail", offset)), seed, width)
         if self.blocks:
             commit += f"""
               (block $finish (loop $back

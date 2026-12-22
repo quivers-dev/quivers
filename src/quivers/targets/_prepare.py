@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from quivers.qiec._tensor_lower import _literal
@@ -16,6 +16,46 @@ from quivers.qiec.module import QiecModule, validate_module
 from quivers.qiec.serialization import fingerprint
 
 from .artifact import Export
+
+
+MAX_NODES = 65536
+
+
+def outputs(plan: TensorPlan) -> Iterator[tuple[tuple[str, ...], int]]:
+    """Visit returned leaves, including repeated uses of a shared result.
+
+    Parameters
+    ----------
+    plan
+        Verified numerical region.
+
+    Yields
+    ------
+    tuple
+        Field path and value number.
+
+    Raises
+    ------
+    TensorCompileError
+        A returned product is empty or too large.
+    """
+    pending: list[tuple[tuple[str, ...], int]] = [((), plan.result)]
+    count = 0
+    while pending:
+        path, i = pending.pop()
+        count += 1
+        if count > MAX_NODES:
+            raise TensorCompileError("excessive result tree")
+        x = plan.nodes[i]
+        if x.op == "record":
+            if not x.labels:
+                raise TensorCompileError("empty result record")
+            pending.extend(
+                ((*path, k), a)
+                for k, a in reversed(sorted(zip(x.labels, x.args, strict=True)))
+            )
+        else:
+            yield path, i
 
 
 @dataclass(frozen=True)
