@@ -27,7 +27,7 @@ from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.meta.provenance import GeneratedDeclaration, MetaProvenance
 from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.qiec.module import QiecModule
-from quivers.qiec.serialization import SerializationError, exported, loads
+from quivers.qiec.serialization import SerializationError, dumps, loads
 from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 LOWERING_TAG = "checked-lowering"
@@ -190,10 +190,13 @@ def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
     """The data-only stored form of a checked lowering.
 
     The checked module and its interpretation bindings are written as one
-    canonical QIEC document (`quivers.qiec.serialization.exported`), and the
+    canonical QIEC document (`quivers.qiec.serialization.dumps`), and the
     declarations the meta phase generated as the JSON of their surface
-    statements and provenance. Reading the form back decodes data alone; no
-    part of it names code to run.
+    statements and provenance. The whole form is read back once and
+    compared with the lowering before it is handed out, which confirms the
+    QIEC round trip of a module leaving the process as `exported` does.
+    Reading the form back decodes data alone; no part of it names code to
+    run.
 
     Parameters
     ----------
@@ -213,7 +216,7 @@ def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
     payload = json.dumps(
         {
             "format": LOWERING_FORMAT,
-            "core": exported(
+            "core": dumps(
                 (
                     lowering.module,
                     lowering.closed_interpretations,
