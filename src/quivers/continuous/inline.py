@@ -2964,10 +2964,6 @@ _PARAM_EVENT_RANKS: dict[str, tuple[int, ...]] = {
 }
 
 
-#: Operator families that take Distribution-valued / list-valued args
-#: rather than scalar / vector parameters. Dispatched separately by
-#: `make_inline_distribution`; see the compositional measure algebra
-#: in `quivers.continuous.measure`.
 OPERATOR_FAMILIES: frozenset[str] = frozenset(
     {
         "Mixture",
@@ -2980,6 +2976,15 @@ OPERATOR_FAMILIES: frozenset[str] = frozenset(
         "Normalize",
     }
 )
+"""The operator families, whose arguments are distributions or lists of
+them rather than scalar or vector parameters.
+
+[`make_inline_distribution`][quivers.continuous.inline.make_inline_distribution]
+dispatches them apart from the parametric families, through the
+compositional measure algebra of
+[`quivers.continuous.measure`][quivers.continuous.measure]. `Truncate` is
+an alias of `Restrict`.
+"""
 
 
 def _unwrap_draw_arg(arg):
