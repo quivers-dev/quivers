@@ -9,6 +9,7 @@ import sys
 
 from quivers.cli._targets import interpret_target, parse_target, search_roots
 from quivers.dsl.loading import lower_flat_to_qiec
+from quivers.targets.artifact import ITERATIVE
 from quivers.targets.wasm import Export, compile_wasm
 
 
@@ -33,9 +34,9 @@ def _export(text: str) -> Export:
     text, separator, suffix = text.partition(":")
     mode, assignment, count = suffix.partition("=")
     if (separator and not mode) or (
-        assignment and (mode not in ("fit", "chain") or not count.isdecimal())
+        assignment and (mode not in ITERATIVE or not count.isdecimal())
     ):
-        raise ValueError("expected :mode or :fit=steps or :chain=steps")
+        raise ValueError("expected :mode or :iterative_mode=steps")
     match = re.fullmatch(r"(?:(\w+)=)?([^\s:=\[\],]+)(?:\[(.+)\])?", text)
     if not match:
         raise ValueError(f"expected [alias=]name[n=64,...], got {text!r}")

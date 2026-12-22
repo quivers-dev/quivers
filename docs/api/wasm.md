@@ -103,7 +103,8 @@ to run inside the module.
 ```bash
 qvr compile regression.qvr --target wasm --out regression.wasm \
     --export 'score=p:gradient' --export 'fit=p:fit=20' \
-    --export 'chain=p:chain=10000'
+    --export 'chain=p:chain=10000' \
+    --export 'hamiltonian=p:hmc=10000' --export 'variational=p:svi=8000'
 ```
 
 ```javascript
@@ -127,6 +128,31 @@ For these data the derivative is `5 - 6*b`. Thus `score.gradient.b` is 5, and
 positions in `draws.b.data`, including repetitions on rejection. Passing both the
 last position and the returned seed continues the chain.
 
+Suppose we want to approximate the posterior with a Normal distribution. We can
+estimate its mean and variance from Hamiltonian Monte Carlo (HMC) draws. Or we can
+fit them directly by stochastic variational inference (SVI).
+
+```javascript
+const draws = api.bind("hamiltonian", data)({position, rate: 0.18, seed: 123n})
+const q = api.bind("variational", data)({
+  position, log_scale: {b: 0}, rate: 0.001, seed: 123n
+})
+const mean = q.position.b
+const variance = Math.exp(2 * q.log_scale.b)
+```
+
+The exact mean and variance are 5/6 and 1/6. HMC uses unit mass, fresh momentum
+and five leapfrog steps per proposal. Use `leapfrog_steps` on `Export` to change
+the trajectory length. The product of the two step counts must fit within `fuel`.
+The caller sets the step size and decides how many initial draws to discard.
+
+SVI fits a diagonal Normal by drawing one standard Normal vector per update,
+transforming it by the current means and standard deviations, and differentiating
+the log joint at the resulting point. Each log standard deviation also receives
+a contribution of one from the entropy term. To continue fitting, pass the returned
+`position`, `log_scale` and `seed` into the next call. The reported `log_joint`
+is evaluated at the final mean.
+
 ### Choosing an entry point
 
 A `position` record has one field per sample label, with the shape of that site.
@@ -140,6 +166,11 @@ export above. The step count defaults to one and cannot exceed `fuel`.
 | `fit` | `position`, positive `rate` | Final position and log joint after fixed-rate gradient ascent |
 | `transition` | `position`, symmetric `proposal`, `uniform` strictly between 0 and 1 | Metropolis decision `accepted`, resulting position and log joint |
 | `chain` | `position`, positive proposal `scale`, `seed` | Gaussian random-walk Metropolis draws, decisions, final position, log joint and seed |
+| `hmc` | `position`, positive `rate`, `seed` | Hamiltonian proposals with the same return fields as `chain` |
+| `svi` | `position`, `log_scale`, positive `rate`, `seed` | Fitted mean in `position`, `log_scale`, log joint and seed |
+| `search` | `position`, positive `scale`, `seed` | Best position, log joint and seed after greedy Gaussian proposals |
+| `trace` | `seed` | One program value, log weight, event count, site indices, event values and final seed |
+| `importance` | `seed` | Program draws, log weights, normalized weights, event counts, starting seeds and final seed |
 | `sample` | `seed`, any conditioned sites | Program value, realized position, log joint and final seed |
 | `pathwise` | `noise` with a standard Normal variate per site component | Program value, position, log joint and gradient of the scalar return value with respect to real program arguments |
 
@@ -154,6 +185,73 @@ Each Normal variate uses two uniforms in the Box–Muller transform. Conditioned
 consume none. A chain consumes one additional uniform per decision. For comparisons
 across engines, replay positions or pass noise explicitly. Math libraries may differ
 in rounding, and native PyTorch uses its own random number generator.
+
+### Providing a log density
+
+We can also fit a computation that takes a `position` record and returns a scalar
+log density. For instance, the following computation gives the same posterior as
+the regression when `location` is 5/6. It omits a constant that cancels in a
+Metropolis ratio.
+
+```qvr
+export define density(position : {b : Real}, location : Real) : Real !{} =
+    let d = position.b - location
+    return -3.0 * d * d
+```
+
+Use `--export 'fit=density:fit=20'` and pass `{position: {b: 0}, location: 5/6, rate: 0.1}`.
+The compiler differentiates only the real scalars and tensors in `position`.
+The gradient, proposals and draws preserve its nested fields. A density has no
+separate program value, so `joint` returns just `log_joint`.
+
+A recursive density can run under `joint`, `transition`, `chain` or `search` even
+when the compiler cannot derive a numerical pullback. For gradient-based inference
+a computation can instead return a record with a scalar `log_joint` and a `gradient`
+matching `position`. The compiler checks the fields and shapes. The author is
+responsible for the derivative.
+
+### When a draw changes the rest of the program
+
+In `trial.qvr`, a draw of `false` ends the computation. A draw of `true` incurs
+a log weight of −1 and leads to a second draw.
+
+```qvr
+instance random : Random
+instance score : Score
+export define trial(p : Real) : Real !{random,score} =
+    let keep <- perform random.sample[Bool](site("keep"), Bernoulli(probs=p))
+    if keep then
+        perform score.add(weight(-1.0))
+        perform random.sample[Real](site("z"), Normal(loc=1.0,scale=1.0))
+    else
+        return 0.0
+```
+
+```bash
+qvr compile trial.qvr --target wasm --out trial.wasm \
+    --export 'paths=trial:importance=1024' --export 'event=trial:trace'
+```
+
+```javascript
+import {instantiate} from "./trial.mjs"
+const trial = await instantiate(await (await fetch("./trial.wasm")).arrayBuffer())
+const paths = trial.bind("paths")({p: 0.5, seed: 1n})
+const event = trial.bind("event")({p: 0.5, seed: paths.seeds.data[0]})
+```
+
+Each importance sample proposes a path from the prior. Thus only observations and
+explicit scores enter `log_weights`. The module normalizes them across the batch,
+refusing a batch in which every weight is zero. At `p = 0.5`, the fraction of total
+weight on the longer paths should approach `1 / (1 + Math.E)`. Each such path has
+three events, counting the score.
+
+For path `i`, replay `paths.seeds.data[i]` with the same inputs to inspect the
+first `Number(event.count)` entries of `event.events.data`. Each entry is a draw
+or a log weight contribution. Subtract one from the corresponding index in
+`event.sites.data` to look up its label and source location in
+`trial.json` under `exports.event.events`. These indices identify static sites.
+Successive visits to a site appear in execution order. Trace storage defaults to
+256 scalar events and can be adjusted with `trace_capacity`. Overflow fails the call.
 
 ### Differentiating a numerical computation
 
@@ -174,16 +272,24 @@ RMS normalization, masked attention and immutable cache updates. A tabulation
 needs a recognized axis transformation. Reverse differentiation requires a
 numerical plan with supported derivatives, including after handler discharge.
 
-Program drivers specialize fixed sequences of Normal sample sites with static
-plates. They score Normal observations and Boolean observations from
-`Bernoulli(logits=...)`. Dynamic stochastic addresses, arbitrary foreign providers, general
-trace inspection, NUTS and variational inference drivers remain outside this interface.
-Compilation fails if any requested entry cannot be implemented. There is no Python
-fallback in the browser.
+For joint scoring, the program needs a fixed sequence of real sites with static
+plates. Built-in scores cover Normal, Laplace, Cauchy, Gumbel, Bernoulli and
+Categorical. Bernoulli and Categorical accept probabilities or logits. The
+`sample` and `pathwise` modes require Normal draws at unconditioned sites.
+
+The `trace` and `importance` modes handle open Random and Score instances even
+under data-dependent control. They can draw from the six families above and
+from HalfNormal, HalfCauchy, Uniform, Exponential and Logistic. A scalar real QVR distribution with
+scalar real or positive parameters and no static binders can provide its own
+`sample` and `log_density` members if their bodies compile.
+
+The browser needs a precompiled module. Arbitrary Python providers, full native
+trace addresses and adaptive NUTS are outside this interface. Compilation fails
+if any requested entry cannot be implemented. There is no Python fallback in the browser.
 
 Use finite inputs and intermediate scores. Wasm reductions add terms in index order.
 The loader binds only the unary double-precision functions the module imports from
-`math`, drawn from `exp`, `log`, `log1p` and `cos`.
+`math`, drawn from `exp`, `log`, `log1p`, `cos` and `tan`.
 
 ## Calling a kernel from another runtime
 

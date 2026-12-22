@@ -19,7 +19,9 @@ type Element = Literal["integer", "truth", "real"]
 type Kind = Element | Literal["record"]
 type Shape = tuple[int, ...]
 
-UNARY_REAL = frozenset({"sqrt", "exp", "softplus", "sigmoid", "relu", "neg_real"})
+UNARY_REAL = frozenset(
+    {"sqrt", "exp", "log", "log1p", "softplus", "sigmoid", "relu", "neg_real"}
+)
 BINARY_REAL = frozenset({"add_real", "mul_real", "gt_real", "sub_real", "div_real"})
 POINTWISE = UNARY_REAL | BINARY_REAL | {"select_real"}
 

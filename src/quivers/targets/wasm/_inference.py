@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from math import prod
-from quivers.qiec._tensor_plan import _Expr
-from quivers.targets._posterior import posterior
-from ._layout import Frame, aligned, input_frame
+from quivers.qiec._tensor_plan import TensorCompileError, _Expr
+from quivers.targets.artifact import ITERATIVE
+from ._potential import compile_potential
+from ._layout import Frame, aligned
 from ._kernels import loop
 from ._runtime import addr, copy
 
-MODES = ("joint", "sample", "transition", "chain", "gradient", "fit", "pathwise")
-LOCALS = "(local $seed i64)(local $previous f64)(local $score f64)(local $status i32)(local $accepted i32)(local $u f64)"
+
+MODES = ("trace", "joint", "sample", "transition", "gradient", "pathwise", *ITERATIVE)
+LOCALS = "(local $seed i64)(local $previous f64)(local $score f64)(local $status i32)(local $accepted i32)(local $u f64)(local $kinetic f64)(local $delta f64)(local $z f64)"
 
 
 def uniform() -> str:
@@ -44,31 +46,39 @@ class Driver:
         self.spec = spec
         self.symbol = symbol
         self.imports = imports
-        self.model = posterior(module, spec)
+        self.module = module
         self.helpers = []
+        self.origins: list[str] = []
+        self.events: list[dict] = []
 
     def build(self):
-        from ._module import _Entry, function
+        from ._module import function
 
-        model = self.model
-        frame = input_frame(model.roots, model.inputs)
-        target = _Entry(frame, self.imports)
-        code = target.body(model.plan)
-        result = target.result
-        assert result is not None
-        self.origins = target.origins
+        if self.spec.mode in ("trace", "importance"):
+            from ._particles import particles
+
+            return particles(self)
+
+        frame, result, space, code, locals_ = compile_potential(self)
         mode = self.spec.mode
         if mode in ("joint", "gradient", "pathwise"):
-            return frame, result, target.scratch, code
+            if locals_:
+                self.helpers.append(function(self.symbol + "_invoke", code, locals_))
+                code = f"(return (call {self.symbol}_invoke (local.get $in) (local.get $out) (local.get $tmp)))"
+            return frame, result, space, code
 
         helper = self.symbol + "_score"
-        self.helpers.append(function(helper, code))
+        self.helpers.append(function(helper, code, locals_))
         steps = self.spec.steps
         settings = []
         output = []
         scalar = _Expr("parameter", ())
         seed = _Expr("metadata", (), kind="integer")
-        position = [(("position", k), x) for k, x in model.sites.items()]
+        position = [
+            (x.path, _Expr("parameter", x.shape))
+            for x in frame.leaves
+            if x.path[0] == "position"
+        ]
         data = [
             (x.path, _Expr("parameter", x.shape, kind=x.kind))
             for x in frame.leaves
@@ -78,7 +88,7 @@ class Driver:
             data.extend(position)
             output.extend(position)
             output.append((("log_joint",), scalar))
-        if mode in ("chain", "sample"):
+        if mode in ("chain", "sample", "hmc", "search", "svi"):
             if len(self.spec.condition) < len(position):
                 self.imports.update(("log", "cos"))
             settings.append((("seed",), seed))
@@ -89,27 +99,37 @@ class Driver:
                 (x.path, _Expr("parameter", x.shape, kind=x.kind))
                 for x in result.leaves
             )
-        if mode == "fit":
+        if mode in ("fit", "hmc", "svi"):
             settings.append((("rate",), scalar))
-        if mode == "chain":
+        if mode == "svi":
+            self.imports.add("exp")
+            params = [(("log_scale", *k[1:]), v) for k, v in position]
+            settings.extend(params)
+            output.extend(params)
+        if mode in ("chain", "search"):
             settings.append((("scale",), scalar))
+        if mode in ("chain", "hmc"):
             output.extend(
-                (("draws", k), _Expr("parameter", (steps, *v.shape)))
-                for k, v in model.sites.items()
+                (("draws", *k[1:]), _Expr("parameter", (steps, *v.shape)))
+                for k, v in position
             )
         if mode == "transition":
-            settings.extend((("proposal", k), v) for k, v in model.sites.items())
+            settings.extend((("proposal", *k[1:]), v) for k, v in position)
             settings.append((("uniform",), scalar))
-        if mode in ("transition", "chain"):
+        if mode in ("transition", "chain", "hmc"):
             self.imports.add("log")
             output.append(
                 (
                     ("accepted",),
                     _Expr(
-                        "parameter", (steps,) if mode == "chain" else (), kind="truth"
+                        "parameter",
+                        (steps,) if mode != "transition" else (),
+                        kind="truth",
                     ),
                 )
             )
+        if {x.path[0] for x in frame.leaves} & {path[0] for path, _ in settings}:
+            raise TensorCompileError("model input collides with inference settings")
         inputs = Frame.pack(iter([*data, *settings]))
         answers = Frame.pack(iter(output))
         src = index(inputs, "in")
@@ -117,7 +137,12 @@ class Driver:
         base = answers.size
         args = {x.path: addr("tmp", base + x.offset) for x in frame.leaves}
         ret = {x.path: addr("tmp", base + frame.size + x.offset) for x in result.leaves}
-        scratch = aligned(base + frame.size + result.size + target.scratch)
+        scratch = aligned(base + frame.size + result.size + space)
+        aux = {}
+        if mode in ("hmc", "svi"):
+            for key, v in position:
+                aux[key] = addr("tmp", scratch)
+                scratch = aligned(scratch + 8 * prod(v.shape))
         code = "".join(
             copy(args[x.path], src[x.path], x.size)
             for x in frame.leaves
@@ -129,7 +154,7 @@ class Driver:
           (local.set $score {real(ret["log_joint",])})
           (if (f64.ne (local.get $score) (local.get $score)) (then (return (i32.const 12))))
         """
-        if mode in ("chain", "sample"):
+        if mode in ("chain", "sample", "hmc", "search", "svi"):
             code += f"""
              (local.set $seed (i64.load {src["seed",]}))
              (if (i64.ge_u (i64.sub (local.get $seed) (i64.const 1)) (i64.const 2147483646))
@@ -149,59 +174,146 @@ class Driver:
             code += "".join(
                 copy(staged[k], args[k], 8 * prod(v.shape)) for k, v in position
             )
-            if mode == "fit":
-                rate = real(src["rate",])
-                code += positive(rate)
-                step = ""
-                for k, v in position:
-                    g = real(element(ret["gradient", k[1]]))
-                    step += loop(
-                        "j",
-                        prod(v.shape),
-                        f"(f64.store {element(args[k])} (f64.add {real(element(args[k]))} (f64.mul {rate} {g})))",
-                    )
-                code += loop("i", steps, step + evaluate)
-                code += "".join(
+
+            def each(body):
+                return "".join(loop("j", prod(v.shape), body(k)) for k, v in position)
+
+            def param(k):
+                return element(args[k])
+
+            def grad(k):
+                return real(element(ret["gradient", *k[1:]]))
+
+            def save():
+                return "".join(
                     copy(staged[k], args[k], 8 * prod(v.shape)) for k, v in position
                 )
+
+            rate = scale = ""
+            if mode in ("fit", "svi", "hmc"):
+                rate = real(src["rate",])
+                code += positive(rate)
+            if mode in ("chain", "search"):
+                scale = real(src["scale",])
+                code += positive(scale)
+
+            if mode == "fit":
+                step = each(lambda k: add_to(param(k), f"(f64.mul {rate} {grad(k)})"))
+                code += loop("i", steps, step + evaluate) + save()
                 code += "(local.set $previous (local.get $score))"
+            elif mode == "svi":
+                # Reparameterized diagonal Normal. The entropy derivative with
+                # respect to each log standard deviation is exactly one.
+                code += "".join(
+                    copy(
+                        staged["log_scale", *k[1:]],
+                        src["log_scale", *k[1:]],
+                        8 * prod(v.shape),
+                    )
+                    for k, v in position
+                )
+
+                def perturb(k):
+                    sd = f"(call $exp {real(element(staged['log_scale', *k[1:]]))})"
+                    return (
+                        positive(sd)
+                        + f"""
+                    (f64.store {element(aux[k])} (f64.mul {sd} {gaussian()}))
+                    (f64.store {param(k)} (f64.add {real(element(staged[k]))} {real(element(aux[k]))}))"""
+                    )
+
+                def update(k):
+                    loc = element(staged[k])
+                    log_scale = element(staged["log_scale", *k[1:]])
+                    slope = f"(f64.add (f64.const 1) (f64.mul {grad(k)} {real(element(aux[k]))}))"
+                    return (
+                        add_to(loc, f"(f64.mul {rate} {grad(k)})")
+                        + add_to(log_scale, f"(f64.mul {rate} {slope})")
+                        + positive(f"(call $exp {real(log_scale)})")
+                        + copy(param(k), loc, 8)
+                    )
+
+                code += loop("i", steps, each(perturb) + evaluate + each(update))
+                code += evaluate + "(local.set $previous (local.get $score))"
             else:
                 step = ""
-                if mode == "chain":
-                    scale = real(src["scale",])
-                    code += positive(scale)
-                    for k, v in position:
-                        step += loop(
-                            "j",
-                            prod(v.shape),
-                            f"(f64.store {element(args[k])} (f64.add {real(element(staged[k]))} (f64.mul {scale} {gaussian()})))",
+                if mode == "hmc":
+                    # Identity mass. Refresh the gradient at the retained
+                    # position even after a rejected proposal.
+                    def momentum(k):
+                        return element(aux[k])
+
+                    energy = each(
+                        lambda k: (
+                            f"(local.set $kinetic (f64.add (local.get $kinetic) (f64.mul {real(momentum(k))} {real(momentum(k))})))"
                         )
+                    )
+                    kick = each(
+                        lambda k: add_to(
+                            momentum(k),
+                            f"(f64.mul (f64.mul (f64.const 0.5) {rate}) {grad(k)})",
+                        )
+                    )
+                    drift = each(
+                        lambda k: add_to(
+                            param(k), f"(f64.mul {rate} {real(momentum(k))})"
+                        )
+                    )
+                    step += (
+                        "".join(
+                            copy(args[k], staged[k], 8 * prod(v.shape))
+                            for k, v in position
+                        )
+                        + evaluate
+                    )
+                    step += each(lambda k: f"(f64.store {momentum(k)} {gaussian()})")
+                    step += (
+                        "(local.set $kinetic (f64.const 0))"
+                        + energy
+                        + "(local.set $delta (local.get $kinetic))"
+                    )
+                    step += loop(
+                        "k", self.spec.leapfrog_steps, kick + drift + evaluate + kick
+                    )
+                    step += "(local.set $kinetic (f64.const 0))" + energy
+                    step += "(local.set $delta (f64.mul (f64.const 0.5) (f64.sub (local.get $delta) (local.get $kinetic))))"
+                    u = uniform()
+                elif mode in ("chain", "search"):
+                    step += each(
+                        lambda k: (
+                            f"(f64.store {param(k)} (f64.add {real(element(staged[k]))} (f64.mul {scale} {gaussian()})))"
+                        )
+                    )
+                    step += evaluate
                     u = uniform()
                 else:
                     for k, v in position:
-                        step += copy(args[k], src["proposal", k[1]], 8 * prod(v.shape))
+                        step += copy(
+                            args[k], src["proposal", *k[1:]], 8 * prod(v.shape)
+                        )
                     u = real(src["uniform",])
-                    code += f"(if (i32.eqz (i32.and (f64.gt {u} (f64.const 0)) (f64.lt {u} (f64.const 1)))) (then (return (i32.const 13))))"
-                step += evaluate
-                step += f"""
-                  (local.set $u {u})
-                  (local.set $accepted (f64.lt (call $log (local.get $u))
-                     (f64.sub (local.get $score) (local.get $previous))))
-                  (i32.store8 (i32.add {staged["accepted",]} (local.get $i)) (local.get $accepted))
-                  (if (local.get $accepted) (then
-                     (local.set $previous (local.get $score))
-                     {"".join(copy(staged[k], args[k], 8 * prod(v.shape)) for k, v in position)}))"""
-                if mode == "chain":
+                    step += f"(if (i32.eqz (i32.and (f64.gt {u} (f64.const 0)) (f64.lt {u} (f64.const 1)))) (then (return (i32.const 13))))"
+                    step += evaluate
+                if mode == "search":
+                    step += "(local.set $accepted (f64.gt (local.get $score) (local.get $previous)))"
+                else:
+                    step += f"""
+                      (local.set $u {u})
+                      (local.set $accepted (f64.lt (call $log (local.get $u))
+                         (f64.add (local.get $delta) (f64.sub (local.get $score) (local.get $previous)))))
+                      (i32.store8 (i32.add {staged["accepted",]} (local.get $i)) (local.get $accepted))"""
+                step += f"(if (local.get $accepted) (then (local.set $previous (local.get $score)) {save()}))"
+                if mode in ("chain", "hmc"):
                     for k, v in position:
                         size = 8 * prod(v.shape)
                         step += copy(
-                            f"(i32.add {staged['draws', k[1]]} (i32.mul (local.get $i) (i32.const {size})))",
+                            f"(i32.add {staged['draws', *k[1:]]} (i32.mul (local.get $i) (i32.const {size})))",
                             staged[k],
                             size,
                         )
                 code += loop("i", steps, step)
             code += f"(f64.store {staged['log_joint',]} (local.get $previous))"
-        if mode in ("chain", "sample"):
+        if mode in ("chain", "sample", "hmc", "search", "svi"):
             code += f"(i64.store {staged['seed',]} (local.get $seed))"
         code += copy(addr("out"), addr("tmp"), answers.size)
         return inputs, answers, scratch, code
@@ -209,3 +321,7 @@ class Driver:
 
 def positive(x: str) -> str:
     return f"(if (i32.eqz (i32.and (f64.gt {x} (f64.const 0)) (f64.lt {x} (f64.const inf)))) (then (return (i32.const 11))))"
+
+
+def add_to(ptr, amount):
+    return f"(f64.store {ptr} (f64.add {real(ptr)} {amount}))"

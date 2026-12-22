@@ -185,15 +185,18 @@ class Machine:
 
     def region(self, term: t.Computation, env: Env, ty: TypeExpr, dst: str) -> str:
         """Call the same verified region emitter as a direct numerical export."""
-        from ._module import _Entry, function
-
         if isinstance(term, t.Return) and isinstance(term.value, t.Var):
             return copy(dst, addr("regs", env[term.value.local]), self.width(ty))
         ps = free_locals(term)
         roots, inputs, _, _ = flatten_inputs(ps, scalar_reals=True)
         like = next((v for v in inputs if v.kind == "real"), _literal(0.0))
         tree = lower_product(self.module, term, roots, inputs, like, values_only=True)
-        names = {f"p{i}": p for i, p in enumerate(ps)}
+        return self.emit_region(tree, roots, inputs, env, ty, dst)
+
+    def emit_region(self, tree, roots, inputs, env, ty, dst):
+        from ._module import _Entry, function
+
+        names = {f"p{i}": p for i, p in enumerate(roots)}
         frame = input_frame({k: roots[p] for k, p in names.items()}, inputs)
         target = _Entry(frame, self.imports)
         target.origins = self.origins
@@ -471,10 +474,13 @@ class Machine:
             return self.loop(c, env)
         raise TensorCompileError(f"unsupported residual operation {c.tag}")
 
+    def check_effects(self, row):
+        if row.entries or row.tail:
+            raise TensorCompileError("residual effect row needs a runtime provider")
+
     def build(self):
         f = next(f for f in self.module.computations if f.name == self.spec.name)
-        if f.type.effects.entries or f.type.effects.tail:
-            raise TensorCompileError("residual effect row needs a runtime provider")
+        self.check_effects(f.type.effects)
         static = parse_static_arguments(
             self.module, self.spec.name, self.spec.static_arguments
         )

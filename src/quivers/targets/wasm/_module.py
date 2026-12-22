@@ -38,6 +38,10 @@ STATUS = {
     12: "invalid log joint",
     13: "invalid seed or uniform draw",
     14: "no matching constructor branch",
+    15: "invalid probability",
+    16: "trace capacity exceeded",
+    17: "no finite importance weight",
+    18: "logarithm outside real domain",
 }
 
 
@@ -183,6 +187,14 @@ def compile_wasm(
     cache = {}
     for spec in requests:
         if (
+            type(spec.trace_capacity) is not int
+            or not 0 < spec.trace_capacity <= 0xFFFFFFFF
+            or (spec.trace_capacity != 256 and spec.mode != "trace")
+        ):
+            raise TensorCompileError(
+                "trace_capacity must be positive and applies only to trace"
+            )
+        if (
             type(spec.fuel) is not int
             or not 0 < spec.fuel <= 0xFFFFFFFF
             or type(spec.stack_bytes) is not int
@@ -195,11 +207,18 @@ def compile_wasm(
         if (
             type(spec.steps) is not int
             or not 1 <= spec.steps <= spec.fuel
-            or (spec.mode not in ("chain", "fit") and spec.steps != 1)
+            or (spec.mode not in _inference.ITERATIVE and spec.steps != 1)
         ):
             raise TensorCompileError(
-                "steps must fit the budget and apply only to chain or fit"
+                "steps must fit the budget and apply only to iterative inference"
             )
+        if (
+            type(spec.leapfrog_steps) is not int
+            or spec.leapfrog_steps < 1
+            or (spec.mode == "hmc" and spec.steps * spec.leapfrog_steps > spec.fuel)
+            or (spec.mode != "hmc" and spec.leapfrog_steps != 5)
+        ):
+            raise TensorCompileError("leapfrog_steps must fit the HMC budget")
         if spec.condition and (
             spec.mode != "sample" or len(set(spec.condition)) != len(spec.condition)
         ):
@@ -223,6 +242,8 @@ def compile_wasm(
                 tuple(spec.static_arguments),
                 spec.mode,
                 spec.steps,
+                spec.leapfrog_steps,
+                spec.trace_capacity,
                 spec.fuel,
                 spec.stack_bytes,
                 tuple(spec.condition),
@@ -262,18 +283,16 @@ def link(
         key = id(kernel)
         try:
             if key not in compiled:
+                machine = None
                 symbol = f"$f{len(compiled)}"
                 if isinstance(kernel, Export):
                     static = kernel.static_arguments
                     driver = kernel.mode in _inference.MODES
-                    machine = (_inference.Driver if driver else Machine)(
-                        module, kernel, symbol, imports
-                    )
+                    builder = _inference.Driver if driver else Machine
+                    machine = builder(module, kernel, symbol, imports)
                     try:
                         frame, result, scratch, code = machine.build()
                     except TensorCompileError:
-                        if driver:
-                            raise
                         # Higher-order and open-row calls may need QIEC's own
                         # closure conversion. Keep the caller's type intact.
                         if first_order is None:
@@ -294,7 +313,7 @@ def link(
                         ):
                             raise
                         validate_module(first_order)
-                        machine = Machine(first_order, kernel, symbol, imports)
+                        machine = builder(first_order, kernel, symbol, imports)
                         frame, result, scratch, code = machine.build()
                     origins = machine.origins
                     text.extend(machine.helpers)
@@ -336,13 +355,31 @@ def link(
                     mode=mode,
                     instructions=origins,
                     **(
+                        dict(
+                            events=machine.events,
+                            fuel=kernel.fuel,
+                            stack_bytes=kernel.stack_bytes,
+                        )
+                        if isinstance(kernel, Export)
+                        and isinstance(machine, _inference.Driver)
+                        and mode in ("trace", "importance")
+                        else {}
+                    ),
+                    **(
                         dict(fuel=kernel.fuel, stack_bytes=kernel.stack_bytes)
                         if isinstance(kernel, Export) and mode == "runtime"
                         else {}
                     ),
                     **(
-                        dict(steps=kernel.steps)
-                        if isinstance(kernel, Export) and mode in ("fit", "chain")
+                        dict(
+                            steps=kernel.steps,
+                            **(
+                                {"leapfrog_steps": kernel.leapfrog_steps}
+                                if mode == "hmc"
+                                else {}
+                            ),
+                        )
+                        if isinstance(kernel, Export) and mode in _inference.ITERATIVE
                         else {}
                     ),
                 )

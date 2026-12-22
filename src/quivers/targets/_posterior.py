@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import prod
 
 from quivers.qiec import terms as t
-from quivers.qiec._tensor_lower import _literal, _extent
+from quivers.qiec._tensor_lower import _literal
 from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan, TensorPlan
-from quivers.qiec._tensor_records import _Product, _Split, flatten_inputs
-from quivers.qiec._tensor_verify import _broadcast
+from quivers.qiec._tensor_records import _Split, flatten_inputs
 from quivers.qiec.builtins import RANDOM_SAMPLE, SCORE_ADD
 from quivers.qiec.discharge import discharge_module
 from quivers.qiec.evaluator import _instantiate_computation
@@ -25,32 +23,11 @@ from quivers.qiec.program_runtime import (
     CONDITION_HANDLER,
     DRAW_HANDLER,
 )
-from quivers.qiec.reference_support import normal_log_prob
 from quivers.qiec.numbers import static_shape, number_kind
 
 from .artifact import Export
-from ._pullback import _add, _mul, _op, _record, _gradient, choose
-
-
-def _total(x: _Expr) -> _Expr:
-    while x.shape:
-        x = _Expr("sum_axis", x.shape[:-1], (x,))
-    return x
-
-
-def _density(value: _Expr, mean: _Expr, scale: _Expr, batch: tuple[int, ...]) -> _Expr:
-    """Reduce a Normal score over the axes of the checked site."""
-    z = _op("div_real", _op("sub_real", value, mean), scale)
-    log = _Expr("positive_log", scale.shape, (scale,))
-    offset = _literal(normal_log_prob(0.0, 0.0, 1.0))
-    logp = _add(_op("sub_real", _mul(_mul(_literal(-0.5), z), z), log), offset)
-    return _reduce_plate(logp, batch)
-
-
-def _reduce_plate(logp: _Expr, batch: tuple[int, ...]) -> _Expr:
-    if _broadcast(logp.shape, batch) != batch:
-        raise TensorCompileError("incompatible observation plate")
-    return _mul(_total(logp), _literal(float(prod(batch) // prod(logp.shape))))
+from ._pullback import _add, _mul, _record, _gradient
+from ._laws import Scoring
 
 
 @dataclass
@@ -132,27 +109,16 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         "transition": {"uniform", "proposal"},
         "fit": {"rate"},
         "chain": {"seed", "scale"},
+        "search": {"seed", "scale"},
+        "hmc": {"seed", "rate"},
+        "svi": {"seed", "rate", "log_scale"},
     }
     if set(roots) & ({"position"} | reserved.get(spec.mode, set())):
         raise TensorCompileError("model input collides with inference settings")
-    lower = _Product(wrapped, _literal(0.0), ())
-    lower.values_only = True
+    lower = Scoring(wrapped)
     sites = {}
     draws = {}
     score = _literal(0.0)
-
-    def normal(d):
-        if (
-            not isinstance(d, t.DistributionValue)
-            or d.family != FAMILIES["Normal"].id
-            or d.name != "Normal"
-            or d.plate.event
-        ):
-            raise TensorCompileError(
-                f"unsupported distribution {getattr(d, 'name', d.tag)} at {getattr(d, 'origin', None)}"
-            )
-        args = dict(d.arguments)
-        return lower.value(args["loc"], env), lower.value(args["scale"], env)
 
     while isinstance(body, t.Bind):
         c = body.first
@@ -164,56 +130,30 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         r = c.request
         if r.instance == entry.random_instance and r.operation == RANDOM_SAMPLE:
             site, distribution = r.arguments
-            mean, scale = normal(distribution)
+            parameters = lower.parameters(distribution, env)
             if (
                 not isinstance(site, t.SiteValue)
                 or site.label in sites
                 or number_kind(binder.type) != "real"
             ):
-                raise TensorCompileError("expected distinct real Normal sites")
+                raise TensorCompileError("expected distinct real sites")
             dims = static_shape(binder.type)
             if dims is None or any(d <= 0 for d in dims):
                 raise TensorCompileError("expected a concrete sample plate")
             param = _Expr("parameter", dims)
             sites[site.label] = param
-            value = (
-                _add(mean, _mul(scale, param))
-                if draw and site.label not in spec.condition
-                else param
-            )
-            draws[site.label] = env[binder] = value
-            score = _add(score, _density(value, mean, scale, dims))
-        elif r.instance == entry.score_instance and r.operation == SCORE_ADD:
-            weight = r.arguments[0]
-            if isinstance(weight, t.WeightSum):
-                weight = weight.value
-            if isinstance(weight, t.LogDensity):
-                distribution = weight.sampleable
-                batch = tuple(_extent(a.size) for a in weight.batch)
-                value = lower.value(weight.value, env)
+            value = param
+            if draw and site.label not in spec.condition:
                 if (
-                    isinstance(distribution, t.DistributionValue)
-                    and distribution.family == FAMILIES["Bernoulli"].id
-                    and distribution.name == "Bernoulli"
-                    and not distribution.plate.event
-                    and "logits" in dict(distribution.arguments)
+                    distribution.name != "Normal"
+                    or distribution.family != FAMILIES["Normal"].id
                 ):
-                    # Same signed-logit form as reference_support.log_probabilities.
-                    eta = lower.value(dict(distribution.arguments)["logits"], env)
-                    signed = choose(value, _Expr("neg_real", eta.shape, (eta,)), eta)
-                    cost = _Expr("softplus", signed.shape, (signed,))
-                    term = _reduce_plate(_Expr("neg_real", cost.shape, (cost,)), batch)
-                else:
-                    mean, scale = normal(distribution)
-                    term = _density(value, mean, scale, batch)
-                score = _add(score, term)
-            elif (
-                isinstance(weight, t.PrimitiveApplication)
-                and weight.name == "as_weight"
-            ):
-                score = _add(score, lower.value(weight.arguments[0], env))
-            else:
-                raise TensorCompileError(f"unsupported score {weight.tag}")
+                    raise TensorCompileError("use trace for non-Normal random draws")
+                value = _add(parameters["loc"], _mul(parameters["scale"], param))
+            draws[site.label] = env[binder] = value
+            score = _add(score, lower.density(distribution, parameters, value, dims))
+        elif r.instance == entry.score_instance and r.operation == SCORE_ADD:
+            score = _add(score, lower.weight(r.arguments[0], env))
         else:
             raise TensorCompileError(f"unsupported request at {r.origin.origin}")
     if set(spec.condition) - sites.keys():
@@ -246,7 +186,7 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         if not params:
             raise TensorCompileError("no real argument to differentiate")
         fields["gradient"] = _record(_gradient(result, params))
-    if spec.mode in ("gradient", "fit"):
+    if spec.mode in ("gradient", "fit", "hmc", "svi"):
         fields["gradient"] = _record(_gradient(score, sites))
     return Posterior(
         roots,

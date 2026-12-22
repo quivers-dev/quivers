@@ -91,7 +91,9 @@ def _gradient(
                 give(a, tr(g))
             case "copy", (a,):
                 give(a, g)
-            case "select_rows", (a, i):
+            case "select_columns", (a, i):
+                give(a, _Expr("scatter_columns", a.shape, (a, i, g)))
+            case (("select_rows" | "gather"), (a, i)):
                 give(a, _Expr("scatter_rows", a.shape, (a, i, g)))
             case "sum_first", (a,):
                 give(a, _mul(g, _Expr("structure:fill", a.shape, (a,), 1.0)))
@@ -155,7 +157,22 @@ def _gradient(
                 first = _op("div_real", g, b)
                 give(a, first)
                 give(b, neg(_mul(first, x)))
-            case "positive_log", (a,):
+            case "bernoulli_log_prob", (mask, p):
+                den = choose(mask, p, _op("sub_real", p, _literal(1.0)))
+                give(p, _op("div_real", g, den))
+            case "abs", (a,):
+                zero = _literal(0.0)
+                give(
+                    a,
+                    choose(
+                        _op("gt_real", a, zero),
+                        g,
+                        choose(_op("gt_real", zero, a), neg(g), zero),
+                    ),
+                )
+            case "log1p", (a,):
+                give(a, _op("div_real", g, _add(a, _literal(1.0))))
+            case (("positive_log" | "log_weights" | "log"), (a,)):
                 give(a, _op("div_real", g, a))
             case "neg_real", (a,):
                 give(a, neg(g))
@@ -185,12 +202,17 @@ def _gradient(
     }
 
 
-def pullback(kernel: Prepared) -> Prepared:
+def pullback(kernel: Prepared, *, potential: bool = False) -> Prepared:
     """Rebuild a verified tensor plan with one explicit output cotangent."""
     roots = dict(kernel.roots)
-    if "cotangent" in roots:
+    if not potential and "cotangent" in roots:
         raise TensorCompileError("vjp reserves cotangent")
     real = {str(i): x for i, x in enumerate(kernel.inputs) if x.kind == "real"}
+    if potential:
+        pos = roots.get("position")
+        if pos is None or pos.op != "record":
+            raise TensorCompileError("expected a position record")
+        real = {k: v for k, v in real.items() if pos.uses(v)}
     if not real:
         raise TensorCompileError("no real input to differentiate")
     example = kernel.tree
@@ -199,8 +221,10 @@ def pullback(kernel: Prepared) -> Prepared:
     output = example.nodes[example.result]
     if output.kind != "real":
         raise TensorCompileError("vjp expects one real result")
-    seed = _Expr("parameter", output.shape)
-    inputs = (*kernel.inputs, seed)
+    if potential and output.shape:
+        raise TensorCompileError("expected a scalar log density")
+    seed = _literal(1.0) if potential else _Expr("parameter", output.shape)
+    inputs = kernel.inputs if potential else (*kernel.inputs, seed)
 
     def transform(tree):
         if isinstance(tree, Decision):
@@ -236,12 +260,17 @@ def pullback(kernel: Prepared) -> Prepared:
                         result[label] = by_leaf[x]
                 return result
 
-            value = _record({"value": y, "gradient": _record(rebuild(kernel.roots))})
+            gradient = rebuild(kernel.roots)
+            value = _record(
+                {"log_joint": y, "gradient": gradient["position"]}
+                if potential
+                else {"value": y, "gradient": _record(gradient)}
+            )
         return build_plan(inputs, value, strict=tuple(exprs[i] for i in plan.strict))
 
     return replace(
         kernel,
-        roots=(*kernel.roots, ("cotangent", seed)),
+        roots=kernel.roots if potential else (*kernel.roots, ("cotangent", seed)),
         inputs=inputs,
         tree=transform(kernel.tree),
         mode="vjp",

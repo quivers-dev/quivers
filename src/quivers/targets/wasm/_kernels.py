@@ -135,6 +135,12 @@ def fail(test: str, node: int, status: int) -> str:
     return f"(if {test} (then (return (i32.const {((node + 1) << 8) | status}))))"
 
 
+def logarithm(op: str, x: str) -> str:
+    """Handle the endpoint in Wasm so a host log never sees zero mass."""
+    bound = 0 if op == "log" else -1
+    return f"(if (result f64) (f64.eq {x} (f64.const {bound})) (then (f64.const -inf)) (else (call ${op} {x})))"
+
+
 class Region:
     """Generate code for a single selected path.
 
@@ -234,6 +240,14 @@ class Region:
             index = at(args[1], "(i32.const 0)")
             check = fail(f"(i64.ge_u {index} (i64.const {shape[0]}))", self.base + n, 3)
             value = at(a, stride(f"(i32.wrap_i64 {index})", prod(shape[1:]), I))
+        elif op == "log_weights":
+            self.imports.add("log")
+            check = fail(
+                f"(i32.eqz (i32.and (f64.ge {at(a)} (f64.const 0)) (f64.lt {at(a)} (f64.const inf))))",
+                self.base + n,
+                15,
+            )
+            value = logarithm("log", at(a))
         elif op == "positive_log":
             self.imports.add("log")
             check = fail(f"(i32.eqz (f64.gt {at(a)} (f64.const 0)))", self.base + n, 11)
@@ -310,6 +324,24 @@ class Region:
             elif op in ("sqrt", "literal_sqrt"):
                 check = fail(f"(f64.lt {u} (f64.const 0))", self.base + n, 5)
                 value = f"(f64.sqrt {u})"
+            elif op == "bernoulli_log_prob":
+                self.imports.update(("log", "log1p"))
+                p = values[1]
+                check = fail(
+                    f"(i32.eqz (i32.and (f64.ge {p} (f64.const 0)) (f64.le {p} (f64.const 1))))",
+                    self.base + n,
+                    15,
+                )
+                yes = logarithm("log", p)
+                no = logarithm("log1p", f"(f64.neg {p})")
+                value = f"(if (result f64) {u} (then {yes}) (else {no}))"
+            elif op == "abs":
+                value = f"(f64.abs {u})"
+            elif op in ("log", "log1p"):
+                self.imports.add(op)
+                bound = 0 if op == "log" else -1
+                check = fail(f"(f64.lt {u} (f64.const {bound}))", self.base + n, 18)
+                value = logarithm(op, u)
             elif op == "neg_real":
                 value = f"(f64.neg {u})"
             elif op == "relu":
@@ -420,6 +452,8 @@ class Region:
             body = "(local.set $peak (f64.const -inf))" + loop(
                 "j", width, f"(local.set $peak (f64.max {PEAK} {v}))"
             )
+            if self.nodes[args[0]].op == "log_weights":
+                body += fail(f"(f64.eq {PEAK} (f64.const -inf))", self.base + n, 15)
             diff = f"(f64.sub {v} {PEAK})"
             mass = f"(call $exp {diff})"
             body += "(local.set $total (f64.const 0))" + loop(
@@ -524,16 +558,20 @@ class Region:
                 code.append(self.reduction(n, args[0]))
             elif op in ("rms", "mapped_rms", "softmax_axis", "log_softmax_axis"):
                 code.append(self.normalize(n, args))
-            elif op == "scatter_rows":
+            elif op in ("scatter_rows", "scatter_columns"):
                 # Repeated gather indices must add to the same adjoint.
                 _, indices, updates = args
                 x = self.nodes[n]
-                tail = prod(x.shape[1:])
-                row = self.get(indices, f"(i32.div_u {I} (i32.const {tail}))")
-                dest = stride(f"(i32.wrap_i64 {row})", tail, axis(I, 1, tail))
-                check = fail(
-                    f"(i64.ge_u {row} (i64.const {x.shape[0]}))", self.base + n, 3
-                )
+                if op == "scatter_columns":
+                    row = self.get(indices, I)
+                    extent = x.shape[1]
+                    dest = stride(I, extent, f"(i32.wrap_i64 {row})")
+                else:
+                    tail = prod(x.shape[1:])
+                    row = self.get(indices, f"(i32.div_u {I} (i32.const {tail}))")
+                    dest = stride(f"(i32.wrap_i64 {row})", tail, axis(I, 1, tail))
+                    extent = x.shape[0]
+                check = fail(f"(i64.ge_u {row} (i64.const {extent}))", self.base + n, 3)
                 code.append(
                     f"(memory.fill {self.pointer(n)} (i32.const 0) (i32.const {prod(x.shape) * 8}))"
                 )

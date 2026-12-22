@@ -1,0 +1,206 @@
+"""Lower program and residual score requests through the same family definitions."""
+
+from __future__ import annotations
+
+import operator
+from functools import lru_cache
+from math import prod
+
+import torch.fx
+
+from quivers.continuous import _closed_densities as formulas
+from quivers.qiec import terms as t
+from quivers.qiec._tensor_lower import _extent, _literal, _point
+from quivers.qiec._tensor_plan import POINTWISE, TensorCompileError, _Expr
+from quivers.qiec._tensor_records import _Product
+from quivers.qiec._tensor_verify import _broadcast
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.numbers import static_shape
+from quivers.qiec.primitives import primitive
+from quivers.qiec.types import REAL
+from quivers.qiec.reference_support import normal_log_prob
+
+from ._pullback import _add, _mul, _op, choose
+
+
+def _total(x):
+    while x.shape:
+        x = _Expr("sum_axis", x.shape[:-1], (x,))
+    return x
+
+
+def _reduce_plate(logp, batch):
+    if _broadcast(logp.shape, batch) != batch:
+        raise TensorCompileError("incompatible observation plate")
+    return _mul(_total(logp), _literal(float(prod(batch) // prod(logp.shape))))
+
+
+def _normal(value, mean, scale):
+    z = _op("div_real", _op("sub_real", value, mean), scale)
+    log = _Expr("positive_log", scale.shape, (scale,))
+    offset = _literal(normal_log_prob(0.0, 0.0, 1.0))
+    return _add(_op("sub_real", _mul(_mul(_literal(-0.5), z), z), log), offset)
+
+
+# Trace only the library's pure, pointwise formulas. FX proxies never receive
+# sample data, so a Python decision on a parameter cannot specialize the graph.
+_FORMULAS = {
+    "Laplace": formulas._laplace,
+    "Cauchy": formulas._cauchy,
+    "Gumbel": formulas._gumbel,
+}
+_BINARY = {
+    operator.add: "add_real",
+    operator.mul: "mul_real",
+    operator.sub: "sub_real",
+    operator.truediv: "div_real",
+}
+
+
+@lru_cache(maxsize=len(_FORMULAS))
+def _formula(name):
+    return torch.fx.symbolic_trace(_FORMULAS[name]).graph
+
+
+def _lower_formula(name, params, value):
+    env = {}
+    for node in _formula(name).nodes:
+        if node.op == "placeholder":
+            env[node] = value if node.target == "value" else params[node.target]
+            continue
+        args = [
+            env[a] if isinstance(a, torch.fx.Node) else _literal(float(a))
+            for a in node.args
+        ]
+        a = args[0]
+        if node.op == "output":
+            return a
+        if node.target in _BINARY:
+            expr = _op(_BINARY[node.target], *args)
+        elif node.target == operator.neg:
+            expr = _Expr("neg_real", a.shape, (a,))
+        elif node.target == operator.pow and node.args[1] == 2:
+            expr = _mul(a, a)
+        elif node.target == "exp":
+            expr = _Expr("exp", a.shape, (a,))
+        elif node.target in ("log", "log1p"):
+            expr = _Expr(
+                "positive_log" if node.target == "log" else "log1p", a.shape, (a,)
+            )
+        elif node.target in (torch.abs, torch.log):
+            expr = _Expr(
+                "abs" if node.target == torch.abs else "positive_log", a.shape, (a,)
+            )
+        else:
+            raise TensorCompileError(f"unsupported density operation {node.target}")
+        env[node] = expr
+    raise TensorCompileError("missing density result")
+
+
+class Scoring(_Product):
+    """Broadcast pointwise scalar density members over a checked plate."""
+
+    def __init__(self, module):
+        super().__init__(module, _literal(0.0), ())
+        self.values_only = True
+        self.declared = {f.contract.id: f for f in module.declared_families}
+
+    def _value(self, v, env):
+        if isinstance(v, t.PrimitiveApplication) and v.name in POINTWISE:
+            if v.primitive != primitive(v.name).id:
+                raise TensorCompileError("nonstandard primitive")
+            args = tuple(self.value(a, env) for a in v.arguments)
+            shape = static_shape(v.result_type)
+            if shape is None:
+                raise TensorCompileError("unresolved primitive shape")
+            if v.result_type == REAL:
+                # A scalar declared member may be lifted over a whole plate.
+                shape = _broadcast(*(a.shape for a in args))
+            return _point(v.name, shape, args)
+        return super()._value(v, env)
+
+    def parameters(self, d, env):
+        if not isinstance(d, t.DistributionValue) or d.plate.event:
+            raise TensorCompileError("expected a scalar family with static batch axes")
+        declaration = self.declared.get(d.family)
+        family = declaration.contract if declaration else FAMILIES.get(d.name)
+        if family is None or family.id != d.family or d.name != family.name:
+            raise TensorCompileError("unknown distribution")
+        params = {name: self.value(v, env) for name, v in d.arguments}
+        if declaration:
+            if (
+                declaration.telescope
+                or family.support != "real"
+                or any(p.rank for p in family.parameters)
+            ):
+                raise TensorCompileError(f"unsupported declared family {d.name}")
+            for p in family.parameters:
+                if p.constraint == "positive":
+                    a = params[p.name]
+                    self.strict.append(_Expr("positive_log", a.shape, (a,)))
+                elif p.constraint != "real":
+                    raise TensorCompileError(
+                        f"unsupported parameter constraint {p.constraint}"
+                    )
+        return params
+
+    @staticmethod
+    def categorical(params, log):
+        if "logits" in params:
+            x = params["logits"]
+        else:
+            p = params["probs"]
+            x = _Expr("log_weights", p.shape, (p,))
+        return _Expr("log_softmax_axis" if log else "softmax_axis", x.shape, (x,))
+
+    def density(self, d, params, value, batch):
+        if d.family in self.declared:
+            declaration = self.declared[d.family]
+            f = self.functions[declaration.member("log_density")]
+            actual = (*(params[k] for k in declaration.contract.parameter_names), value)
+            logp = self.computation(
+                f.body, dict(zip(f.parameters, actual, strict=True)), frozenset({f.id})
+            )
+        elif d.name == "Normal":
+            logp = _normal(value, params["loc"], params["scale"])
+        elif d.name in _FORMULAS:
+            logp = _lower_formula(d.name, params, value)
+        elif d.name == "Categorical":
+            logits = self.categorical(params, True)
+            if len(logits.shape) == 1 and len(value.shape) <= 1:
+                op = "select_rows" if value.shape else "gather"
+            elif len(logits.shape) == 2 and logits.shape[:1] == value.shape:
+                op = "select_columns"
+            else:
+                raise TensorCompileError(
+                    "expected one category vector or one per observation"
+                )
+            logp = _Expr(op, value.shape, (logits, value))
+        elif d.name == "Bernoulli" and "logits" in params:
+            eta = params["logits"]
+            signed = choose(value, _Expr("neg_real", eta.shape, (eta,)), eta)
+            cost = _Expr("softplus", signed.shape, (signed,))
+            logp = _Expr("neg_real", cost.shape, (cost,))
+        elif d.name == "Bernoulli" and "probs" in params:
+            p = params["probs"]
+            logp = _Expr(
+                "bernoulli_log_prob", _broadcast(value.shape, p.shape), (value, p)
+            )
+        else:
+            raise TensorCompileError(f"unsupported distribution {d.name} at {d.origin}")
+        return _reduce_plate(logp, batch)
+
+    def weight(self, weight, env):
+        if isinstance(weight, t.WeightSum):
+            weight = weight.value
+        if isinstance(weight, t.LogDensity):
+            d = weight.sampleable
+            args = self.parameters(d, env)
+            batch = tuple(_extent(a.size) for a in weight.batch)
+            return self.density(d, args, self.value(weight.value, env), batch)
+        if (
+            isinstance(weight, t.PrimitiveApplication)
+            and weight.primitive == primitive("as_weight").id
+        ):
+            return self.value(weight.arguments[0], env)
+        raise TensorCompileError(f"unsupported score {weight.tag}")

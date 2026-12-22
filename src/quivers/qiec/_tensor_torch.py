@@ -13,7 +13,7 @@ from torch.nn import functional as F
 from quivers.qiec._tensor_plan import Instruction, TensorCompileError, TensorPlan
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.numbers import NumberDomain
-from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor
+from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor, _refuse_new_nan
 
 
 def _gather_row(x: torch.Tensor, i: torch.Tensor | int) -> torch.Tensor:
@@ -31,6 +31,56 @@ def _gather_row(x: torch.Tensor, i: torch.Tensor | int) -> torch.Tensor:
     """
     index = torch.as_tensor(i, dtype=torch.long, device=x.device)
     return x.index_select(0, index.reshape(1)).squeeze(0)
+
+
+def _log_weights(p: torch.Tensor) -> torch.Tensor:
+    """Take logarithms of nonnegative categorical weights.
+
+    Parameters
+    ----------
+    p
+        Unnormalized category weights.
+
+    Returns
+    -------
+    torch.Tensor
+        Logarithms, including negative infinity at zero.
+
+    Raises
+    ------
+    ValueError
+        A weight is negative or nonfinite, or an entire row has zero mass.
+    """
+    if not torch.all((p >= 0) & torch.isfinite(p)) or not torch.all(
+        (p > 0).any(dim=-1)
+    ):
+        raise ValueError("invalid categorical weights")
+    return p.log()
+
+
+def _bernoulli_log_prob(y: torch.Tensor, p: torch.Tensor) -> torch.Tensor:
+    """Evaluate the selected Bernoulli mass, including impossible outcomes.
+
+    Parameters
+    ----------
+    y, p
+        Boolean observation and probability of success.
+
+    Returns
+    -------
+    torch.Tensor
+        Log probability per observation.
+
+    Raises
+    ------
+    ValueError
+        A probability falls outside the closed unit interval.
+    """
+    if not torch.all((p >= 0) & (p <= 1)):
+        raise ValueError("invalid probability")
+    return torch.where(
+        y, torch.where(y, p, 1.0).log(), torch.log1p(-torch.where(y, 0.0, p))
+    )
 
 
 def _positive_log(x: torch.Tensor) -> torch.Tensor:
@@ -100,6 +150,8 @@ _POINTWISE = {
     "gt_real": operator.gt,
     "sqrt": _sqrt,
     "exp": torch.exp,
+    "log": torch.log,
+    "log1p": torch.log1p,
     "softplus": F.softplus,
     "sigmoid": torch.sigmoid,
     "relu": torch.relu,
@@ -367,6 +419,8 @@ def emit(
                     )
                     args = (args[0], divisor)
                     target = _divide
+            if x.op in ("log", "log1p") and not isinstance(args[0], fx.Node):
+                args = (graph.call_method("new_tensor", (nodes[real_input], args[0])),)
             if not any(isinstance(arg, fx.Node) for arg in args):
                 raise TensorCompileError("unsupported constant expression")
             if x.op == "select_real" and (
@@ -379,6 +433,8 @@ def emit(
                 node = graph.call_method("relu", args)
             else:
                 node = graph.call_function(target, args)
+                if x.op in ("log", "log1p"):
+                    node = graph.call_function(_refuse_new_nan, (x.op, node, args[0]))
         elif reference and (x.op.startswith("mapped_") or x.op == "expand_bank"):
             # Batching independent contractions can change rounding.
             raise TensorCompileError("mapped operation needs prepared execution")
@@ -444,11 +500,39 @@ def emit(
             )
         elif x.op == "gather":
             node = graph.call_function(_gather_row, args)
+        elif x.op in ("abs", "bernoulli_log_prob"):
+            node = graph.call_function(
+                {
+                    "abs": torch.abs,
+                    "bernoulli_log_prob": _bernoulli_log_prob,
+                }[x.op],
+                args,
+            )
         elif x.op == "positive_log":
             node = graph.call_function(_positive_log, args)
+        elif x.op == "log_weights":
+            node = graph.call_function(_log_weights, args)
+        elif x.op == "scatter_columns":
+            zeros = graph.call_function(torch.zeros_like, (args[0],))
+            columns = graph.call_method("unsqueeze", (args[1], 1))
+            updates = graph.call_method("unsqueeze", (args[2], 1))
+            node = graph.call_method("scatter", (zeros, 1, columns, updates))
         elif x.op == "scatter_rows":
             zeros = graph.call_function(torch.zeros_like, (args[0],))
-            node = graph.call_method("index_add", (zeros, 0, args[1], args[2]))
+            indices, updates = args[1:]
+            if not plan.nodes[x.args[1]].shape:
+                device = graph.call_function(getattr, (args[0], "device"))
+                indices = graph.call_method(
+                    "reshape",
+                    (
+                        graph.call_function(
+                            torch.as_tensor, (indices,), {"device": device}
+                        ),
+                        (1,),
+                    ),
+                )
+                updates = graph.call_method("unsqueeze", (updates, 0))
+            node = graph.call_method("index_add", (zeros, 0, indices, updates))
         elif x.op == "select_rows":
             node = graph.call_method("index_select", (args[0], 0, args[1]))
         elif x.op == "select_columns":

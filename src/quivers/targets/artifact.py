@@ -8,6 +8,9 @@ from pathlib import Path
 from quivers._atomic import atomic_output
 
 
+ITERATIVE = ("chain", "fit", "hmc", "svi", "search", "importance")
+
+
 @dataclass(frozen=True, slots=True)
 class Export:
     """Request a specialization under a distinct external name.
@@ -25,7 +28,11 @@ class Export:
     condition
         Sample labels replayed from position instead of drawing new values.
     steps
-        Static number of Metropolis transitions or optimizer updates.
+        Static number of transitions, particles or optimizer updates.
+    trace_capacity
+        Maximum number of scalar events in a trace.
+    leapfrog_steps
+        Number of leapfrog steps per Hamiltonian proposal.
     fuel, stack_bytes
         Maximum control transfers and stack bytes for a residual call.
     """
@@ -38,6 +45,8 @@ class Export:
     fuel: int = 1_000_000
     stack_bytes: int = 1024 * 1024
     condition: tuple[str, ...] = ()
+    leapfrog_steps: int = 5
+    trace_capacity: int = 256
 
 
 @dataclass(frozen=True, slots=True)

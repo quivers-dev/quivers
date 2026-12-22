@@ -631,3 +631,17 @@ def test_materialized_input_adjoint_bound(rows, width, block, expand):
             torch.randn(4, width, block, dtype=torch.float64),
         ),
     )
+
+
+def test_compiled_log_domains():
+    p = loads("""
+define likelihood(x : Real[Fin 2]) : Real[Fin 2] !{} =
+    return for i : Fin 2. log(x[i]) + log1p(-x[i])
+""")
+    f = p.compile_tensor("likelihood")
+    x = torch.tensor([0.25, 0.75], dtype=torch.float64, requires_grad=True)
+    compare(f, lambda t: p.run("likelihood", t).value, (x,))
+    assert f(torch.tensor([0.0, 1.0], dtype=x.dtype)).isneginf().all()
+    for v in [-0.25, 1.25]:
+        with pytest.raises(ValueError, match="outside its domain"):
+            f(torch.tensor([v, 0.5], dtype=x.dtype))

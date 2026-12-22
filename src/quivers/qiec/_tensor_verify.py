@@ -230,13 +230,21 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             return i.shape
         case "gather", (a, i) if a.shape and i.kind == "integer" and not i.shape:
             return a.shape[1:]
-        case "positive_log", (a,) if real:
+        case "bernoulli_log_prob", (a, b) if kinds == ("truth", "real"):
+            return _broadcast(a.shape, b.shape)
+        case (("positive_log" | "abs" | "log_weights"), (a,)) if real:
+            return a.shape
+        case "scatter_columns", (a, i, g) if (
+            kinds == ("real", "integer", "real")
+            and len(a.shape) == 2
+            and i.shape == g.shape == a.shape[:1]
+        ):
             return a.shape
         case "scatter_rows", (a, i, g) if (
             a.kind == g.kind == "real"
             and a.shape
             and i.kind == "integer"
-            and len(i.shape) == 1
+            and len(i.shape) <= 1
             and g.shape == (*i.shape, *a.shape[1:])
         ):
             return a.shape

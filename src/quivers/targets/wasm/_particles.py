@@ -1,0 +1,404 @@
+"""Interpret open Random and Score instances on the residual QIEC machine."""
+
+from __future__ import annotations
+
+from math import prod
+from quivers.qiec import terms as t
+from quivers.qiec._tensor_plan import Element, TensorCompileError, _Expr, build_plan
+from quivers.qiec._tensor_records import flatten_inputs, _Split
+from quivers.qiec._tensor_verify import _broadcast
+from quivers.qiec.builtins import RANDOM, RANDOM_SAMPLE, SCORE, SCORE_ADD
+from quivers.qiec.elimination import free_locals
+from quivers.qiec.families import FAMILIES
+from quivers.qiec.loops import _value_type
+from quivers.qiec.numbers import static_shape, number_kind
+from quivers.qiec.types import REAL
+from quivers.targets._laws import Scoring
+from . import _stack
+from ._runtime import Machine, addr, copy
+from ._layout import Frame, aligned
+from ._kernels import I, broadcast, loop, stride
+from ._inference import gaussian, uniform, positive, real, index
+
+
+def offset(base, idx, width=8):
+    return f"(i32.add {base} {stride(idx, width)})"
+
+
+class Particle(Machine):
+    """One prior execution. The outer driver owns the stream and the output."""
+
+    def check_effects(self, row):
+        if row.tail or any(e.effect not in (RANDOM, SCORE) for e in row.entries):
+            raise TensorCompileError("expected closed Random and Score instances")
+        self.providers = {e.instance: e.effect for e in row.entries}
+        self.events = []
+        self.trace = self.spec.mode == "trace"
+
+    def record(self, r, name, value):
+        event = self.event(r, name, value)
+        return f"(if (i32.eqz (local.get $private)) (then {event}))"
+
+    def event(self, r, name, value):
+        if not self.trace:
+            return "(local.set $count (i32.add (local.get $count) (i32.const 1)))"
+        self.events.append(
+            dict(
+                label=name,
+                module=r.origin.origin.module,
+                line=r.origin.origin.line,
+                kind=r.effect.name,
+            )
+        )
+        n = "(local.get $count)"
+        ptr = "(local.get $events)"
+        return f"""
+          (if (i32.ge_u {n} (i32.const {self.spec.trace_capacity})) (then (return (i32.const 16))))
+          (i64.store {offset(ptr, n)} (i64.const {len(self.events)}))
+          (f64.store {offset(addr("events", 8 * self.spec.trace_capacity), n)} {value})
+          (local.set $count (i32.add {n} (i32.const 1)))"""
+
+    def code(self, c, env, ty):
+        if isinstance(c, (t.Handle, t.Mask)) and c.instance in self.providers:
+            raise TensorCompileError("cannot shadow a provider instance")
+        if not isinstance(c, t.Perform) or c.request.instance not in self.providers:
+            return super().code(c, env, ty)
+        r = c.request
+        if r.operation == SCORE_ADD:
+            weight = r.arguments[0]
+            roots, inputs, _, _ = flatten_inputs(free_locals(weight), scalar_reals=True)
+            lower = Scoring(self.module)
+            try:
+                score = lower.weight(weight, roots)
+            except _Split:
+                raise TensorCompileError("dynamic decision inside a score") from None
+            target = addr("regs", self.reserve(8))
+            code = self.emit_region(
+                build_plan(inputs, score, strict=tuple(lower.strict)),
+                roots,
+                inputs,
+                env,
+                REAL,
+                target,
+            )
+            return (
+                code
+                + f"(local.set $weight (f64.add (local.get $weight) {real(target)}))"
+                + self.record(r, "score", real(target))
+                + _stack.jump(0)
+            )
+        if r.operation != RANDOM_SAMPLE:
+            raise TensorCompileError("unsupported random operation")
+        site, d = r.arguments
+        if (
+            not isinstance(site, t.SiteValue)
+            or not isinstance(d, t.DistributionValue)
+            or d.plate.event
+        ):
+            raise TensorCompileError("expected a named scalar or plated draw")
+        dims = static_shape(ty)
+        if dims is None or any(x <= 0 for x in dims):
+            raise TensorCompileError("draw requires static positive extents")
+        declared = next(
+            (f for f in self.module.declared_families if f.contract.id == d.family),
+            None,
+        )
+        if declared is not None:
+            member = declared.member("sample")
+            if (
+                member is None
+                or declared.telescope
+                or dims
+                or declared.value_type != REAL
+            ):
+                raise TensorCompileError(f"need a scalar QVR sampler for {d.name}")
+            sampler = self.functions[member]
+            if any(e.effect != RANDOM for e in sampler.type.effects.entries):
+                raise TensorCompileError("unsupported effect in a declared sampler")
+            self.providers.update(
+                (e.instance, e.effect) for e in sampler.type.effects.entries
+            )
+            args = dict(d.arguments)
+            start, _ = self.arguments(
+                tuple(args[k] for k in declared.contract.parameter_names), env
+            )
+            for i, param in enumerate(declared.contract.parameters):
+                if param.rank or param.constraint not in ("real", "positive"):
+                    raise TensorCompileError(
+                        f"unsupported parameter in sampler {d.name}"
+                    )
+                if param.constraint == "positive":
+                    start += positive(real(addr("mail", 8 * i)))
+            # Preserve the outer site's identity. The sampler's internal draws
+            # advance the same stream but are private to the declaration.
+            after = self.block(
+                d.name + ".sample.return",
+                "(local.set $private (i32.sub (local.get $private) (i32.const 1)))"
+                + self.record(r, site.label, real(addr("mail")))
+                + _stack.jump(0),
+            )
+            return (
+                start
+                + _stack.push(after)
+                + "(local.set $private (i32.add (local.get $private) (i32.const 1)))"
+                + _stack.jump(self.call(sampler, ()))
+            )
+        family = FAMILIES.get(d.name)
+        if family is None or d.family != family.id:
+            raise TensorCompileError(f"unsupported sampler {d.name}")
+        if d.name == "Categorical":
+            # Use the same checked normalization as the observation score.
+            roots, inputs, _, _ = flatten_inputs(free_locals(d), scalar_reals=True)
+            lower = Scoring(self.module)
+            probs = lower.categorical(lower.parameters(d, roots), False)
+            if not probs.shape or _broadcast(probs.shape[:-1], dims) != dims:
+                raise TensorCompileError("incompatible categorical batch")
+            argtype = _value_type(d.arguments[0][1])
+            if argtype is None:
+                raise TensorCompileError("unknown category axis")
+            target = addr("regs", self.reserve(self.width(argtype)))
+            code = self.emit_region(
+                build_plan(inputs, probs, strict=tuple(lower.strict)),
+                roots,
+                inputs,
+                env,
+                argtype,
+                target,
+            )
+            width = probs.shape[-1]
+            row = broadcast(I, dims, probs.shape[:-1])
+            idx = stride(row, width, "(local.get $j)")
+            mass = real(offset(target, idx))
+            dst = offset(addr("mail"), I)
+            step = f"""(local.set $acc (f64.add (local.get $acc) {mass}))
+                     (if (i32.eqz (f64.ge (local.get $acc) (f64.const 0))) (then (return (i32.const 15))))
+                     (if (f64.lt (local.get $total) (local.get $acc))
+                        (then (i64.store {dst} (i64.extend_i32_u (local.get $j))) (br $selected)))"""
+            draw = f"""(local.set $total {uniform()})(local.set $acc (f64.const 0))
+                (i64.store {dst} (i64.const {width - 1}))
+                (block $selected {loop("j", width, step)})"""
+            return (
+                code
+                + loop(
+                    "i",
+                    prod(dims),
+                    draw
+                    + self.record(
+                        r, site.label, f"(f64.convert_i64_s (i64.load {dst}))"
+                    ),
+                )
+                + _stack.jump(0)
+            )
+        args = {}
+        code = ""
+        for name, v in d.arguments:
+            argtype = _value_type(v)
+            shape = static_shape(argtype) if argtype is not None else None
+            if (
+                argtype is None
+                or shape is None
+                or _broadcast(shape, dims) != dims
+                or number_kind(argtype) != "real"
+            ):
+                raise TensorCompileError("unsupported sample parameter")
+            target = addr("regs", self.reserve(self.width(argtype)))
+            code += self.value(v, env, target)
+            args[name] = real(offset(target, broadcast(I, dims, shape)))
+        check = ""
+        u = uniform()
+        if d.name == "Bernoulli":
+            if "probs" in args:
+                p = args["probs"]
+                check = f"(if (i32.eqz (i32.and (f64.ge {p} (f64.const 0)) (f64.le {p} (f64.const 1)))) (then (return (i32.const 15))))"
+                choice = f"(f64.lt {u} {p})"
+            else:
+                self.imports.add("log")
+                check = f"(local.set $acc {u})"
+                choice = f"(f64.lt (call $log (f64.div (local.get $acc) (f64.sub (f64.const 1) (local.get $acc)))) {args['logits']})"
+            dst = offset(addr("mail"), I, 1)
+            draw = f"(i32.store8 {dst} {choice})"
+            value = f"(f64.convert_i32_u (i32.load8_u {dst}))"
+        else:
+            dst = offset(addr("mail"), I)
+            if d.name == "Uniform":
+                scale = f"(f64.sub {args['high']} {args['low']})"
+                check = positive(scale)
+                sample = f"(f64.add {args['low']} (f64.mul {scale} {u}))"
+            elif d.name == "Exponential":
+                self.imports.add("log")
+                check = positive(args["rate"])
+                sample = f"(f64.div (f64.neg (call $log {u})) {args['rate']})"
+            elif d.name in (
+                "Normal",
+                "Gumbel",
+                "Cauchy",
+                "Laplace",
+                "Logistic",
+                "HalfNormal",
+                "HalfCauchy",
+            ):
+                check = positive(args["scale"])
+                if d.name in ("Normal", "HalfNormal"):
+                    self.imports.update(("log", "cos"))
+                    z = gaussian()
+                elif d.name in ("Cauchy", "HalfCauchy"):
+                    self.imports.add("tan")
+                    z = f"(call $tan (f64.mul (f64.const 3.141592653589793) (f64.sub {u} (f64.const 0.5))))"
+                else:
+                    self.imports.add("log")
+                    check += f"(local.set $acc {u})"
+                    a = "(local.get $acc)"
+                    if d.name == "Gumbel":
+                        z = f"(f64.neg (call $log (f64.neg (call $log {a}))))"
+                    elif d.name == "Logistic":
+                        z = f"(call $log (f64.div {a} (f64.sub (f64.const 1) {a})))"
+                    else:
+                        z = f"(if (result f64) (f64.lt {a} (f64.const 0.5)) (then (call $log (f64.mul (f64.const 2) {a}))) (else (f64.neg (call $log (f64.mul (f64.const 2) (f64.sub (f64.const 1) {a}))))))"
+                scaled = f"(f64.mul {args['scale']} {z})"
+                if d.name in ("HalfNormal", "HalfCauchy"):
+                    sample = f"(f64.abs {scaled})"
+                else:
+                    sample = f"(f64.add {args['loc']} {scaled})"
+            else:
+                raise TensorCompileError(f"unsupported sampler {d.name}")
+            draw = f"(f64.store {dst} {sample})"
+            value = real(dst)
+        return (
+            code
+            + loop("i", prod(dims), check + draw + self.record(r, site.label, value))
+            + _stack.jump(0)
+        )
+
+
+def particles(driver):
+    from ._module import function
+
+    spec = driver.spec
+    trace = spec.mode == "trace"
+    steps = spec.steps
+    symbol = driver.symbol + "_particle"
+    machine = Particle(driver.module, spec, symbol, driver.imports)
+    data, result, space, body = machine.build()
+    driver.events = machine.events
+    driver.origins = machine.origins
+    driver.helpers.extend(machine.helpers)
+    if any(x.path[0] == "seed" for x in data.leaves):
+        raise TensorCompileError("seed is reserved by the random provider")
+    seed = _Expr("metadata", (), kind="integer")
+    inputs = Frame.pack(
+        iter(
+            [
+                *(
+                    (x.path, _Expr("parameter", x.shape, kind=x.kind))
+                    for x in data.leaves
+                ),
+                (("seed",), seed),
+            ]
+        )
+    )
+    outputs: list[tuple[tuple[str, ...], _Expr]] = [(("seed",), seed)]
+    if trace:
+        outputs.extend(
+            [
+                (("count",), seed),
+                (("log_weight",), _Expr("parameter", ())),
+                (
+                    ("sites",),
+                    _Expr("parameter", (spec.trace_capacity,), kind="integer"),
+                ),
+                (("events",), _Expr("parameter", (spec.trace_capacity,))),
+            ]
+        )
+    else:
+        kinds: list[tuple[str, Element]] = [
+            ("seeds", "integer"),
+            ("counts", "integer"),
+            ("log_weights", "real"),
+            ("weights", "real"),
+        ]
+        for k, kind in kinds:
+            outputs.append(((k,), _Expr("parameter", (steps,), kind=kind)))
+    for x in result.leaves:
+        outputs.append(
+            (
+                (("value" if trace else "draws"), *x.path),
+                _Expr(
+                    "parameter", x.shape if trace else (steps, *x.shape), kind=x.kind
+                ),
+            )
+        )
+    answers = Frame.pack(iter(outputs))
+    src = index(inputs, "in")
+    staged = index(answers, "tmp")
+    # The child writes only private storage. No partial trace escapes on failure.
+    base = answers.size
+    out = addr("tmp", base)
+    workspace = base + result.size + 24
+    space = aligned(workspace + space)
+    pre = "(local.set $seed (i64.load (local.get $out)))"
+    if trace:
+        pre += f"(local.set $events (i32.sub (local.get $out) (i32.const {base - src_offset(answers, 'sites')})))"
+    post = f"""
+      (i64.store {addr("out", result.size)} (local.get $seed))
+      (i64.store {addr("out", result.size + 8)} (i64.extend_i32_u (local.get $count)))
+      (f64.store {addr("out", result.size + 16)} (local.get $weight))"""
+    driver.helpers.append(
+        function(
+            symbol,
+            pre + body + post,
+            _stack.LOCALS
+            + "(local $weight f64)(local $count i32)(local $events i32)(local $private i32)(local $seed i64)",
+        )
+    )
+    code = f"""
+      (local.set $seed (i64.load {src["seed",]}))
+      (if (i64.ge_u (i64.sub (local.get $seed) (i64.const 1)) (i64.const 2147483646)) (then (return (i32.const 13))))
+      (memory.fill (local.get $tmp) (i32.const 0) (i32.const {answers.size}))"""
+    step = f"""(i64.store {out} (local.get $seed))
+      (if (local.tee $status (call {symbol} (local.get $in) {out} {addr("tmp", workspace)}))
+          (then (return (local.get $status))))
+      (local.set $seed (i64.load {addr("tmp", base + result.size)}))
+      (local.set $score (f64.load {addr("tmp", base + result.size + 16)}))
+      (if (i32.eqz (f64.lt (local.get $score) (f64.const inf))) (then (return (i32.const 12))))"""
+    for leaf in result.leaves:
+        dst = staged[("value" if trace else "draws", *leaf.path)]
+        step += copy(
+            dst if trace else offset(dst, I, leaf.size),
+            addr("tmp", base + leaf.offset),
+            leaf.size,
+        )
+    count = addr("tmp", base + result.size + 8)
+    if trace:
+        code += (
+            step
+            + copy(staged["count",], count, 8)
+            + f"(f64.store {staged['log_weight',]} (local.get $score))"
+        )
+    else:
+        driver.imports.add("exp")
+        logs = offset(staged["log_weights",], I)
+        mass = offset(staged["weights",], I)
+        step = (
+            f"(i64.store {offset(staged['seeds',], I)} (local.get $seed))"
+            + step
+            + copy(offset(staged["counts",], I), count, 8)
+        )
+        step += f"(f64.store {logs} (local.get $score))(local.set $peak (f64.max (local.get $peak) (local.get $score)))"
+        code += "(local.set $peak (f64.const -inf))" + loop("i", steps, step)
+        code += "(if (f64.eq (local.get $peak) (f64.const -inf)) (then (return (i32.const 17))))"
+        code += loop(
+            "i",
+            steps,
+            f"(f64.store {mass} (call $exp (f64.sub {real(logs)} (local.get $peak)))) (local.set $total (f64.add (local.get $total) {real(mass)}))",
+        )
+        code += loop(
+            "i", steps, f"(f64.store {mass} (f64.div {real(mass)} (local.get $total)))"
+        )
+    code += f"(i64.store {staged['seed',]} (local.get $seed))" + copy(
+        addr("out"), addr("tmp"), answers.size
+    )
+    return inputs, answers, space, code
+
+
+def src_offset(frame, name):
+    return next(x.offset for x in frame.leaves if x.path == (name,))
