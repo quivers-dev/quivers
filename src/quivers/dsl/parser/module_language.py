@@ -31,6 +31,7 @@ from quivers.dsl.ast_nodes.module_language import (
     SignatureExpr,
     SignatureInclude,
 )
+from quivers.dsl.ast_nodes.qiec import QiecTypeName
 from quivers.dsl.ast_nodes.rows import QiecRecordType
 from quivers.dsl.parser._helpers import _field_text, _required_field
 from quivers.dsl.parser._registry import ParseError, _Tree
@@ -280,7 +281,7 @@ def walk_module_language_statement(
             ),
             weights=QiecRecordType()
             if weights is None
-            else cast(QiecRecordType, _walk_type(t, weights)),
+            else cast(QiecRecordType | QiecTypeName, _walk_type(t, weights)),
             docs=_docs(t, vid),
             line=line,
             col=col,

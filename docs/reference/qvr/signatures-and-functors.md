@@ -110,6 +110,13 @@ code may build variants, records, and families over its alphabets and use them a
 
 A relation item states its algebra and the ordered input and output tapes. An optional
 `weights : {...}` line gives the exact live weights record. Omitting it specifies an empty record.
+The line may instead name a family of the signature, `weights : Parameters`, which each matching
+module defines as the record its relation's arcs use. Generic code then holds the weights as that
+family and passes them on whole: a query takes them as a `P.Parameters`, and the expected counts of
+a Markov relation are a `P.Parameters` too, since a count of a Markov weight is a real like the
+weight. A relation built from such a relation by a recipe has the family as its weights when every
+other operand has no weights, and is refused otherwise. A logprob relation states its weights
+record, because its counts have another type than its weights.
 Constant arc and boundary weights, including numeric weights read from a table, are held by the
 relation. A matching module can implement the relation with authored arcs, a table, or a recipe
 that has the specified interface.
@@ -149,6 +156,41 @@ module Linked = Reader(English)
 
 export define spelling_mass(text : String, entry : Real) : Real !{} =
     Linked.mass(text, entry)
+```
+
+<!-- compile: standalone -->
+```qvr
+signature Coin
+    alphabet Toss
+    alphabet Side
+    family Parameters : Type
+    relation flip [algebra=markov]
+        input Toss
+        output Side
+        weights : Parameters
+
+module Reader(Data : Coin)
+    export define mass(text : String, w : Data.Parameters) : Real !{} =
+        let lim = {states = 100, work = 1000, closure = 100}
+        Data.flip.weight(Data.flip.any0, Data.flip.tape1_split(text), w, lim)
+
+module Fair
+    export family Parameters : Type = {heads : Real, tails : Real}
+    export object Toss : {toss}
+    export object Side : {up, down}
+    export relation flip [algebra=markov]
+        input Toss
+        output Side
+        state s
+        initial s [weight=1.0]
+        arc s -> s [labels=(toss, up), weight=heads]
+        arc s -> s [labels=(toss, down), weight=tails]
+        final s [weight=1.0]
+
+module Flipped = Reader(Fair)
+
+export define flips(text : String) : Real !{} =
+    Flipped.mass(text, {heads = 0.5, tails = 0.5})
 ```
 
 A relation declared in generic code can bind schema variables over an abstract alphabet. QVR

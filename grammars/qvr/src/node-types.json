@@ -22391,6 +22391,10 @@
           {
             "type": "qiec_record_type",
             "named": true
+          },
+          {
+            "type": "qiec_type_name",
+            "named": true
           }
         ]
       }

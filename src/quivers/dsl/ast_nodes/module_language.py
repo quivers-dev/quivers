@@ -34,6 +34,7 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecKindExpr,
     QiecRelationTape,
     QiecTypeExpr,
+    QiecTypeName,
     QiecValueParameter,
 )
 
@@ -275,13 +276,15 @@ class RelationSpec(Statement):
     """The ordered tapes, scalar algebra, and closed live weights of a relation.
 
     A signature exposes this boundary independently of where the relation's
-    arcs come from. Omitting the weights specifies an empty record.
+    arcs come from. The weights are a closed record type, written out or
+    named by a type that denotes one, such as a family of the signature.
+    Omitting the weights specifies an empty record.
     """
 
     name: str
     algebra: Literal["markov", "logprob"]
     tapes: tuple[QiecRelationTape, ...]
-    weights: QiecRecordType
+    weights: QiecRecordType | QiecTypeName
     realization: str | None = None
     docs: tuple[str, ...] = ()
     line: int = 0

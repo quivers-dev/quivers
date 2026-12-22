@@ -2478,7 +2478,9 @@ module.exports = grammar({
 
     alphabet_decoding_spec: _ => seq('[', 'decoding', '=', 'unique', ']'),
 
-    /* A relation interface names tapes and live weights without a topology. */
+    /* A relation interface names tapes and live weights without a topology.
+     * Its weights are a record type, or a type name that denotes one, such
+     * as a family of the signature: ``weights : Parameters``. */
     relation_spec: $ => prec.dynamic(1, seq(
       optional(field('docs', $.doc_comment_group)),
       'relation',
@@ -2487,7 +2489,11 @@ module.exports = grammar({
       $._newline,
       $._indent,
       repeat1(choice(field('tapes', $.relation_tape_decl), $._newline)),
-      optional(seq('weights', ':', field('weights', $.qiec_record_type), $._newline)),
+      optional(seq(
+        'weights', ':',
+        field('weights', choice($.qiec_record_type, $.qiec_type_name)),
+        $._newline,
+      )),
       $._dedent,
     )),
 

@@ -30,8 +30,13 @@ unrolled in place.
 
 ## Weights
 
-A weight is a name, an indexed name, or a number. A name is a field of `R.Weights`, written as one
-identifier; a module member such as `Q.hit` is not a weight and is refused at the arc. An indexed
+A weight is a name, an indexed name, a number, or a module member. A name is a field of
+`R.Weights`, written as one identifier. A path through a module, such as `Q.hit` in a functor over a
+parameter module `Q`, names that module's member: a pure computation of no arguments returning the
+relation's carrier, `define hit() : Real !{}` for a Markov relation. Its value is the arc's weight;
+every query computes it by calling the member, so it is no field of `R.Weights` or `R.Counts`, and
+arcs that name one member share its value. A member weight is a scalar, so `Q.hit[x]` is refused at
+the arc. An indexed
 name `w[x, y]` whose indices are schema variables is one field holding a tensor with one axis per
 index. An axis over an enumerated object is that object as a
 [finite type](finite-axes.md), with one entry per symbol in declared order, and an axis over a range

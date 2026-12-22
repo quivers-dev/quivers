@@ -54,6 +54,28 @@ _WEIGHT_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 """The spelling of a field of a relation's weights record."""
 
 
+def names_member(weight: str) -> bool:
+    """Whether an arc weight names a module member rather than a field.
+
+    A name is a dotted path in every position: one segment names a field
+    of the relation's weights record, and a path through a module, such
+    as `Q.hit` through a functor parameter, names that module's member.
+    Module interpretation resolves the path to the member's flat name,
+    which is never a field label.
+
+    Parameters
+    ----------
+    weight : str
+        The weight name, after module interpretation.
+
+    Returns
+    -------
+    bool
+        Whether it names a module member.
+    """
+    return _WEIGHT_FIELD.fullmatch(weight) is None
+
+
 class RelationExpansionError(ValueError):
     """A relation declaration that does not expand, located at an entry.
 
@@ -119,12 +141,17 @@ class WeightSlot(dx.Model):
         The entry of an indexed field, empty for a scalar.
     constant : float or None
         The constant's value in the relation's algebra.
+    member : str or None
+        The module member whose value the slot holds, by its flat name,
+        or None. A query computes it by calling the member; it is no
+        field of the weights record.
     """
 
     name: str
     field: str | None
     position: tuple[int, ...] = ()
     constant: float | None = None
+    member: str | None = None
 
 
 class WeightField(dx.Model):
@@ -471,6 +498,12 @@ class _Builder:
             )
             return name
         axes = self.weight_axes(weight, binders, where)
+        if names_member(weight.name):
+            self.slots.setdefault(
+                weight.name,
+                WeightSlot(name=weight.name, field=None, member=weight.name),
+            )
+            return weight.name
         values = tuple(env[term.name] for term in weight.indices)
         if not axes:
             name = weight.name
@@ -491,13 +524,15 @@ class _Builder:
         binders: Mapping[str, Axis],
         where: tuple[int, int],
     ) -> tuple[Axis, ...]:
-        if not _WEIGHT_FIELD.fullmatch(weight.name):
-            raise RelationExpansionError(
-                "this weight names a member of a module, and an arc weight is "
-                "a constant or a field of the relation's weights record, named "
-                "by one identifier",
-                *where,
-            )
+        if names_member(weight.name):
+            if weight.indices:
+                raise RelationExpansionError(
+                    "a weight that names a module member is that member's "
+                    "value, a scalar; write the entry inside the member, or "
+                    "name a field of the relation's weights record",
+                    *where,
+                )
+            return ()
         axes: list[Axis] = []
         for term in weight.indices:
             if term.form != "name" or term.value != 0 or term.name not in binders:
