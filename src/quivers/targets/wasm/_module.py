@@ -50,6 +50,7 @@ STATUS = {
     24: "replay address or trace length mismatch",
     25: "replayed value outside sample support",
     26: "step size initialization out of range",
+    27: "inverse mass must be positive definite",
 }
 
 
@@ -255,6 +256,8 @@ def compile_wasm(
         if (
             type(spec.warmup) is not int
             or spec.warmup < 0
+            or spec.mass_matrix not in ("identity", "diagonal", "dense")
+            or (spec.mode != "nuts" and spec.mass_matrix != "diagonal")
             or spec.adaptation not in ("single", "windowed")
             or (spec.adaptation == "windowed" and not spec.warmup)
             or type(spec.max_tree_depth) is not int
@@ -329,6 +332,7 @@ def compile_wasm(
                 spec.max_tree_depth,
                 spec.target_accept,
                 spec.adaptation,
+                spec.mass_matrix,
                 spec.fuel,
                 spec.stack_bytes,
                 tuple(spec.condition),
@@ -486,6 +490,7 @@ def link(
                                 dict(
                                     warmup=kernel.warmup,
                                     adaptation=kernel.adaptation,
+                                    mass_matrix=kernel.mass_matrix,
                                     max_tree_depth=kernel.max_tree_depth,
                                     target_accept=kernel.target_accept,
                                     fuel=kernel.fuel,

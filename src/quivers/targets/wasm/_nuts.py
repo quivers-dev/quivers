@@ -12,12 +12,13 @@ from quivers.qiec._tensor_plan import Element, _Expr
 from quivers.inference.mcmc.adapt import DualAveraging, _covariance_weights
 from quivers.inference.mcmc.hmc import NUTSKernel, _STEP_SIZE_INIT_LOG_ACCEPT
 from ._runtime import addr, copy
+from . import _dense
 from ._layout import aligned
 from ._kernels import loop
 from ._inference import element, real, gaussian, leapfrog, uniform
 
 
-LOCALS = "".join(
+LOCALS = _dense.LOCALS + "".join(
     f"(local ${name} {kind})"
     for kind, names in (
         (
@@ -33,7 +34,7 @@ LOCALS = "".join(
 )
 
 
-def outputs(position, steps):
+def outputs(position, steps, mass_matrix):
     fields: tuple[tuple[str, Element], ...] = (
         ("accept_prob", "real"),
         ("tree_depth", "integer"),
@@ -43,8 +44,12 @@ def outputs(position, steps):
     for name, kind in fields:
         yield (name,), _Expr("parameter", (steps,), kind=kind)
     yield ("step_size",), _Expr("parameter", ())
-    for key, x in position:
-        yield ("inverse_mass", *key[1:]), x
+    if mass_matrix == "dense":
+        n = sum(prod(v.shape) for _, v in position)
+        yield ("inverse_mass",), _Expr("parameter", (n, n))
+    else:
+        for key, x in position:
+            yield ("inverse_mass", *key[1:]), x
 
 
 def _combine(left, right, choose_right):
@@ -83,7 +88,7 @@ def _restart(restore, momentum, joint, step):
       (local.set $avg (f64.const 0))(local.set $hbar (f64.const 0))"""
 
 
-def _adapt(spec, each, mean, m2, inv, position, restart):
+def _adapt(spec, each, mean, m2, inv, position, restart, dense):
     if not spec.warmup:
         return ""
     config = DualAveraging(1.0, target_accept=spec.target_accept).state_dict()
@@ -98,7 +103,9 @@ def _adapt(spec, each, mean, m2, inv, position, restart):
         (f64.store {a} (f64.add {real(a)} (f64.div (local.get $distance) (local.get $m))))
         (f64.store {b} (f64.add {real(b)} (f64.mul (local.get $distance) (f64.sub {x} {real(a)}))))"""
 
-    windows = NUTSKernel(adaptation=spec.adaptation).adaptation_windows(n)
+    windows = NUTSKernel(
+        adaptation=spec.adaptation, mass_matrix=spec.mass_matrix
+    ).adaptation_windows(n)
     metric = ""
     for w in windows:
         if not w.adapts_metric:
@@ -107,20 +114,24 @@ def _adapt(spec, each, mean, m2, inv, position, restart):
         freeze = ""
         if size >= 2:
             shrink, jitter = _covariance_weights(size)
-            freeze = each(
-                lambda k: (
-                    f"""
+            freeze = (
+                dense.install(size, shrink, jitter)
+                if dense
+                else each(
+                    lambda k: (
+                        f"""
               (f64.store {element(inv[k])}
                 (f64.add (f64.const {jitter}) (f64.mul (f64.const {shrink}) (f64.div {real(element(m2[k]))} (f64.const {size - 1})))))
               (f64.store {element(m2[k])} (f64.const 0))
               (f64.store {element(mean[k])} (f64.const 0))"""
+                    )
                 )
             )
         metric += f"""
           (if (i32.lt_u (i32.sub (local.get $iter) (i32.const {w.start})) (i32.const {size}))
             (then
               (local.set $m (f64.convert_i32_u (i32.sub (i32.add (local.get $iter) (i32.const 1)) (i32.const {w.start}))))
-              {each(update)}
+              {dense.update() if dense else each(update)}
               (if (i32.eq (local.get $iter) (i32.const {w.stop - 1}))
                 (then {freeze} (local.set $start (i32.const {w.stop}))))))"""
     reset = ""
@@ -149,7 +160,12 @@ def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scrat
     ).configuration()
     sizes = {k: 8 * prod(x.shape) for k, x in position}
     width = sum(sizes.values())
-    inv = {k: staged["inverse_mass", *k[1:]] for k in sizes}
+    dense = (
+        _dense.Dense(position, staged, scratch) if spec.mass_matrix == "dense" else None
+    )
+    if dense:
+        scratch = dense.end
+    inv = {} if dense else {k: staged["inverse_mass", *k[1:]] for k in sizes}
 
     def vector():
         nonlocal scratch
@@ -186,6 +202,11 @@ def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scrat
     def metric(k):
         return real(element(inv[k]))
 
+    def velocity(k, bank):
+        if dense:
+            return dense.velocity(k, bank)
+        return f"(f64.mul {metric(k)} {real(element(bank[k]))})"
+
     # Native recursion still draws once per pending left sibling when
     # unwinding a stopped right subtree. Its candidate is discarded but
     # those draws determine the random stream for the next transition.
@@ -203,7 +224,7 @@ def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scrat
                 return real(element(v[k]))
 
             def project(name, v):
-                return f"(local.set ${name} (f64.add (local.get ${name}) (f64.mul (local.get $distance) (f64.mul {metric(k)} {lane(v)}))))"
+                return f"(local.set ${name} (f64.add (local.get ${name}) (f64.mul (local.get $distance) {velocity(k, v)})))"
 
             return f"""(local.set $distance (f64.sub {lane(b[0])} {lane(a[0])}))
               {project("left", a[1])}{project("right", b[1])}"""
@@ -222,13 +243,17 @@ def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scrat
         grad,
         "(local.get $signed)",
         evaluate,
-        metric,
+        lambda k: velocity(k, aux),
     )
     joint = f"""(local.set $kinetic (f64.const 0)){energy}
         (local.set $joint (f64.sub (local.get $score) (f64.mul (f64.const 0.5) (local.get $kinetic))))"""
-    momentum = each(
-        lambda k: (
-            f"(f64.store {element(aux[k])} (f64.div {gaussian()} (f64.sqrt {metric(k)})))"
+    momentum = (
+        dense.draw(aux)
+        if dense
+        else each(
+            lambda k: (
+                f"(f64.store {element(aux[k])} (f64.div {gaussian()} (f64.sqrt {metric(k)})))"
+            )
         )
     )
     sibling = _combine(
@@ -324,13 +349,13 @@ def sampler(spec, position, staged, args, aux, grad, each, evaluate, rate, scrat
         if spec.adaptation == "windowed"
         else ""
     )
-    adapt = _adapt(spec, each, mean, m2, inv, staged, restart)
+    adapt = _adapt(spec, each, mean, m2, inv, staged, restart, dense)
     body = f"""
     (local.set $budget (i32.const {spec.fuel}))
     (local.set $rate {rate})
     (local.set $mu (call $log (f64.mul (f64.const 10) (local.get $rate))))
     (if (i32.eqz (f64.lt (f64.abs (local.get $previous)) (f64.const inf))) (then (return (i32.const 12))))
-    {each(lambda k: f"(f64.store {element(inv[k])} (f64.const 1))(f64.store {element(mean[k])} (f64.const 0))(f64.store {element(m2[k])} (f64.const 0))")}
+    {dense.initialize() if dense else each(lambda k: f"(f64.store {element(inv[k])} (f64.const 1))(f64.store {element(mean[k])} (f64.const 0))(f64.store {element(m2[k])} (f64.const 0))")}
     {restart}
     {loop("iter", spec.steps + spec.warmup, transition + f"(if (i32.lt_u (local.get $iter) (i32.const {spec.warmup})) (then {adapt}) (else {record}))")}
     (f64.store {staged["step_size",]} (local.get $rate))"""

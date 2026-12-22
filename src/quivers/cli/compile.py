@@ -81,6 +81,18 @@ def _compile(args: Namespace) -> None:
         if name not in nuts or not count.isdecimal() or name in warmup:
             raise ValueError("--warmup requires NAME=COUNT once per NUTS export")
         warmup[name] = int(count)
+    masses = {}
+    for option in args.mass_matrix:
+        name, _, mass = option.partition("=")
+        if (
+            name not in nuts
+            or name in masses
+            or mass not in ("identity", "diagonal", "dense")
+        ):
+            raise ValueError(
+                "--mass-matrix requires NAME=identity, NAME=diagonal or NAME=dense once per NUTS export"
+            )
+        masses[name] = mass
     windowed = set(args.windowed)
     if windowed - warmup.keys():
         raise ValueError("--windowed needs --warmup on the same NUTS export")
@@ -88,6 +100,7 @@ def _compile(args: Namespace) -> None:
         replace(
             req,
             unconstrained=(req.alias or req.name) in free,
+            mass_matrix=masses.get(req.alias or req.name, "diagonal"),
             warmup=warmup.get(req.alias or req.name, 0),
             adaptation="windowed" if (req.alias or req.name) in windowed else "single",
         )

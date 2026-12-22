@@ -38,6 +38,8 @@ class Export:
     warmup, max_tree_depth, target_accept
         Discarded adaptation iterations, doubling limit and target acceptance
         probability for NUTS. Set warmup to zero to fix the step size.
+    mass_matrix
+        NUTS metric structure, identity, diagonal or dense.
     adaptation
         NUTS warmup schedule, either single or windowed.
     string_bytes
@@ -68,6 +70,7 @@ class Export:
     address_capacity: int = 4096
     string_bytes: int = 4096
     adaptation: str = "single"
+    mass_matrix: str = "diagonal"
 
 
 @dataclass(frozen=True, slots=True)

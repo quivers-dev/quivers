@@ -508,6 +508,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export [alias=]name[n=64,...][:mode[=steps]]. Repeat for multiple entries.",
     )
     compile_sub.add_argument(
+        "--mass-matrix",
+        action="append",
+        default=[],
+        metavar="NAME=TYPE",
+        help="Use identity, diagonal (default) or dense mass for a NUTS export.",
+    )
+    compile_sub.add_argument(
         "--windowed",
         action="append",
         default=[],

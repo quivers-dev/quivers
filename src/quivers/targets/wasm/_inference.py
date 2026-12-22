@@ -78,12 +78,11 @@ def element(ptr: str) -> str:
     return f"(i32.add {ptr} (i32.mul (local.get $j) (i32.const 8)))"
 
 
-def leapfrog(each, param, momentum, grad, rate, evaluate, metric=None):
+def leapfrog(each, param, momentum, grad, rate, evaluate, project=None):
     """Emit a shared symmetric step and twice its kinetic energy."""
 
     def velocity(k):
-        p = real(momentum(k))
-        return p if metric is None else f"(f64.mul {metric(k)} {p})"
+        return real(momentum(k)) if project is None else project(k)
 
     energy = each(
         lambda k: (
@@ -192,7 +191,7 @@ class Driver:
 
             self.locals += _nuts.LOCALS
             self.imports.update(("exp", "log1p"))
-            output.extend(_nuts.outputs(position, steps))
+            output.extend(_nuts.outputs(position, steps, self.spec.mass_matrix))
         if mode == "transition":
             settings.extend((("proposal", *k[1:]), v) for k, v in position)
             settings.append((("uniform",), scalar))

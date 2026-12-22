@@ -168,13 +168,19 @@ This is the native single warmup schedule. For the native windowed schedule,
 use `adaptation="windowed"` or `--warmup posterior=500 --windowed posterior`
 for an export named `posterior`. An initial search brackets a step size by
 drawing fresh momenta. At the end of each slow window the sampler installs a
-regularized diagonal metric, repeats the search and restarts dual averaging.
+regularized metric, repeats the search and restarts dual averaging.
 Warmups shorter than 20 transitions have one fast window and retain unit mass.
-With the default of zero
-warmup iterations, the sampler uses unit mass and keeps the given step size.
+With the default of zero warmup iterations, the sampler uses unit mass and keeps the given step size.
 Use `max_tree_depth` to limit doubling (default 10) and `target_accept` to set
 the adaptation target (default 0.8). Every leapfrog step, including those
 during warmup, counts against the call's `fuel` budget.
+
+For correlated coordinates, use `mass_matrix="dense"` or
+`--mass-matrix posterior=dense`. The sampler estimates the full covariance
+during warmup. The returned `inverse_mass` matrix indexes the real fields in
+position order, flattening each tensor in row-major order. The diagonal
+default returns a record with the same real fields as the position.
+With `mass_matrix="identity"`, the sampler keeps unit mass throughout.
 
 SVI fits a diagonal Normal by drawing one standard Normal vector per update,
 transforming it by the current means and standard deviations, and differentiating
@@ -403,8 +409,8 @@ and Score instances under data-dependent control. A scalar real QVR distribution
 scalar real or positive parameters and no static binders can provide its own
 `sample` and `log_density` members if their bodies compile.
 
-The browser needs a precompiled module. Arbitrary Python providers, dense mass
-matrices and custom warmup schedules are outside this interface. Compilation fails
+The browser needs a precompiled module. Arbitrary Python providers
+and custom warmup schedules are outside this interface. Compilation fails
 if any requested entry cannot be implemented. There is no Python fallback in the browser.
 
 Use finite inputs and intermediate scores. Wasm reductions add terms in index order.
