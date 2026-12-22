@@ -75,10 +75,10 @@ deduction D[W = std.semiring.Boolean] : Domain -> Domain
     rule finish : pair(hyp(a)) |- done
 
 define query(items : Int, work : Int) : D.WitnessResult !{{}} =
-    D.witness(D.weighted_nil, D.done, items, work)
+    D.Certificate.search(D.weighted_nil, D.done, items, work)
 
 define replay(proof : D.Certificate) : D.WitnessResult !{{}} =
-    D.check_certificate(D.weighted_nil, D.done, proof)
+    D.Certificate.check(D.weighted_nil, D.done, proof)
 """
 
 
@@ -121,7 +121,7 @@ def _label(module: QiecModule, value: RuntimeValue) -> str:
 
 def _proof(module: QiecModule) -> RuntimeConstructor:
     found = _run(module, "query", 100, 1000)
-    assert _label(module, found) == "D.Proved"
+    assert _label(module, found) == "D.WitnessResult.Proved"
     assert isinstance(found, RuntimeConstructor)
     (proof,) = found.fields
     assert isinstance(proof, RuntimeConstructor)
@@ -202,7 +202,7 @@ def test_the_certificate_records_the_law_direction_substitution_and_position(
     ]
     assert indices == [0, 0]
     assert _label(nlp, tail) == "D.StructuralConversion.end"
-    assert _verdict(nlp, proof) == "D.Valid"
+    assert _verdict(nlp, proof) == "D.WitnessResult.Valid"
 
 
 def test_the_certificate_survives_serialization(nlp: QiecModule) -> None:
@@ -214,7 +214,7 @@ def test_the_certificate_survives_serialization(nlp: QiecModule) -> None:
     restored = Evaluator().evaluate(Return(value=term))
     assert isinstance(restored, RuntimeConstructor)
     assert _step(nlp, restored).fields[:2] == ("NLP.exchange", "backward")
-    assert _verdict(nlp, restored) == "D.Valid"
+    assert _verdict(nlp, restored) == "D.WitnessResult.Valid"
 
 
 def _swap_entries(module: QiecModule, step: RuntimeConstructor) -> RuntimeValue:
@@ -269,13 +269,13 @@ def test_replay_rejects_each_changed_field(
     proof = _proof(nlp)
     forged = _replace(proof, _step(nlp, proof), lambda step: change(nlp, step))
     assert forged != proof
-    assert _verdict(nlp, forged) == "D.Invalid_certificate"
+    assert _verdict(nlp, forged) == "D.WitnessResult.Invalid_certificate"
 
 
 def test_without_exchange_the_goal_is_refuted_not_incomplete(
     nl: QiecModule, nlp: QiecModule
 ) -> None:
-    assert _label(nl, _run(nl, "query", 100, 1000)) == "D.Refuted"
-    assert _label(nlp, _run(nlp, "query", 1, 1)) == "D.Incomplete"
+    assert _label(nl, _run(nl, "query", 100, 1000)) == "D.WitnessResult.Refuted"
+    assert _label(nlp, _run(nlp, "query", 1, 1)) == "D.WitnessResult.Incomplete"
     goal = deduction_item(nl, "D", "done")
     assert _label(nl, goal) == "D.done"
