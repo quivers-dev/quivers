@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from itertools import product
 import math
+import re
 
 import didactic.api as dx
 
@@ -47,6 +48,10 @@ from quivers.dsl.ast_nodes import (
 type Symbols = tuple[str, ...]
 type Value = str | int
 """A bound value: a symbol name or an integer."""
+
+
+_WEIGHT_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+"""The spelling of a field of a relation's weights record."""
 
 
 class RelationExpansionError(ValueError):
@@ -486,6 +491,13 @@ class _Builder:
         binders: Mapping[str, Axis],
         where: tuple[int, int],
     ) -> tuple[Axis, ...]:
+        if not _WEIGHT_FIELD.fullmatch(weight.name):
+            raise RelationExpansionError(
+                "this weight names a member of a module, and an arc weight is "
+                "a constant or a field of the relation's weights record, named "
+                "by one identifier",
+                *where,
+            )
         axes: list[Axis] = []
         for term in weight.indices:
             if term.form != "name" or term.value != 0 or term.name not in binders:
