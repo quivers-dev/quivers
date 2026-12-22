@@ -8,7 +8,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from collections import Counter, defaultdict
+import time
+from collections import Counter, defaultdict, deque
 
 from report import compare
 
@@ -108,7 +109,17 @@ def run(bundle: Path, results: Path, index: int) -> None:
         name = list(jobs)[index - 1]
         nodes = jobs[name]
     results.mkdir(parents=True, exist_ok=True)
-    for i, batch in enumerate([nodes] if collect else batches(nodes)):
+    # Leave time for downloading the bundle, starting Docker and uploading
+    # partial reports inside the five-hour job. Never retry a started test.
+    deadline = time.monotonic() + 260 * 60
+    pending = deque([nodes] if collect else batches(nodes))
+    i = 0
+    while pending:
+        seconds = min(5400, int(deadline - time.monotonic()))
+        if seconds < 60:
+            print("Execution budget exhausted. Outstanding tests remain unresolved.")
+            break
+        batch = pending.popleft()
         log = results / f"{index}-{i}.log"
         cmd = [
             "node",
@@ -120,6 +131,7 @@ def run(bundle: Path, results: Path, index: int) -> None:
             "no:terminal",
         ]
         env = os.environ.copy()
+        env["QVR_BROWSER_TIMEOUT"] = str(seconds - 30)
         if collect:
             cmd.extend(["--collect-only", "tests"])
         else:
@@ -135,7 +147,7 @@ def run(bundle: Path, results: Path, index: int) -> None:
                     env=env,
                     stdout=output,
                     stderr=subprocess.STDOUT,
-                    timeout=5400,
+                    timeout=seconds,
                     check=False,
                 )
                 status = proc.returncode
@@ -151,6 +163,19 @@ def run(bundle: Path, results: Path, index: int) -> None:
         )
         if report["exit"] is None:
             print(log.read_text()[-1500:])
+            # Keep the crash report intact. A new process can still test
+            # the remaining IDs, provided collection finished and at least
+            # one test started. No progress means no restart.
+            remaining = set(report["unstarted"])
+            if (
+                not collect
+                and report["complete_collection_log"]
+                and not report["missing"]
+                and not report["browser_only"]
+                and 0 < len(remaining) < len(batch)
+            ):
+                pending.append([n for n in batch if n in remaining])
+        i += 1
         for key in (
             "collection_issues",
             "missing",
@@ -163,7 +188,7 @@ def run(bundle: Path, results: Path, index: int) -> None:
                     f"{key} ({len(report[key])}): {list(report[key])[:5]}", flush=True
                 )
     if not collect:
-        selection.unlink()
+        (results / "selection.json").unlink(missing_ok=True)
 
 
 def summarize(plan_path: Path, results: Path, only: int | None = None) -> bool:

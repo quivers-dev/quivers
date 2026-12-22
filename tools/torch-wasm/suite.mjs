@@ -180,6 +180,9 @@ const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || undefined,
   args: ["--disable-gpu", "--disable-background-networking"],
 });
+// Let Playwright close its own process tree before the outer hard deadline.
+const seconds = Number(process.env.QVR_BROWSER_TIMEOUT);
+const deadline = seconds > 0 ? setTimeout(() => browser.close(), seconds * 1000) : null;
 try {
   const page = await browser.newPage();
   page.on("console", (m) => console.log(m.text()));
@@ -243,5 +246,6 @@ try {
     {args, selected},
   );
 } finally {
+  clearTimeout(deadline);
   await browser.close();
 }

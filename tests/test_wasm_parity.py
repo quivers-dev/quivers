@@ -99,3 +99,37 @@ def test_foreign_probe_rejects_unassigned_targets_and_unverified_inputs():
         measure(dict(request, files={"../source.stan": ""}), ["stan"])
     with pytest.raises(ValueError, match="differs from checkout"):
         measure(dict(request, files={"probe.py": ""}), ["stan"])
+
+
+def test_crash_continues_only_unstarted_cases_and_still_fails(
+    tmp_path, runner, monkeypatch
+):
+    import subprocess
+
+    nodes = [f"tests/test_a.py::test_{name}" for name in ("first", "crash", "z", "a")]
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"jobs": {"library": nodes}, "skips": []}))
+    attempts = []
+
+    def launch(cmd, *, env, stdout, **kwargs):
+        def event(*args):
+            print("QVRTEST " + json.dumps(args), file=stdout)
+
+        selected = json.loads(Path(env["QVR_WASM_SELECTION"]).read_text())
+        attempts.append(selected)
+        event("count", len(selected))
+        event("items", selected)
+        for item in selected:
+            event("start", item)
+            if item == nodes[1]:
+                return subprocess.CompletedProcess(cmd, 1)
+            event("call", item, "passed", "")
+        event("exit", 0)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    results = tmp_path / "results"
+    runner["run"](tmp_path, results, 1)
+    assert attempts == [nodes, nodes[2:]]
+    assert json.loads((results / "1-0.json").read_text())["interrupted"] == [nodes[1]]
+    assert not runner["summarize"](plan, results, 1)
