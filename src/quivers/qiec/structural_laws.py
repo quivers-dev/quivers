@@ -1301,10 +1301,13 @@ class StructuralQuotient:
             found.extend(self._realize(match.witness, current))
         for step in found[len(self._to_canonical(labelled)) :]:
             current = self.apply_step(current, step)
+        # A variable is bound to the canonical member of its value without
+        # labels, and the order of labelled terms can pick another member, so
+        # each hole is converted from its erased value.
         for path in _hole_paths(pattern, ()):
             found.extend(
                 step.with_(position=(*path, *step.position))
-                for step in self._to_canonical(_subterm(current, path))
+                for step in self._to_canonical(erase(_subterm(current, path)))
             )
         steps = tuple(
             step.with_(

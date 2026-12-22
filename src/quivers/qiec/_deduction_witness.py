@@ -1244,20 +1244,18 @@ class _WitnessQuery:
         for premise, item in zip(
             inference.rule.premises, inference.premises, strict=True
         ):
-            for binding, match in judgment_matches(quotient, premise.judgment, item):
-                if all(
-                    inference.binding.get(name) == value
-                    for name, value in binding.items()
-                ):
-                    assert match is not None
-                    found.append(
-                        quotient.conversion(
-                            (ITEM_ROOT, *item.arguments),
-                            item_pattern(premise.judgment.arguments),
-                            match,
-                        )
+            for _, match in judgment_matches(
+                quotient, premise.judgment, item, inference.binding
+            ):
+                assert match is not None
+                found.append(
+                    quotient.conversion(
+                        (ITEM_ROOT, *item.arguments),
+                        item_pattern(premise.judgment.arguments),
+                        match,
                     )
-                    break
+                )
+                break
             else:
                 raise _Malformed(
                     f"{inference.rule.name!r} has no match of a premise for its binding"
