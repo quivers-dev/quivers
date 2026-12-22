@@ -286,7 +286,9 @@ define head[A : Type, n : Nat](xs : Vec[A](S(n))) : A !{} =
 
 A branch of a `case` is a pattern, an optional guard `if e`, and a body. The first branch whose
 pattern matches and whose guard holds is taken. Patterns are checked against the scrutinee's type,
-so a name is read among that type's constructors:
+so a name is read among that type's constructors. In a module or functor body, a constructor name
+follows the [module scope](modules.md#imports). A constructor available only through a qualified
+import must be written with that qualification, as in `L.Empty`.
 
 | Pattern | Matches | Binds |
 | --- | --- | --- |

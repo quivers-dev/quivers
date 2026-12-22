@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import panproto
@@ -174,7 +175,7 @@ def file_names(
     tree: _Tree,
     file_path: str = "<source>",
     *,
-    constructors: frozenset[str] | None = None,
+    constructors: frozenset[str] | Mapping[str, frozenset[str]] | None = None,
 ) -> FileNames:
     """Collect the name occurrences of a parsed file.
 
@@ -184,9 +185,10 @@ def file_names(
         The parsed tree.
     file_path : str
         The path recorded on diagnostics.
-    constructors : frozenset[str] | None
-        The constructor names in unqualified scope; the file's own when
-        omitted.
+    constructors : frozenset[str] | Mapping[str, frozenset[str]] | None
+        The constructor names in unqualified scope, either for the whole
+        file or by region node (using the empty string for the file).
+        Defaults to the constructor names the file declares.
 
     Returns
     -------

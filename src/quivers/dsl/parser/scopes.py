@@ -26,7 +26,8 @@ and what its imports bring in. `analyze_names` walks a tree once and
 records every occurrence with whether a local binder covers it, the
 declarations, the imports and opens, and the names exported by name.
 Name resolution of the module graph (`quivers.dsl.modules`) and the parse
-walkers both read this record; nothing in it depends on other files.
+walkers both read this record. The initial analysis uses the file alone,
+and the module graph can refine it with the constructors in scope.
 
 A deduction's body (its atoms, rules, and lexicon) is its own language of
 categories and pattern variables, so every token inside it is a label of
@@ -35,7 +36,7 @@ the deduction.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Literal
 
 import didactic.api as dx
@@ -1224,7 +1225,9 @@ class FileNames(dx.Model):
 class _Walk:
     """One pass over a tree, collecting `FileNames`."""
 
-    def __init__(self, tree: _Tree, constructors: frozenset[str]) -> None:
+    def __init__(
+        self, tree: _Tree, constructors: frozenset[str] | Mapping[str, frozenset[str]]
+    ) -> None:
         self.tree = tree
         self.constructors = constructors
         self.parents: dict[str, tuple[str, str]] = {}
@@ -1300,7 +1303,12 @@ class _Walk:
         if (kind, field) != ("qiec_name_pattern", "name"):
             return False
         text = self.tree.text(vid)
-        return "." not in text and text not in self.constructors
+        constructors = (
+            self.constructors
+            if isinstance(self.constructors, frozenset)
+            else self.constructors.get(self.region, frozenset())
+        )
+        return "." not in text and text not in constructors
 
     def in_quotation_pattern(self, vid: str) -> bool:
         """Whether a token lies inside a quotation used as a pattern.
@@ -2005,7 +2013,9 @@ def declared_constructors(tree: _Tree) -> frozenset[str]:
 
 
 def analyze_names(
-    tree: _Tree, *, constructors: frozenset[str] | None = None
+    tree: _Tree,
+    *,
+    constructors: frozenset[str] | Mapping[str, frozenset[str]] | None = None,
 ) -> FileNames:
     """Collect every name occurrence of a parsed file.
 
@@ -2013,9 +2023,10 @@ def analyze_names(
     ----------
     tree : _Tree
         The parsed tree.
-    constructors : frozenset[str] | None
-        The constructor names in unqualified scope, which a bare name in a
-        pattern refers to instead of binding. Defaults to the file's own.
+    constructors : frozenset[str] | Mapping[str, frozenset[str]] | None
+        The constructor names in unqualified scope, either for the whole
+        file or by region node (using the empty string for the file).
+        Defaults to the constructor names the file declares.
 
     Returns
     -------
