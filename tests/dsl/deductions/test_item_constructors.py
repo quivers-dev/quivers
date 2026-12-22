@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from quivers.dsl import CompileError, loads, parse
+from quivers.dsl.ast_nodes import DeductionDecl, DeductionSignatureDecl
+from quivers.dsl.ast_nodes.deduction_parts import IntSlot
 from quivers.dsl.emit import module_to_source
 from quivers.qiec.program_runtime import deduction_item
 from quivers.qiec.types import INT
@@ -35,12 +37,12 @@ def test_fact_only_constructors_survive_composition_and_chart_reification() -> N
     constructors = [
         (declaration.name, item.name, item.slots)
         for declaration in printed.statements
-        if hasattr(declaration, "item_constructors")
+        if isinstance(declaration, DeductionDecl | DeductionSignatureDecl)
         for item in declaration.item_constructors
     ]
     assert constructors == [
-        ("Core", "silence", ("Int", "Int")),
-        ("G", "coordinate", ("Int",)),
+        ("Core", "silence", (IntSlot(), IntSlot())),
+        ("G", "coordinate", (IntSlot(),)),
     ]
     program = loads(SOURCE)
     module = program.qiec

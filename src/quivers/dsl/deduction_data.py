@@ -412,6 +412,46 @@ def describe_data(
     return type_patterns(deduction.with_(data=tuple(describer.described.values())))
 
 
+def data_constructors(
+    families: Mapping[str, QiecFamilyDecl],
+    constructors: tuple[DeductionItemConstructor, ...],
+) -> frozenset[str]:
+    """The names of the constructors of the data item constructors hold.
+
+    Parameters
+    ----------
+    families : Mapping[str, QiecFamilyDecl]
+        The program's families by name.
+    constructors : tuple[DeductionItemConstructor, ...]
+        Item constructors.
+
+    Returns
+    -------
+    frozenset[str]
+        The constructor names of every data type their slots reach.
+
+    Raises
+    ------
+    DataTypeError
+        If a data slot's type, or a field type reached from it, is not
+        first-order data.
+    """
+    describer = _Describer(families)
+    for constructor in constructors:
+        for position, slot in enumerate(constructor.slots, 1):
+            if isinstance(slot, DataSlot):
+                describer.field_key(
+                    _substituted(slot.type, {}),
+                    f"slot {position} of item constructor {constructor.name!r}",
+                    (constructor.line, constructor.col),
+                )
+    return frozenset(
+        constructor.name
+        for data in describer.described.values()
+        for constructor in data.constructors
+    )
+
+
 def slot_data_keys(constructor: DeductionItemConstructor) -> tuple[str | None, ...]:
     """The data type key of each slot of an item constructor.
 

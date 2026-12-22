@@ -249,6 +249,31 @@ def fact_listings(elaborator: _Elaborator, system: _System) -> tuple[str, ...]:
     )
 
 
+WEIGHTED_ITEMS = ("WeightedItems", "weighted_nil", "weighted_cons")
+"""The members of a deduction's list of weighted facts."""
+
+
+def names_weighted_items(elaborator: _Elaborator, system: _System) -> bool:
+    """Whether the program needs the deduction's list of weighted facts.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, with the program's demanded members.
+    system : _System
+        The deduction.
+
+    Returns
+    -------
+    bool
+        Whether a query over facts, the list's type, or one of its
+        constructors is demanded.
+    """
+    return lists_facts(elaborator, system) or any(
+        system.name(member) in elaborator.demanded_members for member in WEIGHTED_ITEMS
+    )
+
+
 def lists_facts(elaborator: _Elaborator, system: _System) -> bool:
     """Whether the program names a query that settles the chart over facts.
 
@@ -289,7 +314,7 @@ def declare_chart(
     layouts = (
         () if facts_only else (("Chart", "chart", (FieldDef(name="count", type=INT),)),)
     )
-    if facts_only or lists_facts(elaborator, system):
+    if facts_only or names_weighted_items(elaborator, system):
         layouts += (("WeightedItems", "weighted", ()),)
     for name, prefix, count_fields in layouts:
         if name == "WeightedItems":
