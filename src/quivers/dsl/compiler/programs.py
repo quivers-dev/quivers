@@ -210,6 +210,7 @@ from quivers.dsl.compiler._deduction_terms import (
 )
 from quivers.dsl.compiler._call_lowering import (
     draws_a_law,
+    draws_a_parameter_law,
     has_structural_lets,
     lower_calls,
 )
@@ -5029,6 +5030,11 @@ class _ProgramsMixin:
                     decl.col,
                 )
         decl, scan_effects = self._expand_cell_scans(decl)
+        # Read before call lowering folds a let that rebinds the parameter.
+        parameter_law = draws_a_parameter_law(
+            decl.draws,
+            frozenset(parameter.name for parameter in decl.value_parameters),
+        )
         decl = decl.with_(draws=self._inline_pure_calls(decl))
         sampleable_contexts: dict[tuple[str, str], tuple[ContinuousMorphism, str]] = {}
         decl = decl.with_(
@@ -5041,6 +5047,7 @@ class _ProgramsMixin:
         if not step_program and (
             any(_marginal_draw(step) is not None for step in decl.draws)
             or _calls_a_computation(decl.draws, getattr(self, "_deductions", None))
+            or parameter_law
             or _uses_checked_tensors(
                 decl,
                 has_finite_arrow_type=self._has_finite_arrow_type,

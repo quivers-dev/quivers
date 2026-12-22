@@ -1551,6 +1551,63 @@ def draws_a_law(steps: tuple[ProgramStep, ...], computations: frozenset[str]) ->
     return visit(steps)
 
 
+def draws_a_parameter_law(
+    steps: tuple[ProgramStep, ...], parameters: frozenset[str]
+) -> bool:
+    """Whether a program draws from a law one of its value parameters holds.
+
+    A value parameter is a value and never a family, so a draw naming it,
+    or naming a let that rebinds it, draws from the law the caller passes.
+    Such a draw has no family to lower to, and the program runs as its
+    checked computation.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        Program body and nested marginalization scopes.
+    parameters : frozenset[str]
+        The program's value parameters.
+
+    Returns
+    -------
+    bool
+        Whether a draw names a parameter, or a let that rebinds one.
+    """
+    holders = set(parameters)
+
+    def visit(body: tuple[ProgramStep, ...]) -> bool:
+        """Whether a body, or a block it scopes, draws from a parameter.
+
+        Parameters
+        ----------
+        body : tuple[ProgramStep, ...]
+            The steps.
+
+        Returns
+        -------
+        bool
+            Whether one of its draws names a parameter's law.
+        """
+        for step in body:
+            if isinstance(step, LetStep):
+                if isinstance(step.value, LetExprVar) and step.value.name in holders:
+                    holders.add(step.name)
+                else:
+                    holders.discard(step.name)
+            if isinstance(step, SampleStep) and step.operation != "sample":
+                continue
+            if (
+                isinstance(step, SampleStep | ObserveStep | MarginalizeStep)
+                and step.morphism in holders
+            ):
+                return True
+            if isinstance(step, MarginalizeStep) and visit(step.scope):
+                return True
+        return False
+
+    return visit(steps)
+
+
 def has_structural_lets(
     steps: tuple[ProgramStep, ...], parameters: frozenset[str] = frozenset()
 ) -> bool:
