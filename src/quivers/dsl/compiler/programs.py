@@ -6128,22 +6128,25 @@ class _ProgramsMixin:
         self._sampleable_context_stack.pop()
         self._value_extents_stack.pop()
         self._site_plate_stack.pop()
-        prog = MonadicProgram(
-            domain,
-            codomain,
-            steps,
-            decl.return_vars,
-            params=decl.params,
-            return_labels=decl.return_labels,
-            effect_set=(
-                get_program_effects(
-                    decl.options,
-                    line=decl.line,
-                    col=decl.col,
-                )
-                or frozenset(self._infer_effects(expanded_draws) | scan_effects)
-            ),
-        )
+        effect_set = get_program_effects(
+            decl.options,
+            line=decl.line,
+            col=decl.col,
+        ) or frozenset(self._infer_effects(expanded_draws) | scan_effects)
+        try:
+            prog = MonadicProgram(
+                domain,
+                codomain,
+                steps,
+                decl.return_vars,
+                params=decl.params,
+                return_labels=decl.return_labels,
+                effect_set=effect_set,
+            )
+        except ValueError as error:
+            # The steps are checked against the programs they call and scan
+            # when the program is built; a mismatch is located at the program.
+            raise CompileError(str(error), decl.line, decl.col) from error
         declared = {parameter.name for parameter in decl.value_parameters}
         if declared:
             prog._observed_host_inputs = frozenset(
@@ -6401,12 +6404,49 @@ class _ProgramsMixin:
         self._scan_step_declarations.update(declared)
         effects: set[str] = set()
         for name in _scanned_step_programs(draws):
+            cell = self._checked_callee(self._scan_step_declarations[name].draws)
+            if cell is not None:
+                # The cell runs as its checked computation, so the scan has
+                # no compiled step program and the program runs checked too.
+                refusal = cell.refusal
+                self._call_refusals.setdefault(
+                    decl.name,
+                    refusal
+                    if isinstance(refusal, CompileError)
+                    else CompileError(str(refusal), decl.line, decl.col),
+                )
+                continue
             effects |= self._scan_step(name).effect_set or set()
         if _marginal_chains(draws):
             # A marginalized chain scores its observations with its
             # states summed out.
             effects |= {"Score", "Marginal"}
         return decl.with_(draws=draws), effects
+
+    def _checked_callee(self, steps: tuple[ProgramStep, ...]) -> CheckedProgram | None:
+        """The first program a body calls that runs as its checked computation.
+
+        Parameters
+        ----------
+        steps : tuple[ProgramStep, ...]
+            The body, whose marginalization scopes are searched too.
+
+        Returns
+        -------
+        CheckedProgram | None
+            The callee, or ``None`` when every call reaches a program with
+            compiled steps or no program.
+        """
+        for step in steps:
+            if isinstance(step, MarginalizeStep):
+                found = self._checked_callee(step.scope)
+                if found is not None:
+                    return found
+            elif isinstance(step, CallStep):
+                callee = self._morphisms.get(step.call.callee)
+                if isinstance(callee, CheckedProgram):
+                    return callee
+        return None
 
     def _scan_step(self, name: str) -> MonadicProgram:
         """The compiled step program of a scan.
@@ -7498,6 +7538,16 @@ class _ProgramsMixin:
                 f"`let {step.name} <- {step.call.callee}(...)` calls a named "
                 "computation, which only the QIEC route runs; execute the program "
                 "through its checked module rather than the runtime compiler",
+                step.line,
+                step.col,
+            )
+        if isinstance(callee, CheckedProgram):
+            # A compiled call runs the callee's steps in place, and a
+            # checked program has none.
+            raise CompileError(
+                f"`let {step.name} <- {step.call.callee}(...)` calls a program "
+                f"that runs as its checked computation, which no compiled step "
+                f"runs: {callee.refusal}",
                 step.line,
                 step.col,
             )
