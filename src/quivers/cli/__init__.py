@@ -507,6 +507,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ENTRY",
         help="Export [alias=]name[n=64,...][:mode[=steps]]. Repeat for multiple entries.",
     )
+    compile_sub.add_argument(
+        "--unconstrained",
+        metavar="NAME",
+        action="append",
+        default=[],
+        help="Use unconstrained coordinates for this program export. Repeat for multiple exports.",
+    )
     compile_sub.add_argument("--out", required=True, help="Path to the .wasm module.")
     compile_sub.add_argument(
         "--max-memory",

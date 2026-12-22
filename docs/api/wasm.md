@@ -164,6 +164,27 @@ a contribution of one from the entropy term. To continue fitting, pass the retur
 `position`, `log_scale` and `seed` into the next call. The reported `log_joint`
 is evaluated at the final mean.
 
+### Coordinates of a position
+
+Suppose $b$ has an Exponential prior with rate one. A Normal guide for $b$
+would assign positive probability to negative values. We can instead put the
+Normal guide on $u = \log b$. The log density at $u$ is $-\exp u + u$.
+The last term accounts for the change of variables.
+
+For a QVR program, `svi` uses unconstrained coordinates. To use the same coordinates
+for a second export, set `unconstrained=True` on its `Export` or pass
+`--export 'score=p:gradient' --unconstrained score`. The compiler consults the
+native inference registry. It leaves real sites unchanged, exponentiates the
+coordinate of a nonnegative site and scales a sigmoid to the bounds of a Uniform
+site. Each bound may depend on values at earlier sites.
+
+An export marked `coordinates: "unconstrained"` in the manifest takes and returns
+positions, proposals, draws and gradients in these coordinates. The reported
+`log_joint` includes the log absolute Jacobian determinant. The program's `value`
+is computed with the transformed sites. A mode in one coordinate system may map
+to a different point from the mode in the other. For posterior prediction, convert
+the draws back to the program's coordinates before conditioning on them.
+
 ### Choosing an entry point
 
 A `position` record has one field per sample label, with the shape of that site.

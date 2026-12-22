@@ -13,7 +13,7 @@ from quivers.qiec.types import REAL
 from quivers.targets._laws import Scoring
 from quivers.targets._posterior import (
     check_sites,
-    draw_value,
+    score_site,
     program_body,
     sample_shape,
 )
@@ -149,15 +149,15 @@ class Replay(Machine):
             parameters = lower.parameters(d, roots)
             self.draws[site.label] = d.name
             value = roots[c.binder]
-            draw = draw_value(self.spec, site, d, parameters, value)
+            draw, weight = score_site(lower, self.spec, site, d, parameters, value)
             if draw is not value:
-                code += emit(draw, c.binder)
-            weight = lower.density(d, parameters, value, value.shape)
+                code = emit(draw, c.binder)
         else:
             weight = lower.weight(r.arguments[0], roots)
         if have_score:
             weight = _add(roots[self.score], weight)
-        return code + emit(weight, self.score) + jump(self.term(c.then, env, ty))
+        # Read the original site coordinate before replacing it with its model value.
+        return emit(weight, self.score) + code + jump(self.term(c.then, env, ty))
 
 
 def replay(driver):

@@ -35,6 +35,15 @@ def _reduce_plate(logp, batch):
     return _mul(_total(logp), _literal(float(prod(batch) // prod(logp.shape))))
 
 
+def _logistic_kernel(z):
+    """The reference Logistic log density at unit scale and zero location."""
+    cost = _add(
+        _Expr("softplus", z.shape, (z,)),
+        _Expr("softplus", z.shape, (_Expr("neg_real", z.shape, (z,)),)),
+    )
+    return _Expr("neg_real", cost.shape, (cost,))
+
+
 def _normal(value, mean, scale):
     z = _op("div_real", _op("sub_real", value, mean), scale)
     log = _Expr("positive_log", scale.shape, (scale,))
@@ -191,15 +200,11 @@ class Scoring(_Product):
         elif d.name == "Logistic":
             scale = params["scale"]
             z = _op("div_real", _op("sub_real", value, params["loc"]), scale)
-            # The reference evaluator adds log-sigmoid at both z and -z.
-            cost = _add(
+            logp = _op(
+                "sub_real",
+                _logistic_kernel(z),
                 _Expr("positive_log", scale.shape, (scale,)),
-                _add(
-                    _Expr("softplus", z.shape, (z,)),
-                    _Expr("softplus", z.shape, (_Expr("neg_real", z.shape, (z,)),)),
-                ),
             )
-            logp = _Expr("neg_real", cost.shape, (cost,))
         elif d.name in _FORMULAS:
             logp = _lower_formula(d.name, params, value)
         elif d.name == "Categorical":

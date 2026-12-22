@@ -16,7 +16,9 @@ a computation and fixes its static arguments. The form is
 `[alias=]name[n=64,...][:mode[=steps]]`. For instance, `--export 'fit=p:fit=20'`
 runs twenty gradient updates on the log joint of program `p`. The modes `chain`, `hmc`,
 `fit`, `svi` and `search` take an iteration count. For `importance`, the count specifies
-how many independent paths to draw. Use `--out` to name the binary.
+how many independent paths to draw. Use `--unconstrained NAME` to apply the
+[site transforms](wasm.md#coordinates-of-a-position) to a particular export.
+Use `--out` to name the binary.
 
 ## `qvr check FILES...`
 

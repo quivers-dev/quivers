@@ -28,7 +28,7 @@ from quivers.qiec.numbers import static_shape, number_kind
 
 from .artifact import Export
 from ._pullback import _add, _mul, _op, _record, _gradient
-from ._laws import Scoring
+from ._laws import Scoring, _total, _logistic_kernel
 
 
 @dataclass
@@ -156,6 +156,43 @@ def draw_value(spec, site, distribution, parameters, param):
     raise TensorCompileError(f"unsupported base draw for {name}")
 
 
+def score_site(lower, spec, site, d, params, x):
+    """Use the registry's change of variables for real, positive and interval sites."""
+    if not (spec.unconstrained or spec.mode == "svi") or d.family in lower.declared:
+        value = draw_value(spec, site, d, params, x)
+        return value, lower.density(d, params, value, x.shape)
+    family = FAMILIES[d.name]
+    if family.support == "real":
+        return x, lower.density(d, params, x, x.shape)
+    from torch.distributions import constraints, transforms
+    from quivers.inference.registry import _site_bijector
+
+    if family.support == "nonnegative":
+        transform = _site_bijector(constraints.nonnegative, 1)
+        parts = (
+            transform.parts
+            if isinstance(transform, transforms.ComposeTransform)
+            else [transform]
+        )
+        if isinstance(parts[0], transforms.ExpTransform) and all(
+            isinstance(t, transforms.AffineTransform) and t.loc == 0 and t.scale == 1
+            for t in parts[1:]
+        ):
+            value = _Expr("exp", x.shape, (x,))
+            return value, _add(lower.density(d, params, value, x.shape), _total(x))
+    if d.name == "Uniform" and isinstance(
+        _site_bijector(constraints.interval(0.0, 1.0), 1), transforms.SigmoidTransform
+    ):
+        width = _op("sub_real", params["high"], params["low"])
+        lower.strict.append(_Expr("positive_log", width.shape, (width,)))
+        unit = _Expr("sigmoid", x.shape, (x,))
+        value = _add(params["low"], _mul(width, unit))
+        # The log width from the affine Jacobian cancels the Uniform normalizer.
+        # Evaluate the remaining Jacobian in log space, even if sigmoid rounds to 1.
+        return value, _total(_logistic_kernel(x))
+    raise TensorCompileError(f"no portable bijector for {d.name}")
+
+
 def check_sites(spec, sites):
     if set(spec.condition) - sites.keys():
         raise TensorCompileError("condition names an unknown sample")
@@ -189,9 +226,11 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
             param = _Expr("parameter", dims)
             sites[site.label] = param
             families[site.label] = distribution.name
-            value = draw_value(spec, site, distribution, parameters, param)
+            value, weight = score_site(
+                lower, spec, site, distribution, parameters, param
+            )
             draws[site.label] = env[binder] = value
-            score = _add(score, lower.density(distribution, parameters, value, dims))
+            score = _add(score, weight)
         elif r.instance == entry.score_instance and r.operation == SCORE_ADD:
             score = _add(score, lower.weight(r.arguments[0], env))
         else:

@@ -226,6 +226,26 @@ def compile_wasm(
             or (spec.mode != "hmc" and spec.leapfrog_steps != 5)
         ):
             raise TensorCompileError("leapfrog_steps must fit the HMC budget")
+        if type(spec.unconstrained) is not bool or (
+            spec.unconstrained
+            and (
+                spec.mode
+                not in (
+                    "joint",
+                    "gradient",
+                    "fit",
+                    "chain",
+                    "transition",
+                    "hmc",
+                    "search",
+                    "svi",
+                )
+                or not any(e.name == spec.name for e in module.entries)
+            )
+        ):
+            raise TensorCompileError(
+                "unconstrained coordinates require program inference"
+            )
         if spec.condition and (
             spec.mode != "sample" or len(set(spec.condition)) != len(spec.condition)
         ):
@@ -254,6 +274,7 @@ def compile_wasm(
                 spec.leapfrog_steps,
                 spec.trace_capacity,
                 spec.tape_bytes,
+                spec.unconstrained,
                 spec.fuel,
                 spec.stack_bytes,
                 tuple(spec.condition),
@@ -368,6 +389,18 @@ def link(
                     scratch=scratch,
                     mode=mode,
                     instructions=origins,
+                    **(
+                        dict(coordinates="unconstrained")
+                        if isinstance(kernel, Export)
+                        and (
+                            kernel.unconstrained
+                            or (
+                                mode == "svi"
+                                and any(e.name == kernel.name for e in module.entries)
+                            )
+                        )
+                        else {}
+                    ),
                     **(
                         dict(
                             events=machine.events,

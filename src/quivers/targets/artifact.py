@@ -33,6 +33,8 @@ class Export:
         Maximum number of scalar events in a trace.
     leapfrog_steps
         Number of leapfrog steps per Hamiltonian proposal.
+    unconstrained
+        Interpret program positions in unconstrained coordinates. SVI always does so.
     tape_bytes
         Storage limit for the reverse sweep through residual control.
     fuel, stack_bytes
@@ -50,6 +52,7 @@ class Export:
     leapfrog_steps: int = 5
     trace_capacity: int = 256
     tape_bytes: int = 1024 * 1024
+    unconstrained: bool = False
 
 
 @dataclass(frozen=True, slots=True)

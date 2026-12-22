@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 import re
 import sys
@@ -69,6 +70,13 @@ def _compile(args: Namespace) -> None:
     flat = interpret_target(target, search_roots(args.root))
     public = flat.interface(flat.root).names()
     requests = tuple(_export(s) for s in args.export)
+    free = set(args.unconstrained)
+    missing = free.difference(req.alias or req.name for req in requests)
+    if missing:
+        raise ValueError(f"unknown export for --unconstrained: {sorted(missing)}")
+    requests = tuple(
+        replace(req, unconstrained=(req.alias or req.name) in free) for req in requests
+    )
     for req in requests:
         if req.name not in public:
             raise ValueError(
