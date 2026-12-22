@@ -8,8 +8,16 @@ from __future__ import annotations
 
 from math import prod, sqrt
 
-from quivers.qiec._tensor_plan import Shape, TensorCompileError, TensorPlan
+from quivers.qiec._tensor_plan import (
+    ACTIVATIONS,
+    COMPARISONS,
+    TRANSCENDENTAL,
+    Shape,
+    TensorCompileError,
+    TensorPlan,
+)
 
+from ._activations import activation
 from ._layout import WIDTH, Frame, Layout, outputs
 
 I = "(local.get $i)"
@@ -24,7 +32,7 @@ BINARY = {
     "mul_real": "f64.mul",
     "add_real": "f64.add",
     "sub_real": "f64.sub",
-    "gt_real": "f64.gt",
+    **{op: "f64." + op[:2] for op in COMPARISONS},
     "host:and": "i32.and",
     "host:or": "i32.or",
     "host:eq_int": "i64.eq",
@@ -137,7 +145,7 @@ def fail(test: str, node: int, status: int) -> str:
 
 def logarithm(op: str, x: str) -> str:
     """Handle the endpoint in Wasm so a host log never sees zero mass."""
-    bound = 0 if op == "log" else -1
+    bound = -1 if op == "log1p" else 0
     return f"(if (result f64) (f64.eq {x} (f64.const {bound})) (then (f64.const -inf)) (else (call ${op} {x})))"
 
 
@@ -335,11 +343,48 @@ class Region:
                 yes = logarithm("log", p)
                 no = logarithm("log1p", f"(f64.neg {p})")
                 value = f"(if (result f64) {u} (then {yes}) (else {no}))"
-            elif op == "abs":
+            elif op in ("min_real", "max_real"):
+                # QVR routes ties to the first operand, including signed zero.
+                test = "le" if op == "min_real" else "ge"
+                value = f"(select {u} {values[1]} (f64.{test} {u} {values[1]}))"
+            elif op in ("reciprocal", "rsqrt"):
+                check = fail(f"(f64.eq {u} (f64.const 0))", self.base + n, 4)
+                if op == "rsqrt":
+                    check += fail(f"(f64.lt {u} (f64.const 0))", self.base + n, 5)
+                    u = f"(f64.sqrt {u})"
+                value = f"(f64.div (f64.const 1) {u})"
+            elif op in ("floor", "round", "ceil", "trunc"):
+                name = "nearest" if op == "round" else op
+                value = f"(f64.{name} {u})"
+            elif op == "square":
+                value = f"(f64.mul {u} {u})"
+            elif op == "sign":
+                value = f"(select (f64.copysign (f64.const 1) {u}) (f64.const 0) (f64.gt (f64.abs {u}) (f64.const 0)))"
+            elif op in ACTIVATIONS or op in ("erf", "erfc"):
+                value = activation(op, u, self.imports)
+            elif op in TRANSCENDENTAL:
+                self.imports.add(op)
+                value = f"(call ${op} {u})"
+                if op in ("asin", "acos", "atanh"):
+                    check = fail(
+                        f"(f64.gt (f64.abs {u}) (f64.const 1))", self.base + n, 22
+                    )
+                elif op in ("log2", "log10", "acosh"):
+                    bound = int(op == "acosh")
+                    check = fail(f"(f64.lt {u} (f64.const {bound}))", self.base + n, 22)
+                    if not bound:
+                        value = logarithm(op, u)
+                elif op in ("sin", "cos", "tan"):
+                    check = fail(
+                        f"(f64.eq (f64.abs {u}) (f64.const inf))", self.base + n, 22
+                    )
+                if op == "atanh":
+                    value = f"(if (result f64) (f64.eq (f64.abs {u}) (f64.const 1)) (then (f64.copysign (f64.const inf) {u})) (else {value}))"
+            elif op in ("abs", "abs_real"):
                 value = f"(f64.abs {u})"
             elif op in ("log", "log1p"):
                 self.imports.add(op)
-                bound = 0 if op == "log" else -1
+                bound = -1 if op == "log1p" else 0
                 check = fail(f"(f64.lt {u} (f64.const {bound}))", self.base + n, 18)
                 value = logarithm(op, u)
             elif op == "neg_real":

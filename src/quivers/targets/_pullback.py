@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from math import prod
+from math import log, pi, prod, sqrt
 from dataclasses import replace
-from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan, TensorPlan
+from quivers.qiec._tensor_plan import (
+    ACTIVATIONS,
+    TRANSCENDENTAL,
+    TensorCompileError,
+    _Expr,
+    build_plan,
+    TensorPlan,
+)
 from quivers.qiec._tensor_verify import _broadcast
 from quivers.qiec._tensor_lower import _literal
 from quivers.qiec._tensor_records import Decision
@@ -92,6 +99,95 @@ def _pad_first(g, target, start):
     if g.shape[0] < target[0]:
         g = _Expr("concat_first", target, (g, zeros(target[0] - g.shape[0])))
     return g
+
+
+_DIFFERENTIABLE = (
+    TRANSCENDENTAL | ACTIVATIONS | {"square", "rsqrt", "reciprocal", "erf", "erfc"}
+)
+
+
+def _slope(op, a, x):
+    """Differentiate an elementwise operation in the same numerical IR."""
+    one, zero = _literal(1.0), _literal(0.0)
+
+    def apply(name, value=a):
+        return _Expr(name, value.shape, (value,))
+
+    def scale(k, v):
+        return _mul(_literal(k), v)
+
+    def sub(u, v):
+        return _op("sub_real", u, v)
+
+    def inv(v):
+        return apply("reciprocal", v)
+
+    def sq(v):
+        return apply("square", v)
+
+    def neg(v):
+        return apply("neg_real", v)
+
+    if op == "square":
+        return scale(2.0, a)
+    if op == "rsqrt":
+        return scale(-0.5, _mul(x, sq(x)))
+    if op == "reciprocal":
+        return neg(sq(x))
+    if op == "expm1":
+        return _add(x, one)
+    if op in ("log2", "log10"):
+        return inv(scale(log(2 if op == "log2" else 10), a))
+    if op == "sin":
+        return apply("cos")
+    if op == "cos":
+        return neg(apply("sin"))
+    if op == "tan":
+        return _add(one, sq(x))
+    if op in ("asin", "acos"):
+        d = apply("rsqrt", sub(one, sq(a)))
+        return d if op == "asin" else neg(d)
+    if op == "atan":
+        return inv(_add(one, sq(a)))
+    if op in ("sinh", "cosh"):
+        return apply("cosh" if op == "sinh" else "sinh")
+    if op == "tanh":
+        return sub(one, sq(x))
+    if op in ("asinh", "acosh"):
+        return apply("rsqrt", _add(sq(a), _literal(1.0 if op == "asinh" else -1.0)))
+    if op == "atanh":
+        return inv(sub(one, sq(a)))
+    if op in ("erf", "erfc"):
+        return scale(
+            (2.0 if op == "erf" else -2.0) / sqrt(pi), apply("exp", neg(sq(a)))
+        )
+    if op == "gelu":
+        cdf = scale(0.5, apply("erfc", scale(-1 / sqrt(2), a)))
+        pdf = scale(1 / sqrt(2 * pi), apply("exp", scale(-0.5, sq(a))))
+        return _add(cdf, _mul(a, pdf))
+    if op == "relu6":
+        return choose(
+            _op("gt_real", a, zero),
+            choose(_op("lt_real", a, _literal(6.0)), one, zero),
+            zero,
+        )
+    if op in ("elu", "selu"):
+        alpha, gain = (
+            (1.6732632423543772, 1.0507009873554805) if op == "selu" else (1.0, 1.0)
+        )
+        return choose(
+            _op("gt_real", a, zero), _literal(gain), _add(x, _literal(alpha * gain))
+        )
+    if op == "logsigmoid":
+        return apply("sigmoid", neg(a))
+    if op == "silu":
+        s = apply("sigmoid")
+        return _mul(s, _add(one, _mul(a, sub(one, s))))
+    if op == "mish":
+        t = apply("tanh", apply("softplus"))
+        return _add(t, _mul(_mul(a, apply("sigmoid")), sub(one, sq(t))))
+    assert op == "softsign"
+    return inv(sq(_add(one, apply("abs_real"))))
 
 
 def _gradient(
@@ -267,7 +363,11 @@ def _gradients(results, sites):
             case "bernoulli_log_prob", (mask, p):
                 den = choose(mask, p, _op("sub_real", p, _literal(1.0)))
                 give(p, _op("div_real", g, den))
-            case "abs", (a,):
+            case (("min_real" | "max_real"), (a, b)):
+                mask = _op("le_real" if x.op == "min_real" else "ge_real", a, b)
+                give(a, choose(mask, g, _literal(0.0)))
+                give(b, choose(mask, _literal(0.0), g))
+            case (("abs" | "abs_real"), (a,)):
                 zero = _literal(0.0)
                 give(
                     a,
@@ -283,6 +383,10 @@ def _gradients(results, sites):
                 give(a, _op("div_real", g, a))
             case "neg_real", (a,):
                 give(a, neg(g))
+            case (("floor" | "round" | "ceil" | "trunc" | "sign"), (a,)):
+                pass
+            case op, (a,) if op in _DIFFERENTIABLE:
+                give(a, _mul(g, _slope(op, a, x)))
             case "exp", (a,):
                 give(a, _mul(g, x))
             case "sigmoid", (a,):

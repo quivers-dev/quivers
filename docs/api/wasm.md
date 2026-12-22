@@ -371,7 +371,13 @@ if any requested entry cannot be implemented. There is no Python fallback in the
 
 Use finite inputs and intermediate scores. Wasm reductions add terms in index order.
 The loader binds only the unary double-precision functions the module imports from
-`math`, drawn from `exp`, `log`, `log1p`, `cos` and `tan`.
+`math`, including exponential, logarithmic, trigonometric and hyperbolic functions.
+The module evaluates the error function and its complement internally.
+This allows a QVR model to use GELU and its derivative without a browser
+extension. Other supported activations include SiLU, Mish, ReLU6, ELU,
+SELU, log sigmoid and softsign. At a tie, binary minimum and maximum send
+the gradient to the first argument. A reduction over an axis divides the
+gradient among tied entries.
 
 ## Calling a kernel from another runtime
 

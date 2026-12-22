@@ -17,7 +17,7 @@ from quivers.qiec.serialization import fingerprint
 from quivers.targets.artifact import Export, WasmArtifact
 
 from ._runtime import Machine
-from . import _inference, _text
+from . import _activations, _inference, _text
 from ._kernels import I, Region, fail, loop
 from ._layout import MAX_BYTES, PAGE, Frame, input_frame, outputs
 from ._loader import loader, declarations
@@ -45,6 +45,7 @@ STATUS = {
     19: "reverse tape exhausted",
     20: "invalid UTF-8 or string capacity exceeded",
     21: "invalid scalar argument or integer overflow",
+    22: "argument outside real domain",
 }
 
 
@@ -501,6 +502,9 @@ def link(
             raise TensorCompileError(
                 f"{alias} ({kernel.name}, {origin.module}:{origin.line}): {exc}"
             ) from exc
+    if "_gauss" in imports:
+        imports.remove("_gauss")
+        text.append(_activations.GAUSS)
     math = sorted(imports)
     prelude = "".join(
         f'(import "math" "{op}" (func ${op} (param f64) (result f64)))' for op in math

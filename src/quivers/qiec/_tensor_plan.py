@@ -19,10 +19,66 @@ type Element = Literal["integer", "truth", "real"]
 type Kind = Element | Literal["record"]
 type Shape = tuple[int, ...]
 
-UNARY_REAL = frozenset(
-    {"sqrt", "exp", "log", "log1p", "softplus", "sigmoid", "relu", "neg_real"}
+TRANSCENDENTAL = frozenset(
+    {
+        "expm1",
+        "log2",
+        "log10",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "asinh",
+        "acosh",
+        "atanh",
+    }
 )
-BINARY_REAL = frozenset({"add_real", "mul_real", "gt_real", "sub_real", "div_real"})
+ACTIVATIONS = frozenset(
+    {
+        "relu6",
+        "silu",
+        "mish",
+        "softsign",
+        "logsigmoid",
+        "elu",
+        "selu",
+        "gelu",
+    }
+)
+ELEMENTARY = frozenset(
+    {"floor", "ceil", "round", "trunc", "square", "sign", "erf", "erfc"}
+)
+COMPARISONS = frozenset(
+    {"eq_real", "ne_real", "lt_real", "le_real", "gt_real", "ge_real"}
+)
+UNARY_REAL = (
+    TRANSCENDENTAL
+    | ACTIVATIONS
+    | ELEMENTARY
+    | frozenset(
+        {
+            "sqrt",
+            "exp",
+            "log",
+            "log1p",
+            "softplus",
+            "sigmoid",
+            "relu",
+            "neg_real",
+            "abs_real",
+            "reciprocal",
+            "rsqrt",
+        }
+    )
+)
+BINARY_REAL = COMPARISONS | frozenset(
+    {"add_real", "mul_real", "min_real", "max_real", "sub_real", "div_real"}
+)
 POINTWISE = UNARY_REAL | BINARY_REAL | {"select_real"}
 
 

@@ -6,6 +6,7 @@ from math import prod
 
 from quivers.qiec._tensor_plan import (
     BINARY_REAL,
+    COMPARISONS,
     UNARY_REAL,
     Instruction,
     Kind,
@@ -49,7 +50,7 @@ def infer(
             else "truth"
         )
         return kind, all(a.host for a in args)
-    if op in ("gt_real", "structure:mask"):
+    if op in COMPARISONS or op == "structure:mask":
         return "truth", False
     if args and op in (
         "slice_first",

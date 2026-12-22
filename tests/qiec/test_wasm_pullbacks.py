@@ -141,3 +141,90 @@ def test_reshape_preserves_element_count():
     x = _Expr("parameter", (3, 4))
     with pytest.raises(TensorCompileError):
         build_plan((x,), _Expr("reshape", (2, 5), (x,)))
+
+
+@pytest.mark.parametrize(
+    "op",
+    """
+expm1 log2 log10 sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh
+relu6 silu mish softsign logsigmoid elu selu gelu
+floor ceil round trunc square sign erf erfc abs_real reciprocal rsqrt
+""".split(),
+)
+def test_math(module, op):
+    values = [-16.0, -6.0, -2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 6.0, 10.0, 20.0, 40.0]
+    if op in ("atanh", "asin", "acos"):
+        values = [-0.9, -0.1, 0.0, 0.5, 0.95]
+    if op in ("rsqrt", "log2", "log10", "acosh"):
+        values = [1.01, 1.3, 2.0, 5.0, 50.0]
+    if op == "reciprocal":
+        values.remove(0.0)
+    f = getattr(torch.nn.functional, op, None) or getattr(
+        torch, "abs" if op == "abs_real" else op
+    )
+    x = _Expr("parameter", (len(values),))
+    compare(
+        module,
+        {"x": x},
+        _Expr(op, x.shape, (x,)),
+        f,
+        {"x": torch.tensor(values, dtype=torch.float64, requires_grad=True)},
+    )
+
+
+@pytest.mark.parametrize("op", ["min_real", "max_real"])
+def test_ties(module, op):
+    x, y = _Expr("parameter", (2, 1)), _Expr("parameter", (2,))
+    cmp = torch.le if op == "min_real" else torch.ge
+    compare(
+        module,
+        {"x": x, "y": y},
+        _Expr(op, (2, 2), (x, y)),
+        lambda a, b: torch.where(cmp(a, b), a, b),
+        {"x": data(x), "y": data(y)},
+    )
+
+
+def test_gate_from_checked_source():
+    from quivers.dsl import loads
+    from quivers.targets.wasm import Export
+
+    p = loads("""
+define gate(x : Real[Fin 9]) : Real[Fin 9] !{} =
+    return for i : Fin 9. silu(x[i]) * gelu(x[i]) + tanh(x[i])
+""")
+    e = Engine(
+        p.compile_wasm(
+            [Export("gate", mode="vjp"), Export("gate", mode="runtime", alias="direct")]
+        )
+    )
+    x = torch.linspace(-5.0, 5.0, 9, dtype=torch.float64, requires_grad=True)
+    target = torch.nn.functional.silu(x) * torch.nn.functional.gelu(x) + torch.tanh(x)
+    seed = torch.linspace(-1.0, 1.0, 9, dtype=torch.float64)
+    target.backward(seed)
+    result = e.call("gate", dict(x=x.detach(), cotangent=seed))
+    torch.testing.assert_close(result["value"], target)
+    torch.testing.assert_close(e.call("direct", dict(x=x.detach())), target)
+    torch.testing.assert_close(result["gradient"]["x"], x.grad)
+
+
+@pytest.mark.parametrize(
+    "op,status,x",
+    [
+        ("acos", 22, 2.0),
+        ("log10", 22, -1.0),
+        ("atanh", 22, -2.0),
+        ("rsqrt", 5, -1.0),
+        ("reciprocal", 4, 0.0),
+    ],
+)
+def test_math_domain(module, op, status, x):
+    arg = _Expr("parameter", (2,))
+    tree = build_plan((arg,), _Expr(op, (2,), (arg,)))
+    program = Prepared(
+        "subject", (), _entry(module).origin, (("x", arg),), (arg,), tree
+    )
+    engine = Engine(link({"check": program}, module, 8 * 1024**2))
+    engine.call("check", dict(x=[0.5, x]), failure=status)
+    with pytest.raises((ValueError, ZeroDivisionError)):
+        emit(tree, reference=False, real_input=0)(torch.tensor([0.5, x]))

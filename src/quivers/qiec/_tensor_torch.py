@@ -13,6 +13,12 @@ from torch.nn import functional as F
 from quivers.qiec._tensor_plan import Instruction, TensorCompileError, TensorPlan
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.numbers import NumberDomain
+from quivers.qiec._tensor_plan import (
+    TRANSCENDENTAL,
+    ACTIVATIONS,
+    ELEMENTARY,
+    COMPARISONS,
+)
 from quivers.qiec.primitives import _real_sqrt, _refuse_zero_divisor, _refuse_new_nan
 
 
@@ -141,13 +147,26 @@ def _divide(left: torch.Tensor | float, right: torch.Tensor) -> torch.Tensor:
     return left / right
 
 
+def _invert(value, *, root=False):
+    """Preserve the primitive domain checks for reciprocal operations."""
+    _refuse_zero_divisor("rsqrt" if root else "reciprocal", value)
+    if root:
+        return _refuse_new_nan("rsqrt", torch.rsqrt(value), value)
+    return torch.reciprocal(value)
+
+
 _POINTWISE = {
+    **{op: getattr(torch, op) for op in TRANSCENDENTAL | ELEMENTARY},
+    **{op: getattr(F, op) for op in ACTIVATIONS},
+    **{op: getattr(operator, op.split("_")[0]) for op in COMPARISONS},
+    "abs_real": torch.abs,
+    "reciprocal": _invert,
+    "rsqrt": _invert,
     "mul_real": operator.mul,
     "div_real": operator.truediv,
     "add_real": operator.add,
     "sub_real": operator.sub,
     "select_real": torch.where,
-    "gt_real": operator.gt,
     "sqrt": _sqrt,
     "exp": torch.exp,
     "log": torch.log,
@@ -405,6 +424,13 @@ def emit(
         elif x.op == "literal_sqrt":
             scalar = graph.call_method("new_tensor", (nodes[real_input], x.number))
             node = graph.call_function(_sqrt, (scalar,))
+        elif x.op in ("min_real", "max_real"):
+            if not any(isinstance(a, fx.Node) for a in args):
+                raise TensorCompileError("unsupported constant comparison")
+            cond = graph.call_function(
+                operator.le if x.op == "min_real" else operator.ge, args
+            )
+            node = graph.call_function(torch.where, (cond, *args))
         elif x.op in _POINTWISE:
             target = _POINTWISE[x.op]
             if x.op == "div_real":
@@ -419,21 +445,40 @@ def emit(
                     )
                     args = (args[0], divisor)
                     target = _divide
-            if x.op in ("log", "log1p") and not isinstance(args[0], fx.Node):
+            if len(args) == 1 and not isinstance(args[0], fx.Node):
                 args = (graph.call_method("new_tensor", (nodes[real_input], args[0])),)
             if not any(isinstance(arg, fx.Node) for arg in args):
                 raise TensorCompileError("unsupported constant expression")
-            if x.op == "select_real" and (
-                not isinstance(args[0], fx.Node)
-                or not any(isinstance(arg, fx.Node) for arg in args[1:])
-            ):
-                raise TensorCompileError("expected a tensor mask and a tensor branch")
+            if x.op == "select_real":
+                assert len(args) == 3
+                if not isinstance(args[0], fx.Node):
+                    raise TensorCompileError("expected a tensor mask")
+                if not any(isinstance(arg, fx.Node) for arg in args[1:]):
+                    # Two Python scalars alone would select the default dtype.
+                    first = graph.call_method(
+                        "new_tensor", (nodes[real_input], args[1])
+                    )
+                    args = (args[0], first, args[2])
             if not reference and x.op == "relu" and x.shape[:-1] == (1,):
                 # Single-token decoding is sensitive to Python dispatch.
                 node = graph.call_method("relu", args)
             else:
-                node = graph.call_function(target, args)
-                if x.op in ("log", "log1p"):
+                node = graph.call_function(
+                    target, args, {"root": True} if x.op == "rsqrt" else {}
+                )
+                if x.op in (
+                    "log",
+                    "log1p",
+                    "log2",
+                    "log10",
+                    "asin",
+                    "acos",
+                    "acosh",
+                    "atanh",
+                    "sin",
+                    "cos",
+                    "tan",
+                ):
                     node = graph.call_function(_refuse_new_nan, (x.op, node, args[0]))
         elif reference and (x.op.startswith("mapped_") or x.op == "expand_bank"):
             # Batching independent contractions can change rounding.
