@@ -88,3 +88,23 @@ def exclusive_file_lock(lock_path: Path) -> Iterator[None]:
                 yield
             finally:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def publish_once(staged: Path, target: Path) -> None:
+    """Install a private staging file without overwriting an existing entry.
+
+    Native filesystems publish a hard link. Emscripten's worker-private
+    filesystem lacks hard links. Reserve the destination exclusively and
+    replace the reservation in the same synchronous worker turn. Callers
+    must tolerate the staging file having been consumed.
+    """
+    if sys.platform != "emscripten":
+        os.link(staged, target)
+        return
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.close(fd)
+        os.replace(staged, target)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
