@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 import torch
@@ -19,7 +20,11 @@ from tests.qiec.tensor_example import SOURCE, case, reference
 from tests.qiec.test_tensor_plan import EMBEDDINGS
 from tests.qiec.test_tensor_records import SOURCE as RECORDS
 
-wasmtime = pytest.importorskip("wasmtime")
+if sys.platform == "emscripten":
+    import js
+    from pyjs import to_js
+else:
+    wasmtime = pytest.importorskip("wasmtime")
 
 HANDLER = """
 family Row : Type = Real[Fin 3]
@@ -63,29 +68,69 @@ export define invert(flag : Bool) : Bool !{} =
 DTYPES = {"integer": torch.int64, "real": torch.float64, "truth": torch.bool}
 
 
-class Engine:
+class Instance:
+    """Exercise the same raw ABI through the local WebAssembly engine."""
+
+    def __init__(self, binary, imports, memory="memory"):
+        if sys.platform == "emscripten":
+            module = js.WebAssembly.Module.new(to_js(binary))
+            actual = js.WebAssembly.Module.imports(module)
+            assert [(i.module, i.name) for i in actual] == imports
+            env = js.Object.new()
+            env.math = js.Math
+            exports = js.WebAssembly.Instance.new(module, env).exports
+            self.exports = {
+                key: js.Reflect.get(exports, key) for key in js.Object.keys(exports)
+            }
+        else:
+            self.store = wasmtime.Store()
+            module = wasmtime.Module(self.store.engine, binary)
+            assert [(i.module, i.name) for i in module.imports] == imports
+            functions = [
+                wasmtime.Func(self.store, i.type, getattr(math, i.name))
+                for i in module.imports
+            ]
+            self.exports = wasmtime.Instance(self.store, module, functions).exports(
+                self.store
+            )
+        self.mem = self.exports[memory]
+
+    def grow(self):
+        if sys.platform == "emscripten":
+            self.mem.grow(1)
+        else:
+            self.mem.grow(self.store, 1)
+
+    def write(self, data, offset):
+        if sys.platform == "emscripten":
+            js.Uint8Array.new(self.mem.buffer).set(to_js(data), offset)
+        else:
+            self.mem.write(self.store, data, offset)
+
+    def read(self, start, end):
+        if sys.platform == "emscripten":
+            return bytearray(
+                js.Uint8Array.new(self.mem.buffer, start, end - start).to_py()
+            )
+        return self.mem.read(self.store, start, end)
+
+    def invoke(self, name, *args):
+        if sys.platform == "emscripten":
+            return self.exports[name](*args)
+        return self.exports[name](self.store, *args)
+
+
+class Engine(Instance):
     def __init__(self, artifact):
         interface = json.loads(artifact.manifest)
         assert sha256(artifact.binary).hexdigest() == interface["sha256"]
         self.entries = interface["exports"]
-        self.store = wasmtime.Store()
-        module = wasmtime.Module(self.store.engine, artifact.binary)
-        assert [(i.module, i.name) for i in module.imports] == [
-            ("math", k) for k in interface["imports"]
-        ]
-        imports = [
-            wasmtime.Func(self.store, i.type, getattr(math, i.name))
-            for i in module.imports
-        ]
-        self.exports = wasmtime.Instance(self.store, module, imports).exports(
-            self.store
-        )
-        self.mem = self.exports["memory"]
+        super().__init__(artifact.binary, [("math", k) for k in interface["imports"]])
 
     def call(self, name, inputs, *, failure=0):
         info = self.entries[name]
         # Use a nonzero arena. Leave space for the caller's own state.
-        self.mem.grow(self.store, 1)
+        self.grow()
         start = 64
         end = start + info["inputs"]["size"]
         tmp = end + info["outputs"]["size"]
@@ -95,20 +140,18 @@ class Engine:
                 v = v[field]
             t = torch.as_tensor(v, dtype=DTYPES[leaf["kind"]])
             assert list(t.shape) == leaf["shape"]
-            self.mem.write(
-                self.store, t.contiguous().numpy().tobytes(), start + leaf["offset"]
-            )
-        before = self.mem.read(self.store, 0, tmp)
-        status = self.exports[name](self.store, start, end, tmp)
+            self.write(t.contiguous().numpy().tobytes(), start + leaf["offset"])
+        before = self.read(0, tmp)
+        status = self.invoke(name, start, end, tmp)
         assert status & 255 == failure, status
-        assert self.mem.read(self.store, 0, end) == before[:end]
+        assert self.read(0, end) == before[:end]
         if failure:
-            assert self.mem.read(self.store, 0, tmp) == before
+            assert self.read(0, tmp) == before
             return info["instructions"][(status >> 8) - 1]
         result = {}
         for leaf in info["outputs"]["leaves"]:
             addr = end + leaf["offset"]
-            raw = self.mem.read(self.store, addr, addr + leaf["size"])
+            raw = self.read(addr, addr + leaf["size"])
             value = torch.frombuffer(raw, dtype=DTYPES[leaf["kind"]]).reshape(
                 leaf["shape"]
             )
@@ -239,9 +282,9 @@ def test_scalar_domains_abi_and_specialization():
     assert e.call("ratio", dict(args, d=[2, 1, -0.0]), failure=4) == "div_real"
     assert e.call("ratio", dict(args, x=[4, 1, -1]), failure=5) == "sqrt"
     for bases in ((0, 0, 0), (0, 48, 48), (1, 48, 72), (-8, 48, 72), (0, 48, -8)):
-        assert e.exports["ratio"](e.store, *bases) == 1
-    e.mem.write(e.store, b"\x02", 0)
-    assert e.exports["invert"](e.store, 0, 8, 16) & 255 == 2
+        assert e.invoke("ratio", *bases) == 1
+    e.write(b"\x02", 0)
+    assert e.invoke("invert", 0, 8, 16) & 255 == 2
 
 
 def test_refusals_before_publication(tmp_path):

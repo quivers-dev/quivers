@@ -1,0 +1,15 @@
+[package]
+name = "qvr-wat"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "_qvr_wat"
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = "=0.29.3"
+# Match the assembler used by Wasmtime 51 in uv.lock.
+wat = "=1.263.0"

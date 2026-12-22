@@ -7,7 +7,6 @@ import subprocess
 import pytest
 import torch
 
-pytest.importorskip("wasmtime")
 from quivers.cli import main
 from quivers.qiec._tensor_plan import TensorCompileError
 from quivers.dsl import loads

@@ -6,7 +6,6 @@ import math
 import pytest
 import torch
 
-pytest.importorskip("wasmtime")
 from quivers.inference.mcmc import NUTSKernel, PotentialFn
 from quivers.inference.registry import LatentRegistry
 from tests.test_inference_mcmc import _standard_normal_program

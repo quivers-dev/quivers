@@ -9,9 +9,8 @@ import pytest
 from quivers.dsl import loads
 from quivers.qiec.primitives import string_hash_value
 from quivers.targets.wasm import Export
-from tests.qiec.test_wasm import Engine
+from tests.qiec.test_wasm import Engine, Instance
 
-pytest.importorskip("wasmtime")
 
 SOURCE = """
 instance random : Random
@@ -36,13 +35,13 @@ define copy(s : String) : String !{} =
 
 def test_raw_utf8():
     e = Engine(loads(SOURCE).compile_wasm(Export("copy", string_bytes=5)))
-    e.mem.grow(e.store, 1)
+    e.grow()
     for data in [b"", b"abc", "🙂!".encode(), bytes.fromhex("f48fbfbf")]:
         raw = len(data).to_bytes(4, "little") + data
-        e.mem.write(e.store, raw, 0)
-        assert e.exports["copy"](e.store, 0, 16, 32) == 0
-        assert e.mem.read(e.store, 16, 16 + len(raw)) == raw
-    before = e.mem.read(e.store, 16, 32)
+        e.write(raw, 0)
+        assert e.invoke("copy", 0, 16, 32) == 0
+        assert e.read(16, 16 + len(raw)) == raw
+    before = e.read(16, 32)
     for data in [
         "80",
         "c181",
@@ -56,9 +55,9 @@ def test_raw_utf8():
         "616263646566",
     ]:
         payload = bytes.fromhex(data)
-        e.mem.write(e.store, len(payload).to_bytes(4, "little") + payload, 0)
-        assert e.exports["copy"](e.store, 0, 16, 32) == 20
-        assert e.mem.read(e.store, 16, 32) == before
+        e.write(len(payload).to_bytes(4, "little") + payload, 0)
+        assert e.invoke("copy", 0, 16, 32) == 20
+        assert e.read(16, 32) == before
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
@@ -130,20 +129,17 @@ define f(a : Int, b : Int) : Int !{} =
 
 def test_quote_string():
     """Exercise the generated instruction independently of the QVR surface."""
-    import wasmtime
+    from quivers.targets.wasm._module import _assemble
     from quivers.targets.wasm import _text
 
-    store = wasmtime.Store()
     body = _text.emit("quote_string", ["(i32.const 0)"], "(i32.const 96)", 64)
-    module = wasmtime.Module(
-        store.engine,
+    binary = _assemble(
         f"""(module
        (memory (export "m") 1)
        (func (export "quote") (result i32) (local $i i32) (local $j i32)
          {body} (i32.const 0)))""",
     )
-    e = wasmtime.Instance(store, module, []).exports(store)
-    m = e["m"]
+    m = Instance(binary, [], memory="m")
     for s in (
         "",
         "a",
@@ -156,15 +152,15 @@ def test_quote_string():
         '"' * 31,
     ):
         raw = s.encode()
-        m.write(store, len(raw).to_bytes(4, "little") + raw, 0)
-        assert e["quote"](store) == 0
-        data = m.read(store, 96, 164)
+        m.write(len(raw).to_bytes(4, "little") + raw, 0)
+        assert m.invoke("quote") == 0
+        data = m.read(96, 164)
         expected = (
             '"' + s.replace(chr(92), chr(92) * 2).replace('"', chr(92) + '"') + '"'
         ).encode()
         assert int.from_bytes(data[:4], "little") == len(expected)
         assert data[4:] == expected.ljust(64, b"\0")
-    before = m.read(store, 96, 165)
-    m.write(store, (32).to_bytes(4, "little") + b'"' * 32, 0)
-    assert e["quote"](store) == 20
-    assert m.read(store, 96, 165) == before
+    before = m.read(96, 165)
+    m.write((32).to_bytes(4, "little") + b'"' * 32, 0)
+    assert m.invoke("quote") == 20
+    assert m.read(96, 165) == before

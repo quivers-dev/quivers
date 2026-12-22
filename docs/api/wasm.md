@@ -16,8 +16,9 @@ export define mix[n : Nat](
     return (1.0 - p) * x + p * y
 ```
 
-Install the compiler with `pip install 'quivers[wasm]'`. Wasmtime assembles and validates
-the binary at compile time. The browser uses its own WebAssembly engine.
+For native compilation, install `pip install 'quivers[wasm]'`. Wasmtime assembles and
+validates the binary. The browser build includes Wasmtime's `wat` assembler and
+uses the browser's WebAssembly engine for validation and execution.
 
 ```bash
 qvr compile mixture.qvr --target wasm --export 'pair=mix[n=2]' --out mixture.wasm

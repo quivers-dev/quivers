@@ -5,7 +5,6 @@ import subprocess
 
 import pytest
 
-pytest.importorskip("wasmtime")
 from quivers.targets.wasm import Export, compile_wasm
 from tests.qiec.test_bernoulli_authored_handlers import (
     _checked,

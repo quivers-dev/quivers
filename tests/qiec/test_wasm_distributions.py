@@ -6,7 +6,6 @@ import math
 import pytest
 import torch
 
-pytest.importorskip("wasmtime")
 from quivers.dsl import loads
 from quivers.targets.wasm import Export
 from tests.qiec.test_wasm import Engine

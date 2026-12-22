@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from hashlib import sha256
+from importlib import import_module
 import json
 import re
+import sys
 
 from quivers.qiec._tensor_plan import TensorCompileError, TensorPlan
 from quivers.qiec._tensor_records import Decision
@@ -349,15 +351,29 @@ def function(symbol: str, code: str, locals_: str = "") -> str:
                     {locals_} {code} (i32.const 0))"""
 
 
+def _assemble(wat: str) -> bytes:
+    """Assemble with Wasmtime's wat crate and validate on the target engine."""
+    if sys.platform == "emscripten":
+        binary = bytes(import_module("_qvr_wat").wat2wasm(wat))
+        if not import_module("js").WebAssembly.validate(
+            import_module("pyjs").to_js(binary)
+        ):
+            raise ValueError("Browser rejected the generated WebAssembly module")
+        return binary
+    try:
+        import wasmtime
+    except ImportError as exc:
+        raise ImportError("install quivers[wasm] to compile WebAssembly") from exc
+    binary = bytes(wasmtime.wat2wasm(wat))
+    wasmtime.Module.validate(wasmtime.Engine(), binary)
+    return binary
+
+
 def link(
     kernels: dict[str, Prepared | Export], module: QiecModule, max_memory: int
 ) -> WasmArtifact:
     """Link verified numerical regions and residual machine entries."""
     source = fingerprint(module)
-    try:
-        import wasmtime
-    except ImportError as exc:
-        raise ImportError("install quivers[wasm] to compile WebAssembly") from exc
     imports: set[str] = set()
     entries = {}
     compiled = {}
@@ -542,8 +558,7 @@ def link(
     )
     if len(wat) > 32 * 1024 * 1024:
         raise TensorCompileError("WebAssembly instruction budget exceeded")
-    binary = bytes(wasmtime.wat2wasm(wat))
-    wasmtime.Module.validate(wasmtime.Engine(), binary)
+    binary = _assemble(wat)
     manifest = (
         json.dumps(
             dict(

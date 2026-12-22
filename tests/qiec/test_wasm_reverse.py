@@ -6,7 +6,6 @@ import subprocess
 import pytest
 import torch
 
-pytest.importorskip("wasmtime")
 from quivers.dsl import loads
 from quivers.targets.wasm import Export
 from tests.qiec.test_compiled_loops import SOURCE, STEPS

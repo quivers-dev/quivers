@@ -9,8 +9,6 @@ from tests.qiec.test_wasm import Engine
 from tests.qiec.test_wasm_gibbs import CAT
 from tests.qiec.test_wasm_runtime import REGRESSION
 
-pytest.importorskip("wasmtime")
-
 
 def build(source, name):
     return Engine(

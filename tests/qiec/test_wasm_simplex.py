@@ -3,7 +3,6 @@
 import pytest
 import torch
 
-pytest.importorskip("wasmtime")
 from quivers.dsl import loads
 from quivers.inference.registry import _site_bijector
 from quivers.targets.wasm import Export

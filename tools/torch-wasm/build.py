@@ -196,6 +196,7 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
         )
         add("panproto/__init__.py", b"from ._native import *\n")
         add("panproto/_native.so", (work / "_native.wasm").read_bytes())
+        add("_qvr_wat.so", (work / "_qvr_wat.wasm").read_bytes())
         add("blake3.so", (work / "blake3.wasm").read_bytes())
         add("blake3.LICENSE", (work / "blake3.LICENSE").read_bytes())
         add("panproto/LICENSE", (work / "LICENSE").read_bytes())
@@ -273,6 +274,15 @@ def main() -> None:
         )
         shutil.copyfile(digest, Path(work) / "blake3.wasm")
         shutil.copyfile(lib / "LICENSE", Path(work) / "blake3.LICENSE")
+        assembler = compile_extension(
+            HERE / "assembler",
+            args.cache.resolve() / "wat-target",
+            args.offline,
+            "_qvr_wat",
+            "release",
+            "--locked",
+        )
+        shutil.copyfile(assembler, Path(work) / "_qvr_wat.wasm")
         artifact = compile_panproto(
             args.panproto, Path(work), args.cache.resolve() / "target", args.offline
         )

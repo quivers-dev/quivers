@@ -3,7 +3,6 @@
 import pytest
 import torch
 
-pytest.importorskip("wasmtime")
 from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan
 from quivers.qiec._tensor_torch import emit
 from quivers.targets._prepare import Prepared
