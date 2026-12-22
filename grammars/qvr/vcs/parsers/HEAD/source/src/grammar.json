@@ -19968,8 +19968,17 @@
                     "type": "FIELD",
                     "name": "weights",
                     "content": {
-                      "type": "SYMBOL",
-                      "name": "qiec_record_type"
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "SYMBOL",
+                          "name": "qiec_record_type"
+                        },
+                        {
+                          "type": "SYMBOL",
+                          "name": "qiec_type_name"
+                        }
+                      ]
                     }
                   },
                   {
