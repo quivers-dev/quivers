@@ -189,6 +189,35 @@ do not read (under a semiring with no learned weights) is still part of the
 deduction's meaning, and its learned parameters are still allocated by the
 runtime built from the declaration.
 
+#### Requirements of generic code
+
+Generic code over `module D : Deduction extends S` is checked against an item
+family for `D` that the module elaborator declares in the checking program. An
+atom `S`'s rules never apply has no slots in `S`, so the family's constructor
+for it takes the slots generic code's uses require: `Int`, `D.Item`, or an
+abstract type per open class. The requirements fix these declared field types,
+and the checker types generic code against them. The checker's typing therefore
+cannot supply the requirements. They are read before checking, from the
+declarations alone, by
+[`infer_requirements`][quivers.dsl.modules.infer_requirements]
+(`quivers.dsl.modules.generic_uses`).
+
+That reading keeps a type environment for the locals of each declaration and
+follows every binding form of the checking program in scope order: parameters
+and annotated binders, `let x <- c` at the result type of `c`, `let x = v`,
+destructuring `let`, `case` patterns (a constructor pattern gives each field
+its declared type at the scrutinee's type arguments), tuple, `as`, and or
+patterns, and the binders of handler clauses. A value passed where a
+declaration expects a type is checked against that type. A variable whose type
+is `D.Item` or `Int` fixes the sort of each slot it fills, and a variable whose
+type the declarations leave open shares the class of each slot it fills. The
+value, pattern, computation, and handler clause kinds each have a rule, and
+[`handled_kinds`][quivers.dsl.modules.handled_kinds] lists them. A kind without a rule raises `TypeError` rather
+than being skipped, and a test checks that every concrete kind of the syntax
+tree has a rule. Declared types are matched against actual types, and
+instantiated, field by field, so every type and index kind is covered by its
+structure.
+
 ## The static checker {#static-kernel}
 
 The checker separates family parameters from refinable indices. A `FamilyDecl` fixes both

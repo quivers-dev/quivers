@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from quivers.dsl.modules.generic_uses import (
         DeductionRequirement,
         Locate,
+        handled_kinds,
         infer_requirements,
         render_slots,
     )
@@ -232,6 +233,7 @@ __all__ = [
     "allocation",
     "DeductionRequirement",
     "Locate",
+    "handled_kinds",
     "infer_requirements",
     "render_slots",
 ]

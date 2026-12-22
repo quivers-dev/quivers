@@ -396,9 +396,14 @@ export define is_sentence(module D : Deduction extends English, item : D.Item) :
             return false
 ```
 
-A slot is an item where a use puts a constructor of `D`'s items or a variable of type `D.Item`
-there, `Int` where it puts a numeral or a variable of type `Int`, and otherwise an open class that
-generic code passes on unchanged; one variable filling two slots puts them in one class, so
+A slot is an item where a use puts a value of type `D.Item` there, `Int` where it puts a value of
+type `Int`, and otherwise an open class that generic code passes on unchanged. A value has the type
+its declarations give it: a parameter's or binder's annotation, a callee's declared result type,
+the declared type of a constructor's field at the type arguments of the value it matches, or the
+type a callee's parameter expects. With `std.data` imported as `Data`, the pattern
+`(Data.Some(i), Data.Some(j))` over two `Data.Option[D.Item]` results binds two items, so
+`D.Fwd(i, j)` requires `Fwd` to take two items.
+One variable filling two slots puts them in one class, so
 `D.span(i, j, x) => D.span(j, i, x)` requires `span`'s first two slots to take one sort. A
 requirement of a generic computation that another passes `D` on to is one of the caller too. The
 requirements are part of the computation's interface: [`qvr doc`](execution-and-tooling.md) lists them after
