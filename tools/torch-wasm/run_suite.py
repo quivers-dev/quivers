@@ -8,8 +8,11 @@ import sys
 os.chdir("/repo")
 Path("src").mkdir(exist_ok=True)
 os.symlink("/lib/python3.14/site-packages/quivers", "src/quivers")
-sys.path[:0] = ["/repo", "/repo/vendor"]
+sys.path.insert(0, "/repo")
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+# tests/transpile/conftest.py otherwise provisions all Docker images even
+# for parser-only tests. Probes still fail when their runtime is absent.
+os.environ["QUIVERS_SKIP_DOCKER"] = "1"
 sys.dont_write_bytecode = True
 import pytest  # noqa: E402  # pytest is in the unpacked test dependencies.
 

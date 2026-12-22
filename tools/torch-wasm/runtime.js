@@ -3,7 +3,7 @@ import initialize from "./package/dist/wasm32.js";
 
 const asset = name => new URL(name, import.meta.url).href;
 
-export async function loadQuivers({onProgress, print, printErr} = {}) {
+export async function loadQuivers({onProgress, print, printErr, beforeImport} = {}) {
   const response = await fetch(asset("packages.json"));
   if (!response.ok) throw new Error(`Package manifest returned ${response.status}`);
   const packages = await response.json();
@@ -15,6 +15,8 @@ export async function loadQuivers({onProgress, print, printErr} = {}) {
     archives: [{url: asset("quivers.tar.gz"), path: "/lib/python3.14/site-packages"}],
     onProgress, print, printErr,
   });
+  // Optional dependencies are detected when Quivers modules first load.
+  await beforeImport?.(runtime);
   runtime.runPython("import quivers, torch\nfrom quivers.dsl import loads");
   return runtime;
 }

@@ -11,8 +11,12 @@ const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 const worker = `
 import {loadQuivers} from "./runtime.js";
 try {
-  const runtime = await loadQuivers();
-  await runtime.unpackArchive({url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"});
+  const runtime = await loadQuivers({
+    async beforeImport(py) {
+      await py.unpackArchive({url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"});
+      py.runPython("import sys; sys.path.insert(0, '/repo/vendor')");
+    }
+  });
   runtime.runPython(await (await fetch("run_suite.py")).text());
   const run = runtime.runPython("run");
   self.onmessage = ({data}) => {
