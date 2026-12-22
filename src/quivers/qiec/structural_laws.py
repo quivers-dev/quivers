@@ -661,7 +661,8 @@ class StructuralQuotient:
             if not isinstance(template, tuple) or not template:
                 raise ValueError(f"the template of {name!r} is not an application")
             head = template[0]
-            assert not isinstance(head, Hole)
+            if not isinstance(head, (int, str)):
+                raise ValueError(f"the head of {name!r} is not a constant")
             self._operations.setdefault(head, []).append((name, template, holes))
             self._templates[name] = (template, holes)
         self._laws = tuple(laws)

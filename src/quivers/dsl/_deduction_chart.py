@@ -23,7 +23,7 @@ caller's execution budget.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import didactic.api as dx
 
@@ -170,7 +170,9 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
         (label, declaration.id) for label, declaration in system.constructors.items()
     )
     queries: list[tuple[NamedEffectInstance, HandlerDef, OperationDef]] = []
-    for mode, arguments, result in (
+    modes: tuple[
+        tuple[Literal["canonical", "members"], tuple[ArgumentDef, ...], TypeExpr], ...
+    ] = (
         ("canonical", (ArgumentDef(name="item", type=system.item),), system.item),
         (
             "members",
@@ -181,7 +183,8 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
             ),
             members_type,
         ),
-    ):
+    )
+    for mode, arguments, result in modes:
         effect_name = system.name(f"Structural_{mode}")
         effect_id = EffectId.derive(module, "effect", effect_name)
         operation = OperationDef(

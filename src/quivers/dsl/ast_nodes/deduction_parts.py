@@ -17,7 +17,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.ast_nodes.let_expressions import LetExprNode
-from quivers.dsl.ast_nodes.objects import ObjectExpr
+from quivers.dsl.ast_nodes.objects import ObjectEffectApply, ObjectExpr
 from quivers.dsl.ast_nodes.qiec import DerivingClass
 
 
@@ -224,7 +224,7 @@ class StructuralOperationDecl(dx.Model):
 
     name: str
     origin: str
-    template: ObjectExpr
+    template: ObjectEffectApply
     holes: tuple[str, ...] = ()
     line: int = 0
     col: int = 0

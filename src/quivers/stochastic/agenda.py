@@ -48,7 +48,7 @@ from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.rules import RulePresentation
-from quivers.qiec.structural_laws import Hole, StructuralQuotient, TermPattern
+from quivers.qiec.structural_laws import Hole, StructuralQuotient, Term, TermPattern
 from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, intersect
 from quivers.stochastic.productions import ProductionGroup, ProductionWeights
 from quivers.stochastic.semiring import ChartSemiring, LOG_PROB
@@ -310,13 +310,44 @@ def match(
 # ---------------------------------------------------------------------------
 
 
-def _ground(pattern: Pattern, bindings: Bindings) -> bool:
+def _canonical_item(quotient: StructuralQuotient, item: Item) -> Item:
+    """The canonical member of an item's class under structural laws.
+
+    Parameters
+    ----------
+    quotient : StructuralQuotient
+        The laws' quotient.
+    item : Item
+        An item.
+
+    Returns
+    -------
+    Item
+        The class's canonical member, which is an item again because the
+        laws relate item terms.
+
+    Raises
+    ------
+    ValueError
+        When the canonical member is not an application, which no law
+        between item terms produces.
+    """
+    canonical = quotient.canonical(item)
+    if not isinstance(canonical, tuple):
+        raise ValueError(
+            f"the class of {item!r} has the non-item {canonical!r} as its "
+            "canonical member"
+        )
+    return canonical
+
+
+def _ground(pattern: Pattern | Term, bindings: Bindings) -> bool:
     """Whether a pattern has no wildcard left once bindings are substituted.
 
     Parameters
     ----------
-    pattern : Pattern
-        The pattern.
+    pattern : Pattern or Term
+        The pattern, or a term, which has no wildcard.
     bindings : Bindings
         Values of some wildcards.
 
@@ -1858,7 +1889,7 @@ def run_agenda(
     weights_seen: list[torch.Tensor] = []
     for item, w in axioms:
         if quotient is not None:
-            item = quotient.canonical(item)
+            item = _canonical_item(quotient, item)
         occurrences.append(item)
         weights_seen.append(w)
         agenda.push(item, w)
@@ -2005,13 +2036,13 @@ type Form = tuple[HeldValue, int]
 """The head and length of a tuple item or pattern."""
 
 
-def _form(value: Pattern) -> Form | None:
+def _form(value: Pattern | Term) -> Form | None:
     """The form a pattern requires of its items, or the form of an item.
 
     Parameters
     ----------
-    value : Pattern
-        A pattern or an item.
+    value : Pattern or Term
+        A pattern, an item, or a member of an item's structural class.
 
     Returns
     -------
@@ -2638,7 +2669,7 @@ def _fire(
             continue
         premise_item = instantiate(premise_pattern, bindings)
         if quotient is not None:
-            premise_item = quotient.canonical(premise_item)
+            premise_item = _canonical_item(quotient, premise_item)
         antecedents.append(premise_item)
         if i < fixed_idx and premise_item == update.item:
             w = update.old
@@ -2652,7 +2683,7 @@ def _fire(
     if rule.canonical is not None:
         conclusion_item = rule.canonical(conclusion_item)
     if quotient is not None:
-        conclusion_item = quotient.canonical(conclusion_item)
+        conclusion_item = _canonical_item(quotient, conclusion_item)
     key = (rule_index, tuple(antecedents), matched)
     if key not in applications:
         applications[key] = _Application(
