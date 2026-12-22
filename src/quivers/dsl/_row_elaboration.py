@@ -1224,6 +1224,13 @@ class _RowElaboration:
         -------
         Computation
             The lowered computation.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If the kernel rejects the computation's own step, such as a
+            binder that rebinds a name already in scope, located at the
+            step.
         """
         static_bindings = self._with_instance(static_bindings)
         if isinstance(authored, surface.QiecPureBinding) and isinstance(
@@ -1271,9 +1278,15 @@ class _RowElaboration:
         )
         if hoisted:
             rewritten = _prepend(hoisted, rewritten)
-        return self._lower_computation_head(
-            rewritten, scope, context, path, static_bindings
-        )
+        try:
+            return self._lower_computation_head(
+                rewritten, scope, context, path, static_bindings
+            )
+        except KernelError as error:
+            # A rejection the step's lowering leaves unlocated, such as
+            # extending the context with a binder already in scope, is the
+            # step's: an inner step reports its own before reaching here.
+            self._fail_kernel(rewritten, error)
 
     def _lower_computation_body(
         self: _Elaborator,

@@ -18,6 +18,7 @@ import quivers.cli.test as cli_test
 from quivers.cli import build_parser
 from quivers.dsl import ParseError, loads, parse
 from quivers.dsl.emit import module_to_source
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing import ResultCache, register_source_loader, run_module, run_paths
 from quivers.testing import render, runner
@@ -427,3 +428,34 @@ test "a define with an open random row" [numbers=float64, seed=3] =
         "instance (`handle random with HANDLER in ...`), or, for draws, sample in "
         "a `program`, whose draws a run serves from its seed"
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "line", "column", "name"),
+    [
+        ("define f(x : Int) : Int !{} =\n    let x = x + 1\n    return x\n", 2, 4, "x"),
+        (
+            "family Cursor : Type\n"
+            "    constructor At : Int * Int -> Cursor\n\n"
+            "define replay(words : Int, start : Int) : Int !{} =\n"
+            "    let run <- read_word(At(words, start))\n"
+            "    return run\n"
+            "where\n"
+            "    define read_word(cursor : Cursor) : Int !{} =\n"
+            "        let At(words, start) = cursor\n"
+            "        return words + start\n",
+            9,
+            15,
+            "words",
+        ),
+    ],
+)
+def test_a_rebound_name_is_refused_at_its_binding(
+    body: str, line: int, column: int, name: str
+) -> None:
+    """Rebinding a name in scope is a located diagnostic, not a kernel error."""
+    with pytest.raises(QiecDiagnosticError) as caught:
+        loads(body)
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (line, column)
+    assert f"local already bound: {name!r}" in str(caught.value)
