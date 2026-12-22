@@ -399,6 +399,66 @@ existential's witness to be the eigenvariable the universal introduces
 later, and the scope rules that out. Without the two scopes the search
 proves the converse.
 
+A scoped sort need not have variables of its own: `Logic.Formula[N]` bounds
+the free variables of a formula, which are the variables of `Logic.Term` its
+terms hold, since the variables of every sort share one index space. A
+sort is scoped when it has a variable constructor or a constructor with a
+field of such a sort; a sort none of whose terms can hold a variable is
+refused. A variable the rule writes as the body of a scope, `x. M[x]` or
+`M[T]`, is scoped as the abstraction: `[M : Logic.Formula[N]]` holds when
+the free variables of `x. M[x]` lie below `N`, so those of the body lie
+below `N + 1`, with `x` counted. Every occurrence of a scoped variable
+takes the same number of values, and a rule that writes one both as a term
+and as a body is refused. The eigenvariable condition of existential
+elimination in natural deduction is a scope on a formula, and the rule
+that packs a witness scopes the abstraction it packs:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax FO
+    sorts
+        Term : object
+        Formula : object
+        Derivation : object
+        Name : data
+    constructors
+        Con : Name -> Term
+        Pred : Name, Term -> Formula
+        Exists : (x : Term).Formula -> Formula
+        Assumed : Formula -> Derivation
+        Pack : (x : Term).Formula, Term, Derivation -> Derivation
+
+deduction ND[W = std.semiring.Boolean] : Domain -> Domain
+    constructor infer : Int * FO.Derivation -> Item
+    constructor has : Int * FO.Derivation * FO.Formula -> Item
+    rule assumption : infer(N, Assumed(A)) |- has(N, Assumed(A), A)
+    rule pack_open : infer(N, Pack(x. M[x], T, P)) |- infer(N, P)
+    rule pack[M : FO.Formula[N]] : infer(N, Pack(x. M[x], T, P)), has(N, P, M[T]) |- has(N, Pack(x. M[x], T, P), Exists(x. M[x]))
+
+define infers(n : Int, p : FO.Derivation, a : FO.Formula) : Bool !{} =
+    let facts = ND.weighted_cons(ND.infer(n, p), true, ND.weighted_nil)
+    let r <- ND.Certificate.search(facts, ND.has(n, p, a), 1000, 100000)
+    case r
+        ND.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "a packed abstraction is in scope" =
+    let c = Con("c")
+    let outer = Pred("q", FO.Term.var(1))
+    expect infers(0, Pack(Pred("p", FO.Term.var(0)), c, Assumed(Pred("p", c))), Exists(Pred("p", FO.Term.var(0))))
+    expect not infers(0, Pack(outer, c, Assumed(Pred("q", FO.Term.var(0)))), Exists(outer))
+    expect infers(1, Pack(outer, c, Assumed(Pred("q", FO.Term.var(0)))), Exists(outer))
+```
+
+In the body `q(var(1))`, index `0` is the packed variable and index `1` is
+the free variable `0` outside it, so the abstraction is in scope at world
+`1` and not at world `0`.
+
 The chart, the closure, certificate search and check, and the agenda engine
 all check a scope; the span and elimination planners and the Boolean chart
 for foreign queries refuse a scoped rule. Search carries the scope on the

@@ -182,10 +182,12 @@ from quivers.qiec.rules import (
     ComputedRuleWeight,
     Ground,
     Judgment,
+    Rule,
     RulePresentation,
     RuleScope,
     evaluate_index,
     is_schematic,
+    scope_width,
     schematic_variables,
     text_ground,
 )
@@ -7288,7 +7290,9 @@ class _Context:
             The decision.
         """
         for scope in reversed(rule.presented.rule.scopes):
-            admitted = self.scope_check(scope, bindings, admitted, rejected)
+            admitted = self.scope_check(
+                rule.presented.rule, scope, bindings, admitted, rejected
+            )
         condition = rule.presented.rule.side_condition
         if condition is None:
             return admitted
@@ -7320,6 +7324,7 @@ class _Context:
 
     def scope_check(
         self,
+        rule: Rule,
         scope: RuleScope,
         bindings: dict[str, Local],
         admitted: Computation,
@@ -7327,8 +7332,14 @@ class _Context:
     ) -> Computation:
         """Require a term's free variables to lie below its scope's bound.
 
+        A variable the rule writes as the body of a scope with ``k``
+        variables is scoped as the abstraction, so its body's free
+        variables lie below the bound plus ``k`` (`scope_width`).
+
         Parameters
         ----------
+        rule : Rule
+            The presented rule.
         scope : RuleScope
             The scope.
         bindings : dict[str, Local]
@@ -7346,13 +7357,17 @@ class _Context:
         """
         term = bindings[scope.variable]
         operations, sort = self.syntax_sort(term.type)
+        width = scope_width(rule, scope)
+        bound: Value = Var(local=bindings[scope.bound])
+        if width:
+            bound = self.primitive("add_int", bound, _int(width))
         return self.bind(
             "raised",
             term.type,
             self.operation(
                 operations.op(sort, "shift"),
                 Var(local=term),
-                Var(local=bindings[scope.bound]),
+                bound,
                 _int(1),
             ),
             lambda raised: self.bind(

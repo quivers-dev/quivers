@@ -445,28 +445,38 @@ class Unifier:
         """
         return number in set(metavariables(term))
 
-    def restrict(self, term: Ground, bound: int) -> bool:
+    def restrict(self, term: Ground, bound: int, level: int = 0) -> bool:
         """Require every free variable of a term to lie below a bound.
+
+        A scope is held in its metavariable's own counting, which sees the
+        ``level`` variables a value of that level may refer to as bound:
+        the scope ``n`` of a term of the item is ``n + level`` for a value
+        of level ``level``, since the variables of every sort share one
+        index space.
 
         Parameters
         ----------
         term : Ground
-            A resolved term at level zero.
+            A resolved term at level ``level``.
         bound : int
-            The bound.
+            The bound, counted at that level.
+        level : int
+            The term's level.
 
         Returns
         -------
         bool
             Whether the term's own free variables lie below it; the scope
-            of every metavariable in it is lowered to it.
+            of every metavariable in it is lowered to the same bound
+            counted at that metavariable's level.
         """
         if any(index >= bound for index in self.binders.free(term)):
             return False
         for inner in set(metavariables(term)):
+            inner_bound = bound - level + self.level(inner)
             current = self.scopes.get(inner)
-            if current is None or bound < current:
-                self.scopes[inner] = bound
+            if current is None or inner_bound < current:
+                self.scopes[inner] = inner_bound
         return True
 
     def scope(self, number: int, bound: int) -> bool:
@@ -475,9 +485,11 @@ class Unifier:
         Parameters
         ----------
         number : int
-            A metavariable of level zero.
+            A metavariable; one of level ``k`` is the body of a scope with
+            ``k`` variables, so the bound applies to the abstraction and
+            its value's free variables lie below ``bound + k``.
         bound : int
-            The bound.
+            The bound, counted outside the item.
 
         Returns
         -------
@@ -485,11 +497,13 @@ class Unifier:
             Whether its value, if it has one, satisfies the bound; when
             unbound, its scope is lowered to the bound.
         """
+        level = self.level(number)
+        own = bound + level
         if number in self.bindings:
-            return self.restrict(self.resolve(metavariable(number)), bound)
+            return self.restrict(self.resolve(metavariable(number), level), own, level)
         current = self.scopes.get(number)
-        if current is None or bound < current:
-            self.scopes[number] = bound
+        if current is None or own < current:
+            self.scopes[number] = own
         return True
 
     def bind(self, number: int, term: Ground, depth: int) -> bool:
@@ -522,7 +536,7 @@ class Unifier:
                 return False
             term = self.binders.shift(term, -lift)
         bound = self.scopes.get(number)
-        if bound is not None and not self.restrict(term, bound):
+        if bound is not None and not self.restrict(term, bound, level):
             return False
         self.bindings[number] = term
         return True

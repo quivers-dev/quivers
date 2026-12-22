@@ -2011,13 +2011,50 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
     )
 
 
+def _reaches_variables(types: Mapping[str, DeductionDataType], key: str) -> bool:
+    """Whether a data type's terms can hold a variable of some sort.
+
+    A sort has free variables when it has a variable constructor or a
+    constructor with a field of a sort that has them; the variables of
+    every sort of a syntax share one index space, so a scope on such a
+    sort bounds them all.
+
+    Parameters
+    ----------
+    types : Mapping[str, DeductionDataType]
+        The deduction's data types, by key.
+    key : str
+        A data type's key.
+
+    Returns
+    -------
+    bool
+        Whether some data type reachable through its constructors' fields,
+        itself included, has a variable constructor.
+    """
+    seen: set[str] = set()
+    pending = [key]
+    while pending:
+        current = pending.pop()
+        if current in seen or current not in types:
+            continue
+        seen.add(current)
+        data = types[current]
+        if data.variable() is not None:
+            return True
+        for constructor in data.constructors:
+            pending.extend(constructor.fields)
+    return False
+
+
 def _check_scoped(
     typing: _Typing, rule: SequentRule, kinds: Mapping[str, _Kind | None]
 ) -> None:
     """Refuse a scoped variable its rule's patterns do not type as declared.
 
-    ``rule r[T : S[N]]`` declares ``T`` a term of the sort ``S`` of a
-    syntax whose terms have variables, every free variable below ``N``.
+    ``rule r[T : S[N]]`` declares ``T`` a term of a sort ``S`` whose terms
+    can hold variables, its own or those of a sort its constructors reach,
+    every free variable of every sort below ``N``.
 
     Parameters
     ----------
@@ -2046,8 +2083,9 @@ def _check_scoped(
                     "variable of its premises or its conclusion",
                     rule,
                 )
-        data = typing.types.get(sort.name)
-        if data is None or not any(item.variable for item in data.constructors):
+        if sort.name not in typing.types or not _reaches_variables(
+            typing.types, sort.name
+        ):
             typing.fail(
                 f"rule {rule.name!r} declares `{declared}`, and {sort.name!r} is "
                 "no sort of a syntax whose terms have variables; a scope bounds "

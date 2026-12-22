@@ -594,6 +594,90 @@ def ground_literal(term: IndexLiteral) -> Ground:
     return term.value
 
 
+def scope_width(rule: Rule, scope: RuleScope) -> int:
+    """The number of variables a scoped variable abstracts.
+
+    A scoped variable written as a term is scoped as that term; one
+    written as the body of a scope, ``x. M[x]`` or ``M[T]``, is scoped as
+    the abstraction, so its value's free variables lie below the bound
+    plus the variables the body abstracts, the variables of every sort
+    sharing one index space.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    scope : RuleScope
+        One of its scopes.
+
+    Returns
+    -------
+    int
+        The number of values every instantiation of the variable takes,
+        zero when the rule writes it only as a term.
+
+    Raises
+    ------
+    RuleError
+        If the rule writes the variable both as a term and as a body, or
+        instantiates it at different numbers of values.
+    """
+    widths: set[int] = set()
+
+    def visit(node: IndexTerm, depth: int) -> None:
+        """Record the number of values at each occurrence of the variable.
+
+        Parameters
+        ----------
+        node : IndexTerm
+            A term of the rule.
+        depth : int
+            The binders of the item around it; a variable written bare
+            under them is the body of their scope at their variables.
+        """
+        if isinstance(node, IndexVariable) and node.name == scope.variable:
+            widths.add(depth)
+        elif isinstance(node, IndexInstantiation):
+            if (
+                isinstance(node.body, IndexVariable)
+                and node.body.name == scope.variable
+            ):
+                widths.add(len(node.values))
+            else:
+                visit(node.body, 0)
+            for value in node.values:
+                visit(value, depth)
+        elif isinstance(node, IndexConstructor):
+            counts = (
+                node.sort.binds(node.name)
+                if isinstance(node.sort, UserIndexSort)
+                else (0,) * len(node.arguments)
+            )
+            for part, count in zip(node.arguments, counts, strict=True):
+                visit(part, depth + count)
+        elif isinstance(node, IndexSum):
+            for part in node.terms:
+                visit(part, depth)
+        elif isinstance(node, IndexProduct):
+            for part in node.factors:
+                visit(part, depth)
+
+    for judgment in (
+        rule.conclusion,
+        *(premise.judgment for premise in rule.premises),
+    ):
+        for argument in judgment.arguments:
+            visit(argument, 0)
+    if len(widths) > 1:
+        raise RuleError(
+            f"{rule.name!r} scopes {scope.variable!r}, which it writes with "
+            f"{' and '.join(str(width) for width in sorted(widths))} values; a "
+            "scope bounds a term or the abstraction of a body, so every "
+            "occurrence takes the same number of values"
+        )
+    return next(iter(widths), 0)
+
+
 def scope_sort(rule: Rule, scope: RuleScope) -> UserIndexSort:
     """The sort of a scoped variable, whose binders count its free variables.
 
@@ -668,7 +752,7 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
         free = _ground_binding.free_variables(
             binding[scope.variable], scope_sort(rule, scope)
         )
-        if any(index >= bound for index in free):
+        if any(index >= bound + scope_width(rule, scope) for index in free):
             return False
     return True
 
@@ -2237,8 +2321,9 @@ def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
     ------
     RuleError
         If a scope repeats a variable, names a variable the rule does not
-        use or one it instantiates as a body, or bounds it by a number no
-        premise binds, which no forward search knows when the rule fires.
+        use, instantiates it at different numbers of variables, or bounds
+        it by a number no premise binds, which no forward search knows
+        when the rule fires.
     """
     seen: set[str] = set()
     for scope in rule.scopes:
@@ -2258,23 +2343,7 @@ def _check_scopes(rule: Rule, used: set[str], bound: set[str]) -> None:
                 "an item has introduced, so a premise has to fix it before the "
                 "rule fires"
             )
-        for judgment in (
-            rule.conclusion,
-            *(premise.judgment for premise in rule.premises),
-        ):
-            for argument in judgment.arguments:
-                for node in _index_nodes(argument):
-                    if (
-                        isinstance(node, IndexInstantiation)
-                        and node.values
-                        and isinstance(node.body, IndexVariable)
-                        and node.body.name == scope.variable
-                    ):
-                        raise RuleError(
-                            f"{rule.name!r} instantiates the scoped variable "
-                            f"{scope.variable!r}; a scope bounds a term, and a "
-                            "body is the variable of a scope `x. M[x]`"
-                        )
+        scope_width(rule, scope)
 
 
 def schematic_variables(rule: Rule) -> tuple[str, ...]:

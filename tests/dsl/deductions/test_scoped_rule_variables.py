@@ -165,12 +165,12 @@ def test_a_search_that_ignores_scopes_is_caught(monkeypatch: pytest.MonkeyPatch)
     """Mutation caught: a unifier that binds a scoped metavariable to a term
     with a free variable at or above its bound."""
 
-    def anything(self: Unifier, term: Ground, bound: int) -> bool:
+    def anything(self: Unifier, term: Ground, bound: int, level: int = 0) -> bool:
         return True
 
     monkeypatch.setattr(Unifier, "restrict", anything)
     outcomes = _outcomes(FIRST_ORDER)
-    assert outcomes["forall-exists does not give exists-forall"] != "passed"
+    assert outcomes["forall-exists does not give exists-forall"] == "failed"
 
 
 def _binders() -> Binders:
@@ -259,7 +259,7 @@ define holds(rows : G.WeightedItems, wanted : G.Item) : Bool !{} =
         G.weighted_nil =>
             return false
         G.weighted_cons(item, weight, tail) =>
-            let same <- G.eq(item, wanted)
+            let same = item == wanted
             if same then
                 return weight
             else
@@ -416,11 +416,11 @@ BASE = HEADER + CALCULUS
             "where a value of Logic.Formula is expected; the bound is a number",
         ),
         (
-            "    rule bad[T : Logic.Formula[N]] : need(N, A, C) |- need(N, T, C)\n",
+            "    rule bad[M : Logic.Formula[N]] : need(N, All(x. M[x]), C) |- "
+            "need(N, M, C)\n",
             CompileError,
-            "rule 'bad' declares `T : Logic.Formula[N]`, and 'Logic.Formula' is no "
-            "sort of a syntax whose terms have variables; a scope bounds the free "
-            "variables of such a term",
+            "deduction 'G': variable 'M' holds the body of a scope with 1 variable, "
+            "and is used without values; write M[...] with 1",
         ),
         (
             "    rule bad[T : Logic.Term[N]] : need(N, A, C) |- need(N, T, C)\n",
@@ -460,7 +460,7 @@ BASE = HEADER + CALCULUS
     ids=[
         "unknown-bound",
         "bound-not-a-number",
-        "sort-without-variables",
+        "term-and-body",
         "scoped-at-another-sort",
         "unused-scope",
         "bound-no-premise-binds",
@@ -487,4 +487,21 @@ def test_a_scoped_sort_outside_a_rule_is_refused():
     assert (
         "the sort Logic.Term[k] bounds the free variables of a term, which only a "
         "binder of a deduction rule does"
+    ) in " ".join(str(raised.value).split())
+
+
+def test_a_sort_whose_terms_hold_no_variable_is_refused():
+    source = BASE.replace(
+        "\ndeduction G",
+        "\nfamily Color : Type\n    constructor Red : Color\n\ndeduction G",
+    ) + (
+        "    constructor paint : Int * Color -> Item\n"
+        "    rule bad[T : Color[N]] : paint(N, T) |- paint(N, T)\n"
+    )
+    with pytest.raises(CompileError) as raised:
+        loads(source)
+    assert (
+        "rule 'bad' declares `T : Color[N]`, and 'Color' is no sort of a syntax "
+        "whose terms have variables; a scope bounds the free variables of such a "
+        "term"
     ) in " ".join(str(raised.value).split())
