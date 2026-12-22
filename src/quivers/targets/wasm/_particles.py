@@ -12,11 +12,11 @@ from quivers.qiec.builtins import RANDOM, RANDOM_SAMPLE, SCORE, SCORE_ADD
 from quivers.qiec.elimination import free_locals
 from quivers.qiec.families import FAMILIES
 from quivers.qiec.loops import _value_type
-from quivers.qiec.numbers import static_shape, number_kind
+from quivers.qiec.numbers import static_shape
 from quivers.qiec.types import REAL
 from quivers.targets._laws import Scoring
 from quivers.targets._posterior import transform_draw
-from . import _addresses, _stack
+from . import _addresses, _stack, _sampling
 from ._runtime import Machine, addr, copy
 from ._layout import Frame, Leaf, aligned
 from ._kernels import category_draw, I, broadcast, loop, stride
@@ -247,26 +247,18 @@ class Particle(Machine):
                 )
                 + _stack.jump(0)
             )
-        if d.name != "Bernoulli":
+        if d.name in _sampling.SHAPE_DRAWS:
+            if not self.replay:
+                dst = addr("mail")
+                record = self.record(r, site.label, real(_sampling.offset(dst)))
+                return _sampling.sample(self, d, env, dims, dst, record) + _stack.jump(
+                    0
+                )
+        elif d.name != "Bernoulli":
             if not self.replay:
                 return self.continuous_draw(d, r, site, env, ty, dims)
-            # Require the same supported families for replay and tracing.
             standard_noise(d.name, set())
-        args = {}
-        code = ""
-        for name, v in d.arguments:
-            argtype = _value_type(v)
-            shape = static_shape(argtype) if argtype is not None else None
-            if (
-                argtype is None
-                or shape is None
-                or _broadcast(shape, dims) != dims
-                or number_kind(argtype) != "real"
-            ):
-                raise TensorCompileError("unsupported sample parameter")
-            target = addr("regs", self.reserve(self.width(argtype)))
-            code += self.value(v, env, target)
-            args[name] = real(offset(target, broadcast(I, dims, shape)))
+        code, args = _sampling.arguments(self, d, env, dims)
         check = ""
         u = uniform()
         if d.name == "Bernoulli":
@@ -460,6 +452,7 @@ def particles(driver):
             symbol,
             pre + body + post,
             _stack.LOCALS
+            + _sampling.LOCALS
             + (
                 "".join(f"(local $return_{i} i32)" for i in machine.return_ids.values())
                 + _addresses.LOCALS

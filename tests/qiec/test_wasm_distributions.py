@@ -304,6 +304,10 @@ export law
     e = Engine(
         prog.compile_wasm(
             [
+                *(
+                    Export("law", mode=m, alias=m)
+                    for m in ("sample", "trace", "replay")
+                ),
                 Export("law", mode="gradient", alias="raw"),
                 Export("law", mode="gradient", alias="free", unconstrained=True),
             ]
@@ -324,6 +328,15 @@ export law
             if name == "StudentT"
             else cls(a, two)
         )
+        for seed in (1, 18271, 444472):
+            draw = e.call("sample", dict(a=alpha, seed=seed))
+            trace = e.call("trace", dict(a=alpha, seed=seed))
+            assert draw["seed"] == trace["seed"]
+            assert draw["value"] == trace["value"] == draw["position"]["z"]
+            torch.testing.assert_close(draw["log_joint"], dist.log_prob(draw["value"]))
+            assert (
+                e.call("replay", dict(a=alpha, trace=trace))["value"] == trace["value"]
+            )
         transform = _site_bijector(dist.support, 1)
         for v in (-3.0, 0.0, 2.25):
             x = torch.tensor(v, dtype=a.dtype, requires_grad=True)
@@ -380,3 +393,75 @@ export dependent
         torch.testing.assert_close(res["log_joint"], expected)
         torch.testing.assert_close(res["gradient"]["a"], a.grad)
         torch.testing.assert_close(res["gradient"]["b"], b.grad)
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_prior_moments(name):
+    from quivers.continuous.log_space import LogGamma, LogitBeta
+
+    # Finite second and fourth moments, including for the F distribution.
+    expr = SHAPES[name].replace("df2=2.0", "df2=20.0")
+    p = loads(f"""object D : FinSet 1
+object Out : Real 1
+program law(a:Real) : D -> Out
+    let z <- sample {name}({expr})
+    return z
+export law
+""")
+    e = Engine(p.compile_wasm(Export("law", mode="importance", steps=30000)))
+    a = torch.tensor(12.0, dtype=torch.float64)
+    draws = e.call("law", dict(a=a, seed=10077))["draws"]
+    d = torch.distributions
+    dist = {
+        "Gamma": d.Gamma(a, 2.0),
+        "InverseGamma": d.InverseGamma(a, 2.0),
+        "Chi2": d.Chi2(a),
+        "Beta": d.Beta(a, 2.0),
+        "FisherSnedecor": d.FisherSnedecor(a, 20.0),
+        "LogGamma": LogGamma(a, a.new_tensor(2.0)),
+        "LogitBeta": LogitBeta(a, a.new_tensor(2.0)),
+        "StudentT": d.StudentT(a, 0.0, 2.0),
+        "HalfStudentT": d.StudentT(a, 0.0, 2.0),
+    }[name]
+    if name == "HalfStudentT":
+        assert draws.min() >= 0
+        assert draws.square().mean().item() == pytest.approx(
+            dist.variance.item(), rel=0.05
+        )
+    else:
+        assert abs(draws.mean() - dist.mean) < 0.03 * dist.stddev
+        assert draws.var().item() == pytest.approx(dist.variance.item(), rel=0.08)
+
+
+def test_mixed_shapes_stream():
+    p = loads("""object D : FinSet 1
+object Out : Real 1
+program joint() : D -> Out
+    let b <- sample Normal(loc=0.0,scale=1.0)
+    let a <- sample Gamma(concentration=exp(b),rate=1.0)
+    let p <- sample Beta(concentration1=a,concentration0=1.0)
+    let y <- sample Normal(loc=p,scale=2.0)
+    return y
+export joint
+""")
+    e = Engine(
+        p.compile_wasm(
+            [Export("joint", mode=k, alias=k) for k in ("trace", "sample")]
+            + [
+                Export("joint", mode="sample", alias="given", condition=("a",)),
+                Export("joint", mode="sample", alias="short", fuel=2),
+            ]
+        )
+    )
+    for seed in (1234, 78901, 9999999):
+        tr = e.call("trace", dict(seed=seed))
+        draw = e.call("sample", dict(seed=seed))
+        assert tr["seed"] == draw["seed"]
+        assert tr["value"] == draw["value"]
+        for i, k in enumerate(("b", "a", "p", "y")):
+            assert draw["position"][k] == tr["events"][i]
+        conditioned = e.call("given", dict(seed=seed, position=dict(a=2.0)))
+        assert conditioned["position"]["a"] == 2.0
+        assert conditioned["position"]["b"] == draw["position"]["b"]
+        assert conditioned["seed"] != draw["seed"]
+        e.call("short", dict(seed=seed), failure=6)

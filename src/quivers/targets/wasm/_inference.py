@@ -115,6 +115,7 @@ class Driver:
         self.events: list[dict] = []
         self.families: dict[str, str] = {}
         self.supports: dict[str, int] = {}
+        self.sample_stream = False
 
     def build(self):
         from ._module import function
@@ -247,14 +248,22 @@ class Driver:
             scan, scratch = _gibbs.sweep(self, frame, staged, args, evaluate, scratch)
             code += scan
         elif mode == "sample":
-            for k, v in position:
-                if k[1] not in self.spec.condition:
-                    before, z = standard_noise(self.families[k[1]], self.imports)
-                    code += loop(
-                        "j",
-                        prod(v.shape),
-                        before + f"(f64.store {element(args[k])} {z})",
-                    )
+            if self.sample_stream:
+                # The helper owns this private output and workspace during
+                # the evaluation. Reuse its first scratch word on return.
+                code += (
+                    f"(i64.store {addr('tmp', base + frame.size)} (local.get $seed))"
+                )
+                evaluate += f"(local.set $seed (i64.load {addr('tmp', base + frame.size + result.size)}))"
+            else:
+                for k, v in position:
+                    if k[1] not in self.spec.condition:
+                        before, z = standard_noise(self.families[k[1]], self.imports)
+                        code += loop(
+                            "j",
+                            prod(v.shape),
+                            before + f"(f64.store {element(args[k])} {z})",
+                        )
             code += evaluate + "".join(
                 copy(staged[x.path], ret[x.path], x.size) for x in result.leaves
             )

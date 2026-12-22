@@ -410,8 +410,11 @@ the seed. The table gives the value at a single site for a base draw $z$.
 For Gamma, InverseGamma, Chi2, Beta, FisherSnedecor, StudentT, HalfStudentT,
 LogGamma and LogitBeta we can evaluate the joint and differentiate it, including
 when one sample determines the shape of another distribution. We can thus fit
-these models from a given initial position. Drawing from those priors requires
-a separate sampler. The module computes log gamma and its first two derivatives
+these models from a given initial position. The `sample`, `trace` and
+`importance` modes draw these variables in program order. Each proposal for a
+Gamma variate consumes one unit of fuel. Rejection makes the number of uniforms
+variable. These nine families have no `pathwise` export yet.
+The module computes log gamma and its first two derivatives
 using the Stirling coefficients in `quivers.special`.
 
 The scoring and tracing paths also handle Bernoulli and Categorical, with

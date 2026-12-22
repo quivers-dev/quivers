@@ -516,6 +516,11 @@ def link(
             raise TensorCompileError(
                 f"{alias} ({kernel.name}, {origin.module}:{origin.line}): {exc}"
             ) from exc
+    if "_draw_gamma" in imports:
+        from ._sampling import log_gamma_draw
+
+        imports.remove("_draw_gamma")
+        text.append(log_gamma_draw())
     for order in range(3):
         key = f"_gamma{order}"
         if key in imports:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import prod
 
 from quivers.qiec import terms as t
 from quivers.qiec.builtins import RANDOM_SAMPLE, SCORE_ADD
@@ -23,6 +24,9 @@ from quivers.targets._pullback import _add
 from ._layout import Frame, aligned
 from ._runtime import Machine, addr, copy, shape
 from ._stack import jump
+from . import _sampling
+from ._inference import standard_noise
+from ._kernels import loop
 
 
 class Replay(Machine):
@@ -162,27 +166,57 @@ class Replay(Machine):
                 plan, roots, inputs, env, local.type, addr("regs", env[local])
             )
 
-        code = ""
+        prelude = code = ""
         if sample:
             site, d = r.arguments
             parameters = lower.parameters(d, roots)
             self.draws[site.label] = d.name
             value = roots[self.coordinates[c.binder]]
-            draw, weight = score_site(lower, self.spec, site, d, parameters, value)
-            if draw is not value:
-                code = emit(draw, c.binder)
+            generate = (
+                self.spec.mode == "sample" and site.label not in self.spec.condition
+            )
+            if generate:
+                dst = addr("regs", env[self.coordinates[c.binder]])
+                if d.name in _sampling.SHAPE_DRAWS:
+                    prelude = _sampling.sample(self, d, env, value.shape, dst)
+                else:
+                    before, noise = standard_noise(d.name, self.imports)
+                    prelude = loop(
+                        "i",
+                        prod(value.shape),
+                        before + f"(f64.store {_sampling.offset(dst)} {noise})",
+                    )
+            if generate and d.name in _sampling.SHAPE_DRAWS:
+                weight = lower.density(d, parameters, value, value.shape)
+            else:
+                draw, weight = score_site(lower, self.spec, site, d, parameters, value)
+                if draw is not value:
+                    code = emit(draw, c.binder)
         else:
             weight = lower.weight(r.arguments[0], roots)
         if have_score:
             weight = _add(roots[self.score], weight)
         # Read the original site coordinate before replacing it with its model value.
-        return emit(weight, self.score) + code + jump(self.term(c.then, env, ty))
+        return (
+            prelude + emit(weight, self.score) + code + jump(self.term(c.then, env, ty))
+        )
 
 
 def replay(driver):
     wrapped, entry, ps, body, ty = program_body(driver.module, driver.spec)
     machine = Replay(wrapped, driver.spec, driver.symbol + "_replay", driver.imports)
     frame, result, space, code = machine.program(entry, ps, body, ty)
+    if driver.spec.mode == "sample":
+        # A parameter-dependent draw needs its predecessors. Thread the
+        # generator through the actual traversal, as for an open trace.
+        driver.sample_stream = True
+        machine.locals += _sampling.LOCALS + "(local $seed i64)"
+        code = (
+            "(local.set $seed (i64.load (local.get $out)))"
+            + code
+            + f"(i64.store {addr('out', result.size)} (local.get $seed))"
+        )
+        space = max(space, 8)
     driver.families = machine.draws
     driver.supports = machine.supports
     driver.origins = machine.origins
