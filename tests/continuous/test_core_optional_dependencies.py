@@ -1,13 +1,10 @@
 """Core laws remain usable without optional array and scientific packages."""
 
-import os
-import subprocess
-import sys
-
 import pytest
 import torch
 
 from quivers import _quadrature_constants as rules
+from tests._fresh_python import fresh_python
 
 
 @pytest.mark.parametrize("order", [8, 32, 128])
@@ -43,11 +40,5 @@ law = SkewNormal(torch.tensor(0.), torch.tensor(1.), torch.tensor(2.))
 assert torch.isfinite(law.log_cdf(torch.tensor(-1.)))
 assert torch.isfinite(law.log_survival_function(torch.tensor(1.)))
 """
-    completed = subprocess.run(
-        [sys.executable, "-c", source],
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    completed = fresh_python(source, timeout=60)
     assert completed.returncode == 0, completed.stderr

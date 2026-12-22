@@ -9,7 +9,7 @@ if (!args.length) args.push("--runslow", "tests");
 const origin = "http://127.0.0.1:8075";
 const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 const worker = `
-import {loadQuivers} from "./runtime.js";
+import * as workerRuntime from "./runtime.js";
 import assert from "./jspm/package/nodelibs/browser/assert/strict.js";
 
 // Loader tests import the generated ES module after going offline. Both
@@ -26,14 +26,40 @@ self.checkLoader = async (loader, body, bytes, fixture) => {
     URL.revokeObjectURL(url);
   }
 };
-try {
-  const runtime = await loadQuivers({
-    async beforeImport(py) {
-      await py.unpackArchive({url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"});
-      py.runPython("import sys; sys.path.insert(0, '/repo/vendor')");
-    }
+async function beforeImport(py) {
+  await py.unpackArchive({url:new URL("suite.tar.gz",import.meta.url).href,path:"/repo"});
+  py.runPython("import sys; sys.path.insert(0, '/repo/vendor')");
+}
+
+// Replay only files read at bootstrap. After initialization no worker
+// request can reach the server, including during fresh-interpreter tests.
+const assets = new Map();
+const fetchLocal = self.fetch.bind(self);
+self.fetch = async (input, options) => {
+  const url = new Request(input).url;
+  const response = await fetchLocal(input, options);
+  if (response.ok) assets.set(url, response.clone().blob());
+  return response;
+};
+self.freshPython = async (setup, source) => {
+  let stdout = "", stderr = "", returncode = 0;
+  const py = await workerRuntime.createInterpreter({
+    beforeImport, print: s => { stdout += s + "\\n"; }, printErr: s => { stderr += s + "\\n"; }
   });
-  runtime.runPython(await (await fetch("run_suite.py")).text());
+  py.runPython(setup);
+  try {py.runPython(source);}
+  catch (error) {returncode = 1; stderr += String(error);}
+  return JSON.stringify({returncode, stdout, stderr});
+};
+try {
+  const runtime = await workerRuntime.loadQuivers({beforeImport});
+  const runner = await (await fetch("run_suite.py")).text();
+  self.fetch = async input => {
+    const url = new Request(input).url;
+    if (!assets.has(url)) throw Error("Asset missing from offline worker " + url);
+    return new Response(await assets.get(url));
+  };
+  runtime.runPython(runner);
   const run = runtime.runPython("run");
   self.onmessage = async ({data}) => {
     try {postMessage({code:await run.callPromising(JSON.stringify(data))})}

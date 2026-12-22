@@ -45,11 +45,17 @@ class Results:
 
     def pytest_runtest_logreport(self, report):
         if report.when == "call" or not report.passed:
+            detail = str(report.longrepr)[-1800:] if report.longrepr else ""
+            if report.failed:
+                # A nonzero CLI status often has its explanation on stderr.
+                for title, output in report.sections:
+                    if output:
+                        detail += f"\n{title}\n{output[-1200:]}"
             event(
                 report.when,
                 report.nodeid,
                 report.outcome,
-                str(report.longrepr)[-1800:] if report.longrepr else "",
+                detail,
             )
 
 
