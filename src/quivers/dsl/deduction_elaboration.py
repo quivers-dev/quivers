@@ -79,7 +79,8 @@ from quivers.dsl._deduction_chart import (
     declare_chart,
     declare_quotient,
     elaborate_chart,
-    lists_facts,
+    FACT_QUERIES,
+    fact_listings,
 )
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
@@ -3974,7 +3975,8 @@ class _DeductionElaboration:
                 ("chart_times", (carrier, carrier), carrier, pure),
             ):
                 declare(system.name(suffix), (extent,), parameters, result, effects)
-            if not weighted and lists_facts(self, system):
+            listings = () if weighted else fact_listings(self, system)
+            if listings:
                 # The queries over facts: a lexical system reads the
                 # sentence too, and one without a lexicon iterates at
                 # extent zero, so its public queries bind no extent.
@@ -3988,8 +3990,6 @@ class _DeductionElaboration:
                 public_extent = (extent,) if system.entries else ()
                 for suffix, telescope, parameters, result, effects in (
                     ("chart_with_facts", (extent,), (chart, items), chart, pure),
-                    ("chart_weighted_goals", (extent,), (chart,), items, pure),
-                    ("chart_weighted_items", (extent,), (chart,), items, pure),
                     (
                         "chart_step_with_facts",
                         (extent,),
@@ -3997,22 +3997,28 @@ class _DeductionElaboration:
                         chart,
                         outer,
                     ),
-                    (
-                        "derive_goals",
-                        (extent,),
-                        (chart, INT, *inputs, items),
-                        items,
-                        outer,
+                    *(
+                        signature
+                        for query, listing in FACT_QUERIES.items()
+                        if listing in listings
+                        for signature in (
+                            (
+                                f"chart_weighted_{listing}",
+                                (extent,),
+                                (chart,),
+                                items,
+                                pure,
+                            ),
+                            (
+                                f"derive_{listing}",
+                                (extent,),
+                                (chart, INT, *inputs, items),
+                                items,
+                                outer,
+                            ),
+                            (query, public_extent, (*public, items), items, outer),
+                        )
                     ),
-                    (
-                        "derive_items",
-                        (extent,),
-                        (chart, INT, *inputs, items),
-                        items,
-                        outer,
-                    ),
-                    ("goals", public_extent, (*public, items), items, outer),
-                    ("closure", public_extent, (*public, items), items, outer),
                 ):
                     declare(system.name(suffix), telescope, parameters, result, effects)
             quotient = system.quotient_cell[0]

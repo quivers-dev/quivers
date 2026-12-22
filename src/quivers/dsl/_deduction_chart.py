@@ -220,8 +220,33 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
     )
 
 
-FACT_QUERIES = ("goals", "closure")
-"""The public queries that settle a chart over weighted facts."""
+FACT_QUERIES = {"goals": "goals", "closure": "items"}
+"""The public queries that settle a chart over weighted facts, each with the
+listing of the settled chart it returns."""
+
+
+def fact_listings(elaborator: _Elaborator, system: _System) -> tuple[str, ...]:
+    """The listings of the settled chart the program's queries over facts need.
+
+    Parameters
+    ----------
+    elaborator : _Elaborator
+        The module builder, whose demanded members include every dotted
+        name the program writes and every member requested from outside it.
+    system : _System
+        The deduction.
+
+    Returns
+    -------
+    tuple[str, ...]
+        ``"goals"`` when ``goals`` is demanded and ``"items"`` when
+        ``closure`` is, in that order.
+    """
+    return tuple(
+        listing
+        for query, listing in FACT_QUERIES.items()
+        if system.name(query) in elaborator.demanded_members
+    )
 
 
 def lists_facts(elaborator: _Elaborator, system: _System) -> bool:
@@ -244,9 +269,7 @@ def lists_facts(elaborator: _Elaborator, system: _System) -> bool:
     bool
         Whether ``goals`` or ``closure`` of the deduction is demanded.
     """
-    return any(
-        system.name(query) in elaborator.demanded_members for query in FACT_QUERIES
-    )
+    return bool(fact_listings(elaborator, system))
 
 
 def declare_chart(
@@ -2200,12 +2223,17 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
         # weights: the round, the iteration and the entry, and the
         # lexicon's axioms.
         result = result[-4:] if chart.lexical else result[-3:]
-    elif lists_facts(context.elaborator, context.system):
+    elif listings := fact_listings(context.elaborator, context.system):
+        listers = {"goals": chart.weighted_goals, "items": chart.weighted_items}
         result.extend(
             (
                 chart.build("chart_with_facts", ("chart", "facts"), chart.with_facts),
-                chart.build("chart_weighted_goals", ("chart",), chart.weighted_goals),
-                chart.build("chart_weighted_items", ("chart",), chart.weighted_items),
+                *(
+                    chart.build(
+                        f"chart_weighted_{listing}", ("chart",), listers[listing]
+                    )
+                    for listing in listings
+                ),
                 chart.build(
                     "chart_step_with_facts",
                     ("old", *chart.inputs, "facts"),
@@ -2219,15 +2247,17 @@ def elaborate_chart(context: _Context) -> list[NamedComputation]:
                             old, round_, *rest[:-1], facts=rest[-1], listing=listing
                         ),
                     )
-                    for listing in ("goals", "items")
+                    for listing in listings
                 ),
-                chart.build(
-                    "goals",
-                    (*chart.public_inputs, "facts"),
-                    _indexed_goals(context) or chart.listed("goals"),
-                ),
-                chart.build(
-                    "closure", (*chart.public_inputs, "facts"), chart.listed("items")
+                *(
+                    chart.build(
+                        query,
+                        (*chart.public_inputs, "facts"),
+                        (query == "goals" and _indexed_goals(context))
+                        or chart.listed(listing),
+                    )
+                    for query, listing in FACT_QUERIES.items()
+                    if listing in listings
                 ),
             )
         )

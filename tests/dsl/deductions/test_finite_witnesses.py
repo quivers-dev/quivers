@@ -295,7 +295,9 @@ def test_wire_recheck_rejects_a_changed_nominal_item_bridge(core):
         handlers.append(handler)
     changed = load_core(dumps(core.with_(handlers=tuple(handlers))))
     assert isinstance(changed, QiecModule)
-    with pytest.raises(KernelError, match="invalid finite witness item family"):
+    with pytest.raises(
+        KernelError, match="the deduction's item labels must be its whole family"
+    ):
         validate_module(changed)
 
 
