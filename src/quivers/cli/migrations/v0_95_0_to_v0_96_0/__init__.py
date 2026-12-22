@@ -1,4 +1,15 @@
-"""Migrate released v0.95.0 QVR to the working grammar."""
+"""Migrate released v0.95.0 QVR to the working grammar.
+
+One change of meaning needs no rewrite and is recorded here: the generated
+``Σ.S.subst.V(t, index, value)`` weakens ``value`` only past the binders it
+crosses. A call at an ``index`` above ``0`` with an open ``value`` returns
+a different term than at v0.95.0, which also weakened ``value`` by
+``index``; calls at index ``0``, ``Σ.S.instantiate.V``, and closed values
+are unchanged. No source spells the old result, so the hop rewrites
+nothing; a program that compensated for the old weakening by lowering its
+value must drop that step. A search of the repository corpus and the
+package workspaces found no call at a nonzero index.
+"""
 
 from quivers.cli.migrations._features import discover_features, migrate_with
 
