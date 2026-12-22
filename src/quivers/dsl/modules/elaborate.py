@@ -1344,7 +1344,8 @@ class ModuleSystem:
         Raises
         ------
         ModuleError
-            If a name of the region does not resolve.
+            If a name of the region does not resolve, or a functor's
+            parameter is bounded by a deduction signature.
         """
         found = self._scopes.get(region)
         if found is not None:
@@ -1381,6 +1382,19 @@ class ModuleSystem:
         generic = self.generic(region)
         parameters: dict[str, tuple[ModuleIdentity, ModuleInterface]] = {}
         for parameter in info.parameters:
+            if (
+                info.kind == "module"
+                and self.tree(region).field(parameter.signature, "core") is not None
+            ):
+                raise module_error(
+                    "module-abstraction",
+                    f"functor {info.name}: parameter {parameter.name!r} is bounded "
+                    "by a deduction signature, but a functor takes modules and a "
+                    "deduction is not one, so no application could satisfy it; "
+                    "bound a computation's module parameter instead, as in "
+                    f"`define f(module {parameter.name} : Deduction extends S)`",
+                    self.vertex_location(region, parameter.vid),
+                )
             identity = ParameterModule(functor=generic, name=parameter.name)
             signature = self._parameter_base(region, parameter.signature, parent_scope)
             parameters[parameter.name] = (

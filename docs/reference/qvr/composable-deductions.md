@@ -23,8 +23,8 @@ checking. [The semantics](../../semantics/composable-deductions.md) defines the 
 | `Y \|e Z ... n` | rule pattern of a schema | `Y` taking `n` arguments through the slash `e` |
 | `e(z ... n, B)` | rule pattern of a schema | `e` applied once per name `z_1` through `z_n`, nested to the right ([name sequences](#name-sequences)) |
 | `#[shared = F(n)]` | a rule's pragma | the rule's weight is the learnable family `F` at `n` |
-| `module D : Deduction extends S` | computation or functor parameter | any deduction extending `S` that runs in a semiring instance |
-| `module D : Deduction[W = I] extends S` | computation or functor parameter | any deduction extending `S` that runs in the instance `I` |
+| `module D : Deduction extends S` | computation's module parameter | any deduction extending `S` that runs in a semiring instance |
+| `module D : Deduction[W = I] extends S` | computation's module parameter | any deduction extending `S` that runs in the instance `I` |
 
 The words `extends`, `rules`, and `Deduction` are keywords only where these forms start, so each
 can still name an atom, a rule, a computation, or a signature; `lexicon` starts a lexicon module

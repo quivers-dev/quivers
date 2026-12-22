@@ -419,9 +419,10 @@ extending the deduction signature `S`, and states, besides its items, the member
 provides, over a weight sort `D.W` it holds abstract. `Deduction[W = I] extends S`, in the bracket
 a deduction's header takes, constrains `D.W` to be the carrier of the semiring instance `I` and
 admits only deductions that run in `I`'s algebra on that carrier; a Boolean instance also gives
-the finite witnesses. Both bounds type a computation's module parameter and a functor's
-parameter ([what every deduction
-provides](composable-deductions.md#what-every-deduction-provides)).
+the finite witnesses. Both bounds type a computation's module parameter ([what every deduction
+provides](composable-deductions.md#what-every-deduction-provides)). A functor parameter bounded
+by a deduction signature is refused where it is declared (`module-abstraction`): a functor takes
+modules, and a deduction is not one, so no application could satisfy it.
 
 ### Applicative and generative functors
 
