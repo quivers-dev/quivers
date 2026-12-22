@@ -43,8 +43,10 @@ kind `object`, `data`, or `index`. A `data` sort may state the type of its value
 `[vocab=["a", "b"]]`, or with both, `[type=Int, vocab=[0, 1, 2]]`. Without a stated type the
 values take the type of the vocabulary's literals, and `String` when there is no vocabulary. Every
 literal of the vocabulary must be a value of the stated type, and a value outside the vocabulary is
-refused: a literal where a program or a rule writes it, and any other value where it becomes a
-structural term.
+refused: a literal where a program, a `case` branch or a rule writes it, and any other value where
+it becomes a structural term. A value a program computes, such as `Hyp(n + 1)`, has the sort's
+value type, so the checker does not refuse it, and it is refused only when it becomes a structural
+term.
 
 An argument of an `index` sort is a variable reference: its value is the de Bruijn index of a
 variable in scope whose sort is that index sort, bound by an argument such as `(h : Index).S`.
