@@ -81,8 +81,45 @@ export async function instantiate(bytes) {
         path.push(Number(rows[2 * shot - 1]));
         shot = parent;
       }
+      const ends = trace.address_ends.data, frames = trace.addresses.data;
+      const start = index ? Number(ends[index - 1]) : 0, end = Number(ends[index]);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+          start < 0 || start > end || 2 * end > frames.length)
+        throw new RangeError("Invalid dynamic address bounds");
+      const dynamicPath = [], clauses = [];
+      let parts = null;
+      for (let i = end - 1; i >= start; i--) {
+        const id = Number(frames[2*i]), serial = Number(frames[2*i+1]);
+        if (!Number.isSafeInteger(serial) || serial < 0)
+          throw new RangeError("Invalid address index");
+        if (id === -3 || id === -2) {
+          const siteKey = abi.exports[name].instructions[serial];
+          if (typeof siteKey !== "string" || ((id === -3) !== (parts === null)))
+            throw new RangeError("Invalid clause site");
+          (parts ??= []).push(siteKey);
+          continue;
+        }
+        if (parts && id === 0) {
+          clauses.push({scope:"handler-clause", key:parts.join("/")});
+          parts = null;
+          continue;
+        }
+        if (parts && id === -1) {
+          parts.push("runtime-call:" + serial);
+          continue;
+        }
+        const returning = id < -7, named = returning || id > 0;
+        const callee = abi.exports[name].instructions[returning ? -7-id : id];
+        const scope = returning ? "handler-return" : id > 0 ? "call" : ["instance","loop","traverse"][-4-id];
+        if (!scope || (named && typeof callee !== "string"))
+          throw new RangeError("Invalid dynamic address component");
+        const key = named ? callee + "#" + serial : serial;
+        if (parts) parts.push(scope + ":" + key);
+        else dynamicPath.push({scope, key});
+      }
+      if (parts) throw new RangeError("Unterminated clause address");
       return {
-        label: site.label, kind: site.kind, value: trace.events.data[index],
+        dynamicPath: site.prefix.concat(dynamicPath,clauses,site.suffix), label: site.label, kind: site.kind, value: trace.events.data[index],
         module: site.module, line: site.line, staticSite: site.provenance.static_site,
         resumptionPath: path.reverse().concat(site.provenance.resumption_path)
       };
@@ -219,7 +256,7 @@ def declarations(manifest: str) -> str:
             text.append(
                 f'  traceEvent(name: "{name}", trace: {result}, index: number): '
                 "{label: string; kind: string; value: number; module: string; line: number; "
-                "staticSite: string; resumptionPath: number[]};"
+                "staticSite: string; resumptionPath: number[]; dynamicPath: {scope: string; key: number|string}[]};"
             )
         text.append(
             f'  bind<K extends keyof {inputs} = never>(name: "{name}", fixed?: Pick<{inputs}, K>): (args: Omit<{inputs}, K>) => {result};'

@@ -11,15 +11,17 @@ from quivers.qiec._tensor_lower import _literal
 from quivers.qiec._tensor_plan import TensorCompileError
 from quivers.qiec._tensor_records import flatten_inputs, lower_product
 from quivers.qiec.elimination import free_locals
+from quivers.qiec.effects import ResumptionGrade
+from quivers.qiec.identifiers import DynamicAddressFrame, SiteId
 from quivers.qiec.evaluator import Evaluator, _instantiate_computation
 from quivers.qiec.execution import parse_static_arguments
 from quivers.qiec.loops import _value_type
-from quivers.qiec.module import QiecModule
+from quivers.qiec.module import QiecModule, _return_observes_address
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.types import UNIT, TypeExpr, TypeApplication, VariantType
 from quivers.qiec.axes import product_components
 from quivers.targets.artifact import Export
-from . import _stack
+from . import _addresses, _stack
 from ._layout import Frame, aligned, input_frame
 from ._stack import jump
 
@@ -73,9 +75,11 @@ class Machine:
         self.imports = imports
         self.tape = None
         self.trace = False
+        self.return_ids = {}
         self.locals = _stack.LOCALS
         self.blocks = [_stack.pop()]
         self.origins = ["return"]
+        self.block_origins = [0]
         self.calls = {}
         self.functions = {f.id: f for f in module.computations}
         self.handlers = {h.id: h for h in module.handlers}
@@ -100,6 +104,8 @@ class Machine:
         return self.transfer(dst, src, f"(i32.const {size})") if size else ""
 
     def width(self, ty: TypeExpr) -> int:
+        if ty in (t._CALL_ADDRESS, t._INSTANCE_ADDRESS, t._RETURN_ADDRESS):
+            return 8
         # Internal constructor references cannot cross the external frame ABI.
         if isinstance(ty, VariantType) or (
             isinstance(ty, TypeApplication) and ty.constructor in self.families
@@ -179,6 +185,7 @@ class Machine:
     def block(self, name: str, code: str = "") -> int:
         if len(self.blocks) >= 4096:
             raise TensorCompileError("residual control exceeds 4096 blocks")
+        self.block_origins.append(len(self.origins))
         self.origins.append(name)
         self.blocks.append(code)
         return len(self.blocks) - 1
@@ -249,6 +256,28 @@ class Machine:
             return self.construct(self.variant(v.label), (v.payload,), env, dst)
         if isinstance(v, t.VariantEmbed):
             return self.value(v.variant, env, dst)
+        if isinstance(v, t.TensorValue):
+            # Tensor slices are contiguous even when a row of booleans
+            # occupies fewer bytes than an aligned machine register.
+            (leaf,) = shape(ty).leaves
+            if not v.items or len(v.items) != leaf.shape[0]:
+                raise TensorCompileError(
+                    "tensor construction needs a fixed outer extent"
+                )
+            width = leaf.size // len(v.items)
+            start, size, code = self.pack(v.items, env)
+            if size != aligned(width) * len(v.items):
+                raise TensorCompileError("inconsistent tensor slice width")
+            if width == aligned(width):
+                return code + self.copy(dst, addr("regs", start), size)
+            return code + "".join(
+                self.copy(
+                    f"(i32.add {dst} (i32.const {i * width}))",
+                    addr("regs", start + i * aligned(width)),
+                    width,
+                )
+                for i in range(len(v.items))
+            )
         if isinstance(v, t.TupleValue):
             start, size, code = self.pack(v.items, env)
             return code + self.copy(dst, addr("regs", start), size)
@@ -301,6 +330,35 @@ class Machine:
                 ) from exc
         return self.calls[key]
 
+    def trace_label(self, key):
+        label = len(self.origins)
+        self.origins.append(str(key))
+        return label
+
+    def restored_clause(self, clause, env):
+        def component(tag, value):
+            return _addresses.frame(_addresses.COMPONENT, value, tag)
+
+        key = clause.key if isinstance(clause, DynamicAddressFrame) else clause.site
+        code = component(-3, f"(i64.const {self.trace_label(key)})")
+        if isinstance(clause, t.HandlerClauseAddress):
+            for part in clause.captured:
+                if isinstance(part, SiteId):
+                    code += component(-2, f"(i64.const {self.trace_label(part)})")
+                else:
+                    ptr = addr("regs", env[part.local])
+                    code += component(
+                        f"(i32.load {ptr})", f"(i64.load32_u offset=4 {ptr})"
+                    )
+        return code + component(0, "(i64.const 0)")
+
+    def return_address(self, handler):
+        if handler not in self.return_ids:
+            self.return_ids[handler] = len(self.origins)
+            self.origins.append(str(handler))
+        label = self.return_ids[handler]
+        return -7 - label, _addresses.next_serial(f"return_{label}")
+
     def handle(self, c: t.Handle, env: Env) -> str:
         h = Evaluator._instantiate_handler_definition(
             self.handlers[c.handler], c.static_arguments
@@ -320,10 +378,20 @@ class Machine:
         ret = 0
         if h.return_clause is not None:
             rc = h.return_clause
+            marker = ""
+            if self.trace and _return_observes_address(h):
+                label, serial = self.return_address(h.id)
+                at = addr("regs", self.reserve(8))
+                # Number the installation once. Its return clause can run
+                # repeatedly on different copies of the same continuation.
+                args += f"(i64.store {at} {serial})"
+                marker = _addresses.frame(
+                    _addresses.RESTORED, f"(i64.load {at})", label
+                )
             slot, unpack = self.params((rc.binder,))
             ret = self.block(
                 h.name + ".return",
-                unpack + jump(self.term(rc.body, slots | slot, h.output_type)),
+                marker + unpack + jump(self.term(rc.body, slots | slot, h.output_type)),
             )
         for clause in h.clauses:
             if clause.body is None:
@@ -404,8 +472,14 @@ class Machine:
             + f"(i64.store {addr('regs', idx)} (i64.add (i64.load {addr('regs', idx)}) (i64.const 1)))"
             + jump(check),
         )
+        marker = ""
+        if self.trace:
+            marker = _addresses.frame(
+                _addresses.LOOP if isinstance(c, t.Loop) else _addresses.TRAVERSE,
+                f"(i64.load {addr('regs', idx)})",
+            )
         self.blocks[check] = (
-            f"(if (i64.lt_s (i64.load {addr('regs', idx)}) (i64.load {addr('regs', limit)})) (then {_stack.push(step, move=self.transfer)} {jump(body)}))"
+            f"(if (i64.lt_s (i64.load {addr('regs', idx)}) (i64.load {addr('regs', limit)})) (then {_stack.push(step, move=self.transfer)} {marker} {jump(body)}))"
             + self.copy(addr("mail"), addr("regs", result), self.width(c.result_type))
             + jump(0)
         )
@@ -452,7 +526,54 @@ class Machine:
                 self.value(c.condition, env, cond)
                 + f"(if (i32.load8_u {cond}) (then {jump(self.term(c.then, env, ty))}) (else {jump(self.term(c.otherwise, env, ty))}))"
             )
+        if isinstance(c, (t.CallAddress, t.InstanceAddress, t.HandlerReturnAddress)):
+            if not self.trace:
+                return "(i64.store (local.get $mail) (i64.const 0))" + jump(0)
+            if isinstance(c, t.CallAddress):
+                label = len(self.origins)
+                self.origins.append(self.functions[c.callee].name)
+                serial = _addresses.next_serial("calls")
+            elif isinstance(c, t.InstanceAddress):
+                label, serial = _addresses.INSTANCE, _addresses.next_serial("instances")
+            else:
+                label, serial = self.return_address(c.handler)
+            return f"""(i32.store (local.get $mail) (i32.const {label}))
+                    (i32.store offset=4 (local.get $mail) (i32.wrap_i64 {serial}))""" + jump(
+                0
+            )
+        if isinstance(c, t.WithTraceAddresses):
+            markers = ""
+            if self.trace:
+                markers += _addresses.frame(_addresses.BOUNDARY, "(i64.const 0)")
+                for clause in c.clauses:
+                    markers += self.restored_clause(clause, env)
+                if c.resumptions:
+                    markers += _stack.restored_shots(
+                        c.resumptions, self.spec.trace_capacity
+                    )
+                for binding in c.addresses:
+                    at = addr("regs", env[binding.local])
+                    markers += _addresses.frame(
+                        _addresses.RESTORED,
+                        f"(i64.load32_u offset=4 {at})",
+                        f"(i32.load {at})",
+                    )
+            return markers + jump(self.term(c.body, env, ty))
         if isinstance(c, t.Call):
+            if self.trace:
+                # Inlining an ordinary call would lose an activation ordinal.
+                args, _ = self.arguments(c.arguments, env)
+                pc = self.call(self.functions[c.callee], c.static_arguments)
+                return (
+                    args
+                    + _addresses.frame(
+                        _addresses.CALL,
+                        _addresses.next_serial("calls"),
+                        self.block_origins[pc],
+                        site=self.trace_label(c.origin.site_id()),
+                    )
+                    + jump(pc)
+                )
             try:
                 return self.region(c, env, ty, addr("mail")) + jump(0)
             except TensorCompileError:
@@ -470,7 +591,9 @@ class Machine:
             pc = self.block(
                 f"{r.effect.name} at {r.origin.origin.module}:{r.origin.origin.line}"
             )
-            self.requests.append((pc, self.instance(r.instance), r.operation))
+            self.requests.append(
+                (pc, self.instance(r.instance), r.operation, r.origin.static_site)
+            )
             return args + jump(pc)
         if isinstance(c, t.Resume):
             code, _ = self.arguments((c.value,), env)
@@ -492,7 +615,14 @@ class Machine:
                 0, -self.instance(c.instance), move=self.transfer
             ) + jump(self.term(c.body, env, ty))
         if isinstance(c, t.NewInstance):
-            return jump(self.term(c.body, env, ty))
+            marker = (
+                _addresses.frame(
+                    _addresses.INSTANCE, _addresses.next_serial("instances")
+                )
+                if self.trace
+                else ""
+            )
+            return marker + jump(self.term(c.body, env, ty))
         if isinstance(c, (t.Loop, t.Traverse)):
             return self.loop(c, env)
         raise TensorCompileError(f"unsupported residual operation {c.tag}")
@@ -535,14 +665,23 @@ class Machine:
         self.blocks[0] = _stack.pop(self.transfer)
 
     def assemble(self, frame, result, start, init, collect=""):
-        for pc, ident, op in self.requests:
+        for pc, ident, op, site in self.requests:
+            trigger = (
+                _addresses.frame(
+                    _addresses.CLAUSE, f"(i64.const {self.trace_label(site)})"
+                )
+                if self.trace
+                else ""
+            )
             cases = "".join(
-                f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade, move=self.transfer, trace=self.trace)}))"
+                f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade, move=self.transfer, trace=self.trace, marker=trigger if grade is ResumptionGrade.LINEAR else '')}))"
                 for inst, operation, table, target, grade in self.clauses
                 if inst == ident and op == operation
             )
             if not cases:
-                raise TensorCompileError(f"unhandled request {self.origins[pc]}")
+                raise TensorCompileError(
+                    f"unhandled request {self.origins[self.block_origins[pc]]}"
+                )
             self.blocks[pc] = _stack.perform(ident, cases, trace=self.trace)
         total = aligned(self.regs + self.mail + self.work + self.spec.stack_bytes)
         commit = copy(addr("out"), addr("mail"), result.size)

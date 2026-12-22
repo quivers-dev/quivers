@@ -14,7 +14,7 @@ from quivers.qiec.loops import _value_type
 from quivers.qiec.numbers import static_shape, number_kind
 from quivers.qiec.types import REAL
 from quivers.targets._laws import Scoring
-from . import _stack
+from . import _addresses, _stack
 from ._runtime import Machine, addr, copy
 from ._layout import Frame, aligned
 from ._kernels import I, broadcast, loop, stride
@@ -44,8 +44,19 @@ class Particle(Machine):
     def event(self, r, name, value):
         if not self.trace:
             return "(local.set $count (i32.add (local.get $count) (i32.const 1)))"
+        _, declared, _ = r.origin.dynamic_key()
         self.events.append(
             dict(
+                prefix=[
+                    dict(scope=k, key=v)
+                    for k, v in declared
+                    if r.origin.parents or k != "handler-clause"
+                ],
+                suffix=[
+                    dict(scope=k, key=v)
+                    for k, v in declared
+                    if not r.origin.parents and k == "handler-clause"
+                ],
                 label=name,
                 provenance=r.origin.to_data(),
                 module=r.origin.origin.module,
@@ -57,6 +68,7 @@ class Particle(Machine):
         ptr = "(local.get $events)"
         return f"""
           (if (i32.ge_u {n} (i32.const {self.spec.trace_capacity})) (then (return (i32.const 16))))
+          {_addresses.record(self.spec.address_capacity)}
           (i64.store {offset(ptr, n)} (i64.const {len(self.events)}))
           (f64.store {offset(addr("events", 8 * self.spec.trace_capacity), n)} {value})
           (i64.store {offset(addr("events", 16 * self.spec.trace_capacity), n)} (i64.extend_i32_u (local.get $shot)))
@@ -294,6 +306,14 @@ def particles(driver):
                     ("paths",),
                     _Expr("parameter", (spec.trace_capacity, 2), kind="integer"),
                 ),
+                (
+                    ("address_ends",),
+                    _Expr("parameter", (spec.trace_capacity,), kind="integer"),
+                ),
+                (
+                    ("addresses",),
+                    _Expr("parameter", (spec.address_capacity, 2), kind="integer"),
+                ),
             ]
         )
     else:
@@ -324,6 +344,8 @@ def particles(driver):
     space = aligned(workspace + space)
     pre = "(local.set $seed (i64.load (local.get $out)))"
     if trace:
+        for local, field in (("bounds", "address_ends"), ("addresses", "addresses")):
+            pre += f"(local.set ${local} (i32.sub (local.get $out) (i32.const {base - src_offset(answers, field)})))"
         pre += f"(local.set $events (i32.sub (local.get $out) (i32.const {base - src_offset(answers, 'sites')})))"
         pre += f"(local.set $row (i32.sub (local.get $out) (i32.const {base - src_offset(answers, 'paths')})))"
     post = f"""
@@ -336,7 +358,9 @@ def particles(driver):
             pre + body + post,
             _stack.LOCALS
             + (
-                "(local $outside i32)(local $shot i32)(local $paths i32)(local $row i32)"
+                "".join(f"(local $return_{i} i32)" for i in machine.return_ids.values())
+                + _addresses.LOCALS
+                + "(local $outside i32)(local $shot i32)(local $paths i32)(local $row i32)"
                 if trace
                 else ""
             )

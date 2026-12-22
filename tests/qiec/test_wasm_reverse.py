@@ -216,3 +216,26 @@ for (const n of [0n,1n,2n,1n]) {
 }
 """,
     )
+
+
+def test_repeated_tensor_slices():
+    program = loads("""
+export define pairs(x : Real, y : Real) : Real[Fin 2, Fin 2] !{} =
+    return [[x, y], [x, x]]
+
+export define flags(x : Bool, y : Bool) : Bool[Fin 2, Fin 3] !{} =
+    return [[x,y,x], [y,y,x]]
+""")
+    e = Engine(
+        program.compile_wasm(
+            [Export("pairs", mode="vjp"), Export("flags", mode="runtime")]
+        )
+    )
+    out = e.call("pairs", dict(x=3.0, y=4.0, cotangent=[[1.0, 2.0], [3.0, 4.0]]))
+    assert isinstance(out, dict)
+    assert out["value"].tolist() == [[3.0, 4.0], [3.0, 3.0]]
+    assert out["gradient"]["x"] == 8
+    assert out["gradient"]["y"] == 2
+    flags = e.call("flags", dict(x=True, y=False))
+    assert isinstance(flags, torch.Tensor)
+    assert flags.tolist() == [[True, False, True], [False, False, True]]

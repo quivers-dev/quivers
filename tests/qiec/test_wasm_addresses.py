@@ -120,3 +120,119 @@ trace.paths.data[0]=1n
 assert.throws(()=>event(0),/Cyclic/)
 """,
         )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
+def test_dynamic_paths_match_native_before_and_after_discharge(tmp_path):
+    import json
+    from quivers.qiec import discharge_module
+    from tests.qiec.test_discharge import (
+        _module,
+        _ADDRESS_SOURCE,
+        _CLAUSE_SOURCE,
+        _INLINED_ADDRESS_SOURCE,
+        _RETURN_ADDRESS_SOURCE,
+        _CAPTURED_CALL_SOURCE,
+        _request_addresses,
+    )
+
+    src = (
+        _ADDRESS_SOURCE
+        + _CLAUSE_SOURCE
+        + _INLINED_ADDRESS_SOURCE
+        + _RETURN_ADDRESS_SOURCE
+        + _CAPTURED_CALL_SOURCE
+    )
+    names = (
+        "report_twice",
+        "report_nested",
+        "report_through_call",
+        "return_subject",
+        "return_shots_subject",
+        "local_subject",
+        "scoped_shots",
+        "scoped_bound_parent",
+        "scoped_tail_parent",
+        "mixed_local_parent",
+        "retained_local_parent",
+        "report_captured",
+        "report_tail",
+        "report_cycle",
+        "report_lexical_cycle",
+        "capture_within",
+    )
+    for name in names:
+        effect, handler, ty = (
+            ("random", "draw", "Real")
+            if name == "scoped_shots"
+            else ("score", "accumulate", "Real * LogWeight")
+        )
+        src += f"""
+define browser_{name}(x : Real) : Real !{{{effect}}} =
+    {name}(x)
+
+define native_{name}(x : Real) : {ty} !{{}} =
+    handle {effect} with {handler} in
+        {name}(x)
+"""
+    module = _module(src)
+    expected = {
+        name: _request_addresses(module, "native_" + name, 1.0) for name in names
+    }
+    (tmp_path / "native.json").write_text(json.dumps(expected))
+    for target in (module, discharge_module(module).module):
+        artifact = compile_wasm(
+            target,
+            [Export("browser_" + name, alias=name, mode="trace") for name in names],
+        )
+        artifact.write(tmp_path / "model.wasm")
+        subprocess.run(
+            ["node", "--input-type=module"],
+            cwd=tmp_path,
+            check=True,
+            text=True,
+            input="""
+import {instantiate} from "./model.mjs"
+import fs from "node:fs"
+import assert from "node:assert/strict"
+const api=await instantiate(fs.readFileSync("model.wasm"))
+const expected=JSON.parse(fs.readFileSync("native.json"))
+for (const [name,addresses] of Object.entries(expected)) {
+  const trace=api.bind(name)({x:1,seed:17n})
+  const actual=Array.from({length:Number(trace.count)},(_,i)=>{
+    const e=api.traceEvent(name,trace,i)
+    return [e.staticSite,e.dynamicPath.map(f=>[f.scope,f.key]),e.resumptionPath]
+  })
+  console.log(name)
+  assert.deepEqual(actual,addresses)
+  trace.address_ends.data[0]=-1n
+  assert.throws(()=>api.traceEvent(name,trace,0),RangeError)
+}
+""",
+        )
+
+
+def test_nested_iteration_path_and_capacity():
+    from tests.qiec.test_stacked_occurrences import _GRID
+
+    engine = Engine(
+        compile_wasm(
+            _checked(_GRID),
+            [
+                Export("grid", mode="trace", address_capacity=24),
+                Export("grid", alias="short", mode="trace", address_capacity=23),
+            ],
+        )
+    )
+    args = dict(uss=[[0.0] * 3] * 2, seed=17)
+    engine.call("short", args, failure=16)
+    result = engine.call("grid", args)
+    assert isinstance(result, dict)
+    assert result["address_ends"][:7].tolist() == [4, 8, 12, 16, 20, 24, 24]
+    origins = engine.entries["grid"]["instructions"]
+    for i in range(6):
+        outer, inner = divmod(i, 3)
+        call, loop, row, top = result["addresses"][4 * i : 4 * i + 4].tolist()
+        assert top == [-5, outer] and loop == [-5, inner]
+        assert (origins[row[0]], row[1]) == ("row", 1 + 4 * outer)
+        assert (origins[call[0]], call[1]) == ("inner_step", 2 + 4 * outer + inner)

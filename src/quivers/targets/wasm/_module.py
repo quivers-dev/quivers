@@ -194,6 +194,14 @@ def compile_wasm(
         ):
             raise TensorCompileError("expected aligned tape_bytes >= 8")
         if (
+            type(spec.address_capacity) is not int
+            or not 0 < spec.address_capacity <= MAX_BYTES // 16
+            or (spec.address_capacity != 4096 and spec.mode != "trace")
+        ):
+            raise TensorCompileError(
+                "address_capacity must be positive and applies only to trace"
+            )
+        if (
             type(spec.trace_capacity) is not int
             or not 0 < spec.trace_capacity <= 0xFFFFFFFF
             or (spec.trace_capacity != 256 and spec.mode != "trace")
@@ -292,6 +300,7 @@ def compile_wasm(
                 spec.steps,
                 spec.leapfrog_steps,
                 spec.trace_capacity,
+                spec.address_capacity,
                 spec.tape_bytes,
                 spec.unconstrained,
                 spec.warmup,

@@ -43,7 +43,11 @@ def pop(move=transfer, *, trace=False) -> str:
     if trace:
         # A path boundary and a clause both return to the dispatcher. Their
         # unused return PC stores the path to reinstate on leaving the frame.
-        restore = """(if (i32.lt_s (i32.load offset=12 (local.get $sp)) (i32.const 0))
+        restore = """
+        (if (i32.lt_s (i32.load offset=12 (local.get $sp)) (i32.const -2))
+          (then (local.set $sp (i32.add (local.get $sp) (i32.const 32)))
+                (local.set $pc (i32.const 0)) (br $dispatch)))
+        (if (i32.lt_s (i32.load offset=12 (local.get $sp)) (i32.const 0))
           (then
             (local.set $shot (local.get $pc))
             (local.set $pc (i32.const 0))
@@ -67,7 +71,12 @@ def pop(move=transfer, *, trace=False) -> str:
 
 
 def capture(
-    pc: int, grade: ResumptionGrade | ResumptionInterval, *, move=transfer, trace=False
+    pc: int,
+    grade: ResumptionGrade | ResumptionInterval,
+    *,
+    move=transfer,
+    trace=False,
+    marker="",
 ) -> str:
     if isinstance(grade, ResumptionInterval):
         lo, hi = grade.minimum, grade.maximum
@@ -104,7 +113,7 @@ def capture(
     (i32.store offset=24 (local.get $sp) (i32.const 0))
     {tag}
     {move("(local.get $regs)", "(i32.add (local.get $fp) (i32.const 32))", "(local.get $size)")}
-    {jump(pc)}"""
+    {marker}{jump(pc)}"""
 
 
 def perform(instance: int, dispatch: str, *, trace=False) -> str:
@@ -114,7 +123,7 @@ def perform(instance: int, dispatch: str, *, trace=False) -> str:
     {"(local.set $outside (local.get $shot))" if trace else ""}
     (loop $find
       (if (i32.eq (local.get $fp) (local.get $end)) (then (return (i32.const 8))))
-      {"(if (i32.lt_s (i32.load offset=12 (local.get $fp)) (i32.const 0)) (then (local.set $outside (i32.load offset=4 (local.get $fp)))))" if trace else ""}
+      {"(if (i32.lt_u (i32.add (i32.load offset=12 (local.get $fp)) (i32.const 2)) (i32.const 2)) (then (local.set $outside (i32.load offset=4 (local.get $fp)))))" if trace else ""}
       (if (i32.eq (i32.load offset=8 (local.get $fp)) (i32.const {-instance}))
           (then (local.set $skip (i32.add (local.get $skip) (i32.const 1)))))
       (if (i32.eq (i32.load offset=8 (local.get $fp)) (i32.const {instance}))
@@ -125,13 +134,8 @@ def perform(instance: int, dispatch: str, *, trace=False) -> str:
       (br $find))"""
 
 
-def _path_boundary(capacity):
-    """Save the surrounding path before reinstalling a captured stack.
-
-    Path indices point into immutable rows staged alongside the events.
-    A copy of a segment can thus keep all its indices without relocation.
-    """
-    return f"""
+def _save_path():
+    return """
     (if (i32.lt_u (i32.sub (local.get $sp) (local.get $base)) (i32.const 32))
         (then (return (i32.const 7))))
     (local.set $sp (i32.sub (local.get $sp) (i32.const 32)))
@@ -139,14 +143,38 @@ def _path_boundary(capacity):
     (i32.store offset=4 (local.get $sp) (local.get $shot))
     (i32.store offset=8 (local.get $sp) (i32.const 0))
     (i32.store offset=12 (local.get $sp) (i32.const -2))
-    (local.set $shot (i32.shr_u (i32.load offset=28 (local.get $fp)) (i32.const 1)))
-    (if (i32.and (i32.load offset=28 (local.get $fp)) (i32.const 1))
-      (then
+    (i32.store offset=16 (local.get $sp) (i32.const 32))
+    """
+
+
+def _append_shot(capacity, ordinal):
+    return f"""
         (if (i32.ge_u (local.get $paths) (i32.const {capacity})) (then (return (i32.const 16))))
         (i64.store (local.get $row) (i64.extend_i32_u (local.get $shot)))
-        (i64.store offset=8 (local.get $row) (i64.extend_i32_u (i32.load offset=24 (local.get $fp))))
+        (i64.store offset=8 (local.get $row) {ordinal})
         (local.set $row (i32.add (local.get $row) (i32.const 16)))
-        (local.set $shot (local.tee $paths (i32.add (local.get $paths) (i32.const 1))))))"""
+        (local.set $shot (local.tee $paths (i32.add (local.get $paths) (i32.const 1))))"""
+
+
+def restored_shots(ordinals, capacity):
+    """Reinstall the resumption path compiled by handler discharge."""
+    return _save_path() + "".join(
+        _append_shot(capacity, f"(i64.const {i})") for i in ordinals
+    )
+
+
+def _path_boundary(capacity):
+    """Restore the captured path, adding an ordinal for multi-shot clauses."""
+    ordinal = "(i64.extend_i32_u (i32.load offset=24 (local.get $fp)))"
+    return (
+        _save_path()
+        + f"""
+    (i32.store offset=16 (local.get $sp)
+      (i32.sub (i32.add (local.get $fp) (i32.load (local.get $fp))) (local.get $sp)))
+    (local.set $shot (i32.shr_u (i32.load offset=28 (local.get $fp)) (i32.const 1)))
+    (if (i32.and (i32.load offset=28 (local.get $fp)) (i32.const 1))
+      (then {_append_shot(capacity, ordinal)}))"""
+    )
 
 
 def resume(update: str, *, move=transfer, capacity=0) -> str:

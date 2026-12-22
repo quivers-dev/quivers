@@ -38,6 +38,8 @@ class Export:
     warmup, max_tree_depth, target_accept
         Discarded adaptation iterations, doubling limit and target acceptance
         probability for NUTS. Set warmup to zero to fix the step size.
+    address_capacity
+        Maximum number of dynamic path components across all recorded events.
     tape_bytes
         Storage limit for the reverse sweep through residual control.
     fuel, stack_bytes
@@ -59,6 +61,7 @@ class Export:
     warmup: int = 0
     max_tree_depth: int = 10
     target_accept: float = 0.8
+    address_capacity: int = 4096
 
 
 @dataclass(frozen=True, slots=True)

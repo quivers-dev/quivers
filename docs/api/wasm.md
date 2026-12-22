@@ -291,14 +291,19 @@ three events, counting the score.
 For path `i`, replay `paths.seeds.data[i]` with the same inputs. For instance,
 to inspect the first occurrence of a draw or score, call
 `trial.traceEvent("event", event, 0)`. Each event has a label, a value, a
-source location, a static site identifier and a resumption path.
+source location, a static site identifier, a dynamic path and a resumption path.
+The last three fields identify a request in the native evaluator. For instance,
+if a fold calls `step` once per iteration, a draw in the second iteration may have
+`dynamicPath` equal to `[{scope:"loop", key:1}, {scope:"call", key:"step#2"}]`.
+The loop index starts at zero. The call ordinal starts at one and counts all
+ordinary calls in the run. The path can also contain a traversal index,
+a local instance, a handler return or an operation clause.
 
 Suppose a handler resumes twice and each resumption reaches the same draw.
 The two events have the same `staticSite`. Their `resumptionPath` fields are
 `[0]` and `[1]`. Under a second such handler the path `[1, 0]` identifies the
-first inner resumption of the second outer resumption. Ordinary repeated calls
-to the same site may still have identical paths. Use the event index to
-distinguish successive visits.
+first inner resumption of the second outer resumption. Scalar entries of a single
+plated draw share the request address. Their order within the draw is row-major.
 
 At the frame boundary, `sites` indexes the manifest's event table from one,
 `events` holds the scalar values and `shots` indexes the rows of `paths` from
@@ -306,7 +311,12 @@ one. Zero denotes the empty path. Each row holds a parent index and the
 zero-based ordinal of a resumption. The loader follows the parents and
 appends any ordinals the compiler recorded when discharging handlers.
 The first `count` events are valid. The default `trace_capacity` allows 256
-scalar events and 256 resumption nodes. Exceeding either limit fails the call.
+scalar events and 256 resumption nodes. The cumulative ends in `address_ends`
+delimit slices of `addresses`. In those slices, the innermost frame comes first.
+The loader resolves names against the instruction table and combines the live
+frames with the site's declared provenance. The default `address_capacity`
+allows 4,096 pairs across all events, including the components of clause keys.
+Exceeding any of these limits fails the call.
 
 ### Differentiating a numerical computation
 
@@ -351,8 +361,8 @@ and Score instances under data-dependent control. A scalar real QVR distribution
 scalar real or positive parameters and no static binders can provide its own
 `sample` and `log_density` members if their bodies compile.
 
-The browser needs a precompiled module. Arbitrary Python providers, full native
-trace addresses, dense mass matrices and windowed adaptation are outside this interface. Compilation fails
+The browser needs a precompiled module. Arbitrary Python providers, dense mass
+matrices and windowed adaptation are outside this interface. Compilation fails
 if any requested entry cannot be implemented. There is no Python fallback in the browser.
 
 Use finite inputs and intermediate scores. Wasm reductions add terms in index order.
