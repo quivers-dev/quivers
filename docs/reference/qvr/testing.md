@@ -48,10 +48,11 @@ test runner:
 | `(a, b)`, `[a, b]` | a tuple, or the entries of a tensor |
 | `name` | a `let` binding or a property's variable, else a constructor without fields |
 | `f(args)` | a run of the computation or program `f`, or the constructor `f` applied to its fields |
+| `f[S, ...](args)` | the same, with `f`'s static binders instantiated in order: a computation's or program's, or for a constructor its family's parameters and then its own binders |
 
 A call runs the named computation of the module on the reference machine. Arguments are positional
 or named by the parameter (`prior=1/4`); a named argument whose name is a static binder of the
-computation instantiates it (`length(A=Int, xs=...)`). Each argument is checked against the type of
+computation instantiates it (`length(A=Int, xs=...)`). Static arguments may instead be given in brackets, in the order of the binders, as in the module's code (`length[Int](xs)`). A constructor's static binders, its family's parameters and then its own, are solved as the checker solves them: from the type the value is passed at, and from any given in brackets, so `Just[Int](5)` needs no type from its context and `Read(t)` of a constructor `Read[a : Ty] : Term -> Reading(a)` is built at the index its parameter fixes. Each argument is checked against the type of
 the parameter it is passed to, which is how an integer literal becomes a `Real` and how a
 constructor of a family with parameters gets its type. A constructor applied to fields builds a
 value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. A

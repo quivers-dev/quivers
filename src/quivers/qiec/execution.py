@@ -1804,6 +1804,46 @@ def parse_static_arguments(
     return tuple(argument for argument in parsed if argument is not None)
 
 
+def parse_static_argument(
+    module: QiecModule,
+    binder: TypeBinder | IndexBinder | EffectBinder,
+    text: str,
+) -> StaticArgument:
+    """Parse one closed static term at a binder's sort.
+
+    The term is read as `parse_static_arguments` reads the term of one
+    ``NAME=TERM`` assignment, for a binder of any telescope: a
+    computation's, or a family's type constructor's.
+
+    Parameters
+    ----------
+    module
+        The module whose families and effects the term may name.
+    binder
+        The binder fixing whether a type, index, or effect is expected.
+    text
+        The term's source.
+
+    Returns
+    -------
+    StaticArgument
+        The parsed type, index term, or effect application.
+
+    Raises
+    ------
+    ExecutionFailure
+        With code ``qiec-run-static`` if the term does not parse at the
+        binder's sort.
+    """
+    try:
+        return _parse_static(module, binder, text)
+    except (TypeError, ValueError) as error:
+        _fail(
+            "qiec-run-static",
+            f"invalid static argument {text!r} for {binder.name!r}: {error}",
+        )
+
+
 class HoleRun(QiecModel):
     """What continuing an indeterminate run needs.
 
@@ -3727,6 +3767,7 @@ __all__ = [
     "TraceObserver",
     "available_runtime_providers",
     "load_runtime_configuration",
+    "parse_static_argument",
     "parse_static_arguments",
     "parse_static_assignments",
     "register_runtime_provider",

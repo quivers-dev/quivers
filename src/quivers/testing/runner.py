@@ -57,8 +57,12 @@ from quivers.dsl.ast_nodes.let_expressions import (
 )
 from quivers.dsl.ast_nodes.qiec import (
     QiecComputationDecl,
+    QiecConstructorValue,
     QiecEffectRow,
+    QiecIndexApplication,
+    QiecIndexName,
     QiecReturnComputation,
+    QiecTypeApplication,
     QiecTypeName,
     QiecValueParameter,
 )
@@ -1384,8 +1388,9 @@ def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
     ```` ```qvr example ```` fence, is outside the code the module system
     resolves, so its names are resolved here, in the scope of the module it
     tests: an imported or opened name reaches its flat name through the
-    import, as it would in the module's code. A name the example binds with
-    ``let`` stays the example's own.
+    import, as it would in the module's code, whether it is called, applied
+    to static arguments in brackets, or among those arguments as a type or
+    an index. A name the example binds with ``let`` stays the example's own.
 
     Parameters
     ----------
@@ -1413,6 +1418,14 @@ def _resolved_example(test: TestDecl, resolve: NameResolver) -> TestDecl:
         if isinstance(node, LetExprCall):
             resolved = resolve(node.func, node.line, node.col)
             node = node if resolved is None else node.with_(func=resolved)
+        if isinstance(node, QiecTypeName | QiecIndexName):
+            resolved = resolve(node.name, node.line, node.col)
+            node = node if resolved is None else node.with_(name=resolved)
+        if isinstance(
+            node, QiecConstructorValue | QiecTypeApplication | QiecIndexApplication
+        ):
+            resolved = resolve(node.constructor, node.line, node.col)
+            node = node if resolved is None else node.with_(constructor=resolved)
         changes: dict[str, dx.Model | tuple[dx.Model, ...]] = {}
         for name in type(node).__field_specs__:
             value = getattr(node, name)
