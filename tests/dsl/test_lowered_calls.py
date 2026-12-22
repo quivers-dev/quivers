@@ -956,15 +956,46 @@ export caller
 """
 
 
-def test_a_template_making_a_refused_call_is_refused_at_the_call() -> None:
-    with pytest.raises(CompileError) as raised:
-        loads(RECURSIVE_TEMPLATE)
-    message = str(raised.value)
+def test_a_program_drawing_a_template_with_a_refused_call_runs_checked() -> None:
+    # as a program that writes the call itself does: it runs on the
+    # reference machine and keeps the reason at the call for a fit
+    program = loads(RECURSIVE_TEMPLATE).morphism
+    assert isinstance(program, CheckedProgram)
+    message = str(program.refusal)
     line = RECURSIVE_TEMPLATE.splitlines().index("    let k <- triangle(3)") + 1
     assert message.startswith(f"line {line}, col 4: program 'part' cannot be fit")
     assert "reaches a recursive call (`triangle` -> `triangle`)" in message
     assert "a$k" not in message
     assert "triangle(3)" in RECURSIVE_TEMPLATE.splitlines()[line - 1]
+
+
+DRAWN_PURE_CALL = """
+define scale() : Real !{} =
+    return 2.0
+
+object Row : FinSet 4
+
+program inner : Row -> Row
+    let s <- scale()
+    let x : Row <- sample Uniform(low=0.0, high=s)
+    return x
+
+program outer : Row -> Row
+    let m <- program inner()
+    return m
+
+export outer
+"""
+
+
+def test_a_program_drawing_a_program_with_a_pure_call_is_fit() -> None:
+    # the drawn body's call is lowered as compiling `inner` lowers it
+    program = loads(DRAWN_PURE_CALL).morphism
+    assert isinstance(program, MonadicProgram)
+    joint = program.log_joint(
+        torch.zeros(1, 1), {"m": torch.tensor([0.25, 0.5, 1.0, 1.5], dtype=_F64)}
+    )
+    assert float(joint.sum()) == pytest.approx(4 * math.log(0.5), rel=1e-12)
 
 
 SCALAR_PARAMETER = """
