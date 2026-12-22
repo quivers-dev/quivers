@@ -865,7 +865,50 @@ def describe_data(
             f"slot {position} of item constructor {constructor.name!r}",
             (constructor.line, constructor.col),
         )
-    return type_patterns(deduction.with_(data=tuple(describer.described.values())))
+    return type_patterns(
+        deduction.with_(data=tuple(describer.described.values())),
+        _refined_atoms(statements, deduction),
+    )
+
+
+def _refined_atoms(
+    statements: tuple[Statement, ...], deduction: DeductionDecl
+) -> frozenset[str]:
+    """The atoms and binders a deduction takes from the deductions it refines.
+
+    A refinement writes its base's vocabulary as well as its own: a lexical
+    category of ``Agree refines CCG`` may name ``S``, an atom of ``CCG``.
+    Lexicon expansion merges the base later; the chain is followed here
+    through the flat program's deductions, stopping where it repeats, since
+    expansion reports a cycle with its own diagnostic.
+
+    Parameters
+    ----------
+    statements : tuple[Statement, ...]
+        The flat program's statements.
+    deduction : DeductionDecl
+        The deduction.
+
+    Returns
+    -------
+    frozenset[str]
+        The atoms and binders of every deduction on its ``refines`` chain,
+        empty when it refines none or the chain names no deduction.
+    """
+    deductions = {
+        statement.name: statement
+        for statement in statements
+        if isinstance(statement, DeductionDecl)
+    }
+    inherited: set[str] = set()
+    seen = {deduction.name}
+    base = deductions.get(deduction.refines) if deduction.refines else None
+    while base is not None and base.name not in seen:
+        seen.add(base.name)
+        inherited.update(base.atoms)
+        inherited.update(base.binders)
+        base = deductions.get(base.refines) if base.refines else None
+    return frozenset(inherited)
 
 
 def data_constructors(
@@ -1048,9 +1091,13 @@ class _Typing:
     ----------
     deduction : DeductionDecl
         The deduction, with its data described.
+    inherited : frozenset[str]
+        The atoms and binders it takes from the deductions it refines.
     """
 
-    def __init__(self, deduction: DeductionDecl) -> None:
+    def __init__(
+        self, deduction: DeductionDecl, inherited: frozenset[str] = frozenset()
+    ) -> None:
         self.deduction = deduction
         self.types = {data.key: data for data in deduction.data}
         self.home = split_module(deduction.name)[0]
@@ -1075,7 +1122,7 @@ class _Typing:
             for constructor in deduction.item_constructors
         }
         self.declared = frozenset(self.items)
-        self.atoms = frozenset((*deduction.atoms, *deduction.binders))
+        self.atoms = frozenset((*deduction.atoms, *deduction.binders, *inherited))
         # The bare labels an open reads as imported constructors, by the
         # module that writes them.
         self.opened: dict[tuple[str | None, str], str] = {
@@ -2066,13 +2113,18 @@ def _resolved_slots(typing: _Typing) -> tuple[DeductionDataSlot, ...]:
     )
 
 
-def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
+def type_patterns(
+    deduction: DeductionDecl, inherited: frozenset[str] = frozenset()
+) -> DeductionDecl:
     """Fix which slots hold data and spell data constructors by their labels.
 
     Parameters
     ----------
     deduction : DeductionDecl
         A deduction whose data types `describe_data` has described.
+    inherited : frozenset[str]
+        The atoms and binders it takes from the deductions it refines,
+        which its patterns may write beside its own.
 
     Returns
     -------
@@ -2089,7 +2141,7 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
         applied at the wrong arity or names no constructor of the type its
         slot holds, or a constructor name is ambiguous between two types.
     """
-    typing = _Typing(deduction)
+    typing = _Typing(deduction, inherited)
     scopes = typing.solve()
     for structure in deduction.structure:
         for node in (*structure.operations, *structure.laws):
