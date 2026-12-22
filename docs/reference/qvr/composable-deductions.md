@@ -1248,6 +1248,15 @@ property it lacks. A class with more than 100,000 top decompositions (ways of wr
 as a template applied to argument classes) stops the run with a diagnostic naming the class and
 the limit, rather than enumerating it.
 
+Under an operation with both exchange and associativity, a class is a multiset of elements. A
+premise argument that can only be one element, such as `given(X)` in
+`take(X, with(given(X), R))`, is matched against each distinct element first. The rest of the
+class is built only for an element it matches. Once a variable fixes the element, as `X` does
+here, the match therefore costs the size of the class. When no variable fixes the element, it
+costs the size of the class for each element the argument matches, and each such element is a
+match of its own. A premise whose two arguments may both be several elements, such as
+`with(R1, R2)`, still enumerates every split of the multiset, up to the class limit.
+
 The laws add no derivation step, but a rule can still close a cycle through them: under exchange,
 `rule swap : s(fork(plain, a, b)) |- s(fork(plain, b, a))` derives its own premise's class. The
 cycle check compares conclusions with premises up to the laws, so such a deduction runs in

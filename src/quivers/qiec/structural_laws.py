@@ -839,6 +839,7 @@ class StructuralQuotient:
             tuple[Term, _Part, _Part],
             tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...],
         ] = {}
+        self._multisets: dict[Term, tuple[tuple[Term, ...], tuple[Term, ...]]] = {}
         self.largest_class = 0
         self._structures = self._recognize()
 
@@ -1125,8 +1126,18 @@ class StructuralQuotient:
             ]
         leaves = self._leaves(operation, image[1])
         if structure.commutativity is None:
+            cuts = range(1, len(leaves))
+            if "leaf" in (first, second):
+                # A leaf part admits only the cut that leaves it one leaf.
+                cuts = [
+                    index
+                    for index in dict.fromkeys((1, len(leaves) - 1))
+                    if 0 < index < len(leaves)
+                    and (first != "leaf" or index == 1)
+                    and (second != "leaf" or index == len(leaves) - 1)
+                ]
             splits: list[tuple[list[Term], list[Term]]] = [
-                (leaves[:index], leaves[index:]) for index in range(1, len(leaves))
+                (leaves[:index], leaves[index:]) for index in cuts
             ]
         else:
             leaves.sort(key=self.order_key)
@@ -1720,6 +1731,7 @@ class StructuralQuotient:
         witnesses: tuple[_Witness | None, ...],
         *,
         canonical_variables: bool,
+        peers: Mapping[str, tuple[str, ...]] | None = None,
     ) -> Iterator[tuple[_Binding, tuple[_Witness | None, ...]]]:
         """Match the elements of an application from one index on.
 
@@ -1738,6 +1750,9 @@ class StructuralQuotient:
         canonical_variables : bool
             Whether a repeated variable must have equal canonical members,
             rather than equal values.
+        peers : Mapping of str to tuple of str, or None
+            For each hole, the other holes that stand for the same variable
+            (`_agrees`); None when holes are independent.
 
         Yields
         ------
@@ -1752,6 +1767,7 @@ class StructuralQuotient:
             term[index],
             binding,
             canonical_variables=canonical_variables,
+            peers=peers,
         ):
             yield from self._children(
                 pattern,
@@ -1760,6 +1776,7 @@ class StructuralQuotient:
                 index + 1,
                 (*witnesses, witness),
                 canonical_variables=canonical_variables,
+                peers=peers,
             )
 
     def _match(
@@ -1769,8 +1786,15 @@ class StructuralQuotient:
         binding: _Binding,
         *,
         canonical_variables: bool,
+        peers: Mapping[str, tuple[str, ...]] | None = None,
     ) -> Iterator[tuple[_Binding, _Witness | None]]:
         """Match a pattern against the class of a term with canonical subterms.
+
+        Under a commutative and associative operation, a pattern argument
+        that can only be one leaf is matched against each distinct leaf
+        before any decomposition is built (`_leaf_splits`), so a match
+        whose leaf is fixed by a bound variable costs the class's size,
+        not its size squared.
 
         Parameters
         ----------
@@ -1782,6 +1806,10 @@ class StructuralQuotient:
             Values bound so far; not modified.
         canonical_variables : bool
             Whether a repeated variable must have equal canonical members.
+        peers : Mapping of str to tuple of str, or None
+            For each hole, the other holes that stand for the same variable;
+            a hole is bound only to a value that agrees with theirs
+            (`_agrees`). None when holes are independent.
 
         Yields
         ------
@@ -1792,6 +1820,10 @@ class StructuralQuotient:
         if isinstance(pattern, PatternHole):
             found = binding.get(pattern.name)
             if found is None:
+                if peers is not None and not self._agrees(
+                    pattern.name, term, binding, peers
+                ):
+                    return
                 yield {**binding, pattern.name: term}, None
             elif (
                 self.canonical(erase(found)) == self.canonical(erase(term))
@@ -1807,6 +1839,7 @@ class StructuralQuotient:
                     term.content,
                     binding,
                     canonical_variables=canonical_variables,
+                    peers=peers,
                 ):
                     yield extended, ("occurrence", witness)
             elif pattern == erase(term):
@@ -1823,17 +1856,36 @@ class StructuralQuotient:
             if len(term) != len(pattern):
                 return
             for extended, witnesses in self._children(
-                pattern, term, binding, 0, (), canonical_variables=canonical_variables
+                pattern,
+                term,
+                binding,
+                0,
+                (),
+                canonical_variables=canonical_variables,
+                peers=peers,
             ):
                 yield extended, ("node", witnesses)
             return
         structure = self._structures.get(image[0])
         parts = None if structure is None else self._pattern_parts(structure, pattern)
-        candidates = (
-            self._ordered_members(term)
-            if structure is None or parts is None
-            else self._ordered_splits(structure, term, *parts)
-        )
+        if structure is None or parts is None:
+            candidates = self._ordered_members(term)
+        elif (
+            "leaf" in parts
+            and structure.associativity is not None
+            and structure.commutativity is not None
+        ):
+            candidates = self._leaf_splits(
+                structure,
+                term,
+                pattern,
+                parts,
+                binding,
+                canonical_variables=canonical_variables,
+                peers=peers,
+            )
+        else:
+            candidates = self._ordered_splits(structure, term, *parts)
         for decomposition, member in candidates:
             assert isinstance(member, tuple)
             if len(member) != len(pattern):
@@ -1845,8 +1897,185 @@ class StructuralQuotient:
                 0,
                 (),
                 canonical_variables=canonical_variables,
+                peers=peers,
             ):
                 yield extended, ("image", decomposition, witnesses)
+
+    def _agrees(
+        self,
+        hole: str,
+        value: Term,
+        binding: _Binding,
+        peers: Mapping[str, tuple[str, ...]],
+    ) -> bool:
+        """Whether a hole's value agrees with the bound holes of its variable.
+
+        Two occurrences of a variable agree when their values have equal
+        canonical members once their labels are erased, the test
+        `_distinct_matches` makes of a whole match. Making it as each hole
+        is bound prunes a match at its first disagreeing occurrence, and
+        it is a necessary condition, so no match is lost.
+
+        Parameters
+        ----------
+        hole : str
+            The hole being bound.
+        value : Term
+            Its value.
+        binding : dict
+            The holes bound so far.
+        peers : Mapping of str to tuple of str
+            For each hole, the other holes of its variable.
+
+        Returns
+        -------
+        bool
+            False when a bound hole of the same variable has a different
+            class.
+        """
+        others = [binding[other] for other in peers.get(hole, ()) if other in binding]
+        if not others:
+            return True
+        plain = self._plain(value)
+        return all(self._plain(other) == plain for other in others)
+
+    def _plain(self, value: Term) -> Term:
+        """The canonical member of a labelled value's class, labels erased.
+
+        Parameters
+        ----------
+        value : Term
+            A value bound to a hole of a labelled term.
+
+        Returns
+        -------
+        Term
+            ``canonical(erase(canonical(value)))``, as `_distinct_matches`
+            compares the occurrences of a variable.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If a class reached has more decompositions than the limit.
+        """
+        return self.canonical(erase(self.canonical(value)))
+
+    def _multiset(
+        self, structure: _Structure, term: Term
+    ) -> tuple[tuple[Term, ...], tuple[Term, ...]]:
+        """The sorted leaves of a commutative, associative class, and its distinct ones.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure, commutative and associative.
+        term : Term
+            An image of the operation with canonical arguments.
+
+        Returns
+        -------
+        tuple of tuple of Term and tuple of Term
+            The leaves in the canonical order, and each distinct leaf once
+            in that order.
+        """
+        found = self._multisets.get(term)
+        if found is None:
+            image = self.image(self.canonical(term))
+            assert image is not None and image[0] == structure.operation
+            leaves = self._leaves(structure.operation, image[1])
+            leaves.sort(key=self.order_key)
+            found = (tuple(leaves), tuple(dict.fromkeys(leaves)))
+            self._multisets[term] = found
+        return found
+
+    def _leaf_splits(
+        self,
+        structure: _Structure,
+        term: Term,
+        pattern: tuple[TermPattern, ...],
+        parts: tuple[_Part, _Part],
+        binding: _Binding,
+        *,
+        canonical_variables: bool,
+        peers: Mapping[str, tuple[str, ...]] | None,
+    ) -> tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]:
+        """The decompositions a pattern with a leaf part can match, ordered.
+
+        A pattern argument that cannot be an image of the operation matches
+        a single leaf. It is matched against each distinct leaf under the
+        binding so far, and the rest of the class is built only for a leaf
+        it matches. Matching under fewer bindings than the full match makes
+        is a necessary condition, so the decompositions skipped are exactly
+        ones the full match would refuse. The ones kept are those
+        `_ordered_splits` admits, in its order, so matches are found in
+        the same order.
+
+        The cost is one leaf match per distinct leaf plus the size of the
+        class per kept decomposition. A leaf whose key a bound variable
+        fixes keeps one decomposition, so the whole costs the class's size;
+        a leaf pattern whose variables are not yet bound keeps one per leaf
+        it matches, each of which is a match the caller receives.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure, commutative and associative.
+        term : Term
+            An image of the operation with canonical arguments.
+        pattern : tuple of TermPattern
+            The pattern, an image of the operation.
+        parts : tuple of _Part and _Part
+            What the pattern's two arguments admit; at least one is a leaf.
+        binding : dict
+            Values bound so far.
+        canonical_variables : bool
+            Whether a repeated variable must have equal canonical members.
+        peers : Mapping of str to tuple of str, or None
+            The holes of each variable (`_match`).
+
+        Returns
+        -------
+        tuple of tuple of decomposition and Term
+            Each decomposition kept with the member it builds, in the order
+            of the members.
+        """
+        operation = structure.operation
+        template, holes = self._templates[operation]
+        arguments = _template_arguments(template, pattern)
+        assert arguments is not None
+        side = 0 if parts[0] == "leaf" else 1
+        leaf_pattern = arguments[holes[side]]
+        other = parts[1 - side]
+        leaves, distinct = self._multiset(structure, term)
+        if other != "any" and (other == "leaf") != (len(leaves) == 2):
+            return ()
+        found: list[tuple[tuple[str, tuple[Term, ...]], Term]] = []
+        for leaf in distinct:
+            if (
+                next(
+                    self._match(
+                        leaf_pattern,
+                        leaf,
+                        binding,
+                        canonical_variables=canonical_variables,
+                        peers=peers,
+                    ),
+                    None,
+                )
+                is None
+            ):
+                continue
+            rest = list(leaves)
+            rest.remove(leaf)
+            self._tick()
+            remainder = self._nested(operation, rest)
+            # The rest of a sorted multiset is sorted, so it is canonical.
+            self._canonical[remainder] = remainder
+            pair = (leaf, remainder) if side == 0 else (remainder, leaf)
+            decomposition = (operation, pair)
+            found.append((decomposition, self.build(*decomposition)))
+        found.sort(key=lambda pair: self.order_key(pair[1]))
+        return tuple(found)
 
     def _ordered_members(
         self, term: Term
@@ -2055,9 +2284,18 @@ class StructuralQuotient:
         """
         numbered, names = self._premise(pattern)
         labelled = self._labelled_canonical(term)
+        occurrences: dict[str, list[str]] = {}
+        for index, name in enumerate(names):
+            occurrences.setdefault(name, []).append(str(index))
+        peers = {
+            hole: tuple(other for other in group if other != hole)
+            for group in occurrences.values()
+            if len(group) > 1
+            for hole in group
+        }
         seen: set[tuple[Term, ...]] = set()
         for binding, witness in self._match(
-            numbered, labelled, {}, canonical_variables=False
+            numbered, labelled, {}, canonical_variables=False, peers=peers
         ):
             values = tuple(
                 self.canonical(binding[str(index)]) for index in range(len(names))
