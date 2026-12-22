@@ -296,6 +296,7 @@ from quivers.dsl._bijections import (
     lower_bijection_chain,
 )
 from quivers.dsl.program_templates import (
+    INLINED_SEPARATOR,
     TemplateError,
     TemplateBindings,
     draw_argument_expression,
@@ -464,14 +465,17 @@ def marginal_helper_name(program: str, latent: str) -> str:
     program : str
         The program holding the step.
     latent : str
-        The marginalized latent's name.
+        The marginalized latent's name, ``x$z`` for the latent ``z`` of a
+        program the binder ``x`` inlines.
 
     Returns
     -------
     str
-        The member ``program.latent_marginal``.
+        The member ``program.latent_marginal``, or ``program.x.z_marginal``
+        for an inlined latent, one member per inlining.
     """
-    return member_name(program, f"{latent}_marginal")
+    *binders, local = latent.split(INLINED_SEPARATOR)
+    return member_name(program, *binders, f"{local}_marginal")
 
 
 class ObjectInfo(QiecModel):

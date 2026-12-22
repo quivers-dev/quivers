@@ -43,6 +43,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A `marginalize` block nested in a block without `over` elaborates: its marginal, whether it is ungrouped or grouped over a plate, adds one log weight to the enclosing block's weight, so two nested ungrouped blocks sum over both latents.
 - A builtin that an imported module's code names, such as `weight` or `exp`, denotes the builtin even when the root module declares that name, so a root `define weight` no longer captures the `weight(0.0)` inside `std.weights.weigh`; the root's own code still reads its declaration. A root `effect` named like a prelude interface that an imported module or a `program` uses is refused at its declaration.
 - Generic code over `Deduction extends S` reads each local's type from its declarations through every binding form, so items reached through call results, `Option` and `List` patterns, tuple patterns, annotations, and aliases fix the open atoms' slots as items instead of being refused as an abstract class.
+- A program that inlines another program with a `marginalize` block more than once elaborates: each inlined latent's marginal helper is named by its binder path, such as `frequencies.first.a_marginal`, instead of failing on a generated name that is not an identifier.
 
 ## [0.95.0] - 2026-12-21
 
