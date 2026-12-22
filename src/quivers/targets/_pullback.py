@@ -202,6 +202,16 @@ def _gradient(
     }
 
 
+def expressions(plan: TensorPlan, inputs) -> list[_Expr]:
+    """Reconstruct the shared expression DAG for an existing verified plan."""
+    exprs = list(inputs)
+    for n in plan.nodes[plan.input_count :]:
+        exprs.append(
+            _Expr(n.op, n.shape, tuple(exprs[j] for j in n.args), n.number, n.labels)
+        )
+    return exprs
+
+
 def pullback(kernel: Prepared, *, potential: bool = False) -> Prepared:
     """Rebuild a verified tensor plan with one explicit output cotangent."""
     roots = dict(kernel.roots)
@@ -234,13 +244,7 @@ def pullback(kernel: Prepared, *, potential: bool = False) -> Prepared:
         return expand(tree, True)
 
     def expand(plan: TensorPlan, back: bool) -> TensorPlan:
-        exprs = list(kernel.inputs)
-        for n in plan.nodes[plan.input_count :]:
-            exprs.append(
-                _Expr(
-                    n.op, n.shape, tuple(exprs[j] for j in n.args), n.number, n.labels
-                )
-            )
+        exprs = expressions(plan, kernel.inputs)
         y = exprs[plan.result]
         value = y
         if back:

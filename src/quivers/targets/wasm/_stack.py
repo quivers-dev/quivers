@@ -18,7 +18,13 @@ def jump(pc: int) -> str:
     return f"(local.set $pc (i32.const {pc})) (br $dispatch)"
 
 
-def push(pc: int, instance: int = 0, handler: int = 0, state: int = 0) -> str:
+def transfer(dst: str, src: str, width: str) -> str:
+    return f"(memory.copy {dst} {src} {width})"
+
+
+def push(
+    pc: int, instance: int = 0, handler: int = 0, state: int = 0, *, move=transfer
+) -> str:
     return f"""
     (if (i32.lt_u (i32.sub (local.get $sp) (local.get $base)) (local.get $frame))
         (then (return (i32.const 7))))
@@ -28,11 +34,12 @@ def push(pc: int, instance: int = 0, handler: int = 0, state: int = 0) -> str:
     (i32.store offset=8 (local.get $sp) (i32.const {instance}))
     (i32.store offset=12 (local.get $sp) (i32.const {handler}))
     (i32.store offset=28 (local.get $sp) (i32.const {state}))
-    (memory.copy (i32.add (local.get $sp) (i32.const 32)) (local.get $regs) (local.get $size))
+    {move("(i32.add (local.get $sp) (i32.const 32))", "(local.get $regs)", "(local.get $size)")}
     """
 
 
-POP = """
+def pop(move=transfer) -> str:
+    return f"""
 (if (i32.eq (local.get $sp) (local.get $end)) (then (br $done)))
 (local.set $pc (i32.load offset=4 (local.get $sp)))
 (if (i32.eq (i32.load offset=12 (local.get $sp)) (i32.const -1))
@@ -40,13 +47,15 @@ POP = """
     (if (i32.lt_u (i32.load offset=24 (local.get $sp)) (i32.load offset=16 (local.get $sp)))
         (then (return (i32.const 9)))))
   (else
-    (memory.copy (local.get $regs) (i32.add (local.get $sp) (i32.const 32)) (local.get $size))))
+    {move("(local.get $regs)", "(i32.add (local.get $sp) (i32.const 32))", "(local.get $size)")}))
 (local.set $sp (i32.add (local.get $sp) (i32.load (local.get $sp))))
 (br $dispatch)
 """
 
 
-def capture(pc: int, grade: ResumptionGrade | ResumptionInterval) -> str:
+def capture(
+    pc: int, grade: ResumptionGrade | ResumptionInterval, *, move=transfer
+) -> str:
     if isinstance(grade, ResumptionInterval):
         lo, hi = grade.minimum, grade.maximum
         if hi > 0xFFFFFFFF:
@@ -69,7 +78,7 @@ def capture(pc: int, grade: ResumptionGrade | ResumptionInterval) -> str:
     (i32.store offset=16 (local.get $sp) (i32.const {lo}))
     (i32.store offset=20 (local.get $sp) (i32.const {hi}))
     (i32.store offset=24 (local.get $sp) (i32.const 0))
-    (memory.copy (local.get $regs) (i32.add (local.get $fp) (i32.const 32)) (local.get $size))
+    {move("(local.get $regs)", "(i32.add (local.get $fp) (i32.const 32))", "(local.get $size)")}
     {jump(pc)}"""
 
 
@@ -89,7 +98,7 @@ def perform(instance: int, dispatch: str) -> str:
       (br $find))"""
 
 
-def resume(update: str) -> str:
+def resume(update: str, *, move=transfer) -> str:
     return f"""
     (local.set $fp (local.get $sp))
     (block $found (loop $find
@@ -104,7 +113,7 @@ def resume(update: str) -> str:
     (if (i32.lt_u (i32.sub (local.get $sp) (local.get $base)) (local.get $n))
         (then (return (i32.const 7))))
     (local.set $sp (i32.sub (local.get $sp) (local.get $n)))
-    (memory.copy (local.get $sp) (i32.add (local.get $fp) (i32.const 32)) (local.get $n))
+    {move("(local.get $sp)", "(i32.add (local.get $fp) (i32.const 32))", "(local.get $n)")}
     (local.set $fp (i32.sub (i32.add (local.get $sp) (local.get $n)) (local.get $frame)))
     {update}
     {jump(0)}"""

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 import json
 import re
@@ -17,7 +17,7 @@ from quivers.qiec.serialization import fingerprint
 from quivers.targets.artifact import Export, WasmArtifact
 
 from ._runtime import Machine
-from . import _stack, _inference
+from . import _inference
 from ._kernels import I, Region, fail, loop
 from ._layout import MAX_BYTES, PAGE, Frame, input_frame, outputs
 from ._loader import loader, declarations
@@ -42,6 +42,7 @@ STATUS = {
     16: "trace capacity exceeded",
     17: "no finite importance weight",
     18: "logarithm outside real domain",
+    19: "reverse tape exhausted",
 }
 
 
@@ -187,6 +188,12 @@ def compile_wasm(
     cache = {}
     for spec in requests:
         if (
+            type(spec.tape_bytes) is not int
+            or not 8 <= spec.tape_bytes <= MAX_BYTES
+            or spec.tape_bytes % 8
+        ):
+            raise TensorCompileError("expected aligned tape_bytes >= 8")
+        if (
             type(spec.trace_capacity) is not int
             or not 0 < spec.trace_capacity <= 0xFFFFFFFF
             or (spec.trace_capacity != 256 and spec.mode != "trace")
@@ -229,14 +236,16 @@ def compile_wasm(
             raise TensorCompileError(f"unknown Wasm mode {spec.mode!r}")
     from quivers.targets._pullback import pullback
 
+    lowering = [replace(s, mode="auto") if s.mode == "vjp" else s for s in requests]
     for alias, spec, kernel in zip(
-        aliases, requests, prepare(module, requests), strict=True
+        aliases, requests, prepare(module, lowering), strict=True
     ):
         if isinstance(kernel, Prepared):
             key = (id(kernel), spec.mode)
             if key not in cache:
                 cache[key] = pullback(kernel) if spec.mode == "vjp" else kernel
         else:
+            kernel = spec
             key = (
                 spec.name,
                 tuple(spec.static_arguments),
@@ -244,6 +253,7 @@ def compile_wasm(
                 spec.steps,
                 spec.leapfrog_steps,
                 spec.trace_capacity,
+                spec.tape_bytes,
                 spec.fuel,
                 spec.stack_bytes,
                 tuple(spec.condition),
@@ -317,8 +327,12 @@ def link(
                         frame, result, scratch, code = machine.build()
                     origins = machine.origins
                     text.extend(machine.helpers)
-                    locals_ = _inference.LOCALS if driver else _stack.LOCALS
-                    mode = kernel.mode if driver else "runtime"
+                    locals_ = (
+                        machine.locals
+                        if isinstance(machine, Machine)
+                        else _inference.LOCALS
+                    )
+                    mode = kernel.mode if driver or kernel.mode == "vjp" else "runtime"
                 else:
                     origin = kernel.origin
                     static = kernel.static
@@ -366,8 +380,16 @@ def link(
                         else {}
                     ),
                     **(
-                        dict(fuel=kernel.fuel, stack_bytes=kernel.stack_bytes)
-                        if isinstance(kernel, Export) and mode == "runtime"
+                        dict(
+                            fuel=kernel.fuel,
+                            stack_bytes=kernel.stack_bytes,
+                            **(
+                                {"tape_bytes": kernel.tape_bytes}
+                                if mode == "vjp"
+                                else {}
+                            ),
+                        )
+                        if isinstance(kernel, Export) and mode in ("runtime", "vjp")
                         else {}
                     ),
                     **(

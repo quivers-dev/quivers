@@ -80,6 +80,17 @@ Each residual invocation has a budget of `fuel=1_000_000` control transfers and
 Set these limits on the Python `Export` object. A call that exceeds either limit
 fails without committing any results. The storage becomes available again on return.
 
+For a vector–Jacobian product (`mode="vjp"`), pass a `cotangent` with the shape
+of the result. The runtime records the numerical calls it makes on a *tape*.
+It then visits these calls in reverse order, applying the derivative of each
+call to the accumulated cotangent. If a handler resumes twice, for instance,
+each resumption contributes to the gradient of any input they share.
+
+The tape holds up to `tape_bytes=1048576` bytes by default. Choose a positive
+multiple of eight. Status 19 indicates that a call exhausted this budget.
+Each evaluation of a density starts with an empty tape. A program compiled
+to a single numerical plan needs no runtime tape.
+
 ## Fitting a model
 
 Save this regression in `regression.qvr`. The prior and observation noise both have
@@ -204,11 +215,10 @@ The compiler differentiates only the real scalars and tensors in `position`.
 The gradient, proposals and draws preserve its nested fields. A density has no
 separate program value, so `joint` returns just `log_joint`.
 
-A recursive density can run under `joint`, `transition`, `chain` or `search` even
-when the compiler cannot derive a numerical pullback. For gradient-based inference
-a computation can instead return a record with a scalar `log_joint` and a `gradient`
-matching `position`. The compiler checks the fields and shapes. The author is
-responsible for the derivative.
+For a recursive scalar density, `gradient`, `fit`, `hmc` and `svi` differentiate
+the path taken at the current position. A computation can also return a record
+with a scalar `log_joint` and a `gradient` matching `position`. The compiler
+checks the fields and shapes. The author is responsible for that derivative.
 
 ### When a draw changes the rest of the program
 
@@ -269,8 +279,8 @@ The public interface accepts numerical scalars, positive static tensor extents
 and closed records. Recursive data can be internal to a residual computation.
 Numerical operations include checked embedding lookups, projections, reductions,
 RMS normalization, masked attention and immutable cache updates. A tabulation
-needs a recognized axis transformation. Reverse differentiation requires a
-numerical plan with supported derivatives, including after handler discharge.
+needs a recognized axis transformation. Each numerical region on a differentiable path needs a supported pullback.
+Derivatives treat branch decisions and loop counts as fixed.
 
 For joint scoring, the program needs a fixed sequence of real sites with static
 plates. Built-in scores cover Normal, Laplace, Cauchy, Gumbel, Bernoulli and

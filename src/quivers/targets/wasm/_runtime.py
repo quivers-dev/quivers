@@ -71,7 +71,9 @@ class Machine:
         self.spec = spec
         self.symbol = symbol
         self.imports = imports
-        self.blocks = [_stack.POP]
+        self.tape = None
+        self.locals = _stack.LOCALS
+        self.blocks = [_stack.pop()]
         self.origins = ["return"]
         self.calls = {}
         self.functions = {f.id: f for f in module.computations}
@@ -86,6 +88,15 @@ class Machine:
         self.requests = []
         self.helpers = []
         self.regs = self.mail = self.work = 0
+
+    def transfer(self, dst, src, width):
+        code = _stack.transfer(dst, src, width)
+        if self.tape is not None:
+            code += self.tape.transfer(dst, src, width)
+        return code
+
+    def copy(self, dst, src, size):
+        return self.transfer(dst, src, f"(i32.const {size})") if size else ""
 
     def width(self, ty: TypeExpr) -> int:
         # Internal constructor references cannot cross the external frame ABI.
@@ -127,7 +138,7 @@ class Machine:
           (if (i32.lt_u (i32.sub (local.get $sp) (local.get $base)) (i32.const {extent}))
               (then (return (i32.const 7))))
           (i32.store (local.get $base) (i32.const {tag}))
-          {copy(addr("base", 8), addr("regs", start), size)}
+          {self.copy(addr("base", 8), addr("regs", start), size)}
           (i32.store {dst} (local.get $base))
           (local.set $base {addr("base", extent)})"""
         )
@@ -150,7 +161,7 @@ class Machine:
             for field in fields:
                 width = self.width(field.type)
                 local[field] = self.reserve(width)
-                unpack += copy(
+                unpack += self.copy(
                     addr("regs", local[field]),
                     f"(i32.add (i32.load {ptr}) (i32.const {offset}))",
                     width,
@@ -181,12 +192,12 @@ class Machine:
             slots[p] = self.reserve(self.width(p.type))
             size += self.width(p.type)
         self.mail = max(size, self.mail)
-        return slots, copy(addr("regs", self.regs - size), addr("mail"), size)
+        return slots, self.copy(addr("regs", self.regs - size), addr("mail"), size)
 
     def region(self, term: t.Computation, env: Env, ty: TypeExpr, dst: str) -> str:
         """Call the same verified region emitter as a direct numerical export."""
         if isinstance(term, t.Return) and isinstance(term.value, t.Var):
-            return copy(dst, addr("regs", env[term.value.local]), self.width(ty))
+            return self.copy(dst, addr("regs", env[term.value.local]), self.width(ty))
         ps = free_locals(term)
         roots, inputs, _, _ = flatten_inputs(ps, scalar_reals=True)
         like = next((v for v in inputs if v.kind == "real"), _literal(0.0))
@@ -215,10 +226,15 @@ class Machine:
             copy(addr("work", x.offset), addr("regs", start[x.path]), x.size)
             for x in frame.leaves
         )
-        return (
+        code = (
             pack
             + f"(if (local.tee $status (call {helper} {addr('work')} {dst} {addr('work', frame.size)})) (then (return (local.get $status))))"
         )
+        if self.tape is not None:
+            code += self.tape.region(
+                self, tree, inputs, frame, target.result, start, dst
+            )
+        return code
 
     def value(self, v: t.Value, env: Env, dst: str) -> str:
         ty = _value_type(v)
@@ -234,7 +250,7 @@ class Machine:
             return self.value(v.variant, env, dst)
         if isinstance(v, t.TupleValue):
             start, size, code = self.pack(v.items, env)
-            return code + copy(dst, addr("regs", start), size)
+            return code + self.copy(dst, addr("regs", start), size)
         if isinstance(v, t.Projection):
             source = _value_type(v.value)
             parts = product_components(source) if source is not None else None
@@ -242,7 +258,7 @@ class Machine:
                 raise TensorCompileError("projection needs a closed product")
             start, _, code = self.pack((v.value,), env)
             field = start + sum(self.width(a) for a in parts[: v.position])
-            return code + copy(dst, addr("regs", field), self.width(ty))
+            return code + self.copy(dst, addr("regs", field), self.width(ty))
         if isinstance(v, t.ConditionalValue):
             cond = self.reserve(8)
             return (
@@ -319,8 +335,8 @@ class Machine:
             )
         return (
             args
-            + copy(addr("regs", state), addr("mail"), size)
-            + _stack.push(ret, ident, table, state)
+            + self.copy(addr("regs", state), addr("mail"), size)
+            + _stack.push(ret, ident, table, state, move=self.transfer)
             + jump(self.term(c.computation, env, h.input_type))
         )
 
@@ -362,7 +378,7 @@ class Machine:
             cell = self.reserve(self.width(ty))
         check = self.block("loop.test")
         body = self.term(c.body, {**env, binder: idx}, ty)
-        after = copy(addr("regs", cell), addr("mail"), self.width(ty))
+        after = self.copy(addr("regs", cell), addr("mail"), self.width(ty))
         result = cell
         if collect:
             total = shape(c.result_type)
@@ -376,7 +392,7 @@ class Machine:
                 raise TensorCompileError("expected static dense scan")
             result = self.reserve(total.size)
             width = row.leaves[0].size
-            after += copy(
+            after += self.copy(
                 f"(i32.add {addr('regs', result)} (i32.mul (i32.const {width}) (i32.wrap_i64 (i64.load {addr('regs', idx)}))))",
                 addr("mail"),
                 width,
@@ -388,8 +404,8 @@ class Machine:
             + jump(check),
         )
         self.blocks[check] = (
-            f"(if (i64.lt_s (i64.load {addr('regs', idx)}) (i64.load {addr('regs', limit)})) (then {_stack.push(step)} {jump(body)}))"
-            + copy(addr("mail"), addr("regs", result), self.width(c.result_type))
+            f"(if (i64.lt_s (i64.load {addr('regs', idx)}) (i64.load {addr('regs', limit)})) (then {_stack.push(step, move=self.transfer)} {jump(body)}))"
+            + self.copy(addr("mail"), addr("regs", result), self.width(c.result_type))
             + jump(0)
         )
         return init + jump(check)
@@ -426,7 +442,9 @@ class Machine:
                     c.first.value, env, addr("regs", slot[c.binder])
                 ) + jump(after)
             then = self.block("bind.next", unpack + jump(after))
-            return _stack.push(then) + jump(self.term(c.first, env, c.binder.type))
+            return _stack.push(then, move=self.transfer) + jump(
+                self.term(c.first, env, c.binder.type)
+            )
         if isinstance(c, t.If):
             cond = addr("regs", self.reserve(8))
             return (
@@ -458,16 +476,16 @@ class Machine:
             start, size, updates = self.pack(c.arguments, env)
             if size:
                 code += updates
-                updates = copy(
+                updates = self.copy(
                     "(i32.add (i32.add (local.get $fp) (i32.const 32)) (i32.load offset=28 (local.get $fp)))",
                     addr("regs", start),
                     size,
                 )
-            return code + _stack.resume(updates)
+            return code + _stack.resume(updates, move=self.transfer)
         if isinstance(c, t.Mask):
-            return _stack.push(0, -self.instance(c.instance)) + jump(
-                self.term(c.body, env, ty)
-            )
+            return _stack.push(
+                0, -self.instance(c.instance), move=self.transfer
+            ) + jump(self.term(c.body, env, ty))
         if isinstance(c, t.NewInstance):
             return jump(self.term(c.body, env, ty))
         if isinstance(c, (t.Loop, t.Traverse)):
@@ -478,7 +496,7 @@ class Machine:
         if row.entries or row.tail:
             raise TensorCompileError("residual effect row needs a runtime provider")
 
-    def build(self):
+    def build(self, *, potential=False):
         f = next(f for f in self.module.computations if f.name == self.spec.name)
         self.check_effects(f.type.effects)
         static = parse_static_arguments(
@@ -490,15 +508,25 @@ class Machine:
         result = shape(
             substitute_type(f.type.result, instantiate_telescope(f.telescope, static))
         )
+        if self.spec.mode == "vjp" or (
+            potential and len(result.leaves) == 1 and not result.leaves[0].path
+        ):
+            from ._reverse import Tape
+
+            self.tape = Tape(self.spec, frame, result, potential)
+            self.locals += self.tape.locals
+            self.blocks[0] = _stack.pop(self.transfer)
         start = self.call(f, static)
         init = ""
         size = 0
         for p in ps:
             init += move(frame, p.type, p.name, addr("mail", size))
+            if self.tape is not None:
+                self.tape.bind(p.name, shape(p.type), size)
             size += self.width(p.type)
         for pc, ident, op in self.requests:
             cases = "".join(
-                f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade)}))"
+                f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade, move=self.transfer)}))"
                 for inst, operation, table, target, grade in self.clauses
                 if inst == ident and op == operation
             )
@@ -506,6 +534,10 @@ class Machine:
                 raise TensorCompileError(f"unhandled request {self.origins[pc]}")
             self.blocks[pc] = _stack.perform(ident, cases)
         total = aligned(self.regs + self.mail + self.work + self.spec.stack_bytes)
+        commit = copy(addr("out"), addr("mail"), result.size)
+        if self.tape is not None:
+            frame, result, total, before, commit = self.tape.finish(total)
+            init = before + init
         body = _stack.machine(
             self.blocks,
             start,
@@ -515,6 +547,6 @@ class Machine:
             self.spec.stack_bytes,
             self.spec.fuel,
             init,
-            copy(addr("out"), addr("mail"), result.size),
+            commit,
         )
         return frame, result, total, body

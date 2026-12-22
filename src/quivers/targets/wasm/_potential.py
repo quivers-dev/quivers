@@ -11,7 +11,6 @@ from quivers.targets._prepare import prepare, Prepared
 from quivers.targets._pullback import pullback
 from ._layout import Frame, input_frame
 from ._runtime import Machine
-from . import _stack
 
 
 def compile_potential(driver):
@@ -48,10 +47,10 @@ def compile_potential(driver):
         locals_ = ""
     else:
         machine = Machine(module, kernel, driver.symbol + "_potential", driver.imports)
-        frame, result, scratch, code = machine.build()
+        frame, result, scratch, code = machine.build(potential=derivative)
         driver.helpers.extend(machine.helpers)
         target = machine
-        locals_ = _stack.LOCALS
+        locals_ = machine.locals
     driver.origins = target.origins
     position = [x for x in frame.leaves if x.path[0] == "position"]
     if not position:

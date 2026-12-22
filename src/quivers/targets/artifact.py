@@ -33,6 +33,8 @@ class Export:
         Maximum number of scalar events in a trace.
     leapfrog_steps
         Number of leapfrog steps per Hamiltonian proposal.
+    tape_bytes
+        Storage limit for the reverse sweep through residual control.
     fuel, stack_bytes
         Maximum control transfers and stack bytes for a residual call.
     """
@@ -47,6 +49,7 @@ class Export:
     condition: tuple[str, ...] = ()
     leapfrog_steps: int = 5
     trace_capacity: int = 256
+    tape_bytes: int = 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
