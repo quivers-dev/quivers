@@ -1250,9 +1250,9 @@ def rule_joins(presentation: RulePresentation) -> tuple[RuleJoin, ...]:
     joins visit no more than Generic Join over the whole body below the
     trigger's values, so the rule's lookups and candidates are
     ``O(m N + m^2 n N^rho)`` for ``m`` premises, ``n`` variables and
-    ``N`` the most items of a premise's form. With no optional linear solver,
-    weight one on every premise is a feasible cover and gives ``rho = m``.
-    Any other rule looks its premises up one at a time.
+    ``N`` the most items of a premise's form, and ``rho`` the fractional
+    edge cover number of the body, its AGM bound. Any other rule looks its
+    premises up one at a time.
 
     Parameters
     ----------
@@ -1293,24 +1293,15 @@ def rule_joins(presentation: RulePresentation) -> tuple[RuleJoin, ...]:
             )
             continue
         query = body_query(rule)
-        try:
-            rho = agm_bound(
-                query.variables,
-                [atom.variables for atom in query.atoms],
-                [2] * m,
-            ).rho
-            reason = (
-                "every pattern is a relation of its variables; the AGM "
-                "bound of the body holds for every trigger's join below its values"
-            )
-        except ModuleNotFoundError as error:
-            if error.name not in {"numpy", "scipy"}:
-                raise
-            rho = Fraction(m)
-            reason = (
-                "an optional linear solver dependency is unavailable; weight one "
-                "on each premise covers every body variable for every trigger"
-            )
+        rho = agm_bound(
+            query.variables,
+            [atom.variables for atom in query.atoms],
+            [2] * m,
+        ).rho
+        reason = (
+            "every pattern is a relation of its variables; the AGM "
+            "bound of the body holds for every trigger's join below its values"
+        )
         n = len(query.variables)
         found.append(
             RuleJoin(
