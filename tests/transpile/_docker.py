@@ -27,6 +27,7 @@ import sys
 from collections.abc import Mapping
 
 from quivers.transpile.plan import target_name
+from tests.transpile._container import probe_command
 
 
 #: Whether the daemon has answered once this process; a daemon that has
@@ -106,11 +107,51 @@ def browser_probe(tag: str) -> str | None:
     return None
 
 
+def _external(tag: str) -> bool:
+    """Is this foreign language assigned to the CI comparison runner?"""
+    if sys.platform != "emscripten" or not tag.startswith(IMAGE_PREFIX):
+        return False
+    import js
+
+    return (
+        tag.removeprefix(IMAGE_PREFIX)
+        in str(getattr(js, "comparisonImages", "")).split()
+    )
+
+
+def _comparison(image, script, scratch, extension, timeout):
+    """Send only the emitted target and probe files to the comparison runtime."""
+    import base64
+    import js
+    from pyjs import run_sync
+
+    request = {
+        "image": image.removeprefix(IMAGE_PREFIX),
+        "script": script.name,
+        "extension": extension,
+        "timeout": timeout,
+        "files": {
+            str(path.relative_to(scratch)): base64.b64encode(path.read_bytes()).decode()
+            for path in scratch.rglob("*")
+            if path.is_file()
+        },
+    }
+    node = os.environ["PYTEST_CURRENT_TEST"].rsplit(" ", 1)[0]
+    print(
+        "\nQVRTEST " + json.dumps(["comparison", node, image]),
+        file=sys.__stdout__,
+        flush=True,
+    )
+    raw = run_sync(js.measureTarget(json.dumps(request)))
+    (scratch / "result.json").write_text(raw)
+    return json.loads(raw)
+
+
 def probe_available(tag: str) -> bool:
     """Require each target in the browser just as in a named-image CI run."""
     if sys.platform == "emscripten":
-        if browser_probe(tag) is None:
-            raise RuntimeError(f"no offline browser probe installed for {tag}")
+        if browser_probe(tag) is None and not _external(tag):
+            raise RuntimeError(f"no comparison tool installed for {tag}")
         return True
     return image_available(tag)
 
@@ -512,19 +553,9 @@ def run_probe(
     # entrypoint already provides it, so prefixing would run
     # `python python /io/probe.py` and the container fails with
     # "no such file: /io/python".
-    argv = [
-        "docker",
-        "run",
-        "--rm",
-        "-v",
-        f"{scratch.resolve()}:/io",
-        "-w",
-        "/io",
-        "-e",
-        f"FIXTURE_EXT={source_ext}",
-        image,
-        "/io/probe.py",
-    ]
+    if _external(image):
+        return _comparison(image, script, scratch, source_ext, timeout)
+    argv = probe_command(image, scratch, "probe.py", source_ext)
     cache_dir = probe_cache_dir()
     cache_path: pathlib.Path | None = None
     if cache_dir is not None:
@@ -641,18 +672,10 @@ def run_probe_script(
         result_path.unlink()
     if browser_probe(image) is not None and script.suffix == ".py":
         return _browser_result(scratch, script.name, timeout)
+    if _external(image):
+        return _comparison(image, script, scratch, None, timeout)
     completed = subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "-v",
-            f"{scratch.resolve()}:/io",
-            "-w",
-            "/io",
-            image,
-            f"/io/{script.name}",
-        ],
+        probe_command(image, scratch, script.name),
         capture_output=True,
         text=True,
         timeout=timeout,

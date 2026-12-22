@@ -1,3 +1,5 @@
+import {execFile} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {createRequire} from "node:module";
 import {readFile} from "node:fs/promises";
 import {resolve, sep} from "node:path";
@@ -10,12 +12,37 @@ const selection = process.env.QVR_WASM_SELECTION;
 const selected = selection ? JSON.parse(await readFile(selection, "utf8")) : null;
 const origin = "http://127.0.0.1:8075";
 const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
+// The test host can run only a declared external target's reference probe.
+// This binding is absent from runtime.js and from ordinary browser runs.
+const oracles = process.env.QVR_WASM_ORACLES || "";
+const driver = fileURLToPath(new URL("../../tests/transpile/_container.py", import.meta.url));
+function measureTarget(request) {
+  return new Promise((ok, fail) => {
+    const child = execFile("python", ["-I", driver], {maxBuffer: 16 * 1024 * 1024},
+      (error, stdout, stderr) => {
+        if (error) fail(Error(stderr.slice(-2048) || error.message));
+        else ok(stdout);
+      });
+    child.stdin.on("error", fail);
+    child.stdin.end(request);
+  });
+}
 const worker = `
 import * as workerRuntime from "./runtime.js";
 import {KernelMessage, QuiversKernel} from "./notebook.js";
 import assert from "./jspm/package/nodelibs/browser/assert/strict.js";
 import "./stanc.js";
 
+self.comparisonImages = ${JSON.stringify(oracles)};
+self.measureTarget = request => new Promise((ok, fail) => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = ({data}) => {
+    channel.port1.close();
+    if (data.error) fail(Error(data.error));
+    else ok(data.result);
+  };
+  postMessage({request}, [channel.port2]);
+});
 self.compileStan = (name, source, options) =>
   JSON.stringify(self.stanc(name, source, JSON.parse(options)));
 
@@ -193,6 +220,7 @@ try {
     if (!path.startsWith(dir + sep)) return route.abort();
     return route.fulfill({path});
   });
+  if (oracles) await page.exposeFunction("measureTarget", measureTarget);
   await page.goto(origin);
   await page.evaluate(
     () =>
@@ -209,7 +237,18 @@ try {
       new Promise((ok, fail) => {
         const w = window.worker;
         w.onerror = (e) => fail(Error(e.message));
-        w.onmessage = ({data}) => (data.error ? fail(Error(data.error)) : ok(data.code));
+        w.onmessage = async ({data, ports}) => {
+          if (data.request && ports.length === 1) {
+            try {
+              ports[0].postMessage({result: await window.measureTarget(data.request)});
+            } catch (error) {
+              ports[0].postMessage({error: String(error)});
+            } finally {
+              ports[0].close();
+            }
+          } else if (data.error) fail(Error(data.error));
+          else ok(data.code);
+        };
         w.postMessage(args);
       }),
     {args, selected},

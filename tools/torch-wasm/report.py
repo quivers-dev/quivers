@@ -26,6 +26,7 @@ def compare(native: set[str], browser: Path) -> dict:
     started = set()
     passed = set()
     failures = {}
+    comparisons = {}
     skipped = {}
     collection = {}
     count = None
@@ -36,7 +37,9 @@ def compare(native: set[str], browser: Path) -> dict:
             if not marker:
                 continue
             kind, node, *rest = json.loads(data)
-            if kind == "collection":
+            if kind == "comparison":
+                comparisons.setdefault(node, []).append(rest[0])
+            elif kind == "collection":
                 collection[node] = rest
             elif kind == "count":
                 if count is not None:
@@ -61,6 +64,7 @@ def compare(native: set[str], browser: Path) -> dict:
     unfinished = started - passed - failures.keys() - skipped.keys()
     return {
         "native": len(native),
+        "comparisons": comparisons,
         "browser": len(collected),
         "complete_collection_log": count == len(collected),
         "exit": exitstatus,

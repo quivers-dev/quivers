@@ -121,9 +121,22 @@ jobs:
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}/bundle
+      - uses: ./.github/actions/probe-image
+        with: { image: bugs, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: edward2, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: jags, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: julia, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: numpyro, images: "${{ matrix.job.oracles }}" }
+      - uses: ./.github/actions/probe-image
+        with: { image: stan, images: "${{ matrix.job.oracles }}" }
       - name: Run the assigned tests offline in Chromium
         env:
           INDEX: ${{ matrix.job.index }}
+          QVR_WASM_ORACLES: ${{ matrix.job.oracles }}
         run: |
           npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
           tools/package-index/node_modules/.bin/playwright install chromium

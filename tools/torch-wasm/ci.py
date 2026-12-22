@@ -14,7 +14,7 @@ from report import compare
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
-from tools.verification import Suite, test_file  # noqa: E402
+from tools.verification import Suite, find_job, test_file  # noqa: E402
 
 
 def browser_suite() -> Suite:
@@ -58,7 +58,13 @@ def plan(destination: Path) -> None:
         "skips": suite.patterns("skips", "reasons"),
     }
     (destination / "plan.json").write_text(json.dumps(manifest))
-    matrix = [{"index": i, "name": name} for i, name in enumerate(sorted(jobs), 1)]
+    from tests.transpile._container import SCRIPTS
+
+    matrix = []
+    for i, name in enumerate(sorted(jobs), 1):
+        part, _ = find_job(suite, name)
+        images = " ".join(tag for tag in part.images if tag in SCRIPTS)
+        matrix.append({"index": i, "name": name, "oracles": images})
     print(f"{len(nodes)} native tests in {len(jobs)} jobs")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print("matrix=" + json.dumps(matrix), file=output)
@@ -162,14 +168,15 @@ def summarize(plan_path: Path, results: Path, only: int | None = None) -> bool:
     success = set(reports) == expected
     failures = Counter()
     lines = [
-        "| Job | Expected | Passed | Failed | Skipped | Unresolved | Complete |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| Job | Expected | Browser passes | External comparisons passed | Failed | Skipped | Unresolved | Complete |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for index, (name, nodes) in enumerate([("collection", all_nodes), *jobs]):
         if index not in expected:
             continue
         parts = reports[index]
         passed, failed, skipped = set(), set(), set()
+        comparisons = set()
         ok = bool(parts) if index else len(parts) == 1
         for part in parts:
             ok &= (
@@ -194,6 +201,7 @@ def summarize(plan_path: Path, results: Path, only: int | None = None) -> bool:
             ok &= len(set(ids)) == len(ids) and not (
                 set(ids) & (passed | failed | skipped)
             )
+            comparisons.update(part["comparisons"])
             passed.update(part["passed"])
             failed.update(part["failures"])
             skipped.update(part["skipped"])
@@ -202,11 +210,13 @@ def summarize(plan_path: Path, results: Path, only: int | None = None) -> bool:
         unresolved = set(nodes) - passed - failed - skipped
         if index:
             ok &= passed | failed | skipped == set(nodes)
+        ok &= comparisons <= set(nodes)
         failures.update(test_file(n) for n in failed)
         success &= ok
         pending = len(unresolved) if index else "—"
         lines.append(
-            f"| {name} | {len(nodes)} | {len(passed)} | {len(failed)} | "
+            f"| {name} | {len(nodes)} | {len(passed - comparisons)} | "
+            f"{len(passed & comparisons)} | {len(failed)} | "
             f"{len(skipped)} | {pending} | {'yes' if ok else 'no'} |"
         )
     if failures:

@@ -29,6 +29,8 @@ def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
     "condition",
     [
         "passed",
+        "comparison",
+        "unassigned comparison",
         "declared skip",
         "unexpected skip",
         "missing job",
@@ -41,7 +43,9 @@ def test_worker_batches_preserve_every_id_and_keep_files_together(runner):
         "collection error",
     ],
 )
-def test_incomplete_browser_runs_cannot_certify_parity(tmp_path, runner, condition):
+def test_incomplete_browser_runs_cannot_certify_parity(
+    tmp_path, runner, condition, capsys
+):
     case = "tests/test_a.py::test_a"
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps({"jobs": {"library": [case]}, "skips": ["no GPU"]}))
@@ -61,6 +65,9 @@ def test_incomplete_browser_runs_cannot_certify_parity(tmp_path, runner, conditi
         inventory.append(["collection", "tests/test_b.py", "failed", "import error"])
     save(0, [*inventory, ["exit", 0]])
     events = [*collection, ["start", case]]
+    if "comparison" in condition:
+        target = case if condition == "comparison" else "tests/test_b.py::test_b"
+        events.append(["comparison", target, "panproto-test-stan"])
     if "skip" in condition:
         reason = "no GPU" if condition == "declared skip" else "unsupported"
         events.append(["setup", case, "skipped", reason])
@@ -76,5 +83,19 @@ def test_incomplete_browser_runs_cannot_certify_parity(tmp_path, runner, conditi
         (tmp_path / "1-1.json").write_bytes((tmp_path / "1-0.json").read_bytes())
 
     assert runner["summarize"](plan, tmp_path) == (
-        condition in {"passed", "declared skip"}
+        condition in {"passed", "declared skip", "comparison"}
     )
+    if condition == "comparison":
+        assert "| library | 1 | 0 | 1 | 0 | 0 | 0 | yes |" in capsys.readouterr().out
+
+
+def test_foreign_probe_rejects_unassigned_targets_and_unverified_inputs():
+    from tests.transpile._container import measure
+
+    request = {"image": "stan", "script": "stan.py", "extension": "stan", "files": {}}
+    with pytest.raises(ValueError, match="Unassigned"):
+        measure(request, ["julia"])
+    with pytest.raises(ValueError, match="input name"):
+        measure(dict(request, files={"../source.stan": ""}), ["stan"])
+    with pytest.raises(ValueError, match="differs from checkout"):
+        measure(dict(request, files={"probe.py": ""}), ["stan"])
