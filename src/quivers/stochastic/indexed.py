@@ -498,6 +498,11 @@ class ChartWork(ValueModel):
 class IndexedChart:
     """Items of a presentation indexed on the argument positions lookups use.
 
+    Under the presentation's structural laws, if it has any, items are
+    interned as canonical members of their classes, every rule is joined
+    by lookups, and an item fills a premise once per distinct match
+    against its class (`quivers.qiec.rules.judgment_matches`).
+
     Parameters
     ----------
     presentation : RulePresentation
@@ -510,11 +515,6 @@ class IndexedChart:
         looks premises up one at a time for every rule.
     spend : Callable or None
         A checkpoint for bounded callers during index and join work.
-
-    Under the presentation's structural laws, if it has any, items are
-    interned as canonical members of their classes, every rule is joined
-    by lookups, and an item fills a premise once per distinct match
-    against its class (`quivers.qiec.rules.judgment_matches`).
     """
 
     def __init__(
