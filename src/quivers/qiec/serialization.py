@@ -1308,6 +1308,36 @@ def dumps(value: object) -> str:
     )
 
 
+def exported(value: object) -> str:
+    """Serialize a QIEC graph that leaves the process, confirming it survives.
+
+    A graph written to a store or a file is read back by another process,
+    and identities there are content addressed: a graph that changed under
+    serialization would hash differently on the other side. So the text is
+    read back here and compared with the graph before it is handed out.
+
+    Parameters
+    ----------
+    value : object
+        The graph to serialize.
+
+    Returns
+    -------
+    str
+        Its canonical text, as `dumps` writes it.
+
+    Raises
+    ------
+    SerializationError
+        If the graph may not cross the boundary, or reading its text back
+        does not return an equal graph.
+    """
+    text = dumps(value)
+    if loads(text) != value:
+        raise SerializationError("QIEC graph changed during canonical serialization")
+    return text
+
+
 def fingerprint(value: object) -> str:
     """The SHA-256 digest of a value's canonical serialization.
 
