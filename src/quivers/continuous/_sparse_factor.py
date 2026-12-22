@@ -45,6 +45,7 @@ from torch import Tensor
 from torch.autograd.function import FunctionCtx
 from typing import Literal, Protocol, cast
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.continuous.sparse import SparseMatrix, SparsePattern, SparseStructureError
 
@@ -480,7 +481,7 @@ def _column_structure(
     order = np.argsort(cols, kind="stable")
     indices = np.ascontiguousarray(rows[order], dtype=np.int32)
     indptr = np.zeros(pattern.n_cols + 1, dtype=np.int32)
-    np.cumsum(np.bincount(cols, minlength=pattern.n_cols), out=indptr[1:])
+    np.cumsum(np.bincount(_indices(cols), minlength=pattern.n_cols), out=indptr[1:])
     _COLUMN_CACHE[key] = (rows, cols, order, indices, indptr)
     if len(_COLUMN_CACHE) > _COLUMN_CACHE_SIZE:
         _COLUMN_CACHE.popitem(last=False)

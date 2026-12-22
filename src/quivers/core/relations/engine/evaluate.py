@@ -23,12 +23,13 @@ import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.switches import ClosureOptions
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import StructuralPlan
-from quivers.core.relations.engine.interchange import _indices, LeafTables
+from quivers.core.relations.engine.interchange import LeafTables
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
     RelationLimitError,

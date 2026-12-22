@@ -34,9 +34,9 @@ from types import ModuleType
 
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.interchange import (
-    _indices,
     FloatArray,
     IntArray,
     LeafTables,

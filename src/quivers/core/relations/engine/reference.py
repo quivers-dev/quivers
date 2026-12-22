@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers._lazy import lazy_module
 from quivers.core.relations._cyclic import _components
 from quivers.core.relations.engine.backend import (
@@ -27,7 +28,6 @@ from quivers.core.relations.engine.backend import (
 )
 from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
-    _indices,
     EPSILON_LABEL,
     IntArray,
     MachineArrays,

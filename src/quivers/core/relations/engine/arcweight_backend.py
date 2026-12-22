@@ -18,6 +18,7 @@ from typing import Protocol
 import didactic.api as dx
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine.backend import (
     Leaf,
@@ -28,7 +29,6 @@ from quivers.core.relations.engine.backend import (
 )
 from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
-    _indices,
     EPSILON_LABEL,
     SCHEMA_VERSION,
     IntArray,

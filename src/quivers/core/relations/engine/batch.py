@@ -41,6 +41,7 @@ import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.arcweight_backend import (
@@ -52,7 +53,6 @@ from quivers.core.relations.engine.backend import Leaf, Limits, Recipe
 from quivers.core.relations.engine.evaluate import REAL
 from quivers.core.relations.engine.fused import eager_gradient
 from quivers.core.relations.engine.interchange import (
-    _indices,
     LeafTables,
     MachineArrays,
 )

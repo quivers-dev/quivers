@@ -25,6 +25,7 @@ import didactic.api as dx
 import numpy as np
 import numpy.typing as npt
 
+from quivers._numpy_indices import _indices
 from quivers._values import ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.topology import RelationTopology
@@ -40,16 +41,6 @@ ABSENT_LABEL = -1
 
 type IntArray = npt.NDArray[np.int64]
 type FloatArray = npt.NDArray[np.float64]
-
-
-def _indices(values: IntArray) -> npt.NDArray[np.intp]:
-    """Convert count and index vectors only at NumPy's pointer-width boundary."""
-    if values.dtype == np.intp:
-        return values
-    limit = np.iinfo(np.intp)
-    if values.size and (values.min() < limit.min or values.max() > limit.max):
-        raise OverflowError("relation index exceeds this platform's address range")
-    return values.astype(np.intp, copy=False)
 
 
 def frozen_array(array: npt.ArrayLike, dtype: type[np.generic]) -> np.ndarray:

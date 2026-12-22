@@ -24,6 +24,7 @@ from __future__ import annotations
 import didactic.api as dx
 import numpy as np
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_IDENTITY, ValueModel
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import (
@@ -36,7 +37,6 @@ from quivers.core.relations.engine.backend import (
 )
 from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
-    _indices,
     EPSILON_LABEL,
     IntArray,
     MachineArrays,

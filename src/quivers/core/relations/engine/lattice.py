@@ -31,6 +31,7 @@ import didactic.api as dx
 import numpy as np
 import torch
 
+from quivers._numpy_indices import _indices
 from quivers._values import OPAQUE_BY_VALUE, ValueModel, opaque_by_value
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.evaluate import (
@@ -40,7 +41,6 @@ from quivers.core.relations.engine.evaluate import (
     scatter_logsumexp,
 )
 from quivers.core.relations.engine.interchange import (
-    _indices,
     EPSILON_LABEL,
     IntArray,
     MachineArrays,
