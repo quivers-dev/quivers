@@ -30,7 +30,8 @@ unrolled in place.
 
 ## Weights
 
-A weight is a name, an indexed name, or a number. A name is a field of `R.Weights`. An indexed
+A weight is a name, an indexed name, or a number. A name is a field of `R.Weights`, written as one
+identifier; a module member such as `Q.hit` is not a weight and is refused at the arc. An indexed
 name `w[x, y]` whose indices are schema variables is one field holding a tensor with one axis per
 index. An axis over an enumerated object is that object as a
 [finite type](finite-axes.md), with one entry per symbol in declared order, and an axis over a range

@@ -8079,7 +8079,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 state.batch_shapes[name] = tuple(split[1])
         return self._lower_value(
             expr,
-            (),
+            (*state.static_binders, *state.extents.values()),
             scope.context(),
             None,
             ("programs", state.declaration.name, "lets"),

@@ -56,7 +56,8 @@ from quivers.dsl.ast_nodes import (
     TypeName,
 )
 from quivers._family_schemas import PARAMETER_ALIASES, family_parameterizations
-from quivers.dsl.compiler._prelude import CompileError
+from quivers.continuous.inline import OPERATOR_FAMILIES
+from quivers.dsl.compiler._prelude import CompileError, _get_family_registry
 from quivers.dsl.let_expr_traversal import (
     map_let_expr,
     substitute_let_expr,
@@ -933,7 +934,8 @@ class _Lowering:
         Raises
         ------
         CallNotLowered
-            If the law is neither a construction nor a choice between laws.
+            If the law is neither a construction nor a choice between laws,
+            or it constructs a family the compiled runtime does not build.
         """
         if isinstance(value, ConditionalValue):
             value = self.choice(value)
@@ -941,6 +943,13 @@ class _Lowering:
             raise CallNotLowered(
                 f"draws from a law the compiled runtime holds as a "
                 f"{type(value).__name__}, which is not a family construction"
+            )
+        if value.name not in _get_family_registry() and value.name not in (
+            OPERATOR_FAMILIES
+        ):
+            raise CallNotLowered(
+                f"draws from a {value.name} law, a family the compiled "
+                "runtime has no construction for"
             )
         arguments: list[DrawArg] = []
         for parameter, argument in value.arguments:
@@ -1542,6 +1551,63 @@ def draws_a_law(steps: tuple[ProgramStep, ...], computations: frozenset[str]) ->
                 continue
             if isinstance(step, SampleStep | ObserveStep | MarginalizeStep) and (
                 step.morphism in bound or step.morphism in computations
+            ):
+                return True
+            if isinstance(step, MarginalizeStep) and visit(step.scope):
+                return True
+        return False
+
+    return visit(steps)
+
+
+def draws_a_parameter_law(
+    steps: tuple[ProgramStep, ...], parameters: frozenset[str]
+) -> bool:
+    """Whether a program draws from a law one of its value parameters holds.
+
+    A value parameter is a value and never a family, so a draw naming it,
+    or naming a let that rebinds it, draws from the law the caller passes.
+    Such a draw has no family to lower to, and the program runs as its
+    checked computation.
+
+    Parameters
+    ----------
+    steps : tuple[ProgramStep, ...]
+        Program body and nested marginalization scopes.
+    parameters : frozenset[str]
+        The program's value parameters.
+
+    Returns
+    -------
+    bool
+        Whether a draw names a parameter, or a let that rebinds one.
+    """
+    holders = set(parameters)
+
+    def visit(body: tuple[ProgramStep, ...]) -> bool:
+        """Whether a body, or a block it scopes, draws from a parameter.
+
+        Parameters
+        ----------
+        body : tuple[ProgramStep, ...]
+            The steps.
+
+        Returns
+        -------
+        bool
+            Whether one of its draws names a parameter's law.
+        """
+        for step in body:
+            if isinstance(step, LetStep):
+                if isinstance(step.value, LetExprVar) and step.value.name in holders:
+                    holders.add(step.name)
+                else:
+                    holders.discard(step.name)
+            if isinstance(step, SampleStep) and step.operation != "sample":
+                continue
+            if (
+                isinstance(step, SampleStep | ObserveStep | MarginalizeStep)
+                and step.morphism in holders
             ):
                 return True
             if isinstance(step, MarginalizeStep) and visit(step.scope):

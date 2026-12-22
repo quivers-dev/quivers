@@ -129,6 +129,15 @@ Checked reference execution draws the same weight sites, or accepts their
 explicit values for a joint-density comparison. Each run has its own drawn
 weights; two aliases within that run do not introduce independent copies.
 
+A distribution value can also arrive as a value parameter. A program parameter of type
+`Sampleable[Real]` holds the law its caller passes, and a step may draw from it or observe under it,
+by its own name or through a `let` that rebinds it. Such a parameter is a value, not a declared
+family, so the program is compiled as its checked computation, as a program that calls a
+computation is. The same holds when a program draws from a law that a call builds and the compiled
+runtime has no construction for, such as an affine image or a `Truncated` of a law value returned
+by a module member: the program runs as its checked computation, and a fit on the compiled runtime
+reports why it cannot lower the draw.
+
 ### Independent product events {#independent-product-events}
 
 A distribution retains a **batch/event partition** $(B,E)$: batch positions
