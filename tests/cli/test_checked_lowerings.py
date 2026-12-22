@@ -27,7 +27,6 @@ from quivers.dsl.compiler._checked_lowerings import (
     using_checked_lowerings,
 )
 from quivers.dsl.modules import interpret_source
-from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.incremental import ArtifactStore
 from quivers.qiec.serialization import SerializationError
 
@@ -62,17 +61,38 @@ def _project(tmp_path: Path) -> Path:
     return module
 
 
+def _counted[**P, R](function: Callable[P, R], counted: list[str]) -> Callable[P, R]:
+    """Wrap a function so each call is recorded before it runs.
+
+    Parameters
+    ----------
+    function : Callable[P, R]
+        The function to count.
+    counted : list[str]
+        The record each call appends to.
+
+    Returns
+    -------
+    Callable[P, R]
+        The function with the same signature, counting its calls.
+    """
+
+    def counting(*args: P.args, **kwargs: P.kwargs) -> R:
+        counted.append("lower")
+        return function(*args, **kwargs)
+
+    return counting
+
+
 @pytest.fixture
 def lowerings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Count the lowerings compilers make."""
     counted: list[str] = []
-    lower = compiler_core._lower_qvr_with_companions
-
-    def counting(*args: object, **kwargs: object) -> CheckedQvrQiec:
-        counted.append("lower")
-        return lower(*args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(compiler_core, "_lower_qvr_with_companions", counting)
+    monkeypatch.setattr(
+        compiler_core,
+        "_lower_qvr_with_companions",
+        _counted(compiler_core._lower_qvr_with_companions, counted),
+    )
     return counted
 
 

@@ -52,6 +52,7 @@ from quivers.dsl.ast_nodes import (
     QiecRelationDomain,
     QiecRelationGuardMember,
     QiecRelationTransformDecl,
+    QiecStringGraphDecl,
     RelationSpec,
     TypeAbstractAlphabet,
     TypeEnumSet,
@@ -1315,7 +1316,7 @@ def member_weights(
     elaborator: _Elaborator,
     slots: Mapping[str, WeightSlot],
     carrier: TypeExpr,
-    declaration: object,
+    declaration: _RelationDeclaration | QiecStringGraphDecl,
     path: tuple[str | int, ...],
 ) -> dict[str, tuple[Local, Call]]:
     """The call of each module member a relation's weights name.
@@ -1333,8 +1334,8 @@ def member_weights(
     carrier : TypeExpr
         The relation's carrier: `Real` for a Markov relation, `LogWeight`
         for a log-probability one.
-    declaration : object
-        The relation, where a refusal is located.
+    declaration : _RelationDeclaration or QiecStringGraphDecl
+        The relation or string graph, where a refusal is located.
     path : tuple[str | int, ...]
         The structural path of the slot record's computation.
 

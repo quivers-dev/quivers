@@ -15,7 +15,7 @@ from typing import Literal, Self, cast, overload
 
 import didactic.api as dx
 
-from quivers._values import OPAQUE_BY_VALUE
+from quivers._values import OPAQUE_BY_VALUE, HeldValue
 from quivers.qiec.builtins import RANDOM, SCORE
 from quivers.qiec.checking import KernelError
 from quivers.qiec.elimination import first_order_module
@@ -2437,8 +2437,28 @@ type IRFieldValue = (
 """A value of a structural IR field: a record, a scalar, or a tuple of them."""
 
 
-def _convert(value: object) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
-    """Recursively project a checked kernel record into structural IR."""
+def _convert(value: HeldValue) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
+    """Recursively project a checked kernel record into structural IR.
+
+    Parameters
+    ----------
+    value : HeldValue
+        A kernel record, identifier, enum, scalar, or tuple of them.
+
+    Returns
+    -------
+    IRFieldValue
+        Its structural IR projection.
+
+    Raises
+    ------
+    UnsupportedConstruct
+        If the value projects a field from a nominal record, which no
+        target represents.
+    TypeError
+        If the value is of a kind the IR has no model for, or is a
+        computation that states row predicates.
+    """
     if isinstance(value, StableId):
         return _id(value)
     if isinstance(value, Enum):

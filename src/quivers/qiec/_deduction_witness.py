@@ -43,6 +43,7 @@ from quivers.qiec.structural_laws import (
     Occurrence,
     StructuralStep,
     StructuralStepError,
+    Term,
     item_pattern,
 )
 from quivers.qiec.rules import (
@@ -1313,12 +1314,12 @@ class _WitnessQuery:
             )
         return value
 
-    def read_conversion(self, value: object) -> tuple[StructuralStep, ...]:
+    def read_conversion(self, value: HeldValue) -> tuple[StructuralStep, ...]:
         """Decode a conversion offered in a certificate.
 
         Parameters
         ----------
-        value : object
+        value : HeldValue
             The offered ``StructuralConversion`` value.
 
         Returns
@@ -1418,10 +1419,10 @@ class _WitnessQuery:
         """
         quotient = self.quotient
         assert quotient is not None
-        term: object = (ITEM_ROOT, *item.arguments)
+        term: Term = (ITEM_ROOT, *item.arguments)
         for step in steps:
             self.context.spend_step()
-            term = quotient.apply_step(cast(Ground, term), step)
+            term = quotient.apply_step(term, step)
         assert isinstance(term, tuple)
         return Item(family=item.family, arguments=cast(tuple[Ground, ...], term[1:]))
 

@@ -500,7 +500,7 @@ def _runtime_field_value(value: HeldValue) -> HeldValue:
     return (type(value), id(value))
 
 
-def _immutable_parts(value: object) -> tuple[HeldValue, ...] | None:
+def _immutable_parts(value: HeldValue) -> tuple[HeldValue, ...] | None:
     """The parts of a machine value that is immutable apart from them.
 
     A tuple, a frozen set, a constructor value, a record, a variant and a
@@ -515,7 +515,7 @@ def _immutable_parts(value: object) -> tuple[HeldValue, ...] | None:
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         A machine value.
 
     Returns

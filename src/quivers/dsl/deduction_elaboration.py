@@ -9988,7 +9988,10 @@ class _Context:
         if self.table is not None and signature.name in self.threaded.values():
             parameters = (*parameters, self.table)
         return self.elaborator._declared_computation(
-            signature, parameters, body, self.system.decl, self.path
+            signature,
+            parameters,
+            body,
+            self.elaborator._origin(self.system.decl, self.path, "computation"),
         )
 
 

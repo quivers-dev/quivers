@@ -108,6 +108,7 @@ from quivers.dsl.meta.universe import (
     read_real,
     read_string,
 )
+from quivers._values import HeldValue
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.kinds import (
@@ -147,7 +148,7 @@ class ReflectionError(ValueError):
     """A declaration or a quoted value has no reflection in the other stratum."""
 
 
-def _read_name(value: object) -> str:
+def _read_name(value: HeldValue) -> str:
     """Read a ``String`` field that names a declaration, a binder or a label.
 
     A quoted name is read as an identifier written in the module would be,
@@ -156,7 +157,7 @@ def _read_name(value: object) -> str:
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         The field.
 
     Returns

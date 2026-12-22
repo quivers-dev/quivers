@@ -11364,15 +11364,16 @@ class _Elaborator(
                 "signature does not declare",
                 code="qiec-program",
             )
-        return self._declared_computation(signature, parameters, body, node, path)
+        return self._declared_computation(
+            signature, parameters, body, self._origin(node, path, "computation")
+        )
 
     def _declared_computation(
         self,
         signature: ComputationSignature,
         parameters: tuple[Local, ...],
         body: Computation,
-        node: object,
-        path: tuple[str | int, ...],
+        origin: SourceOrigin,
     ) -> NamedComputation:
         """Wrap a generated body as a computation of its registered signature.
 
@@ -11389,10 +11390,8 @@ class _Elaborator(
             The parameter locals, in the signature's order.
         body : Computation
             The body.
-        node : object
-            The source node the computation's origin records.
-        path : tuple[str | int, ...]
-            The computation's structural path.
+        origin : SourceOrigin
+            Where the computation comes from in the source.
 
         Returns
         -------
@@ -11406,7 +11405,7 @@ class _Elaborator(
             parameters=parameters,
             body=body,
             type=ComputationType(effects=signature.effects, result=signature.result),
-            origin=self._origin(node, path, "computation"),
+            origin=origin,
             predicates=signature.predicates,
         )
 

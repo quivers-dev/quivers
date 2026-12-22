@@ -966,13 +966,13 @@ _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
 
 
 def _encode(
-    value: object, nested: Callable[[HeldValue], JsonValue] | None = None
+    value: HeldValue, nested: Callable[[HeldValue], JsonValue] | None = None
 ) -> JsonValue:
     """Encode one stable QIEC value.
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         The value to encode. Only allowlisted identifiers, enums, and
         records may cross the boundary, along with the JSON scalars and
         the tuples that hold them.
@@ -1079,7 +1079,7 @@ def _exact_keys(value: dict[str, JsonValue], expected: set[str], subject: str) -
 
 def _decode(
     value: JsonValue, nested: Callable[[JsonValue], HeldValue] | None = None
-) -> object:
+) -> HeldValue:
     """Decode one value from the wire form.
 
     Parameters
@@ -1092,7 +1092,7 @@ def _decode(
 
     Returns
     -------
-    object
+    HeldValue
         The reconstructed value.
 
     Raises
@@ -1321,7 +1321,7 @@ def dumps(value: object) -> str:
     )
 
 
-def exported(value: object) -> str:
+def exported(value: HeldValue) -> str:
     """Serialize a QIEC graph that leaves the process, confirming it survives.
 
     A graph written to a store or a file is read back by another process,
@@ -1331,7 +1331,7 @@ def exported(value: object) -> str:
 
     Parameters
     ----------
-    value : object
+    value : HeldValue
         The graph to serialize.
 
     Returns

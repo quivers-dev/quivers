@@ -12,6 +12,7 @@ from __future__ import annotations
 import random
 
 import pytest
+import torch
 
 from quivers.dsl import loads
 from quivers.dsl.parser import parse
@@ -26,7 +27,10 @@ from quivers.structural.binding import (
     show,
     weaken,
 )
-from quivers.structural.families import signature_families
+from quivers.program import Program
+from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.module import QiecModule
+from quivers.structural.families import SignatureFamilies, signature_families
 from quivers.structural.signature import (
     Signature,
     Substitution,
@@ -58,17 +62,22 @@ syntax Lambda
 """
 
 
+type _Compiled = tuple[Program, QiecModule, Signature, SignatureFamilies]
+"""The program, its checked module, the signature, and its families."""
+
+
 @pytest.fixture(scope="module")
-def compiled():  # type: ignore[no-untyped-def]
+def compiled() -> _Compiled:
     """The compiled signature, its module, and its families.
 
     Returns
     -------
-    tuple
+    _Compiled
         The program, the checked module, the signature, and the families.
     """
     program = loads(SOURCE)
     module = program.qiec
+    assert module is not None
     signature = program.syntaxes["Lambda"]
     return program, module, signature, signature_families(signature, module.module)
 
@@ -145,7 +154,7 @@ def _cases(signature: Signature) -> list[tuple[tuple[str, ...], str, Term]]:
     return found
 
 
-def test_operations_are_generated_per_sort(compiled) -> None:  # type: ignore[no-untyped-def]
+def test_operations_are_generated_per_sort(compiled: _Compiled) -> None:
     """Pin the generated names."""
     _, module, _, _ = compiled
     names = {computation.name for computation in module.computations}
@@ -165,7 +174,7 @@ def test_operations_are_generated_per_sort(compiled) -> None:  # type: ignore[no
             assert f"Lambda.{sort}.{operation}" in names
 
 
-def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: ignore[no-untyped-def]
+def test_shift_and_substitution_agree_with_the_host(compiled: _Compiled) -> None:
     """Differential: generated shift and instantiate equal the host's."""
     _, module, signature, families = compiled
     rng = random.Random(SEED + 1)
@@ -173,6 +182,7 @@ def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: 
         value = families.value(term, sort)
         amount = rng.randrange(1, 4)
         shifted = run_named(module, f"Lambda.{sort}.shift", (value, 0, amount)).value
+        assert isinstance(shifted, RuntimeConstructor)
         assert families.term(shifted) == weaken(term, amount, signature)
         bound_sort = rng.choice(("Term", "Type"))
         body = _random_term(rng, signature, (*context, bound_sort), sort, 3)
@@ -182,6 +192,7 @@ def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: 
             f"Lambda.{sort}.instantiate.{bound_sort}",
             (families.value(body, sort), families.value(replacement, bound_sort)),
         ).value
+        assert isinstance(result, RuntimeConstructor)
         assert families.term(result) == instantiate(body, (replacement,), signature)
         if len(context) >= 2 and context[-2] == bound_sort:
             # The value is a term of the context without the variable it
@@ -193,11 +204,12 @@ def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: 
                 f"Lambda.{sort}.subst.{bound_sort}",
                 (families.value(term, sort), 1, families.value(value, bound_sort)),
             ).value
+            assert isinstance(general, RuntimeConstructor)
             sigma = Substitution(replacements=(bound_var(0), value), shift=1)
             assert families.term(general) == substitute(term, sigma, signature)
 
 
-def test_occurs_eq_ord_hash_and_show_agree(compiled) -> None:  # type: ignore[no-untyped-def]
+def test_occurs_eq_ord_hash_and_show_agree(compiled: _Compiled) -> None:
     """Differential: the observers agree with the host operations."""
     _, module, signature, families = compiled
     cases = _cases(signature)
@@ -234,7 +246,7 @@ def test_occurs_eq_ord_hash_and_show_agree(compiled) -> None:  # type: ignore[no
         )
 
 
-def test_program_run_converts_structural_terms(compiled) -> None:  # type: ignore[no-untyped-def]
+def test_program_run_converts_structural_terms(compiled: _Compiled) -> None:
     """Require Program.run to take and return structural terms."""
     program, _, signature, _ = compiled
     term = Term(op="Let", args=(Term(op="Const", args=("a",)), bound_var(0)))
@@ -295,15 +307,18 @@ def test_other_targets_refuse_by_capability(target: str) -> None:
         transpile(parse(TRANSPILED), target=target)
 
 
-def test_generated_operations_run_from_source(compiled) -> None:  # type: ignore[no-untyped-def]
+def test_generated_operations_run_from_source(compiled: _Compiled) -> None:
     """Require a computation calling the generated operations to run."""
     program = loads(TRANSPILED)
     closed = Term(
         op="App", args=(Term(op="Const", args=("a",)), Term(op="Const", args=("b",)))
     )
     opened = Term(op="Let", args=(closed, bound_var(1)))
-    assert int(program.run("stable", closed).value) == 1
-    assert int(program.run("stable", opened).value) == 0
+    stable = program.run("stable", closed).value
+    unstable = program.run("stable", opened).value
+    assert isinstance(stable, torch.Tensor) and isinstance(unstable, torch.Tensor)
+    assert int(stable) == 1
+    assert int(unstable) == 0
 
 
 def _app(left: Term, right: Term) -> Term:
@@ -333,7 +348,7 @@ def _app(left: Term, right: Term) -> Term:
     ],
 )
 def test_substitution_puts_the_value_in_unchanged_at_the_top(
-    compiled,  # type: ignore[no-untyped-def]
+    compiled: _Compiled,
     term: Term,
     index: int,
     value: Term,
@@ -347,6 +362,7 @@ def test_substitution_puts_the_value_in_unchanged_at_the_top(
         "Lambda.Term.subst.Term",
         (families.value(term, "Term"), index, families.value(value, "Term")),
     ).value
+    assert isinstance(result, RuntimeConstructor)
     assert families.term(result) == expected
 
 

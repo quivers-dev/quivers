@@ -14,6 +14,7 @@ from quivers.dsl import CompileError, loads
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_lowering import _Elaborator
 from quivers.qiec.checking import ComputationSignature, KernelError
+from quivers.qiec.identifiers import SourceOrigin
 from quivers.qiec.terms import Computation, LiteralValue, Local, Return
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.types import STRING
@@ -50,13 +51,12 @@ def test_an_ill_typed_generated_body_is_refused_by_the_kernel(
         signature: ComputationSignature,
         parameters: tuple[Local, ...],
         body: Computation,
-        node: object,
-        path: tuple[str | int, ...],
+        origin: SourceOrigin,
     ) -> NamedComputation:
         if not replaced and signature.result != STRING:
             replaced.append(signature.name)
             body = Return(value=LiteralValue(value="ill", type=STRING))
-        return declared(self, signature, parameters, body, node, path)
+        return declared(self, signature, parameters, body, origin)
 
     monkeypatch.setattr(_Elaborator, "_declared_computation", tampered)
     with pytest.raises((CompileError, QiecDiagnosticError, KernelError)) as raised:
