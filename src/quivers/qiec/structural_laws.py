@@ -49,7 +49,7 @@ the classes without enumerating them.
 Terms are generic: an application is a tuple whose first element is its
 head, and anything else is a leaf. The QIEC `Ground` representation and
 the agenda's chart spelling both have this shape. Patterns mark their
-variables with `Hole`.
+variables with `PatternHole`.
 
 References
 ----------
@@ -86,7 +86,7 @@ from quivers.qiec.types import (
 __all__ = [
     "DEFAULT_CLASS_LIMIT",
     "Direction",
-    "Hole",
+    "PatternHole",
     "Occurrence",
     "StructuralClassLimit",
     "StructuralLaw",
@@ -119,7 +119,7 @@ type Direction = Literal["forward", "backward"]
 """Whether a step rewrites a law's left side to its right, or the converse."""
 
 
-class Hole(QiecModel):
+class PatternHole(QiecModel):
     """A variable of a pattern.
 
     Parameters
@@ -149,7 +149,7 @@ class Occurrence(QiecModel):
 type Term = int | str | tuple[Term, ...] | Occurrence
 """An item term: an application ``(head, *arguments)`` or a leaf."""
 
-type TermPattern = int | str | tuple[TermPattern, ...] | Hole
+type TermPattern = int | str | tuple[TermPattern, ...] | PatternHole
 """A term with variables."""
 
 type _Witness = (
@@ -374,7 +374,7 @@ def ground_pattern(term: IndexTerm) -> TermPattern:
     Returns
     -------
     TermPattern
-        A `Hole` per variable; a nullary constructor is its name and an
+        A `PatternHole` per variable; a nullary constructor is its name and an
         application is ``(name, *arguments)``, as `Ground` spells them.
 
     Raises
@@ -383,7 +383,7 @@ def ground_pattern(term: IndexTerm) -> TermPattern:
         If the term is a sum or product of naturals.
     """
     if isinstance(term, IndexVariable):
-        return Hole(name=term.name)
+        return PatternHole(name=term.name)
     if isinstance(term, IndexLiteral):
         assert isinstance(term.value, int | str)
         if isinstance(term.sort, TextSort):
@@ -446,7 +446,7 @@ def _syntactic(pattern: TermPattern, term: Term, binding: _Binding) -> bool:
     bool
         Whether the term is an instance of the pattern.
     """
-    if isinstance(pattern, Hole):
+    if isinstance(pattern, PatternHole):
         found = binding.get(pattern.name)
         if found is None:
             binding[pattern.name] = term
@@ -477,7 +477,7 @@ def _instantiate(pattern: TermPattern, binding: Mapping[str, Term]) -> Term:
     Term
         The instance.
     """
-    if isinstance(pattern, Hole):
+    if isinstance(pattern, PatternHole):
         return binding[pattern.name]
     if isinstance(pattern, tuple):
         return tuple(_instantiate(item, binding) for item in pattern)
@@ -497,7 +497,7 @@ def _holes(pattern: TermPattern) -> list[str]:
     list of str
         One name per occurrence.
     """
-    if isinstance(pattern, Hole):
+    if isinstance(pattern, PatternHole):
         return [pattern.name]
     if isinstance(pattern, tuple):
         return [name for item in pattern for name in _holes(item)]
@@ -519,8 +519,8 @@ def _numbered(pattern: TermPattern, counter: Iterator[int]) -> TermPattern:
     TermPattern
         The pattern with the ``k``-th occurrence renamed ``"k"``.
     """
-    if isinstance(pattern, Hole):
-        return Hole(name=str(next(counter)))
+    if isinstance(pattern, PatternHole):
+        return PatternHole(name=str(next(counter)))
     if isinstance(pattern, tuple):
         return tuple(_numbered(item, counter) for item in pattern)
     return pattern
@@ -543,7 +543,7 @@ def _hole_paths(
     tuple of int
         Each variable occurrence's position, in order.
     """
-    if isinstance(pattern, Hole):
+    if isinstance(pattern, PatternHole):
         yield prefix
     elif isinstance(pattern, tuple):
         for index, item in enumerate(pattern[1:]):
@@ -1007,7 +1007,7 @@ class StructuralQuotient:
         tuple of dict and witness
             Each binding, with the decompositions it chose.
         """
-        if isinstance(pattern, Hole):
+        if isinstance(pattern, PatternHole):
             found = binding.get(pattern.name)
             if found is None:
                 yield {**binding, pattern.name: term}, None
@@ -1605,7 +1605,7 @@ def item_pattern(arguments: Sequence[IndexTerm]) -> TermPattern:
             Its pattern.
         """
         if isinstance(term, IndexSum | IndexProduct | IndexInstantiation):
-            return Hole(name=f"#{path}")
+            return PatternHole(name=f"#{path}")
         if isinstance(term, IndexConstructor) and term.arguments:
             return (
                 term.name,

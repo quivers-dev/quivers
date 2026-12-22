@@ -113,7 +113,7 @@ from quivers.dsl.deduction_data import (
 from quivers.dsl.deduction_reification import ReificationError, reify_cores
 from quivers.dsl.deduction_structure import (
     StructureError,
-    deduction_structure,
+    read_structural_view,
     merge_structures,
     structural_theories,
     structural_views,
@@ -402,7 +402,7 @@ class _Composition:
         ------
         CompositionError
             If a view's codomain is not extended, the view is refused
-            (`quivers.dsl.deduction_structure.deduction_structure`), or a rule
+            (`quivers.dsl.deduction_structure.read_structural_view`), or a rule
             and a selected law share a name.
         """
         structures: list[DeductionStructure] = []
@@ -418,7 +418,7 @@ class _Composition:
                 )
             try:
                 structures.append(
-                    deduction_structure(
+                    read_structural_view(
                         view,
                         self.domains(view),
                         self.atoms_of(view.codomain),

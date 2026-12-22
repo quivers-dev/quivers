@@ -48,7 +48,12 @@ from quivers.core.laws import PLUS_IDEMPOTENT, PLUS_SELECTIVE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import Phase, WorkField, WorkReport, measuring
 from quivers.qiec.rules import RulePresentation
-from quivers.qiec.structural_laws import Hole, StructuralQuotient, Term, TermPattern
+from quivers.qiec.structural_laws import (
+    PatternHole,
+    StructuralQuotient,
+    Term,
+    TermPattern,
+)
 from quivers.stochastic.tries import Trie, TrieCounter, descend, insert, intersect
 from quivers.stochastic.productions import ProductionGroup, ProductionWeights
 from quivers.stochastic.semiring import ChartSemiring, LOG_PROB
@@ -2097,12 +2102,12 @@ def _hole_pattern(pattern: Pattern) -> TermPattern:
     Returns
     -------
     TermPattern
-        The same pattern with each `Wildcard` a `Hole`.
+        The same pattern with each `Wildcard` a `PatternHole`.
     """
     if isinstance(pattern, Wildcard):
-        return Hole(name=pattern.name)
+        return PatternHole(name=pattern.name)
     if isinstance(pattern, Computed):
-        return Hole(name=pattern.key)
+        return PatternHole(name=pattern.key)
     if isinstance(pattern, tuple):
         return tuple(_hole_pattern(item) for item in pattern)
     return pattern

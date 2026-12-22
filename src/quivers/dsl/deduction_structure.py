@@ -15,7 +15,7 @@ shared theory, ``renaming`` and ``hiding``. Each equation keeps the origin
 it has in the domain, the theory that declares it.
 
 `structural_views` finds these views in a flat module, and
-`deduction_structure` checks one against the composed deduction and reads
+`read_structural_view` checks one against the composed deduction and reads
 it into a `DeductionStructure`:
 
 * every sort of the domain is sent to ``Item``, and the domain has no
@@ -73,7 +73,7 @@ ITEM_SORT = "Item"
 __all__ = [
     "ITEM_SORT",
     "StructureError",
-    "deduction_structure",
+    "read_structural_view",
     "merge_structures",
     "structural_theories",
     "structural_views",
@@ -383,7 +383,7 @@ def _fresh(name: str, taken: set[str]) -> str:
     return candidate
 
 
-def deduction_structure(
+def read_structural_view(
     view: ViewDecl,
     domain: TheoryValue,
     visible: frozenset[str],

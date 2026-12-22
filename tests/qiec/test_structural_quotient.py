@@ -14,7 +14,7 @@ from math import factorial
 import pytest
 
 from quivers.qiec.structural_laws import (
-    Hole,
+    PatternHole,
     StructuralClassLimit,
     StructuralQuotient,
     StructuralStep,
@@ -22,10 +22,10 @@ from quivers.qiec.structural_laws import (
 )
 
 type Term = str | tuple["Term", ...]
-type Pattern = str | Hole | tuple["Pattern", ...]
+type Pattern = str | PatternHole | tuple["Pattern", ...]
 
-x, y, z = Hole(name="x"), Hole(name="y"), Hole(name="z")
-X, Y = Hole(name="X"), Hole(name="Y")
+x, y, z = PatternHole(name="x"), PatternHole(name="y"), PatternHole(name="z")
+X, Y = PatternHole(name="X"), PatternHole(name="Y")
 
 
 def fork(left: Pattern, right: Pattern) -> tuple[Pattern, ...]:
@@ -48,7 +48,7 @@ CALCULI = {
 
 
 def _match(pattern: Pattern, term: Term, binding: dict[str, Term]) -> bool:
-    if isinstance(pattern, Hole):
+    if isinstance(pattern, PatternHole):
         if pattern.name in binding:
             return binding[pattern.name] == term
         binding[pattern.name] = term
@@ -61,7 +61,7 @@ def _match(pattern: Pattern, term: Term, binding: dict[str, Term]) -> bool:
 
 
 def _fill(pattern: Pattern, binding: dict[str, Term]) -> Term:
-    if isinstance(pattern, Hole):
+    if isinstance(pattern, PatternHole):
         return binding[pattern.name]
     if isinstance(pattern, str):
         return pattern

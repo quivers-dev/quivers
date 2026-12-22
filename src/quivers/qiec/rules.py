@@ -875,7 +875,7 @@ def _match_deferring(
     return match_index(term, value, binding)
 
 
-def settle(pending: Pending, binding: Binding) -> Pending | None:
+def settle_pending(pending: Pending, binding: Binding) -> Pending | None:
     """Check the set-aside instantiations whose variables are now bound.
 
     Parameters
@@ -910,7 +910,7 @@ def deferred_judgment_matches(
 
     A premise matched before the premises that bind the variables of one
     of its instantiations, as a join triggered by a new item matches it,
-    sets the instantiation aside; the caller checks it with `settle` once
+    sets the instantiation aside; the caller checks it with `settle_pending` once
     the instance is complete.
 
     Parameters
@@ -952,7 +952,7 @@ def deferred_judgment_matches(
             for term, value in zip(pattern.arguments, arguments, strict=True)
         ):
             continue
-        left = settle(tuple(pending), extended)
+        left = settle_pending(tuple(pending), extended)
         if left is not None:
             found.append((extended, match, left))
     return found
@@ -4939,7 +4939,7 @@ __all__ = [
     "presentation_of",
     "rename_hypotheses",
     "required_structure",
-    "settle",
+    "settle_pending",
     "substitute_hypotheses",
     "term_derivation",
 ]

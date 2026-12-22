@@ -51,3 +51,5 @@ deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
         ),
     ),
 )
+
+__all__: list[str] = []

@@ -70,3 +70,5 @@ view identity : Monoid -> Monoid
         ),
     ),
 )
+
+__all__: list[str] = []

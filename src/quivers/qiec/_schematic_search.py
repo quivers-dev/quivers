@@ -58,7 +58,7 @@ from quivers.qiec.rules import (
 )
 from quivers.qiec.structural_laws import (
     ITEM_ROOT,
-    Hole,
+    PatternHole,
     StructuralQuotient,
     Term,
     TermPattern,
@@ -1705,7 +1705,7 @@ class SchematicSearch:
         if type_ not in self.sorts.structural or meta_number(term) is not None:
             name = f"#{len(constraints)}"
             constraints.append((name, term, depth))
-            return Hole(name=name)
+            return PatternHole(name=name)
         if not isinstance(term, tuple):
             return term
         label = term[0]

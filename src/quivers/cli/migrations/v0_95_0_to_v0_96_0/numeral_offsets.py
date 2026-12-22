@@ -31,3 +31,5 @@ deduction G : Word -> Word [start=S]
         ),
     ),
 )
+
+__all__: list[str] = []

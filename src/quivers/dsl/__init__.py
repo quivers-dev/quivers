@@ -245,5 +245,76 @@ __all__ += [
     "slot_sorts",
 ]
 
+if TYPE_CHECKING:
+    from quivers.dsl.deduction_structure import (
+        ITEM_SORT,
+        StructureError,
+        read_structural_view,
+        merge_structures,
+        structural_theories,
+        structural_views,
+    )
+    from quivers.dsl.deduction_interface import (
+        DEDUCTION_INTERFACE,
+        FACT_QUERIES,
+        INTERFACE_TYPES,
+        InterfaceMember,
+        InterfacePart,
+        MemberKind,
+        WEIGHTED_ITEMS,
+        WEIGHT_OPERATIONS,
+        WEIGHT_SORT,
+        WeightMonoid,
+        admits_witnesses,
+        interface_members,
+    )
+    from quivers.dsl.deduction_data import (
+        DataTypeError,
+        DataFamilies,
+        DataRefusal,
+        data_families,
+        describe_data,
+        syntax_families,
+        slot_data_keys,
+        slot_key,
+        type_key,
+        type_patterns,
+    )
+    from quivers.dsl.deduction_composition import (
+        structural_summary,
+    )
+
+__all__ += [
+    "ITEM_SORT",
+    "StructureError",
+    "read_structural_view",
+    "merge_structures",
+    "structural_theories",
+    "structural_views",
+    "DEDUCTION_INTERFACE",
+    "FACT_QUERIES",
+    "INTERFACE_TYPES",
+    "InterfaceMember",
+    "InterfacePart",
+    "MemberKind",
+    "WEIGHTED_ITEMS",
+    "WEIGHT_OPERATIONS",
+    "WEIGHT_SORT",
+    "WeightMonoid",
+    "admits_witnesses",
+    "interface_members",
+    "DataTypeError",
+    "DataFamilies",
+    "DataRefusal",
+    "data_families",
+    "describe_data",
+    "syntax_families",
+    "slot_data_keys",
+    "slot_key",
+    "type_key",
+    "type_patterns",
+    "structural_summary",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)

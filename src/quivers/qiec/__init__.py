@@ -2916,5 +2916,84 @@ __all__ += [
     "window",
 ]
 
+if TYPE_CHECKING:
+    from quivers.qiec.rules import (
+        ground_literal,
+        scope_sort,
+        scopes_hold,
+        Pending,
+        RuleScope,
+        deferred_judgment_matches,
+        miller_parameters,
+        settle_pending,
+    )
+    from quivers.qiec.structural_laws import (
+        DEFAULT_CLASS_LIMIT,
+        PatternHole,
+        Direction,
+        Occurrence,
+        StructuralClassLimit,
+        StructuralLaw,
+        StructuralLaws,
+        StructuralMatch,
+        StructuralOperation,
+        StructuralQuotient,
+        StructuralStep,
+        StructuralStepError,
+        Term,
+        TermPattern,
+        ITEM_ROOT,
+        erase,
+        ground_pattern,
+        item_pattern,
+        quotient_of,
+    )
+    from quivers.qiec.kinds import (
+        TEXT,
+        TextSort,
+    )
+    from quivers.qiec.types import (
+        IndexInstantiation,
+        instantiate_indices,
+        shift_bound,
+        substitute_bound,
+    )
+
+__all__ += [
+    "PatternHole",
+    "ground_literal",
+    "scope_sort",
+    "scopes_hold",
+    "Pending",
+    "RuleScope",
+    "deferred_judgment_matches",
+    "miller_parameters",
+    "settle_pending",
+    "DEFAULT_CLASS_LIMIT",
+    "Direction",
+    "Occurrence",
+    "StructuralClassLimit",
+    "StructuralLaw",
+    "StructuralLaws",
+    "StructuralMatch",
+    "StructuralOperation",
+    "StructuralQuotient",
+    "StructuralStep",
+    "StructuralStepError",
+    "Term",
+    "TermPattern",
+    "ITEM_ROOT",
+    "erase",
+    "ground_pattern",
+    "item_pattern",
+    "quotient_of",
+    "TEXT",
+    "TextSort",
+    "IndexInstantiation",
+    "instantiate_indices",
+    "shift_bound",
+    "substitute_bound",
+]
+
 
 __getattr__, __dir__ = lazy_package(__name__)

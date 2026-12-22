@@ -41,7 +41,7 @@ from quivers.qiec.rules import (
     match_index,
     miller_parameters,
     scopes_hold,
-    settle,
+    settle_pending,
 )
 from quivers.qiec.types import (
     IndexConstructor,
@@ -1060,7 +1060,7 @@ class IndexedChart:
             for extended, structural, left in deferred_judgment_matches(
                 self.quotient, premise, candidate, binding
             ):
-                waiting = settle((*pending, *left), extended)
+                waiting = settle_pending((*pending, *left), extended)
                 if waiting is None:
                     continue
                 chosen[step.premise] = candidate

@@ -116,7 +116,7 @@ from quivers.qiec.identifiers import ConstructorId, FamilyId
 from quivers.qiec.kinds import NAT, TEXT, IndexBinder, IndexSort, UserIndexSort
 from quivers.qiec.module import NamedComputation
 from quivers.qiec.structural_laws import (
-    Hole,
+    PatternHole,
     StructuralLaw,
     StructuralLaws,
     StructuralOperation,
@@ -598,13 +598,13 @@ def _hole_pattern(pattern: Pattern | Computed | Ground) -> TermPattern:
     Returns
     -------
     TermPattern
-        The same pattern with each `Wildcard` a `Hole`, and each computed
-        position a `Hole` of its own.
+        The same pattern with each `Wildcard` a `PatternHole`, and each computed
+        position a `PatternHole` of its own.
     """
     if isinstance(pattern, Wildcard):
-        return Hole(name=pattern.name)
+        return PatternHole(name=pattern.name)
     if isinstance(pattern, Computed):
-        return Hole(name=pattern.key)
+        return PatternHole(name=pattern.key)
     if isinstance(pattern, tuple):
         return tuple(_hole_pattern(item) for item in pattern)
     return pattern

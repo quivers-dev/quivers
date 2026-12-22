@@ -493,6 +493,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ProductionWeights": "quivers.stochastic.productions",
     "ChartWork": "quivers.stochastic.indexed",
     "IndexedChart": "quivers.stochastic.indexed",
+    "bound_variables": "quivers.stochastic.indexed",
+    "guard_holds": "quivers.stochastic.indexed",
     "JoinStep": "quivers.stochastic.indexed",
     "RuleJoinPlan": "quivers.stochastic.indexed",
     "index_variables": "quivers.stochastic.indexed",
@@ -915,4 +917,15 @@ __all__ = [
     "make_swap_schema",
     "swap_rule_set",
     "lift_rule_set",
+]
+
+if TYPE_CHECKING:
+    from quivers.stochastic.indexed import (
+        bound_variables,
+        guard_holds,
+    )
+
+__all__ += [
+    "bound_variables",
+    "guard_holds",
 ]
