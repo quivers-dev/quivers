@@ -212,6 +212,22 @@ class ConstructorReferences(dx.Model):
     positions: tuple[int, ...]
 
 
+class ConstructorVocabularies(dx.Model):
+    """The vocabularies that close the data fields of a syntax constructor.
+
+    Attributes
+    ----------
+    constructor : str
+        The constructor's name.
+    values : tuple[tuple[int | str | float, ...], ...]
+        Per argument, the values the vocabulary of its data sort admits;
+        empty for an argument no vocabulary closes.
+    """
+
+    constructor: str
+    values: tuple[tuple[int | str | float, ...], ...]
+
+
 class SyntaxSort(dx.Model):
     """A family presented from an object sort of a term syntax.
 
@@ -231,12 +247,16 @@ class SyntaxSort(dx.Model):
     references : tuple[ConstructorReferences, ...]
         The constructors into the sort with an argument of an index sort,
         which names a variable.
+    vocabularies : tuple[ConstructorVocabularies, ...]
+        The constructors into the sort with an argument of a data sort that
+        declares a vocabulary.
     """
 
     family: str
     variable: str | None = None
     scopes: tuple[ConstructorScope, ...] = ()
     references: tuple[ConstructorReferences, ...] = ()
+    vocabularies: tuple[ConstructorVocabularies, ...] = ()
 
 
 class DataFamilies(dx.Model):
@@ -510,6 +530,20 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                         for argument in constructor.arguments
                     )
                 ),
+                vocabularies=tuple(
+                    ConstructorVocabularies(
+                        constructor=constructor.name,
+                        values=tuple(
+                            signature.sorts[argument.sort].vocab_values
+                            for argument in constructor.arguments
+                        ),
+                    )
+                    for constructor in constructors
+                    if any(
+                        signature.sorts[argument.sort].vocab
+                        for argument in constructor.arguments
+                    )
+                ),
             )
         )
     return DataFamilies(
@@ -654,6 +688,11 @@ class _Describer:
             if syntax is None
             else {r.constructor: r.positions for r in syntax.references}
         )
+        vocabularies = (
+            {}
+            if syntax is None
+            else {v.constructor: v.values for v in syntax.vocabularies}
+        )
         constructors: list[DeductionDataConstructor] = []
         for constructor in family.constructors:
             owner = f"constructor {constructor.name!r} of {key}"
@@ -698,6 +737,7 @@ class _Describer:
                     binds=binds if any(binds) else (),
                     variable=syntax is not None and constructor.name == syntax.variable,
                     references=references.get(constructor.name, ()),
+                    vocabularies=vocabularies.get(constructor.name, ()),
                 )
             )
         self.described[key] = DeductionDataType(
@@ -902,6 +942,27 @@ type _Kind = tuple[str, ...]
 _PLAIN: _Kind = ("plain",)
 
 _TEXT: _Kind = ("text",)
+
+
+def _pattern_literal(argument: ObjectExpr) -> int | str | None:
+    """The value a pattern argument writes as a literal, if it is one.
+
+    Parameters
+    ----------
+    argument : ObjectExpr
+        A pattern argument.
+
+    Returns
+    -------
+    int or str or None
+        The number of a numeral, the string of a string literal, or
+        ``None`` for any other pattern.
+    """
+    if isinstance(argument, TypeName) and argument.name.isdigit():
+        return int(argument.name)
+    if isinstance(argument, ObjectText):
+        return argument.value
+    return None
 
 
 def _field_kind(field: str) -> _Kind:
@@ -1556,6 +1617,24 @@ class _Typing:
                 self.fail(
                     f"argument {index} of {constructor.name!r} binds no variable, "
                     "and a scope is written there",
+                    node,
+                )
+            vocabulary = (
+                constructor.vocabularies[index - 1] if constructor.vocabularies else ()
+            )
+            literal = _pattern_literal(argument)
+            if (
+                vocabulary
+                and literal is not None
+                and not any(
+                    type(value) is type(literal) and value == literal
+                    for value in vocabulary
+                )
+            ):
+                self.fail(
+                    f"argument {index} of {constructor.name!r} is {literal!r}, "
+                    f"outside the vocabulary of its data sort, "
+                    f"[{', '.join(repr(value) for value in vocabulary)}]",
                     node,
                 )
             found = self.walk(argument, kind, variables, node, inner)

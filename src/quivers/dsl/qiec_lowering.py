@@ -145,6 +145,7 @@ from quivers.dsl._deduction_outcomes import (
     declare_outcome_key_computations,
 )
 from quivers.dsl.structural_elaboration import _StructuralElaboration
+from quivers.structural.families import SignatureFamilies
 from quivers.dsl.patterns.elaboration import _PatternElaboration
 from quivers.dsl.patterns.unification import _StaticInference, unsolved
 from quivers.dsl._axis_elaboration import _AxisElaboration
@@ -2715,6 +2716,9 @@ class _Elaborator(
         self.constructor_bindings: dict[
             ConstructorId, tuple[tuple[ConstructorId, ...], ...]
         ] = {}
+        # For each syntax constructor with a field a vocabulary closes, the
+        # families that refuse a literal outside it where it is applied.
+        self.vocabulary_checks: dict[ConstructorId, SignatureFamilies] = {}
         self._synonym_table: dict[str, surface.QiecPatternSynonymDecl] | None = None
         self.effects: ScopedNames[EffectDef] = ScopedNames(self.import_scope)
         self.instances: dict[str, NamedEffectInstance] = {}

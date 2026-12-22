@@ -3052,13 +3052,15 @@ def _value_type(signature: Signature, sort: str) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        ``Int`` for an index sort; for a data sort, ``String``, ``Int`` or
-        ``Real`` when its vocabulary is of one kind, and otherwise a type
-        named after the sort.
+        ``Int`` for an index sort; for a data sort, the type it states,
+        else ``String``, ``Int`` or ``Real`` when its vocabulary is of one
+        kind, and otherwise a type named after the sort.
     """
     declared = signature.sorts[sort]
     if declared.kind == "index":
         return INT
+    if declared.stated_type is not None:
+        return {"String": STRING, "Int": INT, "Real": REAL}[declared.stated_type]
     kinds = {entry.kind for entry in declared.vocab}
     by_kind: dict[str, TypeExpr] = {"string": STRING, "integer": INT, "float": REAL}
     if len(kinds) == 1:

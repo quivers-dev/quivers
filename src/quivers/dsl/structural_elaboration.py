@@ -445,6 +445,9 @@ class _StructuralElaboration:
                 key = member_name(owner.name, name)
             self.constructors[key] = constructor
         self.constructor_bindings.update(families.bindings)
+        self.vocabulary_checks.update(
+            dict.fromkeys(families.vocabulary_fields, families)
+        )
         operations = SignatureOperations(
             self,
             families,

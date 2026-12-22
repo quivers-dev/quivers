@@ -45,7 +45,7 @@ from quivers.qiec.types import (
     TypeExpr,
 )
 from quivers.structural.binding import BOUND_VAR
-from quivers.structural.signature import Signature, Term, TermArg
+from quivers.structural.signature import DataLeaf, Signature, Term, TermArg
 
 VARIABLE_MEMBER = "var"
 """The member name of a sort's variable constructor."""
@@ -107,25 +107,50 @@ def data_value_type(signature: Signature, sort: str) -> TypeExpr:
     Returns
     -------
     TypeExpr
-        ``Int`` for an index sort; for a data sort the type of its
-        vocabulary's values, ``String`` when it declares none, and a
-        nominal type named after the sort when its vocabulary mixes value
-        types, which computations pass along but cannot inspect.
+        The program type of `Sort.value_type`: ``Int`` for an index sort;
+        for a data sort the type it states, or else the type its
+        vocabulary's literals determine, ``String`` when it declares none;
+        and a nominal type named after the sort when its unstated
+        vocabulary mixes value types, which computations pass along but
+        cannot inspect.
     """
-    declared = signature.sorts[sort]
-    if declared.kind == "index":
-        return INT
-    kinds = {entry.kind for entry in declared.vocab}
-    if not kinds:
-        return STRING
-    if len(kinds) > 1:
+    value_type = signature.sorts[sort].value_type
+    if value_type is None:
         return TypeApplication(
             constructor=TypeConstructorRef(
                 id=TypeId.derive("signature", signature.name, "data", sort),
                 name=member_name(signature.name, sort),
             )
         )
-    return {"string": STRING, "integer": INT, "float": REAL}[kinds.pop()]
+    return {"String": STRING, "Int": INT, "Real": REAL}[value_type]
+
+
+def vocabulary_refusal(signature: Signature, sort: str, value: DataLeaf) -> str | None:
+    """Why a value cannot stand at a data sort, if its vocabulary excludes it.
+
+    Parameters
+    ----------
+    signature : Signature
+        The signature.
+    sort : str
+        A data sort.
+    value : DataLeaf
+        A value of the sort's value type.
+
+    Returns
+    -------
+    str or None
+        The reason, naming the sort and its vocabulary, or ``None`` when the
+        sort declares no vocabulary or the vocabulary holds the value.
+    """
+    declared = signature.sorts[sort]
+    if declared.admits(value):
+        return None
+    entries = ", ".join(repr(entry) for entry in declared.vocab_values)
+    return (
+        f"{value!r} is outside the vocabulary of data sort {sort!r} of "
+        f"syntax {signature.name!r}, [{entries}]"
+    )
 
 
 class SignatureFamilies(ValueModel):
@@ -312,6 +337,55 @@ class SignatureFamilies(ValueModel):
         return MappingProxyType(found)
 
     @cached_property
+    def vocabulary_fields(self) -> Mapping[ConstructorId, tuple[str | None, ...]]:
+        """For each constructor with a field of a data sort with a vocabulary,
+        that sort per field.
+
+        Returns
+        -------
+        Mapping
+            Per field, the data sort whose vocabulary closes it, or ``None``
+            for a field no vocabulary closes; constructors without such a
+            field are absent.
+        """
+        found: dict[ConstructorId, tuple[str | None, ...]] = {}
+        for constructor in self.signature.constructors_t:
+            closed = tuple(
+                sort if self.signature.sorts[sort].vocab else None
+                for sort in constructor.domain
+            )
+            if any(sort is not None for sort in closed):
+                found[self.constructors[constructor.name].id] = closed
+        return MappingProxyType(found)
+
+    def field_refusal(
+        self, constructor: ConstructorId, position: int, value: DataLeaf
+    ) -> str | None:
+        """Why a value cannot fill a constructor's field, if its vocabulary
+        excludes it.
+
+        Parameters
+        ----------
+        constructor : ConstructorId
+            A constructor of the families.
+        position : int
+            The zero-based field.
+        value : DataLeaf
+            A value of the field's type.
+
+        Returns
+        -------
+        str or None
+            The reason, or ``None`` when no vocabulary closes the field or
+            its vocabulary holds the value.
+        """
+        closed = self.vocabulary_fields.get(constructor)
+        sort = None if closed is None else closed[position]
+        if sort is None:
+            return None
+        return vocabulary_refusal(self.signature, sort, value)
+
+    @cached_property
     def _by_id(self) -> Mapping[ConstructorId, ConstructorDecl]:
         """Constructors by identity.
 
@@ -455,6 +529,9 @@ class SignatureFamilies(ValueModel):
             raise SignatureFamilyError(f"sort {sort!r} holds integers")
         if value_type == REAL and not isinstance(argument, float | int):
             raise SignatureFamilyError(f"data sort {sort!r} holds reals")
+        refusal = vocabulary_refusal(self.signature, sort, argument)
+        if refusal is not None:
+            raise SignatureFamilyError(refusal)
         return LiteralValue(value=argument, type=value_type)
 
     def value(self, term: Term, sort: str) -> RuntimeConstructor:
@@ -541,26 +618,31 @@ class SignatureFamilies(ValueModel):
                 arguments.append(self.term(field, field_sort))
                 continue
             value_type = data_value_type(self.signature, field_sort)
+            host: DataLeaf
             if value_type == STRING:
                 if not isinstance(field, str):
                     raise SignatureFamilyError(
                         f"a field of sort {field_sort!r} is not a string"
                     )
-                arguments.append(field)
+                host = field
             elif value_type == INT:
                 if isinstance(field, RuntimeConstructor):
                     raise SignatureFamilyError(
                         f"a field of sort {field_sort!r} is not an integer"
                     )
-                arguments.append(host_index(field, f"a field of sort {field_sort!r}"))
+                host = host_index(field, f"a field of sort {field_sort!r}")
             elif isinstance(field, torch.Tensor):
-                arguments.append(host_real(field, f"a field of sort {field_sort!r}"))
+                host = host_real(field, f"a field of sort {field_sort!r}")
             elif isinstance(field, float | int | str) and not isinstance(field, bool):
-                arguments.append(field)
+                host = field
             else:
                 raise SignatureFamilyError(
                     f"a field of sort {field_sort!r} holds {type(field).__name__}"
                 )
+            refusal = vocabulary_refusal(self.signature, field_sort, host)
+            if refusal is not None:
+                raise SignatureFamilyError(refusal)
+            arguments.append(host)
         return Term(op=declared.name, args=tuple(arguments))
 
     def sort_of_type(self, type_: TypeExpr) -> str | None:
@@ -609,4 +691,5 @@ __all__ = [
     "family_name",
     "signature_families",
     "variable_name",
+    "vocabulary_refusal",
 ]

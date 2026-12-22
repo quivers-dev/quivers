@@ -830,6 +830,21 @@ class _PatternElaboration:
                     f"{render_static(cast(TypeExpr, apply(current, solution)))}",
                     code="qiec-index",
                 )
+            vocabulary = self.vocabulary_checks.get(constructor.id)
+            if (
+                vocabulary is not None
+                and isinstance(value, LiteralValue)
+                and isinstance(value.value, str | int | float)
+            ):
+                refusal = vocabulary.field_refusal(
+                    constructor.id, position, value.value
+                )
+                if refusal is not None:
+                    self._fail(
+                        field_source,
+                        f"field {position + 1} of {constructor.name!r}: {refusal}",
+                        code="qiec-index",
+                    )
             lowered_fields.append(value)
         arguments: list[StaticArgument] = []
         for binder, meta in zip(binders, metas, strict=True):

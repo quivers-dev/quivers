@@ -177,6 +177,11 @@ class DeductionDataConstructor(dx.Model):
         For a constructor of a syntax, the zero-based positions of its
         ``Int`` fields of an index sort, ascending: each names a variable
         by its de Bruijn index, so shifting and substitution renumber it.
+    vocabularies
+        For a constructor of a syntax with a field of a data sort that
+        declares a vocabulary, per field, the values the vocabulary admits;
+        empty for a field no vocabulary closes, and empty throughout for a
+        constructor without such a field.
     """
 
     name: str
@@ -184,6 +189,7 @@ class DeductionDataConstructor(dx.Model):
     binds: tuple[tuple[str, ...], ...] = ()
     variable: bool = False
     references: tuple[int, ...] = ()
+    vocabularies: tuple[tuple[int | str | float, ...], ...] = ()
 
 
 class DeductionDataType(dx.Model):
