@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fit a QVR model in the browser</title>
+<style>
+ body{font:17px/1.5 system-ui;max-width:44rem;margin:4vh auto;padding:0 1rem;color:#18263e}
+ textarea,pre{font:14px/1.6 monospace;background:#f4f6f9;width:100%;padding:1em;box-sizing:border-box;overflow:auto}
+ textarea{white-space:pre}pre{white-space:pre-wrap}input{width:5em}button,input{font:inherit;padding:.3em}
+ form{display:flex;flex-wrap:wrap;gap:1rem;align-items:center}h1{line-height:1.1}
+</style>
+<h1>Fit a QVR model in the browser</h1>
+<p>For inputs 1 and 2, what slope would explain the two observations?
+Change the prior or the data and compare the posterior means from variational inference and the No-U-Turn Sampler.</p>
+<textarea rows="10" id="source" aria-label="QVR model" spellcheck="false"></textarea>
+<form>
+ <label>y₁ <input type="number" value="1" step="any" required></label>
+ <label>y₂ <input type="number" value="2" step="any" required></label>
+ <button disabled>Fit and sample</button>
+</form>
+<pre role="status">Loading PyTorch and Quivers…</pre>
+<script type="module">
+const form = document.querySelector("form");
+const output = document.querySelector("pre");
+const button = form.querySelector("button");
+const source = document.querySelector("textarea");
+const worker = new Worker("./worker.js", {type:"module"});
+worker.onerror = event => { output.textContent = event.message; };
+form.onsubmit = e => {
+  e.preventDefault();
+  button.disabled = true;
+  output.textContent = "Fitting and sampling…";
+  worker.postMessage({source:source.value, observations:Array.from(form.querySelectorAll("input"), x=>x.valueAsNumber)});
+};
+worker.onmessage = ({data}) => {
+  button.disabled = !(data.ready || data.result || active);
+  if(data.ready) active = true;
+  if(data.error) output.textContent = data.error;
+  else if(data.ready) output.textContent = "Ready. All computation runs in this tab.";
+  else {
+    const r=data.result;
+    output.textContent = `Mean from SVI       ${r.variationalMean.toFixed(4)}
+Mean from NUTS      ${r.posteriorMean.toFixed(4)}
+SD from NUTS        ${r.posteriorSD.toFixed(4)}
+Posterior draws     ${r.draws.length}`;
+  }
+};
+let active = false;
+source.value = await (await fetch("./example.qvr")).text();
+</script>
+</html>

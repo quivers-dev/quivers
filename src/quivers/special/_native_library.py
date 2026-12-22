@@ -17,6 +17,8 @@ if sys.platform != "win32":
     # native extension has no packaged or repairable LibTorch dependency.
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     torch_cpu = Path(torch.__file__).resolve().parent / "lib" / f"libtorch_cpu{suffix}"
+    if sys.platform == "emscripten":
+        torch_cpu = Path("/lib/libtorch_cpu.so")
     ctypes.CDLL(str(torch_cpu), mode=ctypes.RTLD_GLOBAL)
 
 

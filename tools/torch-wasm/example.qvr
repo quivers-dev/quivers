@@ -1,0 +1,8 @@
+object Row : FinSet 2
+object Out : Real 1
+program p(x:Real[Fin Row], y:Real[Fin Row]) : Row -> Out
+    let b <- sample Normal(loc=0.0, scale=1.0)
+    let mu = b*x
+    observe y:Row <- Normal(loc=mu, scale=1.0)
+    return b
+export p

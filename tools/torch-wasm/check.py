@@ -1,0 +1,72 @@
+"""Compare browser execution against the existing QVR and PyTorch fixtures."""
+
+import ast
+import sys
+from pathlib import Path
+
+import blake3
+import torch
+from quivers import special
+from quivers.dsl import loads
+
+
+def check():
+    """Run against the same files in the checkout and the worker file system."""
+    if sys.platform == "emscripten":
+        tests = Path("/tests")
+    else:
+        tests = Path(__file__).resolve().parents[2] / "tests"
+    sys.path.insert(0, str(tests / "qiec"))
+    sys.path.insert(0, str(tests / "dsl/theories"))
+    from _sources import BOOLEANS
+    from tensor_example import SOURCE, case, reference
+
+    program = loads(
+        BOOLEANS
+        + "\nview additive : Monoid -> Semiring\n  unit => zero\n  mul => plus\n"
+    )
+    obligations = program.theory_layer.views["additive"].obligations
+    assert len(obligations) == 3
+    for obligation in obligations:
+        assert obligation.status == "established"
+        assert obligation.checked_in == ("Booleans",)
+        assert obligation.witness is not None
+    assert blake3.blake3(b"").hexdigest() == (
+        "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    )
+    # Read the fixture without requiring pytest or the native CLI in the worker.
+    suite = ast.parse((tests / "qiec/test_wasm.py").read_text())
+    handler = next(
+        ast.literal_eval(stmt.value)
+        for stmt in suite.body
+        if isinstance(stmt, ast.Assign) and ast.unparse(stmt.targets[0]) == "HANDLER"
+    )
+    value = loads(handler).run("mix", [-1.0, 2.0, 3.0], [1.0, 2.0, 5.0], 0.5).value
+    torch.testing.assert_close(
+        torch.as_tensor(value).double(),
+        torch.tensor([1.0, 4.0, 17.0], dtype=torch.float64),
+    )
+
+    x = torch.tensor([0.25, 0.75], requires_grad=True)
+    a = torch.full_like(x, 2.0)
+    y = special.betainc(a, a, x)
+    torch.testing.assert_close(y, x.square() * (3 - 2 * x))
+    (dx,) = torch.autograd.grad(y.sum(), x)
+    torch.testing.assert_close(dx, 6 * x * (1 - x))
+
+    sizes, data = case(5, 7, 4, 2, 5, 9)
+    params = [t.requires_grad_() for t in data.values() if t.is_floating_point()]
+    compiled = loads(SOURCE).compile_tensor("transform", static_arguments=sizes)
+    actual = compiled(*data.values())
+    expected = reference(data)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.square().sum(), params),
+        torch.autograd.grad(expected.square().sum(), params),
+    )
+    print(
+        f"Verified theories, hashing, effects, betainc, attention and {len(params)} gradients."
+    )
+
+
+check()
