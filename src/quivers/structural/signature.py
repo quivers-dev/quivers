@@ -194,7 +194,9 @@ class Sort(dx.Model):
             return None
         if self.stated_type is not None:
             return self.stated_type
-        determined = {_LITERAL_TYPES[entry.kind] for entry in self.vocab}
+        determined: set[DataValueType] = {
+            _LITERAL_TYPES[entry.kind] for entry in self.vocab
+        }
         if not determined:
             return "String"
         if len(determined) > 1:
