@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -16,11 +17,22 @@ sys.path.insert(0, str(HERE.parents[1]))
 from tools.verification import Suite, test_file  # noqa: E402
 
 
+def browser_suite() -> Suite:
+    """Use native ownership rules, with a smaller budget per serial worker."""
+    suite = Suite.load()
+    # Native jobs use xdist. Each Chromium job runs one interpreter at a
+    # time. Set the budget before the planner computes its first placement.
+    for part in suite.parts.values():
+        units = suite.durations.get(part.name, {}).get("units", {})
+        part.jobs = max(part.jobs, math.ceil(sum(units.values()) / 1800))
+    return suite
+
+
 def plan(destination: Path) -> None:
     """Collect native tests with their actual markers, including slow tests."""
     import pytest
 
-    suite = Suite.load()
+    suite = browser_suite()
     jobs: dict[str, list[str]] = defaultdict(list)
 
     class Inventory:

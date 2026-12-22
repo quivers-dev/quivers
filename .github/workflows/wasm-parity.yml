@@ -77,7 +77,7 @@ jobs:
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}/bundle/
-          retention-days: 1
+          retention-days: 3
           compression-level: 0
           if-no-files-found: error
 
@@ -85,7 +85,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     name: Browser (${{ matrix.job.name }})
-    timeout-minutes: 180
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       max-parallel: 6
