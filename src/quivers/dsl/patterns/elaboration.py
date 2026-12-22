@@ -71,7 +71,12 @@ from quivers.dsl.patterns.unification import (
     unify,
     unsolved,
 )
-from quivers.qiec.checking import CheckContext, KernelError, infer_computation
+from quivers.qiec.checking import (
+    CheckContext,
+    ComputationSignature,
+    KernelError,
+    infer_computation,
+)
 from quivers.qiec.coverage import (
     IndexEquation,
     apply_unifier,
@@ -92,6 +97,7 @@ from quivers.qiec.names import (
     module_qualified,
     split_member,
     split_module,
+    value_reading,
 )
 from quivers.qiec.substitution import (
     StaticSubstitution,
@@ -539,6 +545,47 @@ class _PatternElaboration:
             for constructor in self.constructors.values()
             if constructor.name == target and constructor.family == family.id
         )
+
+    def _names_constructor(self: _Elaborator, name: str) -> bool:
+        """Whether a value-position name may denote a constructor.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        bool
+            Whether `_constructor_candidates` finds one, which
+            `quivers.qiec.names.value_reading` reads before a computation.
+        """
+        return bool(self._constructor_candidates(name))
+
+    def _value_computation(
+        self: _Elaborator, name: str, context: CheckContext | None
+    ) -> ComputationSignature | None:
+        """The computation a name written where a value is read denotes.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+        context : CheckContext | None
+            The value bindings in scope, when a typing context is available.
+
+        Returns
+        -------
+        ComputationSignature | None
+            The computation's signature when `value_reading` reads the name
+            as one: no local binder and no constructor has the name.
+        """
+        reading = value_reading(
+            local=context is not None and context.local_type(name) is not None,
+            constructor=self._names_constructor(name),
+            computation=name in self.computation_signatures,
+        )
+        return self.computation_signatures[name] if reading == "computation" else None
 
     def _names_a_constant(self: _Elaborator, name: str) -> bool:
         """Whether a free name in an expression denotes a value of its own.

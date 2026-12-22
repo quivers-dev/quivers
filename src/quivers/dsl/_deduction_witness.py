@@ -11,7 +11,7 @@ to the checked core it has without the surface.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from typing import TYPE_CHECKING, NoReturn
 
 import didactic.api as dx
@@ -90,25 +90,37 @@ def demanded_witness_members(elaborator: _Elaborator, system: _System) -> list[s
     list[str]
         The demanded names, sorted, that are one of the witness families or
         lie below one of them; an interpretation of the deduction's
-        certificates demands the certificate family.
+        certificates demands the certificate family. A family whose name is
+        also a vocabulary symbol of the deduction is a value where the
+        program writes the name alone, so it is demanded by a type that
+        names it, a member below it, or a request from outside.
     """
-    roots = tuple(member_name(system.decl.name, family) for family in WITNESS_FAMILIES)
+    roots = {
+        member_name(system.decl.name, family): family for family in WITNESS_FAMILIES
+    }
     interpreted = (
         (member_name(system.decl.name, CERTIFICATE),)
         if system.decl.name in elaborator._certificate_interpretations
         else ()
     )
+
+    def demands(name: str) -> bool:
+        """Whether a demanded name is the witness surface's or below it."""
+        if any(name.startswith(root + MEMBER_SEPARATOR) for root in roots):
+            return True
+        family = roots.get(name)
+        if family is None:
+            return False
+        return (
+            family not in system.symbols
+            or name in elaborator.demanded_types
+            or name in elaborator.source.members
+        )
+
     return sorted(
         {
             *interpreted,
-            *(
-                name
-                for name in elaborator.demanded_members
-                if any(
-                    name == root or name.startswith(root + MEMBER_SEPARATOR)
-                    for root in roots
-                )
-            ),
+            *(name for name in elaborator.demanded_members if demands(name)),
         }
     )
 
@@ -255,32 +267,38 @@ def witness_queries(
     new_facts = existing is None
     if existing is not None and existing != facts:
         refuse(f"{facts.name!r} is declared with other constructors")
-    generated = [
-        *(family.name for family in layout.families),
-        *(declaration.name for declaration in layout.constructors.values()),
+    # Each generated declaration takes a name in its own namespace: a family
+    # beside the families, a constructor or computation beside the values,
+    # and so on, so an atom named as a family (`Certificate`) is no clash.
+    values = {*elaborator.constructors, *elaborator.computation_signatures}
+    generated: list[tuple[str, Container[str]]] = [
+        *((family.name, elaborator.families) for family in layout.families),
+        *((declaration.name, values) for declaration in layout.constructors.values()),
         *(
-            member_name(system.decl.name, CERTIFICATE, f"{QUERY_MEMBERS[mode]}{suffix}")
+            (
+                member_name(
+                    system.decl.name, CERTIFICATE, f"{QUERY_MEMBERS[mode]}{suffix}"
+                ),
+                namespace,
+            )
             for mode in WITNESS_MODES
-            for suffix in ("", "_effect", "_instance", "_handler")
+            for suffix, namespace in (
+                ("", values),
+                ("_effect", elaborator.effects),
+                ("_instance", elaborator.instances),
+                ("_handler", elaborator.handlers),
+            )
         ),
     ]
     if new_facts:
         generated.extend(
             (
-                facts.name,
-                system.name("weighted_nil"),
-                system.name("weighted_cons"),
+                (facts.name, elaborator.families),
+                (system.name("weighted_nil"), values),
+                (system.name("weighted_cons"), values),
             )
         )
-    occupied = {
-        *elaborator.families,
-        *elaborator.constructors,
-        *elaborator.effects,
-        *elaborator.instances,
-        *elaborator.handlers,
-        *elaborator.computation_signatures,
-    }
-    taken = sorted(name for name in generated if name in occupied)
+    taken = sorted(name for name, namespace in generated if name in namespace)
     if taken:
         refuse(
             f"its generated declaration {taken[0]!r} would replace a declaration "

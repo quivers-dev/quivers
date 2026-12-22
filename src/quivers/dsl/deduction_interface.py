@@ -26,6 +26,21 @@ sort and its operations, which every deduction that runs in a semiring
 instance has; the weighted fact list and the queries over it; and the
 finite witnesses, which only a deduction whose algebra is Boolean has
 (`admits_witnesses`).
+
+A deduction's vocabulary (its atoms, binders and item constructors, declared
+or applied) and its generated members share the names below the deduction,
+so `PROGRAM_MEMBERS` states, for every generated member a program names,
+which namespace it lives in and how a program reaches it. A family is a
+type, and a generated path below it (``D.W.plus``, ``D.Certificate.search``)
+is read through the family; a vocabulary symbol is a value, so the two
+never meet. A handler is named only where a handler is. A generated value
+that a program reaches by its name alone is reserved: a vocabulary symbol
+of that name is refused where it is declared (`vocabulary_refusal`). Every
+other generated value gives way to the vocabulary, which is read first
+wherever a value is (`quivers.qiec.names.value_reading`): structural
+equality, ``D.eq``, is still reached by ``==``, and the remaining generated
+computations implement the members above and are not part of the
+interface.
 """
 
 from __future__ import annotations
@@ -287,6 +302,147 @@ def interface_members(*, witnesses: bool) -> tuple[InterfaceMember, ...]:
     )
 
 
+type MemberNamespace = Literal["type", "value", "handler"]
+"""Where a name below a deduction is read: as a type (and the head of a
+member path below it), as a value, or as a handler."""
+
+
+class ProgramMember(dx.Model):
+    """A generated member of a deduction that a program names.
+
+    Attributes
+    ----------
+    name : str
+        Its name below the deduction.
+    namespace : MemberNamespace
+        Where it is read.
+    description : str
+        What it is, as a diagnostic names it.
+    route : str
+        For a value a program also reaches without its name, how; empty
+        when the name is the only way, which reserves the name.
+    """
+
+    name: str
+    namespace: MemberNamespace
+    description: str
+    route: str = ""
+
+    @property
+    def reserved(self) -> bool:
+        """Whether no vocabulary symbol may take the member's name.
+
+        Returns
+        -------
+        bool
+            Whether it is a value that a program reaches by its name alone.
+        """
+        return self.namespace == "value" and not self.route
+
+
+PROGRAM_MEMBERS: Mapping[str, ProgramMember] = MappingProxyType(
+    {
+        member.name: member
+        for member in (
+            ProgramMember(name="Item", namespace="type", description="item family"),
+            ProgramMember(
+                name=WEIGHT_SORT, namespace="type", description="weight sort"
+            ),
+            ProgramMember(
+                name=WEIGHTED_ITEMS[0],
+                namespace="type",
+                description="weighted fact list",
+            ),
+            ProgramMember(
+                name=CERTIFICATE, namespace="type", description="certificate family"
+            ),
+            ProgramMember(
+                name=CERTIFICATE_PATH,
+                namespace="type",
+                description="certificate path family",
+            ),
+            ProgramMember(
+                name=WITNESS_RESULT, namespace="type", description="verdict family"
+            ),
+            ProgramMember(
+                name="SpanProof", namespace="type", description="proof family"
+            ),
+            ProgramMember(
+                name="Term", namespace="type", description="family of category terms"
+            ),
+            ProgramMember(
+                name=WEIGHTED_ITEMS[1],
+                namespace="value",
+                description="empty weighted fact list",
+            ),
+            ProgramMember(
+                name=WEIGHTED_ITEMS[2],
+                namespace="value",
+                description="cell of the weighted fact list",
+            ),
+            *(
+                ProgramMember(name=query, namespace="value", description="query")
+                for query in FACT_QUERIES
+            ),
+            ProgramMember(name="run", namespace="value", description="run entry"),
+            ProgramMember(
+                name="show", namespace="value", description="rendering of an item"
+            ),
+            ProgramMember(
+                name="eq",
+                namespace="value",
+                description="structural equality",
+                route="`==` on items",
+            ),
+            *(
+                ProgramMember(name=handler, namespace="handler", description="handler")
+                for handler in ("search", "collect", "settle")
+            ),
+        )
+    }
+)
+"""Every generated member a program names below a deduction, by name: the
+families, which are types; the values, reserved unless a program reaches
+them otherwise; and the handlers. Paths below a family (``W.plus``,
+``Certificate.search``, ``WitnessResult.Proved``) are read through it."""
+
+
+def vocabulary_refusal(introduced: str, symbol: str) -> str | None:
+    """Why a vocabulary symbol may not take its name, if it may not.
+
+    A deduction's atoms, binders and item constructors are values below the
+    deduction, as its reserved generated values are (`PROGRAM_MEMBERS`).
+    Were a symbol to take such a name, the program would reach only one of
+    the two, so the symbol is refused where it is declared. A symbol named
+    as a family or a handler is read where a value is and the family where
+    a type is, and one named as any other generated value is read first.
+
+    Parameters
+    ----------
+    introduced : str
+        How the symbol is introduced, as the diagnostic says it:
+        ``deduction signature Steps declares``, or ``deduction 'D'
+        applies`` for a symbol its rules apply without declaring it.
+    symbol : str
+        The symbol's name.
+
+    Returns
+    -------
+    str | None
+        The reason, which names the member and the remedy; ``None`` when
+        the name is free for the vocabulary.
+    """
+    member = PROGRAM_MEMBERS.get(symbol)
+    if member is None or not member.reserved:
+        return None
+    return (
+        f"{introduced} {symbol!r}, which is the name of the {member.description} "
+        f"`{symbol}` every deduction provides; both are values below the "
+        "deduction and a program reaches that member by its name alone, so "
+        "rename the symbol"
+    )
+
+
 __all__ = [
     "DEDUCTION_INTERFACE",
     "FACT_QUERIES",
@@ -294,10 +450,14 @@ __all__ = [
     "InterfaceMember",
     "InterfacePart",
     "MemberKind",
+    "MemberNamespace",
+    "PROGRAM_MEMBERS",
+    "ProgramMember",
     "WEIGHTED_ITEMS",
     "WEIGHT_OPERATIONS",
     "WEIGHT_SORT",
     "WeightMonoid",
     "admits_witnesses",
     "interface_members",
+    "vocabulary_refusal",
 ]

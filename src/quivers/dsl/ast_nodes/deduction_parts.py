@@ -271,10 +271,13 @@ def constructor_spellings(name: str, key: str, module: str | None) -> frozenset[
     A rule names a constructor as its module's code would: a constructor
     declared in the deduction's own module by its name there, ``Conj``, or
     through its type, ``Formula.Conj`` or ``Logic.Proof.Assumed``; one
-    declared elsewhere through the import, which name resolution rewrites
-    to its flat name. The flat program qualifies an imported module's
-    declarations by the module and keeps a rule's labels as written, so
-    the spelling is read in the deduction's module, not the program's.
+    declared elsewhere through the import or through its imported type,
+    ``K.Conj`` or ``K.Formula.Conj``, which name resolution rewrites to the
+    flat name or to the flat name of the type with the constructor below
+    it (`quivers.dsl.modules.resolve.pattern_label`). The flat program
+    qualifies an imported module's declarations by the module and keeps a
+    rule's labels as written, so the spelling is read in the module that
+    writes it, not the program's.
 
     Parameters
     ----------
@@ -288,12 +291,12 @@ def constructor_spellings(name: str, key: str, module: str | None) -> frozenset[
     Returns
     -------
     frozenset[str]
-        The flat name, and the two spellings of the deduction's module when
-        the constructor is declared there.
+        The flat name and the flat name through the type; and the two
+        spellings of the module when the constructor is declared there.
     """
     owner, local = split_module(name)
     if owner != module:
-        return frozenset({name})
+        return frozenset({name, f"{key}.{local}"})
     return frozenset({name, local, f"{split_module(key)[1]}.{local}"})
 
 

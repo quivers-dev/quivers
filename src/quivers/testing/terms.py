@@ -60,6 +60,7 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
+from quivers.qiec.names import ValueReading, value_reading
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.terms import (
@@ -500,6 +501,26 @@ class TermEvaluator:
     # calls
     # ------------------------------------------------------------------
 
+    def _reading(self, name: str) -> ValueReading | None:
+        """What a module-level name a test term writes as a value denotes.
+
+        Parameters
+        ----------
+        name : str
+            The name.
+
+        Returns
+        -------
+        ValueReading | None
+            ``"constructor"`` or ``"computation"`` as `value_reading` reads
+            the module's declarations of the name; ``None`` for neither.
+        """
+        return value_reading(
+            local=False,
+            constructor=name in self.constructors,
+            computation=name in self.computations,
+        )
+
     def _call(
         self,
         term: LetExprCall,
@@ -529,11 +550,12 @@ class TermEvaluator:
             run fails.
         """
         names = term.arg_names or ("",) * len(term.args)
-        if term.func in self.computations and term.func not in self.programs:
-            return self._run(self.computations[term.func], term, names, scope)
         if term.func in self.programs:
             return self._run_program(term, names, scope)
-        if term.func in self.constructors:
+        reading = self._reading(term.func)
+        if reading == "computation":
+            return self._run(self.computations[term.func], term, names, scope)
+        if reading == "constructor":
             return self._construct(term.func, term.args, names, expected, scope, term)
         raise TermError(
             f"{term.func!r} is not a computation, program, or constructor of the module",
@@ -736,13 +758,14 @@ class TermEvaluator:
         """
         if (
             isinstance(term, LetExprCall)
-            and term.func in self.computations
             and term.func not in self.programs
+            and self._reading(term.func) == "computation"
         ):
             return self._returned_function(term, expected, scope)
-        if isinstance(term, LetExprVar) and term.name in self.computations:
+        reading = self._reading(term.name) if isinstance(term, LetExprVar) else None
+        if isinstance(term, LetExprVar) and reading == "computation":
             parameters, body = self._computation_function(term, expected)
-        elif isinstance(term, LetExprVar) and term.name in self.constructors:
+        elif isinstance(term, LetExprVar) and reading == "constructor":
             parameters, body = self._constructor_function(term, expected)
         else:
             raise TermError(

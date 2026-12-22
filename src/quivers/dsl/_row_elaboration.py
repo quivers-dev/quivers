@@ -1859,9 +1859,8 @@ class _RowElaboration:
         if self._function_value(authored.func, context) is not None:
             return True
         return (
-            authored.func in self.computation_signatures
-            and authored.func not in self._lambda_macros
-            and context.local_type(authored.func) is None
+            authored.func not in self._lambda_macros
+            and self._value_computation(authored.func, context) is not None
         )
 
     def _computation_as_function(
@@ -2115,7 +2114,7 @@ class _RowElaboration:
             return self._lower_definition_application(
                 authored, scope, context, path, static_bindings
             )
-        signature = self.computation_signatures.get(authored.callee)
+        signature = self._value_computation(authored.callee, context)
         if signature is None or not _takes_rows_or_functions(signature):
             return None
         statics: tuple[StaticArgument, ...]
@@ -2647,16 +2646,10 @@ class _RowElaboration:
                 )
             # A name that is exactly a computation's names it, dotted or not:
             # a generated member (`Term.eq`) or an imported declaration
-            # (`lib.data:sort`, whose module path has dots of its own). A
-            # constructor of the same name is declared in the source, so it
-            # wins here as it does in a call: a deduction's atom `goal` is
-            # `G.goal`, whatever the deduction generates under that name.
-            signature = self.computation_signatures.get(authored.name)
-            if (
-                signature is not None
-                and context.local_type(authored.name) is None
-                and authored.name not in self.constructors
-            ):
+            # (`lib.data:sort`, whose module path has dots of its own),
+            # unless a constructor has the name (`value_reading`).
+            signature = self._value_computation(authored.name, context)
+            if signature is not None:
                 return self._computation_as_function(
                     authored, signature, context, path, expected
                 )
@@ -3481,7 +3474,7 @@ class _NormalForm:
         head = name.split(".")[0]
         if head in bound or self.context.local_type(head) is not None:
             return None
-        signature = self.elaborator.computation_signatures.get(name)
+        signature = self.elaborator._value_computation(name, self.context)
         if signature is None or signature.telescope:
             return None
         return signature

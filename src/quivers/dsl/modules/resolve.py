@@ -820,6 +820,12 @@ def check_module(
 def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
     """Resolve every name of a scope's module or region."""
     resolutions: list[Resolution] = []
+    vocabulary = frozenset(
+        occurrence.text
+        for occurrence in names.occurrences
+        if occurrence.role == "label"
+        and (occurrence.parent_kind, occurrence.field) in VOCABULARY_LABELS
+    )
     for occurrence in names.occurrences:
         if occurrence.role == "declaration":
             resolutions.append(_declaration_resolution(scope, occurrence))
@@ -835,8 +841,8 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
                     else "reference"
                 )
                 resolutions.append(resolution.with_(role=role))
-        elif occurrence.role == "label" and _names_an_import(scope, occurrence):
-            resolution = _resolve_reference(scope, occurrence.with_(position="value"))
+        elif occurrence.role == "label":
+            resolution = pattern_label(scope, occurrence, vocabulary)
             if resolution is not None:
                 resolutions.append(resolution)
     resolutions.extend(_list_resolutions(scope))
@@ -853,23 +859,53 @@ def _checked(scope: ModuleScope, names: FileNames) -> CheckedModule:
     )
 
 
-PATTERN_HEADS: frozenset[tuple[str, str]] = frozenset(
-    {("object_effect_apply", "effect"), ("object_atom", "<child>")}
+PATTERN_LABELS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("object_effect_apply", "effect"),
+        ("object_atom", "<child>"),
+        ("object_term_application", "head"),
+        ("object_term_application", "arguments"),
+    }
 )
-"""The label positions of a deduction's patterns: an applied head and an atom."""
+"""The label positions that may name a data constructor.
+
+A rule's applied heads and atoms, and the heads and arguments of a view's
+templates and a theory's equations, which a view sends to the laws of a
+deduction.
+"""
+
+VOCABULARY_LABELS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("deduction_atoms", "atoms"),
+        ("deduction_binders", "binders"),
+        ("deduction_item_constructor", "name"),
+    }
+)
+"""The label positions that declare a deduction's vocabulary."""
 
 
-def _names_an_import(scope: _Scope, occurrence: Occurrence) -> bool:
-    """Whether a label of a deduction's own language is a qualified reference.
+def pattern_label(
+    scope: _Scope, occurrence: Occurrence, vocabulary: frozenset[str]
+) -> Resolution | None:
+    """Read a label of a deduction's or a view's own language.
 
-    A deduction's patterns are its own language of labels (atoms, item
-    constructors, pattern variables), and none of them is a dotted path
-    through an import. A dotted head or atom of a pattern (`PATTERN_HEADS`)
-    whose first segment names an import,
-    an alias or an import path not shadowed by the module's own name or a
-    local binder, therefore names the imported declaration, as it does in
-    any other position: ``K.Slash(A, B)`` in a rule is the constructor
-    ``Slash`` of the module imported as ``K``.
+    A pattern's labels (`PATTERN_LABELS`) are the deduction's vocabulary,
+    its implicit variables and the data constructors its slots hold. A
+    label is read where it is written, in the module that writes it:
+
+    1. a local name, or a label whose first segment the module declares
+       (``Plain``, ``Mode.Plain``), is left to the compiler, which reads it
+       in that module (`quivers.dsl.ast_nodes.deduction_parts.constructor_spellings`);
+    2. a dotted label through an import (``C.Plain``, ``C.Mode.Plain``) or
+       through a name an import brings into scope (``Mode.Plain`` under
+       ``open C (Mode)``) names that declaration, as it does anywhere;
+    3. a bare label that an ``open`` or a selection list resolves to an
+       imported constructor is refused, unless the module declares it as
+       vocabulary. A bare label is otherwise an atom, possibly of a
+       signature another module declares, or a variable, an implicit
+       capitalized name spelled as a constructor is; an open that reached a
+       pattern would let another module's exports turn either into a
+       constant, unseen.
 
     Parameters
     ----------
@@ -877,27 +913,90 @@ def _names_an_import(scope: _Scope, occurrence: Occurrence) -> bool:
         The scope the label is read in.
     occurrence : Occurrence
         A label.
+    vocabulary : frozenset[str]
+        The atoms, binders and item constructors the module declares.
 
     Returns
     -------
-    bool
-        Whether the label is a path through an import.
+    Resolution | None
+        The declaration a dotted label names through an import; ``None``
+        for a label the compiler reads.
+
+    Raises
+    ------
+    ModuleError
+        If a bare label names an imported constructor.
     """
-    segments = occurrence.segments
+    head, *rest = occurrence.text.split(".")
+    segments = (head, *rest)
     if (
-        len(segments) < 2
-        or occurrence.local
-        or (occurrence.parent_kind, occurrence.field) not in PATTERN_HEADS
+        occurrence.local
+        or (occurrence.parent_kind, occurrence.field) not in PATTERN_LABELS
     ):
-        return False
+        return None
     current: ModuleScope | None = scope
     while current is not None:
-        if current.has_own(segments[0]):
-            return False
-        if current.module_prefix(segments) is not None:
-            return True
+        if current.has_own(head):
+            return None
+        if rest and current.module_prefix(segments) is not None:
+            return _resolve_reference(scope, occurrence.with_(position="value"))
         current = current.parent
-    return False
+    if head in vocabulary:
+        return None
+    symbol = scope.unqualified_symbol(head, occurrence.line, occurrence.column)
+    if symbol is None:
+        return None
+    if rest:
+        return _resolve_reference(scope, occurrence.with_(position="value"))
+    if "constructor" not in symbol.kinds:
+        return None
+    spellings = _qualified_spellings(scope, head, symbol)
+    raise module_error(
+        "name-ambiguous",
+        f"{occurrence.text!r} is the constructor "
+        f"{module_display(symbol.module)}.{symbol.name}, which an import brings "
+        "into scope; a bare label of a rule or a view is read as an atom of the "
+        "deduction or a pattern variable, which other modules declare too, so an "
+        "imported constructor is written through its import or its type "
+        f"({' or '.join(f'`{item}`' for item in spellings)}), or hidden from "
+        "the import",
+        scope.location(occurrence.line, occurrence.column),
+    )
+
+
+def _qualified_spellings(scope: _Scope, name: str, symbol: Symbol) -> tuple[str, ...]:
+    """The paths through an import that name an imported declaration.
+
+    Parameters
+    ----------
+    scope : _Scope
+        The scope the bare name is read in.
+    name : str
+        The name as an import brings it into scope.
+    symbol : Symbol
+        The declaration it names.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Each ``alias.name`` and ``module.path.name`` of the scope and the
+        scopes around it whose import exports the declaration, sorted.
+    """
+    found: set[str] = set()
+    current: ModuleScope | None = scope
+    while current is not None:
+        reached = (
+            *((alias, visible) for alias, visible in current.aliases.items()),
+            *((".".join(path), visible) for path, visible in current.paths.items()),
+        )
+        for prefix, visible in reached:
+            entry = visible.get(name)
+            if entry is not None and _symbol(entry).with_(kinds=()) == symbol.with_(
+                kinds=()
+            ):
+                found.add(f"{prefix}.{name}")
+        current = current.parent
+    return tuple(sorted(found))
 
 
 def file_scope(

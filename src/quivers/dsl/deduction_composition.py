@@ -118,6 +118,7 @@ from quivers.dsl.deduction_structure import (
     structural_theories,
     structural_views,
 )
+from quivers.dsl.deduction_interface import vocabulary_refusal
 from quivers.dsl.emit import _emit_object_expr
 from quivers.dsl.theories import TheoryValue
 from quivers.dsl.deduction_schemata import (
@@ -204,8 +205,28 @@ class _Composition:
 
     # -- atoms and rules --------------------------------------------------
 
+    def check_vocabulary(self, symbol: str, declared: _Declared) -> None:
+        """Refuse a vocabulary symbol named as a reserved generated member.
+
+        Parameters
+        ----------
+        symbol : str
+            An atom, binder or item constructor.
+        declared : _Declared
+            Where it is declared.
+
+        Raises
+        ------
+        CompositionError
+            If `vocabulary_refusal` refuses the name.
+        """
+        reason = vocabulary_refusal(f"{declared.description} declares", symbol)
+        if reason is not None:
+            raise CompositionError(reason, declared.line, declared.col)
+
     def add_atom(self, atom: str, declared: _Declared) -> None:
         """Add an atom, refusing a second declaration of its name."""
+        self.check_vocabulary(atom, declared)
         self.check_constructor_name(atom, declared)
         existing = self.atoms.get(atom) or self.binders.get(atom)
         if existing is None:
@@ -226,6 +247,7 @@ class _Composition:
 
     def add_binder(self, binder: str, declared: _Declared) -> None:
         """Add a binder constructor, refusing a second declaration."""
+        self.check_vocabulary(binder, declared)
         self.check_constructor_name(binder, declared)
         existing = self.binders.get(binder) or self.atoms.get(binder)
         if existing is not None and existing.origin != declared.origin:
@@ -260,6 +282,7 @@ class _Composition:
     ) -> None:
         """Include a constructor from this deduction or an extended signature."""
         name = constructor.name
+        self.check_vocabulary(name, declared)
         self.check_constructor_name(name, declared)
         other = self.atoms.get(name) or self.binders.get(name)
         if other is not None:

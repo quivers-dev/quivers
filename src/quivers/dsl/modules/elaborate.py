@@ -2948,9 +2948,11 @@ class ModuleSystem:
         (``Deduction[W = I] extends S``); the weighted fact list and the
         queries over it; and, when the fixed semiring's algebra is Boolean,
         the finite witnesses, which are otherwise withheld with the reason.
-        An atom of ``S`` named as a provided member keeps its name, as it
-        does in a deduction, and the member, with every member whose type
-        or path mentions a withheld one, is withheld with the reason.
+        An atom of ``S`` is a value and a provided family a type, so an atom
+        named as a family (``W``) leaves the family and every member below
+        it stated; an atom named as a reserved provided value is refused
+        where ``S`` declares it
+        (`quivers.dsl.deduction_interface.vocabulary_refusal`).
 
         Parameters
         ----------
@@ -2983,7 +2985,7 @@ class ModuleSystem:
         free = open_atoms(composed)
         location = self.vertex_location(context.region, vid)
         witnesses = weights is not None and admits_witnesses(weights.kernel)
-        provided, shadowed = _unshadowed(interface_members(witnesses=witnesses), sorts)
+        provided = interface_members(witnesses=witnesses)
         value = SignatureValue(
             identity=identity,
             items=(
@@ -3025,16 +3027,7 @@ class ModuleSystem:
                 for symbol, slots in sorts.items()
             ),
             weights=weights,
-            withheld=(
-                *(() if witnesses else _withheld_witnesses(identity.name, weights)),
-                *(
-                    WithheldName(
-                        name=member.name,
-                        reason=_shadowed_reason(identity.name, member, atom),
-                    )
-                    for member, atom in shadowed
-                ),
-            ),
+            withheld=() if witnesses else _withheld_witnesses(identity.name, weights),
         )
         self._deduction_signatures[key] = value
         return value
@@ -6909,75 +6902,6 @@ def _provided(signature: SignatureValue) -> tuple[InterfaceMember, ...]:
     """
     stated = {item.name for item in signature.items if item.form == "provided"}
     return tuple(member for member in DEDUCTION_INTERFACE if member.name in stated)
-
-
-def _unshadowed(
-    members: tuple[InterfaceMember, ...], atoms: Mapping[str, tuple[str, ...]]
-) -> tuple[tuple[InterfaceMember, ...], tuple[tuple[InterfaceMember, str], ...]]:
-    """Split provided members into those a bound states and those atoms shadow.
-
-    Parameters
-    ----------
-    members : tuple[InterfaceMember, ...]
-        The members a deduction provides, each after the families its
-        type and path mention.
-    atoms : Mapping[str, tuple[str, ...]]
-        The core's item constructors, by name.
-
-    Returns
-    -------
-    tuple[tuple[InterfaceMember, ...], tuple[tuple[InterfaceMember, str], ...]]
-        The members the bound states, then those it withholds, each with
-        the atom that causes it: a member an atom is named as, and a member
-        whose type or path mentions a withheld family (``W.plus`` when an
-        atom is named ``W``).
-    """
-    stated: list[InterfaceMember] = []
-    shadowed: list[tuple[InterfaceMember, str]] = []
-    causes: dict[str, str] = {}
-    for member in members:
-        mentioned = (member.name.split(".")[0], *member.parameters, member.result)
-        cause = (
-            member.name
-            if member.name in atoms
-            else next((causes[name] for name in mentioned if name in causes), None)
-        )
-        if cause is None:
-            stated.append(member)
-        else:
-            causes[member.name] = cause
-            shadowed.append((member, cause))
-    return tuple(stated), tuple(shadowed)
-
-
-def _shadowed_reason(core: str, member: InterfaceMember, atom: str) -> str:
-    """Why a bound withholds a provided member an atom shadows.
-
-    Parameters
-    ----------
-    core : str
-        The deduction signature declaring the atom.
-    member : InterfaceMember
-        The member withheld.
-    atom : str
-        The atom, named as ``member`` or as a family ``member`` mentions.
-
-    Returns
-    -------
-    str
-        The reason, which names the atom to rename.
-    """
-    if member.name == atom:
-        return (
-            f"deduction signature {core} declares an atom {atom!r}, which takes "
-            f"the name of the {member.kind} every deduction provides; rename the "
-            "atom to reach it"
-        )
-    return (
-        f"the {member.kind} {member.name!r} every deduction provides is stated "
-        f"through the family {atom!r}, whose name deduction signature {core} "
-        "gives an atom; rename the atom to reach it"
-    )
 
 
 def _semiring_display(kernel: KernelSemiring) -> str:

@@ -86,6 +86,7 @@ from quivers.dsl.deduction_interface import (
     WEIGHT_OPERATIONS,
     WEIGHT_SORT,
     WeightMonoid,
+    vocabulary_refusal,
 )
 from quivers.dsl._deduction_witness import (
     Query as WitnessQuery,
@@ -3260,7 +3261,37 @@ class _DeductionElaboration:
                 f"deduction {system.decl.name!r} uses {atom!r} both bare and applied",
                 code="qiec-program",
             )
+        self._check_vocabulary(system, atom)
         system.bare.add(atom)
+
+    def _check_vocabulary(self: _Elaborator, system: _System, symbol: str) -> None:
+        """Refuse a vocabulary symbol that takes a reserved member's name.
+
+        Composition refuses a symbol a signature declares; this reads the
+        symbols of the elaborated deduction, declared or applied by its
+        rules and entries.
+
+        Parameters
+        ----------
+        system : _System
+            The system.
+        symbol : str
+            The symbol.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If `vocabulary_refusal` refuses its name.
+        """
+        declared = {
+            *system.decl.atoms,
+            *system.decl.binders,
+            *(constructor.name for constructor in system.decl.item_constructors),
+        }
+        verb = "declares" if symbol in declared else "applies"
+        reason = vocabulary_refusal(f"deduction {system.decl.name!r} {verb}", symbol)
+        if reason is not None:
+            self._fail(system.decl, reason, code="qiec-program")
 
     def _note_symbol(
         self: _Elaborator, system: _System, symbol: str, arity: int
@@ -3288,6 +3319,7 @@ class _DeductionElaboration:
         """
         existing = system.symbols.get(symbol)
         if existing is None or (not existing and symbol not in system.bare):
+            self._check_vocabulary(system, symbol)
             system.symbols[symbol] = ["item"] * arity
         elif len(existing) != arity:
             self._fail(

@@ -168,15 +168,33 @@ constructor per syntax constructor into `S` and the variable constructor
 `Sig.S.var`. A sort with a binding constructor qualifies, and its terms are
 written with scopes ([Terms with bound variables](#terms-with-bound-variables)).
 
-A rule names a constructor as the code of its module would. A constructor
-the deduction's module declares is written by its name, `Conj`, or through
-its type, `Formula.Conj` (`Logic.Proof.Assumed` for a syntax), and the rule
-keeps that reading when another module imports the deduction. A constructor
-imported from another module is written through the import, as in a
-program: with `import logic as P`, the rule `need(P.Conj(A, B)) |-
-need(A)` names the constructor `Conj` of the module `logic`. A dotted
-pattern head or atom whose first segment names an import is read this way,
-and an unknown member is refused as in any other position.
+A rule, a view's template, and the image of an equation a view sends all
+read a constructor in the module that writes them. A constructor that module
+declares is written by its name, `Conj`, or through its type,
+`Formula.Conj` (`Logic.Proof.Assumed` for a syntax), and keeps that reading
+when another module imports the deduction or the view. A constructor
+imported from another module is written through the import or through its
+imported type, as in a program: with `import logic as P`, the rule
+`need(P.Conj(A, B)) |- need(A)` names the constructor `Conj` of the module
+`logic`, as do `P.Formula.Conj`, and `Formula.Conj` under
+`open P (Formula)`. An unknown member is refused as in any other position.
+
+A bare label of a pattern is an atom, possibly of a signature another module
+declares, or an implicit variable, which is spelled as a constructor is. So
+an `open` or a selection list does not reach a pattern: a bare label that
+one resolves to an imported constructor is refused where it is written
+(`name-ambiguous`), with the qualified spellings that reach the constructor,
+unless the module declares the label as an atom, binder or item
+constructor, which is then the atom.
+
+| Label in a pattern | Reads as |
+| --- | --- |
+| a variable of the operation, in a view's template | the variable |
+| an atom, binder or item constructor of the deduction | that symbol, before any constructor of the same name |
+| `Conj`, `Formula.Conj`, declared by the writing module | that constructor |
+| `P.Conj`, `P.Formula.Conj`, `Formula.Conj` with `Formula` opened | the imported constructor |
+| `Conj` with `Conj` opened from an import | refused (`name-ambiguous`) |
+| any other capitalized name, in a rule | a pattern variable |
 
 Two items are one exactly when they are built alike: the same constructors,
 the same numbers, and equal strings. The chart, the closure, the weighted
@@ -922,9 +940,36 @@ The queries a bound states are those of a deduction that reads its facts alone, 
 weights. A deduction with a lexicon matches, but its queries take the tokens first, so generic code
 calling one on it is refused at that deduction (`signature-mismatch`); a deduction with learned
 weights matches, but its queries carry its `Param` effect, which the pure row of the generic code
-refuses. An atom of `S` named as a provided member keeps its name, as in a deduction: the member,
-and every member stated through it (`D.W.plus` and `D.weighted_cons` when an atom is named `W`),
-is then withheld, and naming one is refused with the atom to rename (`name-unknown`).
+refuses. An atom of `S` follows the rule for names below a deduction
+([Names below a deduction](#names-below-a-deduction)): one named as a family, `W` or `Certificate`,
+is the atom where a value is read, and the family with every member below it stays stated; one
+named as a provided value, `closure` or `weighted_nil`, is refused where `S` declares it.
+
+### Names below a deduction
+
+A deduction's vocabulary (its atoms, binders and item constructors, declared or applied by its
+rules) and the members it generates share the names below it, in three namespaces, as
+[`PROGRAM_MEMBERS`][quivers.dsl.deduction_interface.PROGRAM_MEMBERS] lists them:
+
+| Namespace | Generated members | Beside a vocabulary symbol of the same name |
+| --- | --- | --- |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` is read through the family |
+| handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
+| values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons` | refused where the symbol is declared or applied, since a program reaches each member by its name alone |
+
+`eq` is a generated value too, and a symbol may take its name, since `==` reaches the equality.
+The other computations a deduction generates, such as `goal`, `derive` and `fail`, belong to no
+interface, and a vocabulary symbol of the same name is what `D.goal` reads, in a call, as an
+argument and in a test term alike: every position that reads a name as a value reads a local
+binder first, then a constructor, then a computation
+([`value_reading`][quivers.qiec.names.value_reading]). The same rule holds for a bound
+`Deduction extends S`, whose atoms are the vocabulary.
+
+| Refusal | Diagnostic |
+| --- | --- |
+| an atom named as a provided value | ``deduction signature Steps declares 'closure', which is the name of the query `closure` every deduction provides; both are values below the deduction and a program reaches that member by its name alone, so rename the symbol`` |
+| a symbol a rule applies, named so | `deduction 'D' applies 'closure', which is the name of ...` |
+| calling a generated computation a constructor shadows | `'goal' names a constructor, which is read before the computation the declaration generates under that name; ...` |
 
 ## Reification along an extension
 

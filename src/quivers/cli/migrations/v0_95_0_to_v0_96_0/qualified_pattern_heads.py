@@ -16,6 +16,21 @@ variable constructor ``Term.var`` of a syntax sort, keeps its meaning and its
 bytes. A search of the repository corpus, its fenced documentation blocks
 and test sources, and the package workspaces found no dotted pattern head
 through an import.
+
+The same reading reaches the heads and arguments of a view's templates and
+of the equations a view sends, ``fork(x, y) => node(C.Named("k"), x, y)``.
+That is an extension: at v0.95.0 such a label named no atom and no
+constructor of the view's module, and the deduction composing the view was
+refused, so no released file that compiles spells one, and the hop leaves
+those positions alone.
+
+A bare pattern label that an ``open`` or a selection list resolves to an
+imported constructor, such as ``Plain`` under ``open C (Plain)``, is refused
+by the working compiler where it is written, since a capitalized label is
+also a pattern variable; at v0.95.0 the same label was a variable. Whether a
+label is such a constructor depends on the imported module's interface,
+which a hop does not read, so the compiler's refusal at the position, which
+names the constructor and the qualified spelling, is the diagnostic.
 """
 
 from quivers.cli.migrations._common import SchemaView

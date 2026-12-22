@@ -18,6 +18,7 @@ from __future__ import annotations
 import pytest
 
 from quivers.dsl import loads, parse
+from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.deduction_interface import DEDUCTION_INTERFACE, WEIGHT_SORT
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.loading import check_module_language
@@ -487,72 +488,73 @@ def test_queries_the_bound_does_not_state_are_refused(deduction: str, message: s
     assert message in str(raised.value)
 
 
-#: A core whose atoms take the names of the weight sort and of a query.
+#: A core whose atoms take the names of the weight sort and of the
+#: certificate family, which are types below a deduction.
 SHADOWING = """import std.semiring
 
 object Domain : FinSet 1
 
 deduction signature Steps
-    atoms need, closure, a, W
-    rule finish : need(a) |- closure(a)
+    atoms need, done, a, W, Certificate
+    rule finish : need(a) |- done(a)
 
 deduction B[W = std.semiring.Boolean] : Domain -> Domain
     extends Steps
 
-define is_closed(module K : Deduction extends Steps, x : K.Item) : Bool !{} =
+define is_done(module K : Deduction extends Steps, x : K.Item) : Bool !{} =
     case x
-        K.closure(_) =>
+        K.done(K.W) =>
             return true
         _ =>
             return false
 
 define build(module K : Deduction extends Steps) : K.Item !{} =
-    return K.closure(K.W)
+    return K.done(K.W)
 """
 
 
-def test_an_atom_keeps_the_name_of_a_provided_member():
-    """An atom named as a provided member is the atom in generic code, as
-    it is in a deduction, so a core with such atoms keeps its meaning."""
-    source = SHADOWING + '\ntest "atoms" =\n    expect is_closed(B, build(B))\n'
+def test_an_atom_named_as_a_provided_family_is_the_atom_where_a_value_is():
+    """An atom named as a family below a deduction is the atom wherever a
+    value is read, in generic code as in a deduction."""
+    source = SHADOWING + '\ntest "atoms" =\n    expect is_done(B, build(B))\n'
     assert _outcomes(source, {}) == {"atoms": "passed"}
 
 
-@pytest.mark.parametrize(
-    ("body", "message"),
-    [
-        (
-            "    let facts = K.weighted_nil\n"
-            "    let c <- K.closure(facts)\n"
-            "    return true\n",
-            "unknown computation 'main.bad#K:closure'",
-        ),
-        (
-            "    let z <- K.W.zero()\n    return true\n",
-            "exports no 'W.zero': the computation 'W.zero' every deduction "
-            "provides is stated through the family 'W', whose name deduction "
-            "signature Steps gives an atom; rename the atom to reach it",
-        ),
-        (
-            "    let facts = K.weighted_cons(K.a, K.W, K.weighted_nil)\n"
-            "    return true\n",
-            "exports no 'weighted_cons': the constructor 'weighted_cons' every "
-            "deduction provides is stated through the family 'W', whose name "
-            "deduction signature Steps gives an atom; rename the atom to reach it",
-        ),
-    ],
-    ids=["query-named-as-atom", "weight-operation", "fact-constructor"],
-)
-def test_a_shadowed_member_is_withheld(body: str, message: str):
+def test_a_family_named_as_an_atom_is_stated_by_the_bound():
+    """The family keeps its members beside the atom: the weight sort's
+    operations, the fact list over it and the queries. Mutation caught: the
+    bound withholding a family whose name an atom takes."""
     source = (
         SHADOWING
-        + "\ndefine bad(module K : Deduction extends Steps) : Bool !{} =\n"
-        + body
-        + '\ntest "x" =\n    expect bad(B)\n'
+        + """
+define closed(module K : Deduction extends Steps) : Bool !{} =
+    let one <- K.W.one()
+    let facts = K.weighted_cons(K.need(K.a), one, K.weighted_nil)
+    let items <- K.closure(facts)
+    return true
+
+test "members" =
+    expect closed(B)
+"""
     )
-    with pytest.raises((ModuleError, QiecDiagnosticError)) as raised:
-        _outcomes(source, {})
-    assert message in str(raised.value)
+    assert _outcomes(source, {}) == {"members": "passed"}
+
+
+@pytest.mark.parametrize("atom", ["closure", "goals", "weighted_nil"])
+def test_an_atom_named_as_a_provided_value_is_refused(atom: str):
+    """A provided value and an atom would both be values below the
+    deduction, and generic code reaches the value by its name alone, so the
+    signature is refused where it declares the atom."""
+    source = SHADOWING.replace(
+        "atoms need, done, a, W, Certificate", f"atoms need, done, a, {atom}"
+    )
+    with pytest.raises((ModuleError, QiecDiagnosticError, CompileError)) as raised:
+        _outcomes(source + '\ntest "x" =\n    expect true\n', {})
+    message = str(raised.value)
+    assert (
+        f"deduction signature Steps declares {atom!r}, which is the name of" in message
+    )
+    assert "rename the symbol" in message
 
 
 def test_the_bound_round_trips_through_the_syntax_tree():

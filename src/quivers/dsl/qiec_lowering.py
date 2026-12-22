@@ -319,7 +319,7 @@ from quivers.qiec import (
     substitute_type,
     validate_module,
 )
-from quivers.qiec.names import member_name, split_module
+from quivers.qiec.names import member_name, split_module, value_reading
 
 
 QVR_SOURCE_VERSION = "qvr-source/v0.22"
@@ -621,6 +621,60 @@ def written_names(module: surface.Module) -> frozenset[str]:
     return frozenset(found)
 
 
+def written_type_names(module: surface.Module) -> frozenset[str]:
+    """The names a module writes where a type is read.
+
+    Parameters
+    ----------
+    module : surface.Module
+        The module.
+
+    Returns
+    -------
+    frozenset of str
+        The name of every type name and the head of every type
+        application of the syntax tree. A generated family written only
+        here is read as a type even when a value below the same declaration
+        has its name, as an atom of a deduction may.
+    """
+    found: set[str] = set()
+    # each visited node is kept alive, so a later node cannot reuse its id
+    seen: dict[int, dx.Model] = {}
+    pending: list[_SyntaxField] = [module]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, tuple | list | frozenset):
+            pending.extend(value)
+            continue
+        if isinstance(value, dict):
+            pending.extend(value.values())
+            continue
+        if not isinstance(value, dx.Model) or id(value) in seen:
+            continue
+        seen[id(value)] = value
+        if isinstance(value, surface.QiecTypeName):
+            found.add(value.name)
+        elif isinstance(value, surface.QiecTypeApplication):
+            found.add(value.constructor)
+        pending.extend(getattr(value, name) for name in type(value).__field_specs__)
+    return frozenset(found)
+
+
+type _SyntaxField = (
+    dx.Model
+    | tuple[_SyntaxField, ...]
+    | list[_SyntaxField]
+    | frozenset[_SyntaxField]
+    | dict[str, _SyntaxField]
+    | str
+    | int
+    | float
+    | bool
+    | None
+)
+"""A value a syntax tree's field may hold."""
+
+
 def _substitute_let(
     expr: surface.LetExprNode, substitution: Mapping[str, surface.LetExprNode]
 ) -> surface.LetExprNode:
@@ -739,6 +793,7 @@ def _contextual_rule_call(
 def _call_operand(
     value: surface.QiecValue,
     computations: Container[str],
+    constructors: Callable[[str], bool],
     distributions: Container[str],
     macros: Container[str] = (),
     *,
@@ -746,12 +801,18 @@ def _call_operand(
 ) -> surface.LetExprCall | None:
     """Resolve a direct operand while preserving the value namespace.
 
+    The operand's head is read as a value (`value_reading`): a local
+    binder, then a constructor, then a computation.
+
     Parameters
     ----------
     value
         An argument in computation-call position.
     computations, distributions, macros
-        The checked computation, constructor and lexical macro names in scope.
+        The checked computation, distribution family and lexical macro
+        names in scope.
+    constructors
+        Whether a name denotes a constructor.
     context
         The checked value bindings when a typing context is available.
 
@@ -764,12 +825,12 @@ def _call_operand(
     if not isinstance(value, surface.LetExprCall) or value.arg_names:
         return None
     name = value.func
-    if (
-        name in computations
-        and (context is None or context.local_type(name) is None)
-        and name not in distributions
-        and name not in macros
-    ):
+    reading = value_reading(
+        local=context is not None and context.local_type(name) is not None,
+        constructor=constructors(name),
+        computation=name in computations,
+    )
+    if reading == "computation" and name not in distributions and name not in macros:
         return value
     return None
 
@@ -2621,6 +2682,7 @@ class _Elaborator(
         # the generated members to declare: the ones the syntax names and
         # the ones asked for from outside it
         self.demanded_members = written_names(source.syntax) | frozenset(source.members)
+        self.demanded_types = written_type_names(source.syntax)
         self.index_sorts: dict[str, UserIndexSort] = {}
         self.families: dict[str, FamilyDecl] = {}
         self.constructors: dict[str, ConstructorDecl] = {}
@@ -9903,6 +9965,7 @@ class _Elaborator(
                 application = _call_operand(
                     argument,
                     self.computation_signatures,
+                    self._names_constructor,
                     self.distribution_families,
                     self._lambda_macros,
                     context=context,
@@ -10003,6 +10066,22 @@ class _Elaborator(
             return self._lower_contextual_rule(
                 authored, scope, context, path, static_bindings
             )
+        if (
+            signature is not None
+            and value_reading(
+                local=False,
+                constructor=self._names_constructor(authored.callee),
+                computation=True,
+            )
+            == "constructor"
+        ):
+            self._fail(
+                authored,
+                f"{authored.callee!r} names a constructor, which is read before the "
+                "computation the declaration generates under that name; a "
+                f"constructor builds a value, as in `let x = {authored.callee}(...)`",
+                code="qiec-route",
+            )
         if signature is None:
             self._fail(
                 authored,
@@ -10057,6 +10136,7 @@ class _Elaborator(
             _call_operand(
                 value,
                 self.computation_signatures,
+                self._names_constructor,
                 self.distribution_families,
                 self._lambda_macros,
                 context=context,
@@ -10256,14 +10336,14 @@ class _Elaborator(
         ):
             if (
                 self._function_value(function_arg.name, context) is None
-                and function_arg.name not in self.computation_signatures
+                and self._value_computation(function_arg.name, context) is None
             ):
                 self._fail(
                     function_arg,
                     f"{function_arg.name!r} is neither a lambda nor a function",
                     code="qiec-primitive",
                 )
-            signature = self.computation_signatures.get(function_arg.name)
+            signature = self._value_computation(function_arg.name, context)
             if (
                 signature is not None
                 and self._function_value(function_arg.name, context) is None
@@ -10394,6 +10474,7 @@ class _Elaborator(
             call = _call_operand(
                 body_expr,
                 self.computation_signatures,
+                self._names_constructor,
                 self.distribution_families,
                 self._lambda_macros,
                 context=body_context,
@@ -10627,7 +10708,7 @@ class _Elaborator(
             function = self._lambda_macros.get(function_arg.name)
             if function is None and (
                 self._function_value(function_arg.name, context) is not None
-                or function_arg.name in self.computation_signatures
+                or self._value_computation(function_arg.name, context) is not None
             ):
                 item = self._fresh_anf_name("item", context)
                 function = surface.LetExprLambda(

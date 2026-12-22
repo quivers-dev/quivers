@@ -107,8 +107,15 @@ the member path of a generated declaration:
 | `G.eq`, `G.run` | `G`'s structural equality and run computations |
 | `L.G.Item` | the item family of the deduction `G` of the module `L` |
 | `Vec.Cons` | the constructor `Cons` of the family `Vec` |
+| `L.Vec.Cons` | the constructor `Cons` of the family `Vec` of the module `L` |
 
-Compiler-generated members use their parent and member path. The
+Compiler-generated members use their parent and member path. Below a deduction, a member and a
+symbol of the deduction's vocabulary may share a name only across namespaces: an atom `W` stands
+beside the weight family `G.W`, while an atom named as a provided value such as `G.closure` is
+refused ([names below a deduction](composable-deductions.md#names-below-a-deduction)). The labels
+of a deduction's rules and a view's templates read an imported constructor only through a path,
+`L.Cons` or `L.Vec.Cons`, never through an `open` alone
+([data in item slots](composable-deductions.md#data-in-item-slots)). The
 [generated computation graphs](generated-computations.md) list what each declaration generates.
 An explicit [splice](meta-and-deriving.md) can introduce a top-level name, such as `Term`.
 Trailing segments after a *value* select its members: `chart.goal_weight()`

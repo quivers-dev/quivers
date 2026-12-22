@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from typing import Literal
 
 MEMBER_SEPARATOR = "."
 """Separates a declaration's name from the member path of what it generates."""
@@ -66,6 +67,49 @@ def member_name(parent: str, *members: str) -> str:
                 f"member {member!r} of {parent!r} is not an identifier segment"
             )
     return MEMBER_SEPARATOR.join((parent, *members))
+
+
+type ValueReading = Literal["local", "constructor", "computation"]
+"""What a name read as a value denotes."""
+
+
+def value_reading(
+    *, local: bool, constructor: bool, computation: bool
+) -> ValueReading | None:
+    """What a name written where a value is read denotes, of what it may name.
+
+    A local binder is read first, then a constructor, then a computation.
+    Source declares at most one module-level value of a name, so a
+    constructor and a computation share one only when a declaration
+    generates the computation beside a name the source declares: a
+    deduction's helper computation beside its vocabulary symbol, whose name
+    the source chose, and whose generated values a program reaches by name
+    are reserved against the vocabulary where it is declared
+    (`quivers.dsl.deduction_interface.vocabulary_refusal`). Every reader of
+    a value-position name, whether it is lowered, run by the test runner, or
+    passed as a function, decides by this function.
+
+    Parameters
+    ----------
+    local : bool
+        Whether a local binder in scope has the name.
+    constructor : bool
+        Whether a constructor has it.
+    computation : bool
+        Whether a computation has it.
+
+    Returns
+    -------
+    ValueReading | None
+        What the name denotes, or ``None`` when it names none of these.
+    """
+    if local:
+        return "local"
+    if constructor:
+        return "constructor"
+    if computation:
+        return "computation"
+    return None
 
 
 def quoted_member_name(parent: str, member: str) -> str:
@@ -624,6 +668,7 @@ __all__ = [
     "TARGET_ESCAPE",
     "TARGET_MEMBER_SEPARATOR",
     "TARGET_MODULE_SEPARATOR",
+    "ValueReading",
     "deduction_of",
     "is_generated_by",
     "is_member_of",
@@ -632,6 +677,7 @@ __all__ = [
     "quoted_member_name",
     "split_member",
     "unquote_member",
+    "value_reading",
     "member_path",
     "member_prefix",
     "module_qualified",
