@@ -9964,7 +9964,11 @@ class _Context:
         parameters: tuple[Local, ...],
         body: Computation,
     ) -> NamedComputation:
-        """Check a body against its signature and wrap it as a computation.
+        """Wrap a generated body as a computation of its signature.
+
+        The body is generated from a checked deduction, so it is not
+        inferred here: the kernel recheck of the lowered module infers it
+        once and refuses it if its type does not conform to the signature.
 
         Parameters
         ----------
@@ -9980,15 +9984,10 @@ class _Context:
         NamedComputation
             The computation.
 
-        Raises
-        ------
-        QiecDiagnosticError
-            If the body fails to check or its type differs from the
-            signature's.
         """
         if self.table is not None and signature.name in self.threaded.values():
             parameters = (*parameters, self.table)
-        return self.elaborator._checked_computation(
+        return self.elaborator._declared_computation(
             signature, parameters, body, self.system.decl, self.path
         )
 

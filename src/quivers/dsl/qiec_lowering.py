@@ -151,7 +151,6 @@ from quivers.dsl.patterns.unification import _StaticInference, unsolved
 from quivers.dsl._axis_elaboration import _AxisElaboration
 from quivers.dsl._row_elaboration import _RowElaboration
 from quivers.dsl._hole_elaboration import _HoleElaboration, qualify_holes
-from quivers.qiec.holes import has_holes
 from quivers.dsl.ast_nodes.holes import LetExprHole, QiecTypeHole
 from quivers.dsl.modules.sites import SiteTies
 from quivers.dsl.ast_nodes.rows import QiecRecordDecl, QiecRowKind, QiecRowPredicate
@@ -310,14 +309,12 @@ from quivers.qiec import (
     TypeVariable,
     UserIndexSort,
     Var,
-    dumps,
     infer_computation,
     infer_value,
     index_sort,
     instantiate_effect,
     instantiate_operation,
     instantiate_telescope,
-    loads,
     product_type,
     substitute_type,
     validate_module,
@@ -1050,7 +1047,11 @@ class QvrQiecLowerer:
         return checked.module
 
     def validate(self, target: QiecModule, /) -> None:
-        """Recheck a module and confirm it survives serialization.
+        """Recheck a module.
+
+        That the module survives serialization is a property of what leaves
+        the process: every writer of a module serializes it with
+        `quivers.qiec.serialization.exported`, which confirms it.
 
         Parameters
         ----------
@@ -1060,20 +1061,9 @@ class QvrQiecLowerer:
         Raises
         ------
         KernelError
-            If the module fails its recheck, or if a dump and load round
-            trip does not return an equal module. The second is checked
-            because identities downstream are content addressed: a module
-            that changed under serialization would hash differently on
-            the other side of the boundary.
+            If the module fails its recheck.
         """
         validate_module(target)
-        if has_holes(target):
-            # A module with typed holes checks but has no stable form; every
-            # export path refuses it, so there is no round trip to confirm.
-            return
-        decoded = loads(dumps(target))
-        if decoded != target:
-            raise KernelError("QIEC module changed during canonical serialization")
 
 
 def _last_axis_reduction(
@@ -11271,6 +11261,41 @@ class _Elaborator(
                 "signature does not declare",
                 code="qiec-program",
             )
+        return self._declared_computation(signature, parameters, body, node, path)
+
+    def _declared_computation(
+        self,
+        signature: ComputationSignature,
+        parameters: tuple[Local, ...],
+        body: Computation,
+        node: object,
+        path: tuple[str | int, ...],
+    ) -> NamedComputation:
+        """Wrap a generated body as a computation of its registered signature.
+
+        The body is not inferred here. The kernel recheck of the lowered
+        module (`validate_module`) infers every body from the term alone
+        and refuses one whose type does not conform to its signature, so
+        a body the compiler generates is checked once, by the kernel.
+
+        Parameters
+        ----------
+        signature : ComputationSignature
+            The signature, already registered.
+        parameters : tuple[Local, ...]
+            The parameter locals, in the signature's order.
+        body : Computation
+            The body.
+        node : object
+            The source node the computation's origin records.
+        path : tuple[str | int, ...]
+            The computation's structural path.
+
+        Returns
+        -------
+        NamedComputation
+            The computation.
+        """
         return NamedComputation(
             id=signature.id,
             name=signature.name,
