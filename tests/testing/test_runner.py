@@ -447,3 +447,74 @@ def test_a_rebound_name_is_refused_at_its_binding(
     assert caught.value.code == "qiec-kind"
     assert (caught.value.line, caught.value.column) == (line, column)
     assert f"local already bound: {name!r}" in str(caught.value)
+
+
+ONE_ENTRY = """object Tick : FinSet 1
+object Total : Real 1
+
+program cell(tick, total_prev) : Tick * Total -> Total
+    let total = total_prev + 0.25
+    return total
+
+define run_all = scan(cell, init=t0)
+
+program scanned() : Tick -> Total
+    let t0 = 0.0
+    let total <- apply run_all [t0]
+    return total
+
+define ticks() : Int[Fin 2] !{} =
+    return for i : Fin 2. 0
+
+test "a one-entry state compares as a tensor" [numbers=float64] =
+    expect scanned(ticks()) == [0.5] within 1e-12
+
+test "a tensor is no number" [numbers=float64] =
+    expect scanned(ticks()) == 0.5 within 1e-12
+
+test "nor in an ordering" [numbers=float64] =
+    expect scanned(ticks()) <= 1.0
+
+test "nor exactly" =
+    expect [1, 2] == 3
+
+test "an entry of it is a number" [numbers=float64] =
+    let total = scanned(ticks())
+    expect total[0] <= 1.0
+    expect total[0] == 0.5 within 1e-12
+    let grid = [[1, 2], [3, 4]]
+    expect grid[1, 0] == 3
+
+test "an entry outside it" =
+    let pair = [1, 2]
+    expect pair[2] == 3
+"""
+
+
+def test_a_tensor_compared_with_a_number_is_an_error_of_the_test(
+    tmp_path: Path,
+) -> None:
+    # a scan whose state object is `Real 1` returns a tensor of one entry,
+    # as a `Real 1` input is one; comparing it with a number is no
+    # failure of the comparison but a mistake of the test, which names both
+    module = tmp_path / "one_entry.qvr"
+    module.write_text(ONE_ENTRY)
+    results = _results(run_module(module))
+    assert results["a one-entry state compares as a tensor"].status == "passed"
+    mismatch = results["a tensor is no number"]
+    assert mismatch.status == "error"
+    assert (
+        "`==` compares a tuple or tensor of 1 entry with a number" in mismatch.message
+    )
+    ordering = results["nor in an ordering"]
+    assert ordering.status == "error"
+    assert "`<=` applies to numbers, not a tuple or tensor of 1 entry" in (
+        ordering.message
+    )
+    assert "a tuple or tensor of 2 entries with a number" in (
+        results["nor exactly"].message
+    )
+    assert results["an entry of it is a number"].status == "passed"
+    outside = results["an entry outside it"]
+    assert outside.status == "error"
+    assert "index 2 is outside a tuple or tensor of 2 entries" in outside.message
