@@ -23,6 +23,7 @@ from quivers.dsl.modules import interpret_source
 from quivers.qiec import run_named
 from quivers.qiec.elimination import (
     EliminationError,
+    Strategy,
     eliminate,
     first_order_module,
     is_first_order,
@@ -110,6 +111,26 @@ def _module(source: str) -> QiecModule:
     return module
 
 
+_STRATEGIES: tuple[Strategy, ...] = ("specialize", "defunctionalize")
+
+
+def _integer(value: HeldValue) -> int:
+    """A returned integer, held as a tensor of rank zero.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value a run returned.
+
+    Returns
+    -------
+    int
+        Its integer.
+    """
+    assert isinstance(value, torch.Tensor) and value.dim() == 0
+    return int(value.item())
+
+
 def _flat(value: HeldValue) -> list[float]:
     """A returned value as a flat list of floats."""
     if isinstance(value, tuple):
@@ -119,13 +140,13 @@ def _flat(value: HeldValue) -> list[float]:
 
 
 @pytest.mark.parametrize("name", sorted(PROGRAMS))
-@pytest.mark.parametrize("strategy", ["specialize", "defunctionalize"])
+@pytest.mark.parametrize("strategy", _STRATEGIES)
 def test_the_translation_agrees_with_the_reference_machine(
-    name: str, strategy: str
+    name: str, strategy: Strategy
 ) -> None:
     module = _module(PROGRAMS[name])
     expected = _flat(run_named(module, "main").value)
-    translated = eliminate(module, strategy=strategy)  # type: ignore[arg-type]
+    translated = eliminate(module, strategy=strategy)
     assert _flat(run_named(translated.module, "main").value) == expected
 
 
@@ -133,8 +154,8 @@ def test_the_translation_agrees_with_the_reference_machine(
 def test_the_translation_is_first_order_and_checks(name: str) -> None:
     module = _module(PROGRAMS[name])
     assert not is_first_order(module)
-    for strategy in ("specialize", "defunctionalize"):
-        translated = eliminate(module, strategy=strategy).module  # type: ignore[arg-type]
+    for strategy in _STRATEGIES:
+        translated = eliminate(module, strategy=strategy).module
         assert is_first_order(translated)
         validate_module(translated)
 
@@ -498,13 +519,13 @@ def test_functions_over_indexed_families_agree_with_the_reference_machine(
     after either translation, which is first order and checks.
     """
     module = _module(INDEXED + body)
-    assert int(run_named(module, "main").value) == expected
-    for strategy in ("specialize", "defunctionalize"):
-        translated = eliminate(module, strategy=strategy)  # type: ignore[arg-type]
+    assert _integer(run_named(module, "main").value) == expected
+    for strategy in _STRATEGIES:
+        translated = eliminate(module, strategy=strategy)
         assert translated.templates == templates
         assert is_first_order(translated.module)
         validate_module(translated.module)
-        assert int(run_named(translated.module, "main").value) == expected
+        assert _integer(run_named(translated.module, "main").value) == expected
     closures = _existential_closures(
         eliminate(module, strategy="defunctionalize").module
     )
@@ -561,10 +582,7 @@ def test_a_closure_over_a_pattern_bound_index_keeps_the_gradient() -> None:
     module = _module(INDEXED + GRADIENT)
     for checked in (
         module,
-        *(
-            eliminate(module, strategy=strategy).module  # type: ignore[arg-type]
-            for strategy in ("specialize", "defunctionalize")
-        ),
+        *(eliminate(module, strategy=strategy).module for strategy in _STRATEGIES),
     ):
         weight = torch.tensor(1.5, dtype=torch.float64, requires_grad=True)
         value = run_named(checked, "main", (weight,)).value
@@ -653,7 +671,7 @@ def test_a_function_type_at_a_skolem_is_refused_where_it_is_written(
     """
     source = INDEXED + body
     module = _module(source)
-    assert int(run_named(module, "main").value) == 12
+    assert _integer(run_named(module, "main").value) == 12
     with pytest.raises(EliminationError) as caught:
         eliminate(module)
     error = caught.value

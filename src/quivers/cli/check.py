@@ -24,7 +24,9 @@ Each input is a ``.qvr`` file or a dotted module path resolved below the
 
 5. Every module that matches a signature with laws is checked as a model
    of them by `quivers.dsl.check_signature_laws`, as loading checks it; a
-   failing or ill-formed law is a ``signature-mismatch`` error.
+   failing or ill-formed law, or one over a carrier whose values cannot be
+   listed or an operation generic over static binders, is a
+   ``signature-mismatch`` error.
 
 Successful files emit no diagnostics; on success the human-readable
 mode prints ``"OK file.qvr"``.

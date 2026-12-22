@@ -3830,6 +3830,41 @@ def _element_of(parameter: FamilyParameter | _ScalarParameter) -> TypeApplicatio
     return REAL
 
 
+def _own_instance_name(
+    instances: Mapping[str, NamedEffectInstance], program: str, name: str
+) -> str:
+    """The instance a program addresses by one of its canonical names.
+
+    A module that declares ``instance random : Random`` (or ``score``)
+    makes that instance its programs' own. In the flat program an
+    imported module's declaration is qualified by its module, so a
+    program of that module reads the name there, as the root's programs
+    read the root's declaration; a module declaring none shares the
+    built-in instance.
+
+    Parameters
+    ----------
+    instances : Mapping[str, NamedEffectInstance]
+        The flat program's declared instances, by flat name.
+    program : str
+        The program's flat name.
+    name : str
+        The canonical instance name, ``random`` or ``score``.
+
+    Returns
+    -------
+    str
+        The flat name of the program's module's declaration of the
+        instance, or the bare canonical name when the program's module
+        is the root or declares no such instance.
+    """
+    module, _ = split_module(program)
+    if module is None:
+        return name
+    qualified = module_qualified(module, name)
+    return qualified if qualified in instances else name
+
+
 class _ProgramElaboration(_SequenceFunctionElaboration):
     """Program elaboration, mixed into the QIEC elaborator.
 
@@ -4027,36 +4062,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._program_instance(RANDOM_INSTANCE, "Random")
         self._program_instance(SCORE_INSTANCE, "Score")
 
-    def _own_instance_name(self: _Elaborator, program: str, name: str) -> str:
-        """The instance a program addresses by one of its canonical names.
-
-        A module that declares ``instance random : Random`` (or ``score``)
-        makes that instance its programs' own. In the flat program an
-        imported module's declaration is qualified by its module, so a
-        program of that module reads the name there, as the root's programs
-        read the root's declaration; a module declaring none shares the
-        built-in instance.
-
-        Parameters
-        ----------
-        program : str
-            The program's flat name.
-        name : str
-            The canonical instance name, ``random`` or ``score``.
-
-        Returns
-        -------
-        str
-            The flat name of the program's module's declaration of the
-            instance, or the bare canonical name when the program's module
-            is the root or declares no such instance.
-        """
-        module, _ = split_module(program)
-        if module is None:
-            return name
-        qualified = module_qualified(module, name)
-        return qualified if qualified in self.instances else name
-
     def _program_instance(
         self: _Elaborator, name: str, interface: str
     ) -> NamedEffectInstance:
@@ -4232,10 +4237,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 code="qiec-program",
             )
         random = self._program_instance(
-            self._own_instance_name(declaration.name, RANDOM_INSTANCE), "Random"
+            _own_instance_name(self.instances, declaration.name, RANDOM_INSTANCE),
+            "Random",
         )
         score = self._program_instance(
-            self._own_instance_name(declaration.name, SCORE_INSTANCE), "Score"
+            _own_instance_name(self.instances, declaration.name, SCORE_INSTANCE),
+            "Score",
         )
         state = _ProgramState(declaration=declaration, random=random, score=score)
         for info in self._program_objects.values():

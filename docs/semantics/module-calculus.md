@@ -131,9 +131,9 @@ when $M.f$ can be called at the specified type with no effect outside $\varepsil
 kernel's own subtyping of calls decides the match, and a failed match is reported against the
 item it concerns (`signature-mismatch`). A signature that states a deduction by its header is
 matched by the header alone, and a signature's `equations` block adds a *law obligation*: once the
-run-time program is compiled, the matching module is checked as a finite model of the laws at
-every assignment of its families' values, or the obligation is recorded as assumed when a family
-is not finite ([theories §models](theories.md#models)).
+run-time program is compiled, the matching module is checked as a finite model of each law at
+every assignment of its carriers' values, and a law whose carriers are not all closed finite
+types is refused as one the check cannot establish ([theories §models](theories.md#models)).
 
 The two programs differ only in the skolems, the postulates, the witnesses, and the single
 instance of each functor body that the checking program holds at its own parameters. The
@@ -285,5 +285,6 @@ at run time; a choice among implementations is a choice among values of a module
 link made before loading. Recursion between modules is admitted only through links whose
 declarations are well founded ([linking §recursive links](linking.md#recursive-links-and-well-foundedness)).
 Generativity is decided by declared effects, which may treat a functor as generative that
-allocates nothing in practice. And signature laws are decided only on finite carriers; over an
-infinite family they are recorded as assumed, never as checked.
+allocates nothing in practice. And signature laws are decided only on closed finite carriers; a
+law over any other carrier is refused, and is stated instead as a property that `qvr test` runs
+on generated values.

@@ -59,6 +59,7 @@ from quivers.dsl.affine_reads import affinity, reads_any
 from quivers.dsl.latent_weights import network_kind
 from quivers.dsl.step_resolution import (
     SourceLocated,
+    located,
     StepResolutionError,
     _expr_ident_names,
 )
@@ -252,7 +253,7 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
                 f"the cell {name!r} of a marginalized chain binds only lets "
                 f"before the block over {latent!r}; {_describe(step)} at line "
                 f"{_line(step)} has no place in a marginalized chain",
-                step,
+                located(step),
             )
         prefix.append(step)
     if declaration.draws[index + 1 :]:
@@ -262,7 +263,7 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
             f"the cell {name!r} of a marginalized chain ends with the block over "
             f"{latent!r}; {_describe(declaration.draws[index + 1])} at line "
             f"{_line(declaration.draws[index + 1])} follows it",
-            declaration.draws[index + 1],
+            located(declaration.draws[index + 1]),
         )
     if block.over is not None or block.over_objs:
         _refuse(
@@ -297,7 +298,7 @@ def markov_cell(declaration: ProgramDecl) -> MarkovCell:
                 f"the block over {latent!r} in the cell {name!r} holds lets, "
                 f"observations, and scores; {_describe(step)} at line "
                 f"{_line(step)} has no place in a marginalized chain",
-                step,
+                located(step),
             )
         if isinstance(step, ObserveStep) and (
             len(step.vars) != 1
@@ -759,7 +760,7 @@ def _draw_expression(cell: MarkovCell, argument: DrawArg, what: str) -> LetExprN
         cell.name,
         f"{what} in the cell {cell.name!r} gives a parameter as a {argument.kind} "
         f"form; bind it with a `let` and name the binding",
-        argument,
+        located(argument),
     )
 
 

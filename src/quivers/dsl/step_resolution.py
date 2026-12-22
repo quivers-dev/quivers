@@ -10,7 +10,7 @@ absent from the QVR wire representation.
 from __future__ import annotations
 
 import inspect as _inspect
-from typing import Protocol
+from typing import Protocol, TypeGuard
 
 import didactic.api as dx
 import torch.distributions as _td
@@ -90,6 +90,48 @@ class SourceLocated(Protocol):
     def col(self) -> int:
         """The node's source column."""
         ...
+
+
+def located(node: ProgramStep | DrawArg) -> SourceLocated:
+    """A step or a draw argument as the source position it is written at.
+
+    Every variant of `ProgramStep` and of `DrawArg` records its line and
+    column, so a refusal can be located at any of them.
+
+    Parameters
+    ----------
+    node : ProgramStep | DrawArg
+        The step or argument.
+
+    Returns
+    -------
+    SourceLocated
+        The same node, typed by its position.
+
+    Raises
+    ------
+    TypeError
+        If the node records no source position.
+    """
+    if not _records_position(node):
+        raise TypeError(f"{type(node).__name__} records no source position")
+    return node
+
+
+def _records_position(node: ProgramStep | DrawArg) -> TypeGuard[SourceLocated]:
+    """Whether a node's variant declares its line and column.
+
+    Parameters
+    ----------
+    node : ProgramStep | DrawArg
+        The step or argument.
+
+    Returns
+    -------
+    bool
+        Whether its class declares both ``line`` and ``col`` fields.
+    """
+    return {"line", "col"} <= set(type(node).__field_specs__)
 
 
 class StepResolutionError(ValueError):

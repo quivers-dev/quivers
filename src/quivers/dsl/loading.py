@@ -10,8 +10,6 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from pathlib import Path
 
-from typing import Literal
-
 import didactic.api as dx
 
 
@@ -264,7 +262,9 @@ def check_module_language(
 
 
 class LawReport(dx.Model):
-    """How one module met its obligation to one law of a signature.
+    """A law of a signature that one module was checked to satisfy.
+
+    The law held at every assignment of the module's finite carriers.
 
     Attributes
     ----------
@@ -274,20 +274,11 @@ class LawReport(dx.Model):
         The module.
     law : str
         The law, as the signature names it.
-    status : Literal["checked", "assumed"]
-        ``checked`` when the law held at every assignment of the module's
-        finite carriers; ``assumed`` when a carrier the law quantifies over
-        is not finite, so the law is recorded as assumed rather than
-        passed.
-    reason : str
-        For an assumed law, why it could not be checked.
     """
 
     signature: str
     instance: str
     law: str
-    status: Literal["checked", "assumed"]
-    reason: str = ""
 
 
 def check_signature_laws(
@@ -300,9 +291,11 @@ def check_signature_laws(
     computations (operations), composed and checked like a ``theory``
     declaration (see `quivers.dsl.modules.elaborate.LawOperation`). Each
     law is checked in each matching module as a finite model of the law's
-    own operations and sorts, by `quivers.dsl.theories.check_instance`,
-    when every carrier it quantifies over is finite; it is recorded as
-    assumed otherwise.
+    own operations and sorts, by `quivers.dsl.theories.check_instance`.
+    A law is checked only when every carrier it quantifies over is a
+    closed type whose values can be listed and no operation it applies is
+    generic over static binders; any other law is refused, since the check
+    could not establish it.
 
     Parameters
     ----------
@@ -321,7 +314,10 @@ def check_signature_laws(
     ------
     ModuleError
         With code ``signature-mismatch`` when a law fails (naming the law,
-        the assignment, and both sides' values) or is ill-formed.
+        the assignment, and both sides' values), is ill-formed, or cannot
+        be checked, because a carrier it quantifies over has values that
+        cannot be listed or an operation it applies is generic over static
+        binders (naming the law, the module, the reason, and the remedy).
     """
     reports: list[LawReport] = []
     theories: dict[str, TheoryValue] = {}
@@ -415,8 +411,7 @@ def _law_report(
     Returns
     -------
     LawReport
-        ``checked`` when the law holds at every assignment, ``assumed``
-        with the reason when a carrier it quantifies over is not finite.
+        The law, which held at every assignment of its carriers.
 
     Raises
     ------
@@ -424,21 +419,15 @@ def _law_report(
         If the law fails at an assignment (naming it and both sides'
         values), or an operation's realization is not a computation of
         the module.
+    ModuleError
+        With code ``signature-mismatch`` if a carrier the law quantifies
+        over is not a closed finite type, so the law cannot be checked.
     """
     lhs, rhs = law_terms(theory, law_name(obligation.signature, equation.name))
     applied = term_operations(lhs) | term_operations(rhs)
     operations = [item for item in obligation.operations if item.name in applied]
     realized = {item.symbol: item.value for item in obligation.interpretations}
-    try:
-        carriers = _law_carriers(obligation, operations, realized, module)
-    except CarrierError as error:
-        return LawReport(
-            signature=obligation.signature,
-            instance=obligation.instance,
-            law=equation.name,
-            status="assumed",
-            reason=str(error),
-        )
+    carriers = _law_carriers(obligation, equation.name, operations, realized, module)
     check_instance(
         _obligation_theory(
             obligation,
@@ -457,12 +446,12 @@ def _law_report(
         signature=obligation.signature,
         instance=obligation.instance,
         law=equation.name,
-        status="checked",
     )
 
 
 def _law_carriers(
     obligation: LawObligation,
+    law: str,
     operations: Sequence[LawOperation],
     realized: Mapping[str, str],
     module: QiecModule,
@@ -470,15 +459,18 @@ def _law_carriers(
     """The finite carrier of each sort a law quantifies over.
 
     A law quantifies over the carriers of the sorts its operations take and
-    return, and over the static binders of those operations. A family's
-    carrier is its realization; any other sort's carrier is the type the
-    realizing computations take or return there. A generic operation's
-    carriers are families of types over its binders, which are not closed.
+    return. A family's carrier is its realization; any other sort's carrier
+    is the type the realizing computations take or return there. The law
+    can be checked only when every carrier is one closed type whose values
+    can be listed, and when no operation it applies is generic over static
+    binders, whose carriers are families of types over them.
 
     Parameters
     ----------
     obligation : LawObligation
         The match's obligation.
+    law : str
+        The law, as the signature names it.
     operations : Sequence[LawOperation]
         The operations the law applies.
     realized : Mapping[str, str]
@@ -493,18 +485,22 @@ def _law_carriers(
 
     Raises
     ------
-    CarrierError
-        If an operation is generic, a sort stands for more than one type,
-        or a carrier is not finite, with the reason.
+    ModuleError
+        With code ``signature-mismatch`` if an operation is generic over
+        static binders (naming it and them), a sort is carried by more
+        than one type (naming both), or a carrier's values cannot be
+        listed (naming the sort, its type and why).
     TheoryError
         If an operation's realization is not a computation of the module.
     """
     for operation in operations:
         if operation.binders:
-            raise CarrierError(
-                f"operation {operation.name!r} is generic over its static binders "
-                f"{', '.join(operation.binders)}, so its carriers are families of "
-                "types over them rather than closed types"
+            raise _unverifiable_law(
+                obligation,
+                law,
+                f"it applies {operation.name!r}, which is generic over the static "
+                f"binders {', '.join(operation.binders)}, so its carriers are "
+                "families of types over them rather than closed types",
             )
     carriers: dict[str, TypeExpr] = {}
     for operation in operations:
@@ -518,21 +514,69 @@ def _law_carriers(
         for sort, type_ in zip(
             (*operation.inputs, operation.output), types, strict=True
         ):
-            carrier = (
-                named_type(realized[sort], module)
-                if sort in obligation.sorts
-                else type_
-            )
+            if sort in obligation.sorts:
+                try:
+                    carrier = named_type(realized[sort], module)
+                except CarrierError as error:
+                    raise _unverifiable_law(
+                        obligation,
+                        law,
+                        f"its sort {sort!r} is carried by {realized[sort]}, whose "
+                        f"values cannot be listed ({error})",
+                    ) from error
+            else:
+                carrier = type_
             known = carriers.setdefault(sort, carrier)
             if known != carrier:
-                raise CarrierError(
-                    f"the sort {sort!r} stands for both {render_static(known)} and "
-                    f"{render_static(carrier)}, so it is a family of types rather "
-                    "than one closed type"
+                raise _unverifiable_law(
+                    obligation,
+                    law,
+                    f"its sort {sort!r} is carried by both {render_static(known)} "
+                    f"and {render_static(carrier)}, so it has no one closed type "
+                    "whose values can be listed",
                 )
-    for carrier in carriers.values():
-        finite_values(carrier, module)
+    for sort, carrier in carriers.items():
+        try:
+            finite_values(carrier, module)
+        except CarrierError as error:
+            raise _unverifiable_law(
+                obligation,
+                law,
+                f"its sort {sort!r} is carried by {render_static(carrier)}, whose "
+                f"values cannot be listed ({error})",
+            ) from error
     return carriers
+
+
+def _unverifiable_law(obligation: LawObligation, law: str, reason: str) -> ModuleError:
+    """The refusal of a law the check cannot establish.
+
+    Parameters
+    ----------
+    obligation : LawObligation
+        The match's obligation, which locates the refusal.
+    law : str
+        The law, as the signature names it.
+    reason : str
+        Why its carriers cannot be checked.
+
+    Returns
+    -------
+    ModuleError
+        A ``signature-mismatch`` naming the law, the signature, the module,
+        the reason, and the remedy.
+    """
+    return ModuleError(
+        ModuleDiagnostic(
+            code="signature-mismatch",
+            message=f"law {law!r} of signature {obligation.signature} cannot be "
+            f"checked in module {obligation.instance}: {reason}. A law is checked "
+            "at every assignment of carriers whose values can be listed; state "
+            "this one as a `property` over the module's computations, which "
+            "`qvr test` runs on generated values",
+            location=obligation.location,
+        )
+    )
 
 
 def _realizing_computation(

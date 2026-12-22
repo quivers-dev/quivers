@@ -6,6 +6,8 @@ written entry by entry whose entries are products, so the compiled loop
 stacks it field by field, and a field that is itself a record the same
 way. Each program's log joint is pinned at fixed draws and observations,
 and the scan's is also checked against the recursion written in torch.
+The index-generic forms reach the compiled runtime through a lowered call
+to a computation that keeps its index binders.
 """
 
 from __future__ import annotations
@@ -145,6 +147,53 @@ program noisy() : Once -> Once
 export noisy
 """
 
+_GENERIC_ODEINT = (
+    _HEAD
+    + """
+define path[Time : Nat](initial : Filter, times : Real[Fin Time]) : Filter[Fin Time] !{} =
+    return odeint(field, initial, times, method="rk4", adaptive=false)
+where
+    define field(time : Real, state : Filter) : Filter !{} =
+        let next : Filter = {voltage = state.velocity, velocity = -2.0 * state.velocity - state.voltage}
+        return next
+
+define voltages[Time : Nat](first : Real, times : Real[Fin Time]) : Real[Fin Time] !{} =
+    let initial <- start(first)
+    let states <- path[Time](initial, times)
+    return map(states, state -> state.voltage)
+
+program noisy() : Once -> Once
+    let first <- sample Normal(loc=0.0, scale=1.0)
+    let level <- voltages[3](first, [0.0, 0.25, 0.5])
+    observe y : Obs <- Normal(loc=level, scale=1.0)
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    return w
+export noisy
+"""
+)
+
+_GENERIC_SCAN = (
+    _HEAD
+    + """
+define step(state : Filter, input : Real) : Filter !{} =
+    let next : Filter = {voltage = state.voltage + 0.25 * state.velocity, velocity = state.velocity + input}
+    return next
+
+define voltages[Time : Nat](first : Real[Fin Time]) : Real[Fin Time] !{} =
+    let initial <- start(0.0)
+    let states <- scan(first, initial, state -> input -> step(state, input))
+    return map(states, state -> state.voltage)
+
+program noisy() : Once -> Once
+    let first : Obs <- sample Normal(loc=0.0, scale=1.0)
+    let level <- voltages(first)
+    observe y : Obs <- Normal(loc=level, scale=1.0)
+    let w <- sample Normal(loc=0.0, scale=1.0)
+    return w
+export noisy
+"""
+)
+
 _INDEX_GENERIC_POWER = """record Filter {voltage : Real, velocity : Real}
 
 define path[Step : Nat, Time : Nat](initial : Filter, times : Real[Fin Time], innovations : Real[Fin Step, Fin 1]) : Filter[Fin Time] !{} =
@@ -236,6 +285,8 @@ def _joint(source: str, draws: int) -> torch.Tensor:
         pytest.param(_NESTED_SDEINT, 2, -6.511150730478036, id="sdeint-nested-records"),
         pytest.param(_ODEINT, 1, -5.584067428547078, id="odeint"),
         pytest.param(_SCAN, 3, -7.708194732432709, id="scan"),
+        pytest.param(_GENERIC_ODEINT, 1, -5.584067428547078, id="odeint-index-generic"),
+        pytest.param(_GENERIC_SCAN, 3, -7.708194732432709, id="scan-index-generic"),
     ],
 )
 def test_record_state_log_joint_is_pinned(

@@ -63,6 +63,7 @@ from quivers.dsl.let_expr_traversal import (
     walk_let_expr,
 )
 from quivers.dsl.pure_builtins import BUILTIN_REGISTRY, OPTION_BUILTINS
+from quivers.dsl.step_resolution import located
 from quivers.qiec.kernels import TENSOR_KERNELS
 from quivers.qiec.families import FAMILIES, DistributionFamily
 from quivers.qiec.canonical import (
@@ -2549,15 +2550,19 @@ def lower_calls(
     try:
         lowering = CallLowering(program, module, cards, occupied)
     except EliminationError as error:
-        first = steps[0] if steps else None
+        # An empty body has no step to locate the refusal at.
+        line, col = (0, 0)
+        if steps:
+            first = located(steps[0])
+            line, col = first.line, first.col
         return (
             steps,
             CompileError(
                 f"program {program!r} cannot be fit on the compiled runtime: "
                 f"its module has no first-order form, since {error}. The "
                 "program still runs on the reference machine",
-                getattr(first, "line", 0),
-                getattr(first, "col", 0),
+                line,
+                col,
             ),
             {},
             {},
