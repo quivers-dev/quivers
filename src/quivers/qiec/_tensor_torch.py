@@ -10,10 +10,12 @@ import torch
 from torch import fx
 from torch.nn import functional as F
 
-from quivers.qiec._tensor_plan import Instruction, TensorCompileError, TensorPlan
 from quivers.qiec.evaluator import RuntimeRecord
 from quivers.qiec.numbers import NumberDomain
 from quivers.qiec._tensor_plan import (
+    Instruction,
+    TensorCompileError,
+    TensorPlan,
     TRANSCENDENTAL,
     ACTIVATIONS,
     ELEMENTARY,
@@ -155,7 +157,19 @@ def _invert(value, *, root=False):
     return torch.reciprocal(value)
 
 
+def _minimum(a, b):
+    """Select the first operand at a tie, including its derivative."""
+    return torch.where(a <= b, a, b)
+
+
+def _maximum(a, b):
+    """Select the first operand at a tie, including its derivative."""
+    return torch.where(a >= b, a, b)
+
+
 _POINTWISE = {
+    "min_real": _minimum,
+    "max_real": _maximum,
     **{op: getattr(torch, op) for op in TRANSCENDENTAL | ELEMENTARY},
     **{op: getattr(F, op) for op in ACTIVATIONS},
     **{op: getattr(operator, op.split("_")[0]) for op in COMPARISONS},
@@ -424,13 +438,6 @@ def emit(
         elif x.op == "literal_sqrt":
             scalar = graph.call_method("new_tensor", (nodes[real_input], x.number))
             node = graph.call_function(_sqrt, (scalar,))
-        elif x.op in ("min_real", "max_real"):
-            if not any(isinstance(a, fx.Node) for a in args):
-                raise TensorCompileError("unsupported constant comparison")
-            cond = graph.call_function(
-                operator.le if x.op == "min_real" else operator.ge, args
-            )
-            node = graph.call_function(torch.where, (cond, *args))
         elif x.op in _POINTWISE:
             target = _POINTWISE[x.op]
             if x.op == "div_real":
