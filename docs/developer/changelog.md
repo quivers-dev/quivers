@@ -21,6 +21,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 ### Fixed
 
 - A program reference to a deduction's atom or constructor names it even when the deduction generates a computation of the same name, as it does in a call: with an atom `goal`, `G.goal` is the atom, not the generated goal predicate.
+- `Σ.S.subst.V(t, index, value)` puts `value` in at the variable `index` weakened only past the binders it crosses, as its reference states, so `var(2)` with `var(0)` for the variable `2` is `var(0)`; it had weakened `value` by `index` as well, which changed every open value substituted at a positive index.
 
 ## [0.95.0] - 2026-12-21
 

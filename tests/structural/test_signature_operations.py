@@ -183,17 +183,16 @@ def test_shift_and_substitution_agree_with_the_host(compiled) -> None:  # type: 
         ).value
         assert families.term(result) == instantiate(body, (replacement,), signature)
         if len(context) >= 2 and context[-2] == bound_sort:
+            # The value is a term of the context without the variable it
+            # replaces, so at index 1 its variable 0 is the term's variable 0.
+            remaining = (*context[:-2], context[-1])
+            value = _random_term(rng, signature, remaining, bound_sort, 2)
             general = run_named(
                 module,
                 f"Lambda.{sort}.subst.{bound_sort}",
-                (
-                    families.value(term, sort),
-                    1,
-                    families.value(replacement, bound_sort),
-                ),
+                (families.value(term, sort), 1, families.value(value, bound_sort)),
             ).value
-            lifted = weaken(replacement, 1, signature)
-            sigma = Substitution(replacements=(bound_var(0), lifted), shift=1)
+            sigma = Substitution(replacements=(bound_var(0), value), shift=1)
             assert families.term(general) == substitute(term, sigma, signature)
 
 
@@ -304,3 +303,47 @@ def test_generated_operations_run_from_source(compiled) -> None:  # type: ignore
     opened = Term(op="Let", args=(closed, bound_var(1)))
     assert int(program.run("stable", closed).value) == 1
     assert int(program.run("stable", opened).value) == 0
+
+
+def _app(left: Term, right: Term) -> Term:
+    return Term(op="App", args=(left, right))
+
+
+@pytest.mark.parametrize(
+    ("term", "index", "value", "expected"),
+    [
+        (bound_var(2), 2, bound_var(0), bound_var(0)),
+        (
+            _app(bound_var(2), bound_var(1)),
+            2,
+            bound_var(0),
+            _app(bound_var(0), bound_var(1)),
+        ),
+        (bound_var(0), 0, bound_var(5), bound_var(5)),
+        (bound_var(2), 2, Term(op="Const", args=("a",)), Term(op="Const", args=("a",))),
+        # Under the binder of Let, the value is weakened by one and the
+        # index it replaces is one higher.
+        (
+            Term(op="Let", args=(bound_var(1), _app(bound_var(2), bound_var(3)))),
+            1,
+            bound_var(0),
+            Term(op="Let", args=(bound_var(0), _app(bound_var(1), bound_var(2)))),
+        ),
+    ],
+)
+def test_substitution_puts_the_value_in_unchanged_at_the_top(
+    compiled,  # type: ignore[no-untyped-def]
+    term: Term,
+    index: int,
+    value: Term,
+    expected: Term,
+) -> None:
+    """``t[u/j]`` weakens ``u`` only past the binders it crosses, whatever
+    ``j`` is: the value is a term of the context without variable ``j``."""
+    _, module, _, families = compiled
+    result = run_named(
+        module,
+        "Lambda.Term.subst.Term",
+        (families.value(term, "Term"), index, families.value(value, "Term")),
+    ).value
+    assert families.term(result) == expected

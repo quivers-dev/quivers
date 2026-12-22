@@ -971,12 +971,7 @@ class SignatureOperations:
                         condition=self.prim(
                             "eq_int", Var(local=found), Var(local=index)
                         ),
-                        then=self.call(
-                            self.op(variable_sort, "shift"),
-                            Var(local=value),
-                            self.integer(0),
-                            Var(local=index),
-                        ),
+                        then=Return(value=Var(local=value)),
                         otherwise=lower,
                     )
                 declared = self.constructor(constructor)
@@ -1004,11 +999,28 @@ class SignatureOperations:
                         "add_int", Var(local=index), self.integer(binders)
                     )
                     if self.kind(field_sort) == "object":
-                        return self.call(
-                            self.op(field_sort, "subst", variable_sort),
-                            Var(local=local),
-                            inner,
-                            Var(local=value),
+                        if not binders:
+                            return self.call(
+                                self.op(field_sort, "subst", variable_sort),
+                                Var(local=local),
+                                inner,
+                                Var(local=value),
+                            )
+                        return self.bind(
+                            "lifted",
+                            value_type,
+                            self.call(
+                                self.op(variable_sort, "shift"),
+                                Var(local=value),
+                                self.integer(0),
+                                self.integer(binders),
+                            ),
+                            lambda lifted: self.call(
+                                self.op(field_sort, "subst", variable_sort),
+                                Var(local=local),
+                                inner,
+                                Var(local=lifted),
+                            ),
                         )
                     if self.kind(field_sort) == "index":
                         lowered = self.prim(

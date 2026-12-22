@@ -130,7 +130,7 @@ from the declaration:
 | Computation | Meaning |
 | --- | --- |
 | `Σ.S.shift(t, cutoff, amount)` | add `amount` to every free index of `t` at or above `cutoff` |
-| `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V` for the variable `index`, weakening `value` under binders and lowering the indices above `index` |
+| `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V`, a term of the context without the variable `index`, for that variable, weakening `value` past each binder it crosses and lowering the indices above `index` |
 | `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of a scope body |
 | `Σ.S.occurs(t, index)` | whether the variable `index` is free in `t` |
 | `Σ.S.eq(a, b)` | alpha-equality, which is structural equality on de Bruijn terms |
