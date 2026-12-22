@@ -5277,6 +5277,7 @@ class ModuleSystem:
         uses: tuple[NameUse, ...] = (),
         *,
         collect: bool = False,
+        span: tuple[int, int] | None = None,
     ) -> tuple[Statement, ...]:
         """Walk some statements of a region instance into flat statements.
 
@@ -5296,6 +5297,10 @@ class ModuleSystem:
             contributes; every other walk (the checking program's, and the
             walks that read one declaration's type) collects nothing, so
             each test is run once.
+        span : tuple[int, int] | None
+            Read only the names inside this byte span, the statements
+            walked, so walking one declaration never reads, and so never
+            evaluates, a module the rest of the region names.
 
         Returns
         -------
@@ -5303,7 +5308,7 @@ class ModuleSystem:
             The walked statements, aliases expanded.
         """
         tree = self.tree(context.region)
-        view = self.view(context, mode)
+        view = self.view(context, mode, span=span)
         if uses:
             view = view.with_(uses=(*view.uses, *uses))
         tree.set_view(view)
@@ -5436,7 +5441,13 @@ class ModuleSystem:
             for position, item in enumerate(statements)
             if _unwrap(self.tree(context.region), item) == vid
         )
-        walked = self.walk_region(context, mode, ((index, statements[index]),))
+        consts = self.tree(context.region).consts(statements[index])
+        walked = self.walk_region(
+            context,
+            mode,
+            ((index, statements[index]),),
+            span=(int(consts["start-byte"]), int(consts["end-byte"])),
+        )
         return walked[0] if walked else None
 
     # -- programs -------------------------------------------------------------
