@@ -2915,7 +2915,11 @@ def _emit_module_language(stmt: Statement, indent: int) -> str:
         lines.append(f"{_pad(indent)}relation {stmt.name} [algebra={stmt.algebra}]")
         pad = _pad(indent + 1)
         lines.extend(f"{pad}{tape.direction} {tape.alphabet}" for tape in stmt.tapes)
-        if stmt.weights.fields or stmt.weights.tail is not None:
+        if (
+            isinstance(stmt.weights, QiecTypeName)
+            or stmt.weights.fields
+            or stmt.weights.tail is not None
+        ):
             lines.append(f"{pad}weights : {_emit_qiec_type(stmt.weights)}")
         return "\n".join(lines)
     if isinstance(stmt, AlphabetSpec):
