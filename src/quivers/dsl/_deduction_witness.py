@@ -22,7 +22,7 @@ import didactic.api as dx
 from quivers._values import OPAQUE_BY_VALUE
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_chart import declare_chart
-from quivers.dsl.deduction_interface import admits_witnesses
+from quivers.dsl.deduction_interface import admits_witnesses, fact_list_names
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.qiec._deduction_witness import (
     CERTIFICATE,
@@ -212,7 +212,7 @@ def _declare_requested_facts(elaborator: _Elaborator, system: _System) -> None:
     family = system.name("WeightedItems")
     if system.semiring.algebra != BOOLEAN.subject or family in elaborator.families:
         return
-    members = (family, system.name("weighted_nil"), system.name("weighted_cons"))
+    members = fact_list_names(system.decl.name)
     requested = tuple(
         name
         for name in members

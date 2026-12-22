@@ -522,6 +522,30 @@ define reached() : R.WeightedItems !{} =
     R.closure(facts)
 ```
 
+A program reads a list of results with its fold,
+`G.WeightedItems.fold[R](algebra0, algebra1, xs)`, the fold
+[`deriving (Fold)`](meta-and-deriving.md#deriving) gives a declared list: `algebra0 : Unit -> R`
+answers the empty list, and `algebra1 : G.Item * G.W * R -> R` a cell from its item, its weight
+and the fold of its tail. Generic code over a
+[deduction bound](#what-every-deduction-provides) folds the same way:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction R[W = std.semiring.Tropical] : Domain -> Domain [start=done]
+    atoms at, done, a, b, c
+    rule step_ab : at(a) |- at(b)
+    rule step_bc : at(b) |- at(c)
+    rule finish : at(c) |- done
+
+define reached_count() : Int !{} =
+    let facts = R.weighted_cons(R.at(R.a), 5.0, R.weighted_nil)
+    let items <- R.closure(facts)
+    R.WeightedItems.fold[Int](u -> 0, cell -> cell[2] + 1, items)
+```
+
 The list uses the same constructors for facts and results. In each
 `G.weighted_cons(item, weight, tail)`, the item belongs to `G.Item` and the
 weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
@@ -946,11 +970,16 @@ carrier by that theory's sort, `D.W`, and their operations by its operations:
 | `D.W.plus`, `D.W.times` | `(D.W, D.W) -> D.W` | weights |
 | `D.WeightedItems`, `D.weighted_nil`, `D.weighted_cons(D.Item, D.W, D.WeightedItems)` | the weighted fact list | facts |
 | `D.goals`, `D.closure` | `(D.WeightedItems) -> D.WeightedItems` | facts |
+| `D.WeightedItems.fold[R]` | `(Unit -> R, D.Item * D.W * R -> R, D.WeightedItems) -> R` | facts |
 | `D.Certificate`, `D.CertificatePath`, `D.WitnessResult` and their constructors | the [finite witnesses](#finite-boolean-witnesses) | witness |
 | `D.Certificate.search` | `(D.WeightedItems, D.Item, Int, Int) -> D.WitnessResult` | witness |
 | `D.Certificate.check` | `(D.WeightedItems, D.Item, D.Certificate) -> D.WitnessResult` | witness |
 
-Every computation is pure. Without a bracket, `D.W` is abstract: generic code holds weights
+Every computation is pure. `D.WeightedItems.fold` is the fold
+[`deriving (Fold)`](meta-and-deriving.md#deriving) gives a declared list: it takes the carrier `R`
+as a static argument and one function per constructor of the list, `Unit -> R` for
+`weighted_nil` and `D.Item * D.W * R -> R` for `weighted_cons`, whose third component is the fold
+of the tail. Without a bracket, `D.W` is abstract: generic code holds weights
 as values it can only pass on and combine with `D.W.zero`, `D.W.one`, `D.W.plus` and
 `D.W.times`, and every deduction that runs in a semiring instance matches, whatever the instance.
 The bracket `[W = I]`, which a deduction's header also takes, fixes the instance: `D.W` is then
@@ -1022,7 +1051,7 @@ rules) and the members a program names share the names below it, in three namesp
 
 | Namespace | Members a program names | Beside a vocabulary symbol of the same name |
 | --- | --- | --- |
-| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` is read through the family |
+| types | `Item`, `W`, `WeightedItems`, `Certificate`, `CertificatePath`, `WitnessResult`, `SpanProof`, `Term`, `Chart`, `Outcomes`, `Proofs`, `BooleanOutcomes` | both stand: `D.Certificate` is the atom where a value is read, the family in a type, and `D.Certificate.search` and `D.WeightedItems.fold` are read through their families |
 | handlers | `search`, `collect`, `settle` | both stand: a handler is named only after `with` |
 | values | `closure`, `goals`, `run`, `show`, `weighted_nil`, `weighted_cons`, `chart_nil`, `chart_cons`, and the row constructors `outcome_end`, `outcome_entry`, `proof_end`, `proof_entry`, `boolean_outcome_end`, `boolean_outcome_entry` | refused where the symbol is declared or applied |
 

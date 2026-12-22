@@ -30,7 +30,7 @@ import didactic.api as dx
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl._deduction_outcomes import _register_query_handler
 from quivers.dsl.compiler._deduction_positions import SPAN_SYMBOL
-from quivers.dsl.deduction_interface import FACT_QUERIES, WEIGHTED_ITEMS
+from quivers.dsl.deduction_interface import FACT_QUERIES, fact_list_names
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec._deduction_witness import weighted_items_family
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
@@ -258,11 +258,12 @@ def names_weighted_items(elaborator: _Elaborator, system: _System) -> bool:
     Returns
     -------
     bool
-        Whether a query over facts, the list's type, or one of its
-        constructors is demanded.
+        Whether a query over facts, the list's type, one of its
+        constructors, or its fold is demanded.
     """
     return lists_facts(elaborator, system) or any(
-        system.name(member) in elaborator.demanded_members for member in WEIGHTED_ITEMS
+        name in elaborator.demanded_members
+        for name in fact_list_names(system.decl.name)
     )
 
 

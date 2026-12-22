@@ -43,6 +43,8 @@ from quivers.dsl.ast_nodes import (
     QiecIndexBinder,
     QiecTypeBinder,
     QiecTypeKind,
+    QiecFunctionType,
+    QiecProductType,
     QiecFamilyConstructor,
     DeductionDecl,
     DeductionExtension,
@@ -167,6 +169,11 @@ from quivers.dsl.deduction_interface import (
     DEDUCTION_INTERFACE,
     WEIGHT_SORT,
     InterfaceMember,
+    MemberFunctionType,
+    MemberProductType,
+    MemberType,
+    MemberTypeVariable,
+    NamedMemberType,
     admits_witnesses,
     interface_members,
 )
@@ -3341,14 +3348,28 @@ class ModuleSystem:
         provided = _provided(signature)
         families = {member.name for member in provided if member.kind == "family"}
 
-        def interface_type(name: str) -> QiecTypeExpr:
-            if name == "Item":
-                return item
-            if name == WEIGHT_SORT and signature.weights is not None:
-                return signature.weights.carrier
-            if name in families:
-                return QiecTypeName(name=flat_name(module, name))
-            return QiecTypeName(name=name)
+        def interface_type(type_: MemberType) -> QiecTypeExpr:
+            match type_:
+                case NamedMemberType(name="Item"):
+                    return item
+                case NamedMemberType(name=name) if (
+                    name == WEIGHT_SORT and signature.weights is not None
+                ):
+                    return signature.weights.carrier
+                case NamedMemberType(name=name) if name in families:
+                    return QiecTypeName(name=flat_name(module, name))
+                case NamedMemberType(name=name) | MemberTypeVariable(name=name):
+                    return QiecTypeName(name=name)
+                case MemberProductType(components=components):
+                    return QiecProductType(
+                        components=tuple(map(interface_type, components))
+                    )
+                case MemberFunctionType(parameter=parameter, result=result):
+                    return QiecFunctionType(
+                        parameter=interface_type(parameter),
+                        result=interface_type(result),
+                    )
+            raise TypeError(f"unknown member type {type_!r}")
 
         members: list[Statement] = []
         for member in provided:
@@ -3358,6 +3379,10 @@ class ModuleSystem:
                     _skolem(
                         QiecComputationSpec(
                             name=name,
+                            binders=tuple(
+                                QiecTypeBinder(name=binder, binder_kind=QiecTypeKind())
+                                for binder in member.binders
+                            ),
                             parameters=tuple(
                                 QiecValueParameter(
                                     name=f"argument{position}",
@@ -3386,11 +3411,11 @@ class ModuleSystem:
                                 arguments=tuple(
                                     map(interface_type, constructor.parameters)
                                 ),
-                                result=interface_type(member.name),
+                                result=interface_type(member.result),
                             )
                             for constructor in provided
                             if constructor.kind == "constructor"
-                            and constructor.result == member.name
+                            and constructor.result == member.result
                         ),
                     )
                 )

@@ -12,9 +12,10 @@ readers share it:
   abstract item family, an abstract or fixed weight sort ``W``, and an
   abstract certificate family;
 * the deduction elaborator, whose generated members carry the names
-  stated here (`WEIGHTED_ITEMS`, `FACT_QUERIES`, the weight operations
-  `WEIGHT_OPERATIONS`, and the witness families and queries of
-  `quivers.qiec._deduction_witness`);
+  stated here (`WEIGHTED_ITEMS`, `FACT_QUERIES`, `FACT_FOLD`, the weight
+  operations `WEIGHT_OPERATIONS`, and the witness families and queries of
+  `quivers.qiec._deduction_witness`), and whose fold over the fact list
+  reads its signature from its statement here;
 * the tests, which check each generated member's signature against its
   statement here.
 
@@ -26,6 +27,13 @@ sort and its operations, which every deduction that runs in a semiring
 instance has; the weighted fact list and the queries over it; and the
 finite witnesses, which only a deduction whose algebra is Boolean has
 (`admits_witnesses`).
+
+A member is typed in a small language of its own (`MemberType`): a family
+of the interface or a kernel type by name, a type variable the member binds,
+a product, and a pure function. So a member may be polymorphic and take
+functions: the fold over the weighted fact list,
+``WeightedItems.fold[R](Unit -> R, Item * W * R -> R, WeightedItems) : R``,
+is the catamorphism a declared family deriving ``Fold`` has.
 
 A deduction's vocabulary (its atoms, binders and item constructors, declared
 or applied) and its generated members share the names below the deduction.
@@ -96,19 +104,24 @@ FACT_QUERIES: Mapping[str, str] = MappingProxyType(
 """The public queries that settle a chart over weighted facts, each with the
 listing of the settled chart it returns."""
 
+FACT_FOLD = member_name(WEIGHTED_ITEMS[0], "fold")
+"""The fold over a deduction's weighted fact list, read through the list's
+family: ``WeightedItems.fold``."""
+
 INTERFACE_TYPES: frozenset[str] = frozenset(
     {
         "Item",
         WEIGHT_SORT,
         "Int",
         "String",
+        "Unit",
         WEIGHTED_ITEMS[0],
         CERTIFICATE,
         CERTIFICATE_PATH,
         WITNESS_RESULT,
     }
 )
-"""The types a member of the interface mentions: a family of the interface
+"""The types a member of the interface names: a family of the interface
 (the item family, the weight sort, the fact list, the certificate, path
 and verdict families) or a kernel type."""
 
@@ -117,6 +130,118 @@ type InterfacePart = Literal["weights", "facts", "witness"]
 
 type MemberKind = Literal["family", "constructor", "computation"]
 """What a member declares."""
+
+
+class MemberType(dx.TaggedUnion, discriminator="kind"):
+    """The type of a field, parameter or result of an interface member.
+
+    Each reader of the interface reads a member's types in its own
+    language: the bound as types of the checking program over the bound's
+    skolem families, a deduction as kernel types over its own families.
+    """
+
+
+class NamedMemberType(MemberType):
+    """A family of the interface or a kernel type, by name.
+
+    Parameters
+    ----------
+    name : str
+        One of `INTERFACE_TYPES`.
+    kind : str
+        The discriminator; always ``"named"``.
+    """
+
+    name: str
+    kind: Literal["named"] = "named"
+
+
+class MemberTypeVariable(MemberType):
+    """A type variable the member binds.
+
+    Parameters
+    ----------
+    name : str
+        One of the member's binders.
+    kind : str
+        The discriminator; always ``"variable"``.
+    """
+
+    name: str
+    kind: Literal["variable"] = "variable"
+
+
+class MemberProductType(MemberType):
+    """A finite product: the one argument of a function of several fields.
+
+    Parameters
+    ----------
+    components : tuple[MemberType, ...]
+        The component types, in order; at least two.
+    kind : str
+        The discriminator; always ``"product"``.
+    """
+
+    components: tuple[MemberType, ...]
+    kind: Literal["product"] = "product"
+
+
+class MemberFunctionType(MemberType):
+    """A pure function, whose application performs nothing.
+
+    Parameters
+    ----------
+    parameter : MemberType
+        The argument type.
+    result : MemberType
+        The result type.
+    kind : str
+        The discriminator; always ``"function"``.
+    """
+
+    parameter: MemberType
+    result: MemberType
+    kind: Literal["function"] = "function"
+
+
+def _named(name: str) -> NamedMemberType:
+    """The member type naming a family of the interface or a kernel type."""
+    return NamedMemberType(name=name)
+
+
+def _stray_name(type_: MemberType, binders: frozenset[str]) -> str | None:
+    """A name a member type mentions that is neither the interface's nor bound.
+
+    Parameters
+    ----------
+    type_ : MemberType
+        The type.
+    binders : frozenset[str]
+        The member's type variables.
+
+    Returns
+    -------
+    str | None
+        The first named type outside `INTERFACE_TYPES` or type variable
+        outside ``binders``, or ``None`` when there is none.
+    """
+    match type_:
+        case NamedMemberType(name=name):
+            return None if name in INTERFACE_TYPES else name
+        case MemberTypeVariable(name=name):
+            return None if name in binders else name
+        case MemberProductType(components=components):
+            return next(
+                (
+                    stray
+                    for component in components
+                    if (stray := _stray_name(component, binders)) is not None
+                ),
+                None,
+            )
+        case MemberFunctionType(parameter=parameter, result=result):
+            return _stray_name(parameter, binders) or _stray_name(result, binders)
+    raise TypeError(f"unknown member type {type_!r}")
 
 
 class InterfaceMember(dx.Model):
@@ -130,27 +255,62 @@ class InterfaceMember(dx.Model):
         A family, a constructor of one, or a pure computation.
     part : InterfacePart
         The part of the interface it belongs to.
-    parameters : tuple[str, ...]
-        The types (`INTERFACE_TYPES`) of a constructor's fields or a computation's parameters.
-    result : str
-        The family a constructor builds or a computation returns; a
+    binders : tuple[str, ...]
+        A computation's type variables, in order: a call instantiates
+        them with its static arguments.
+    parameters : tuple[MemberType, ...]
+        The types of a constructor's fields or a computation's parameters.
+    result : MemberType
+        The family a constructor builds or a computation's result type; a
         family's own name for a family.
     abstract : bool
         For a family, whether generic code holds its values abstractly:
         the weight sort, whose carrier each instance fixes, and the
         certificate family, whose constructors are each deduction's rules.
+    settles : bool
+        For a computation, whether it settles the deduction over the
+        weighted facts it is given: a deduction with a lexicon reads its
+        facts with a sentence, so each such query of it takes the tokens
+        first.
     """
 
     name: str
     kind: MemberKind
     part: InterfacePart
-    parameters: tuple[str, ...] = ()
-    result: str
+    binders: tuple[str, ...] = ()
+    parameters: tuple[MemberType, ...] = ()
+    result: MemberType
     abstract: bool = False
+    settles: bool = False
+
+    @dx.model_validator()
+    def _validate_types(self) -> None:
+        """Reject a type naming what is neither the interface's nor bound.
+
+        Raises
+        ------
+        ValueError
+            If a field, parameter or result names a type outside
+            `INTERFACE_TYPES` that is not one of the member's binders, a
+            binder shadows such a type, or a member other than a
+            computation binds a type variable.
+        """
+        if self.binders and self.kind != "computation":
+            raise ValueError(f"{self.kind} {self.name!r} binds type variables")
+        shadowing = INTERFACE_TYPES.intersection(self.binders)
+        if shadowing or len(set(self.binders)) != len(self.binders):
+            raise ValueError(f"member {self.name!r} binds {self.binders!r}")
+        for type_ in (*self.parameters, self.result):
+            stray = _stray_name(type_, frozenset(self.binders))
+            if stray is not None:
+                raise ValueError(
+                    f"member {self.name!r} mentions {stray!r}, which is neither a "
+                    "type of the interface named nor one of its binders"
+                )
 
     @property
     def queries_facts(self) -> bool:
-        """Whether it is a query over a fact list.
+        """Whether it is a query that settles the deduction over facts.
 
         A deduction with a lexicon reads its facts with a sentence, so
         each such query of it takes the tokens first; the interface
@@ -159,9 +319,10 @@ class InterfaceMember(dx.Model):
         Returns
         -------
         bool
-            Whether it is a computation taking a weighted fact list.
+            Whether it is a computation that settles the deduction over a
+            weighted fact list.
         """
-        return self.kind == "computation" and WEIGHTED_ITEMS[0] in self.parameters
+        return self.kind == "computation" and self.settles
 
 
 def _family(
@@ -169,7 +330,7 @@ def _family(
 ) -> InterfaceMember:
     """A family of the interface, named by its type."""
     return InterfaceMember(
-        name=name, kind="family", part=part, result=name, abstract=abstract
+        name=name, kind="family", part=part, result=_named(name), abstract=abstract
     )
 
 
@@ -179,34 +340,41 @@ def _constructor(
     result: str,
     *fields: str,
 ) -> InterfaceMember:
-    """A constructor of a family of the interface."""
+    """A constructor of a family of the interface, its fields named."""
     return InterfaceMember(
-        name=name, kind="constructor", part=part, parameters=fields, result=result
+        name=name,
+        kind="constructor",
+        part=part,
+        parameters=tuple(map(_named, fields)),
+        result=_named(result),
     )
 
 
-def _computation(
+def _query(
     name: str,
     part: InterfacePart,
     result: str,
     *parameters: str,
+    settles: bool = False,
 ) -> InterfaceMember:
-    """A pure computation of the interface."""
+    """A monomorphic pure computation of the interface, its types named."""
     return InterfaceMember(
         name=name,
         kind="computation",
         part=part,
-        parameters=parameters,
-        result=result,
+        parameters=tuple(map(_named, parameters)),
+        result=_named(result),
+        settles=settles,
     )
 
 
 _FACTS, _NIL, _CONS = WEIGHTED_ITEMS
+_CARRIER = MemberTypeVariable(name="R")
 
 DEDUCTION_INTERFACE: tuple[InterfaceMember, ...] = (
     _family(WEIGHT_SORT, "weights", abstract=True),
     *(
-        _computation(
+        _query(
             member_name(WEIGHT_SORT, operation),
             "weights",
             WEIGHT_SORT,
@@ -215,46 +383,90 @@ DEDUCTION_INTERFACE: tuple[InterfaceMember, ...] = (
         for operation, (_, arity) in WEIGHT_OPERATIONS.items()
     ),
     _family(_FACTS, "facts"),
-    _constructor(_NIL, "facts", "WeightedItems"),
-    _constructor(_CONS, "facts", "WeightedItems", "Item", "W", "WeightedItems"),
-    *(
-        _computation(query, "facts", "WeightedItems", "WeightedItems")
-        for query in FACT_QUERIES
+    _constructor(_NIL, "facts", _FACTS),
+    _constructor(_CONS, "facts", _FACTS, "Item", WEIGHT_SORT, _FACTS),
+    *(_query(query, "facts", _FACTS, _FACTS, settles=True) for query in FACT_QUERIES),
+    # The catamorphism of the fact list, as `deriving (Fold)` gives a
+    # declared family `nil | cons(Item, W, tail)`: one algebra per
+    # constructor in declaration order, from its fields with the tail
+    # replaced by the carrier `R`, `Unit` for none.
+    InterfaceMember(
+        name=FACT_FOLD,
+        kind="computation",
+        part="facts",
+        binders=(_CARRIER.name,),
+        parameters=(
+            MemberFunctionType(parameter=_named("Unit"), result=_CARRIER),
+            MemberFunctionType(
+                parameter=MemberProductType(
+                    components=(_named("Item"), _named(WEIGHT_SORT), _CARRIER)
+                ),
+                result=_CARRIER,
+            ),
+            _named(_FACTS),
+        ),
+        result=_CARRIER,
     ),
     _family(CERTIFICATE, "witness", abstract=True),
     _family(CERTIFICATE_PATH, "witness"),
-    _constructor(ROOT, "witness", "CertificatePath"),
-    _constructor(CHILD, "witness", "CertificatePath", "Int", "CertificatePath"),
+    _constructor(ROOT, "witness", CERTIFICATE_PATH),
+    _constructor(CHILD, "witness", CERTIFICATE_PATH, "Int", CERTIFICATE_PATH),
     _family(WITNESS_RESULT, "witness"),
-    _constructor(PROVED, "witness", "WitnessResult", "Certificate"),
-    _constructor(REFUTED, "witness", "WitnessResult"),
-    _constructor(INCOMPLETE, "witness", "WitnessResult", "String"),
-    _constructor(INVALID_QUERY, "witness", "WitnessResult", "String"),
-    _constructor(VALID, "witness", "WitnessResult"),
+    _constructor(PROVED, "witness", WITNESS_RESULT, CERTIFICATE),
+    _constructor(REFUTED, "witness", WITNESS_RESULT),
+    _constructor(INCOMPLETE, "witness", WITNESS_RESULT, "String"),
+    _constructor(INVALID_QUERY, "witness", WITNESS_RESULT, "String"),
+    _constructor(VALID, "witness", WITNESS_RESULT),
     _constructor(
-        INVALID_CERTIFICATE, "witness", "WitnessResult", "CertificatePath", "String"
+        INVALID_CERTIFICATE, "witness", WITNESS_RESULT, CERTIFICATE_PATH, "String"
     ),
-    _computation(
+    _query(
         member_name(CERTIFICATE, QUERY_MEMBERS["witness"]),
         "witness",
-        "WitnessResult",
-        "WeightedItems",
+        WITNESS_RESULT,
+        _FACTS,
         "Item",
         "Int",
         "Int",
+        settles=True,
     ),
-    _computation(
+    _query(
         member_name(CERTIFICATE, QUERY_MEMBERS["check_certificate"]),
         "witness",
-        "WitnessResult",
-        "WeightedItems",
+        WITNESS_RESULT,
+        _FACTS,
         "Item",
-        "Certificate",
+        CERTIFICATE,
+        settles=True,
     ),
 )
 """Every member a deduction queried over facts provides, in declaration
 order: a family before its constructors, and every family before a member
 that mentions it."""
+
+
+def interface_member(name: str) -> InterfaceMember:
+    """The member of the interface of a name.
+
+    Parameters
+    ----------
+    name : str
+        Its path below the deduction.
+
+    Returns
+    -------
+    InterfaceMember
+        The member.
+
+    Raises
+    ------
+    KeyError
+        If the interface has no member of the name.
+    """
+    for member in DEDUCTION_INTERFACE:
+        if member.name == name:
+            return member
+    raise KeyError(name)
 
 
 def admits_witnesses(semiring: KernelSemiring) -> bool:
@@ -276,6 +488,41 @@ def admits_witnesses(semiring: KernelSemiring) -> bool:
         Whether its algebra is the Boolean semiring.
     """
     return semiring.algebra == BOOLEAN.subject
+
+
+def fact_fold_name(deduction: str) -> str:
+    """The name of a deduction's fold over its weighted fact list.
+
+    Parameters
+    ----------
+    deduction : str
+        The deduction's name.
+
+    Returns
+    -------
+    str
+        ``<deduction>.WeightedItems.fold``.
+    """
+    return member_name(deduction, *FACT_FOLD.split("."))
+
+
+def fact_list_names(deduction: str) -> tuple[str, ...]:
+    """The names below a deduction that demand its weighted fact list.
+
+    Parameters
+    ----------
+    deduction : str
+        The deduction's name.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The list's family and constructors, and the fold over it.
+    """
+    return (
+        *(member_name(deduction, member) for member in WEIGHTED_ITEMS),
+        fact_fold_name(deduction),
+    )
 
 
 def interface_members(*, witnesses: bool) -> tuple[InterfaceMember, ...]:
@@ -491,12 +738,18 @@ def vocabulary_refusal(introduced: str, symbol: str) -> str | None:
 
 __all__ = [
     "DEDUCTION_INTERFACE",
+    "FACT_FOLD",
     "FACT_QUERIES",
     "INTERFACE_TYPES",
     "InterfaceMember",
     "InterfacePart",
+    "MemberFunctionType",
     "MemberKind",
     "MemberNamespace",
+    "MemberProductType",
+    "MemberType",
+    "MemberTypeVariable",
+    "NamedMemberType",
     "PROGRAM_MEMBERS",
     "ProgramMember",
     "WEIGHTED_ITEMS",
@@ -505,6 +758,9 @@ __all__ = [
     "WeightMonoid",
     "admits_witnesses",
     "deduction_member_name",
+    "fact_fold_name",
+    "fact_list_names",
+    "interface_member",
     "interface_members",
     "vocabulary_refusal",
 ]

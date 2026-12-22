@@ -74,6 +74,7 @@ from quivers.dsl._reindexed_interpretations import (
     declares_reindexing,
     proof_selector,
 )
+from quivers.dsl._deduction_fact_fold import declare_fact_fold, elaborate_fact_fold
 from quivers.dsl._deduction_chart import (
     ChartQuotient,
     declare_chart,
@@ -4265,6 +4266,8 @@ class _DeductionElaboration:
             and member_name(system.decl.name, WEIGHT_SORT, operation)
             in self.demanded_members
         )
+        # The fold over the fact list, when the program names it.
+        fact_fold = None if weighted else declare_fact_fold(self, system)
         failing = declare(
             system.name("fail"),
             (),
@@ -4594,6 +4597,8 @@ class _DeductionElaboration:
             context.weight_operation(monoid, signature)
             for monoid, signature in weight_operations
         )
+        if fact_fold is not None:
+            computations.append(elaborate_fact_fold(context, fact_fold))
         if system.chained:
             computations.append(
                 context.inside(signatures[system.name("inside")], handlers)

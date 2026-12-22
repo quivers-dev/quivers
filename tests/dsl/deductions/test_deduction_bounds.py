@@ -19,7 +19,15 @@ import pytest
 
 from quivers.dsl import loads, parse
 from quivers.dsl.compiler._prelude import CompileError
-from quivers.dsl.deduction_interface import DEDUCTION_INTERFACE, WEIGHT_SORT
+from quivers.dsl.deduction_interface import (
+    DEDUCTION_INTERFACE,
+    WEIGHT_SORT,
+    MemberFunctionType,
+    MemberProductType,
+    MemberType,
+    MemberTypeVariable,
+    NamedMemberType,
+)
 from quivers.dsl.emit import module_to_source
 from quivers.dsl.loading import check_module_language
 from quivers.dsl.meta import expand_meta
@@ -593,6 +601,7 @@ define every() : Bool !{} =
     let facts = D.weighted_cons(D.need(D.a), t, D.weighted_nil)
     let g <- D.goals(facts)
     let c <- D.closure(facts)
+    let n <- D.WeightedItems.fold[Int](u -> 0, q -> q[2] + 1, c)
     let r <- D.Certificate.search(facts, D.done(D.a), 10, 10)
     case r
         D.WitnessResult.Proved(proof) =>
@@ -621,18 +630,49 @@ def load_text(source: str) -> QiecModule:
     return module
 
 
+def _rendered(type_: MemberType, names: dict[str, str]) -> str:
+    """A member type as `render_static` renders its reading at a deduction.
+
+    Parameters
+    ----------
+    type_ : MemberType
+        The interface's type.
+    names : dict[str, str]
+        Each named type's rendering at the deduction.
+
+    Returns
+    -------
+    str
+        The rendering: a type variable by its name, a product as the
+        canonical product of its arity, a function with its arrow.
+    """
+    match type_:
+        case NamedMemberType(name=name):
+            return names[name]
+        case MemberTypeVariable(name=name):
+            return name
+        case MemberProductType(components=components):
+            rendered = ", ".join(_rendered(item, names) for item in components)
+            return f"Product{len(components)}[{rendered}]"
+        case MemberFunctionType(parameter=parameter, result=result):
+            return f"{_rendered(parameter, names)} -> {_rendered(result, names)}"
+    raise TypeError(f"unknown member type {type_!r}")
+
+
 def test_the_generated_members_are_the_interface_statement():
-    """Each generated computation has the parameter and result types the
-    interface states, with ``Item``, ``W`` and the interface's families read
-    at the deduction; each generated family has the stated constructors with
-    the stated fields. Mutation caught: a query or an operation whose
-    statement drifts from its generator."""
+    """Each generated computation has the type binders, parameter and
+    result types the interface states, with ``Item``, ``W`` and the
+    interface's families read at the deduction; each generated family has
+    the stated constructors with the stated fields. Mutation caught: a
+    query, an operation or the fold whose statement drifts from its
+    generator."""
     module = load_text(EVERY_MEMBER)
     names = {
         "Item": "D.Item",
         WEIGHT_SORT: "Bool",
         "Int": "Int",
         "String": "String",
+        "Unit": "Unit",
         **{
             member.name: f"D.{member.name}"
             for member in DEDUCTION_INTERFACE
@@ -644,13 +684,14 @@ def test_the_generated_members_are_the_interface_statement():
     for member in DEDUCTION_INTERFACE:
         if member.kind == "computation":
             found = computations[f"D.{member.name}"]
+            assert tuple(binder.name for binder in found.telescope) == member.binders
             assert [render_static(item.type) for item in found.parameters] == [
-                names[type_] for type_ in member.parameters
+                _rendered(type_, names) for type_ in member.parameters
             ], member.name
-            assert render_static(found.type.result) == names[member.result]
+            assert render_static(found.type.result) == _rendered(member.result, names)
             assert found.type.effects.entries == ()
         elif member.kind == "constructor":
             found = constructors[f"D.{member.name}"]
             assert [render_static(field.type) for field in found.fields] == [
-                names[type_] for type_ in member.parameters
+                _rendered(type_, names) for type_ in member.parameters
             ], member.name

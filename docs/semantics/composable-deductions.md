@@ -131,7 +131,10 @@ $\mathrm{sem}(G) = (A_G, C_G)$, an algebra $A_G$ on a carrier type $C_G$, and ge
 the members [`DEDUCTION_INTERFACE`][quivers.dsl.deduction_interface.DEDUCTION_INTERFACE]
 states: a weight sort $W$ with $W.\mathrm{zero}, W.\mathrm{one} : W$ and
 $W.\mathrm{plus}, W.\mathrm{times} : W \times W \to W$, a fact list
-$\mathrm{WeightedItems} \cong \mathrm{List}(\mathrm{Item} \times W)$, and pure queries
+$\mathrm{WeightedItems} \cong \mathrm{List}(\mathrm{Item} \times W)$ with its
+[catamorphism](https://en.wikipedia.org/wiki/Catamorphism)
+$\mathrm{fold}_R : (1 \to R) \times (\mathrm{Item} \times W \times R \to R) \times
+\mathrm{WeightedItems} \to R$, polymorphic in the carrier $R$, and pure queries
 $\mathrm{goals}, \mathrm{closure} : \mathrm{WeightedItems} \to \mathrm{WeightedItems}$. At
 $G$, $W$ is $C_G$ and the operations are $A_G$'s $0$, $1$, $\oplus$ and $\otimes$. A deduction
 whose algebra is the Boolean one also has the witness part $\Omega$: the certificate, path and
