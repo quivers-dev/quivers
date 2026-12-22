@@ -33,6 +33,7 @@ carries a stable code (``ode:max-steps``, ``ode:step-underflow``,
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable
 from typing import Literal, Protocol, cast
 
@@ -1244,6 +1245,26 @@ def _integrate_rk4(
     return torch.stack(states, dim=stack_dim)
 
 
+# On wasm32 a long chain of Python autograd Functions can overflow the
+# worker stack as PyTorch releases their Python contexts. Keep references
+# to occasional nodes in forward order. The result's graph owns the list,
+# so releasing it drops the references in reverse order, bounding the
+# depth of each deletion. This holds no additional tensor values and
+# leaves the forward computation and the gradient edges unchanged.
+_WORKER = sys.platform == "emscripten"
+_RELEASE_INTERVAL = 24
+
+
+def _stack_solution(
+    states: list[torch.Tensor], anchors: list[torch.autograd.graph.Node]
+) -> torch.Tensor:
+    result = torch.stack(states, dim=-2)
+    if anchors and result.grad_fn is not None:
+        metadata = cast(dict[str, object], result.grad_fn.metadata)
+        metadata["quivers.ode.anchors"] = anchors
+    return result
+
+
 def integrate_fixed(
     field: Field,
     initial: torch.Tensor,
@@ -1297,6 +1318,7 @@ def integrate_fixed(
     states = [initial]
     state = initial
     slope: torch.Tensor | None = None
+    anchors: list[torch.autograd.graph.Node] = []
     boundaries = times.unbind()
     widths = times.diff()
     if substeps != 1:
@@ -1316,9 +1338,15 @@ def integrate_fixed(
                 state = rosenbrock_step(
                     field, tableau, time, state, step, parameters, linear
                 ).state
+            if (
+                _WORKER
+                and ((len(states) - 1) * substeps + sub + 1) % _RELEASE_INTERVAL == 0
+            ):
+                if state.grad_fn is not None:
+                    anchors.append(state.grad_fn)
         _check_finite(state, stop)
         states.append(state)
-    return torch.stack(states, dim=-2)
+    return _stack_solution(states, anchors)
 
 
 def _norm(values: torch.Tensor) -> float:
@@ -1490,6 +1518,8 @@ def integrate_adaptive(
     first_time, last_time = times[0], times[-1]
     following = 1
     attempts = 0
+    anchors: list[torch.autograd.graph.Node] = []
+    accepted = 0
     while following < count:
         if attempts >= control.max_steps:
             raise IntegrationAbort(
@@ -1578,6 +1608,10 @@ def integrate_adaptive(
                     )
             following += 1
         time, state, slope = new_time, new, new_slope
+        if _WORKER:
+            accepted += 1
+            if accepted % _RELEASE_INTERVAL == 0 and state.grad_fn is not None:
+                anchors.append(state.grad_fn)
         factor = (
             control.max_factor
             if ratio == 0.0
@@ -1587,7 +1621,7 @@ def integrate_adaptive(
             )
         )
         size = magnitude * factor
-    return torch.stack(outputs, dim=-2)
+    return _stack_solution(outputs, anchors)
 
 
 class Method(ValueModel):
