@@ -150,7 +150,20 @@ def _divide(left: torch.Tensor | float, right: torch.Tensor) -> torch.Tensor:
 
 
 def _invert(value, *, root=False):
-    """Preserve the primitive domain checks for reciprocal operations."""
+    """Preserve the primitive domain checks for reciprocal operations.
+
+    Parameters
+    ----------
+    value
+        Tensor to invert.
+    root
+        Take the square root before inversion.
+
+    Returns
+    -------
+    torch.Tensor
+        The reciprocal or reciprocal square root of each element.
+    """
     _refuse_zero_divisor("rsqrt" if root else "reciprocal", value)
     if root:
         return _refuse_new_nan("rsqrt", torch.rsqrt(value), value)
@@ -158,12 +171,38 @@ def _invert(value, *, root=False):
 
 
 def _minimum(a, b):
-    """Select the first operand at a tie, including its derivative."""
+    """Select the first operand at a tie, including its derivative.
+
+    Parameters
+    ----------
+    a
+        Left operand.
+    b
+        Right operand.
+
+    Returns
+    -------
+    torch.Tensor
+        The smaller value at each broadcast position.
+    """
     return torch.where(a <= b, a, b)
 
 
 def _maximum(a, b):
-    """Select the first operand at a tie, including its derivative."""
+    """Select the first operand at a tie, including its derivative.
+
+    Parameters
+    ----------
+    a
+        Left operand.
+    b
+        Right operand.
+
+    Returns
+    -------
+    torch.Tensor
+        The larger value at each broadcast position.
+    """
     return torch.where(a >= b, a, b)
 
 
