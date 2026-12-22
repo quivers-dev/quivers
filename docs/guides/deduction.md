@@ -187,6 +187,30 @@ associativity and refuses unit laws, and an interpretation of the proofs must re
 or is refused with the law it does not respect
 ([Structural laws](../reference/qvr/composable-deductions.md#structural-laws)).
 
+### Calculi over a logic's formulas
+
+A sequent calculus states its rules over the formulas of the logic it is about, and an item slot
+can hold them: a declared family, the object sort of a term syntax, or a string
+([Data in item slots](../reference/qvr/composable-deductions.md#data-in-item-slots)). A package
+that exports its formulas lets another state the calculus once, writing the constructors through
+the import:
+
+```text
+import logic as P
+
+deduction Natural[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done
+    constructor hyp : P.Propositional.Formula -> Item
+    rule split : need(P.Conj(A, B)) |- need(A)
+    rule join : need(P.Conj(A, B)), done(A), done(B) |- done(P.Conj(A, B))
+    rule assume : need(A), hyp(A) |- done(A)
+```
+
+`Natural.Certificate.search` proves a sequent from facts, `Natural.closure(facts)` lists what
+the facts derive, and an `interpret` declaration folds a certificate into a proof term, one
+clause per rule, with a clause per structural law when the deduction has laws
+([Interpreting certificates](../reference/qvr/composable-deductions.md#interpreting-certificates)).
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a

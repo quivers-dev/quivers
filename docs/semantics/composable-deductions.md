@@ -100,7 +100,9 @@ so every instance that fires trains the shared weight.
 ## 5. Items of an extension
 
 The item family of a deduction has one constructor per atom, typed by the slots the rules give
-it: a chart position is `Int`, anything else an item. For a signature $S$ extended by $G$, the
+it: a chart position is `Int`, a slot a string literal fills is a string, a slot filled by an
+application of a constructor of a type a declared slot holds is that type, and anything else an
+item. For a signature $S$ extended by $G$, the
 constructors of $G.\mathrm{Item}$ are those of $S.\mathrm{Item}$, renamed into $G$, together with
 a row $\rho$ of the constructors the other parts add: $G.\mathrm{Item} = \mathrm{Item}[S \mid
 \rho]$ in the sense of extensible variants [@morris2019abstracting]. The inclusion
@@ -123,6 +125,27 @@ wildcard.
 At each call, specialization replaces $\star$ with the actual row. A deduction matches
 the signature when it includes $S$ and gives each of its constructors the slots
 specified by $S$.
+
+*Data.* A data slot holds a value of a type $D$ that is first-order data: `String`, or a family
+whose constructors bind no static variables and return the family at its own parameters, with
+fields that are `Int`, `String`, or such data; an object sort of a term syntax qualifies when no
+constructor of the sort binds and the syntax states no equations, since its family is then free.
+The values of such a $D$ are finite trees, and two items are one exactly when their trees are
+equal, so the derivable items are those of the deduction in which every data constructor is an
+item constructor of its own, labelled by its type. A pattern matches data by first-order
+matching, and a variable filling two slots must hold one type in both. `Real` is excluded
+because equality on it is not reflexive, so it cannot decide which items are one, and a type
+whose equality identifies distinct trees (a syntax with equations) is excluded because the
+chart keys items by their trees.
+
+The key of an item is its rendering: the item constructor's name, then its arguments in
+parentheses separated by commas, each data constructor named `KEY::NAME` by its type's key and
+each string written between quotation marks with every quotation mark and backslash in it
+escaped. The rendering is injective. A name contains no parenthesis or quotation mark, a key is
+a type expression whose brackets balance, and a quoted string is a prefix-free code, since its
+first unescaped quotation mark after the opening one ends it. Reading a rendering from the left
+and splitting at the commas outside brackets, parentheses, and strings thus recovers each
+argument, and with it the tree.
 
 ## 6. Folds and naturality
 

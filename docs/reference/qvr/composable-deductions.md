@@ -98,7 +98,8 @@ deduction signature Positions
 ```
 
 In a deduction `G` extending `Positions`, `G.silent(2, 1)` has type `G.Item`.
-The fields in a declaration can be `Int` or `Item`. An explicit constructor
+The fields in a declaration can be `Int`, `Item`, `String`, or a data type
+([Data in item slots](#data-in-item-slots)). An explicit constructor
 has a fixed arity and field types. A signature reached through several
 extensions contributes the declaration once. If two parts declare the same
 constructor name, the diagnostic names both origins.
@@ -122,10 +123,80 @@ If a field inside a term holds both literal coordinates and variables,
 declare the field as `Int`. In an undeclared term a numeral such as the
 degree in `Comp(2, F, G)` denotes schema data.
 
+## Data in item slots
+
+A slot of an item constructor can hold a value of a data type, so a calculus
+can state its rules over the formulas of the logic it is about. The slot's
+type is `String`, a declared family, or an object sort of a term
+[syntax](object-languages.md).
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+family Formula : Type deriving (Eq, Show)
+    constructor Atom : String -> Formula
+    constructor Conj : Formula * Formula -> Formula
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done
+    constructor hyp : Formula -> Item
+    rule split : need(Conj(A, B)) |- need(A)
+    rule split_right : need(Conj(A, B)) |- need(B)
+    rule join : need(Conj(A, B)), done(A), done(B) |- done(Conj(A, B))
+    rule assume : need(A), hyp(A) |- done(A)
+```
+
+A rule pattern writes a data value as a program writes it: a constructor
+application, a nullary constructor, or a string literal, with pattern
+variables for its parts. An atom's slots need no declaration: a slot holds
+a string where a pattern puts a string literal, and data where a pattern
+applies a constructor of a type that a declared slot holds, the type
+inferred from the constructor. A variable that occurs in two slots must
+hold one type in both.
+
+A family qualifies when it is first-order data of one type: it has no index
+binders, none of its constructors binds static variables or refines the
+result type, and its fields are themselves `Int`, `String`, or such data.
+Type parameters are allowed and are fixed by the slot's type. An object sort
+`Sig.S` of a term syntax qualifies when no constructor of the sort binds a
+variable and the syntax states no equations; its value is the family
+elaboration declares for the sort, with one constructor per syntax
+constructor into `S`.
+
+A constructor imported from another module is written through the import,
+as in a program: with `import logic as P`, the rule `need(P.Conj(A, B)) |-
+need(A)` names the constructor `Conj` of the module `logic`. A dotted
+pattern head or atom whose first segment names an import is read this way,
+and an unknown member is refused as in any other position.
+
+Two items are one exactly when they are built alike: the same constructors,
+the same numbers, and equal strings. The chart, the closure, the weighted
+goals, finite certificates, and the agenda engine all key items this way.
+`G.show` renders an item with each data constructor labelled by its family,
+as `hyp(Formula::Conj(Formula::Atom("p"),Formula::Atom("q")))`, and each
+string quoted, with every quotation mark and backslash inside it escaped,
+so two items render alike exactly when they are one.
+
+| Refused slot type | Diagnostic |
+| --- | --- |
+| `Real` | `... has type Real, which a deduction's item cannot hold: its equality is not reflexive (NaN differs from itself), so it cannot decide which items are one; a real payload belongs in the item's weight` |
+| `Bool` | `... has type Bool, which a deduction's item cannot hold: it is a primitive value, not a constructor; declare a family with two constructors for the same data` |
+| `Nat` | `... has type Nat, which a deduction's item cannot hold: it is an index sort; use Int` |
+| a sort with a binding constructor | `... which a slot cannot hold: its constructor 'Every' binds a variable, and a slot holds a syntax term only when no constructor of its sort binds` |
+| a sort of a syntax with equations | `... which a slot cannot hold: syntax 'Propositional' states equations, so terms built differently may be equal, and a slot tells items apart by how their terms are built` |
+| a string in a slot of another type | `the string "true" is written where a value of Formula is expected` |
+| a variable in slots of two types | `variable 'N' holds both a string and a value of Formula` |
+
 ## Weighted chart goals
 
-A lexical deduction with a chart exposes `G.goals(tokens, facts)`. Pass
-the tokens as `String[Fin n]` and the facts as `G.WeightedItems`.
+A deduction with a chart exposes `G.goals` and `G.closure`. `G.goals` lists
+the derived start items with their weights, and `G.closure` lists every
+derived item once, each with the semiring sum of its derivations. A lexical
+deduction takes the tokens first, as `String[Fin n]`, and then the facts as
+`G.WeightedItems`; a deduction without a lexicon takes the facts alone, so
+`G.goals(facts)` and `G.closure(facts)` settle its rules over the facts.
 
 ```qvr
 import std.semiring
@@ -143,11 +214,30 @@ define goals(tokens : String[Fin 1]) : G.WeightedItems !{} =
     G.goals(tokens, facts)
 ```
 
+A deduction without a lexicon reads its facts alone:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction R[W = std.semiring.Tropical] : Domain -> Domain [start=done]
+    atoms at, done, a, b, c
+    rule step_ab : at(a) |- at(b)
+    rule step_bc : at(b) |- at(c)
+    rule finish : at(c) |- done
+
+define reached() : R.WeightedItems !{} =
+    let facts = R.weighted_cons(R.at(R.a), 5.0, R.weighted_nil)
+    R.closure(facts)
+```
+
 The list uses the same constructors for facts and results. In each
 `G.weighted_cons(item, weight, tail)`, the item belongs to `G.Item` and the
 weight has the deduction's semiring carrier type. Use `G.weighted_nil` to run
-with only lexical axioms. Learned weights in rules or lexical entries add
-the deduction's `Param` instance to the query's effect row.
+with only lexical axioms, or, without a lexicon, with no axioms. Learned
+weights in rules or lexical entries add the deduction's `Param` instance to
+the query's effect row.
 
 ## Finite Boolean witnesses
 
@@ -188,8 +278,9 @@ the child certificates in source premise order. An instance of a rule schema,
 whose presentation name joins the rule and its judgment forms with `@`, has
 one member segment per part: `shape@span` becomes `D.Certificate.rule.shape.span`.
 `D.Certificate.fact(item, occurrence)` records a true row in the caller's facts.
-`D.Certificate.lexical(item, position, entry)` records a lexical occurrence by
-its zero-based token position and lexicon entry ordinal. Premise-free rules have
+`D.Certificate.lexical(item, position, entry)`, which only a deduction with a
+lexicon has, records a lexical occurrence by its zero-based token position and
+lexicon entry ordinal. Premise-free rules have
 their own rule constructors. Certificate checks reconstruct a shared rule
 substitution, evaluate the rule's guard, and require each rule conclusion to
 respect the declared `depth`. They accept finite derivations independently of
@@ -279,6 +370,54 @@ when its sort is neither rewritten by the laws nor contains a sort they
 rewrite. Unification modulo the laws then reduces to enumerating the members
 of the class of the item with the schematic subterms cut out, as matching
 does, and unifying what remains syntactically, which finds every unifier.
+
+## Interpreting certificates
+
+An `interpret` declaration over a deduction whose proofs are its finite
+certificates folds each certificate into a value, one clause per rule. The
+same reading a lexical deduction gives its spans is thus available to a
+calculus whose proofs are rule trees.
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+deduction G[W = std.semiring.Boolean] : Domain -> Domain [start=done]
+    atoms need, done, both, a, b, c
+    rule identity : need(X) |- done(X)
+    rule widen : need(b) |- need(a)
+    rule pair : need(b), need(c) |- both
+
+interpret size : G -> Int
+    rule identity = one_premise
+    rule widen = one_premise
+    rule pair = two_premises
+    axiom fact = leaf
+
+define one_premise(child : Int) : Int !{} =
+    return child + 1
+
+define two_premises(left : Int, right : Int) : Int !{} =
+    return left + right + 1
+
+define leaf(item : G.Item) : Int !{} =
+    return 1
+```
+
+| Clause | The operation takes |
+| --- | --- |
+| `rule r` | the premise values in the rule's order, or the rule's bindings in telescope order followed by the premise values |
+| `axiom fact` | a prefix of the fact's item and its zero-based position among the facts |
+| `axiom lexical` | for a deduction with a lexicon, a prefix of the item, the token position, and the lexicon entry |
+| `rule l`, for a structural law `l` | the value of the item a step converts, or that value followed by the step's direction, substitution, and position |
+
+`size(proof)` then applies the fold to a certificate that
+`G.Certificate.search` returns. Every rule and every structural law needs a
+clause. Whether a value is invariant under a law cannot be read off the
+operations' types, so a clause whose operation returns its value unchanged
+states that the law leaves values alone. The fold reads a certificate without
+checking it; `G.Certificate.check` decides whether it proves its item.
 
 ## Inline rule guards
 
