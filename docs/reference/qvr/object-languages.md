@@ -40,6 +40,14 @@ names are display names: terms are stored with [de Bruijn indices](https://en.wi
 equal. A constructor with no arguments is written `C : -> S`. The `sorts` block gives each sort the
 kind `object`, `data` (with an optional vocabulary `[vocab=["a", "b"]]`), or `index`.
 
+An argument of an `index` sort is a variable reference: its value is the de Bruijn index of a
+variable in scope whose sort is that index sort, bound by an argument such as `(h : Index).S`.
+Shifting renumbers it like any variable, and substitution renames it: replacing the variable it
+names by another variable gives it that variable's index. A term that is no variable cannot stand
+there, so a term whose index argument names a variable of an object sort is ill-sorted at it. A
+deduction gives an instantiation `P[t]` of such a body no instance. A plain number that no binder
+renames, such as a position in a list, is an argument of a `data` sort.
+
 Terms of a syntax may also be written in user notation, `[| λx. x |]`, with binders by name; see
 [Notation and quotation](notation.md).
 
