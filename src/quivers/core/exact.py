@@ -704,9 +704,50 @@ def _compare(function: Callable[[Entries, Entries], npt.ArrayLike]) -> Operation
     """
 
     def operation(left: DispatchArgument, right: DispatchArgument) -> torch.Tensor:
-        return _truth(function(entries_of(left), entries_of(right)))
+        return _truth(function(_comparand(left), _comparand(right)))
 
     return operation
+
+
+def _comparand(value: DispatchArgument) -> Entries:
+    """The entries of a comparison's operand, infinities and NaN included.
+
+    A rational compares with an infinity or a NaN exactly: every rational
+    lies strictly between the two infinities, and a NaN is unordered, so
+    only ``!=`` holds of it. Such a float is thus kept as itself among the
+    operand's entries, while every other entry is read as `entries_of`
+    reads it, refusing a finite float that is not an integer.
+
+    Parameters
+    ----------
+    value : DispatchArgument
+        The operand.
+
+    Returns
+    -------
+    Entries
+        Its entries, fractions and nonfinite floats.
+
+    Raises
+    ------
+    InexactOperation
+        If a finite floating entry is not an integer, or the operand is not
+        a number.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return np.asarray(value, dtype=object)
+    if (
+        isinstance(value, torch.Tensor)
+        and not isinstance(value, RationalTensor)
+        and value.is_floating_point()
+    ):
+        host = value.detach().cpu()
+        finite = torch.isfinite(host)
+        if not bool(finite.all()):
+            entries = np.asarray(host.tolist(), dtype=object)
+            exact = entries_of(torch.where(finite, host, torch.zeros_like(host)))
+            return np.where(finite.numpy(), exact, entries)
+    return entries_of(value)
 
 
 def _predicate(value: bool) -> Operation:
