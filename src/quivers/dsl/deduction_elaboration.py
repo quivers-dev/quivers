@@ -138,6 +138,7 @@ from quivers.dsl.ast_nodes import (
     TypeFreeResiduated,
     TypeName,
 )
+from quivers.dsl.ast_nodes.deduction_parts import DataSlot, IntSlot
 from quivers.dsl.ast_nodes.lexical import SpecializedWeight
 from quivers.dsl.compiler._options import (
     find_option,
@@ -274,6 +275,7 @@ from quivers.qiec.types import (
     TypeVariable,
     product_type,
 )
+from quivers.qiec.axes import constructor_field_types
 from quivers.qiec.names import member_name
 from quivers.dsl.semirings.instances import (
     SemiringError,
@@ -319,7 +321,50 @@ THREADED: tuple[str, ...] = ("axiom", "derive", "close", "inside", "converge", "
 #: lexicon's logical forms.
 BOUND = BOUND_SYMBOL
 
-type Sort = Literal["int", "item"]
+
+class _DataSort(dx.Model):
+    """The sort of a slot that holds values of a declared data type.
+
+    Parameters
+    ----------
+    key
+        The data type's key in the deduction's description.
+    """
+
+    key: str
+
+
+type Sort = Literal["int", "item"] | _DataSort
+
+
+class _DataType(QiecModel):
+    """A data type a deduction's item slots hold, as the kernel declares it.
+
+    Parameters
+    ----------
+    key
+        The type's key in the deduction's description.
+    index
+        Its position among the deduction's data types, which names the
+        computations generated for it.
+    type
+        The applied family.
+    constructors
+        Each label with the family's constructor it names, in the
+        family's declaration order.
+    fields
+        Each label's field types at the applied family.
+    """
+
+    key: str
+    index: int
+    type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    constructors: tuple[tuple[str, ConstructorDecl], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    fields: tuple[tuple[str, tuple[TypeExpr, ...]], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
 
 
 class _Atom(dx.Model):
@@ -726,6 +771,10 @@ class _System(QiecModel):
     fresh_cell
         Owned one-element cell.
         The count of fresh locals minted so far.
+    data
+        The data types the item slots hold, by key.
+    data_labels
+        The key of the data type each data label is a constructor of.
     """
 
     decl: DeductionDecl = dx.field(opaque=True, extras=OPAQUE_BY_IDENTITY)
@@ -819,6 +868,172 @@ class _System(QiecModel):
     fresh_cell: list[int] = dx.field(
         default_factory=lambda: [0], opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    data: dict[str, _DataType] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    data_labels: dict[str, str] = dx.field(
+        default_factory=dict, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def data_of(self, type_: TypeExpr) -> _DataType | None:
+        """The data type a type is, if it is one.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A field type.
+
+        Returns
+        -------
+        _DataType or None
+            The data type whose applied family is ``type_``, or ``None``
+            for the item type and for integers.
+        """
+        return next((data for data in self.data.values() if data.type == type_), None)
+
+    def term_constructors(self, type_: TypeExpr) -> dict[str, ConstructorDecl]:
+        """The constructors of a term type, by label.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The item type or a data type.
+
+        Returns
+        -------
+        dict[str, ConstructorDecl]
+            The item family's constructors by symbol, or the data type's
+            by label.
+        """
+        data = self.data_of(type_)
+        if data is None:
+            return self.constructors
+        return dict(data.constructors)
+
+    def constructor_type(self, symbol: str) -> TypeApplication:
+        """The type of the values a symbol builds.
+
+        Parameters
+        ----------
+        symbol : str
+            An item symbol or a data label.
+
+        Returns
+        -------
+        TypeApplication
+            The item type, or the data label's applied family.
+        """
+        key = self.data_labels.get(symbol)
+        return self.item if key is None else self.data[key].type
+
+    def constructor_decl(self, symbol: str) -> ConstructorDecl:
+        """The kernel constructor of an item symbol or a data label.
+
+        Parameters
+        ----------
+        symbol : str
+            The symbol or label.
+
+        Returns
+        -------
+        ConstructorDecl
+            Its declaration.
+        """
+        key = self.data_labels.get(symbol)
+        if key is None:
+            return self.constructors[symbol]
+        return dict(self.data[key].constructors)[symbol]
+
+    def field_types(self, symbol: str) -> tuple[TypeExpr, ...]:
+        """The field types of an item symbol or a data label.
+
+        Parameters
+        ----------
+        symbol : str
+            The symbol or label.
+
+        Returns
+        -------
+        tuple of TypeExpr
+            The fields' types, a data label's at its applied family.
+        """
+        key = self.data_labels.get(symbol)
+        if key is None:
+            return tuple(field.type for field in self.constructors[symbol].fields)
+        return dict(self.data[key].fields)[symbol]
+
+    @property
+    def term_labels(self) -> tuple[tuple[str, ConstructorId], ...]:
+        """Every label of the deduction's terms with the constructor it names.
+
+        Returns
+        -------
+        tuple of tuple of str and ConstructorId
+            The item family's constructors by symbol, then each data
+            type's constructors by label.
+        """
+        return (
+            *(
+                (symbol, declaration.id)
+                for symbol, declaration in self.constructors.items()
+            ),
+            *(
+                (label, declaration.id)
+                for data in self.data.values()
+                for label, declaration in data.constructors
+            ),
+        )
+
+    @property
+    def data_label_types(self) -> tuple[tuple[str, TypeApplication], ...]:
+        """The applied family each data label builds.
+
+        Returns
+        -------
+        tuple of tuple of str and TypeApplication
+            One entry per data label.
+        """
+        return tuple(
+            (label, data.type)
+            for data in self.data.values()
+            for label, _ in data.constructors
+        )
+
+    def data_name(self, data: _DataType, suffix: str) -> str:
+        """The name of a computation generated for one data type.
+
+        Parameters
+        ----------
+        data : _DataType
+            The data type.
+        suffix : str
+            What the computation is for.
+
+        Returns
+        -------
+        str
+            ``<deduction>.Data<index>.<suffix>``.
+        """
+        return member_name(self.decl.name, f"Data{data.index}", suffix)
+
+    def term_names(self, type_: TypeExpr, suffix: str) -> str:
+        """The computation of a term type for a purpose: its rendering, say.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            The item type or a data type.
+        suffix : str
+            ``"show"`` or ``"depth"``.
+
+        Returns
+        -------
+        str
+            The item computation's name for the item type, the data
+            type's otherwise.
+        """
+        data = self.data_of(type_)
+        return self.name(suffix) if data is None else self.data_name(data, suffix)
 
     @property
     def by_yield(self) -> bool:
@@ -2349,10 +2564,19 @@ class _DeductionElaboration:
         atoms = set(declaration.atoms)
         for atom in declaration.atoms:
             system.symbols.setdefault(atom, [])
+        self._read_data_types(declaration, system)
+        data_slots = {
+            (slot.symbol, slot.slot): slot.key for slot in declaration.data_slots
+        }
         layouts: dict[str, list[Sort]] = {}
         for constructor in declaration.item_constructors:
             layout: list[Sort] = [
-                "int" if slot == "Int" else "item" for slot in constructor.slots
+                "int"
+                if isinstance(slot, IntSlot)
+                else _DataSort(key=data_slots[constructor.name, index])
+                if isinstance(slot, DataSlot)
+                else "item"
+                for index, slot in enumerate(constructor.slots)
             ]
             layouts[constructor.name] = layout
             system.symbols[constructor.name] = list(layout)
@@ -2655,6 +2879,65 @@ class _DeductionElaboration:
         self._note_symbol(system, head, len(args))
         return _App(symbol=head, args=args)
 
+    def _read_data_types(
+        self: _Elaborator, declaration: DeductionDecl, system: _System
+    ) -> None:
+        """Resolve the data types a deduction's slots hold to kernel families.
+
+        Composition described each data type and named its constructors
+        by label; here each type is lowered and each label is bound to
+        the family's checked constructor, with its field types at the
+        type's arguments.
+
+        Parameters
+        ----------
+        declaration : DeductionDecl
+            The deduction, as composed.
+        system : _System
+            The system, whose data tables are filled in.
+
+        Raises
+        ------
+        QiecDiagnosticError
+            If a data type does not lower to a declared family's
+            application.
+        """
+        for index, described in enumerate(declaration.data):
+            type_ = self._lower_type(described.type, ())
+            family = next(
+                (
+                    family
+                    for family in self.families.values()
+                    if isinstance(type_, TypeApplication)
+                    and family.type_constructor == type_.constructor
+                ),
+                None,
+            )
+            if not isinstance(type_, TypeApplication) or family is None:
+                self._fail(
+                    declaration,
+                    f"deduction {declaration.name!r} holds {described.key!r}, which "
+                    "is not a declared family",
+                    code="qiec-program",
+                )
+            declared = dict(self._family_constructors[family.name])
+            constructors = tuple(
+                (described.label(constructor.name), declared[constructor.name])
+                for constructor in described.constructors
+            )
+            system.data[described.key] = _DataType(
+                key=described.key,
+                index=index,
+                type=type_,
+                constructors=constructors,
+                fields=tuple(
+                    (label, constructor_field_types(family, constructor, type_))
+                    for label, constructor in constructors
+                ),
+            )
+            for label, _ in constructors:
+                system.data_labels[label] = described.key
+
     def _term_pattern(self: _Elaborator, term: IndexTerm, system: _System) -> Pattern:
         """The pattern of an argument of the deduction's presentation.
 
@@ -2679,11 +2962,13 @@ class _DeductionElaboration:
                 return _Lit(value=term.value)
             if presented.forms[term.value].kind == "numeral":
                 return _Lit(value=int(term.value))
-            self._note_atom(system, term.value)
+            if term.value not in system.data_labels:
+                self._note_atom(system, term.value)
             return _Atom(name=term.value)
         assert isinstance(term, IndexConstructor)
         args = tuple(self._term_pattern(item, system) for item in term.arguments)
-        self._note_symbol(system, term.name, len(args))
+        if term.name not in system.data_labels:
+            self._note_symbol(system, term.name, len(args))
         return _App(symbol=term.name, args=args)
 
     def _note_atom(self: _Elaborator, system: _System, atom: str) -> None:
@@ -3053,6 +3338,8 @@ class _DeductionElaboration:
             for index, positional in enumerate(flags[: len(sorts)]):
                 if positional:
                     sorts[index] = "int"
+        for slot in system.decl.data_slots:
+            system.symbols[slot.symbol][slot.slot] = _DataSort(key=slot.key)
 
     def deduction_item_families(self: _Elaborator) -> dict[str, str]:
         """Each declared deduction's name mapped to its item family's name.
@@ -3103,7 +3390,14 @@ class _DeductionElaboration:
         self.registry.register_family(family)
         for symbol, identity in zip(names, constructor_ids, strict=True):
             fields = tuple(
-                FieldDef(name=f"arg{position}", type=INT if sort == "int" else item)
+                FieldDef(
+                    name=f"arg{position}",
+                    type=INT
+                    if sort == "int"
+                    else system.data[sort.key].type
+                    if isinstance(sort, _DataSort)
+                    else item,
+                )
                 for position, sort in enumerate(system.symbols[symbol])
             )
             constructor = ConstructorDecl(
@@ -3567,6 +3861,13 @@ class _DeductionElaboration:
 
         eq = declare(system.name("eq"), (), (item, item), BOOL, pure)
         show = declare(system.name("show"), (), (item,), STRING, pure)
+        data_shows = tuple(
+            (
+                data,
+                declare(system.data_name(data, "show"), (), (data.type,), STRING, pure),
+            )
+            for data in system.data.values()
+        )
         goal = declare(system.name("goal"), (), (item,), BOOL, pure)
         failing = declare(
             system.name("fail"),
@@ -3718,8 +4019,18 @@ class _DeductionElaboration:
                 carrier,
                 outer,
             )
+        data_depths: tuple[tuple[_DataType, ComputationSignature], ...] = ()
         if system.depth_cell[0] is not None:
             declare(system.name("depth"), (), (item,), INT, pure)
+            data_depths = tuple(
+                (
+                    data,
+                    declare(
+                        system.data_name(data, "depth"), (), (data.type,), INT, pure
+                    ),
+                )
+                for data in system.data.values()
+            )
         normalizers: list[tuple[ComputationSignature, ProductionGroup]] = []
         queries: tuple[tuple[str, OutcomeQuery | None, TypeExpr], ...] = (
             (
@@ -3826,9 +4137,17 @@ class _DeductionElaboration:
                     context.failure(failing),
                 )
             )
+            computations.extend(
+                context.rendering(signature, data.type)
+                for data, signature in data_shows
+            )
             if system.depth_cell[0] is not None:
                 computations.append(
                     context.depth_measure(signatures[system.name("depth")])
+                )
+                computations.extend(
+                    context.depth_measure(signature, data.type)
+                    for data, signature in data_depths
                 )
             if system.chained:
                 computations.append(
@@ -4311,25 +4630,25 @@ class _Context:
         return ParameterName(owner=owner, member=member)
 
     def constructor(self, symbol: str, fields: tuple[Value, ...]) -> ConstructorValue:
-        """Apply one of the item family's constructors.
+        """Apply an item constructor or a data constructor by its label.
 
         Parameters
         ----------
         symbol : str
-            The symbol.
+            The item symbol or data label.
         fields : tuple[Value, ...]
             The field values.
 
         Returns
         -------
         ConstructorValue
-            The item.
+            The item, or the data value at its applied family.
         """
         return ConstructorValue(
-            constructor=self.system.constructors[symbol].id,
+            constructor=self.system.constructor_decl(symbol).id,
             static_arguments=(),
             fields=fields,
-            result_type=self.system.item,
+            result_type=self.system.constructor_type(symbol),
         )
 
     def case(
@@ -4339,22 +4658,26 @@ class _Context:
         branches: dict[str, Callable[[tuple[Local, ...]], Computation]],
         otherwise: Callable[[], Computation],
         *path: str | int,
+        of: TypeExpr | None = None,
     ) -> Case:
-        """Analyze an item by constructor.
+        """Analyze an item, or a data value, by constructor.
 
         Parameters
         ----------
         scrutinee : Value
-            The item.
+            The item or data value.
         result : TypeExpr
             The type every branch produces.
         branches : dict[str, Callable[[tuple[Local, ...]], Computation]]
-            The bodies of the constructors matched, each given the
-            locals bound to the constructor's fields.
+            The bodies of the constructors matched, by symbol or label,
+            each given the locals bound to the constructor's fields.
         otherwise : Callable[[], Computation]
             The body of every other constructor.
         *path : str | int
             The case's path, which the branch scopes derive from.
+        of : TypeExpr or None
+            The scrutinee's type: a data type, or the item type when
+            omitted.
 
         Returns
         -------
@@ -4363,11 +4686,11 @@ class _Context:
         """
         built: list[CaseBranch] = []
         for position, (symbol, constructor) in enumerate(
-            self.system.constructors.items()
+            self.system.term_constructors(of or self.system.item).items()
         ):
             fields = tuple(
-                self.system.local(f"f{index}", definition.type)
-                for index, definition in enumerate(constructor.fields)
+                self.system.local(f"f{index}", type_)
+                for index, type_ in enumerate(self.system.field_types(symbol))
             )
             body = branches[symbol](fields) if symbol in branches else otherwise()
             built.append(
@@ -4618,20 +4941,29 @@ class _Context:
         )
         return self.computation(signature, (left, right), body)
 
-    def rendering(self, signature: ComputationSignature) -> NamedComputation:
-        """Render an item as the text the classic engine keys weights by.
+    def rendering(
+        self, signature: ComputationSignature, of: TypeExpr | None = None
+    ) -> NamedComputation:
+        """Render an item or a data value as the text the classic engine keys by.
+
+        Each constructor writes its symbol or label and its fields in
+        order, integers in decimal and every other field by its own
+        type's rendering, so the rendering is injective on each type.
 
         Parameters
         ----------
         signature : ComputationSignature
             The computation's registered signature.
+        of : TypeExpr or None
+            The data type rendered, or the item type when omitted.
 
         Returns
         -------
         NamedComputation
             The computation.
         """
-        item = Local(name="item", type=self.system.item)
+        rendered_type = of or self.system.item
+        item = Local(name="item", type=rendered_type)
 
         def render(symbol: str) -> Callable[[tuple[Local, ...]], Computation]:
             """The branch rendering one constructor.
@@ -4699,7 +5031,10 @@ class _Context:
                     return self.bind(
                         "text",
                         STRING,
-                        self.call(signature.name, (Var(local=local),)),
+                        self.call(
+                            self.system.term_names(local.type, "show"),
+                            (Var(local=local),),
+                        ),
                         lambda text: piece(position + 1, [*rendered, Var(local=text)]),
                     )
 
@@ -4710,9 +5045,13 @@ class _Context:
         body = self.case(
             Var(local=item),
             STRING,
-            {symbol: render(symbol) for symbol in self.system.constructors},
+            {
+                symbol: render(symbol)
+                for symbol in self.system.term_constructors(rendered_type)
+            },
             lambda: Return(value=_string("")),
-            "show",
+            *self.term_path("show", rendered_type),
+            of=rendered_type,
         )
         return self.computation(signature, (item,), body)
 
@@ -5180,7 +5519,7 @@ class _Context:
             return self.bind(
                 "same",
                 BOOL,
-                self.call(self.system.name("eq"), (Var(local=bound), Var(local=value))),
+                self.same_term(Var(local=bound), Var(local=value), value.type),
                 lambda same: If(
                     condition=Var(local=same),
                     then=continue_with(bindings),
@@ -5266,6 +5605,64 @@ class _Context:
             lambda: failure(),
             *path,
             symbol,
+            of=value.type,
+        )
+
+    def term_path(self, purpose: str, type_: TypeExpr) -> tuple[str | int, ...]:
+        """The path of a case analysis over one term type for one purpose.
+
+        Parameters
+        ----------
+        purpose : str
+            The computation the case belongs to, ``"show"`` say.
+        type_ : TypeExpr
+            The item type or a data type.
+
+        Returns
+        -------
+        tuple of str or int
+            The purpose alone for the item type, and with the data type's
+            index otherwise, so cases over one family at two types have
+            distinct scopes.
+        """
+        data = self.system.data_of(type_)
+        return (purpose,) if data is None else (purpose, "data", data.index)
+
+    def same_term(self, left: Value, right: Value, type_: TypeExpr) -> Computation:
+        """Whether two items, or two data values of one type, are equal.
+
+        Items compare by the deduction's equality; data values compare by
+        their renderings, which are injective on their type.
+
+        Parameters
+        ----------
+        left, right : Value
+            The values.
+        type_ : TypeExpr
+            Their type: the item type or a data type.
+
+        Returns
+        -------
+        Computation
+            The comparison.
+        """
+        if type_ == self.system.item:
+            return self.call(self.system.name("eq"), (left, right))
+        show = self.system.term_names(type_, "show")
+        return self.bind(
+            "left_text",
+            STRING,
+            self.call(show, (left,)),
+            lambda left_text: self.bind(
+                "right_text",
+                STRING,
+                self.call(show, (right,)),
+                lambda right_text: Return(
+                    value=self.primitive(
+                        "eq_string", Var(local=left_text), Var(local=right_text)
+                    )
+                ),
+            ),
         )
 
     # -- derivation -----------------------------------------------------
@@ -5898,18 +6295,23 @@ class _Context:
             return self.rule_weight(rule, index, bindings, then)
         return then(self.weight_of(None))
 
-    def depth_measure(self, signature: ComputationSignature) -> NamedComputation:
-        """The constructor-tree depth of an item's category.
+    def depth_measure(
+        self, signature: ComputationSignature, of: TypeExpr | None = None
+    ) -> NamedComputation:
+        """The constructor-tree depth of an item's category, or of a data value.
 
         Atoms, bound variables, and positions have depth zero; a ``span``
-        has its category's depth; any other constructor adds one to the
-        deepest of its item fields. This is the agenda engine's measure,
-        which its ``depth`` side condition compares against the bound.
+        has its category's depth; any other constructor, a data
+        constructor included, adds one to the deepest of its fields that
+        are not integers. This is the agenda engine's measure, which its
+        ``depth`` side condition compares against the bound.
 
         Parameters
         ----------
         signature : ComputationSignature
             The computation's registered signature.
+        of : TypeExpr or None
+            The data type measured, or the item type when omitted.
 
         Returns
         -------
@@ -5917,7 +6319,8 @@ class _Context:
             The computation.
         """
         system = self.system
-        item = Local(name="item", type=system.item)
+        measured = of or system.item
+        item = Local(name="item", type=measured)
 
         def branch(symbol: str) -> Callable[[tuple[Local, ...]], Computation]:
             """The depth of one constructor applied to its fields.
@@ -5946,9 +6349,9 @@ class _Context:
                 Computation
                     The depth.
                 """
-                if symbol == SPAN:
+                if symbol == SPAN and of is None:
                     return self.call(signature.name, (Var(local=fields[2]),))
-                if symbol == BOUND:
+                if symbol == BOUND and of is None:
                     return Return(value=_int(0))
                 nested = [field for field in fields if field.type != INT]
                 if not fields:
@@ -5971,10 +6374,14 @@ class _Context:
                     """
                     if position == len(nested):
                         return Return(value=self.primitive("add_int", most, _int(1)))
+                    field = nested[position]
                     return self.bind(
                         "inner",
                         INT,
-                        self.call(signature.name, (Var(local=nested[position]),)),
+                        self.call(
+                            system.term_names(field.type, "depth"),
+                            (Var(local=field),),
+                        ),
                         lambda inner: deepest(
                             position + 1,
                             self.primitive("max_int", most, Var(local=inner)),
@@ -5988,9 +6395,10 @@ class _Context:
         body = self.case(
             Var(local=item),
             INT,
-            {symbol: branch(symbol) for symbol in system.constructors},
+            {symbol: branch(symbol) for symbol in system.term_constructors(measured)},
             lambda: Return(value=_int(0)),
-            "depth",
+            *self.term_path("depth", measured),
+            of=measured,
         )
         return self.computation(signature, (item,), body)
 

@@ -1055,7 +1055,11 @@ class DeductionWitness(QiecModel):
     item_type : TypeApplication
         The generated runtime item family.
     item_constructors : tuple[tuple[str, ConstructorId], ...]
-        The nominal constructor identity of each source label.
+        The nominal constructor identity of each source label: the item
+        family's constructors and the data constructors item slots hold.
+    data_types : tuple[tuple[str, TypeApplication], ...]
+        The applied family each data label builds; a label not listed
+        builds items.
     """
 
     mode: Literal["witness", "check_certificate", "check_step"]
@@ -1067,6 +1071,9 @@ class DeductionWitness(QiecModel):
     item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["deduction-witness"] = "deduction-witness"
 
@@ -1084,41 +1091,35 @@ class DeductionQuotient(QiecModel):
     mode : str
         ``"canonical"`` or ``"members"``.
     presentation : RulePresentation
-        The checked rule presentation with its laws.
+        The checked rule presentation with its laws. Its model base in the
+        annotation keeps the rule checker's dependency on effects acyclic
+        at import; `quivers.qiec._structural_quotient.validate_quotient`
+        checks that it is a presentation with laws.
     item_type : TypeApplication
         The generated runtime item family.
     item_constructors : tuple[tuple[str, ConstructorId], ...]
-        The nominal constructor identity of each source label.
+        The nominal constructor identity of each source label: the item
+        family's constructors and the data constructors item slots hold.
     empty, entry
         The constructors of the item list a ``"members"`` query answers;
         the canonical query reads neither.
+    data_types : tuple[tuple[str, TypeApplication], ...]
+        The applied family each data label builds; a label not listed
+        builds items.
     """
 
     mode: Literal["canonical", "members"]
-    presentation: object = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    presentation: QiecModel = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     item_type: TypeApplication = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     item_constructors: tuple[tuple[str, ConstructorId], ...] = dx.field(
         opaque=True, extras=OPAQUE_BY_VALUE
     )
     empty: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
     entry: ConstructorId = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    data_types: tuple[tuple[str, TypeApplication], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["deduction-quotient"] = "deduction-quotient"
-
-    @dx.model_validator()
-    def _validate_record(self) -> None:
-        """Require a checked presentation with structural laws.
-
-        Raises
-        ------
-        ValueError
-            If the presentation has no laws.
-        """
-        from quivers.qiec.rules import RulePresentation
-
-        if not isinstance(self.presentation, RulePresentation) or (
-            self.presentation.quotient is None
-        ):
-            raise ValueError("a deduction quotient requires structural laws")
 
 
 class DeductionOutcomeGrouping(QiecModel):

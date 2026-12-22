@@ -133,6 +133,7 @@ if TYPE_CHECKING:
     from quivers.qiec import (
         _deduction_guards,
         _deduction_witness,
+        _structural_quotient,
         _text_relation_contract,
     )
 else:
@@ -143,6 +144,7 @@ else:
     # module imports this one; they are read only for deduction handlers
     _deduction_guards = lazy_module("quivers.qiec._deduction_guards")
     _deduction_witness = lazy_module("quivers.qiec._deduction_witness")
+    _structural_quotient = lazy_module("quivers.qiec._structural_quotient")
 
 
 type _BinderMaps = tuple[
@@ -1218,9 +1220,9 @@ def validate_module(module: QiecModule) -> KernelRegistry:
 
                 validate_boolean_chart(handler, handler.foreign, registry)
             elif isinstance(handler.foreign, DeductionQuotient):
-                from quivers.qiec._structural_quotient import validate_quotient
-
-                validate_quotient(handler, handler.foreign, registry)
+                _structural_quotient.validate_quotient(
+                    handler, handler.foreign, registry
+                )
             elif isinstance(handler.foreign, DeductionWitness):
                 presentation = _deduction_witness.validate_witness(
                     handler, handler.foreign, registry, module.module

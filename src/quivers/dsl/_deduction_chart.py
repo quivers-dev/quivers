@@ -166,9 +166,6 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
         elaborator.registry.register_constructor(constructor)
         constructors.append(constructor)
     empty, entry = constructors
-    item_constructors = tuple(
-        (label, declaration.id) for label, declaration in system.constructors.items()
-    )
     queries: list[tuple[NamedEffectInstance, HandlerDef, OperationDef]] = []
     modes: tuple[
         tuple[Literal["canonical", "members"], tuple[ArgumentDef, ...], TypeExpr], ...
@@ -198,9 +195,10 @@ def declare_quotient(elaborator: _Elaborator, system: _System) -> None:
             mode=mode,
             presentation=presented.presentation,
             item_type=system.item,
-            item_constructors=item_constructors,
+            item_constructors=system.term_labels,
             empty=empty.id,
             entry=entry.id,
+            data_types=system.data_label_types,
         )
         instance, handler = _register_query_handler(
             elaborator,

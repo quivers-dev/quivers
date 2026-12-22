@@ -218,19 +218,22 @@ def witness_queries(
     if refusal is not None:
         refuse(f"finite witnesses require ordinary unit rules, but {refusal}")
     module = elaborator.source.module_name
-    item_constructors = tuple(
-        (label, declaration.id) for label, declaration in system.constructors.items()
-    )
     adapter = DeductionWitness(
         mode="witness",
         presentation=presented.presentation,
         lexicon=lexicon,
         depth=system.depth_cell[0],
         item_type=system.item,
-        item_constructors=item_constructors,
+        item_constructors=system.term_labels,
+        data_types=system.data_label_types,
     )
     try:
-        layout = witness_layout(adapter, module)
+        layout = witness_layout(
+            adapter,
+            module,
+            elaborator.registry.constructors,
+            elaborator.registry.families,
+        )
     except KernelError as error:
         refuse(str(error))
     facts = weighted_items_family(module, system.decl.name)

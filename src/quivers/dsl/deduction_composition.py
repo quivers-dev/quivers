@@ -1027,8 +1027,9 @@ def _described(module: Module) -> Module:
     Returns
     -------
     Module
-        The module with `describe_data` applied to every deduction; the
-        module itself when no deduction declares a data slot.
+        The module with `describe_data` applied to every deduction not
+        yet described, so composing a composed module changes nothing;
+        the module itself when no deduction declares a data slot.
 
     Raises
     ------
@@ -1050,7 +1051,7 @@ def _described(module: Module) -> Module:
         return module.with_(
             statements=tuple(
                 describe_data(statements, statement)
-                if isinstance(statement, DeductionDecl)
+                if isinstance(statement, DeductionDecl) and not statement.data
                 else statement
                 for statement in statements
             )

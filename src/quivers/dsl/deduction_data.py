@@ -609,14 +609,25 @@ class _Typing:
             The pattern's own kind, when it determines one.
         """
         if isinstance(expr, TypeName):
-            if expr.name.isdigit() or expr.name in self.atoms:
-                return _PLAIN
             if expected is not None and expected[0] == "data":
+                key = expected[1]
+                if expr.name.isdigit():
+                    self.fail(
+                        f"the numeral {expr.name} is written where a {key} is expected",
+                        node,
+                    )
+                if expr.name in self.atoms:
+                    self.fail(
+                        f"{expr.name!r} is an atom, written where a {key} is expected",
+                        node,
+                    )
                 if any(
                     constructor.name == expr.name and not constructor.fields
-                    for constructor in self.types[expected[1]].constructors
+                    for constructor in self.types[key].constructors
                 ):
                     return expected
+            if expr.name.isdigit() or expr.name in self.atoms:
+                return _PLAIN
             if is_pattern_variable(expr, self.atoms):
                 known = variables.get(expr.name)
                 if expected is not None:

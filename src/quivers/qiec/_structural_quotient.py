@@ -14,9 +14,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import cast
 
+from quivers.qiec._deduction_terms import DeductionTerms
 from quivers.qiec._deduction_witness import _ItemBridge, _Malformed
 from quivers.qiec.checking import KernelError, KernelRegistry
-from quivers.qiec.declarations import ConstructorDecl
+from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
 from quivers.qiec.evaluator import (
     ClauseContext,
@@ -100,11 +101,29 @@ def validate_quotient(
         If the item family, the list family or the operation's type does
         not fit the mode.
     """
-    lookup = dict(adapter.item_constructors)
-    if len(lookup) != len(adapter.item_constructors) or any(
-        registry.constructors.get(identity) is None for identity in lookup.values()
-    ):
-        raise KernelError("invalid deduction quotient item constructors")
+    presentation = adapter.presentation
+    if not isinstance(presentation, RulePresentation) or presentation.quotient is None:
+        raise KernelError("a deduction quotient requires structural laws")
+    item = next(
+        (
+            family
+            for family in registry.families.values()
+            if TypeApplication(constructor=family.type_constructor, arguments=())
+            == adapter.item_type
+        ),
+        None,
+    )
+    if item is None:
+        raise KernelError("invalid deduction quotient item family")
+    terms = DeductionTerms(
+        adapter.item_type,
+        adapter.item_constructors,
+        adapter.data_types,
+        registry.constructors,
+        registry.families,
+    )
+    terms.validate(presentation.name, item)
+    terms.check_presentation(presentation)
     interface = registry.effects[definition.effect.id]
     if (
         definition.telescope
@@ -130,6 +149,7 @@ def quotient_handler(
     operation: OperationId,
     adapter: DeductionQuotient,
     declarations: Sequence[ConstructorDecl],
+    families: Sequence[FamilyDecl],
 ) -> RuntimeHandler:
     """Answer canonical items or premise members on runtime items.
 
@@ -143,13 +163,19 @@ def quotient_handler(
         The mode, the presentation and the item mapping.
     declarations : Sequence[ConstructorDecl]
         The module's constructors.
+    families : Sequence[FamilyDecl]
+        The module's families.
 
     Returns
     -------
     RuntimeHandler
         The handler.
     """
-    bridge = _ItemBridge(adapter, declarations)
+    bridge = _ItemBridge(
+        adapter,
+        {declaration.id: declaration for declaration in declarations},
+        {family.id: family for family in families},
+    )
     presentation = cast(RulePresentation, adapter.presentation)
     quotient = presentation.quotient
     assert quotient is not None

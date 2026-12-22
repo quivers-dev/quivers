@@ -16,6 +16,7 @@ from quivers.qiec._boolean_chart import (
     boolean_discoveries,
     chart_depth,
 )
+from quivers.qiec._deduction_terms import DeductionTerms, MalformedTerm
 from quivers.qiec._models import QiecModel
 from quivers.qiec.canonical import tensor_type
 from quivers.qiec.checking import CheckContext, KernelError, KernelRegistry, infer_value
@@ -65,8 +66,6 @@ from quivers.qiec.types import (
     BOOL,
     INT,
     STRING,
-    IndexConstructor,
-    IndexLiteral,
     IndexVariable,
     TypeApplication,
     TypeExpr,
@@ -360,8 +359,16 @@ class WitnessLayout(QiecModel):
         return (*inputs, INT, INT)
 
 
-def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
+def witness_layout(
+    adapter: DeductionWitness,
+    module: str,
+    declarations: Mapping[ConstructorId, ConstructorDecl],
+    families: Mapping[FamilyId, FamilyDecl],
+) -> WitnessLayout:
     """Derive nominal certificate fields from the source rule telescope.
+
+    A rule's bindings are typed by the positions they fill: an ``Int``
+    position, an item, or a value of a data type an item slot holds.
 
     Parameters
     ----------
@@ -369,6 +376,10 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         The checked presentation and item mapping.
     module : str
         The containing module used to derive stable family identities.
+    declarations : Mapping[ConstructorId, ConstructorDecl]
+        The checked constructors the item and data labels name.
+    families : Mapping[FamilyId, FamilyDecl]
+        The checked families of those constructors.
 
     Returns
     -------
@@ -382,7 +393,26 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
         of identifier segments.
     """
     presentation = _presentation(adapter)
-    key = fingerprint((presentation, adapter.lexicon, adapter.item_constructors))
+    key = fingerprint(
+        (presentation, adapter.lexicon, adapter.item_constructors)
+        if not adapter.data_types
+        else (
+            presentation,
+            adapter.lexicon,
+            adapter.item_constructors,
+            adapter.data_types,
+        )
+    )
+    terms = DeductionTerms(
+        adapter.item_type,
+        adapter.item_constructors,
+        adapter.data_types,
+        declarations,
+        families,
+    )
+    binding_types = tuple(
+        terms.variable_types(presentation, rule) for rule in presentation.rules
+    )
     owner = presentation.name
     constructors: dict[str, ConstructorDecl] = {}
 
@@ -522,7 +552,12 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
                 (
                     ("item", item),
                     *(
-                        (f"binding{k}", INT if binder.sort == NAT else item)
+                        (
+                            f"binding{k}",
+                            INT
+                            if binder.sort == NAT
+                            else binding_types[index][binder.name],
+                        )
                         for k, binder in enumerate(rule.telescope)
                         if isinstance(binder, IndexBinder)
                     ),
@@ -532,7 +567,7 @@ def witness_layout(adapter: DeductionWitness, module: str) -> WitnessLayout:
                         for name, type_ in conversion_fields
                     ),
                 )
-                for rule in presentation.rules
+                for index, rule in enumerate(presentation.rules)
             ),
         ),
         recursive="premise",
@@ -593,15 +628,18 @@ class _ItemBridge:
     Parameters
     ----------
     adapter : DeductionWitness or DeductionQuotient
-        The presentation and its nominal item mapping.
-    declarations : Sequence[ConstructorDecl]
+        The presentation and its nominal item and data mapping.
+    constructors : Mapping[ConstructorId, ConstructorDecl]
         The checked constructors of the containing module.
+    families : Mapping[FamilyId, FamilyDecl]
+        The checked families of the containing module.
     """
 
     def __init__(
         self,
         adapter: DeductionWitness | DeductionQuotient,
-        declarations: Sequence[ConstructorDecl],
+        constructors: Mapping[ConstructorId, ConstructorDecl],
+        families: Mapping[FamilyId, FamilyDecl],
     ):
         self.type = adapter.item_type
         self.presentation = (
@@ -609,18 +647,51 @@ class _ItemBridge:
             if isinstance(adapter, DeductionWitness)
             else cast(RulePresentation, adapter.presentation)
         )
-        self.by_name = dict(adapter.item_constructors)
-        self.by_id = {identity: label for label, identity in self.by_name.items()}
-        self.slots = {
-            declaration.id: tuple(field.type for field in declaration.fields)
-            for declaration in declarations
-            if declaration.id in self.by_id
-        }
+        self.terms = DeductionTerms(
+            adapter.item_type,
+            adapter.item_constructors,
+            adapter.data_types,
+            constructors,
+            families,
+        )
         self.forms = {form.name: form.id for form in self.presentation.judgments}
         self.labels = {identity: label for label, identity in self.forms.items()}
+        self.bindings = {
+            rule.name: self.terms.variable_types(self.presentation, rule)
+            for rule in self.presentation.rules
+        }
+
+    def read_binding(self, rule: Rule, name: str, value: HeldValue) -> Ground:
+        """Read a certificate's binding of a rule variable at its type.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        name : str
+            The variable, which a judgment of the rule binds.
+        value : HeldValue
+            The runtime value the certificate records.
+
+        Returns
+        -------
+        Ground
+            The ground term, or the integer.
+
+        Raises
+        ------
+        _Malformed
+            If the value is not a term of the variable's type.
+        """
+        try:
+            return self.terms.read(value, self.bindings[rule.name][name])
+        except MalformedTerm as error:
+            raise _Malformed(
+                f"{rule.name!r} binds {name!r} to a value of another type"
+            ) from error
 
     def read_term(self, value: HeldValue) -> Ground:
-        """Read a checked item constructor and its fields as a ground term.
+        """Read a checked item and its fields as a ground term.
 
         Parameters
         ----------
@@ -637,28 +708,10 @@ class _ItemBridge:
         _Malformed
             If the value has the wrong constructor, type or field layout.
         """
-        if (
-            not isinstance(value, RuntimeConstructor)
-            or value.result_type != self.type
-            or value.constructor not in self.slots
-            or value.static_arguments
-            or len(value.fields) != len(self.slots[value.constructor])
-        ):
-            raise _Malformed("expected an item of this deduction")
-        label = self.by_id[value.constructor]
-        if not value.fields:
-            return label
-        return (
-            label,
-            *(
-                host_index(field, "deduction item coordinate")
-                if slot == INT
-                else self.read_term(field)
-                for field, slot in zip(
-                    value.fields, self.slots[value.constructor], strict=True
-                )
-            ),
-        )
+        try:
+            return self.terms.read(value, self.type)
+        except MalformedTerm as error:
+            raise _Malformed("expected an item of this deduction") from error
 
     def read_item(self, value: HeldValue) -> Item:
         """Resolve a ground term to a checked judgment.
@@ -727,18 +780,7 @@ class _ItemBridge:
         RuntimeConstructor
             The corresponding nominal item value.
         """
-        label, fields = _application(term)
-        return RuntimeConstructor(
-            constructor=self.by_name[label],
-            static_arguments=(),
-            fields=tuple(
-                numbers.number("integer", field)
-                if isinstance(field, int)
-                else self.write(field, numbers)
-                for field in fields
-            ),
-            result_type=self.type,
-        )
+        return self.terms.write(term, numbers)
 
 
 def validate_witness(
@@ -770,36 +812,17 @@ def validate_witness(
     KernelError
         If the generated declarations, lexical items or operation type disagree with the descriptor.
     """
-    layout = witness_layout(adapter, module)
+    layout = witness_layout(adapter, module, registry.constructors, registry.families)
     presentation = _presentation(adapter)
-    lookup = dict(adapter.item_constructors)
     owner = presentation.name
     item = registry.families.get(
         FamilyId.derive(module, "family", member_name(owner, "Item"))
     )
-    if (
-        item is None
-        or _type(item) != adapter.item_type
-        or item.parameters
-        or item.indices
-        or len(lookup) != len(adapter.item_constructors)
-        or set(item.constructors) != set(lookup.values())
-    ):
+    if item is None:
         raise KernelError("invalid finite witness item family")
-    for name, identity in lookup.items():
-        declaration = registry.constructors.get(identity)
-        if (
-            declaration is None
-            or declaration.family != item.id
-            or declaration.name != member_name(owner, name)
-            or declaration.telescope
-            or declaration.result_indices
-            or any(
-                field.type not in (INT, adapter.item_type)
-                for field in declaration.fields
-            )
-        ):
-            raise KernelError("invalid finite witness item constructor")
+    bridge = _ItemBridge(adapter, registry.constructors, registry.families)
+    bridge.terms.validate(owner, item)
+    bridge.terms.check_presentation(presentation)
     for family in layout.families:
         if registry.families.get(family.id) != family:
             raise KernelError("invalid finite witness family")
@@ -826,55 +849,6 @@ def validate_witness(
             or tuple(field.type for field in declaration.fields) != fields
         ):
             raise KernelError("invalid finite witness fact constructor")
-    bridge = _ItemBridge(adapter, tuple(registry.constructors.values()))
-
-    def slots(symbol: str) -> tuple[TypeExpr, ...] | None:
-        """Look up the fields of an item constructor.
-
-        Parameters
-        ----------
-        symbol : str
-            The source label of the item constructor.
-
-        Returns
-        -------
-        tuple[TypeExpr, ...] or None
-            The checked field types, or None for an undeclared symbol.
-        """
-        identity = lookup.get(symbol)
-        return None if identity is None else bridge.slots[identity]
-
-    for form in presentation.judgments:
-        expected = tuple(
-            INT if binder.sort == NAT else adapter.item_type
-            for binder in form.indices
-            if isinstance(binder, IndexBinder)
-        )
-        fields = (adapter.item_type,) if form.name == "_term" else slots(form.name)
-        if fields != expected:
-            raise KernelError(f"invalid finite witness judgment {form.name!r}")
-    terms = [
-        term
-        for rule in presentation.rules
-        for judgment in (
-            rule.conclusion,
-            *(premise.judgment for premise in rule.premises),
-        )
-        for term in judgment.arguments
-    ]
-    while terms:
-        term = terms.pop()
-        if isinstance(term, IndexConstructor):
-            expected = tuple(
-                INT if field.sort == NAT else adapter.item_type
-                for field in term.arguments
-            )
-            if slots(term.name) != expected:
-                raise KernelError(f"invalid finite witness term {term.name!r}")
-            terms.extend(term.arguments)
-        elif isinstance(term, IndexLiteral) and isinstance(term.value, str):
-            if slots(term.value) != ():
-                raise KernelError(f"invalid finite witness atom {term.value!r}")
     try:
         for _, arguments in cast(
             tuple[tuple[str, tuple[Ground, ...]], ...], adapter.lexicon
@@ -1681,7 +1655,7 @@ class _WitnessQuery:
                         actual = (
                             host_index(field, "certificate binding")
                             if binder.sort == NAT
-                            else self.bridge.read_term(field)
+                            else self.bridge.read_binding(rule, binder.name, field)
                         )
                         if binding[binder.name] != actual:
                             raise _Malformed(
@@ -1703,6 +1677,7 @@ def witness_handler(
     operation: OperationId,
     adapter: DeductionWitness,
     declarations: Sequence[ConstructorDecl],
+    families: Sequence[FamilyDecl],
     module: str,
 ) -> RuntimeHandler:
     """Attach indexed finite search or checked replay to one query.
@@ -1717,6 +1692,8 @@ def witness_handler(
         The mode, rule presentation and nominal item mapping.
     declarations : Sequence[ConstructorDecl]
         The enclosing module's constructors.
+    families : Sequence[FamilyDecl]
+        The enclosing module's families.
     module : str
         The enclosing module's name.
 
@@ -1725,8 +1702,17 @@ def witness_handler(
     RuntimeHandler
         The handler for the validated witness or replay request.
     """
-    layout = witness_layout(adapter, module)
-    bridge = _ItemBridge(adapter, declarations)
+    layout = witness_layout(
+        adapter,
+        module,
+        {declaration.id: declaration for declaration in declarations},
+        {family.id: family for family in families},
+    )
+    bridge = _ItemBridge(
+        adapter,
+        {declaration.id: declaration for declaration in declarations},
+        {family.id: family for family in families},
+    )
 
     def run(
         request: RuntimeRequest, _resume: Resumption, context: ClauseContext
@@ -1842,7 +1828,14 @@ def deduction_certificate_value(
         and certificate.result_type == layout.certificate
         for handler in module.handlers
         if isinstance(handler.foreign, DeductionWitness)
-        for layout in (witness_layout(handler.foreign, module.module),)
+        for layout in (
+            witness_layout(
+                handler.foreign,
+                module.module,
+                registry.constructors,
+                registry.families,
+            ),
+        )
         for constructor in layout.constructors.values()
     ):
         raise RuleError("expected a certificate declared in this QIEC module")
