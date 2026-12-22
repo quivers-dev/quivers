@@ -51,7 +51,11 @@ from quivers.core.relations.engine.arcweight_backend import (
 from quivers.core.relations.engine.backend import Leaf, Limits, Recipe
 from quivers.core.relations.engine.evaluate import REAL
 from quivers.core.relations.engine.fused import eager_gradient
-from quivers.core.relations.engine.interchange import LeafTables, MachineArrays
+from quivers.core.relations.engine.interchange import (
+    _indices,
+    LeafTables,
+    MachineArrays,
+)
 from quivers.core.relations.engine.lattice import wavefront
 from quivers.core.relations.engine.lazy import compile_recipe, recipe_shape
 from quivers.core.relations.engine.options import arcweight_closure
@@ -180,13 +184,13 @@ class ObservedKernel:
         # the largest strongly connected component of the all-epsilon arcs:
         # every cycle of an observed product lies inside one cell on them
         size = machine.num_states
-        sources = np.repeat(np.arange(size), np.diff(machine.arc_offsets))
+        sources = np.repeat(np.arange(size), _indices(np.diff(machine.arc_offsets)))
         epsilon = (machine.arc_labels == 0).all(axis=0)
         loops = sources[epsilon] == machine.arc_targets[epsilon]
         _, labels = _component_labels(
             size, sources[epsilon], machine.arc_targets[epsilon]
         )
-        counts = np.bincount(labels, minlength=1)
+        counts = np.bincount(_indices(labels), minlength=1)
         largest = int(counts.max()) if size else 0
         if largest == 1 and not loops.any():
             largest = 0

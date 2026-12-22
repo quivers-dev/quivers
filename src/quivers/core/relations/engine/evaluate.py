@@ -28,7 +28,7 @@ from quivers.core.relations.switches import ClosureOptions
 from quivers.core.algebras import DivergentClosureError
 from quivers.core.relations.engine import _faults
 from quivers.core.relations.engine.backend import StructuralPlan
-from quivers.core.relations.engine.interchange import LeafTables
+from quivers.core.relations.engine.interchange import _indices, LeafTables
 from quivers.core.relations.queries import (
     ProductiveEpsilonCycleError,
     RelationLimitError,
@@ -501,7 +501,7 @@ def _longest_levels(count: int, sources: np.ndarray, targets: np.ndarray) -> np.
     if not len(sources):
         return level
     pairs = np.unique(np.stack((sources, targets)), axis=1)
-    indegree = np.bincount(pairs[1], minlength=count)
+    indegree = np.bincount(_indices(pairs[1]), minlength=count)
     order = np.argsort(pairs[0], kind="stable")
     ps, pt = pairs[0][order], pairs[1][order]
     starts = np.searchsorted(ps, np.arange(count + 1))
@@ -606,7 +606,7 @@ class PlanEvaluator:
             raise ProductiveEpsilonCycleError(
                 "fixed-word path sum requires closure of a productive epsilon cycle"
             )
-        sizes = np.bincount(components, minlength=len(cyclic))
+        sizes = np.bincount(_indices(components), minlength=len(cyclic))
         if closure is not None and self.cyclic and sizes[cyclic].max() > closure:
             raise RelationLimitError("fixed-word closure exceeds max_closure_size")
         # the limit bounds the plan's components; closing the whole plan as
@@ -956,7 +956,7 @@ def _source_slots(
 ) -> np.ndarray:
     """Global slots of every row's sources, padded with ``slot_count`` (weight one)."""
     pairs = np.diff(offsets)
-    owner = np.repeat(np.arange(rows * leaves, dtype=np.int64), pairs)
+    owner = np.repeat(np.arange(rows * leaves, dtype=np.int64), _indices(pairs))
     row, leaf = owner // leaves, owner % leaves
     slot = np.empty(len(indices), dtype=np.int64)
     for occurrence, (table, mapping) in enumerate(tables):
@@ -967,7 +967,9 @@ def _source_slots(
         local[arcs] = table.arc_slot[sources[arcs]]
         local[~arcs] = table.final_slot[sources[~arcs]]
         slot[mine] = mapping[local]
-    width = int(np.bincount(row, minlength=rows).max(initial=1)) if rows else 1
+    width = (
+        int(np.bincount(_indices(row), minlength=rows).max(initial=1)) if rows else 1
+    )
     position = np.arange(len(row)) - np.searchsorted(row, row)
     matrix = np.full((rows, max(width, 1)), slot_count, dtype=np.int64)
     matrix[row, position] = slot

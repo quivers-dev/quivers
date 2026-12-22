@@ -36,6 +36,7 @@ from quivers.core.relations.engine.backend import (
 )
 from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
+    _indices,
     EPSILON_LABEL,
     IntArray,
     MachineArrays,
@@ -180,7 +181,7 @@ class _Node:
             self.budget.add_work(len(produced.owner))
             order = np.argsort(produced.owner, kind="stable")
             produced = produced.take(order)
-            counts = np.bincount(produced.owner, minlength=len(missing))
+            counts = np.bincount(_indices(produced.owner), minlength=len(missing))
             base = sum(len(part.owner) for part in self._store)
             starts = base + np.concatenate(([0], np.cumsum(counts)[:-1]))
             for state, start, count in zip(

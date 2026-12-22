@@ -28,6 +28,7 @@ from quivers.core.relations.engine.backend import (
 )
 from quivers.core.relations.switches import CompileOptions
 from quivers.core.relations.engine.interchange import (
+    _indices,
     EPSILON_LABEL,
     SCHEMA_VERSION,
     IntArray,
@@ -191,7 +192,7 @@ class SourceRows(ValueModel):
         """
         pairs = np.diff(self.offsets)
         rows = len(pairs) // leaves
-        owner = np.repeat(np.arange(rows * leaves), pairs) % leaves
+        owner = np.repeat(np.arange(rows * leaves), _indices(pairs)) % leaves
         mask = np.isin(owner, kept)
         counts = pairs.reshape(rows, leaves)[:, kept].reshape(-1)
         return SourceRows(
@@ -243,10 +244,10 @@ def provenance_sources(prov: ArcWeightProvenance) -> tuple[SourceRows, SourceRow
     kinds = np.empty(int(offsets[-1]), dtype=np.uint8)
     indices = np.empty(int(offsets[-1]), dtype=np.int64)
     # within a row, the passed arcs first and then the final weights
-    arc_rows = np.repeat(rows, arc_counts)
+    arc_rows = np.repeat(rows, _indices(arc_counts))
     at = offsets[arc_rows] + np.arange(len(arc_indices)) - arc_offsets[arc_rows]
     kinds[at], indices[at] = 0, arc_indices
-    final_rows = np.repeat(rows, final_counts)
+    final_rows = np.repeat(rows, _indices(final_counts))
     at = (
         offsets[final_rows]
         + arc_counts[final_rows]
@@ -385,7 +386,9 @@ class ArcWeightBackend:
         count = len(np.asarray(arrays.arc_offsets)) - 1
         arc_offsets = np.asarray(arrays.arc_offsets, dtype=np.int64)
         targets = np.asarray(arrays.arc_targets, dtype=np.int64)
-        sources = np.repeat(np.arange(count, dtype=np.int64), np.diff(arc_offsets))
+        sources = np.repeat(
+            np.arange(count, dtype=np.int64), _indices(np.diff(arc_offsets))
+        )
         final_mask = np.asarray(arrays.final_weights) != 0
         finals = np.flatnonzero(final_mask)
         start = int(arrays.start)

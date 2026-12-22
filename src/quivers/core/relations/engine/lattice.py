@@ -40,6 +40,7 @@ from quivers.core.relations.engine.evaluate import (
     scatter_logsumexp,
 )
 from quivers.core.relations.engine.interchange import (
+    _indices,
     EPSILON_LABEL,
     IntArray,
     MachineArrays,
@@ -165,7 +166,7 @@ class LatticeMachine(ValueModel):
             raise ProductiveEpsilonCycleError(
                 "fixed-word path sum requires closure of a productive epsilon cycle"
             )
-        order = np.bincount(labels)[np.unique(labels[sources[inner]])].max()
+        order = np.bincount(_indices(labels))[np.unique(labels[sources[inner]])].max()
         if closure is not None and order > closure:
             raise RelationLimitError("fixed-word closure exceeds max_closure_size")
 

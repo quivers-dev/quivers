@@ -36,6 +36,7 @@ import numpy as np
 
 from quivers.core.relations.engine.arcweight_backend import arcweight_module
 from quivers.core.relations.engine.interchange import (
+    _indices,
     FloatArray,
     IntArray,
     LeafTables,
@@ -136,7 +137,8 @@ def _minimal(
         return None
     count = int(result.num_states)
     new_sources = np.repeat(
-        np.arange(count, dtype=np.int64), np.diff(np.asarray(result.arc_offsets))
+        np.arange(count, dtype=np.int64),
+        _indices(np.diff(np.asarray(result.arc_offsets))),
     )
     return (
         int(result.start),
