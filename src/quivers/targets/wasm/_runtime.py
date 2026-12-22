@@ -72,6 +72,7 @@ class Machine:
         self.symbol = symbol
         self.imports = imports
         self.tape = None
+        self.trace = False
         self.locals = _stack.LOCALS
         self.blocks = [_stack.pop()]
         self.origins = ["return"]
@@ -481,7 +482,11 @@ class Machine:
                     addr("regs", start),
                     size,
                 )
-            return code + _stack.resume(updates, move=self.transfer)
+            return code + _stack.resume(
+                updates,
+                move=self.transfer,
+                capacity=self.spec.trace_capacity if self.trace else 0,
+            )
         if isinstance(c, t.Mask):
             return _stack.push(
                 0, -self.instance(c.instance), move=self.transfer
@@ -532,13 +537,13 @@ class Machine:
     def assemble(self, frame, result, start, init, collect=""):
         for pc, ident, op in self.requests:
             cases = "".join(
-                f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade, move=self.transfer)}))"
+                f"(if (i32.eq (i32.load offset=12 (local.get $fp)) (i32.const {table})) (then {_stack.capture(target, grade, move=self.transfer, trace=self.trace)}))"
                 for inst, operation, table, target, grade in self.clauses
                 if inst == ident and op == operation
             )
             if not cases:
                 raise TensorCompileError(f"unhandled request {self.origins[pc]}")
-            self.blocks[pc] = _stack.perform(ident, cases)
+            self.blocks[pc] = _stack.perform(ident, cases, trace=self.trace)
         total = aligned(self.regs + self.mail + self.work + self.spec.stack_bytes)
         commit = copy(addr("out"), addr("mail"), result.size)
         if self.tape is not None:

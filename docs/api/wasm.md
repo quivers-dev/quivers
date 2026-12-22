@@ -277,13 +277,25 @@ refusing a batch in which every weight is zero. At `p = 0.5`, the fraction of to
 weight on the longer paths should approach `1 / (1 + Math.E)`. Each such path has
 three events, counting the score.
 
-For path `i`, replay `paths.seeds.data[i]` with the same inputs to inspect the
-first `Number(event.count)` entries of `event.events.data`. Each entry is a draw
-or a log weight contribution. Subtract one from the corresponding index in
-`event.sites.data` to look up its label and source location in
-`trial.json` under `exports.event.events`. These indices identify static sites.
-Successive visits to a site appear in execution order. Trace storage defaults to
-256 scalar events and can be adjusted with `trace_capacity`. Overflow fails the call.
+For path `i`, replay `paths.seeds.data[i]` with the same inputs. For instance,
+to inspect the first occurrence of a draw or score, call
+`trial.traceEvent("event", event, 0)`. Each event has a label, a value, a
+source location, a static site identifier and a resumption path.
+
+Suppose a handler resumes twice and each resumption reaches the same draw.
+The two events have the same `staticSite`. Their `resumptionPath` fields are
+`[0]` and `[1]`. Under a second such handler the path `[1, 0]` identifies the
+first inner resumption of the second outer resumption. Ordinary repeated calls
+to the same site may still have identical paths. Use the event index to
+distinguish successive visits.
+
+At the frame boundary, `sites` indexes the manifest's event table from one,
+`events` holds the scalar values and `shots` indexes the rows of `paths` from
+one. Zero denotes the empty path. Each row holds a parent index and the
+zero-based ordinal of a resumption. The loader follows the parents and
+appends any ordinals the compiler recorded when discharging handlers.
+The first `count` events are valid. The default `trace_capacity` allows 256
+scalar events and 256 resumption nodes. Exceeding either limit fails the call.
 
 ### Differentiating a numerical computation
 

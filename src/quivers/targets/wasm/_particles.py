@@ -34,6 +34,8 @@ class Particle(Machine):
         self.providers = {e.instance: e.effect for e in row.entries}
         self.events = []
         self.trace = self.spec.mode == "trace"
+        if self.trace:
+            self.blocks[0] = _stack.pop(trace=True)
 
     def record(self, r, name, value):
         event = self.event(r, name, value)
@@ -45,6 +47,7 @@ class Particle(Machine):
         self.events.append(
             dict(
                 label=name,
+                provenance=r.origin.to_data(),
                 module=r.origin.origin.module,
                 line=r.origin.origin.line,
                 kind=r.effect.name,
@@ -56,6 +59,7 @@ class Particle(Machine):
           (if (i32.ge_u {n} (i32.const {self.spec.trace_capacity})) (then (return (i32.const 16))))
           (i64.store {offset(ptr, n)} (i64.const {len(self.events)}))
           (f64.store {offset(addr("events", 8 * self.spec.trace_capacity), n)} {value})
+          (i64.store {offset(addr("events", 16 * self.spec.trace_capacity), n)} (i64.extend_i32_u (local.get $shot)))
           (local.set $count (i32.add {n} (i32.const 1)))"""
 
     def code(self, c, env, ty):
@@ -282,6 +286,14 @@ def particles(driver):
                     _Expr("parameter", (spec.trace_capacity,), kind="integer"),
                 ),
                 (("events",), _Expr("parameter", (spec.trace_capacity,))),
+                (
+                    ("shots",),
+                    _Expr("parameter", (spec.trace_capacity,), kind="integer"),
+                ),
+                (
+                    ("paths",),
+                    _Expr("parameter", (spec.trace_capacity, 2), kind="integer"),
+                ),
             ]
         )
     else:
@@ -313,6 +325,7 @@ def particles(driver):
     pre = "(local.set $seed (i64.load (local.get $out)))"
     if trace:
         pre += f"(local.set $events (i32.sub (local.get $out) (i32.const {base - src_offset(answers, 'sites')})))"
+        pre += f"(local.set $row (i32.sub (local.get $out) (i32.const {base - src_offset(answers, 'paths')})))"
     post = f"""
       (i64.store {addr("out", result.size)} (local.get $seed))
       (i64.store {addr("out", result.size + 8)} (i64.extend_i32_u (local.get $count)))
@@ -322,6 +335,11 @@ def particles(driver):
             symbol,
             pre + body + post,
             _stack.LOCALS
+            + (
+                "(local $outside i32)(local $shot i32)(local $paths i32)(local $row i32)"
+                if trace
+                else ""
+            )
             + "(local $weight f64)(local $count i32)(local $events i32)(local $private i32)(local $seed i64)",
         )
     )

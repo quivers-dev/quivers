@@ -64,6 +64,29 @@ export async function instantiate(bytes) {
     throw new Error("Unexpected Wasm imports");
   const math = Object.fromEntries(abi.imports.map(k => [k, Math[k]]));
   return {
+    traceEvent(name, trace, index) {
+      if (!own(abi.exports, name) || abi.exports[name].mode !== "trace")
+        throw new RangeError("Expected a trace export");
+      if (!Number.isSafeInteger(index) || index < 0 || index >= trace.count)
+        throw new RangeError("Event outside trace");
+      const site = abi.exports[name].events[Number(trace.sites.data[index]) - 1];
+      if (!site) throw new RangeError("Unknown trace site");
+      const path = [], rows = trace.paths.data;
+      let shot = Number(trace.shots.data[index]);
+      while (shot !== 0) {
+        if (!Number.isSafeInteger(shot) || shot < 1 || 2 * shot > rows.length)
+          throw new RangeError("Invalid resumption index");
+        const parent = Number(rows[2 * shot - 2]);
+        if (parent >= shot) throw new RangeError("Cyclic resumption path");
+        path.push(Number(rows[2 * shot - 1]));
+        shot = parent;
+      }
+      return {
+        label: site.label, kind: site.kind, value: trace.events.data[index],
+        module: site.module, line: site.line, staticSite: site.provenance.static_site,
+        resumptionPath: path.reverse().concat(site.provenance.resumption_path)
+      };
+    },
     bind(name, fixed = {}) {
       if (!own(abi.exports, name)) throw new RangeError("Unknown QVR export");
       const entry = abi.exports[name];
@@ -192,6 +215,12 @@ def declarations(manifest: str) -> str:
     for name, entry in json.loads(manifest)["exports"].items():
         inputs = _type(entry["inputs"])
         result = _type(entry["outputs"])
+        if entry["mode"] == "trace":
+            text.append(
+                f'  traceEvent(name: "{name}", trace: {result}, index: number): '
+                "{label: string; kind: string; value: number; module: string; line: number; "
+                "staticSite: string; resumptionPath: number[]};"
+            )
         text.append(
             f'  bind<K extends keyof {inputs} = never>(name: "{name}", fixed?: Pick<{inputs}, K>): (args: Omit<{inputs}, K>) => {result};'
         )
