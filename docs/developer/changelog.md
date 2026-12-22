@@ -4,6 +4,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-22
+
 ### Added
 
 - `qvr ci` checks a package at a workspace's root alongside the members. List `.` in `[source].packages`: the root package gets its own source check, which a release requires, and is never published. Every source check locks, fetches, and builds with `--package .`, so a package at a workspace root is locked as itself, and tests only the module files whose nearest `qvr.toml` is its own. `qvr ci layout` refuses a module file below a checked package that belongs to a package no source check runs, and parses each further package's manifest as a build does.
