@@ -967,6 +967,12 @@ class _Typing:
         }
         self.declared = frozenset(self.items)
         self.atoms = frozenset((*deduction.atoms, *deduction.binders))
+        # The bare labels an open reads as imported constructors, by the
+        # module that writes them.
+        self.opened: dict[tuple[str | None, str], str] = {
+            (split_module(item.origin)[0], item.name): item.reference
+            for item in deduction.opened
+        }
         # Each spelling a constructor has in some module a rule may come
         # from, with the types it names a constructor of.
         self.owners: dict[str, list[str]] = {}
@@ -1037,6 +1043,50 @@ class _Typing:
             return self.rule_modules[node.name]
         return self.home
 
+    def spelling(self, written: str, node: _Node) -> str:
+        """The spelling a label names a constructor by in its module.
+
+        A bare label an ``open`` of the writing module reads as an imported
+        constructor is that constructor's flat name; any other label is as
+        written. The typing reads the deduction's atoms, binders and item
+        constructors before it asks for a constructor, so the vocabulary
+        takes a name first.
+
+        Parameters
+        ----------
+        written : str
+            The label as written.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        str
+            The spelling `constructor_spellings` reads.
+        """
+        return self.opened.get((self.module(node), written), written)
+
+    def named(
+        self, key: str, written: str, node: _Node
+    ) -> DeductionDataConstructor | None:
+        """The constructor of a data type a label names, read where it is written.
+
+        Parameters
+        ----------
+        key : str
+            The data type's key.
+        written : str
+            The label as written.
+        node : _Node
+            The rule, declaration, operation or law writing it.
+
+        Returns
+        -------
+        DeductionDataConstructor | None
+            The constructor, if the label names one of the type's.
+        """
+        return self.types[key].named(self.spelling(written, node), self.module(node))
+
     def owners_of(self, symbol: str, node: _Node) -> list[str]:
         """The data types a head names a constructor of, read where it is written.
 
@@ -1053,11 +1103,11 @@ class _Typing:
             The keys of the types with a constructor of that spelling in the
             node's module (`constructor_spellings`).
         """
-        module = self.module(node)
+        spelled = self.spelling(symbol, node)
         return [
             key
-            for key in self.owners.get(symbol, [])
-            if self.types[key].named(symbol, module) is not None
+            for key in self.owners.get(spelled, [])
+            if self.named(key, symbol, node) is not None
         ]
 
     def constructor(self, key: str, name: str, node: _Node) -> DeductionDataConstructor:
@@ -1082,7 +1132,7 @@ class _Typing:
         DataTypeError
             If the type has no constructor of that name.
         """
-        found = self.types[key].named(name, self.module(node))
+        found = self.named(key, name, node)
         if found is not None:
             return found
         self.fail(
@@ -1202,7 +1252,7 @@ class _Typing:
             and is_pattern_variable(expr, self.atoms)
             and isinstance(expr, TypeName)
             and expected is not None
-            and self.types[expected[1]].named(expr.name, self.module(node)) is None
+            and self.named(expected[1], expr.name, node) is None
         ):
             self.instantiated(expr.name, 0, expected, node)
         if isinstance(expr, ObjectOffset):
@@ -1245,7 +1295,7 @@ class _Typing:
                         f"{expr.name!r} is an atom, written where a {key} is expected",
                         node,
                     )
-                named = self.types[key].named(expr.name, self.module(node))
+                named = self.named(key, expr.name, node)
                 if named is not None and not named.fields:
                     return expected
             if expr.name.isdigit() or expr.name in self.atoms:
@@ -1700,12 +1750,12 @@ class _Labeler:
             and expr.name not in bound
             and is_pattern_variable(expr, typing.atoms)
             and expected is not None
-            and typing.types[expected[1]].named(expr.name, typing.module(node)) is None
+            and typing.named(expected[1], expr.name, node) is None
         ):
             return ObjectInstantiation(variable=expr.name, line=expr.line, col=expr.col)
         if isinstance(expr, TypeName):
             named = (
-                typing.types[expected[1]].named(expr.name, typing.module(node))
+                typing.named(expected[1], expr.name, node)
                 if expected is not None
                 and expected[0] == "data"
                 and expr.name not in typing.atoms

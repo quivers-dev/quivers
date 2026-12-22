@@ -116,8 +116,8 @@ class ModuleInterface(dx.Model):
         An item may itself be a member path (``W.plus``), so the longest
         prefix of ``path`` that is a public name or a withheld one is the
         item named, and a withheld name longer than every public prefix
-        (``W.plus`` when an atom named ``W`` is public) is what the path
-        names.
+        (``Certificate.search`` under a bound whose semiring is not
+        Boolean) is what the path names.
 
         Parameters
         ----------

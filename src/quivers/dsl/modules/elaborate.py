@@ -4848,6 +4848,7 @@ class ModuleSystem:
         if found is not None:
             return found
         uses: list[NameUse] = []
+        opened: list[NameUse] = []
         tree = self.tree(context.region)
         for resolution in self.checked(context.region).resolutions:
             if resolution.role == "import":
@@ -4858,9 +4859,11 @@ class ModuleSystem:
                 continue
             use = self._name_use(resolution, context, mode, tree)
             if use is not None:
-                uses.append(use)
+                (opened if resolution.opened else uses).append(use)
         view = NameView(
-            uses=tuple(uses), line_offset=self.offsets.get(context.region.file, 0)
+            uses=tuple(uses),
+            line_offset=self.offsets.get(context.region.file, 0),
+            opened=tuple(opened),
         )
         if span is None:
             self._views[key] = view

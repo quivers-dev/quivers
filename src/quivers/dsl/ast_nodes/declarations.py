@@ -35,6 +35,7 @@ import didactic.api as dx
 
 from quivers.dsl.ast_nodes._shared import (
     CompositionLevel,
+    OpenedName,
     Statement,
     OptionCall,
     OptionEntry,
@@ -602,7 +603,9 @@ class DeductionDecl(Statement):
     ``features``, and ``refines`` are the body's ``categories``,
     ``semantics``, ``template``, ``lexical rule``, featured ``atoms``, and
     ``refines`` lines; lexicon expansion (`quivers.dsl.lexical`) turns a
-    deduction that uses them into one that does not.
+    deduction that uses them into one that does not. ``opened`` holds the
+    bare labels an ``open`` reads as imported constructors, of the
+    deduction and, once composed, of every signature and view it takes.
     """
 
     name: str
@@ -636,6 +639,7 @@ class DeductionDecl(Statement):
     lexical_rules: tuple[LexicalRuleDecl, ...] = ()
     features: tuple[AtomFeatures, ...] = ()
     refines: str = ""
+    opened: tuple[OpenedName, ...] = ()
     kind: Literal["deduction_decl"] = "deduction_decl"
 
 

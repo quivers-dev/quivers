@@ -53,6 +53,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 
 from quivers.dsl.ast_nodes import (
+    OpenedName,
     DeductionCore,
     DeductionDecl,
     DeductionExtension,
@@ -185,6 +186,9 @@ class _Composition:
         self.families = families
         self.domains = domains
         self.structural: list[tuple[ViewDecl, DeductionExtension]] = []
+        # the bare labels an open reads as constructors, of every signature
+        # and view taken, each read in the module of its origin
+        self.opened: list[OpenedName] = []
         self.description = description
         self.signatures = signatures
         self.lexicons = lexicons
@@ -380,6 +384,7 @@ class _Composition:
             )
         for rule in signature.rules:
             self.add_rule(rule, _Declared(name, description, rule.line, rule.col))
+        self.opened.extend(signature.opened)
         self.instantiations.extend((item, name) for item in signature.instantiations)
         self.closures[name] = frozenset({name}).union(
             *(self.closures[inner.name] for inner in signature.extends)
@@ -412,6 +417,7 @@ class _Composition:
             )
         if all(item.name != view.name for item, _ in self.structural):
             self.structural.append((view, extension))
+            self.opened.extend(view.opened)
 
     def structure(self) -> tuple[DeductionStructure, ...]:
         """The structural laws of every view the composition extends.
@@ -539,11 +545,13 @@ class _Composition:
         except DataTypeError as error:
             raise CompositionError(str(error), error.line, error.col) from error
         atoms = self.atoms_of(name) | data
+        # a bare label an open reads as one of the data constructors
+        opened = {item.name for item in signature.opened if item.reference in data}
         for rule in signature.rules:
             parameters = {binder.name for binder in schema_parameters(rule)}
             for pattern in (*rule.premises, rule.conclusion):
                 for head, line, col in _heads(pattern):
-                    if head in atoms or head in parameters:
+                    if head in atoms or head in opened or head in parameters:
                         continue
                     raise CompositionError(
                         f"deduction signature {name}: rule {rule.name!r} applies "
@@ -1402,6 +1410,7 @@ def _compose(
         rule_origins=rule_origins,
         cores=cores,
         structure=composition.structure(),
+        opened=tuple(dict.fromkeys((*deduction.opened, *composition.opened))),
     )
 
 

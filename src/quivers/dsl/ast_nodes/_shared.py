@@ -143,7 +143,32 @@ class OptionEntry(dx.Model):
     col: int = 0
 
 
+class OpenedName(dx.Model):
+    """A bare label an ``open`` or a selection list reads as an imported constructor.
+
+    Name resolution records it for each declaration whose labels it reads
+    (`quivers.dsl.modules.resolve.pattern_label`); the compiler reads the
+    label as the constructor unless the deduction's vocabulary has the
+    name (`quivers.dsl.deduction_data`).
+
+    Parameters
+    ----------
+    name : str
+        The label as written.
+    reference : str
+        The flat name of the constructor it reads as.
+    origin : str
+        The flat name of the declaration that writes the label, whose
+        module is the one the label is read in.
+    """
+
+    name: str
+    reference: str
+    origin: str
+
+
 __all__ = [
+    "OpenedName",
     "Statement",
     "AxisSpec",
     "CompositionLevel",

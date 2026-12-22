@@ -3,16 +3,17 @@
 A label of a rule, of a view's template, or of an equation a view sends is
 read in the module that writes it (`quivers.dsl.modules.resolve.pattern_label`):
 the module's own constructors bare or through their type, an imported one
-through its import or its imported type, and never through an ``open``
-alone. Each layout below declares the data type, the theory, the signature,
-the view and the deduction across zero, one or two imports, with the view
-in the importer or in the module of the signature, and writes the same
-calculus at every site that reads a constructor: a signature's rule, a
-deduction's rule, a view's template, and through it the image of the
-theory's equation. The program then requires the image to hold for
-``Named("k")`` alone, the signature's rule to close the exchanged node, and
-the deduction's rule to fire on ``Plain`` alone, so a label read as a
-variable, an atom or another constructor changes an outcome.
+through its import, its imported type, or bare when an ``open`` brings it
+into scope, after the deduction's vocabulary. Each layout below declares the
+data type, the theory, the signature, the view and the deduction across
+zero, one or two imports, with the view in the importer or in the module of
+the signature, and writes the same calculus at every site that reads a
+constructor: a signature's rule, a deduction's rule, a view's template, and
+through it the image of the theory's equation. The program then requires
+the image to hold for ``Named("k")`` alone, the signature's rule to close
+the exchanged node, and the deduction's rule to fire on ``Plain`` alone, so
+a label read as a variable, an atom or another constructor changes an
+outcome.
 """
 
 import pytest
@@ -129,7 +130,9 @@ def _view_in_origin(plain: str, imports: str) -> dict[str, str]:
     return {"pkg.calc": library, "": root}
 
 
-def _two_imports(named: str, plain: str, view_in_middle: bool) -> dict[str, str]:
+def _two_imports(
+    named: str, plain: str, view_in_middle: bool, opens: str = ""
+) -> dict[str, str]:
     """The data one import away from the signature, two from the root."""
     modes = DATA
     middle = (
@@ -149,7 +152,7 @@ def _two_imports(named: str, plain: str, view_in_middle: bool) -> dict[str, str]
             CLOSING.format(core="C.Core", named=named)
         )
     root = _root(
-        "import pkg.calc as C\nimport pkg.modes as M\n",
+        "import pkg.calc as C\nimport pkg.modes as M\n" + opens,
         parts,
         plain,
         "M.Mode",
@@ -182,6 +185,21 @@ LAYOUTS: dict[str, dict[str, str]] = {
         "M.Mode.Named", "M.Mode.Plain", False
     ),
     "two imports, view in the middle module": _two_imports("M.Named", "M.Plain", True),
+    "one import, view in the importer, opened bare": _view_in_importer(
+        "Named", "Plain", "import pkg.calc as C\nopen C (Mode, Plain, Named)\n"
+    ),
+    "one import, view in the importer, opened module": _view_in_importer(
+        "Named", "Plain", "import pkg.calc as C\nopen C\n"
+    ),
+    "one import, view in the origin, opened bare": _view_in_origin(
+        "Plain", "import pkg.calc as C\nopen C (Plain)\n"
+    ),
+    "two imports, view in the importer, opened bare": _two_imports(
+        "Named", "Plain", False, "open M (Plain, Named)\n"
+    ),
+    "two imports, view in the middle module, opened bare": _two_imports(
+        "M.Named", "Plain", True, "open M (Plain)\n"
+    ),
 }
 
 
@@ -206,35 +224,31 @@ def test_every_site_reads_the_constructor_its_module_names(layout: str):
     assert _outcomes(LAYOUTS[layout]) == {"each site reads its constructor": "passed"}
 
 
-OPENED = "import pkg.calc as C\nopen C (Mode, Plain, Named)\n"
+OTHER = """export family Shade : Type deriving (Eq, Show)
+    constructor Plain : Shade
+    constructor Named : String -> Shade
+"""
 
 
-@pytest.mark.parametrize(
-    ("named", "plain", "culprit"),
-    [
-        ("Named", "C.Plain", "'Named'"),
-        ("C.Named", "Plain", "'Plain'"),
-    ],
-)
-def test_an_opened_constructor_is_refused_in_a_label(
-    named: str, plain: str, culprit: str
-):
-    """A bare label an open resolves to an imported constructor is an atom
-    or a variable to the deduction, so it is refused where it is written,
-    with the spellings that reach the constructor."""
-    modules = _view_in_importer(named, plain, OPENED)
+def test_two_opened_constructors_of_one_name_are_refused():
+    """A bare label two opens read as different constructors is ambiguous,
+    as any bare name two opens bring into scope is."""
+    modules = _view_in_importer(
+        "Named",
+        "C.Plain",
+        "import pkg.calc as C\nimport pkg.other as O\nopen C (Named)\nopen O (Named)\n",
+    )
+    modules["pkg.other"] = OTHER
     with pytest.raises(ModuleError) as raised:
         _outcomes(modules)
     message = str(raised.value)
-    assert f"{culprit} is the constructor pkg.calc." in message
-    assert "a bare label of a rule or a view is read as an atom" in message
-    assert f"`C.{culprit.strip(chr(39))}`" in message
+    assert "'Named' is ambiguous" in message
+    assert "pkg.calc.Named" in message and "pkg.other.Named" in message
 
 
 def test_a_declared_atom_keeps_its_name_beside_an_opened_constructor():
-    """The module's own vocabulary is read before an open: an atom named as
-    an opened constructor stays the atom. Mutation caught: the vocabulary
-    exemption dropped, which refuses the atom."""
+    """The deduction's vocabulary is read before an open: an atom named as
+    an opened constructor stays the atom."""
     library = "import std.semiring\n\n" + DATA
     root = """import std.semiring
 import pkg.calc as C
@@ -267,3 +281,41 @@ def test_a_label_naming_no_constructor_of_the_import_is_refused():
     with pytest.raises((ModuleError, CompileError)) as raised:
         _outcomes(modules)
     assert "Nmed" in str(raised.value)
+
+
+def test_an_atom_of_a_signature_elsewhere_keeps_its_name_beside_an_opened_constructor():
+    """The vocabulary a signature of another module declares is read before
+    the importer's open: the importer's rule writes the signature's atom
+    ``Plain`` while ``open C (Plain)`` brings a constructor of that name
+    into scope."""
+    signature = """import std.semiring
+
+export deduction signature Steps
+    atoms Plain, done
+"""
+    root = """import std.semiring
+import pkg.calc as C
+import pkg.steps as S
+open C (Plain)
+
+object Domain : FinSet 1
+
+deduction D[W = std.semiring.Boolean] : Domain -> Domain
+    extends S.Steps
+    rule finish : Plain |- done
+
+define proved() : Bool !{} =
+    let facts = D.weighted_cons(D.Plain, true, D.weighted_nil)
+    let r <- D.Certificate.search(facts, D.done, 10, 100)
+    case r
+        D.WitnessResult.Proved(_) =>
+            return true
+        _ =>
+            return false
+
+test "the atom" =
+    expect proved()
+"""
+    library = "import std.semiring\n\n" + DATA
+    modules = {"pkg.calc": library, "pkg.steps": signature, "": root}
+    assert _outcomes(modules) == {"the atom": "passed"}

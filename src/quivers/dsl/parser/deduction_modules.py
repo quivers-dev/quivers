@@ -40,7 +40,7 @@ from quivers.dsl.ast_nodes.deduction_parts import (
     SubItemSlot,
     WeightMode,
 )
-from quivers.dsl.parser._helpers import _required_text
+from quivers.dsl.parser._helpers import _required_text, opened_names
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.expressions import _walk_let_arith, _walk_type
 from quivers.dsl.parser.options import _walk_option_block
@@ -450,6 +450,7 @@ def walk_deduction_signature_decl(
         line=line,
         col=col,
         deriving=walk_deriving_field(t, vid),
+        opened=opened_names(t, vid, name),
     )
 
 

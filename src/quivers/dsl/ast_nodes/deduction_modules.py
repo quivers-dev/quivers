@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from quivers.dsl.ast_nodes._shared import Statement
+from quivers.dsl.ast_nodes._shared import OpenedName, Statement
 from quivers.dsl.ast_nodes.declarations import LexiconEntry, SequentRule
 from quivers.dsl.ast_nodes.deduction_parts import (
     DeductionExtension,
@@ -49,6 +49,8 @@ class DeductionSignatureDecl(Statement):
         The 0-based source column, or 0 when unknown.
     deriving
         The classes derived for its item family.
+    opened
+        The bare labels an ``open`` reads as imported constructors.
     kind
         The discriminator; always ``"deduction_signature_decl"``.
     """
@@ -64,6 +66,7 @@ class DeductionSignatureDecl(Statement):
     line: int = 0
     col: int = 0
     deriving: tuple[DerivingClass, ...] = ()
+    opened: tuple[OpenedName, ...] = ()
     kind: Literal["deduction_signature_decl"] = "deduction_signature_decl"
 
 

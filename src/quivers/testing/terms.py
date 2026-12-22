@@ -60,7 +60,13 @@ from quivers.qiec.execution import (
 )
 from quivers.qiec.identifiers import ComputationId, FamilyId, SourceOrigin
 from quivers.qiec.module import NamedComputation, QiecModule
-from quivers.qiec.names import ValueReading, value_reading
+from quivers.qiec.names import (
+    MEMBER_SEPARATOR,
+    ValueReading,
+    member_name,
+    split_module,
+    value_reading,
+)
 from quivers.qiec.numbers import NumberDomain, machine_value, number_kind
 from quivers.qiec.substitution import instantiate_telescope, substitute_type
 from quivers.qiec.terms import (
@@ -304,12 +310,21 @@ class TermEvaluator:
         self.programs: frozenset[str] = frozenset(
             point.name for point in entry_points(module) if point.kind == "program"
         )
-        self.constructors: dict[str, ConstructorDecl] = {
-            constructor.name: constructor for constructor in module.constructors
-        }
         self.families: dict[FamilyId, FamilyDecl] = {
             family.id: family for family in module.families
         }
+        # A constructor by its name and through its family, `Formula.Atom`
+        # or `lib:Formula.Atom`, as program code names it.
+        self.constructors: dict[str, ConstructorDecl] = {
+            constructor.name: constructor for constructor in module.constructors
+        }
+        for constructor in module.constructors:
+            family = self.families.get(constructor.family)
+            local = split_module(constructor.name)[1]
+            # a generated constructor is already named below its parent
+            if family is not None and MEMBER_SEPARATOR not in local:
+                spelled = member_name(family.name, local)
+                self.constructors.setdefault(spelled, constructor)
 
     # ------------------------------------------------------------------
     # terms

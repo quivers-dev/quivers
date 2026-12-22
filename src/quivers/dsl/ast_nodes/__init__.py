@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from quivers._lazy import lazy_package
 
 if TYPE_CHECKING:
-    from quivers.dsl.ast_nodes._shared import AxisSpec, CompositionLevel
+    from quivers.dsl.ast_nodes._shared import AxisSpec, CompositionLevel, OpenedName
     from quivers.dsl.ast_nodes.declarations import (
         BundleDecl,
         CategoryDecl,
@@ -539,6 +539,7 @@ __all__ = [
     "SpliceDecl",
     "StaticAssertDecl",
     "AxisSpec",
+    "OpenedName",
     "ArgumentDecl",
     "BoundVariableDecl",
     "EquationDecl",

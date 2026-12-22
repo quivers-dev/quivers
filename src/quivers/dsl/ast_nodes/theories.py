@@ -11,7 +11,7 @@ from typing import Literal
 
 import didactic.api as dx
 
-from quivers.dsl.ast_nodes._shared import OptionEntry, Statement
+from quivers.dsl.ast_nodes._shared import OpenedName, OptionEntry, Statement
 from quivers.dsl.ast_nodes.structural import EquationDecl
 from quivers.structural.patterns import PatternSyntax
 
@@ -380,6 +380,8 @@ class ViewDecl(Statement):
         Its doc comment lines.
     line, col : int
         The source position.
+    opened : tuple of OpenedName
+        The bare labels an ``open`` reads as imported constructors.
     """
 
     name: str
@@ -390,6 +392,7 @@ class ViewDecl(Statement):
     docs: tuple[str, ...] = ()
     line: int = 0
     col: int = 0
+    opened: tuple[OpenedName, ...] = ()
     kind: Literal["view_decl"] = "view_decl"
 
 
