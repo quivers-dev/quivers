@@ -1,3 +1,4 @@
+import {peakRSS} from "./peak.mjs";
 import {execFile} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {createRequire} from "node:module";
@@ -34,15 +35,19 @@ import assert from "./jspm/package/nodelibs/browser/assert/strict.js";
 import "./stanc.js";
 
 self.comparisonImages = ${JSON.stringify(oracles)};
-self.measureTarget = request => new Promise((ok, fail) => {
-  const channel = new MessageChannel();
-  channel.port1.onmessage = ({data}) => {
-    channel.port1.close();
-    if (data.error) fail(Error(data.error));
-    else ok(data.result);
-  };
-  postMessage({request}, [channel.port2]);
-});
+self.measureTarget = request => measurement("target", request);
+self.measurePeak = request => measurement("peak", request);
+function measurement(kind, request) {
+  return new Promise((ok, fail) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = ({data}) => {
+      channel.port1.close();
+      if (data.error) fail(Error(data.error));
+      else ok(data.result);
+    };
+    postMessage({kind, request}, [channel.port2]);
+  });
+}
 self.compileStan = (name, source, options) =>
   JSON.stringify(self.stanc(name, source, JSON.parse(options)));
 
@@ -220,6 +225,9 @@ try {
     if (!path.startsWith(dir + sep)) return route.abort();
     return route.fulfill({path});
   });
+  if (args.some(path => path === "tests" || path.startsWith("tests/relation_engine/test_memory.py"))) {
+    await page.exposeFunction("measurePeak", source => peakRSS(chromium, resolve(build), origin, source));
+  }
   if (oracles) await page.exposeFunction("measureTarget", measureTarget);
   await page.goto(origin);
   await page.evaluate(
@@ -240,7 +248,8 @@ try {
         w.onmessage = async ({data, ports}) => {
           if (data.request && ports.length === 1) {
             try {
-              ports[0].postMessage({result: await window.measureTarget(data.request)});
+              const measure = data.kind === "peak" ? window.measurePeak : window.measureTarget;
+              ports[0].postMessage({result: await measure(data.request)});
             } catch (error) {
               ports[0].postMessage({error: String(error)});
             } finally {

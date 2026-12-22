@@ -86,6 +86,10 @@ def run(args):
     tqdm.monitor_interval = 0
     request = json.loads(args)
     options = request["args"]
+    timings = any(arg.startswith("tests/benchmarks/parity") for arg in options)
+    if timings:
+        os.environ["QUIVERS_PARITY_CI"] = "1"
+        os.environ["QUIVERS_PARITY_REPORT"] = "/tmp/qvr-parity"
     status = int(
         pytest.main(
             [
@@ -99,5 +103,12 @@ def run(args):
             plugins=[Results(request["selected"])],
         )
     )
+    if timings:
+        report = Path("/tmp/qvr-parity/parity.json")
+        if report.exists():
+            data = json.loads(report.read_bytes())
+            event("machine", data["machine"])
+            for case in data["cases"]:
+                event("timing", case)
     event("exit", status)
     return status
