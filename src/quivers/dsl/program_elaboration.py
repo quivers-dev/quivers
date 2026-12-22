@@ -1029,6 +1029,30 @@ def _names_support(record: DistributionFamily, axis: PlateAxis) -> bool:
     return record.name in _CLASS_INDEX_FAMILIES
 
 
+def _fixed_event(record: DistributionFamily) -> bool:
+    """Whether a family's declaration fixes the extents of its event.
+
+    A declared family whose value type is ``Real[Fin 2]`` draws a variate
+    of that shape whatever its arguments, so an axis annotation on its
+    step names the plate the variate repeats over; a family whose event
+    extents its parameters set (``Dirichlet``, a declared family over a
+    binder) has its event named by the annotation.
+
+    Parameters
+    ----------
+    record : DistributionFamily
+        The family.
+
+    Returns
+    -------
+    bool
+        Whether the family has an event and every event extent is a
+        literal.
+    """
+    shape = record.effective_shape_signature.event_shape
+    return bool(shape) and all(isinstance(extent, IndexLiteral) for extent in shape)
+
+
 def _enumerable(record: DistributionFamily) -> bool:
     """Whether a marginalization over a family sums a finite support.
 
@@ -10968,12 +10992,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         batch: list[PlateAxis] = []
         if index is not None:
             axis = self._object_axis(index, step)
-            if record.event_rank > 0:
+            if record.event_rank > 0 and not _fixed_event(record):
                 # A matrix family draws one square variate whose side is
                 # the annotated axis; a vector family one vector over it.
                 return PlateShape(
                     batch=(), event=tuple(axis for _ in range(record.event_rank))
                 )
+            # A scalar family, or one whose event shape its declaration
+            # fixes, draws one variate per element of the annotated axis.
             batch.append(axis)
         if width is not None:
             batch.append(width)
