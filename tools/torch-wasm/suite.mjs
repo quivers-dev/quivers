@@ -12,6 +12,7 @@ const origin = "http://127.0.0.1:8075";
 const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 const worker = `
 import * as workerRuntime from "./runtime.js";
+import {KernelMessage, QuiversKernel} from "./notebook.js";
 import assert from "./jspm/package/nodelibs/browser/assert/strict.js";
 import "./stanc.js";
 
@@ -77,6 +78,52 @@ async function beforeImport(py) {
   py.runPython("import os, sys; os.environ['PYTENSOR_FLAGS']='numba__cache=False'; sys.path.insert(0, '/repo/vendor')");
 
 }
+
+// Run a notebook in an independent, offline CPython instance. The test
+// client checks the JupyterLite shell reply against the actual request ID.
+let notebook;
+const messages = [];
+self.openNotebook = async () => {
+  const py = await workerRuntime.createInterpreter({beforeImport});
+  notebook = new QuiversKernel(py, {
+    id: crypto.randomUUID(), name: "qvr", location: "/repo",
+    sendMessage: message => messages.push(message),
+  });
+  await notebook.ready;
+};
+self.notebookRequest = async (kind, payload, seconds) => {
+  const request = KernelMessage.createMessage({
+    msgType: kind + "_request", session: notebook.id, channel: "shell",
+    content: JSON.parse(payload),
+  });
+  messages.length = 0;
+  let timer;
+  try {
+    await Promise.race([
+      notebook.handleMessage(request),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("Notebook timeout")), seconds * 1000);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  const replies = messages.filter(m => m.channel === "shell");
+  if (replies.length !== 1 || replies[0].header.msg_type !== kind + "_reply" ||
+      replies[0].parent_header.msg_id !== request.header.msg_id) {
+    throw Error("Unmatched notebook reply for " + kind);
+  }
+  if (request.content.silent && messages.some(m =>
+      ["stream", "error", "execute_result"].includes(m.header.msg_type))) {
+    throw Error("Silent execution published output");
+  }
+  return JSON.stringify(replies[0]);
+};
+self.closeNotebook = () => {
+  notebook.dispose();
+  notebook = null;
+  messages.length = 0;
+};
 
 self.freshPython = async (setup, source, outputs) => {
   let stdout = "", stderr = "", returncode = 0;

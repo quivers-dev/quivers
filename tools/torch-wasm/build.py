@@ -26,6 +26,7 @@ SRC = ROOT / "src"
 FORGE = "https://repo.prefix.dev/emscripten-forge/6x/emscripten-wasm32/"
 PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/"
 NPM = "https://registry.npmjs.org/@derthorsten/pyjs/-/"
+NOTEBOOK = json.loads((HERE / "notebook-lock.json").read_text())
 PURE = {
     "networkx",
     "sympy",
@@ -52,6 +53,7 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
     for name, digest in json.loads((HERE / "lock.json").read_bytes()).items():
         host = NPM if name.endswith(".tgz") else FORGE
         deps[name] = (host + name, digest)
+    deps.update(NOTEBOOK)
     needed = PURE.copy()
     if test:
         for name, digest in json.loads((HERE / "test-lock.json").read_bytes()).items():
@@ -240,6 +242,28 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
                         add(name, z.read(name))
 
 
+def bundle_notebook(out: Path, files: list[Path]) -> None:
+    """Bundle only JupyterLite's kernel and its message dependencies."""
+    with tempfile.TemporaryDirectory() as temp:
+        for path in list(files):
+            if path.name not in NOTEBOOK:
+                continue
+            files.remove(path)
+            if path.suffix == ".LICENSE":
+                shutil.copyfile(path, out / path.name)
+                continue
+            member = {
+                "jupyterlab": "lib/kernel/messages.js",
+                "jupyterlite": "lib/kernel/base.js",
+            }.get(path.stem, "dist/index.es6.js")
+            with tarfile.open(path) as archive:
+                source = archive.extractfile("package/" + member)
+                if source is None:
+                    raise ValueError(f"Missing {member} in {path}")
+                (Path(temp) / (path.stem + ".js")).write_bytes(source.read())
+        subprocess.run(["node", HERE / "bundle-notebook.mjs", temp, out], check=True)
+
+
 def bundle_workers(out: Path, pyjs: Path) -> None:
     """Check the isolated interpreter bundle before compiling native extensions."""
     with tarfile.open(pyjs) as npm:
@@ -291,6 +315,7 @@ def main() -> None:
     pyjs = next(f for f in files if f.name.startswith("pyjs-"))
     files.remove(pyjs)
     bundle_workers(args.output, pyjs)
+    bundle_notebook(args.output, files)
     os.environ.setdefault("EM_CACHE", str(args.cache.resolve() / "emscripten"))
     with tempfile.TemporaryDirectory() as work:
         source = next(f for f in files if f.name.startswith("blake3-"))
