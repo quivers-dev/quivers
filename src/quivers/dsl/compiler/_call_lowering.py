@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from quivers.qiec.elimination import first_order_module
+from quivers.qiec.elimination import EliminationError, first_order_module
 from quivers.dsl.ast_nodes import (
     CallStep,
     DrawArg,
@@ -2542,9 +2542,26 @@ def lower_calls(
         is kept in the body, or ``None`` when every call lowers; the
         checked plate of each site the lowered calls draw, by its name
         in the program; and the extents of each tensor the lowering
-        binds by a let, by name.
+        binds by a let, by name. When the module has no first-order
+        form no call lowers: the body is returned as it is, with the
+        elimination's refusal located at its first step.
     """
-    lowering = CallLowering(program, module, cards, occupied)
+    try:
+        lowering = CallLowering(program, module, cards, occupied)
+    except EliminationError as error:
+        first = steps[0] if steps else None
+        return (
+            steps,
+            CompileError(
+                f"program {program!r} cannot be fit on the compiled runtime: "
+                f"its module has no first-order form, since {error}. The "
+                "program still runs on the reference machine",
+                getattr(first, "line", 0),
+                getattr(first, "col", 0),
+            ),
+            {},
+            {},
+        )
     lowered = lowering.body(steps)
     return lowered, lowering.refusal, lowering.site_plates, lowering.extents
 
