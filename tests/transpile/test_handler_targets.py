@@ -293,7 +293,7 @@ def test_scheme_threads_the_parameters(tmp_path: pathlib.Path) -> None:
         script.write_bytes(
             transpile(parse(source), target="church") + f"\n{called}".encode()
         )
-        completed = subprocess.run(
+        completed = run_tool(
             [scheme, "--script", str(script)],
             check=True,
             capture_output=True,

@@ -63,7 +63,10 @@ def plan(destination: Path) -> None:
     matrix = []
     for i, name in enumerate(sorted(jobs), 1):
         part, _ = find_job(suite, name)
-        images = " ".join(tag for tag in part.images if tag in SCRIPTS)
+        targets = [tag for tag in part.images if tag in SCRIPTS]
+        if part.tools == "languages":
+            targets.append("scheme")
+        images = " ".join(targets)
         matrix.append({"index": i, "name": name, "oracles": images})
     # Interleave groups instead of waiting for every gallery fit before
     # starting any language, library, migration or performance check.

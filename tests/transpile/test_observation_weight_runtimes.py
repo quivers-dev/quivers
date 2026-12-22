@@ -14,7 +14,7 @@ import pytest
 from quivers.dsl import parse
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.transpile._runtime_sources import javascript_runtime_source
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 SOURCE = """define checked_weight(w : Real) : Real !{} =
@@ -208,7 +208,7 @@ def test_generated_scheme_runtime_validates_values_and_zero_products(
 (display "validated") (newline)
 """
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,

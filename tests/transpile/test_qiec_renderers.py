@@ -34,7 +34,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecVar,
 )
 from quivers.transpile.renderers._qiec import _ir_data, _julia_data, _scheme_data
-from tests.transpile._tools import require_scheme
+from tests.transpile._tools import require_scheme, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -1440,7 +1440,7 @@ def test_generated_church_qiec_function_executes_in_chez(tmp_path) -> None:
         + b"\n(display (qiec_answer))\n(newline)\n"
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1466,7 +1466,7 @@ def test_generated_church_effect_dispatch_uses_structural_request(tmp_path) -> N
         ).encode()
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1490,7 +1490,7 @@ def test_generated_church_attachment_is_typed_and_validated(tmp_path) -> None:
         ).encode()
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1506,7 +1506,7 @@ def test_generated_church_evidence_and_transport_execute(tmp_path) -> None:
         + b'\n(write (list (_qvr-qiec-get (qiec_evidence) "qiec") (_qvr-qiec-get (_qvr-qiec-get (qiec_evidence) "evidence") "kind") (qiec_transport)))\n'
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1541,7 +1541,7 @@ def test_generated_church_linear_grade_and_handler_specialization(tmp_path) -> N
         ).encode()
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1575,7 +1575,7 @@ def test_generated_church_existential_case_specializes_request(tmp_path) -> None
         ).encode()
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1606,7 +1606,7 @@ def test_generated_church_partial_handler_forwards_to_outer_handler(tmp_path) ->
         ).encode()
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -1658,7 +1658,7 @@ def test_generated_church_nested_mutable_state_is_branch_local(tmp_path) -> None
         ).encode()
     )
 
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,

@@ -10,7 +10,7 @@ import torch
 from quivers.dsl import parse
 from quivers.transpile import transpile, UnsupportedConstruct
 from quivers.transpile.qiec_ir import capabilities_for_target
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 ROOT = Path(__file__).parents[2] / "src/quivers/transpile"
@@ -88,7 +88,7 @@ def test_actual_scheme_unit_mass(tmp_path):
         transpile(parse(SOURCE), target="church")
         + b"\n(display (qiec_mass))\n(newline)\n"
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(script)],
         capture_output=True,
         text=True,

@@ -23,7 +23,7 @@ import pytest
 from quivers.dsl import parse
 from quivers.transpile import Lower, transpile
 from quivers.transpile.qiec_ir import IRQiecRowEntry
-from tests.transpile._tools import require_scheme
+from tests.transpile._tools import require_scheme, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -348,7 +348,7 @@ def test_scheme_recursion_and_authored_handler(tmp_path: pathlib.Path) -> None:
 (newline)
 """.encode()
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -465,7 +465,7 @@ def test_scheme_expressions_and_branches(tmp_path: pathlib.Path) -> None:
             "(newline)\n"
         ).encode()
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
@@ -564,7 +564,7 @@ def test_scheme_tensor_expressions(tmp_path: pathlib.Path) -> None:
         transpile(parse(TENSORS), target="church")
         + f"(display (qiec_stats (_qvr-qiec-tuple (list {point})))) (newline)\n".encode()
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,

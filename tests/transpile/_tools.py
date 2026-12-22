@@ -31,6 +31,11 @@ def find_tool(name: str) -> str | None:
 
         if hasattr(js, "stanc"):
             return name
+    if sys.platform == "emscripten" and name == "scheme":
+        from tests.transpile._docker import _external
+
+        if _external("panproto-test-scheme"):
+            return name
     return shutil.which(name)
 
 
@@ -40,7 +45,36 @@ def run_tool(argv, **kwargs):
         from tests.transpile._stanc import compile_stan
 
         return compile_stan(argv, **kwargs)
+    if sys.platform == "emscripten" and argv[0] == "scheme":
+        return _scheme(argv, **kwargs)
     return subprocess.run(argv, **kwargs)
+
+
+def _scheme(argv, *, capture_output, check=False, text=False, timeout=120, input=None):
+    """Run just the Church output through the same Chez Scheme interpreter."""
+    import json
+    from pathlib import Path
+
+    from tests.transpile._docker import _measure_target
+
+    if not capture_output or input or len(argv) != 3 or argv[1] != "--script":
+        raise ValueError("Expected a captured Chez Scheme script without stdin")
+    result = json.loads(
+        _measure_target(
+            {
+                "image": "scheme",
+                "source": Path(argv[2]).read_text(),
+                "timeout": timeout,
+            }
+        )
+    )
+    if not text:
+        for channel in ("stdout", "stderr"):
+            result[channel] = result[channel].encode()
+    completed = subprocess.CompletedProcess(argv, **result)
+    if check:
+        completed.check_returncode()
+    return completed
 
 
 def require_tool(*names: str) -> str:

@@ -1,7 +1,6 @@
 """Exercise emitted grade checks at actual authored clause completion."""
 
 import json
-import subprocess
 from textwrap import indent
 
 import pytest
@@ -17,7 +16,7 @@ from quivers.qiec import (
     validate_module,
 )
 from quivers.transpile import transpile
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 
 _SOURCE = """\
 effect Inner
@@ -368,7 +367,7 @@ def _run_plain_target(tmp_path, target, parsed, tail):
         assert emitted.count(f"@{macro}") == 1
         emitted = f"macro {macro}(definition)\n    esc(definition)\nend\n" + emitted
     script.write_text(emitted + tail, encoding="utf8")
-    return subprocess.run([*command, str(script)], capture_output=True, text=True)
+    return run_tool([*command, str(script)], capture_output=True, text=True)
 
 
 def _declared_clause(module, name):

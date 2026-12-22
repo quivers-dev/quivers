@@ -155,7 +155,7 @@ def test_scheme_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
         transpile(parse(SHARED), target="church")
         + f"(display (qiec_shared (_qvr-qiec-tuple (list {point})))) (newline)\n".encode()
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,

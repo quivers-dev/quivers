@@ -209,7 +209,7 @@ def test_actual_scheme_not_computes_scalar_and_array_booleans(source, tmp_path):
             "\n(define (gaussian . args) '())\n(define (observe . args) '())\n" + calls
         ).encode()
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(script)],
         capture_output=True,
         text=True,

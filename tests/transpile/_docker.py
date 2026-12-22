@@ -119,11 +119,24 @@ def _external(tag: str) -> bool:
     )
 
 
+def _measure_target(request):
+    """Record the external reference tool even when its process fails."""
+    import js
+    from pyjs import run_sync
+
+    node = os.environ["PYTEST_CURRENT_TEST"].rsplit(" ", 1)[0]
+    print(
+        "\nQVRTEST " + json.dumps(["comparison", node, request["image"]]),
+        file=sys.__stdout__,
+        flush=True,
+    )
+    raw = run_sync(js.measureTarget(json.dumps(request)))
+    return raw
+
+
 def _comparison(image, script, scratch, extension, timeout):
     """Send only the emitted target and probe files to the comparison runtime."""
     import base64
-    import js
-    from pyjs import run_sync
 
     request = {
         "image": image.removeprefix(IMAGE_PREFIX),
@@ -136,13 +149,7 @@ def _comparison(image, script, scratch, extension, timeout):
             if path.is_file()
         },
     }
-    node = os.environ["PYTEST_CURRENT_TEST"].rsplit(" ", 1)[0]
-    print(
-        "\nQVRTEST " + json.dumps(["comparison", node, image]),
-        file=sys.__stdout__,
-        flush=True,
-    )
-    raw = run_sync(js.measureTarget(json.dumps(request)))
+    raw = _measure_target(request)
     (scratch / "result.json").write_text(raw)
     return json.loads(raw)
 

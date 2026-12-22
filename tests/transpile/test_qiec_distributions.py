@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import math
 import pathlib
-import subprocess
 from collections.abc import Sequence
 
 import pytest
@@ -24,7 +23,7 @@ from quivers.dsl import parse
 from quivers.transpile import transpile
 from quivers.transpile.family_meta import FAMILY_META
 from quivers.transpile.family_spelling import can_spell
-from tests.transpile._tools import require_scheme
+from tests.transpile._tools import require_scheme, run_tool
 from tests.transpile._docker import probe_available, run_probe_script
 
 _SCRIPTS = pathlib.Path(__file__).parent / "probes" / "_scripts"
@@ -408,7 +407,7 @@ def test_church_scores_the_registry_density(tmp_path: pathlib.Path) -> None:
         transpile(parse(_source(cases)), target="church")
         + (displays + "(display (qiec_label)) (newline)\n").encode()
     )
-    completed = subprocess.run(
+    completed = run_tool(
         [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,

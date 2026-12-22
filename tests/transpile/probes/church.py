@@ -30,9 +30,8 @@ from __future__ import annotations
 import dataclasses
 import pathlib
 import re
-import shutil
-import subprocess
 
+from tests.transpile._tools import find_tool, run_tool
 from tests.transpile.probes._protocol import (
     LogDensityProbe,
     Point,
@@ -51,7 +50,7 @@ _SCHEME_INTERPRETERS: tuple[str, ...] = ("chez", "scheme", "petite", "chezscheme
 def _find_interpreter() -> str | None:
     """Return the first reachable Scheme interpreter binary, or None."""
     for name in _SCHEME_INTERPRETERS:
-        path = shutil.which(name)
+        path = find_tool(name)
         if path is not None:
             return path
     return None
@@ -314,7 +313,7 @@ class ChurchProbe:
             program = _QMAP_PRELUDE + _MAP_CALL_RE.sub("(qmap", text) + driver
             scm_path = scratch / f"{fixture_name}.{i}.scm"
             scm_path.write_text(program)
-            completed = subprocess.run(
+            completed = run_tool(
                 [interpreter, "--script", str(scm_path)],
                 capture_output=True,
                 text=True,

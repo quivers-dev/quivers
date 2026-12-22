@@ -122,7 +122,7 @@ def test_actual_scheme_lazy_branch_bindings(tmp_path):
         _render("church")
         + b"\n(display (qiec_guarded -0.2)) (newline) (display (qiec_guarded 0.2)) (newline)\n"
     )
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(script)],
         capture_output=True,
         text=True,

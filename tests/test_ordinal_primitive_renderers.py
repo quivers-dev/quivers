@@ -320,7 +320,7 @@ def test_shared_scheme_probability_runtime_values_and_domains(tmp_path):
             )
     path = tmp_path / "probability.scm"
     path.write_text(runtime + "\n" + "\n".join(calls) + "\n")
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,

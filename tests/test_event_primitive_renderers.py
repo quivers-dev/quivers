@@ -347,7 +347,7 @@ def test_scheme_scalar_validators_reject_noninteger_codes_and_bad_intervals(tmp_
     )
     path = tmp_path / "validators.scm"
     path.write_text(script)
-    result = subprocess.run(
+    result = run_tool(
         [require_scheme(), "--script", str(path)],
         capture_output=True,
         text=True,

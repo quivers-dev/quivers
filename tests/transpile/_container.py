@@ -36,6 +36,24 @@ def probe_command(image, scratch, entry, extension=None, *, isolated=False):
 def measure(request, allowed):
     """Return only the foreign runtime's measurement, never a QVR result."""
     name = request["image"]
+    if name == "scheme" and name in allowed:
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            (scratch / "model.scm").write_text(request["source"])
+            result = subprocess.run(
+                probe_command(
+                    "panproto-test-scheme", scratch, "model.scm", isolated=True
+                ),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=min(float(request["timeout"]), 600),
+            )
+            return {
+                "returncode": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            }
     script = request["script"]
     if name not in allowed or script not in SCRIPTS.get(name, ()):
         raise ValueError("Unassigned comparison target")
