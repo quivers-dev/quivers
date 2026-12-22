@@ -42,6 +42,7 @@ from typing import Literal
 import didactic.api as dx
 
 from quivers.dsl.parser._registry import ParseError, _Tree
+from quivers.dsl.parser._test_kinds import TEST_KINDS
 
 type Role = Literal["declaration", "binder", "reference", "label", "module"]
 """What an identifier token is, by its grammar position."""
@@ -1682,6 +1683,16 @@ class _Walk:
             if edge in REGION_BODY_FIELDS
             and self.tree.kind(child) not in _COMMENT_KINDS
         )
+        for child in body:
+            declared = TEST_KINDS.get(self.tree.kind(child))
+            if declared is not None:
+                test_line, test_column = self.tree.line_col_at(self.span(child)[0])
+                raise ParseError(
+                    f"{declared} at line {test_line}, col {test_column}: a "
+                    f"{declared} is declared at the top level of a file, where "
+                    f"`qvr test` runs it; in the body of {kind} "
+                    f"{self.tree.text(name_vid)!r} it would never run"
+                )
         wrapper, _ = self.parents.get(vid, ("", ""))
         self.regions.append(
             Region(

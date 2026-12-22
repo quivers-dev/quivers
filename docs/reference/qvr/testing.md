@@ -11,6 +11,11 @@ declarations, the compiler never sees them, and the content hash of the code
 has a content hash of its own ([`declaration_digest`][quivers.testing.cache.declaration_digest]),
 and `qvr test` reruns a test only when its hash, the code's hash, or its options change.
 
+A test, a property, or an example is declared at the top level of a file, which is where
+`qvr test` runs it. One declared in the body of a module, a functor, or a signature is refused
+with its location, since it would never run; a functor's instances are tested by tests of the
+modules that apply it, at the top level of the file that applies it.
+
 ## Tests
 
 A `test` has a title, optional options, and a body of steps:

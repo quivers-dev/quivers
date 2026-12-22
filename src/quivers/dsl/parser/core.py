@@ -37,7 +37,8 @@ from quivers.dsl.parser.scopes import (
     top_level_statements,
 )
 from quivers.dsl.parser.statements import _walk_statement
-from quivers.dsl.parser.testing import TEST_KINDS, doc_examples, walk_test_decl
+from quivers.dsl.parser._test_kinds import TEST_KINDS
+from quivers.dsl.parser.testing import doc_examples, walk_test_decl
 
 # The walkers of finite axes and quotations are defined in modules that
 # import the type and expression walkers, so the tables those walkers
