@@ -40,7 +40,7 @@ from typing import cast
 
 from quivers.qiec import _ground_binding
 from quivers.qiec._boolean_chart import BooleanInference
-from quivers.qiec._ground_values import text_ground
+from quivers.qiec._ground_values import ground_text, text_ground
 from quivers.qiec._deduction_terms import TERM_FORM, DeductionTerms
 from quivers.qiec.identifiers import FamilyId
 from quivers.qiec.kinds import IndexBinder, UserIndexSort
@@ -52,6 +52,7 @@ from quivers.qiec.rules import (
     RulePresentation,
     evaluate_index,
     ground_literal,
+    abstraction_indices,
     match_index,
     miller_parameters,
     schematic_variables,
@@ -139,6 +140,42 @@ def metavariables(term: Ground) -> Iterator[int]:
             yield number
         elif isinstance(current, tuple):
             pending.extend(reversed(current[1:]))
+
+
+def _bound_pattern(term: IndexInstantiation) -> bool:
+    """Whether an instantiation abstracts only variables bound around it.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        A premise instantiation.
+
+    Returns
+    -------
+    bool
+        Whether it is an abstraction at distinct numerals below its
+        depth, a pattern in the sense of Miller.
+    """
+    parameters = miller_parameters(term)
+    return parameters is not None and all(
+        parameter < term.depth for parameter in parameters
+    )
+
+
+def _distinct_naturals(numbers: Sequence[int]) -> bool:
+    """Whether numbers are distinct and none is negative.
+
+    Parameters
+    ----------
+    numbers : Sequence of int
+        The numbers.
+
+    Returns
+    -------
+    bool
+        Whether they name distinct variables.
+    """
+    return len(set(numbers)) == len(numbers) and all(number >= 0 for number in numbers)
 
 
 def is_ground(term: Ground) -> bool:
@@ -980,6 +1017,7 @@ class SchematicSearch:
         self.fresh = 0
         self.binders = sorts.binders
         self.levels: dict[int, int] = {}
+        self.restricted: str | None = None
 
     def unifier(self) -> Unifier:
         """An empty unifier over the search's metavariables.
@@ -1316,13 +1354,20 @@ class SchematicSearch:
         patterns = [
             (number, term)
             for number, term in arithmetic
+            if isinstance(term, IndexInstantiation) and _bound_pattern(term)
+        ]
+        abstractions = [
+            (number, term)
+            for number, term in arithmetic
             if isinstance(term, IndexInstantiation)
-            and miller_parameters(term) is not None
+            and not _bound_pattern(term)
+            and abstraction_indices(term) is not None
         ]
         computed = [
             (number, term)
             for number, term in arithmetic
-            if isinstance(term, IndexInstantiation) and miller_parameters(term) is None
+            if isinstance(term, IndexInstantiation)
+            and abstraction_indices(term) is None
         ]
         for number, term in patterns:
             if not self.abstract(number, term, variables, unifier):
@@ -1331,6 +1376,9 @@ class SchematicSearch:
             if isinstance(term, IndexInstantiation):
                 continue
             if not self.solve(term, metavariable(number), variables, unifier):
+                return None
+        for number, term in abstractions:
+            if not self.generalize(rule, number, term, variables, unifier):
                 return None
         for number, term in computed:
             value = self.instantiate(term, variables, unifier, term.depth)
@@ -1400,7 +1448,7 @@ class SchematicSearch:
             bound = unifier.resolve(metavariable(variables[name]))
             if isinstance(bound, int):
                 binding[name] = bound
-        if not match_index(term, value, binding):
+        if not match_index(term, value, binding, premise=True):
             return False
         return all(
             unifier.unify(metavariable(variables[name]), binding[name])
@@ -1477,6 +1525,131 @@ class SchematicSearch:
         return unifier.unify(
             metavariable(variables[term.body.name]), body, len(parameters)
         )
+
+    def generalize(
+        self,
+        rule: Rule,
+        number: int,
+        term: IndexInstantiation,
+        variables: Mapping[str, int],
+        unifier: Unifier,
+    ) -> bool:
+        """Match a premise abstraction at a variable free in the item.
+
+        The abstraction ``A[v(t_1), ..., v(t_n)]`` holds when the term at
+        its position is ``A`` instantiated at the variables and ``A`` has
+        no free occurrence of them (`quivers.qiec.rules.match_index`). A
+        metavariable stands for every term of its sort in its scope, so
+        the abstraction of a term with metavariables is exact only when
+        none of them may be one of the variables: each has a scope at or
+        below the least of them. When the body is bound, the position is
+        unified with its instance and the body's own terms are checked;
+        otherwise the body is the abstraction of the position's term. A
+        metavariable that may be one of the variables has its scope
+        lowered to the least of them, so the rule derives only the
+        instances that avoid them, and the search records that its closure
+        is incomplete (`restricted`), so that no refutation is drawn from
+        it.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule, for the record of an incomplete closure.
+        number : int
+            The metavariable that stood for the position.
+        term : IndexInstantiation
+            The abstraction, with a parameter free in the item.
+        variables : Mapping of str to int
+            The metavariable of each rule variable.
+        unifier : Unifier
+            The unifier, extended in place.
+
+        Returns
+        -------
+        bool
+            Whether the abstraction holds.
+
+        Raises
+        ------
+        ValueError
+            If an index reads a term a schematic rule left open, which no
+            rule variable of a number sort can be.
+        """
+        assert isinstance(term.body, IndexVariable)
+        indices = abstraction_indices(term)
+        assert indices is not None
+        numbers: list[int] = []
+        for index in indices:
+            value = self.instantiate(index, variables, unifier)
+            if not isinstance(value, int):
+                raise ValueError(
+                    "an abstraction's index met a term a schematic rule left open"
+                )
+            numbers.append(value)
+        if not _distinct_naturals(numbers):
+            return False
+        count = len(numbers)
+        free = [index - term.depth for index in numbers if index >= term.depth]
+        body_meta = metavariable(variables[term.body.name])
+        body = unifier.resolve(body_meta, count)
+        bound = bool(free) and meta_number(body) is None
+        checked = body if bound else unifier.resolve(metavariable(number), term.depth)
+        if free:
+            confined = self.confine(checked, min(free), unifier)
+            if confined is not True:
+                self.restricted = (
+                    f"rule {rule.name!r} abstracts {render_static(term)} out of a "
+                    "term whose metavariables may stand for one of its variables, "
+                    "so the search derived only the instances that avoid them"
+                )
+                if confined is None:
+                    return False
+        if bound:
+            if any(count + index in self.binders.free(body) for index in free):
+                return False
+            value = self.instantiate(term, variables, unifier, term.depth)
+            return unifier.unify(metavariable(number), value, term.depth)
+        assert self.binders.sort is not None
+        value = unifier.resolve(metavariable(number), term.depth)
+        abstracted = _ground_binding.abstract(
+            value, numbers, term.depth, self.binders.sort
+        )
+        if abstracted is None:
+            return False
+        return unifier.unify(body_meta, abstracted, count)
+
+    def confine(self, term: Ground, least: int, unifier: Unifier) -> bool | None:
+        """Keep the metavariables of a resolved term off the abstracted variables.
+
+        Parameters
+        ----------
+        term : Ground
+            A resolved term.
+        least : int
+            The least abstracted variable, counted outside the item.
+        unifier : Unifier
+            The unifier, whose scopes are lowered in place.
+
+        Returns
+        -------
+        bool or None
+            ``True`` when every metavariable of the term is a term of the
+            item whose scope is already at or below ``least``, so it stands
+            for no abstracted variable; ``False`` when some scope was
+            lowered to ``least``, which drops the instances in which the
+            metavariable is one of them or a later variable; ``None`` when
+            a metavariable is the body of a scope, whose free variables no
+            scope bounds.
+        """
+        exact = True
+        for inner in set(metavariables(term)):
+            if unifier.level(inner):
+                return None
+            scope = unifier.scopes.get(inner)
+            if scope is None or scope > least:
+                exact = False
+                unifier.scope(inner, least)
+        return exact
 
     def instantiate(
         self,
@@ -1773,7 +1946,7 @@ class SchematicSearch:
         """
         if meta_number(term) is not None:
             return self.sorts.least_term(sort)
-        if not isinstance(term, tuple):
+        if not isinstance(term, tuple) or ground_text(term) is not None:
             return term
         label = term[0]
         assert isinstance(label, str)

@@ -85,6 +85,7 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.stochastic.agenda import (
     Bindings,
+    Completion,
     Computed,
     DeductionSystem,
     InferenceRule,
@@ -640,14 +641,15 @@ def _pattern_wildcards(pattern: LexiconPattern | str | int) -> set[str]:
 
 def _deferred_premises(
     premises: tuple[Pattern, ...],
-) -> tuple[tuple[Pattern, ...], Callable[[Bindings], bool] | None]:
-    """Premises whose computed positions are bound, and the check they owe.
+) -> tuple[tuple[Pattern, ...], Completion | None]:
+    """Premises whose computed positions are bound, and what they owe.
 
     The agenda matches each premise on its own and joins the matches, so
-    a premise cannot compute an instantiation from variables another
-    premise binds. Such a position binds a wildcard of its own instead,
-    and the firing checks that the wildcard holds what the complete
-    bindings compute.
+    a premise cannot compute an instantiation, or solve an abstraction at
+    variables, from what another premise binds. Such a position binds a
+    wildcard of its own instead. Once the join binds every premise
+    variable, the completion solves each deferred abstraction for its
+    body and checks each deferred instantiation against its wildcard.
 
     Parameters
     ----------
@@ -656,54 +658,106 @@ def _deferred_premises(
 
     Returns
     -------
-    tuple of tuple of Pattern and Callable or None
-        The premises, and the side condition of the checks, ``None`` when
-        no premise has an instantiation that is no higher-order pattern.
+    tuple of tuple of Pattern and Completion or None
+        The premises, and their completion, ``None`` when no position is
+        deferred.
     """
-    owed: dict[str, Computed] = {}
+    solved: dict[str, Computed] = {}
+    checked: dict[str, Computed] = {}
 
-    def rewrite(pattern: Pattern | HeldValue) -> Pattern | HeldValue:
-        """Replace the computed positions of one pattern.
+    def rewrite(pattern: Pattern | HeldValue, local: set[str]) -> Pattern | HeldValue:
+        """Replace the deferred positions of one pattern, left to right.
 
         Parameters
         ----------
         pattern : Pattern | HeldValue
             A pattern or a part of one.
+        local : set of str
+            The wildcards the premise binds before this part; extended in
+            place by what the part binds.
 
         Returns
         -------
         Pattern | HeldValue
-            The part with each computed position that cannot solve for
-            its variables a wildcard.
+            The part with each deferred position a wildcard.
         """
-        if isinstance(pattern, Computed) and pattern.solve is None:
-            owed[pattern.key] = pattern
+        if isinstance(pattern, Wildcard):
+            local.add(pattern.name)
+            return pattern
+        if isinstance(pattern, Computed):
+            if pattern.solve is None:
+                checked[pattern.key] = pattern
+            elif not set(pattern.reads) <= local:
+                solved[pattern.key] = pattern
+            else:
+                local.update(pattern.binds)
+                return pattern
+            local.add(pattern.key)
             return Wildcard(name=pattern.key)
         if isinstance(pattern, tuple):
-            return tuple(rewrite(part) for part in pattern)
+            return tuple(rewrite(part, local) for part in pattern)
         return pattern
 
-    rewritten = tuple(rewrite(premise) for premise in premises)
-    if not owed:
+    rewritten = tuple(rewrite(premise, set()) for premise in premises)
+    if not solved and not checked:
         return premises, None
-    checks = tuple(owed.values())
+    abstractions, checks = tuple(solved.values()), tuple(checked.values())
 
-    def holds(bindings: Bindings) -> bool:
-        """Whether every deferred instantiation holds its computed value.
+    def complete(bindings: Bindings) -> Bindings | None:
+        """Solve the deferred abstractions, then check the instantiations.
 
         Parameters
         ----------
         bindings : Bindings
-            The firing's bindings.
+            The join's bindings of every premise wildcard.
 
         Returns
         -------
-        bool
-            Whether each wildcard equals what its instantiation computes.
-        """
-        return all(bindings[check.key] == check.compute(bindings) for check in checks)
+        Bindings or None
+            The bindings extended by the bodies the abstractions bind, or
+            ``None`` when an abstraction does not match its value or an
+            instantiation differs from what its wildcard holds.
 
-    return cast(tuple[Pattern, ...], rewritten), holds
+        Raises
+        ------
+        ValueError
+            If a deferred position reads a wildcard nothing binds, which
+            the presentation's validation excludes.
+        """
+        out = dict(bindings)
+        waiting = list(abstractions)
+        while waiting:
+            ready = [item for item in waiting if set(item.reads) <= out.keys()]
+            if not ready:
+                raise ValueError(
+                    f"the abstraction {waiting[0].key!r} reads a wildcard no "
+                    "premise binds"
+                )
+            for abstraction in ready:
+                assert abstraction.solve is not None
+                found = abstraction.solve(out[abstraction.key], out)
+                if found is None:
+                    return None
+                for name, value in found.items():
+                    if name in out and out[name] != value:
+                        return None
+                    out[name] = value
+            waiting = [item for item in waiting if item not in ready]
+        for check in checks:
+            unbound = [name for name in check.names if name not in out]
+            if unbound:
+                raise ValueError(
+                    f"the instantiation {check.key!r} reads {unbound[0]!r}, which "
+                    "no premise binds"
+                )
+            if out[check.key] != check.compute(out):
+                return None
+        return out
+
+    binds = tuple(dict.fromkeys(name for item in abstractions for name in item.binds))
+    return cast(tuple[Pattern, ...], rewritten), Completion(
+        binds=binds, complete=complete
+    )
 
 
 def _make_rule_weight_fn(
@@ -1730,7 +1784,7 @@ class _DeductionsMixin:
                 line=sr.line,
                 col=sr.col,
             )
-            premises, deferred = _deferred_premises(
+            premises, completion = _deferred_premises(
                 tuple(
                     presented.chart_pattern(premise.judgment)
                     for premise in presented_rule.rule.premises
@@ -1885,8 +1939,8 @@ class _DeductionsMixin:
                     premises=premises,
                     conclusion=conclusion,
                     weight_fn=weight_fn,
+                    completion=completion,
                     side_condition=_conjunction(
-                        deferred,
                         _term_premises(presented, presented_rule),
                         (
                             generated.exclusion(sr.name, premises)

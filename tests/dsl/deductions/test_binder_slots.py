@@ -16,7 +16,7 @@ pattern, by their diagnostics.
 import hypothesis.strategies as st
 import pytest
 import torch
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 
 from quivers.dsl import loads
 from quivers.dsl.compiler._prelude import CompileError
@@ -407,9 +407,12 @@ def test_a_premise_instantiation_nothing_fixes_is_refused():
     with pytest.raises(QiecDiagnosticError) as raised:
         loads(REFUSALS + "    rule r : hyp(A[T]), term(T) |- done\n")
     assert (
-        "premise 0 of 'r' instantiates A[T] at terms no earlier premise fixes; in "
-        "a premise an instantiation is a pattern only at distinct variables bound "
-        "around it, and is otherwise computed from variables bound before it"
+        "premise 0 of 'r' instantiates A[T] at T, which is not written as a "
+        "variable term, so the matched term is an instance of many bodies or of "
+        "none; in a premise an instantiation of a variable at distinct variables "
+        "abstracts them, binding the variable to the matched term with no free "
+        "occurrence of them, and any other instantiation is computed from "
+        "variables bound before it"
     ) in str(raised.value)
 
 
@@ -532,5 +535,73 @@ def test_matching_a_pattern_recovers_its_body(body: Ground, data: st.DataObject)
         SORT,
     )
     binding: dict[str, Ground] = {}
-    assert match_index(pattern, instance, binding)
+    assert match_index(pattern, instance, binding, premise=True)
     assert binding == {"A": body}
+
+
+def _variables_pattern(indices: tuple[int, ...], depth: int) -> IndexTerm:
+    """``A[var(i_1), ..., var(i_n)]`` under ``depth`` binders.
+
+    Parameters
+    ----------
+    indices : tuple of int
+        The index of each variable at the occurrence.
+    depth : int
+        The binders around the occurrence.
+
+    Returns
+    -------
+    IndexTerm
+        The instantiation.
+    """
+    return instantiate_indices(
+        IndexVariable(name="A", sort=SORT),
+        tuple(_index(("var", index)) for index in indices),
+        ("var",) * len(indices),
+        depth,
+        SORT,
+    )
+
+
+@settings(max_examples=300, deadline=None)
+@given(data=st.data())
+def test_abstracting_free_variables_finds_the_eigenvariable_body(
+    data: st.DataObject,
+):
+    """At variables free in the item, the body a premise binds is the one
+    with no free occurrence of them: every body that has none and
+    instantiates to the term is that body, and its instance is the term."""
+    depth = data.draw(st.integers(0, 2))
+    count = data.draw(st.integers(1, 2))
+    free = tuple(data.draw(st.permutations(range(3)))[:count])
+    indices = tuple(depth + index for index in free)
+    body = data.draw(_grounds(count))
+    named = {count + index for index in free}
+    assume(not named & _ground_binding.free_variables(body, SORT))
+    values = tuple(("var", index) for index in indices)
+    instance = _ground_binding.instantiate(body, values, depth, SORT)
+    assert _ground_binding.abstract(instance, indices, depth, SORT) == body
+    binding: dict[str, Ground] = {}
+    assert match_index(
+        _variables_pattern(indices, depth), instance, binding, premise=True
+    )
+    assert binding == {"A": body}
+
+
+def test_a_premise_body_mentioning_the_variable_is_not_its_abstraction():
+    """``A[var(0)]`` against ``Imp(var 0, var 0)``: substitution holds for
+    the bodies ``Imp(x, x)``, ``Imp(x, var 0)``, ``Imp(var 0, x)`` and
+    ``Imp(var 0, var 0)``, but in a premise the body has no free
+    occurrence of ``var 0``, so only ``Imp(x, x)`` matches. A conclusion is
+    built by substitution, and matching it accepts each of them."""
+    instance = ("Imp", ("var", 0), ("var", 0))
+    pattern = _variables_pattern((0,), 0)
+    eigen = ("Imp", ("var", 0), ("var", 0))
+    mentions = ("Imp", ("var", 0), ("var", 1))
+    for body in (eigen, mentions):
+        assert match_index(pattern, instance, {"A": body}, premise=False)
+    assert match_index(pattern, instance, {"A": eigen}, premise=True)
+    assert not match_index(pattern, instance, {"A": mentions}, premise=True)
+    found: dict[str, Ground] = {}
+    assert match_index(pattern, instance, found, premise=True)
+    assert found == {"A": eigen}

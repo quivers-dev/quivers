@@ -2925,6 +2925,9 @@ if TYPE_CHECKING:
         RuleScope,
         deferred_judgment_matches,
         miller_parameters,
+        abstraction_indices,
+        abstraction_parameters,
+        abstraction_body,
         settle_pending,
     )
     from quivers.qiec.structural_laws import (
@@ -2968,6 +2971,9 @@ __all__ += [
     "RuleScope",
     "deferred_judgment_matches",
     "miller_parameters",
+    "abstraction_indices",
+    "abstraction_parameters",
+    "abstraction_body",
     "settle_pending",
     "DEFAULT_CLASS_LIMIT",
     "Direction",

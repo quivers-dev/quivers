@@ -234,8 +234,11 @@ def abstract(
         The matched value, a term under the ``depth`` binders of the
         occurrence.
     parameters : Sequence[int]
-        The distinct indices, each below ``depth``, of the bound variables
-        the pattern applies its variable to, outermost parameter first.
+        The distinct indices, counted at the occurrence, of the variables
+        the pattern applies its variable to, outermost parameter first: an
+        index below ``depth`` names a variable bound around the occurrence,
+        and any other a free variable of the item, which the body then
+        does not mention free.
     depth : int
         The number of variables bound around the occurrence.
     sort : UserIndexSort
@@ -244,9 +247,10 @@ def abstract(
     Returns
     -------
     Ground | None
-        The body whose instantiation at those variables is ``value``, or
-        ``None`` when ``value`` mentions another variable bound around the
-        occurrence, so that no body has it as an instance.
+        The body whose instantiation at those variables is ``value`` and
+        which has no free occurrence of them, or ``None`` when ``value``
+        mentions another variable bound around the occurrence, so that no
+        body has it as an instance.
     """
     count = len(parameters)
     position = {index: offset for offset, index in enumerate(parameters)}
@@ -270,11 +274,11 @@ def abstract(
             the occurrence's binders, or ``None`` for a bound variable that
             is no parameter.
         """
-        if index < depth:
-            offset = position.get(index)
-            if offset is None:
-                return None
+        offset = position.get(index)
+        if offset is not None:
             return (label, count - 1 - offset + crossed)
+        if index < depth:
+            return None
         return (label, index - depth + count + crossed)
 
     return _map_free(value, sort, replace)

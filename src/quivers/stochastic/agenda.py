@@ -132,8 +132,13 @@ class Computed(dx.Model):
     binds : tuple of str
         The wildcards ``solve`` binds.
     solve : Callable or None
-        ``value -> bindings``, or ``None`` when the value does not
-        determine the wildcards.
+        ``(value, bindings) -> bindings``, or ``None`` when the value does
+        not determine the wildcards.
+    reads : tuple of str
+        The wildcards ``solve`` reads besides the value, which another
+        position binds: an abstraction at variables whose indices earlier
+        premises fix. A premise matched on its own cannot solve such a
+        position, so a rule defers it to its `Completion`.
     """
 
     key: str
@@ -142,9 +147,10 @@ class Computed(dx.Model):
         opaque=True, extras=OPAQUE_BY_IDENTITY
     )
     binds: tuple[str, ...] = ()
-    solve: Callable[[HeldValue], dict[str, HeldValue] | None] | None = dx.field(
-        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
-    )
+    solve: (
+        Callable[[HeldValue, dict[str, HeldValue]], dict[str, HeldValue] | None] | None
+    ) = dx.field(default=None, opaque=True, extras=OPAQUE_BY_IDENTITY)
+    reads: tuple[str, ...] = ()
 
     def __repr__(self) -> str:
         return f"_{self.key}"
@@ -162,6 +168,31 @@ wildcards with the same name bind to equal values."""
 Bindings = dict[str, Any]
 """A bindings environment maps wildcard variable names to the
 values they captured during pattern-matching."""
+
+
+class Completion(dx.Model):
+    """What a rule's complete bindings owe the positions its premises defer.
+
+    The agenda matches each premise on its own and joins the matches, so a
+    premise position computed or solved from variables another premise
+    binds holds a wildcard of its own instead; once the join binds every
+    premise variable, ``complete`` solves each deferred abstraction for its
+    body and checks each deferred instantiation against the value its
+    wildcard holds.
+
+    Parameters
+    ----------
+    binds : tuple of str
+        The wildcards ``complete`` binds.
+    complete : Callable
+        ``bindings -> bindings``, the bindings extended by what the
+        deferred positions solve for, or ``None`` when one fails.
+    """
+
+    binds: tuple[str, ...] = ()
+    complete: Callable[[Bindings], Bindings | None] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
 
 class InferenceRule(QiecModel):
@@ -191,6 +222,9 @@ class InferenceRule(QiecModel):
         the chart's canonical form. A rule whose conclusion introduces a
         binder over matched terms renames bound variables to their
         levels, so alpha-equivalent conclusions are one item.
+    completion : Completion, optional
+        The deferred positions of the premises, settled once the join
+        binds every premise variable and before the side condition.
     """
 
     name: str
@@ -210,6 +244,9 @@ class InferenceRule(QiecModel):
     canonical: Callable[[Item], Item] | None = dx.field(
         default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
     )
+    completion: Completion | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
 
     @dx.model_validator()
     def _check_conclusion_bound(self) -> None:
@@ -218,11 +255,13 @@ class InferenceRule(QiecModel):
         Raises
         ------
         ValueError
-            If the conclusion has a wildcard that no premise binds, so the
-            rule could never build its conclusion. A rule without premises
+            If the conclusion has a wildcard that neither a premise nor the
+            completion binds, so the rule could never build its conclusion. A rule without premises
             must therefore have a ground conclusion.
         """
         bound = set().union(*map(_wildcard_names, self.premises))
+        if self.completion is not None:
+            bound |= set(self.completion.binds)
         free = sorted(_wildcard_names(self.conclusion) - bound)
         if free:
             raise ValueError(
@@ -385,11 +424,16 @@ def _match_computed(
     Raises
     ------
     ValueError
-        If the position cannot be solved and reads an unbound wildcard,
-        which compiling a premise excludes.
+        If the position reads an unbound wildcard, which compiling a
+        premise excludes by deferring it to the rule's completion.
     """
     if pattern.solve is not None:
-        solved = pattern.solve(value)
+        if any(name not in bindings for name in pattern.reads):
+            raise ValueError(
+                f"the abstraction {pattern.key!r} reads a wildcard no earlier "
+                "position binds, which a rule defers to its completion"
+            )
+        solved = pattern.solve(value, bindings)
         if solved is None:
             return None
         out = dict(bindings)
@@ -2763,6 +2807,11 @@ def _fire(
         for position in range(len(rule.premises))
         if quotient is not None
     )
+    if rule.completion is not None:
+        completed = rule.completion.complete(bindings)
+        if completed is None:
+            return
+        bindings = completed
     if rule.side_condition is not None and not rule.side_condition(bindings):
         return
     antecedents: list[Item] = []
@@ -3446,6 +3495,7 @@ __all__ = [
     "make_wildcard",
     "Pattern",
     "Bindings",
+    "Completion",
     "InferenceRule",
     "instantiate",
     "match",

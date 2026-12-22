@@ -307,7 +307,7 @@ def relations(query: BodyQuery, items: Iterable[Item]) -> tuple[Relation, ...]:
         for item in by_family.get(atom.family, []):
             binding: Binding = {}
             if all(
-                match_index(pattern, value, binding)
+                match_index(pattern, value, binding, premise=True)
                 for pattern, value in zip(atom.arguments, item.arguments, strict=True)
             ):
                 tuples[tuple(binding[name] for name in atom.variables)] = item

@@ -368,3 +368,40 @@ metavariables, since a law step never moves or inspects a subterm of sort $s$. C
 subterm of $p$ at a stratified sort out into a hole gives a skeleton whose matches against the
 class of $t$ are finite (section 8); unifying each hole with the subterm the match puts there,
 syntactically, gives a complete set of unifiers modulo $\approx_E$.
+
+## 10. Abstraction in a premise
+
+A slot whose sort has binders holds terms with de Bruijn indices, so items equal up to the names
+of bound variables are one item. Write $t[u_1, \dots, u_n]$ for the instantiation of a body $t$
+with $n$ parameters: each parameter replaced by its value, without capture. A premise
+instantiation $M[v_{i_1}, \dots, v_{i_n}]$ of a rule variable $M$ at variable terms $v_i$ with
+distinct indices, each index fixed by the earlier premises or positions, is an *abstraction*. It
+matches a term $s$ under a binding $\beta$ exactly when
+
+$$
+\beta(M)[v_{i_1}, \dots, v_{i_n}] = s
+\quad\text{and}\quad
+v_{i_1}, \dots, v_{i_n} \notin \mathrm{fv}(\beta(M)),
+$$
+
+and the body is then $\mathrm{abs}(s)$, the term $s$ with every free occurrence of each
+$v_{i_k}$ replaced by the $k$-th parameter. The second conjunct is the eigenvariable condition of
+the generalization rule [@gentzen1935untersuchungen]: in
+$\mathrm{has}(N + 1, P, M[v_N]) \vdash \mathrm{has}(N, \mathrm{Gen}(P), \forall x.\,M[x])$ the
+conclusion generalizes $v_N$ at every occurrence, and a body that mentions $v_N$ outside the
+abstraction does not match, though substitution alone would admit it. The solution is unique
+when it exists, since $\mathrm{abs}$ is a function, and it exists unless $s$ mentions a variable
+bound around the occurrence that is not named. At variables the scopes around it bind, an
+abstraction is a higher-order pattern [@miller1991logic], and the condition holds of every
+solution, so there it is the inverse of substitution. Any other premise instantiation is
+computed from variables bound before it and compared, and a conclusion's instantiations are
+built by substitution.
+
+The engines agree on this meaning. The elaborated closure and the checker abstract at the first
+occurrence and compare bodies at a later one. The agenda engine matches each premise alone and
+joins the matches, so an abstraction whose indices another premise binds is solved once the join
+is complete. Certificate search over schematic items abstracts a term only when the abstraction
+is exact for every instance: each metavariable in it has a scope at or below the least named
+variable, so no instance puts a named variable where the metavariable stands. Otherwise it lowers
+those scopes, which keeps a subset of the instances and so stays sound, and it reports a closure
+that finishes without the goal as incomplete, never refuted.

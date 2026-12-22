@@ -50,9 +50,9 @@ def test_closed_layout_round_trip_and_identity() -> None:
     i = IndexVariable(name="i", sort=NAT)
     tail = IndexVariable(name="tail", sort=TERM)
     pattern = tree.with_(arguments=(i, i, tail))
-    assert not match_index(pattern, ground, {})
+    assert not match_index(pattern, ground, {}, premise=True)
     binding = {}
-    assert match_index(pattern, ("hold", 1, 1, ground), binding)
+    assert match_index(pattern, ("hold", 1, 1, ground), binding, premise=True)
     assert binding == {"i": 1, "tail": ground}
     for fields in ((i, tail, tail), (i, i, i)):
         with pytest.raises(dx.ValidationError, match="wrong sort"):

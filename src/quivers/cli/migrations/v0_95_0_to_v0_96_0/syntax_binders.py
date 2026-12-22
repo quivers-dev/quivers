@@ -16,6 +16,13 @@ sources, and the package workspaces found no bracketed pattern at a
 position whose sort is a syntax. The probes below pin a featured category
 in a span and a rule telescope, the two released forms whose spelling the
 new ones share.
+
+In a premise, an instantiation at distinct variable terms abstracts the
+matched term at those variables, whether the scopes around it bind them
+or they are free in the item, ``M[Logic.Term.var(N)]``; it means that the
+body has no free occurrence of them. The meaning is given to forms that
+only parse at a syntax-sorted position, which no released file has, so no
+released program changes meaning and the grammar is unchanged.
 """
 
 from quivers.cli.migrations._features import Feature, IdentityProbe

@@ -252,7 +252,7 @@ def quotient_handler(
                     evaluate_index(term, binding) for term in judgment.arguments
                 ),
             )
-            for binding, _ in judgment_matches(quotient, judgment, item)
+            for binding, _ in judgment_matches(quotient, judgment, item, premise=True)
         ]
         value = RuntimeConstructor(
             constructor=adapter.empty,

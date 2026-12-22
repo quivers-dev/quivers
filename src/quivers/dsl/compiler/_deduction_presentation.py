@@ -137,8 +137,10 @@ from quivers.qiec.rules import (
     Ground,
     SideCondition,
     evaluate_index,
+    abstraction_body,
+    abstraction_indices,
+    abstraction_parameters,
     match_index,
-    miller_parameters,
     text_ground,
 )
 from quivers.qiec.types import (
@@ -154,7 +156,6 @@ from quivers.qiec.types import (
     instantiate_indices,
     render_static,
 )
-from quivers.qiec._ground_binding import abstract
 from quivers.stochastic.agenda import Bindings, Computed, Pattern, Wildcard
 from quivers.stochastic.indexed import index_variables
 from quivers.structural.binding import level_name
@@ -470,8 +471,9 @@ def _computed(term: IndexInstantiation) -> Computed:
     -------
     Computed
         The position: substitution computes it from the body and the
-        values, and a higher-order pattern solves for its body by
-        abstraction.
+        values, and an abstraction solves for its body, with no free
+        occurrence of the variables it names, once their indices are
+        bound.
     """
     names = tuple(sorted(index_variables(term)))
     key = (
@@ -499,30 +501,46 @@ def _computed(term: IndexInstantiation) -> Computed:
             )
         )
 
-    parameters = miller_parameters(term)
-    if parameters is None:
+    indices = abstraction_indices(term)
+    if indices is None or not isinstance(term.body, IndexVariable):
         return Computed(key=key, names=names, compute=compute)
-    assert isinstance(term.body, IndexVariable)
     body = term.body.name
+    reads = tuple(
+        sorted({name for index in indices for name in index_variables(index)})
+    )
 
-    def solve(value: HeldValue) -> dict[str, HeldValue] | None:
-        """The body a value instantiates, when the pattern's variables allow one.
+    def solve(value: HeldValue, bindings: Bindings) -> dict[str, HeldValue] | None:
+        """The body a value instantiates, with no free occurrence of the variables.
 
         Parameters
         ----------
         value : HeldValue
             The matched value, as the chart holds it.
+        bindings : Bindings
+            The wildcards bound so far, which fix the indices of the
+            abstracted variables.
 
         Returns
         -------
         dict of str to HeldValue or None
-            The body bound to its variable, or ``None`` when another
-            variable bound around the occurrence occurs in the value.
+            The body bound to its variable, or ``None`` when the indices
+            name no distinct variables or another variable bound around
+            the occurrence occurs in the value.
         """
-        found = abstract(ground_of_chart(value), parameters, term.depth, term.sort)
+        binding = {name: ground_of_chart(bindings[name]) for name in reads}
+        parameters = abstraction_parameters(term, binding)
+        assert parameters is not None
+        found = abstraction_body(term, ground_of_chart(value), parameters)
         return None if found is None else {body: chart_of_ground(found)}
 
-    return Computed(key=key, names=names, compute=compute, binds=(body,), solve=solve)
+    return Computed(
+        key=key,
+        names=names,
+        compute=compute,
+        binds=(body,),
+        solve=solve,
+        reads=reads,
+    )
 
 
 def _offset(term: IndexSum) -> Computed:
@@ -559,13 +577,15 @@ def _offset(term: IndexSum) -> Computed:
             evaluate_index(term, {name: ground_of_chart(bindings[name])})
         )
 
-    def solve(value: HeldValue) -> dict[str, HeldValue] | None:
+    def solve(value: HeldValue, bindings: Bindings) -> dict[str, HeldValue] | None:
         """The variable's number, when the value is a large enough number.
 
         Parameters
         ----------
         value : HeldValue
             The matched value, as the chart holds it.
+        bindings : Bindings
+            The wildcards bound so far, which the sum does not read.
 
         Returns
         -------
@@ -573,8 +593,9 @@ def _offset(term: IndexSum) -> Computed:
             The variable bound to the value less ``k``, or ``None`` when
             the value is below ``k``.
         """
+        del bindings
         binding: Binding = {}
-        if not match_index(term, ground_of_chart(value), binding):
+        if not match_index(term, ground_of_chart(value), binding, premise=True):
             return None
         return {name: chart_of_ground(binding[name])}
 

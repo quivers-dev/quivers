@@ -992,7 +992,7 @@ def _rule_step(
     ):
         pattern = premise.judgment
         if pattern.family != item.family or not all(
-            match_index(term, value, binding)
+            match_index(term, value, binding, premise=True)
             for term, value in zip(pattern.arguments, item.arguments, strict=True)
         ):
             raise _Malformed(f"{rule.name!r} rejects premise {position}")
@@ -1084,7 +1084,7 @@ def _schematic_binding(
         raise _Malformed(f"{rule.name!r} concludes a different item")
     if quotient is not None and normal is None:
         for extended, _match in judgment_matches(
-            quotient, rule.conclusion, goal, binding
+            quotient, rule.conclusion, goal, binding, premise=False
         ):
             return extended
         raise _Malformed(f"{rule.name!r} concludes a different item")
@@ -1102,7 +1102,7 @@ def _schematic_binding(
         arguments = cast(tuple[Ground, ...], term[1:])
     extended = dict(binding)
     if not all(
-        match_index(term, value, extended)
+        match_index(term, value, extended, premise=False)
         for term, value in zip(rule.conclusion.arguments, arguments, strict=True)
     ):
         raise _Malformed(f"{rule.name!r} concludes a different item")
@@ -1245,7 +1245,7 @@ class _WitnessQuery:
             inference.rule.premises, inference.premises, strict=True
         ):
             for _, match in judgment_matches(
-                quotient, premise.judgment, item, inference.binding
+                quotient, premise.judgment, item, inference.binding, premise=True
             ):
                 assert match is not None
                 found.append(
@@ -1619,7 +1619,8 @@ class _WitnessQuery:
         TailResume
             A proof, a refutation once the closure is exhausted without an
             item the goal is an instance of, or an incomplete result when a
-            limit cuts the closure off.
+            limit cuts the closure off or a rule left the instances of an
+            item underived (`SchematicSearch.generalize`).
         """
         sorts = self.bridge.sorts
         assert sorts is not None
@@ -1638,6 +1639,8 @@ class _WitnessQuery:
                     return self.verdict(PROVED, self.materialize(goal, evidence))
         except _Cutoff as error:
             return self.verdict(INCOMPLETE, str(error))
+        if search.restricted is not None:
+            return self.verdict(INCOMPLETE, search.restricted)
         return self.verdict(REFUTED)
 
     def materialize(

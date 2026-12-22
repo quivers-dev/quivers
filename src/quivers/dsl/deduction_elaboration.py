@@ -1361,8 +1361,8 @@ def _pattern_variables(pattern: Pattern) -> list[str]:
     return found
 
 
-def _miller_indices(pattern: _Inst) -> tuple[int, ...] | None:
-    """The bound variables an instantiation names, when it is a pattern.
+def _abstraction_indices(pattern: _Inst) -> tuple[Pattern, ...] | None:
+    """The indices of the variables an abstraction names, when it is one.
 
     Parameters
     ----------
@@ -1371,23 +1371,22 @@ def _miller_indices(pattern: _Inst) -> tuple[int, ...] | None:
 
     Returns
     -------
-    tuple of int or None
-        The de Bruijn index of each value, outermost first, when every
-        value is a distinct variable bound around the occurrence; else
+    tuple of Pattern or None
+        The index of each value's variable, outermost first, when every
+        value is a variable term of its parameter's type and no two are
+        written alike (`quivers.qiec.rules.abstraction_indices`); else
         ``None``.
     """
-    indices: list[int] = []
+    indices: list[Pattern] = []
     for value, label in zip(pattern.values, pattern.parameters, strict=True):
         if not (
             isinstance(value, _App)
             and value.symbol == label
             and len(value.args) == 1
-            and isinstance(value.args[0], _Lit)
-            and value.args[0].value < pattern.depth
-            and value.args[0].value not in indices
+            and value.args[0] not in indices
         ):
             return None
-        indices.append(value.args[0].value)
+        indices.append(value.args[0])
     return tuple(indices)
 
 
@@ -6334,14 +6333,19 @@ class _Context:
     ) -> Computation:
         """Match a value against an instantiation.
 
-        A first occurrence of the variable at distinct variables bound
-        around it is a higher-order pattern in the sense of
-        [Miller (1991)](https://doi.org/10.1093/logcom/1.4.497): its body
-        is the value with those variables abstracted, and the value
-        matches only when no other variable bound around it occurs, so
-        the body is the unique solution. Otherwise every input is bound
-        by an earlier premise, as the presentation's validation requires,
-        and the value is compared with the computed instantiation.
+        An instantiation of the variable at distinct variable terms is an
+        abstraction: the body is the value with every free occurrence of
+        those variables made its parameters, as for a higher-order pattern
+        in the sense of
+        [Miller (1991)](https://doi.org/10.1093/logcom/1.4.497), and the
+        value matches only when no other variable bound around it occurs,
+        so the body is the unique solution with no free occurrence of the
+        abstracted variables. A first occurrence binds the variable to the
+        body, and a later one compares them. A variable may be bound
+        around the occurrence or free in the item, its index a number an
+        earlier premise fixes. Otherwise every input is bound by an earlier
+        premise, as the presentation's validation requires, and the value
+        is compared with the computed instantiation.
 
         Parameters
         ----------
@@ -6366,14 +6370,43 @@ class _Context:
             The match.
         """
         del path
-        indices = _miller_indices(pattern)
-        if pattern.variable not in bindings and indices is not None:
+        indices = _abstraction_indices(pattern)
+        if indices is not None:
+            unbound = [
+                name
+                for index in indices
+                for name in _pattern_variables(index)
+                if name not in bindings
+            ]
+            if unbound:
+                raise TypeError(
+                    f"the abstraction {pattern.key} reads {unbound[0]!r} before a "
+                    "premise binds it, which the presentation's validation excludes"
+                )
+            bound = bindings.get(pattern.variable)
+            if bound is None:
+                return self.abstracted(
+                    value,
+                    pattern,
+                    tuple(self.instantiate(index, bindings) for index in indices),
+                    failure,
+                    lambda body: continue_with({**bindings, pattern.variable: body}),
+                )
             return self.abstracted(
                 value,
                 pattern,
-                indices,
+                tuple(self.instantiate(index, bindings) for index in indices),
                 failure,
-                lambda body: continue_with({**bindings, pattern.variable: body}),
+                lambda body: self.bind(
+                    "same",
+                    BOOL,
+                    self.same_term(Var(local=bound), Var(local=body), bound.type),
+                    lambda same: If(
+                        condition=Var(local=same),
+                        then=continue_with(bindings),
+                        otherwise=failure(),
+                    ),
+                ),
             )
         return self.computed(
             pattern,
@@ -6396,16 +6429,17 @@ class _Context:
         self,
         value: Local,
         pattern: _Inst,
-        indices: tuple[int, ...],
+        indices: tuple[Value, ...],
         failure: Callable[[], Computation],
         then: Callable[[Local], Computation],
     ) -> Computation:
-        """Abstract a value over the variables a higher-order pattern names.
+        """Abstract a value over the variables an abstraction names.
 
-        The value's variables outside the ``depth`` bound around it are
-        first lifted past the body's parameters; then each bound
-        variable, innermost first, is replaced by the parameter it is,
-        or, when it is none, removed after checking it does not occur.
+        The value is lifted past the body's parameters; each named
+        variable is replaced by its parameter, keeping every other index;
+        each variable bound around the occurrence must then be absent,
+        and the indices above them are lowered past them. A negative index
+        or two equal indices name no unique body, and fail the match.
 
         Parameters
         ----------
@@ -6414,10 +6448,12 @@ class _Context:
             around the occurrence.
         pattern : _Inst
             The instantiation.
-        indices : tuple of int
-            The index of each value's variable, outermost first.
+        indices : tuple of Value
+            The index of each value's variable at the occurrence,
+            outermost first.
         failure : Callable[[], Computation]
-            What to run when a variable that is no parameter occurs.
+            What to run when the indices name no unique body or a variable
+            bound around the occurrence that is no parameter occurs.
         then : Callable[[Local], Computation]
             What to run with the body.
 
@@ -6428,75 +6464,120 @@ class _Context:
         """
         operations, sort = self.syntax_sort(value.type)
         count, depth = len(indices), pattern.depth
+        shift = operations.op(sort, "shift")
 
-        def remove(bound: int, term: Local) -> Computation:
-            """Remove the bound variables from one on, innermost first.
+        def strengthen(bound: int, term: Local) -> Computation:
+            """Check the variables bound around the occurrence are gone, then lower.
 
             Parameters
             ----------
             bound : int
-                The variable at index zero of ``term``.
+                The next variable bound around the occurrence.
             term : Local
                 The term so far.
 
             Returns
             -------
             Computation
-                The remaining removals, innermost the continuation.
+                The remaining checks, innermost the continuation.
             """
             if bound == depth:
-                return then(term)
-            if bound in indices:
-                position = indices.index(bound)
-                label = pattern.parameters[position]
-                _type, variable_sort = self.parameter_sort(label)
-                replacement = self.constructor(
-                    label, (_int(depth - 1 - bound + count - 1 - position),)
-                )
+                if not depth:
+                    return then(term)
                 return self.bind(
-                    "abstracting",
+                    "strengthened",
                     value.type,
                     self.operation(
-                        operations.op(sort, "instantiate", variable_sort),
-                        Var(local=term),
-                        replacement,
+                        shift, Var(local=term), _int(count + depth), _int(-depth)
                     ),
-                    lambda next_: remove(bound + 1, next_),
+                    then,
                 )
             return self.bind(
                 "occurs",
                 BOOL,
-                self.operation(operations.op(sort, "occurs"), Var(local=term), _int(0)),
+                self.operation(
+                    operations.op(sort, "occurs"), Var(local=term), _int(count + bound)
+                ),
                 lambda occurs: If(
                     condition=Var(local=occurs),
                     then=failure(),
-                    otherwise=self.bind(
-                        "strengthened",
-                        value.type,
-                        self.operation(
-                            operations.op(sort, "shift"),
-                            Var(local=term),
-                            _int(1),
-                            _int(-1),
-                        ),
-                        lambda next_: remove(bound + 1, next_),
-                    ),
+                    otherwise=strengthen(bound + 1, term),
                 ),
             )
 
-        if not count:
-            return remove(0, value)
-        return self.bind(
-            "lifted",
-            value.type,
-            self.operation(
-                operations.op(sort, "shift"),
-                Var(local=value),
-                _int(depth),
-                _int(count),
-            ),
-            lambda lifted: remove(0, lifted),
-        )
+        def replace(position: int, term: Local) -> Computation:
+            """Replace the named variables from one on by their parameters.
+
+            Parameters
+            ----------
+            position : int
+                The next parameter, counted from the outermost.
+            term : Local
+                The term so far.
+
+            Returns
+            -------
+            Computation
+                The remaining replacements, innermost the continuation.
+            """
+            if position == count:
+                return strengthen(0, term)
+            label = pattern.parameters[position]
+            _type, variable_sort = self.parameter_sort(label)
+            index = self.primitive("add_int", indices[position], _int(count))
+            parameter = self.constructor(label, (_int(count - 1 - position),))
+            return self.bind(
+                "abstracting",
+                value.type,
+                self.operation(
+                    operations.op(sort, "subst", variable_sort),
+                    Var(local=term),
+                    index,
+                    parameter,
+                ),
+                lambda substituted: self.bind(
+                    "abstracted",
+                    value.type,
+                    self.operation(shift, Var(local=substituted), index, _int(1)),
+                    lambda next_: replace(position + 1, next_),
+                ),
+            )
+
+        def guarded(position: int) -> Computation:
+            """Check the indices from one on are natural and distinct, then abstract.
+
+            Parameters
+            ----------
+            position : int
+                The next index.
+
+            Returns
+            -------
+            Computation
+                The remaining checks, innermost the abstraction.
+            """
+            if position == count:
+                if not count:
+                    return strengthen(0, value)
+                return self.bind(
+                    "lifted",
+                    value.type,
+                    self.operation(shift, Var(local=value), _int(0), _int(count)),
+                    lambda lifted: replace(0, lifted),
+                )
+            checks = [
+                self.primitive("lt_int", indices[position], _int(0)),
+                *(
+                    self.primitive("eq_int", indices[earlier], indices[position])
+                    for earlier in range(position)
+                ),
+            ]
+            rest = guarded(position + 1)
+            for condition in reversed(checks):
+                rest = If(condition=condition, then=failure(), otherwise=rest)
+            return rest
+
+        return guarded(0)
 
     def term_path(self, purpose: str, type_: TypeExpr) -> tuple[str | int, ...]:
         """The path of a case analysis over one term type for one purpose.

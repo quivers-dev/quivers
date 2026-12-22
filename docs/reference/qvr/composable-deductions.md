@@ -208,17 +208,98 @@ body:
 | --- | --- |
 | `All(x. Pred("p", x, x))` | a binder whose body uses its variable |
 | `All(x. M[x])` | in a premise, matches any body and binds `M` to it, with `x` its parameter |
+| `M[Sig.S.var(N)]` | in a premise, matches a term and binds `M` to it with every free occurrence of the variable `N` made its parameter |
 | `M[t]` | the body `M` holds, its parameter replaced by `t` without capture |
 | `All(x. B)` | a body that does not mention `x`: a premise matches only such bodies, and a conclusion moves `B` under the binder |
 | `Sig.S.var(N)` | the free variable with index `N` |
 
-A premise instantiation is a [higher-order pattern](https://doi.org/10.1093/logcom/1.4.497)
-when its arguments are distinct variables the scopes around it bind, as in
-`All(x. M[x])`; it then has at most one solution, found by abstracting
-those variables. Any other premise instantiation, such as `hyp(M[T])`, is
-computed once the premises before it fix `M` and `T`, and compared. In the
-bracket `M[t]`, the brackets instantiate exactly when the position holds a
-term of a syntax; at any other position they select features.
+In a premise, an instantiation of a rule variable at distinct variable
+terms is an *abstraction*: `M[x]` at a variable a scope around it binds, as
+in `All(x. M[x])`, or `M[Sig.S.var(N)]` at a variable free in the item,
+whose index `N` an earlier premise or position fixes. It matches a term
+when `M` is that term with every free occurrence of the named variables
+made its parameters, so it means that `M` has no free occurrence of them.
+This is the eigenvariable condition of the generalization rule
+([Gentzen 1935](https://doi.org/10.1007/BF01201353)), and at variables the
+scopes bind it is a higher-order pattern in the sense of
+[Miller (1991)](https://doi.org/10.1093/logcom/1.4.497): either way the
+solution is unique, found by abstracting the variables. The first
+occurrence binds `M`; at a later one, or when an earlier premise bound `M`,
+the term must abstract to the same body. Any other premise instantiation,
+such as `hyp(M[T])`, is computed once the premises before it fix `M` and
+`T`, and compared; a conclusion's instantiations are built by
+substitution. In the bracket `M[t]`, the brackets instantiate exactly when
+the position holds a term of a syntax; at any other position they select
+features.
+
+The condition is the meaning of the form, not a choice among solutions.
+Matched against `q(var 0, var 0)`, the premise `M[Logic.Term.var(0)]` binds
+`M` to `q(x, x)`, and never to `q(x, var 0)` or `q(var 0, x)`, though each
+of them instantiates to the term. A calculus whose body may mention the
+variable outside the abstraction states that with a variable the premises
+bind, `M[T]`, which is computed and compared rather than abstracted.
+
+Natural-deduction checking of universal introduction checks its body at a
+world with one more eigenvariable, and generalizes exactly that variable:
+
+```qvr
+import std.semiring
+
+object Domain : FinSet 1
+
+syntax Logic
+    sorts
+        Term : object
+        Formula : object
+        Proof : object
+        Name : data
+    constructors
+        Con : Name -> Term
+        Rel : Name, Term, Term -> Formula
+        All : (x : Term).Formula -> Formula
+        Ax : Formula -> Proof
+        Gen : Proof -> Proof
+
+deduction Checks[W = std.semiring.Boolean] : Domain -> Domain
+    constructor infer : Int * Logic.Proof -> Item
+    constructor has : Int * Logic.Proof * Logic.Formula -> Item
+    rule axiom : infer(N, Ax(A)) |- has(N, Ax(A), A)
+    rule gen_open : infer(N, Gen(P)) |- infer(N + 1, P)
+    rule gen : infer(N, Gen(P)), has(N + 1, P, M[Logic.Term.var(N)]) |- has(N, Gen(P), All(x. M[x]))
+
+define verdict(p : Logic.Proof, a : Logic.Formula) : String !{} =
+    let facts = Checks.weighted_cons(Checks.infer(0, p), true, Checks.weighted_nil)
+    let r <- Checks.Certificate.search(facts, Checks.has(0, p, a), 100, 10000)
+    case r
+        Checks.WitnessResult.Proved(_) =>
+            return "proved"
+        Checks.WitnessResult.Refuted =>
+            return "refuted"
+        _ =>
+            return "incomplete"
+
+test "generalization abstracts every occurrence of the eigenvariable" =
+    let x = Logic.Term.var(0)
+    let p = Gen(Ax(Rel("q", x, x)))
+    expect verdict(p, All(Rel("q", Logic.Term.var(0), Logic.Term.var(0)))) == "proved"
+    expect verdict(p, All(Rel("q", Logic.Term.var(0), Logic.Term.var(1)))) == "refuted"
+```
+
+At world `1` the axiom proves `q(var 0, var 0)`, and `gen` concludes
+`∀x.q(x, x)`. Under the binder, `Logic.Term.var(1)` is the free variable
+`var 0`, so the second goal is `∀x.q(x, var 0)`: it instantiates to the same
+formula, but its body mentions the eigenvariable, and it is refuted. The
+closure, certificate search and check, and the agenda engine agree. Certificate search over schematic items abstracts a term only when
+none of its metavariables may stand for a named variable, that is, when
+each is scoped below it; otherwise it lowers their scopes to keep the
+instances that avoid the variable, and a closure that then finishes
+without the goal returns `Incomplete` rather than `Refuted`.
+
+| Refused | Diagnostic |
+| --- | --- |
+| a first occurrence at a term not written as a variable | `premise 0 of 'r' instantiates M[Logic.Term::Con(c)] at Logic.Term::Con(c), which is not written as a variable term, so the matched term is an instance of many bodies or of none; ...` |
+| a variable whose index nothing fixes | `premise 0 of 'r' instantiates M[Logic.Term::Logic.Term.var(K)] at a variable whose index K no earlier premise or position fixes, so the variable it abstracts is undetermined; ...` |
+| one variable twice | `premise 1 of 'r' instantiates M[...] at one variable twice, so the matched term is an instance of many bodies or of none; ...` |
 
 ### Scoped rule variables and world numbers
 

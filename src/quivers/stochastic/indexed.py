@@ -114,8 +114,9 @@ def bound_variables(term: IndexTerm) -> set[str]:
     -------
     set of str
         Its variables, except those of an instantiation that is no
-        higher-order pattern, which matching only checks once other
-        positions bind them; a higher-order pattern binds its body.
+        abstraction at numerals (`miller_parameters`), which matching only
+        solves or checks once other positions bind them; an abstraction at
+        numerals binds its body.
     """
     if isinstance(term, IndexConstructor):
         found: set[str] = set()
@@ -141,7 +142,7 @@ def flat_pattern(term: IndexTerm) -> bool:
     -------
     bool
         False when a sum, here or nested, has two variables, or an
-        instantiation is no higher-order pattern.
+        instantiation is no abstraction at numerals.
     """
     if isinstance(term, IndexProduct):
         return False
@@ -667,13 +668,13 @@ class IndexedChart:
             for pattern, value in zip(
                 premise.judgment.arguments, item.arguments, strict=True
             ):
-                if not match_index(pattern, value, binding):
+                if not match_index(pattern, value, binding, premise=True):
                     return
             yield from self._generic(rule, trigger, item, binding, admitted)
             return
         plan = self.plans[(rule.id, trigger)]
         for matched, structural, pending in deferred_judgment_matches(
-            self.quotient, premise.judgment, item
+            self.quotient, premise.judgment, item, premise=True
         ):
             chosen: dict[int, Item] = {trigger: item}
             marks = {trigger: structural}
@@ -717,14 +718,14 @@ class IndexedChart:
             for pattern, value in zip(
                 rule.conclusion.arguments, item.arguments, strict=True
             ):
-                if not match_index(pattern, value, binding):
+                if not match_index(pattern, value, binding, premise=False):
                     return
             yield from self._generic(rule, -1, item, binding, admitted)
             return
         plan = self.plans[(rule.id, -1)]
         seen: set[tuple[tuple[Item, ...], tuple[StructuralMatch | None, ...]]] = set()
         for matched, _, pending in deferred_judgment_matches(
-            self.quotient, rule.conclusion, item
+            self.quotient, rule.conclusion, item, premise=False
         ):
             for found, premises, marks in self._extend(
                 rule, plan.steps, 0, matched, {}, -1, item, admitted, {}, pending
@@ -834,7 +835,7 @@ class IndexedChart:
         pattern = rule.premises[key[2]].judgment.arguments
         binding: Binding = {}
         if not all(
-            match_index(term, value, binding)
+            match_index(term, value, binding, premise=True)
             for term, value in zip(pattern, item.arguments, strict=True)
         ):
             return
@@ -1058,7 +1059,7 @@ class IndexedChart:
             if trigger >= 0 and step.premise < trigger and candidate == item:
                 continue
             for extended, structural, left in deferred_judgment_matches(
-                self.quotient, premise, candidate, binding
+                self.quotient, premise, candidate, binding, premise=True
             ):
                 waiting = settle_pending((*pending, *left), extended)
                 if waiting is None:

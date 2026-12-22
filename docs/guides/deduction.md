@@ -218,6 +218,17 @@ the facts derive, and an `interpret` declaration folds a certificate into a proo
 clause per rule, with a clause per structural law when the deduction has laws
 ([Interpreting certificates](../reference/qvr/composable-deductions.md#interpreting-certificates)).
 
+A first-order calculus introduces an eigenvariable by moving to a world with one more variable,
+and generalizes it on the way back. The premise `has(N + 1, P, M[Logic.Term.var(N)])` matches the
+formula proved at world `N + 1` and binds `M` to it with every free occurrence of `var(N)` made
+the parameter, so `All(x. M[x])` in the conclusion generalizes exactly that variable. The form
+means that `M` has no free occurrence of `var(N)`, the eigenvariable condition of the
+generalization rule ([Gentzen 1935](https://doi.org/10.1007/BF01201353)): from `q(var 0, var 0)`
+it derives `∀x.q(x, x)` and never `∀x.q(x, var 0)`, though both instantiate to the formula. A
+calculus that means substitution there writes the variable through a rule variable a premise
+binds, `M[T]`, which is computed and compared
+([Terms with bound variables](../reference/qvr/composable-deductions.md#terms-with-bound-variables)).
+
 ## Charts as first-class differentiable values
 
 Running a deduction returns a

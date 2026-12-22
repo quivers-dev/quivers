@@ -98,7 +98,7 @@ def brute_force(rule: Rule, items: Sequence[Item]) -> list[Instance]:
     for chosen in itertools.product(*choices):
         binding: Binding = {}
         if not all(
-            match_index(pattern, value, binding)
+            match_index(pattern, value, binding, premise=True)
             for item, premise in zip(chosen, rule.premises, strict=True)
             for pattern, value in zip(
                 premise.judgment.arguments, item.arguments, strict=True
