@@ -30,6 +30,7 @@ def compile_potential(driver):
             except TensorCompileError as exc:
                 raise TensorCompileError(f"{original}. Residual replay: {exc}") from exc
         driver.families = model.families
+        driver.supports = model.supports
         frame = input_frame(model.roots, model.inputs)
         target = _Entry(frame, driver.imports)
         code = target.body(model.plan)
@@ -37,7 +38,7 @@ def compile_potential(driver):
         driver.origins = target.origins
         return frame, target.result, target.scratch, code, ""
 
-    if spec.mode in ("pathwise", "sample"):
+    if spec.mode in ("pathwise", "sample", "gibbs"):
         raise TensorCompileError("expected a program declaration")
     derivative = spec.mode in ("gradient", "fit", "hmc", "nuts", "svi")
     (kernel,) = prepare(module, [replace(spec, mode="auto")])

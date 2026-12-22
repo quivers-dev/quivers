@@ -210,6 +210,7 @@ export above. The step count defaults to one and cannot exceed `fuel`.
 | `gradient` | `position` | Same, plus `gradient` of the log joint with respect to the sites |
 | `fit` | `position`, positive `rate` | Final position and log joint after fixed-rate gradient ascent |
 | `transition` | `position`, symmetric `proposal`, `uniform` strictly between 0 and 1 | Metropolis decision `accepted`, resulting position and log joint |
+| `gibbs` | `position`, `seed` | Finite-site draws, final position, log joint and seed |
 | `chain` | `position`, positive proposal `scale`, `seed` | Gaussian random-walk Metropolis draws, decisions, final position, log joint and seed |
 | `hmc` | `position`, positive `rate`, `seed` | Hamiltonian proposals with the same return fields as `chain` |
 | `nuts` | `position`, positive initial `rate`, `seed` | As for `chain`, plus `step_size`, `inverse_mass` and per-draw `accept_prob`, `tree_depth`, `leapfrogs` and `diverged` |
@@ -219,6 +220,25 @@ export above. The step count defaults to one and cannot exceed `fuel`.
 | `importance` | `seed` | Program draws, log weights, normalized weights, event counts, starting seeds and final seed |
 | `sample` | `seed`, any conditioned sites | Program value, realized position, log joint and final seed |
 | `pathwise` | `noise` with one base draw per site component | Program value, position, log joint and gradient of the scalar return value with respect to real program arguments |
+
+A program may have both continuous and discrete latent variables. Suppose
+`z` is a Bernoulli draw and `b` is a Normal draw. Export the same program twice
+with `--export 'switches=p:gibbs=1'` and `--export 'coefficients=p:hmc=1'`.
+With both exports bound to the same observations, one sweep is
+
+```javascript
+const z = switches({position: {z: false, b: 0}, seed: 123n})
+const b = coefficients({position: z.position, seed: z.seed, rate: 0.1})
+```
+
+The first call enumerates both values of `z` at the current `b`, scores the
+observations under each and draws from the normalized conditional. The second
+updates `b` at that `z`. Both return the whole position. Each records draws for
+the sites it updates. For plates, Gibbs visits sites in declaration order and
+elements in row-major order. Each Bernoulli element costs two evaluations and
+each Categorical element costs one per category. The total across sweeps must
+fit within `fuel`. Status 23 indicates an undefined conditional. Keep both
+exports in the same coordinates when alternating updates.
 
 For posterior prediction, use `Export("p", mode="sample", condition=("b",))`
 and pass `position.b` from a posterior draw. The program reuses that value and

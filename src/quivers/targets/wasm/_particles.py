@@ -18,7 +18,7 @@ from quivers.targets._laws import Scoring
 from . import _addresses, _stack
 from ._runtime import Machine, addr, copy
 from ._layout import Frame, Leaf, aligned
-from ._kernels import I, broadcast, loop, stride
+from ._kernels import category_draw, I, broadcast, loop, stride
 from ._inference import standard_noise, uniform, positive, real, index
 
 
@@ -187,13 +187,7 @@ class Particle(Machine):
             idx = stride(row, width, "(local.get $j)")
             mass = real(offset(target, idx))
             dst = offset(addr("mail"), I)
-            step = f"""(local.set $acc (f64.add (local.get $acc) {mass}))
-                     (if (i32.eqz (f64.ge (local.get $acc) (f64.const 0))) (then (return (i32.const 15))))
-                     (if (f64.lt (local.get $total) (local.get $acc))
-                        (then (i64.store {dst} (i64.extend_i32_u (local.get $j))) (br $selected)))"""
-            draw = f"""(local.set $total {uniform()})(local.set $acc (f64.const 0))
-                (i64.store {dst} (i64.const {width - 1}))
-                (block $selected {loop("j", width, step)})"""
+            draw = category_draw(width, mass, dst, uniform())
             return (
                 code
                 + loop(

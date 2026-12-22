@@ -8,7 +8,7 @@ from pathlib import Path
 from quivers._atomic import atomic_output
 
 
-ITERATIVE = ("chain", "fit", "hmc", "nuts", "svi", "search", "importance")
+ITERATIVE = ("chain", "fit", "hmc", "nuts", "svi", "search", "importance", "gibbs")
 
 
 @dataclass(frozen=True, slots=True)

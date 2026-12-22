@@ -31,7 +31,7 @@ def standard_noise(family, imports):
     """Emit the same parameter-free draw for tracing and posterior prediction."""
     u = uniform()
     before = ""
-    if family == "Uniform":
+    if family in ("Uniform", "Categorical", "Bernoulli"):
         return before, u
     if family == "Exponential":
         imports.add("log")
@@ -103,6 +103,7 @@ class Driver:
         self.origins: list[str] = []
         self.events: list[dict] = []
         self.families: dict[str, str] = {}
+        self.supports: dict[str, int] = {}
 
     def build(self):
         from ._module import function
@@ -130,15 +131,33 @@ class Driver:
         position = [
             (x.path, _Expr("parameter", x.shape))
             for x in frame.leaves
-            if x.path[0] == "position"
+            if x.path[0] == "position" and x.kind == "real"
         ]
-        data = [(x.path, x) for x in frame.leaves if x.path[0] != "position"]
-        if mode != "sample":
+        data = [
+            (x.path, x)
+            for x in frame.leaves
+            if x.path[0] != "position" or x.kind != "real"
+        ]
+        if mode == "gibbs":
+            from . import _gibbs
+
+            data = [(x.path, x) for x in frame.leaves]
+            output.extend((x.path, x) for x in frame.leaves if x.path[0] == "position")
+            output.extend(_gibbs.outputs(frame, steps))
+            output.append((("log_joint",), scalar))
+        elif mode != "sample":
+            if not position:
+                raise TensorCompileError("no continuous sites")
             data.extend(position)
             output.extend(position)
+            output.extend(
+                (x.path, x)
+                for x in frame.leaves
+                if x.path[0] == "position" and x.kind != "real"
+            )
             output.append((("log_joint",), scalar))
-        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi"):
-            if mode != "sample":
+        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi", "gibbs"):
+            if mode not in ("sample", "gibbs"):
                 self.imports.update(("log", "cos"))
             settings.append((("seed",), seed))
             output.append((("seed",), seed))
@@ -206,12 +225,17 @@ class Driver:
           (local.set $score {real(ret["log_joint",])})
           (if (f64.ne (local.get $score) (local.get $score)) (then (return (i32.const 12))))
         """
-        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi"):
+        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi", "gibbs"):
             code += f"""
              (local.set $seed (i64.load {src["seed",]}))
              (if (i64.ge_u (i64.sub (local.get $seed) (i64.const 1)) (i64.const 2147483646))
                  (then (return (i32.const 13))))"""
-        if mode == "sample":
+        if mode == "gibbs":
+            from . import _gibbs
+
+            scan, scratch = _gibbs.sweep(self, frame, staged, args, evaluate, scratch)
+            code += scan
+        elif mode == "sample":
             for k, v in position:
                 if k[1] not in self.spec.condition:
                     before, z = standard_noise(self.families[k[1]], self.imports)
@@ -225,6 +249,11 @@ class Driver:
             )
         else:
             code += evaluate
+            code += "".join(
+                copy(staged[x.path], args[x.path], x.size)
+                for x in frame.leaves
+                if x.path[0] == "position" and x.kind != "real"
+            )
             code += "(local.set $previous (local.get $score))"
             code += "".join(
                 copy(staged[k], args[k], 8 * prod(v.shape)) for k, v in position
@@ -369,7 +398,7 @@ class Driver:
                         )
                 code += loop("i", steps, step)
             code += f"(f64.store {staged['log_joint',]} (local.get $previous))"
-        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi"):
+        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi", "gibbs"):
             code += f"(i64.store {staged['seed',]} (local.get $seed))"
         code += copy(addr("out"), addr("tmp"), answers.size)
         return inputs, answers, scratch, code

@@ -10,6 +10,8 @@ from quivers.qiec.elimination import free_locals
 from quivers.qiec._tensor_plan import TensorCompileError, build_plan
 from quivers.qiec._tensor_records import flatten_inputs, _Split
 from quivers.qiec.types import REAL
+from quivers.qiec.canonical import tensor_shape
+from quivers.qiec.tensor_kernels import tensor
 from quivers.targets._laws import Scoring
 from quivers.targets._posterior import (
     check_sites,
@@ -32,14 +34,17 @@ class Replay(Machine):
         draw = pathwise or spec.mode == "sample"
         sites = {}
         self.draws = {}
+        self.supports = {}
         self.requests_by_bind = {}
         current = body
         while isinstance(current, t.Bind):
             if isinstance(current.first, t.Perform):
                 r = current.first.request
                 if r.instance == entry.random_instance and r.operation == RANDOM_SAMPLE:
-                    site, _ = r.arguments
-                    sample_shape(current.binder, site, sites)
+                    site, distribution = r.arguments
+                    sample_shape(
+                        current.binder, site, sites, spec, distribution, self.supports
+                    )
                     sites[site.label] = current.binder
                     self.requests_by_bind[id(current)] = (
                         True,
@@ -59,20 +64,33 @@ class Replay(Machine):
         if pathwise and ty != REAL:
             raise TensorCompileError("pathwise requires a scalar Real objective")
         prefix = "noise" if pathwise else "position"
+        self.coordinates = {}
+        for label, binder in sites.items():
+            coordinate = binder
+            if (
+                spec.mode == "sample"
+                and label in self.supports
+                and label not in spec.condition
+            ):
+                axes = tensor_shape(binder.type)
+                coordinate = t.Local(
+                    name=f"$uniform_{label}", type=tensor(REAL, axes[1] if axes else ())
+                )
+            self.coordinates[binder] = coordinate
         args = [((p.name,), p) for p in ps] + [
-            ((prefix, k), v) for k, v in sites.items()
+            ((prefix, k), self.coordinates[v]) for k, v in sites.items()
         ]
         leaves = []
         size = 0
         for key, p in args:
-            layout = shape(p.type)
+            layout = shape(p.type, spec.string_bytes)
             leaves.extend(
                 replace(x, path=(*key, *x.path), offset=size + x.offset)
                 for x in layout.leaves
             )
             size = aligned(size + layout.size)
         frame = Frame(tuple(leaves), size)
-        value = shape(ty)
+        value = shape(ty, spec.string_bytes)
         fields = [replace(x, path=("value", *x.path)) for x in value.leaves]
         fields.append(
             replace(shape(REAL).leaves[0], path=("log_joint",), offset=value.size)
@@ -95,12 +113,13 @@ class Replay(Machine):
             self.differentiate(
                 frame, result, True, objective="value" if pathwise else "log_joint"
             )
-        for p in ps:
-            env[p] = self.reserve(self.width(p.type))
+        for _, p in args:
+            if p not in env:
+                env[p] = self.reserve(self.width(p.type))
         init = ""
         off = 0
         for key, p in args:
-            layout = shape(p.type)
+            layout = shape(p.type, spec.string_bytes)
             init += copy(addr("regs", env[p]), addr("in", off), layout.size)
             if self.tape is not None:
                 self.tape.bind(p.name, layout, env[p], bank="regs", prefix=key)
@@ -131,7 +150,7 @@ class Replay(Machine):
         r = c.first.request
         params = list(free_locals(c.first))
         if sample:
-            params.append(c.binder)
+            params.append(self.coordinates[c.binder])
         if have_score:
             params.append(self.score)
         roots, inputs, _, _ = flatten_inputs(tuple(params), scalar_reals=True)
@@ -148,7 +167,7 @@ class Replay(Machine):
             site, d = r.arguments
             parameters = lower.parameters(d, roots)
             self.draws[site.label] = d.name
-            value = roots[c.binder]
+            value = roots[self.coordinates[c.binder]]
             draw, weight = score_site(lower, self.spec, site, d, parameters, value)
             if draw is not value:
                 code = emit(draw, c.binder)
@@ -165,6 +184,7 @@ def replay(driver):
     machine = Replay(wrapped, driver.spec, driver.symbol + "_replay", driver.imports)
     frame, result, space, code = machine.program(entry, ps, body, ty)
     driver.families = machine.draws
+    driver.supports = machine.supports
     driver.origins = machine.origins
     driver.helpers.extend(machine.helpers)
     return frame, result, space, code, machine.locals

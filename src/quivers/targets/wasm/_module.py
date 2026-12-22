@@ -46,6 +46,7 @@ STATUS = {
     20: "invalid UTF-8 or string capacity exceeded",
     21: "invalid scalar argument or integer overflow",
     22: "argument outside real domain",
+    23: "no finite Gibbs conditional",
 }
 
 
@@ -272,6 +273,7 @@ def compile_wasm(
                 spec.mode
                 not in (
                     "joint",
+                    "gibbs",
                     "gradient",
                     "fit",
                     "chain",

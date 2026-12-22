@@ -39,6 +39,7 @@ class Posterior:
     inputs: tuple[_Expr, ...]
     plan: TensorPlan
     families: dict[str, str]
+    supports: dict[str, int]
 
 
 def posterior(module: QiecModule, spec: Export) -> Posterior:
@@ -109,6 +110,7 @@ def program_body(module: QiecModule, spec: Export):
     reserved = {
         "pathwise": {"noise"},
         "sample": {"seed"},
+        "gibbs": {"seed"},
         "transition": {"uniform", "proposal"},
         "fit": {"rate"},
         "chain": {"seed", "scale"},
@@ -122,14 +124,30 @@ def program_body(module: QiecModule, spec: Export):
     return wrapped, entry, ps, body, result
 
 
-def sample_shape(binder, site, sites):
+def sample_shape(binder, site, sites, spec, distribution, supports):
     """Validate the replay key and return its static dimensions."""
-    if (
-        not isinstance(site, t.SiteValue)
-        or site.label in sites
-        or number_kind(binder.type) != "real"
-    ):
-        raise TensorCompileError("expected distinct real sites")
+    if not isinstance(site, t.SiteValue) or site.label in sites:
+        raise TensorCompileError("expected distinct sample labels")
+    kind = number_kind(binder.type)
+    if kind != "real":
+        if not isinstance(
+            distribution, t.DistributionValue
+        ) or distribution.name not in ("Bernoulli", "Categorical"):
+            raise TensorCompileError("unsupported discrete sample site")
+        if spec.mode == "pathwise":
+            raise TensorCompileError("discrete sites have no pathwise derivative")
+        if distribution.name == "Bernoulli" and kind == "truth":
+            supports[site.label] = 2
+        elif distribution.name == "Categorical" and kind == "integer":
+            from quivers.qiec.loops import _value_type
+
+            ty = _value_type(distribution.arguments[0][1])
+            axes = static_shape(ty) if ty is not None else None
+            if not axes or axes[-1] < 1:
+                raise TensorCompileError("expected a concrete category dimension")
+            supports[site.label] = axes[-1]
+        else:
+            raise TensorCompileError("discrete sample type mismatch")
     dims = static_shape(binder.type)
     if dims is None or any(d <= 0 for d in dims):
         raise TensorCompileError("expected a concrete sample plate")
@@ -144,6 +162,17 @@ def draw_value(spec, site, distribution, parameters, param):
     name = distribution.name
     if name not in FAMILIES or distribution.family != FAMILIES[name].id:
         raise TensorCompileError("use trace for a declared sampler")
+    if name == "Bernoulli":
+        if "logits" in parameters:
+            eta = parameters["logits"]
+            return _op("gt_real", eta, _Expr("log_odds", param.shape, (param,)))
+        return _op("gt_real", parameters["probs"], param)
+    if name == "Categorical":
+        return _Expr(
+            "category_draw",
+            param.shape,
+            (Scoring.categorical(parameters, False), param),
+        )
     if name == "Uniform":
         width = _op("sub_real", parameters["high"], parameters["low"])
         return _add(parameters["low"], _mul(width, param))
@@ -166,7 +195,7 @@ def score_site(lower, spec, site, d, params, x):
         value = draw_value(spec, site, d, params, x)
         return value, lower.density(d, params, value, x.shape)
     family = FAMILIES[d.name]
-    if family.support == "real":
+    if family.support == "real" or family.discrete:
         return x, lower.density(d, params, x, x.shape)
     from torch.distributions import constraints, transforms
     from quivers.inference.registry import _site_bijector
@@ -212,6 +241,7 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
     lower = Scoring(wrapped)
     sites = {}
     families = {}
+    supports = {}
     draws = {}
     score = _literal(0.0)
 
@@ -226,8 +256,15 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         if r.instance == entry.random_instance and r.operation == RANDOM_SAMPLE:
             site, distribution = r.arguments
             parameters = lower.parameters(distribution, env)
-            dims = sample_shape(binder, site, sites)
-            param = _Expr("parameter", dims)
+            dims = sample_shape(binder, site, sites, spec, distribution, supports)
+            kind = number_kind(binder.type)
+            if spec.mode == "sample" and site.label not in spec.condition:
+                kind = "real"
+            if kind not in ("real", "integer", "truth"):
+                raise TensorCompileError("unsupported site")
+            param = _Expr(
+                "parameter" if dims or kind == "real" else "metadata", dims, kind=kind
+            )
             sites[site.label] = param
             families[site.label] = distribution.name
             value, weight = score_site(
@@ -263,10 +300,14 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
             raise TensorCompileError("no real argument to differentiate")
         fields["gradient"] = _record(_gradient(result, params))
     if spec.mode in ("gradient", "fit", "hmc", "nuts", "svi"):
-        fields["gradient"] = _record(_gradient(score, sites))
+        continuous = {k: v for k, v in sites.items() if v.kind == "real"}
+        if not continuous:
+            raise TensorCompileError("no continuous sites")
+        fields["gradient"] = _record(_gradient(score, continuous))
     return Posterior(
         roots,
         inputs,
         build_plan(inputs, _record(fields), strict=tuple(lower.strict)),
         families,
+        supports,
     )

@@ -64,6 +64,18 @@ def loop(var: str, count: int, body: str) -> str:
       (br_if 0 (i32.lt_u (local.tee ${var} (i32.add (local.get ${var}) (i32.const 1))) (i32.const {count}))))"""
 
 
+def category_draw(width, mass, dst, uniform_value):
+    """Invert a checked row of probabilities with one uniform draw."""
+    step = f"""(local.set $acc (f64.add (local.get $acc) {mass}))
+             (if (i32.eqz (f64.ge (local.get $acc) (f64.const 0))) (then (return (i32.const 15))))
+             (if (f64.lt (local.get $total) (local.get $acc))
+                (then (i64.store {dst} (i64.extend_i32_u (local.get $j))) (br $selected)))"""
+    draw = f"""(local.set $total {uniform_value})(local.set $acc (f64.const 0))
+        (i64.store {dst} (i64.const {width - 1}))
+        (block $selected {loop("j", width, step)})"""
+    return draw
+
+
 def stride(index: str, width: int, col: str = "") -> str:
     """Compute a linear offset from an outer and inner index.
 
@@ -244,6 +256,19 @@ class Region:
         at = self.get
         if op == "range":
             value = f"(i64.extend_i32_u {I})"
+        elif op == "category_draw":
+            width = shape[-1]
+            row = broadcast(I, x.shape, shape[:-1])
+            mass = at(a, stride(row, width, J))
+            return loop(
+                "i",
+                prod(x.shape),
+                category_draw(width, mass, self.pointer(n, I), at(args[1])),
+            )
+        elif op == "log_odds":
+            self.imports.add("log")
+            p = at(a)
+            value = f"(call $log (f64.div {p} (f64.sub (f64.const 1) {p})))"
         elif op == "gather":
             index = at(args[1], "(i32.const 0)")
             check = fail(f"(i64.ge_u {index} (i64.const {shape[0]}))", self.base + n, 3)

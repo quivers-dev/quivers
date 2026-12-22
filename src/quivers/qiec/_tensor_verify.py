@@ -31,7 +31,7 @@ def infer(
     tuple
         Element kind and host residence.
     """
-    if op == "range":
+    if op in ("range", "category_draw"):
         return "integer", False
     if op == "literal":
         return (
@@ -233,6 +233,12 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             return i.shape
         case "gather", (a, i) if a.shape and i.kind == "integer" and not i.shape:
             return a.shape[1:]
+        case "category_draw", (a, b) if (
+            real and a.shape and _broadcast(a.shape[:-1], b.shape) == b.shape
+        ):
+            return b.shape
+        case "log_odds", (a,) if real:
+            return a.shape
         case "bernoulli_log_prob", (a, b) if kinds == ("truth", "real"):
             return _broadcast(a.shape, b.shape)
         case (("positive_log" | "abs" | "log_weights"), (a,)) if real:
