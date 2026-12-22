@@ -128,6 +128,11 @@ WITHOUT_EXAMPLES: dict[str, dict[str, str]] = {
         "permutations",
         "sign_flips",
     ),
+    "std.weights": {
+        "weigh": "a handler is installed by a computation's `handle`, which an "
+        "example step cannot write; tests/stdlib/test_std_weights.py checks its "
+        "answers",
+    },
     "std.syntax.lambda": {
         "LambdaNotation": "a notation changes how terms print, which the "
         "example 'printing through the notation' of Lambda shows",

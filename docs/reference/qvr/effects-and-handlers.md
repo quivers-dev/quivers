@@ -489,6 +489,43 @@ A downstream module adds a readout by exporting another handler for `D.Readout`;
 module is not edited. A module can install a handler only for an instance it can name, so code
 cannot intercept another module's instance that module does not export.
 
+## Reading a computation's weight
+
+The standard library module [`std.weights`](../stdlib/weights.qvr.md) exports
+[`weigh`](../stdlib/weights.qvr.md#weigh-handler), an authored handler of the
+[prelude interface](#prelude-interfaces) `Score`. Installed on a `score` instance, it runs the
+computation and answers its value paired with the sum of the log weights it added, a `LogWeight`
+that is zero when it added none. A module imports and installs it as it would any exported handler:
+
+<!-- compile: qiec -->
+```qvr
+import std.weights as weights
+
+object Trial : FinSet 1
+
+program mixture : Trial -> Trial
+    let probs = [0.25, 0.75]
+    marginalize k <- Categorical(probs=probs)
+        let center = 2.0 * real(k)
+        observe y <- Normal(loc=center, scale=1.0)
+    return y
+
+define evidence(y : Real) : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        mixture(y)
+```
+
+The [`marginalize`](probabilistic-programs.md#exact-marginalization) block adds the log marginal of
+its observation to the `score` instance, and `weigh` sums what reaches it, so `evidence(0.3)`
+answers `0.3` with $\log(0.25\,\mathcal{N}(0.3; 0, 1) + 0.75\,\mathcal{N}(0.3; 2, 1)) \approx
+-1.7965$, where $\mathcal{N}(y; m, s)$ is the Normal density at $y$ with mean $m$ and standard
+deviation $s$. An `observe` step adds its log density in the same way. The weight has the type that
+`Score.add` takes, so a caller can add it to its own score with `perform score.add(w)`.
+
+A finite draw is summed out exactly by a `marginalize` block, not by an authored handler: a clause
+for `Random.sample` receives its law as a `Sampleable[a]` for an arbitrary type `a`, and no
+operation enumerates the support of such a law, so the clause has no values to resume with.
+
 ## Laws as local theories
 
 An `effect_law` without `handlers` is a *local theory* of its instance [@luksic2020local]: it states
