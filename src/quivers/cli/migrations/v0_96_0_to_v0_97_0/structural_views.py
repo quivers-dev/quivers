@@ -7,7 +7,7 @@ theory's sorts to ``Item`` and its operations to item templates, and an
 view beside the signature it maps into. The deduction is then taken modulo
 the equations of the view's theory.
 
-At v0.91.0 the checker refused both forms. A view's codomain had to be a
+At v0.96.0 the checker refused both forms. A view's codomain had to be a
 theory declared before it, so ``view v : T -> Sig`` with a deduction
 signature ``Sig`` was refused with "'Sig' is not a theory declared before
 this point", and ``extends v`` was refused because ``v`` names no deduction

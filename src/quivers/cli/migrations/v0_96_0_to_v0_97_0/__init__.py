@@ -9,6 +9,24 @@ are unchanged. No source spells the old result, so the hop rewrites
 nothing; a program that compensated for the old weakening by lowering its
 value must drop that step. A search of the repository corpus and the
 package workspaces found no call at a nonzero index.
+
+Two engine fixes change what a released deduction derives, with no rewrite
+either, since the released engines disagreed with each other and no source
+chose between them. Goal-directed search, the agenda and the certificate
+checker read an argument of an ``index`` sort as a de Bruijn reference, as
+the closure and the generated term operations did, so shifting under a
+binder renumbers it. And an instantiation ``P[t]`` whose body names the
+parameter other than as a variable of its sort is ill-sorted and has no
+instance, where the closure kept the occurrence and search replaced it. A
+released deduction whose items hold an index-sorted argument under a
+binder, or instantiate a body that names its parameter that way, may derive
+different items in those engines; every engine now derives what the
+closure did. A search of the repository corpus, its fenced documentation
+blocks and test sources, and the package workspaces found no syntax with an
+``index`` sort, so no released deduction holds such an argument.
+
+Every other change of the release is a feature of this package, each
+module stating its probe or its rewrite and refusal.
 """
 
 from quivers.cli.migrations._features import discover_features, migrate_with

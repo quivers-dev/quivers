@@ -13,9 +13,10 @@ fact list and the queries over it, which no released source could name
 through a parameter, and an atom of ``S`` named as one of them keeps its
 name, the member being withheld. A search of the repository corpus, its
 fenced documentation blocks and test sources, and the package workspaces
-found no bracket after ``Deduction``, and atoms named as a provided member
-only as ``W``, in deductions and in deduction signatures no bound names. The probes pin a parameter and a functor parameter bounded
-by ``Deduction extends S`` and an unbounded ``Deduction`` parameter, the
+found no bracket after ``Deduction``. It found atoms named as a provided
+member only as ``W``, in deductions and in deduction signatures no bound
+names. The probes pin a parameter and a functor parameter bounded by
+``Deduction extends S`` and an unbounded ``Deduction`` parameter, the
 released forms the new one extends.
 """
 
