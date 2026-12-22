@@ -141,6 +141,7 @@ from the declaration:
 | `Σ.S.subst.V(t, index, value)` | substitute `value` of sort `V`, a term of the context without the variable `index`, for that variable, weakening `value` past each binder it crosses and lowering the indices above `index` |
 | `Σ.S.instantiate.V(t, value)` | substitute for the innermost variable of a scope body |
 | `Σ.S.occurs(t, index)` | whether the variable `index` is free in `t` |
+| `Σ.S.clashes.V(t, index)` | whether the variable `index` is free in `t` other than as a variable of sort `V`, as a variable of another sort or at an index argument, so that substituting a term of `V` for it leaves an ill-sorted term; generated when a term of `S` can hold such an occurrence |
 | `Σ.S.eq(a, b)` | alpha-equality, which is structural equality on de Bruijn terms |
 | `Σ.S.ord(a, b)` | a total order agreeing with `eq`, as `-1`, `0`, or `1` |
 | `Σ.S.hash(t)` | a hash agreeing with `eq` |
