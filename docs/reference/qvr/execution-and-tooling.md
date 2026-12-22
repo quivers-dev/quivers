@@ -161,6 +161,16 @@ module under that name, so every hash an experiment record or lockfile holds is 
 lowering is kept in the project cache under the program's sources, the tables it reads, and the
 engine, with no module name in the key.
 
+Every command that checks a program, `qvr check` and `qvr test` among them, keeps the program's
+checked lowering, the checked QIEC module with the source companions a compiler reads beside it, for
+the command and in the project cache. The key is the text of the flat program, which holds every
+module it imports, with the names it is lowered under, the bytes of every table a relation reads,
+and the engine identity, which covers the version and sources of Quivers, its grammar, its
+numerical backends, and the platform. Two compilers of one program in a command lower it once, and
+a later command on an unchanged program reads the lowering instead of lowering again. A lowering is
+kept only after the kernel recheck of its module passed, and never for a module with typed holes,
+whose goals are reported from that recheck. `--no-cache` keeps lowerings for the command only.
+
 A kept module is stored as a Python pickle, which runs code when it is read, so each entry is
 signed with a key kept in the user's own configuration directory (`$XDG_CONFIG_HOME/quivers/cache-key`,
 by default `~/.config/quivers/cache-key`, made on first use and readable by its owner alone). An
