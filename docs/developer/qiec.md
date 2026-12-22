@@ -365,8 +365,9 @@ place and the shots of an unrestricted clause never share one.
 
 The machine enforces resumption grades when it runs a handler clause. A grade `0` clause cannot
 resume, an affine clause resumes at most once, and a linear clause resumes exactly once. An
-unrestricted clause may resume several times only when the captured context is declared
-duplicable. Each unrestricted shot appends its ordinal to the request address. Linear and affine
+unrestricted clause may resume several times only when the captured context is duplicable. A
+scalar or a tensor is, since the machine never mutates one; a tuple, a constructor value, a record
+or a variant is when its parts are; any other value is only when a provider marked it duplicable. Each unrestricted shot appends its ordinal to the request address. Linear and affine
 resumptions retain the surrounding shot path.
 
 A direct effect in a linear clause also records the site of the request that entered the clause.
