@@ -27,7 +27,11 @@ from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.dsl.meta.provenance import GeneratedDeclaration, MetaProvenance
 from quivers.dsl.qiec_lowering import CheckedQvrQiec
 from quivers.qiec.module import QiecModule
-from quivers.qiec.serialization import SerializationError, dumps, loads
+from quivers.qiec.serialization import (
+    SerializationError,
+    from_shared_data,
+    to_shared_data,
+)
 from quivers.qiec.content_hash import CoreJson, content_digest, tagged_digest
 
 LOWERING_TAG = "checked-lowering"
@@ -182,7 +186,7 @@ def lowering_key(
     return tagged_digest(LOWERING_TAG, form)
 
 
-LOWERING_FORMAT = "checked-lowering/v1"
+LOWERING_FORMAT = "checked-lowering/v2"
 """The layout of a stored lowering; a payload of another layout is rebuilt."""
 
 
@@ -190,7 +194,8 @@ def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
     """The data-only stored form of a checked lowering.
 
     The checked module and its interpretation bindings are written as one
-    canonical QIEC document (`quivers.qiec.serialization.dumps`), and the
+    QIEC node table (`quivers.qiec.serialization.to_shared_data`), which
+    writes each distinct subterm once, and the
     declarations the meta phase generated as the JSON of their surface
     statements and provenance. The whole form is read back once and
     compared with the lowering before it is handed out, which confirms the
@@ -216,7 +221,7 @@ def encode_lowering(lowering: CheckedQvrQiec) -> bytes:
     payload = json.dumps(
         {
             "format": LOWERING_FORMAT,
-            "core": dumps(
+            "core": to_shared_data(
                 (
                     lowering.module,
                     lowering.closed_interpretations,
@@ -266,7 +271,7 @@ def decode_lowering(payload: bytes) -> CheckedQvrQiec:
         data = json.loads(payload)
         if data["format"] != LOWERING_FORMAT:
             raise SerializationError(f"a stored lowering of layout {data['format']!r}")
-        core = loads(data["core"])
+        core = from_shared_data(data["core"])
         if not isinstance(core, tuple) or len(core) != 3:
             raise SerializationError("a stored lowering's core is not its three parts")
         module, closed, packed = core

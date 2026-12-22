@@ -170,7 +170,8 @@ numerical backends, and the platform. Two compilers of one program in a command 
 a later command on an unchanged program reads the lowering instead of lowering again. A lowering is
 kept only after the kernel recheck of its module passed, and never for a module with typed holes,
 whose goals are reported from that recheck. It is stored as data: the checked module and its
-interpretation bindings as one canonical QIEC document, and the declarations the meta phase
+interpretation bindings as one table of QIEC nodes, in which each distinct subterm is written once
+and referred to by its index, and the declarations the meta phase
 generated as the JSON of their statements, so reading an entry decodes data and runs no code; the
 store checks each entry's digest on every read, and an entry that does not decode is removed and
 lowered again. `--no-cache` keeps lowerings for the command only.
