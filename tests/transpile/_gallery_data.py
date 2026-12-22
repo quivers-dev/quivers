@@ -788,7 +788,9 @@ def load_gallery_data(source_qvr: Path) -> GalleryDataset | None:
     }
     try:
         exec(compile(snippet, str(md), "exec"), ns)
-    except Exception:
+    except Exception as exc:
+        if os.environ.get("QVR_GALLERY_DIAGNOSTICS"):
+            print(f"{md}: {type(exc).__name__}: {exc}")
         return None
 
     observations = ns.get("observations")

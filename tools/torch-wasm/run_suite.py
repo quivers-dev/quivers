@@ -20,6 +20,7 @@ os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 # tests/transpile/conftest.py otherwise provisions all Docker images even
 # for parser-only tests. Probes still fail when their runtime is absent.
 os.environ["QUIVERS_SKIP_DOCKER"] = "1"
+os.environ["QVR_GALLERY_DIAGNOSTICS"] = "1"
 sys.dont_write_bytecode = True
 import pytest  # noqa: E402  # pytest is in the unpacked test dependencies.
 

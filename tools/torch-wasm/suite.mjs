@@ -21,8 +21,12 @@ function measureTarget(request) {
   return new Promise((ok, fail) => {
     const child = execFile("python", ["-I", driver], {maxBuffer: 16 * 1024 * 1024},
       (error, stdout, stderr) => {
-        if (error) fail(Error(stderr.slice(-2048) || error.message));
-        else ok(stdout);
+        if (error) {
+          // Keep the initializer's error even when a long native backtrace
+          // or the Python driver follows it. Escape newlines in worker logs.
+          console.error("Reference tool failed", JSON.stringify(stderr.slice(0, 8192)));
+          fail(Error(stderr.slice(0, 1200) || error.message));
+        } else ok(stdout);
       });
     child.stdin.on("error", fail);
     child.stdin.end(request);
