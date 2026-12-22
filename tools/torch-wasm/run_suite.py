@@ -22,6 +22,19 @@ def event(*record):
 
 
 class Results:
+    def __init__(self, selected):
+        self.selected = None if selected is None else set(selected)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        if self.selected is None:
+            return
+        kept, dropped = [], []
+        for item in items:
+            (kept if item.nodeid in self.selected else dropped).append(item)
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
+
     def pytest_collectstart(self, collector):
         if isinstance(collector, pytest.Module):
             event("file", collector.nodeid)
@@ -64,7 +77,8 @@ def run(args):
 
     # This CPython build runs on one worker thread.
     tqdm.monitor_interval = 0
-    options = json.loads(args)
+    request = json.loads(args)
+    options = request["args"]
     status = int(
         pytest.main(
             [
@@ -75,7 +89,7 @@ def run(args):
                 *([] if "no:terminal" in options else ["-q", "--tb=short"]),
                 *options,
             ],
-            plugins=[Results()],
+            plugins=[Results(request["selected"])],
         )
     )
     event("exit", status)

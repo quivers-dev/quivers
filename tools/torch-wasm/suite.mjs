@@ -6,6 +6,8 @@ const {chromium} = require("playwright");
 const [build, suite, ...args] = process.argv.slice(2);
 if (!build || !suite) throw Error("Usage: node suite.mjs BUILD SUITE [pytest arguments]");
 if (!args.length) args.push("--runslow", "tests");
+const selection = process.env.QVR_WASM_SELECTION;
+const selected = selection ? JSON.parse(await readFile(selection, "utf8")) : null;
 const origin = "http://127.0.0.1:8075";
 const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 const worker = `
@@ -116,7 +118,7 @@ try {
         w.onmessage = ({data}) => (data.error ? fail(Error(data.error)) : ok(data.code));
         w.postMessage(args);
       }),
-    args,
+    {args, selected},
   );
 } finally {
   await browser.close();

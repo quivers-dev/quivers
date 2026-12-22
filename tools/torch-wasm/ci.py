@@ -1,0 +1,199 @@
+"""Use the native verification assignments for isolated offline Chromium runs."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from collections import defaultdict
+
+from report import compare
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+from tools.verification import Suite, test_file  # noqa: E402
+
+
+def plan(destination: Path) -> None:
+    """Collect native tests with their actual markers, including slow tests."""
+    import pytest
+
+    suite = Suite.load()
+    jobs: dict[str, list[str]] = defaultdict(list)
+
+    class Inventory:
+        def pytest_collectreport(self, report):
+            if report.failed or report.skipped:
+                print(report.longrepr, file=sys.stderr)
+
+        def pytest_collection_finish(self, session):
+            for item in session.items:
+                markers = frozenset(m.name for m in item.iter_markers())
+                jobs[suite.owner(item.nodeid, markers)].append(item.nodeid)
+
+    rc = pytest.main(
+        ["tests", "--runslow", "--collect-only", "-p", "no:terminal"],
+        plugins=[Inventory()],
+    )
+    nodes = [n for group in jobs.values() for n in group]
+    if rc or not nodes or len(set(nodes)) != len(nodes):
+        raise SystemExit(f"Invalid native collection ({rc}, {len(nodes)} tests)")
+    destination.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "jobs": dict(sorted(jobs.items())),
+        "skips": suite.patterns("skips", "reasons"),
+    }
+    (destination / "plan.json").write_text(json.dumps(manifest))
+    matrix = [{"index": 0, "name": "collection"}] + [
+        {"index": i, "name": name} for i, name in enumerate(sorted(jobs), 1)
+    ]
+    print(f"{len(nodes)} native tests in {len(jobs)} jobs")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        print("matrix=" + json.dumps(matrix), file=output)
+
+
+def batches(nodes):
+    """Keep files together and periodically retire the worker's linear memory."""
+    groups = defaultdict(list)
+    for node in nodes:
+        groups[test_file(node)].append(node)
+    batch = []
+    for group in groups.values():
+        if batch and len(batch) + len(group) > 1800:
+            yield batch
+            batch = []
+        batch.extend(group)
+    if batch:
+        yield batch
+
+
+def run(bundle: Path, results: Path, index: int) -> None:
+    """Keep partial results when one worker fails or exhausts its time budget."""
+    plan = json.loads((bundle / "plan.json").read_bytes())
+    jobs = plan["jobs"]
+    collect = index == 0
+    if collect:
+        name = "collection"
+        nodes = [n for group in jobs.values() for n in group]
+    else:
+        name = list(jobs)[index - 1]
+        nodes = jobs[name]
+    results.mkdir(parents=True, exist_ok=True)
+    for i, batch in enumerate([nodes] if collect else batches(nodes)):
+        log = results / f"{index}-{i}.log"
+        cmd = [
+            "node",
+            HERE / "suite.mjs",
+            bundle / "runtime",
+            bundle / "suite",
+            "--runslow",
+            "-p",
+            "no:terminal",
+        ]
+        env = os.environ.copy()
+        if collect:
+            cmd.extend(["--collect-only", "tests"])
+        else:
+            selection = results / "selection.json"
+            selection.write_text(json.dumps(batch))
+            env["QVR_WASM_SELECTION"] = str(selection)
+            cmd.extend(sorted({test_file(n) for n in batch}))
+        print(f"{name}, batch {i + 1}, {len(batch)} tests", flush=True)
+        with log.open("w") as output:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    env=env,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    timeout=5400,
+                    check=False,
+                )
+                status = proc.returncode
+            except subprocess.TimeoutExpired:
+                status = 124
+        report = compare(set(batch), log)
+        report.update(job=index, status=status)
+        log.with_suffix(".json").write_text(json.dumps(report))
+        print(
+            f"Exit {status}, {len(report['passed'])} passed, "
+            f"{len(report['failures'])} failed, {len(report['skipped'])} skipped",
+            flush=True,
+        )
+        if report["exit"] is None:
+            print(log.read_text()[-1500:])
+    if not collect:
+        selection.unlink()
+
+
+def summarize(plan_path: Path, results: Path) -> bool:
+    """Check each job and its expected IDs independently of the matrix status."""
+    plan = json.loads(plan_path.read_bytes())
+    jobs = list(plan["jobs"].items())
+    all_nodes = {n for _, nodes in jobs for n in nodes}
+    reports = defaultdict(list)
+    for file in results.glob("*-*.json"):
+        report = json.loads(file.read_bytes())
+        reports[report["job"]].append(report)
+    success = True
+    lines = [
+        "| Job | Expected | Passed | Failed | Skipped | Unresolved | Complete |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for index, (name, nodes) in enumerate([("collection", all_nodes), *jobs]):
+        parts = reports[index]
+        passed, failed, skipped = set(), set(), set()
+        ok = bool(parts)
+        for part in parts:
+            ok &= (
+                part["complete_collection_log"]
+                and part["status"] == part["exit"] == 0
+                and not any(
+                    part[k]
+                    for k in (
+                        "collection_issues",
+                        "missing",
+                        "browser_only",
+                        "interrupted",
+                        "failures",
+                    )
+                )
+            )
+            if index == 0:
+                ok &= part["browser"] == len(all_nodes)
+                continue
+            ok &= not part["unstarted"]
+            ids = [*part["passed"], *part["failures"], *part["skipped"]]
+            ok &= len(set(ids)) == len(ids) and not (
+                set(ids) & (passed | failed | skipped)
+            )
+            passed.update(part["passed"])
+            failed.update(part["failures"])
+            skipped.update(part["skipped"])
+            for _, reason in part["skipped"].values():
+                ok &= any(s in reason for s in plan["skips"])
+        unresolved = set(nodes) - passed - failed - skipped
+        if index:
+            ok &= passed | failed | skipped == set(nodes)
+        success &= ok
+        pending = len(unresolved) if index else "—"
+        lines.append(
+            f"| {name} | {len(nodes)} | {len(passed)} | {len(failed)} | "
+            f"{len(skipped)} | {pending} | {'yes' if ok else 'no'} |"
+        )
+    print("\n".join(lines))
+    return success
+
+
+if __name__ == "__main__":
+    command, *args = sys.argv[1:]
+    if command == "plan":
+        plan(Path(args[0]))
+    elif command == "run":
+        run(Path(args[0]), Path(args[1]), int(args[2]))
+    elif command == "summarize":
+        sys.exit(not summarize(Path(args[0]), Path(args[1])))
+    else:
+        raise SystemExit(command)

@@ -6,7 +6,6 @@ import sys
 import os
 from pathlib import Path
 
-from jupyter_client import KernelManager
 import pytest
 
 from quivers import __version__
@@ -15,6 +14,8 @@ import quivers
 
 @pytest.mark.timeout(90)
 def test_kernel_protocol_executes_qiec_and_preserves_silent_errors(tmp_path) -> None:
+    from jupyter_client import KernelManager
+
     manager = KernelManager(connection_file=str(tmp_path / "kernel.json"))
     manager.kernel_spec.argv = [
         sys.executable,

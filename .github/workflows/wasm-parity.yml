@@ -1,0 +1,136 @@
+name: WASM parity
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/wasm-parity.yml"
+      - "tools/torch-wasm/**"
+      - "src/quivers/targets/wasm/**"
+      - "tests/qiec/test_wasm*.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-parity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  QUIVERS_SKIP_DOCKER: "1"
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    outputs:
+      matrix: ${{ steps.inventory.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-environment
+        with:
+          extras: arcweight,data,dev,diagnostics,docs,formulas,layers,lsp,repl,targets
+          tools: node
+      - name: Resolve the gallery and collect native tests
+        id: inventory
+        run: |
+          python tools/fetch_gallery_packages.py
+          python tools/torch-wasm/ci.py plan "$RUNNER_TEMP/bundle"
+      - name: Prepare the pinned Emscripten and Panproto sources
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-emscripten
+          git clone --quiet --depth 1 --branch 7.0.2 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = d18346021965ececf2500a728fa45aaa1f6e6639
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.2
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.2
+          git clone --quiet --depth 1 --branch v0.79.0 https://github.com/panproto/panproto.git "$RUNNER_TEMP/panproto"
+      - name: Build the CPython worker and offline test archive
+        env:
+          RUSTUP_TOOLCHAIN: "1.100.1"
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          python tools/torch-wasm/build.py "$RUNNER_TEMP/bundle/runtime" --panproto "$RUNNER_TEMP/panproto"
+          python tools/torch-wasm/suite.py "$RUNNER_TEMP/bundle/suite" --gallery docs/examples/source
+      - name: Verify offline training, gradients and inference
+        run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
+          tools/package-index/node_modules/.bin/playwright install chromium
+          node tools/torch-wasm/check.mjs "$RUNNER_TEMP/bundle/runtime"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  browser:
+    needs: build
+    runs-on: ubuntu-latest
+    name: Browser (${{ matrix.job.name }})
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        job: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Run the assigned tests offline in Chromium
+        env:
+          INDEX: ${{ matrix.job.index }}
+        run: |
+          npm ci --prefix tools/package-index --ignore-scripts --no-audit --no-fund
+          tools/package-index/node_modules/.bin/playwright install chromium
+          python tools/torch-wasm/ci.py run "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/results" "$INDEX"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: wasm-results-${{ matrix.job.index }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
+          retention-days: 3
+
+  parity:
+    needs: [build, browser]
+    if: always() && !cancelled() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wasm-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: wasm-results-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+      - name: Account for every native test
+        shell: bash
+        env:
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          python tools/torch-wasm/ci.py summarize "$RUNNER_TEMP/bundle/plan.json" "$RUNNER_TEMP/results" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$BROWSER_RESULT" = success
