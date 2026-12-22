@@ -229,6 +229,17 @@ def archive(out: Path, work: Path, wheels: list[Path]) -> None:
                         add(name, z.read(name))
 
 
+def bundle_workers(out: Path, pyjs: Path) -> None:
+    """Check the isolated interpreter bundle before compiling native extensions."""
+    with tarfile.open(pyjs) as npm:
+        for item in npm:
+            if item.name.startswith(
+                ("package/dist/", "package/assets/wasm32/", "package/LICENSE")
+            ):
+                npm.extract(item, out, filter="data")
+    subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
+
+
 def build(out: Path, work: Path, files: list[Path]) -> None:
     """Use the Emscripten headers matching the worker's Python and LibTorch."""
     packages = []
@@ -236,14 +247,6 @@ def build(out: Path, work: Path, files: list[Path]) -> None:
     for file in files:
         if file.suffix == ".whl":
             wheels.append(file)
-            continue
-        if file.suffix == ".tgz":
-            with tarfile.open(file) as npm:
-                for item in npm:
-                    if item.name.startswith(
-                        ("package/dist/", "package/assets/wasm32/", "package/LICENSE")
-                    ):
-                        npm.extract(item, out, filter="data")
             continue
         if file.name.startswith("libtorch-"):
             with tarfile.open(file) as headers:
@@ -255,7 +258,6 @@ def build(out: Path, work: Path, files: list[Path]) -> None:
     compile_extensions(work)
     archive(out, work, wheels)
     (out / "packages.json").write_text(json.dumps(packages))
-    subprocess.run(["node", HERE / "bundle-chains.mjs", out], check=True)
     for name in ("runtime.js", "example.py", "example.qvr", "worker.js", "index.html"):
         shutil.copyfile(HERE / name, out / name)
 
@@ -275,6 +277,9 @@ def main() -> None:
     args = parser.parse_args()
     files = fetch(args.cache, args.offline)
     args.output.mkdir(parents=True, exist_ok=True)
+    pyjs = next(f for f in files if f.name.startswith("pyjs-"))
+    files.remove(pyjs)
+    bundle_workers(args.output, pyjs)
     os.environ.setdefault("EM_CACHE", str(args.cache.resolve() / "emscripten"))
     with tempfile.TemporaryDirectory() as work:
         source = next(f for f in files if f.name.startswith("blake3-"))

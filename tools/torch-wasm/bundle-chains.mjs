@@ -10,7 +10,7 @@ await build({
   stdin: {
     contents: await readFile(new URL("./chains.js", import.meta.url), "utf8"),
     resolveDir: root,
-    sourcefile: "chains.js",
+    sourcefile: "chain-entry.js",
   },
   bundle: true,
   format: "esm",
