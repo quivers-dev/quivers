@@ -167,8 +167,9 @@ type LexiconLF = (
 )
 
 # A lexicon entry quadruple ``(word, category_pattern, lf,
-# learnable_flag)``.
-type LexiconEntry = tuple[str, LexiconPattern, LexiconLF, bool]
+# learnable_flag)``; ``lf`` is None for an entry of a deduction whose
+# rules read no logical form, which may omit it.
+type LexiconEntry = tuple[str, LexiconPattern, LexiconLF | None, bool]
 
 # Closed option-key sets for the deduction surface. Each set lives
 # next to the code that consumes it; `check_option_keys`

@@ -2431,7 +2431,13 @@ def _literal(value: object) -> IRQiecLiteral:
     raise TypeError(f"unsupported QIEC literal {value!r}")
 
 
-def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
+type IRFieldValue = (
+    dx.Model | str | int | float | bool | None | tuple[IRFieldValue, ...]
+)
+"""A value of a structural IR field: a record, a scalar, or a tuple of them."""
+
+
+def _convert(value: object) -> IRFieldValue:  # noqa: C901, PLR0911, PLR0912
     """Recursively project a checked kernel record into structural IR."""
     if isinstance(value, StableId):
         return _id(value)
@@ -3002,6 +3008,27 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
     }
     if weakened:
         values["type"] = _convert(value.type.with_(effects=value.body_effects))
+    return _construct(model, values)
+
+
+def _construct(model: type[dx.Model], values: Mapping[str, IRFieldValue]) -> dx.Model:
+    """Build an IR record from fields converted one by one.
+
+    The fields are typed only as IR values here, so the record's class
+    checks each one against its declared type at construction.
+
+    Parameters
+    ----------
+    model : type of dx.Model
+        The IR record class.
+    values : Mapping of str to IRFieldValue
+        Its fields by name.
+
+    Returns
+    -------
+    dx.Model
+        The record.
+    """
     return model(**values)
 
 
@@ -3038,8 +3065,45 @@ class IRQiecCheckedModule(QiecModel):
             raise SerializationError("the checked QIEC IR root must be a module")
         return cls(module=module)
 
-    def model_dump(self, *, by_alias: bool = False) -> dict[str, JsonValue]:
-        """Read the checked graph as a canonical QIEC document."""
+    def model_dump(
+        self,
+        *,
+        include: set[str] | None = None,
+        exclude: set[str] | None = None,
+        by_alias: bool = False,
+        exclude_none: bool = False,
+        exclude_defaults: bool = False,
+    ) -> dict[str, JsonValue]:
+        """Read the checked graph as a canonical QIEC document.
+
+        Parameters
+        ----------
+        include, exclude : set of str or None
+            Must be None: the document is the whole graph.
+        by_alias : bool
+            Ignored; the document's fields have no aliases.
+        exclude_none, exclude_defaults : bool
+            Must be False, for the same reason.
+
+        Returns
+        -------
+        dict[str, JsonValue]
+            The canonical document, as `to_data` writes it.
+
+        Raises
+        ------
+        ValueError
+            If a field selection is asked for.
+        """
+        if (
+            include is not None
+            or exclude is not None
+            or exclude_none
+            or exclude_defaults
+        ):
+            raise ValueError(
+                "a checked QIEC module is read whole; its document selects no fields"
+            )
         return self.to_data()
 
     @classmethod
@@ -3131,7 +3195,9 @@ def _lower_target_ir(module: QiecModule) -> IRQiecModule:
             m.program_computations(module), key=lambda identity: identity.digest
         )
     )
-    return IRQiecModule(**values)
+    lowered = _construct(IRQiecModule, values)
+    assert isinstance(lowered, IRQiecModule)
+    return lowered
 
 
 def project_for_target(
