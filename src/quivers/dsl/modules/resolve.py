@@ -512,12 +512,16 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             return base.with_(members=len(segments) - 1)
         return None
     head = segments[0]
-    # An instance has a namespace of its own: a position that names one
-    # reads the head only as an instance, so a computation or a type of the
-    # same name does not capture it, and a name no instance declaration
+    # An instance has a namespace of its own: a position that names one by a
+    # bare name reads it only as an instance, so a computation or a type of
+    # the same name does not capture it, and a name no instance declaration
     # carries stays the module's own implicit instance.
-    names_instance = occurrence.position == "request" or (
-        (occurrence.parent_kind, occurrence.field) in INSTANCE_REFERENCE_POSITIONS
+    # Only a bare instance name is read among instances: in a qualified
+    # name the head is the module or parameter the instance belongs to.
+    instance_segments = len(segments) - (occurrence.position == "request")
+    names_instance = instance_segments == 1 and (
+        occurrence.position == "request"
+        or (occurrence.parent_kind, occurrence.field) in INSTANCE_REFERENCE_POSITIONS
     )
     symbol: Symbol | None = None
     consumed = 0
