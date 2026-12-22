@@ -503,11 +503,15 @@ def _runtime_field_value(value: HeldValue) -> HeldValue:
 def _immutable_parts(value: object) -> tuple[HeldValue, ...] | None:
     """The parts of a machine value that is immutable apart from them.
 
-    A tuple, a frozen set, a constructor value, a record and a variant are
-    never mutated once built, so they share a part with every copy exactly
-    when the part itself is shared. Whether such a value may be copied,
-    for instance into each shot of a multi-shot resumption, is therefore
-    whether its parts may.
+    A tuple, a frozen set, a constructor value, a record, a variant and a
+    law value (a distribution, whose argument mapping is frozen when it is
+    constructed) are never mutated once built, so they share a part with
+    every copy exactly when the part itself is shared. A law's backend is
+    not one of its parts: it is the run's service for sampling and
+    scoring, shared by every law of the run and drawing from the generator
+    each call passes it. Whether such a value may be copied, for instance
+    into each shot of a multi-shot resumption, is therefore whether its
+    parts may.
 
     Parameters
     ----------
@@ -527,6 +531,8 @@ def _immutable_parts(value: object) -> tuple[HeldValue, ...] | None:
         return value.values
     if isinstance(value, RuntimeVariant):
         return (value.payload,)
+    if isinstance(value, RuntimeDistribution):
+        return tuple(value.arguments.values())
     return None
 
 
@@ -7661,7 +7667,8 @@ class Evaluator:
         bool
             True when the value is a scalar or a tensor, which the machine
             never mutates, an immutable aggregate (a tuple, set, constructor
-            value, record, or variant) whose parts are all duplicable, or an
+            value, record, variant, or law value) whose parts are all
+            duplicable, or an
             attachment explicitly marked duplicable. Duplicability is asserted
             rather than inferred, because `copy.copy` succeeding says nothing
             about whether copying is sound.
