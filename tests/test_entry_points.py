@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from argparse import Namespace
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -336,6 +337,41 @@ def test_cli_reports_refusals_with_the_shared_codes(source_path: Path, capsys) -
         "computation 'noisy' requests Score.add on the instance 'score' of its "
         "row !{random : Random, score : Score}"
     )
+
+
+_HANDLED_PROGRAM = """\
+object Trial : FinSet 1
+object Pair : FinSet 2
+
+handler weigh[A : Type] for Score : A -> A * Real with (total : Real) [coverage=total, forwards=none, implementation=authored]
+    return x =>
+        return (x, total)
+    add(w : LogWeight) resumes 1 =>
+        resume() with (total + weight_value(w))
+
+program coin(probs : Real[Fin 2], outcome : Bool) : Trial -> Trial
+    marginalize a : Pair <- Categorical(probs=probs)
+        let heads = select(a == 1, 0.9, 0.2)
+        observe outcome <- Bernoulli(probs=heads)
+    return outcome
+
+define weighed() : Bool * Real !{} =
+    handle score with weigh[Bool](0.0) in
+        coin([0.25, 0.75], true)
+
+define total() : Real !{} =
+    let run <- weighed()
+    return run[1]
+"""
+
+
+def test_python_runs_a_computation_under_its_default_runtime(tmp_path: Path) -> None:
+    """A define reaching a program's marginal handlers runs as under the CLI."""
+    path = tmp_path / "handled.qvr"
+    path.write_text(_HANDLED_PROGRAM)
+    expected = math.log(0.25 * 0.2 + 0.75 * 0.9)
+    assert load(path).run("total").value == pytest.approx(expected, abs=1e-12)
+    assert run_main(_run_args(path, computation="total")) == 0
 
 
 def test_repl_run_matches_the_cli_and_python(source_path: Path) -> None:

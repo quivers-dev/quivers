@@ -39,6 +39,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A `score` step inside a marginalized chain's block weighs each state by its value; a chain with Gaussian messages refuses it with `scan:marginal:score:<cell>`. A chain the checked lowering refuses is reported once, at its step.
 - A program `let` may apply a constructor, whether bare, opened, qualified, or declared by a deduction. A step the checked lowering refuses is one `qiec-program-gap` diagnostic, located at the step and naming its program.
 - A binder that rebinds a name already in scope, which QVR refuses rather than shadows, is reported as a located `qiec-kind` diagnostic at its step.
+- `Program.run` runs a computation under its own default runtime, the one `qvr run` and `qvr test` use, so a `define` that handles a program's score serves the program's marginalization handlers from Python too. `structural_runtime_configuration` takes the entry's name and builds on that runtime.
 
 ## [0.95.0] - 2026-12-21
 
