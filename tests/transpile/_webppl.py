@@ -14,9 +14,6 @@ import subprocess
 
 from tests.transpile._tools import require_tool
 
-#: The `webppl` command line.
-WEBPPL_EXECUTABLE = require_tool("webppl")
-
 #: WebPPL compiles a program through a recursive transform whose depth
 #: follows the program's size, and the grafted runtime is large enough
 #: to overflow Node's default stack; the interpreter itself is plain
@@ -50,7 +47,7 @@ def run_webppl(
         [
             "node",
             f"--stack-size={_NODE_STACK_SIZE}",
-            WEBPPL_EXECUTABLE,
+            require_tool("webppl"),
             str(script),
         ],
         check=check,

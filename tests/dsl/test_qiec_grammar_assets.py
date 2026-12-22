@@ -12,6 +12,7 @@ import panproto
 
 from quivers import _grammar_manifest as _manifest
 from tools.grammar_assets import HistoryEntry, parse_actions, unshipped_store_objects
+from tests._checkout import checkout_files
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -103,14 +104,7 @@ def _store() -> tuple[Sequence[HistoryEntry], dict[str, str]]:
 
 def _tracked() -> frozenset[str]:
     """The store objects git tracks."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--", _OBJECTS],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return frozenset(path for path in listed.split("\0") if path)
+    return frozenset(checkout_files(REPO_ROOT, _OBJECTS))
 
 
 def test_a_clean_checkout_serves_every_pinned_schema_commit() -> None:

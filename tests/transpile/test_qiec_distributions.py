@@ -29,8 +29,6 @@ from tests.transpile._docker import image_available, run_probe_script
 
 _SCRIPTS = pathlib.Path(__file__).parent / "probes" / "_scripts"
 
-SCHEME_EXECUTABLE = require_scheme()
-
 
 class Case:
     """One family construction scored at several points.
@@ -411,7 +409,7 @@ def test_church_scores_the_registry_density(tmp_path: pathlib.Path) -> None:
         + (displays + "(display (qiec_label)) (newline)\n").encode()
     )
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,

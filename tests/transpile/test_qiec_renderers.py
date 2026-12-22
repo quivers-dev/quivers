@@ -49,7 +49,6 @@ DYNAMIC_TARGETS = (
     "church",
 )
 STATIC_TARGETS = ("stan", "bugs", "jags")
-SCHEME_EXECUTABLE = require_scheme()
 
 PURE = """\
 define answer() : Int !{} =
@@ -1442,7 +1441,7 @@ def test_generated_church_qiec_function_executes_in_chez(tmp_path) -> None:
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1468,7 +1467,7 @@ def test_generated_church_effect_dispatch_uses_structural_request(tmp_path) -> N
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1492,7 +1491,7 @@ def test_generated_church_attachment_is_typed_and_validated(tmp_path) -> None:
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1508,7 +1507,7 @@ def test_generated_church_evidence_and_transport_execute(tmp_path) -> None:
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1543,7 +1542,7 @@ def test_generated_church_linear_grade_and_handler_specialization(tmp_path) -> N
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1577,7 +1576,7 @@ def test_generated_church_existential_case_specializes_request(tmp_path) -> None
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1608,7 +1607,7 @@ def test_generated_church_partial_handler_forwards_to_outer_handler(tmp_path) ->
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
@@ -1660,7 +1659,7 @@ def test_generated_church_nested_mutable_state_is_branch_local(tmp_path) -> None
     )
 
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,

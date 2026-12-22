@@ -26,7 +26,6 @@ from quivers.transpile.qiec_ir import analyze_qiec_capabilities, capabilities_fo
 from tests.transpile._tools import require_scheme, require_tool
 from tests.transpile._webppl import run_webppl
 
-SCHEME_EXECUTABLE = require_scheme()
 
 LENGTH = 24
 
@@ -157,7 +156,7 @@ def test_scheme_runtime_runs_the_fold(tmp_path: pathlib.Path) -> None:
         + f"(display (qiec_shared (_qvr-qiec-tuple (list {point})))) (newline)\n".encode()
     )
     completed = subprocess.run(
-        [SCHEME_EXECUTABLE, "--script", str(script)],
+        [require_scheme(), "--script", str(script)],
         check=True,
         capture_output=True,
         text=True,
