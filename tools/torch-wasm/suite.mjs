@@ -26,7 +26,9 @@ const compiler = new Blob([await wppl.blob(), "\\n", "(" + webpplMain.toString()
 function webpplMain() {
   self.onmessage = ({data}) => {
     let stdout = "", stderr = "";
-    console.log = (...args) => { stdout += args.join(" ") + "\\n"; };
+    // Joining console arguments directly flattens arrays, including [x].
+    const format = value => Array.isArray(value) ? JSON.stringify(value) : String(value);
+    console.log = (...args) => { stdout += args.map(format).join(" ") + "\\n"; };
     console.warn = console.error = (...args) => { stderr += args.join(" ") + "\\n"; };
     const fail = error => postMessage({returncode:1, stdout, stderr:stderr + String(error)});
     try {
@@ -70,7 +72,10 @@ self.checkLoader = async (loader, body, bytes, fixture) => {
   }
 };
 async function beforeImport(py) {
-  py.runPython("import sys; sys.path.insert(0, '/repo/vendor')");
+  // Keep the Numba linker, but avoid serializing its Wasm object graph
+  // into a file cache that will disappear with the interpreter.
+  py.runPython("import os, sys; os.environ['PYTENSOR_FLAGS']='numba__cache=False'; sys.path.insert(0, '/repo/vendor')");
+
 }
 
 self.freshPython = async (setup, source, outputs) => {
