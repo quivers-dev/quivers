@@ -28,6 +28,7 @@ import math
 import pytest
 import torch
 
+from quivers.cli.check import check_file
 from quivers.continuous import MonadicProgram
 from quivers.diagnostics import ess as effective_sample_size
 from quivers.dsl import loads
@@ -1135,3 +1136,45 @@ export main
     )
     reference = loads(source).run("main", data={}, sites={"u": 0.3, "v": -0.4})
     assert reference.log_joint == pytest.approx(float(expected.detach()), rel=1e-6)
+
+
+SCANNED_CHECKED_CELL = """
+object In : FinSet 1
+object Val : Real 2
+object Once : FinSet 1
+
+define pick[N : Nat](e : Real[Fin N], r : Real[Fin N]) : Real !{} =
+    return min(e / r)
+
+program inner[N : Nat](r : Real[Fin N]) : Once -> Once
+    let e : N <- sample Exponential(rate=1.0)
+    let m <- pick(e, r)
+    return m
+
+program step(u_t, h_prev) : In * Val -> Val
+    let m <- program inner[2](rates)
+    let h = h_prev + [m, 0.0]
+    return h
+
+define run_all = scan(step, init=h0)
+
+program run(r : Real[Fin 2], start : Real[Fin 2]) : In -> Val
+    let h <- apply run_all [rates = r, h0 = start]
+    return h
+
+export run
+"""
+
+
+def test_a_scan_over_a_checked_cell_runs_checked(tmp_path) -> None:
+    # the cell keeps a call the compiled runtime cannot run, so it has no
+    # compiled steps for the scan to run, and the scanning program runs as
+    # its checked computation with the cell's reason, as a direct call does
+    program = loads(SCANNED_CHECKED_CELL).morphism
+    assert isinstance(program, CheckedProgram)
+    message = str(program.refusal)
+    line = SCANNED_CHECKED_CELL.splitlines().index("    let m <- pick(e, r)") + 1
+    assert message.startswith(f"line {line}, col 4: program 'inner' cannot be fit")
+    path = tmp_path / "scanned.qvr"
+    path.write_text(SCANNED_CHECKED_CELL, encoding="utf-8")
+    assert check_file(path) == []
