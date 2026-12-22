@@ -29,6 +29,8 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 ### Fixed
 
+- A syntax error is reported at the first damage the parser finds, the earliest of the innermost damaged spans, rather than at damage that recovery leaves further on: `let a <- one()` in a test body, which binds with `=`, is reported at the `<-` rather than at a missing name in the next declaration.
+- `qvr check` checks a program's checking program once, rather than once for the module layer and again for the holes of generic code.
 - Goal-directed search, the agenda and the certificate checker read an argument of an `index` sort as a de Bruijn reference, as the closure and the generated term operations do: shifting under a binder renumbers it and instantiating a binder renumbers it past the removed variable. They read it as a plain number, so from the same facts search proved `Generalize(Hypothesis(5))` where the closure proved `Generalize(Hypothesis(6))`. A plain number in a term is a `data` argument.
 - The closure of a deduction taken modulo structural laws matches a premise that instantiates a body an earlier premise binds, such as `has(N, P[Opened(K)], ...)` after `check(N, Abstract(A, h. P[h]))`. It stopped with "an instantiation at terms nothing bound before it is not a pattern", since the laws were applied to each premise alone; the instantiation is now checked once the rule's binding is complete.
 - A functor parameter bounded by `Deduction extends S` reads into the syntax tree that `parse`, the emitter and the language server use; reading it raised a missing-field error.
