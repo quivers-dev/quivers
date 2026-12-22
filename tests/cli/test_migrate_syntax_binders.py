@@ -8,10 +8,10 @@ the released revision, so no released file can hold them.
 
 import pytest
 
-from quivers.cli.migrations import v0_95_0_to_v0_96_0 as release
+from quivers.cli.migrations import v0_96_0_to_v0_97_0 as release
 from quivers.cli.migrations._common import MigrationError
 from quivers.cli.migrations._features import IdentityProbe, tree_signature
-from quivers.cli.migrations.v0_95_0_to_v0_96_0.syntax_binders import FEATURE
+from quivers.cli.migrations.v0_96_0_to_v0_97_0.syntax_binders import FEATURE
 from tests.cli._migration_support import parse_at
 
 

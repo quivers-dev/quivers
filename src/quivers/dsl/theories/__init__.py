@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     )
     from quivers.dsl.theories.layer import TheoryLayer, TheoryStatement, law_theory
     from quivers.dsl.theories.models import (
+        typed_model,
         MAX_ASSIGNMENTS,
         MAX_ELEMENTS,
         MODEL_FUEL,
@@ -133,6 +134,7 @@ __all__ = [
     "MAX_ELEMENTS",
     "MAX_SEARCHED_MODELS",
     "MODEL_FUEL",
+    "typed_model",
     "Member",
     "MemberKind",
     "ObligationRecord",

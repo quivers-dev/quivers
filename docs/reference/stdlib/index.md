@@ -30,3 +30,4 @@ The `std.grammar` modules hold the categorial core that grammars share. The gram
 | [`std.syntax.typed_lambda.derive`](syntax/typed_lambda/derive.qvr.md) | Use a local index sort to generate the intrinsically typed term families. |
 | [`std.syntax.typed_lambda.named`](syntax/typed_lambda/named.qvr.md) | Write closed, intrinsically typed lambda terms using binder names. A declaration splice resolves each name and builds terms with the caller's typed constructors. The checker then verifies the resulting declaration. |
 | [`std.syntax.types`](syntax/types.qvr.md) | Unification and typing judgments for the simple types of std.syntax.lambda. |
+| [`std.weights`](weights.qvr.md) | Handlers that read the log weight a computation accumulates. |

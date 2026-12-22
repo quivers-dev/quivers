@@ -1,7 +1,7 @@
 """A dotted pattern head through an import names the imported declaration.
 
 The grammar is unchanged. A deduction's patterns are its own language of
-labels, and at v0.95.0 every token in them was a label, dotted or not, so
+labels, and at v0.96.0 every token in them was a label, dotted or not, so
 ``need(P.Conj(A, B))`` applied an implicit item constructor spelled
 ``P.Conj``. The working compiler reads a dotted head or atom of a pattern
 whose first segment names an import of the file as a reference through that
@@ -19,7 +19,7 @@ through an import.
 
 The same reading reaches the heads and arguments of a view's templates and
 of the equations a view sends, ``fork(x, y) => node(C.Named("k"), x, y)``.
-That is an extension: at v0.95.0 such a label named no atom and no
+That is an extension: at v0.96.0 such a label named no atom and no
 constructor of the view's module, and the deduction composing the view was
 refused, so no released file that compiles spells one, and the hop leaves
 those positions alone.
@@ -27,7 +27,7 @@ those positions alone.
 A bare pattern label that one ``open`` or selection list resolves to an
 imported constructor, such as ``Plain`` under ``open C (Plain)``, is that
 constructor in the working compiler, after the deduction's own atoms,
-binders and item constructors. At v0.95.0 the same label was a pattern
+binders and item constructors. At v0.96.0 the same label was a pattern
 variable when nullary and was refused as no atom when applied, so only a
 nullary one changes meaning. Whether a label is such a constructor depends
 on the imported module's interface, which a hop does not read. A search of

@@ -36,7 +36,7 @@ from quivers.dsl.modules.loader import ModuleLoader, ModuleSource
 from quivers.dsl.modules.resolve import CheckedModule, ResolvedImport, check_module
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
-from quivers.dsl.parser.scopes import FileNames
+from quivers.dsl.parser.scopes import FileNames, ImportedName
 
 
 class LoadedModule:
@@ -494,18 +494,9 @@ def load_graph(
             )
             for item in edges[identity]
         }
-        constructors = visible_constructors(module.names, edges[identity], interfaces)
-        if constructors:
-            module.names = file_names(
-                module.tree,
-                module.source.label,
-                constructors=constructors
-                | frozenset(
-                    item.name
-                    for item in module.names.declarations
-                    if item.kind == "constructor"
-                ),
-            )
+        module.names = names_with_constructor_scope(
+            module.tree, module.source.label, module.names, edges[identity], interfaces
+        )
         checked[identity] = check_module(
             module.source,
             module.names,
@@ -556,21 +547,157 @@ def visible_constructors(
         The constructor names that a selection list, an exclusion, or an
         ``open`` brings into unqualified scope.
     """
-    found: set[str] = set()
-    opened = {record.module for record in names.opens}
+    return _imported_constructors(names, imports, interfaces).get("", frozenset())
+
+
+def names_with_constructor_scope(
+    tree: _Tree,
+    label: str,
+    names: FileNames,
+    imports: tuple[ResolvedImport, ...],
+    interfaces: Mapping[ModuleIdentity, ModuleInterface],
+) -> FileNames:
+    """Collect a file's names with the constructors in scope in each region.
+
+    A region is the file or a nested module or functor body. A region sees
+    the constructors its enclosing region sees and those its own imports
+    and opens bring in, less the names it declares itself, plus the
+    constructors it declares. A bare name in a pattern refers to such a
+    constructor instead of binding a variable.
+
+    Parameters
+    ----------
+    tree : _Tree
+        The parsed file.
+    label : str
+        The path recorded on diagnostics.
+    names : FileNames
+        The file's own name analysis.
+    imports : tuple[ResolvedImport, ...]
+        The file's resolved imports.
+    interfaces : Mapping[ModuleIdentity, ModuleInterface]
+        The interface of each imported module.
+
+    Returns
+    -------
+    FileNames
+        The name analysis redone with each region's constructors, or
+        ``names`` itself when no import adds a constructor and the file has
+        no nested region.
+    """
+    imported = _imported_constructors(names, imports, interfaces)
+    if not imported and not names.regions:
+        return names
+
+    declared: dict[str, set[str]] = {}
+    constructors: dict[str, set[str]] = {}
+    for item in (*names.declarations, *names.nested_declarations):
+        declared.setdefault(item.region, set()).add(item.name)
+        if item.kind == "constructor":
+            constructors.setdefault(item.region, set()).add(item.name)
+
+    visible: dict[str, frozenset[str]] = {}
+    for region, parent in [
+        ("", ""),
+        *((item.vid, item.parent) for item in names.regions),
+    ]:
+        available = visible.get(parent, frozenset()) | imported.get(region, frozenset())
+        visible[region] = (available - declared.get(region, set())) | constructors.get(
+            region, set()
+        )
+    return file_names(tree, label, constructors=visible)
+
+
+def _selected_constructors(
+    constructors: frozenset[str],
+    items: tuple[ImportedName, ...] | None,
+    hidden: tuple[ImportedName, ...],
+) -> frozenset[str]:
+    """The constructors an import or open selects.
+
+    Parameters
+    ----------
+    constructors : frozenset[str]
+        The constructors the imported module offers.
+    items : tuple[ImportedName, ...] | None
+        The names a selection list brings in, or ``None`` without one.
+    hidden : tuple[ImportedName, ...]
+        The names an exclusion leaves out.
+
+    Returns
+    -------
+    frozenset[str]
+        The selected constructors when there is a selection list, and
+        otherwise every constructor the exclusion does not leave out.
+    """
+    if items is not None:
+        return constructors.intersection(item.name for item in items)
+    return constructors.difference(item.name for item in hidden)
+
+
+def _imported_constructors(
+    names: FileNames,
+    imports: tuple[ResolvedImport, ...],
+    interfaces: Mapping[ModuleIdentity, ModuleInterface],
+) -> dict[str, frozenset[str]]:
+    """The constructors each region's imports and opens add to its scope.
+
+    An import with a selection list or an exclusion brings its selected
+    constructors into the file's scope. An ``open`` brings the constructors
+    its import offers, as its own selection list or exclusion narrows them,
+    into the region it stands in, unless a module parameter of that region
+    or an enclosing one has the opened name.
+
+    Parameters
+    ----------
+    names : FileNames
+        The file's name analysis, with its regions, opens, and nested opens.
+    imports : tuple[ResolvedImport, ...]
+        The file's resolved imports.
+    interfaces : Mapping[ModuleIdentity, ModuleInterface]
+        The interface of each imported module.
+
+    Returns
+    -------
+    dict[str, frozenset[str]]
+        The added constructors by region node, the empty string standing for
+        the file; a region that gains none is absent.
+    """
+    qualified: dict[str, frozenset[str]] = {}
+    found: dict[str, frozenset[str]] = {}
     for resolved in imports:
         record = resolved.record
-        unqualified = (
-            record.items is not None
-            or bool(record.hidden)
-            or (record.alias or record.path) in opened
+        candidates = frozenset(
+            entry.name
+            for entry in interfaces[resolved.module].entries
+            if "constructor" in entry.kinds
         )
-        if not unqualified:
+        selected = _selected_constructors(candidates, record.items, record.hidden)
+        qualified[record.alias or record.path] = selected
+        if selected and (record.items is not None or record.hidden):
+            found[""] = found.get("", frozenset()) | selected
+
+    # A nested module may open an import of its file unless a module
+    # parameter of the same name shadows the import.
+    parameters: dict[str, frozenset[str]] = {"": frozenset()}
+    for region in names.regions:
+        parameters[region.vid] = parameters[region.parent].union(
+            item.name for item in region.parameters
+        )
+    for record in (*names.opens, *names.nested_opens):
+        if record.module in parameters[record.region]:
             continue
-        for entry in interfaces[resolved.module].entries:
-            if "constructor" in entry.kinds:
-                found.add(entry.name)
-    return frozenset(found)
+        candidates = qualified.get(record.module, frozenset())
+        selected = _selected_constructors(candidates, record.items, record.hidden)
+        if selected:
+            found[record.region] = found.get(record.region, frozenset()) | selected
+    return found
 
 
-__all__ = ["LoadedModule", "ModuleGraph", "load_graph", "visible_constructors"]
+__all__ = [
+    "LoadedModule",
+    "ModuleGraph",
+    "load_graph",
+    "names_with_constructor_scope",
+    "visible_constructors",
+]

@@ -23,7 +23,7 @@ from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import RuntimeConstructor
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.module import QiecModule
-from quivers.qiec.types import BOOL, UNIT, TypeApplication, TypeExpr
+from quivers.qiec.types import BOOL, UNIT, TypeApplication, TypeExpr, render_static
 
 type HostValue = bool | tuple[HostValue, ...] | RuntimeConstructor
 """A value of a finite type as the reference machine holds it."""
@@ -155,7 +155,9 @@ def finite_values(
         family = _family(type_, module)
         if family is not None:
             return _family_values(family, type_, module, enclosing)
-    raise CarrierError(f"the type {type_!r} does not have finitely many values")
+    raise CarrierError(
+        f"the type {render_static(type_)} does not have finitely many values"
+    )
 
 
 def _family_values(

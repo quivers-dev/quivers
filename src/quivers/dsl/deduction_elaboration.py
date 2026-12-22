@@ -2853,6 +2853,12 @@ class _DeductionElaboration:
             decl=declaration, semiring=declared, start=start, depth_cell=[depth]
         )
         atoms = set(declaration.atoms)
+        for symbol in (
+            *declaration.atoms,
+            *declaration.binders,
+            *(constructor.name for constructor in declaration.item_constructors),
+        ):
+            self._check_vocabulary(system, symbol)
         for atom in declaration.atoms:
             system.symbols.setdefault(atom, [])
         self._read_data_types(declaration, system)
@@ -3867,8 +3873,7 @@ class _DeductionElaboration:
             ),
         )
         self.instances[choice_name] = system.choice_cell[0]
-        weight_effect = self._effect("Weight")
-        assert weight_effect is not None
+        weight_effect = self._prelude_effect("Weight")
         weight_name = system.interface("weight")
         entry = instantiate_effect(
             weight_effect.apply((system.carrier,)),
@@ -4668,8 +4673,7 @@ class _DeductionElaboration:
         assert system.choice_cell[0] is not None and system.weight_cell[0] is not None
         search = self.effects[SEARCH_EFFECT]
         settle = self.effects[SETTLE_EFFECT]
-        weight_effect = self._effect("Weight")
-        assert weight_effect is not None
+        weight_effect = self._prelude_effect("Weight")
         carrier = system.carrier
         shot = product_type(UNIT, carrier)
         search_name = system.name("search")

@@ -162,14 +162,29 @@ reference for [tapes, weights, and queries](relation-declarations.qvr.md).
 
 ### Laws
 
-An `equations` block states laws over the signature's abstract families and the computations
-between them, in the equation syntax of [theories](theories.md). They form the signature's
-theory, and every module that matches the signature is checked as a model of it once the program
-is compiled: each law at every assignment when the module's families are finite, with a refused
-law named together with the assignment and both sides' values (`signature-mismatch`). A module
-whose families are not finite owes the laws as *assumed*, which
-[`check_signature_laws`][quivers.dsl.check_signature_laws] reports.
+An `equations` block states laws over the signature's computations, in the equation syntax of
+[theories](theories.md); a law reaches a nested module's computation as `Base.rate`. They form
+the signature's theory. A computation's parameter or result whose type applies one of the
+signature's families has that family's sort, and any other type, such as `Bool` or
+`Real[Fin 2]`, is a sort of its own, named by its head; a computation's static binders are not
+written in a law's terms. Every module that matches the signature is checked as a model of the
+theory once the program is compiled, by `load`, `loads`, `qvr check`, `qvr test`, and
+[`check_signature_laws`][quivers.dsl.check_signature_laws] alike, so a module whose instances
+break a law runs none of its tests.
 
+A law is checked only when every carrier it quantifies over is a closed finite type: `Bool`,
+`Unit`, or a data family of the module, reached through the signature's families or through the
+other types its computations take. The law is then evaluated at every assignment of those
+carriers, and a law that fails is refused with the assignment and both sides' values
+(`signature-mismatch`). Any other law is refused at the match as one the check cannot establish,
+with the reason: a carrier that is not finite, such as `Int`, real numbers, or a record of reals;
+a sort that stands for more than one type; or an operation generic over static binders, named
+together with them, whose carriers are families of types over the binders. Such a law is
+written instead as a [`property`](testing.md#properties) over the module's computations, which
+`qvr test` runs on generated values and, for a computation with static binders, at the
+instances the property names.
+
+<!-- compile: standalone -->
 ```qvr
 signature Monoid
     family T : Type
@@ -178,7 +193,42 @@ signature Monoid
     equations
         left_unit : plus(unit, x) = x
         right_unit : plus(x, unit) = x
+
+family Parity : Type
+    constructor Even : Parity
+    constructor Odd : Parity
+
+module Xor : Monoid
+    export family T : Type = Parity
+    export define unit() : Parity !{} =
+        return Even
+    export define plus(x : Parity, y : Parity) : Parity !{} =
+        case x motive => Parity
+            Even =>
+                return y
+            Odd =>
+                case y motive => Parity
+                    Even =>
+                        return Odd
+                    Odd =>
+                        return Even
+
+module Sum
+    export define unit() : Int !{} =
+        return 0
+    export define plus(x : Int, y : Int) : Int !{} =
+        return x + y
+
+property "zero is a left unit of the sum" forall (x : Int) =
+    expect Sum.plus(Sum.unit(), x) == x
+
+property "zero is a right unit of the sum" forall (x : Int) =
+    expect Sum.plus(x, Sum.unit()) == x
 ```
+
+Loading checks `Xor` against both laws at every assignment of the two values of `Parity`. The sum
+of integers is not ascribed `Monoid`, since its laws range over every `Int`; its two laws are
+stated as properties, which `qvr test` runs on generated integers.
 
 ## Structures and ascription
 

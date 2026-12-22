@@ -38,7 +38,7 @@ from quivers._values import OPAQUE_BY_VALUE, ValueModel
 from quivers.dsl.notation.rendering import shown_value
 from quivers.qiec.names import shown_names
 from quivers.qiec.evaluator import RuntimeConstructor
-from quivers.dsl import Compiler, CompileError, ParseError
+from quivers.dsl import Compiler, CompileError, ParseError, check_signature_laws
 from quivers.dsl.ast_nodes import Module
 from quivers.dsl.ast_nodes._shared import OptionName, OptionNumber, OptionString
 from quivers.dsl.ast_nodes.let_expressions import (
@@ -815,7 +815,10 @@ def check_module(parsed: Module, path: str) -> CheckedModule:
         If the module has no checked QIEC part to run.
     """
     parsed = expand_meta(parsed, module_name=Path(path).stem, file_path=path).module
-    extended = Module(statements=(*parsed.statements, *_binder_declarations(parsed)))
+    extended = Module(
+        statements=(*parsed.statements, *_binder_declarations(parsed)),
+        imported=parsed.imported,
+    )
     compiler = Compiler(extended, module_name=Path(path).stem, file_path=path)
     checked = compiler.qiec_module
     if checked is None:
@@ -1486,6 +1489,9 @@ def run_module(
         return ModuleReport(path=str(path))
     try:
         checked = check_module(parsed, str(path))
+        # a module that loads checks the laws of the signatures its modules
+        # match, so a module whose instances break them has no tests to run
+        check_signature_laws(flat, checked.checked)
     except Exception as error:  # noqa: BLE001 - every compile failure is reported
         return ModuleReport(path=str(path), error=_reported(error, flat))
     return ModuleReport(

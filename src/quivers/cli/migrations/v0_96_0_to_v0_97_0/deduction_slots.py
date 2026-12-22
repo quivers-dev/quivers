@@ -4,7 +4,7 @@ The grammar gains two alternatives and drops nothing. An item constructor's
 slot may be written with a first-order data type (``Formula``,
 ``F.Formula``) or ``String`` beside ``Int`` and ``Item``, and an argument of
 an applied term in a rule may be a string literal (``Atom("p")``). At
-v0.95.0 both were syntax errors, so no released file writes either, and
+v0.96.0 both were syntax errors, so no released file writes either, and
 the ``Int`` and ``Item`` slots and every released rule argument parse to
 the same tree at both revisions, as the probes below show.
 
@@ -16,7 +16,7 @@ lexicon (``goals``, ``closure``, an ``interpret`` over its certificates)
 is generated. A rule argument that spells a data constructor names that
 constructor only in a slot the data inference types; such a slot exists
 only in a deduction that declares a data-typed slot, which did not parse
-at v0.95.0.
+at v0.96.0.
 """
 
 from quivers.cli.migrations._features import Feature, IdentityProbe

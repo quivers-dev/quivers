@@ -21,7 +21,7 @@ from quivers.qiec._reindexed_deduction_proofs import ReindexedDeductionProofs
 from quivers.qiec._standalone_grouping import grouping_record_trace
 from quivers.qiec._typed_key_outcome_plan import GROUPING_ALGORITHM, key_plan_trace
 from quivers.qiec.canonical import sampleable_type, tensor_type
-from quivers.qiec.checking import KernelError, KernelRegistry
+from quivers.qiec.checking import KernelError, KernelRegistry, validate_outcome_key
 from quivers.qiec.contracts import OccurrenceId, ParameterId
 from quivers.qiec.declarations import FamilyDecl
 from quivers.qiec.effects import HandlerDef, ResumptionGrade
@@ -273,63 +273,6 @@ def validate_outcome_adapter(
         or operation.result_type != output
     ):
         raise KernelError("deduction outcome adapter has an invalid query signature")
-
-
-def validate_outcome_key(
-    type_: TypeExpr,
-    registry: KernelRegistry,
-    *,
-    requirement: str = "deduction outcome keys require exact structural equality",
-) -> None:
-    """Require a discrete scalar or a closed regular algebraic data type.
-
-    On this domain constructor values compare their nominal identities and
-    their ordered fields recursively. Each admitted scalar representation
-    has exact value equality, so the resulting equality is structural by
-    induction on finite values. The visited set handles recursive families.
-
-    Parameters
-    ----------
-    type_ : TypeExpr
-        The checked result type of the key computation.
-    registry : KernelRegistry
-        The closed families and constructor declarations used by the type.
-    requirement : str
-        The exact equality requirement, used in diagnostics.
-
-    Raises
-    ------
-    KernelError
-        The type or one of its fields lacks the supported structural equality.
-    """
-    families = {
-        family.type_constructor: family for family in registry.families.values()
-    }
-    pending = [type_]
-    visited: set[TypeExpr] = set()
-    while pending:
-        current = pending.pop()
-        if current in visited or current in (BOOL, INT, STRING, UNIT):
-            continue
-        visited.add(current)
-        family = (
-            families.get(current.constructor)
-            if isinstance(current, TypeApplication)
-            else None
-        )
-        if family is None or not family.closed or family.parameters or family.indices:
-            raise KernelError(
-                f"{requirement}; "
-                f"{render_static(current)} is outside the supported key types"
-            )
-        for identity in family.constructors:
-            constructor = registry.constructors.get(identity)
-            if constructor is None or constructor.telescope:
-                raise KernelError(
-                    f"{requirement}; "
-                    f"{family.name!r} must have ordinary closed constructors"
-                )
-            pending.extend(field.type for field in constructor.fields)
 
 
 def validate_outcome_grouping(

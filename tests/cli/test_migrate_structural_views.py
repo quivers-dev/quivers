@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from quivers.cli.migrations import CHAIN, IDENTITY_PAIRS, MIGRATORS
-from quivers.cli.migrations import v0_95_0_to_v0_96_0 as release
+from quivers.cli.migrations import v0_96_0_to_v0_97_0 as release
 from quivers.cli.migrations._features import IdentityProbe, tree_signature
 
 from tests.cli._migration_support import parse_at

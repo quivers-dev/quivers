@@ -99,6 +99,7 @@ if TYPE_CHECKING:
         exact_normal_checkpointed_gradient,
     )
     from quivers.qiec.checking import (
+        validate_outcome_key,
         CheckContext,
         ComputationSignature,
         KernelError,
@@ -724,6 +725,7 @@ if TYPE_CHECKING:
         json_value,
         parse_bindings,
         render_entry,
+        run_drawing,
     )
     from quivers.qiec.evaluator import (
         AttachmentBinding,
@@ -1236,7 +1238,11 @@ if TYPE_CHECKING:
         WeightSum,
         WithTraceAddresses,
     )
-    from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+    from quivers.qiec.index_arithmetic import (
+        infer_index_extents,
+        solve_extent,
+        solve_index_equation,
+    )
     from quivers.qiec.weighted_value_projection import (
         WeightedValueCost,
         WeightedValueProjection,
@@ -1455,6 +1461,7 @@ if TYPE_CHECKING:
         FamilyMemberRole,
         POINT_MEMBERS,
         REQUIRED_FAMILY_MEMBERS,
+        declared_constraint,
         declared_contract,
         intrinsic_shapes,
         solve_binders,
@@ -1467,7 +1474,7 @@ if TYPE_CHECKING:
         MemberEvaluator,
         declared_family_table,
     )
-    from quivers.qiec.families import COMPLEX_CONSTRAINTS
+    from quivers.qiec.families import COMPLEX_CONSTRAINTS, constraint_element
     from quivers.qiec.host_bijectors import HeldArgument, HostBijector, HostPoint
     from quivers.qiec.hosted_laws import HostedLaw, HostingBackend, TailedLaw
     from quivers.qiec.kernel_application import (
@@ -1694,6 +1701,7 @@ __all__ = [
     "add_indices",
     "shift_index",
     "infer_index_extents",
+    "solve_extent",
     "solve_index_equation",
     "IndexLiteral",
     "IndexSort",
@@ -1706,6 +1714,7 @@ __all__ = [
     "JvpLimit",
     "JvpUnsupported",
     "KernelError",
+    "validate_outcome_key",
     "KernelMatrix",
     "KernelOption",
     "TensorKernel",
@@ -2000,6 +2009,7 @@ __all__ = [
     "register_runtime_provider",
     "render_computation_type",
     "render_entry",
+    "run_drawing",
     "render_instance",
     "render_row",
     "render_static",
@@ -2864,8 +2874,10 @@ __all__ += [
     "compact",
     "complex_dtype",
     "concat",
+    "constraint_element",
     "declared_bijector_entry",
     "declared_bijector_table",
+    "declared_constraint",
     "declared_contract",
     "declared_family_table",
     "divide_indices",

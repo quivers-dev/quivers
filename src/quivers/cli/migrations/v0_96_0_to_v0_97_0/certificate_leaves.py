@@ -3,7 +3,7 @@
 The grammar is unchanged. A deduction's ``Certificate`` family has one leaf
 constructor per kind of axiom it has: ``Certificate.fact`` for a fact
 given to a query, and ``Certificate.lexical`` for a lexicon entry at a
-token position. At v0.95.0 every deduction declared both, so a deduction
+token position. At v0.96.0 every deduction declared both, so a deduction
 with no lexicon declared a lexical leaf that no certificate of it could
 contain. The working compiler declares ``Certificate.lexical`` only for a
 deduction with a lexicon, so a released file naming it for a deduction

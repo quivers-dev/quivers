@@ -1,9 +1,9 @@
-"""Migrate released v0.95.0 QVR to the working grammar.
+"""Migrate released v0.96.0 QVR to the working grammar.
 
 One change of meaning needs no rewrite and is recorded here: the generated
 ``Σ.S.subst.V(t, index, value)`` weakens ``value`` only past the binders it
 crosses. A call at an ``index`` above ``0`` with an open ``value`` returns
-a different term than at v0.95.0, which also weakened ``value`` by
+a different term than at v0.96.0, which also weakened ``value`` by
 ``index``; calls at index ``0``, ``Σ.S.instantiate.V``, and closed values
 are unchanged. No source spells the old result, so the hop rewrites
 nothing; a program that compensated for the old weakening by lowering its
@@ -13,7 +13,7 @@ package workspaces found no call at a nonzero index.
 
 from quivers.cli.migrations._features import discover_features, migrate_with
 
-SOURCE_REVISION = "v0.95.0"
+SOURCE_REVISION = "v0.96.0"
 TARGET_REVISION = "HEAD"
 FEATURES = discover_features(__name__, __path__)
 SOURCE_RULE_COVERAGE: frozenset[str] = frozenset().union(
@@ -27,7 +27,7 @@ def migrate(source: bytes) -> bytes:
     Parameters
     ----------
     source : bytes
-        A whole file of v0.95.0 source.
+        A whole file of v0.96.0 source.
 
     Returns
     -------
@@ -37,7 +37,7 @@ def migrate(source: bytes) -> bytes:
     Raises
     ------
     MigrationError
-        If the source does not parse at v0.95.0, a feature refuses a
+        If the source does not parse at v0.96.0, a feature refuses a
         construct, two edits overlap, the output ends a line in whitespace,
         or the output does not parse at HEAD.
     """

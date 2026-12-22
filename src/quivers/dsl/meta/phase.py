@@ -111,13 +111,18 @@ from quivers.dsl.notation.elaborate import expand_notation
 from quivers.dsl.notation.rendering import SHOW_MEMBER, shown_value
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.qiec.canonical import BUILTIN_TYPE_CONSTRUCTORS
-from quivers.qiec.content_hash import tagged_digest
+from quivers.qiec.content_hash import CoreJson, tagged_digest
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl
 from quivers.qiec.evaluator import EvaluationError, Evaluator, RuntimeConstructor
 from quivers.qiec.program_runtime import computation_runtime
 from quivers.qiec.execution import run_named
 from quivers.qiec.module import QiecModule
-from quivers.qiec.names import MODULE_SEPARATOR, member_name, source_spelling
+from quivers.qiec.names import (
+    MODULE_SEPARATOR,
+    local_segment,
+    member_name,
+    source_spelling,
+)
 from quivers.qiec.serialization import dumps, loads
 from quivers.qiec.terms import (
     Bind,
@@ -546,7 +551,11 @@ class _MetaPhase:
                 else:
                     statements.append(item.statement)
         return MetaExpansion(
-            module=Module(statements=tuple(statements), tests=tuple(tests)),
+            module=Module(
+                statements=tuple(statements),
+                tests=tuple(tests),
+                imported=self.source.imported,
+            ),
             generated=tuple(generated),
             assertions=outcomes,
         )
@@ -1720,6 +1729,7 @@ class _MetaPhase:
         line, col = request.line, request.col
         target = self._target_family(request, families)
         shown = request.shown or source_spelling(target)
+        shown_class = source_spelling(request.item.name)
         family, constructors = families.families[target]
         instance = member_name(target, _method(request.item.name))
         if instance in families.computations or any(
@@ -1727,7 +1737,7 @@ class _MetaPhase:
             for statement in self.runtime
         ):
             raise self._fail(
-                f"deriving {request.item.name} for {shown} refused: {shown} "
+                f"deriving {shown_class} for {shown} refused: {shown} "
                 f"already has the instance "
                 f"{member_name(shown, _method(request.item.name))}",
                 code="qiec-deriving",
@@ -1783,7 +1793,7 @@ class _MetaPhase:
             code="qiec-deriving",
             line=line,
             col=col,
-            subject=f"deriving {request.item.name} for {shown}",
+            subject=f"deriving {shown_class} for {shown}",
         )
         handler = self.meta_computations[request.item.name]
         present = set(available)
@@ -1859,42 +1869,48 @@ class _MetaPhase:
             )
         ]
         handler = self.meta_computations.get(request.item.name)
-        position = (
+        position: CoreJson = (
             list(self.meta_positions[request.item.name])
             if request.item.name in self.meta_positions
             else None
         )
-        return tagged_digest(
-            "meta-derivation",
-            {
-                "engine": engine,
-                "library": self.library.digest,
-                "meta": sorted(
-                    canonical_syntax(item) for item in self.meta_declarations
-                ),
-                "phase_one": sorted(canonical_syntax(item) for item in phase_one),
-                "class": canonical_syntax(request.item),
-                "handler": None if handler is None else canonical_syntax(handler),
-                "handler_position": position,
-                "target": target,
-                "shown": request.shown,
-                "declaration": declaring,
-                "constructors": sorted(
-                    [name, [canonical_syntax(item) for item in arguments]]
-                    for name, arguments in self._written_fields(target).items()
-                ),
-                "records": sorted(
+        # Constructor names are unique, so ordering by name orders the pairs.
+        constructors: list[CoreJson] = [
+            [name, [canonical_syntax(item) for item in arguments]]
+            for name, arguments in sorted(
+                self._written_fields(target).items(), key=lambda pair: pair[0]
+            )
+        ]
+        form: dict[str, CoreJson] = {
+            "engine": engine,
+            "library": self.library.digest,
+            "meta": list[CoreJson](
+                sorted(canonical_syntax(item) for item in self.meta_declarations)
+            ),
+            "phase_one": list[CoreJson](
+                sorted(canonical_syntax(item) for item in phase_one)
+            ),
+            "class": canonical_syntax(request.item),
+            "handler": None if handler is None else canonical_syntax(handler),
+            "handler_position": position,
+            "target": target,
+            "shown": request.shown,
+            "declaration": list[CoreJson](declaring),
+            "constructors": constructors,
+            "records": list[CoreJson](
+                sorted(
                     canonical_syntax(statement)
                     for statement in self.runtime
                     if isinstance(statement, QiecRecordDecl)
-                ),
-                "instances": (
-                    "membership"
-                    if self._membership_only(request.item.name, 1)
-                    else sorted(self._instances(families))
-                ),
-            },
-        )
+                )
+            ),
+            "instances": (
+                "membership"
+                if self._membership_only(request.item.name, 1)
+                else list[CoreJson](sorted(self._instances(families)))
+            ),
+        }
+        return tagged_digest("meta-derivation", form)
 
     def _cached_derivations(
         self, phase_one: tuple[Statement, ...]
@@ -2284,7 +2300,7 @@ def _method(class_name: str) -> str:
     str
         ``eq``, ``pretty_print``.
     """
-    return _CAMEL.sub("_", class_name).lower()
+    return _CAMEL.sub("_", local_segment(class_name)).lower()
 
 
 def _nodes(root: HeldValue) -> Iterable[HeldValue]:

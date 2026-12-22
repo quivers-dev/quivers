@@ -35,9 +35,11 @@ from quivers.dsl.modules.errors import (
 )
 from quivers.dsl.modules.identity import ModuleIdentity, module_display
 from quivers.dsl.modules.interface import InterfaceEntry, ModuleInterface, WithheldName
+from quivers.dsl.meta.library import meta_library
 from quivers.dsl.modules.loader import ModuleSource
 from quivers.dsl.parser.names import value_members
 from quivers.dsl.parser.scopes import (
+    INSTANCE_REFERENCE_POSITIONS,
     Declared,
     FileNames,
     ImportedName,
@@ -479,7 +481,31 @@ def _split_remainder(
     return remainder[: len(remainder) - members], members
 
 
+def _admits(symbol: Symbol, names_instance: bool) -> bool:
+    """Whether a reference position may name a symbol.
+
+    Parameters
+    ----------
+    symbol : Symbol
+        The symbol a name finds.
+    names_instance : bool
+        Whether the position names an effect instance.
+
+    Returns
+    -------
+    bool
+        ``True`` unless the position names an instance and the symbol is
+        declared as none.
+    """
+    return not names_instance or "instance" in symbol.kinds
+
+
 def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | None:
+    if occurrence.parent_kind == "deriving_class" and occurrence.field == "name":
+        # A bare built-in class belongs to the meta prelude even when
+        # the run-time module also uses its name.
+        if occurrence.text in meta_library().computations:
+            return None
     segments = occurrence.segments
     spans = _segment_spans(occurrence.start, occurrence.text)
     base = Resolution(
@@ -493,13 +519,24 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             return base.with_(members=len(segments) - 1)
         return None
     head = segments[0]
+    # An instance has a namespace of its own: a position that names one by a
+    # bare name reads it only as an instance, so a computation or a type of
+    # the same name does not capture it, and a name no instance declaration
+    # carries stays the module's own implicit instance.
+    # Only a bare instance name is read among instances: in a qualified
+    # name the head is the module or parameter the instance belongs to.
+    instance_segments = len(segments) - (occurrence.position == "request")
+    names_instance = instance_segments == 1 and (
+        occurrence.position == "request"
+        or (occurrence.parent_kind, occurrence.field) in INSTANCE_REFERENCE_POSITIONS
+    )
     symbol: Symbol | None = None
     consumed = 0
     # The segments the name read occupies: one, or a member path.
     named = 1
     current: ModuleScope | None = scope
     while current is not None and symbol is None:
-        if current.has_own(head):
+        if current.has_own(head) and _admits(current.own_symbol(head), names_instance):
             symbol = current.own_symbol(head)
             consumed = 1
             break
@@ -551,7 +588,8 @@ def _resolve_reference(scope: _Scope, occurrence: Occurrence) -> Resolution | No
             named = len(name.split("."))
             consumed = length + named
             break
-        symbol = current.unqualified_symbol(head, occurrence.line, occurrence.column)
+        found = current.unqualified_symbol(head, occurrence.line, occurrence.column)
+        symbol = found if found is not None and _admits(found, names_instance) else None
         consumed = 1
         current = current.parent
     if symbol is None:

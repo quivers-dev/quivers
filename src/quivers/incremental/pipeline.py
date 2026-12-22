@@ -60,7 +60,7 @@ from quivers.dsl.modules import (
     parse_module_path,
 )
 from quivers.dsl.modules.errors import module_error
-from quivers.dsl.modules.graph import visible_constructors
+from quivers.dsl.modules.graph import names_with_constructor_scope
 from quivers.dsl.parser._registry import _Tree
 from quivers.dsl.parser.core import file_names, parse_tree
 from quivers.dsl.parser.scopes import FileNames
@@ -445,22 +445,14 @@ class ModuleBuild:
         Returns
         -------
         FileNames
-            The name analysis, redone when an import brings constructors a
-            bare pattern name may refer to.
+            The name analysis with each region's constructor names in scope.
         """
-        names = self.declared.get(key)
-        constructors = visible_constructors(
-            names, self.imports.get(key).imports, self._interfaces(key)
-        )
-        if not constructors:
-            return names
-        return file_names(
+        return names_with_constructor_scope(
             self.parse.get(key),
             self.sources.get(key).label,
-            constructors=constructors
-            | frozenset(
-                item.name for item in names.declarations if item.kind == "constructor"
-            ),
+            self.declared.get(key),
+            self.imports.get(key).imports,
+            self._interfaces(key),
         )
 
     def _check(self, key: str) -> CheckedModule:

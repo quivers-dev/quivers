@@ -3,7 +3,7 @@
 The grammar gains one optional field and drops nothing. A signature
 expression ``Deduction extends S`` may carry the deduction header's
 semiring parameter, ``Deduction[W = I] extends S``, at a computation's
-module parameter and at a functor's parameter. At v0.95.0 a bracket after
+module parameter and at a functor's parameter. At v0.96.0 a bracket after
 ``Deduction`` was a syntax error, so no released file writes the form.
 
 The unbracketed bound keeps its items: the item family and one

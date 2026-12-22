@@ -116,6 +116,7 @@ from quivers.dsl.deduction_reification import (
     slot_sorts,
     sort_data_key,
 )
+from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.modules.errors import ModuleError, SourceLocation, module_error
 from quivers.dsl.modules.generativity import PROGRAM_INSTANCES, allocation
 from quivers.dsl.modules.generic_uses import (
@@ -626,19 +627,30 @@ class SignatureValue(dx.Model):
 class LawOperation(dx.Model):
     """One computation of a signature read as an operation of its theory.
 
+    A parameter or result whose type applies one of the signature's
+    families has that family's sort; any other type is a sort of its own,
+    named by its head (``Real`` for ``Real[Fin 2]``) or, for a type without
+    one, by its source spelling. Sorts are compared by their heads, as the
+    sorts of a theory with dependent sorts are.
+
     Attributes
     ----------
     name : str
-        The computation.
+        The computation, as a law applies it: ``rate`` for the signature's
+        own, ``Base.rate`` for one of its nested module ``Base``.
     inputs : tuple[str, ...]
         The sorts of its parameters.
     output : str
         The sort of its result.
+    binders : tuple[str, ...]
+        The static binders of its telescope; a law applying it quantifies
+        over them too.
     """
 
     name: str
     inputs: tuple[str, ...] = ()
     output: str
+    binders: tuple[str, ...] = ()
 
 
 class LawInterpretation(dx.Model):
@@ -671,13 +683,19 @@ class LawObligation(dx.Model):
     instance : str
         The matching module, as people read it.
     sorts : tuple[str, ...]
-        The signature's abstract families.
+        The signature's abstract and manifest families, and those of its
+        nested modules as ``Base.Coupling``: the sorts the matching module
+        interprets.
+    types : tuple[str, ...]
+        The sorts of the computations' other parameter and result types,
+        each interpreted by those types themselves.
     operations : tuple[LawOperation, ...]
-        Its computations whose parameters and result are those families.
+        Its computations and those of its nested modules.
     equations : tuple[EquationDecl, ...]
         Its laws.
     interpretations : tuple[LawInterpretation, ...]
-        Each sort's and operation's realization in the run-time program.
+        Each family sort's and operation's realization in the run-time
+        program.
     location : SourceLocation
         Where the match is required.
     """
@@ -685,10 +703,29 @@ class LawObligation(dx.Model):
     signature: str
     instance: str
     sorts: tuple[str, ...] = ()
+    types: tuple[str, ...] = ()
     operations: tuple[LawOperation, ...] = ()
     equations: tuple[EquationDecl, ...] = ()
     interpretations: tuple[LawInterpretation, ...] = ()
     location: SourceLocation
+
+
+class _LawPart(dx.Model):
+    """The family sorts and operations one signature adds to a law theory.
+
+    Attributes
+    ----------
+    sorts : tuple[str, ...]
+        Its families and those of its nested modules, by path.
+    operations : tuple[LawOperation, ...]
+        Its computations and those of its nested modules.
+    interpretations : tuple[LawInterpretation, ...]
+        What realizes each of them in the run-time program.
+    """
+
+    sorts: tuple[str, ...] = ()
+    operations: tuple[LawOperation, ...] = ()
+    interpretations: tuple[LawInterpretation, ...] = ()
 
 
 class ModuleValue(dx.Model):
@@ -4011,7 +4048,7 @@ class ModuleSystem:
             )
         if signature.laws:
             self.laws.append(
-                self._law_obligation(signature, value, realization, items, location)
+                self._law_obligation(signature, value, realization, probe, location)
             )
         return realization
 
@@ -4020,33 +4057,52 @@ class ModuleSystem:
         signature: SignatureValue,
         value: ModuleValue,
         realization: Mapping[str, Symbol],
-        items: Mapping[str, Statement],
+        probe: ModuleIdentity,
         location: SourceLocation,
     ) -> LawObligation:
-        """The laws a match owes, with the module's realizations."""
-        sorts = tuple(
-            item.name for item in signature.items if item.form in ("abstract", "alias")
+        """The laws a match owes, with the module's realizations.
+
+        Every computation of the signature, and of the signatures of its
+        nested modules, is an operation of the signature's theory (see
+        `LawOperation` for the sorts of its parameters and result).
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature, which has laws.
+        value : ModuleValue
+            The matching module.
+        realization : Mapping[str, Symbol]
+            Each item of the signature mapped to the module's declaration.
+        probe : ModuleIdentity
+            The module as the match knows it, whose nested modules are known
+            by the signature's nested signatures.
+        location : SourceLocation
+            Where the match is required.
+
+        Returns
+        -------
+        LawObligation
+            The laws, the theory's sorts and operations, and what realizes
+            each family sort and operation in the run-time program.
+
+        Raises
+        ------
+        TypeError
+            If a nested module item names no signature, the matched module
+            lacks an item the match already established, or a computation
+            item walks to another statement.
+        """
+        part = self._law_part(signature, realization, probe, "")
+        families = set(part.sorts)
+        types = tuple(
+            dict.fromkeys(
+                sort
+                for operation in part.operations
+                for sort in (*operation.inputs, operation.output)
+                if sort not in families
+            )
         )
-        operations: list[LawOperation] = []
-        for item in signature.items:
-            if item.form != "value":
-                continue
-            spec = self.walk_item(signature.identity, item)
-            if not isinstance(spec, QiecComputationSpec):
-                continue
-            types = [parameter.type_expr for parameter in spec.parameters]
-            sort_names = [
-                node.name if isinstance(node, QiecTypeName) else ""
-                for node in (*types, spec.result_type)
-            ]
-            if all(name in sorts for name in sort_names):
-                operations.append(
-                    LawOperation(
-                        name=item.name,
-                        inputs=tuple(sort_names[:-1]),
-                        output=sort_names[-1],
-                    )
-                )
         equations = tuple(
             equation
             for law in signature.laws
@@ -4054,21 +4110,129 @@ class ModuleSystem:
                 self.tree(self.context(law.origin).region), law.vid
             )[0]
         )
-        interpretations = tuple(
-            LawInterpretation(
-                symbol=name,
-                value=_display_realization(self.realize(realization[name], "runtime")),
-            )
-            for name in (*sorts, *(item.name for item in operations))
-        )
         return LawObligation(
             signature=signature.display,
             instance=module_display(value.identity),
-            sorts=sorts,
-            operations=tuple(operations),
+            sorts=part.sorts,
+            types=types,
+            operations=part.operations,
             equations=equations,
-            interpretations=interpretations,
+            interpretations=part.interpretations,
             location=location,
+        )
+
+    def _law_part(
+        self,
+        signature: SignatureValue,
+        realization: Mapping[str, Symbol],
+        module: ModuleIdentity,
+        prefix: str,
+    ) -> _LawPart:
+        """The family sorts and operations one signature adds to a theory.
+
+        Parameters
+        ----------
+        signature : SignatureValue
+            The signature, the matched one or the signature of one of its
+            nested modules.
+        realization : Mapping[str, Symbol]
+            Each of its items mapped to the module's declaration.
+        module : ModuleIdentity
+            The module as the match knows it.
+        prefix : str
+            The path of nested module items leading to it, as ``Base.``;
+            empty for the matched signature.
+
+        Returns
+        -------
+        _LawPart
+            Its families and computations and those of its nested modules,
+            each named by its path from the matched signature.
+
+        Raises
+        ------
+        TypeError
+            If a nested module item names no signature, the matched module
+            lacks an item the match already established, or a computation
+            item walks to another statement.
+        """
+        own_families = tuple(
+            item.name for item in signature.items if item.form in ("abstract", "alias")
+        )
+        families = {name: prefix + name for name in own_families}
+        nested_parts: list[_LawPart] = []
+        for item in signature.items:
+            if item.form != "module":
+                continue
+            inner = NestedModule(parent=module, name=item.name)
+            nested = self.nested_signature(inner)
+            if nested is None:
+                raise TypeError(f"module item {item.name!r} has no signature")
+            symbol = realization[item.name]
+            nested_value = self.value(
+                NestedModule(parent=symbol.module, name=symbol.name)
+            )
+            nested_realization: dict[str, Symbol] = {}
+            for nested_item in nested.items:
+                entry = nested_value.interface.get(nested_item.name)
+                if entry is None:
+                    raise TypeError(
+                        f"nested module {item.name!r} matched without "
+                        f"exporting {nested_item.name!r}"
+                    )
+                nested_realization[nested_item.name] = Symbol(
+                    module=entry.origin, name=entry.origin_name, kinds=entry.kinds
+                )
+            part = self._law_part(
+                nested, nested_realization, inner, f"{prefix}{item.name}."
+            )
+            nested_parts.append(part)
+            for sort in part.sorts:
+                families[sort.removeprefix(prefix)] = sort
+        operations: list[LawOperation] = []
+        computations: list[str] = []
+        for item in signature.items:
+            if item.form != "value":
+                continue
+            spec = self.walk_item(signature.identity, item)
+            if not isinstance(spec, QiecComputationSpec):
+                raise TypeError(f"computation item {item.name!r} walked to {spec.kind}")
+            sorts = [
+                _law_sort(type_expr, families)
+                for type_expr in (
+                    *(parameter.type_expr for parameter in spec.parameters),
+                    spec.result_type,
+                )
+            ]
+            operations.append(
+                LawOperation(
+                    name=prefix + item.name,
+                    inputs=tuple(sorts[:-1]),
+                    output=sorts[-1],
+                    binders=_binder_names(spec.binders),
+                )
+            )
+            computations.append(item.name)
+        interpretations = tuple(
+            LawInterpretation(
+                symbol=prefix + name,
+                value=_display_realization(self.realize(realization[name], "runtime")),
+            )
+            for name in (*own_families, *computations)
+        )
+        return _LawPart(
+            sorts=(
+                *(prefix + name for name in own_families),
+                *(sort for part in nested_parts for sort in part.sorts),
+            ),
+            operations=(
+                *operations,
+                *(operation for part in nested_parts for operation in part.operations),
+            ),
+            interpretations=(
+                *interpretations,
+                *(item for part in nested_parts for item in part.interpretations),
+            ),
         )
 
     def _alphabet(self, symbol: Symbol) -> AlphabetSpec | TypeEnumSet | None:
@@ -7228,6 +7392,35 @@ def _unify(
         _unify(left, right, metavariables, solution)
         for left, right in zip(pattern_children, target_children, strict=True)
     )
+
+
+def _law_sort(type_expr: QiecTypeExpr, families: Mapping[str, str]) -> str:
+    """The sort of a computation's parameter or result in a signature's theory.
+
+    Parameters
+    ----------
+    type_expr : QiecTypeExpr
+        The type, as the signature writes it.
+    families : Mapping[str, str]
+        Each family the signature reaches, as written there (``Coupling``,
+        ``Base.Coupling``), mapped to its sort.
+
+    Returns
+    -------
+    str
+        The family's sort when the type names or applies a family; the
+        type's head otherwise (``Real`` for ``Real[Fin 2]``); and the type's
+        source spelling for a type without a head, such as a record.
+    """
+    if isinstance(type_expr, QiecTypeName):
+        head = type_expr.name
+    elif isinstance(type_expr, QiecTypeApplication):
+        head = type_expr.constructor
+    else:
+        return static_argument_to_source(type_expr)
+    if head in families:
+        return families[head]
+    return head
 
 
 def _binder_names(binders: tuple[QiecBinder, ...]) -> tuple[str, ...]:

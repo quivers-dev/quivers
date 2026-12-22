@@ -111,6 +111,7 @@ from quivers.dsl.qiec_tooling import (
     QiecBinding,
     ToolingAnalysis,
     analyze_module,
+    compile_error_code,
     prelude_effect,
     qiec_binding_candidates,
     qiec_binding_map,
@@ -474,7 +475,7 @@ class ReplSession:
                     severity="error",
                     line=getattr(error, "line", 0),
                     col=getattr(error, "col", 0),
-                    code="compile",
+                    code=compile_error_code(error),
                 )
             )
         if self.options.target and analysis.qiec_module is not None:

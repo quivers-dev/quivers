@@ -251,14 +251,23 @@ Three other declarations state theories, and each is read through the
 constructions above rather than by a mechanism of its own.
 
 1. **Signatures with laws.** The `equations` block of a module signature
-   (`signature S`) presents a theory whose sorts are the signature's
-   abstract families and whose operations are its computations between
-   them, with the signature as their origin. A module that matches $S$
-   owes that theory: once the program is compiled, the module is checked as
-   a finite model of it, each sort interpreted by the family that realizes
-   it and each operation by the module's computation, with
-   [`check_instance`][quivers.dsl.theories.check_instance]; a module whose
-   families are not finite owes the laws as assumed
+   (`signature S`) presents a theory whose operations are its computations
+   and those of its nested modules (`Base.rate`), with the signature as
+   their origin. A parameter or result whose type applies one of the
+   signature's families has that family's sort; any other type, such as
+   `Bool` or `Real[Fin 2]`, is a sort of its own, named by its head, so
+   `Real` and `Real[Fin 2]` share one sort and `Base[S, I]` has the sort
+   `Base`. Static binders are part of an operation's telescope rather than
+   arguments of its terms. A module that matches $S$ owes that theory: once the program
+   is compiled, each law is checked as a finite model of its own operations
+   and sorts, a family's sort interpreted by the family that realizes it,
+   any other sort by the type the module's computations take there, and
+   each operation by the module's computation, with
+   [`check_instance`][quivers.dsl.theories.check_instance]. A law is owed
+   as assumed when a carrier it quantifies over is not finite, a sort
+   stands for more than one type, or an operation it applies is generic
+   over static binders, whose carriers are families of types rather than
+   closed types
    ([module calculus §3](module-calculus.md#3-elaboration-with-existentials)).
    From Python,
    [`check_instance_view`][quivers.dsl.theories.check_instance_view]

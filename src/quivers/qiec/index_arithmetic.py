@@ -331,4 +331,65 @@ def _infer_affine(
     return known
 
 
-__all__ = ["infer_index_extents", "solve_index_equation"]
+def solve_extent(
+    left: IndexTerm, right: IndexTerm, unknown: IndexVariable
+) -> IndexTerm | None:
+    """Solve one extent equation for one open variable.
+
+    An equation between Nat polynomials is solved by
+    [`solve_index_equation`][quivers.qiec.index_arithmetic.solve_index_equation].
+    An extent outside Nat arithmetic, such as the hidden cardinality of an
+    abstract alphabet, admits no arithmetic: the equation determines the
+    variable only when the variable is the whole other side.
+
+    Parameters
+    ----------
+    left : IndexTerm
+        One side.
+    right : IndexTerm
+        The other side.
+    unknown : IndexVariable
+        A nonrigid Nat variable to solve for.
+
+    Returns
+    -------
+    IndexTerm or None
+        The variable's value, or ``None`` when the equation does not
+        determine it: the arithmetic leaves it open, or a side is outside
+        Nat arithmetic and the other side is not the variable alone.
+
+    Raises
+    ------
+    TypeError
+        If the unknown is not a nonrigid Nat variable.
+    """
+    if unknown.sort != NAT or unknown.identity is not None:
+        raise TypeError("only a nonrigid Nat variable may be solved")
+    if _is_polynomial(left) and _is_polynomial(right):
+        return solve_index_equation(left, right, unknown)
+    if left == unknown:
+        return right
+    if right == unknown:
+        return left
+    return None
+
+
+def _is_polynomial(term: IndexTerm) -> bool:
+    """Whether Nat arithmetic can rewrite an extent.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The extent.
+
+    Returns
+    -------
+    bool
+        True for a Nat literal, variable, product, or sum.
+    """
+    if isinstance(term, (IndexProduct, IndexSum)):
+        return True
+    return isinstance(term, (IndexLiteral, IndexVariable)) and term.sort == NAT
+
+
+__all__ = ["infer_index_extents", "solve_extent", "solve_index_equation"]

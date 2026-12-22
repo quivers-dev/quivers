@@ -69,6 +69,8 @@ from quivers.dsl.ast_nodes.qiec import (
     QiecIndexMapDecl,
 )
 from quivers.dsl.compiler import Compiler, CompileError
+from quivers.dsl.compiler._prelude import ProgramGapError
+from quivers.dsl.program_elaboration import GAP_CODE
 from quivers.dsl._data_inference import has_inferred_objects
 from quivers.dsl.deduction_composition import CompositionError, compose_deductions
 from quivers.dsl.emit import module_to_source, static_argument_to_source
@@ -350,13 +352,6 @@ def analyze_module(
             members=members,
         )
         qiec_module = compiler.qiec_module
-        if qiec_module is not None and qiec_module.gap:
-            qiec_diags.append(
-                QiecToolingDiagnostic(
-                    message=qiec_module.gap,
-                    code="qiec-program-gap",
-                )
-            )
     except Exception as error:
         if not has_qiec_surface(module):
             raise
@@ -383,6 +378,22 @@ def analyze_module(
     except CompileError as error:
         compile_error = error
         env = {}
+    # A program gap is one diagnostic at its step: the compile error when
+    # compiling stopped at it, and a QIEC diagnostic otherwise.
+    if (
+        qiec_module is not None
+        and qiec_module.gap
+        and not isinstance(compile_error, ProgramGapError)
+    ):
+        gap = compiler._qiec_gaps[qiec_module.gap]
+        qiec_diags.append(
+            QiecToolingDiagnostic(
+                message=gap.message,
+                code=GAP_CODE,
+                line=gap.line,
+                col=gap.col,
+            )
+        )
     for name, declaration in qiec_surface_values(module).items():
         env.setdefault(name, declaration)
     return ToolingAnalysis(
@@ -393,6 +404,23 @@ def analyze_module(
         qiec_diagnostics=tuple(qiec_diags),
         compile_error=compile_error,
     )
+
+
+def compile_error_code(error: CompileError) -> str:
+    """The diagnostic code a compile error is reported under.
+
+    Parameters
+    ----------
+    error : CompileError
+        The error the compiler raised.
+
+    Returns
+    -------
+    str
+        The program-gap code for a gap the compiler stopped at, and
+        ``"compile"`` for any other error.
+    """
+    return GAP_CODE if isinstance(error, ProgramGapError) else "compile"
 
 
 def target_diagnostics(

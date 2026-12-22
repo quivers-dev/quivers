@@ -6,16 +6,25 @@ definitions; the reference machine runs it as written. Before a module is
 compiled or exported it passes through :func:`eliminate`, which removes all
 of these by a total translation into the core every backend reads:
 
-1. *Specialization of templates.* A computation with a row binder, or a
-   polymorphic computation that builds or takes function values, is a
-   template. Each call of a template at closed static arguments and closed
-   effect rows is redirected to a copy of it specialized there, so after
-   this step every row is closed and every function type is closed.
+1. *Specialization of templates.* A static binder is *fixed* when it is a
+   row binder or occurs in a function type, a row predicate, or a fixed
+   argument of a template the computation calls; a computation with a
+   fixed binder, a row predicate, or a function-typed parameter with an
+   open effect row is a template. Each call of a template is redirected
+   to a copy of it at the call's arguments for its fixed binders, which
+   must be closed, and its effect rows; the copy keeps the template's
+   other binders, and the call passes its other static arguments, which
+   may be the caller's binders or skolems a pattern binds. After this
+   step every row is closed and every function type is closed.
 2. *Closure conversion.* Each function value becomes the constructor of a
    generated family, one family per function type, whose fields are the
    locals the function captures; its body becomes a generated computation
-   taking those locals and the argument. A group of local recursive
-   definitions shares one capture list.
+   taking those locals and the argument. The static variables the function
+   mentions and does not bind (binders of the enclosing computation,
+   skolems of enclosing case branches) become binders of that computation
+   and existential binders of the constructor, after the function is read
+   under the most general unifier of its branches' givens. A group of
+   local recursive definitions shares one capture list and one telescope.
 3. *Defunctionalization.* Each application becomes a ``case`` on the
    function value, whose branch for a constructor calls that constructor's
    computation: the ``apply`` function of Reynolds' defunctionalization,
@@ -52,7 +61,16 @@ from quivers.qiec._models import QiecModel
 from quivers.qiec.axes import erase_axes
 from quivers.qiec.checking import (
     CheckContext,
+    KernelRegistry,
     infer_computation,
+)
+from quivers.qiec.coverage import (
+    IndexEquation,
+    Reachability,
+    constructor_skolems,
+    given_equations,
+    refine_branch,
+    solve_equations,
 )
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import (
@@ -63,9 +81,19 @@ from quivers.qiec.identifiers import (
     ComputationId,
     ConstructorId,
     FamilyId,
+    SourceOrigin,
     StaticScopeId,
+    StaticVariableId,
 )
-from quivers.qiec.kinds import DATA_ROW, TYPE, TypeBinder
+from quivers.qiec.kinds import (
+    DATA_ROW,
+    TYPE,
+    EffectBinder,
+    IndexBinder,
+    Telescope,
+    TelescopeBinder,
+    TypeBinder,
+)
 from quivers.qiec.module import (
     NamedComputation,
     QiecModule,
@@ -84,6 +112,8 @@ from quivers.qiec.substitution import (
     instantiate_telescope,
     match_function_rows,
     substitute_computation,
+    substitute_lambda,
+    substitute_local,
     substitute_row,
     substitute_type,
 )
@@ -131,6 +161,7 @@ from quivers.qiec.types import (
     UNIT,
     EffectVariable,
     FunctionType,
+    IndexTerm,
     IndexVariable,
     RecordType,
     TypeApplication,
@@ -138,6 +169,7 @@ from quivers.qiec.types import (
     TypeRow,
     TypeVariable,
     VariantType,
+    StaticArgument,
     product_type,
     render_static,
 )
@@ -181,11 +213,47 @@ class EliminationError(ValueError):
         What prevents the translation.
     computation : str
         The computation it concerns.
+    origin : SourceOrigin or None
+        Where in the source the refused term is written: the call, the
+        function, or the computation; ``None`` when the refusal concerns
+        no one term.
     """
 
-    def __init__(self, message: str, computation: str) -> None:
-        super().__init__(f"computation {computation!r}: {message}")
+    def __init__(
+        self, message: str, computation: str, origin: SourceOrigin | None = None
+    ) -> None:
+        location = _render_origin(origin)
+        super().__init__(
+            f"computation {computation!r}: {message}"
+            + (f" (at {location})" if location else "")
+        )
+        self.reason = message
         self.computation = computation
+        self.origin = origin
+
+
+def _render_origin(origin: SourceOrigin | None) -> str:
+    """The file, line, and column of a source origin, as far as they are known.
+
+    Parameters
+    ----------
+    origin : SourceOrigin or None
+        The origin.
+
+    Returns
+    -------
+    str
+        ``file:line:column``, ``file:line``, or ``file``; the empty string
+        when the origin records no file and no line.
+    """
+    if origin is None:
+        return ""
+    parts = [origin.file or origin.module]
+    if origin.line is not None:
+        parts.append(str(origin.line))
+        if origin.column is not None:
+            parts.append(str(origin.column))
+    return ":".join(parts)
 
 
 class Elimination(QiecModel):
@@ -548,15 +616,48 @@ def _open_effect_rows(type_: object) -> bool:
     )
 
 
-def _templates(computations: tuple[NamedComputation, ...]) -> frozenset[ComputationId]:
+def _declared_names(root: object) -> frozenset[str]:
+    """The names of the declaration binders a graph mentions.
+
+    Parameters
+    ----------
+    root : object
+        The graph.
+
+    Returns
+    -------
+    frozenset[str]
+        The name of each type, index, or effect variable in it that is
+        matched by name, as a declaration's binder is, rather than by a
+        case branch's rigid identity.
+    """
+    return frozenset(
+        node.name
+        for node in nodes(root)
+        if isinstance(node, TypeVariable | IndexVariable | EffectVariable)
+        and node.identity is None
+    )
+
+
+def _templates(
+    computations: tuple[NamedComputation, ...],
+) -> dict[ComputationId, frozenset[str]]:
     """The computations that have no first-order form of their own.
 
-    A computation is a template when it has a row binder or states a row
-    predicate; when a parameter or result is a function type with an open
-    effect row; when it has static binders and its signature holds a
-    function type or its body builds, binds, or applies a function; or
-    when it has static binders and calls a template at arguments that
-    mention them.
+    A closure family is keyed by a closed function type and a record or
+    variant is erased at closed rows, so a static binder must be fixed
+    before export exactly when it can reach one of them. A binder is
+    *fixed* when it is a row binder, when it occurs in a function type of
+    the computation's signature or body or in a row predicate it states,
+    or when it occurs in a static argument the computation passes at a
+    fixed binder of a template it calls. Every other binder stays a
+    binder of the first-order form: a value whose type mentions it is
+    passed as it is, and a function capturing such a value carries the
+    binder as an existential argument of its closure constructor.
+
+    A computation is a template when it has a fixed binder, states a row
+    predicate, or has a parameter or result of a function type with an
+    open effect row.
 
     Parameters
     ----------
@@ -565,51 +666,88 @@ def _templates(computations: tuple[NamedComputation, ...]) -> frozenset[Computat
 
     Returns
     -------
-    frozenset[ComputationId]
-        The templates.
+    dict[ComputationId, frozenset[str]]
+        Each template's fixed binders, by name.
     """
-    found: set[ComputationId] = set()
+    fixed: dict[ComputationId, set[str]] = {}
+    by_rows: set[ComputationId] = set()
+    calls: dict[ComputationId, tuple[Call, ...]] = {}
     for computation in computations:
+        names = {binder.name for binder in computation.telescope}
         signature = (
             *(parameter.type for parameter in computation.parameters),
             computation.type.result,
         )
-        if (
-            computation.predicates
-            or any(
-                isinstance(binder, TypeBinder) and binder.kind == DATA_ROW
-                for binder in computation.telescope
-            )
-            or any(_open_effect_rows(type_) for type_ in signature)
+        found = {
+            binder.name
+            for binder in computation.telescope
+            if isinstance(binder, TypeBinder) and binder.kind == DATA_ROW
+        }
+        found |= names & _declared_names(computation.predicates)
+        found |= names & {
+            name
+            for root in (*signature, computation.body)
+            for node in nodes(root)
+            if isinstance(node, FunctionType)
+            for name in _declared_names(node)
+        }
+        fixed[computation.id] = found
+        if computation.predicates or any(
+            _open_effect_rows(type_) for type_ in signature
         ):
-            found.add(computation.id)
-        elif computation.telescope and (
-            any(
-                isinstance(node, FunctionType)
-                for type_ in signature
-                for node in nodes(type_)
-            )
-            or any(
-                isinstance(node, Lambda | LetRec | Apply)
-                for node in nodes(computation.body)
-            )
-        ):
-            found.add(computation.id)
+            by_rows.add(computation.id)
+        calls[computation.id] = tuple(
+            node for node in nodes(computation.body) if isinstance(node, Call)
+        )
+    by_id = {computation.id: computation for computation in computations}
     changed = True
     while changed:
         changed = False
         for computation in computations:
-            if computation.id in found or not computation.telescope:
-                continue
-            if any(
-                isinstance(node, Call)
-                and node.callee in found
-                and _static_variables(node.static_arguments)
-                for node in nodes(computation.body)
-            ):
-                found.add(computation.id)
-                changed = True
-    return frozenset(found)
+            names = {binder.name for binder in computation.telescope}
+            for call in calls[computation.id]:
+                callee = by_id.get(call.callee)
+                if callee is None:
+                    continue
+                reached = names & _declared_names(
+                    _fixed_arguments(callee, fixed[callee.id], call.static_arguments)
+                )
+                if not reached <= fixed[computation.id]:
+                    fixed[computation.id] |= reached
+                    changed = True
+    return {
+        identity: frozenset(names)
+        for identity, names in fixed.items()
+        if names or identity in by_rows
+    }
+
+
+def _fixed_arguments(
+    callee: NamedComputation,
+    fixed: frozenset[str] | set[str],
+    arguments: tuple[StaticArgument, ...],
+) -> tuple[StaticArgument, ...]:
+    """The static arguments of a call at its callee's fixed binders.
+
+    Parameters
+    ----------
+    callee : NamedComputation
+        The callee.
+    fixed : frozenset[str] or set[str]
+        The names of its fixed binders.
+    arguments : tuple[StaticArgument, ...]
+        The call's static arguments, one per binder of the callee.
+
+    Returns
+    -------
+    tuple[StaticArgument, ...]
+        The arguments at the fixed binders, in telescope order.
+    """
+    return tuple(
+        argument
+        for binder, argument in zip(callee.telescope, arguments, strict=True)
+        if binder.name in fixed
+    )
 
 
 def annotated_type(value: Value) -> TypeExpr | None:
@@ -637,6 +775,11 @@ def annotated_type(value: Value) -> TypeExpr | None:
 class _Specializer:
     """Copy each template once per closed instantiation a program reaches.
 
+    A copy fixes the template's fixed binders (see `_templates`) and keeps
+    the others as its own binders, so a call whose other static arguments
+    are bound by a pattern, or are the caller's own binders, reaches the
+    copy at those arguments.
+
     Parameters
     ----------
     computations : tuple[NamedComputation, ...]
@@ -645,7 +788,8 @@ class _Specializer:
 
     def __init__(self, computations: tuple[NamedComputation, ...]) -> None:
         self.by_id = {computation.id: computation for computation in computations}
-        self.templates = _templates(computations)
+        self.fixed = _templates(computations)
+        self.templates = frozenset(self.fixed)
         self.names = {computation.name for computation in computations}
         self.made: dict[tuple[object, ...], NamedComputation] = {}
         self.pending: list[tuple[NamedComputation, tuple[tuple[object, ...], ...]]] = []
@@ -716,7 +860,8 @@ class _Specializer:
         Parameters
         ----------
         call : Call
-            The call, at closed static arguments.
+            The call, at closed static arguments for the template's fixed
+            binders.
         caller : str
             The calling computation, for a refusal.
         chain : tuple[tuple[object, ...], ...]
@@ -725,34 +870,57 @@ class _Specializer:
         Returns
         -------
         Call
-            The call of the specialization, with no static argument.
+            The call of the specialization, at the static arguments of the
+            template's other binders.
 
         Raises
         ------
         EliminationError
-            If the static arguments are not closed, or the template is
-            reached again at other arguments while it is being
-            specialized, which no finite set of copies can follow.
+            If a static argument at a fixed binder is not closed, or the
+            template is reached again at other fixed arguments while it is
+            being specialized, which no finite set of copies can follow.
         """
         callee = self.by_id[call.callee]
-        if _static_variables(call.static_arguments):
-            raise EliminationError(
-                f"calls template {callee.name!r} at static arguments that are not "
-                "closed",
-                caller,
+        fixed = self.fixed[callee.id]
+        closing = _fixed_arguments(callee, fixed, call.static_arguments)
+        if _static_variables(closing):
+            fixed_names = ", ".join(
+                binder.name for binder in callee.telescope if binder.name in fixed
             )
-        substitution = instantiate_telescope(callee.telescope, call.static_arguments)
+            raise EliminationError(
+                f"calls template {callee.name!r} at "
+                f"[{', '.join(render_static(argument) for argument in closing)}] "
+                f"for its binders [{fixed_names}], which are not closed; a "
+                "function type or row mentions those binders, and its closure "
+                "family or erased form exists only at closed arguments",
+                caller,
+                call.origin,
+            )
+        substitution = instantiate_telescope(
+            tuple(binder for binder in callee.telescope if binder.name in fixed),
+            closing,
+        )
+        rest = tuple(
+            (binder, argument)
+            for binder, argument in zip(
+                callee.telescope, call.static_arguments, strict=True
+            )
+            if binder.name not in fixed
+        )
         actual = tuple(annotated_type(argument) for argument in call.arguments)
         rows = RowSubstitution()
         if all(type_ is not None for type_ in actual):
+            instantiation = instantiate_telescope(
+                callee.telescope, call.static_arguments
+            )
             rows = match_function_rows(
                 tuple(
-                    substitute_type(parameter.type, substitution)
+                    substitute_type(parameter.type, instantiation)
                     for parameter in callee.parameters
                 ),
                 cast(tuple[TypeExpr, ...], actual),
             )
-        key: tuple[object, ...] = (callee.id, call.static_arguments, rows)
+        key: tuple[object, ...] = (callee.id, closing, rows)
         for earlier in chain:
             if earlier[0] == callee.id and earlier != key:
                 raise EliminationError(
@@ -760,18 +928,22 @@ class _Specializer:
                     "it is being specialized; polymorphic recursion has no finite "
                     "specialization",
                     caller,
+                    call.origin,
                 )
         specialized = self.made.get(key)
         if specialized is None:
             specialized = self._specialize(
-                callee, substitution.with_(effect_rows=rows), key
+                callee,
+                substitution.with_(effect_rows=rows),
+                tuple(binder for binder, _ in rest),
+                key,
             )
             self.made[key] = specialized
             self.pending.append((specialized, (*chain, key)))
         return Call(
             callee=specialized.id,
             name=specialized.name,
-            static_arguments=(),
+            static_arguments=tuple(argument for _, argument in rest),
             arguments=call.arguments,
             result_type=call.result_type,
             effects=call.effects,
@@ -782,6 +954,7 @@ class _Specializer:
         self,
         callee: NamedComputation,
         substitution: StaticSubstitution,
+        telescope: Telescope,
         key: tuple[object, ...],
     ) -> NamedComputation:
         """Copy a template at one instantiation.
@@ -791,21 +964,23 @@ class _Specializer:
         callee : NamedComputation
             The template.
         substitution : StaticSubstitution
-            The instantiation of its telescope and effect rows.
+            The instantiation of its fixed binders and effect rows.
+        telescope : Telescope
+            Its other binders, which the copy keeps.
         key : tuple[object, ...]
             What identifies the instantiation.
 
         Returns
         -------
         NamedComputation
-            The copy, with no telescope and no predicate.
+            The copy, over the binders it keeps and with no predicate.
         """
         name = _fresh_name(f"{callee.name}__at", self.names)
         self.sources.append((name, callee.name))
         return NamedComputation(
             id=ComputationId.derive("specialized", *key),
             name=name,
-            telescope=(),
+            telescope=telescope,
             parameters=tuple(
                 Local(
                     name=parameter.name,
@@ -871,8 +1046,333 @@ class _ClosureFamily(QiecModel):
     )
 
 
+class _LiftScope(QiecModel):
+    """The static variables a lifted function abstracts.
+
+    Parameters
+    ----------
+    telescope : Telescope
+        The binders of the lifted computation and of its closure
+        constructor: one per static variable the function mentions and
+        does not bind, which is a binder of the computation it is written
+        in or a skolem of a case branch it is written under.
+    arguments : tuple[StaticArgument, ...]
+        Those variables as they stand where the closure is built, in
+        binder order: the static arguments of the closure constructor.
+    renaming : StaticSubstitution
+        The substitution of each of those variables by its binder.
+    """
+
+    telescope: Telescope = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    arguments: tuple[StaticArgument, ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    renaming: StaticSubstitution = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+type _StaticVariable = TypeVariable | IndexVariable | EffectVariable
+"""A static variable, named as a declaration's binder or rigid as a skolem."""
+
+
+def _binder_variable(binder: TelescopeBinder) -> _StaticVariable:
+    """The variable a telescope binder binds.
+
+    Parameters
+    ----------
+    binder : TelescopeBinder
+        The binder.
+
+    Returns
+    -------
+    _StaticVariable
+        The type, index, or effect variable of its name, matched by name.
+    """
+    if isinstance(binder, TypeBinder):
+        return TypeVariable(name=binder.name, kind=binder.kind)
+    if isinstance(binder, IndexBinder):
+        return IndexVariable(name=binder.name, sort=binder.sort)
+    return EffectVariable(name=binder.name)
+
+
+def _skolem_identity(argument: StaticArgument) -> StaticVariableId:
+    """The rigid identity of a case branch's skolem.
+
+    Parameters
+    ----------
+    argument : StaticArgument
+        A static argument a branch binds.
+
+    Returns
+    -------
+    StaticVariableId
+        Its identity.
+
+    Raises
+    ------
+    TypeError
+        If the argument is not a rigid variable, which a branch's
+        canonical skolems always are.
+    """
+    if (
+        isinstance(argument, TypeVariable | IndexVariable | EffectVariable)
+        and argument.identity is not None
+    ):
+        return argument.identity
+    raise TypeError(f"a branch binds {render_static(argument)}, not a skolem")
+
+
+def _lift_scope(owner: NamedComputation, functions: tuple[Lambda, ...]) -> _LiftScope:
+    """The static variables a group of functions mentions and does not bind.
+
+    Parameters
+    ----------
+    owner : NamedComputation
+        The computation the functions are written in, whose binders a
+        variable matched by name refers to.
+    functions : tuple[Lambda, ...]
+        The functions, with the most general unifier of the givens of
+        the case branches they are written under already applied.
+
+    Returns
+    -------
+    _LiftScope
+        A binder for each such variable, in order of first occurrence,
+        named after it and distinct from the others.
+    """
+    declared = {binder.name: binder for binder in owner.telescope}
+    bound = {
+        argument.identity
+        for function in functions
+        for node in nodes(function)
+        if isinstance(node, CaseBranch)
+        for argument in node.static_arguments
+        if isinstance(argument, TypeVariable | IndexVariable | EffectVariable)
+    }
+    found: dict[object, _StaticVariable] = {}
+    for function in functions:
+        for node in nodes(function):
+            if not isinstance(node, TypeVariable | IndexVariable | EffectVariable):
+                continue
+            if node.identity is None:
+                if node.name in declared:
+                    found.setdefault((node.tag, node.name), node)
+            elif node.identity not in bound:
+                found.setdefault(node.identity, node)
+    taken: set[str] = set()
+    telescope: list[TelescopeBinder] = []
+    types: list[tuple[str, TypeExpr]] = []
+    indices: list[tuple[str, IndexTerm]] = []
+    effects: list[tuple[str, EffectVariable]] = []
+    rigid: list[tuple[StaticVariableId, StaticArgument]] = []
+    for variable in found.values():
+        name = variable.name
+        serial = 1
+        while name in taken:
+            name = f"{variable.name}_{serial}"
+            serial += 1
+        taken.add(name)
+        binder: TelescopeBinder
+        if isinstance(variable, TypeVariable):
+            binder = TypeBinder(name=name, kind=variable.kind)
+        elif isinstance(variable, IndexVariable):
+            binder = IndexBinder(name=name, sort=variable.sort)
+        else:
+            binder = EffectBinder(name=name)
+        telescope.append(binder)
+        replacement = _binder_variable(binder)
+        if variable.identity is not None:
+            rigid.append((variable.identity, replacement))
+        elif isinstance(variable, TypeVariable):
+            types.append((variable.name, cast(TypeVariable, replacement)))
+        elif isinstance(variable, IndexVariable):
+            indices.append((variable.name, cast(IndexVariable, replacement)))
+        else:
+            effects.append((variable.name, cast(EffectVariable, replacement)))
+    return _LiftScope(
+        telescope=tuple(telescope),
+        arguments=tuple(found.values()),
+        renaming=StaticSubstitution(
+            types=tuple(types),
+            indices=tuple(indices),
+            effects=tuple(effects),
+            rigid=tuple(rigid),
+        ),
+    )
+
+
+class _BranchScopes(QiecModel):
+    """The case branches each function of a body is written under.
+
+    Parameters
+    ----------
+    equations : tuple[tuple[int, tuple[IndexEquation, ...]], ...]
+        For each function value and each group of local recursive
+        definitions, by the identity of its node, the equations the case
+        branches enclosing it establish.
+    impossible : frozenset[int]
+        The identities of the branches whose equations have no solution,
+        which the checker does not check and no run can select.
+    """
+
+    equations: tuple[tuple[int, tuple[IndexEquation, ...]], ...] = dx.field(
+        opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    impossible: frozenset[int] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+
+
+def _branch_scopes(body: Computation, registry: KernelRegistry) -> _BranchScopes:
+    """Read the equations every function of a body is checked under.
+
+    Each case branch adds the equations its constructor's result indices
+    state about the scrutinee's indices, as the checker's refinement
+    does, to the equations of the branches enclosing it.
+
+    Parameters
+    ----------
+    body : Computation
+        A computation's body.
+    registry : KernelRegistry
+        The module's declarations, which give each constructor's result
+        indices.
+
+    Returns
+    -------
+    _BranchScopes
+        The equations at each function and recursive group, and the
+        branches no run can select.
+
+    Raises
+    ------
+    EliminationError
+        If a case's scrutinee states no family type, which the checker
+        has already refused, so the translation is at fault.
+    """
+    equations: dict[int, tuple[IndexEquation, ...]] = {}
+    impossible: set[int] = set()
+    stack: list[tuple[object, tuple[IndexEquation, ...]]] = [(body, ())]
+    while stack:
+        node, given = stack.pop()
+        if isinstance(node, _TYPES):
+            continue
+        if isinstance(node, Lambda | LetRec):
+            equations[id(node)] = given
+        if isinstance(node, Case):
+            scrutinee = annotated_type(node.scrutinee)
+            if not isinstance(scrutinee, TypeApplication):
+                raise TypeError("a case scrutinee states no family type")
+            family = registry.family_for_type(scrutinee)
+            stack.append((node.scrutinee, given))
+            for branch in node.branches:
+                refinement = refine_branch(
+                    family,
+                    registry.constructor(branch.constructor),
+                    scrutinee,
+                    branch.static_arguments,
+                    given,
+                )
+                if refinement.reachability is Reachability.IMPOSSIBLE:
+                    impossible.add(id(branch))
+                    continue
+                stack.append(
+                    (branch.body, (*given, *given_equations(refinement.givens)))
+                )
+            continue
+        stack.extend(
+            (child, given)
+            for child in _children(node)
+            if isinstance(child, QiecModel | tuple)
+        )
+    return _BranchScopes(
+        equations=tuple(equations.items()), impossible=frozenset(impossible)
+    )
+
+
+def _reachable_branches(body: Computation, impossible: frozenset[int]) -> Computation:
+    """A body without the case branches no run can select.
+
+    Parameters
+    ----------
+    body : Computation
+        The body.
+    impossible : frozenset[int]
+        The identities of the branches to drop.
+
+    Returns
+    -------
+    Computation
+        The body with each such branch removed from its case.
+    """
+
+    def rule(original: object, node: object) -> object:
+        """Drop the impossible branches of a case.
+
+        Parameters
+        ----------
+        original : object
+            The node before its children were rewritten.
+        node : object
+            The node after its children were rewritten.
+
+        Returns
+        -------
+        object
+            The case without its impossible branches, or the incoming node.
+        """
+        if not isinstance(node, Case) or not isinstance(original, Case):
+            return node
+        kept = tuple(
+            branch
+            for branch, source in zip(node.branches, original.branches, strict=True)
+            if id(source) not in impossible
+        )
+        return node if len(kept) == len(node.branches) else node.with_(branches=kept)
+
+    return rewrite(body, rule)
+
+
+def _captures(
+    functions: tuple[Lambda, ...], names: frozenset[str]
+) -> tuple[Local, ...]:
+    """The locals a group of functions reads and does not bind, by name.
+
+    Parameters
+    ----------
+    functions : tuple[Lambda, ...]
+        The functions.
+    names : frozenset[str]
+        Names the group binds itself, which are not captured.
+
+    Returns
+    -------
+    tuple[Local, ...]
+        The captured locals, sorted by name.
+    """
+    return tuple(
+        sorted(
+            {
+                local
+                for function in functions
+                for local in free_locals(function)
+                if local.name not in names
+            },
+            key=lambda local: local.name,
+        )
+    )
+
+
 class _ClosureConverter:
     """Lift every function value and write every application as a case.
+
+    A lifted function is stated in the static variables it mentions and
+    does not bind: the binders of the computation it is written in and
+    the skolems of the case branches it is written under. Each becomes a
+    binder of the lifted computation and an existential binder of the
+    closure constructor, whose static arguments at the closure are the
+    variables themselves, so a closure family stays one family per closed
+    function type. The function is first read under the most general
+    unifier of its branches' givens, since its body was checked under
+    them, and a field of the closure then converts to the captured
+    local's type under the same givens where the closure is built.
 
     Parameters
     ----------
@@ -882,14 +1382,21 @@ class _ClosureConverter:
         Computation names in use, extended in place.
     sources : list[tuple[str, str]]
         The generated-name table, extended in place.
+    registry : KernelRegistry
+        The module's declarations, which give each case branch's givens.
     """
 
     def __init__(
-        self, module: str, names: set[str], sources: list[tuple[str, str]]
+        self,
+        module: str,
+        names: set[str],
+        sources: list[tuple[str, str]],
+        registry: KernelRegistry,
     ) -> None:
         self.module = module
         self.names = names
         self.sources = sources
+        self.registry = registry
         self.families: dict[FunctionType, _ClosureFamily] = {}
         self.lifted: list[NamedComputation] = []
         self.serial = 0
@@ -924,11 +1431,32 @@ class _ClosureConverter:
         self.families[function_type] = created
         return created
 
+    def _constructor_id(
+        self, owner: NamedComputation, function: Lambda
+    ) -> ConstructorId:
+        """The identity of a function's closure constructor.
+
+        Parameters
+        ----------
+        owner : NamedComputation
+            The computation the function is written in.
+        function : Lambda
+            The function.
+
+        Returns
+        -------
+        ConstructorId
+            An identity derived from the module, the owner, and the
+            function's code.
+        """
+        return ConstructorId.derive(self.module, "closure", owner.id, function.code)
+
     def lift(
         self,
         owner: NamedComputation,
         function: Lambda,
         captures: tuple[Local, ...],
+        telescope: Telescope,
     ) -> tuple[ConstructorDecl, ComputationId]:
         """Lift one function to a computation and a closure constructor.
 
@@ -937,15 +1465,21 @@ class _ClosureConverter:
         owner : NamedComputation
             The computation the function is written in.
         function : Lambda
-            The function, whose body is already converted.
+            The function, whose body is already converted and stated in
+            the binders of ``telescope``.
         captures : tuple[Local, ...]
-            The locals it captures, in field order.
+            The locals it captures, in field order, at their types in
+            those binders.
+        telescope : Telescope
+            The binders of the static variables it mentions and does not
+            bind.
 
         Returns
         -------
         tuple[ConstructorDecl, ComputationId]
-            The constructor whose fields are the captures, and the
-            computation an application of it calls.
+            The constructor whose existential binders are ``telescope``
+            and whose fields are the captures, and the computation an
+            application of it calls.
         """
         function_type = cast(FunctionType, function.result_type)
         identity = ComputationId.derive("lifted", owner.id, function.code)
@@ -955,7 +1489,7 @@ class _ClosureConverter:
             NamedComputation(
                 id=identity,
                 name=name,
-                telescope=(),
+                telescope=telescope,
                 parameters=(*captures, function.parameter),
                 body=function.body,
                 type=ComputationType(
@@ -966,10 +1500,10 @@ class _ClosureConverter:
         )
         family = self.family(function_type)
         constructor = ConstructorDecl(
-            id=ConstructorId.derive(self.module, "closure", owner.id, function.code),
+            id=self._constructor_id(owner, function),
             family=family.family.id,
             name=f"{family.family.name}_{name.lstrip('_')}",
-            telescope=(),
+            telescope=telescope,
             fields=tuple(
                 FieldDef(name=local.name, type=local.type) for local in captures
             ),
@@ -994,18 +1528,25 @@ class _ClosureConverter:
         Returns
         -------
         NamedComputation
-            The computation with each function value a closure constructor
-            and each local recursive group gone.
+            The computation with each function value a closure constructor,
+            each local recursive group gone, and each case branch that no
+            run can select dropped.
         """
+        body = owner.body
+        scopes = _branch_scopes(body, self.registry)
+        if scopes.impossible:
+            body = _reachable_branches(body, scopes.impossible)
+            scopes = _branch_scopes(body, self.registry)
+        equations = dict(scopes.equations)
 
         grouped = {
             id(binding.function)
-            for node in nodes(owner.body)
+            for node in nodes(body)
             if isinstance(node, LetRec)
             for binding in node.bindings
         }
         # A kernel's function slot keeps its lambda; only its body converts.
-        grouped |= {id(body) for body in kernel_bodies(owner.body)}
+        grouped |= {id(body) for body in kernel_bodies(body)}
 
         def rule(original: object, node: object) -> object:
             """Lift a function value or a group of recursive functions.
@@ -1023,21 +1564,108 @@ class _ClosureConverter:
                 The closure, the converted group, or the incoming node.
             """
             if isinstance(node, Lambda) and id(original) not in grouped:
-                captures = free_locals(node)
-                constructor, _ = self.lift(owner, node, captures)
-                return _closure(constructor, captures, node.result_type)
+                return self._function(owner, node, equations[id(original)])
             if isinstance(node, LetRec):
-                return self._group(owner, node)
+                return self._group(owner, node, equations[id(original)])
             return node
 
-        return owner.with_(body=rewrite(owner.body, rule))
+        return owner.with_(body=rewrite(body, rule))
 
-    def _group(self, owner: NamedComputation, group: LetRec) -> Computation:
+    def _refined(
+        self,
+        owner: NamedComputation,
+        functions: tuple[Lambda, ...],
+        equations: tuple[IndexEquation, ...],
+    ) -> tuple[_LiftScope, tuple[Lambda, ...]]:
+        """State functions in their own binders, under their branches' givens.
+
+        Parameters
+        ----------
+        owner : NamedComputation
+            The computation the functions are written in.
+        functions : tuple[Lambda, ...]
+            The functions, whose bodies are already converted.
+        equations : tuple[IndexEquation, ...]
+            The equations of the case branches they are written under.
+
+        Returns
+        -------
+        tuple[_LiftScope, tuple[Lambda, ...]]
+            The static variables the functions abstract, and the functions
+            with the most general unifier of the equations applied and
+            each such variable renamed to its binder.
+
+        Raises
+        ------
+        EliminationError
+            If a function's type mentions a static variable, which no
+            closure family is keyed by.
+        """
+        for function in functions:
+            _closed_function_type(
+                cast(FunctionType, function.result_type),
+                f"builds the function {function.name!r}",
+                owner.name,
+                function.origin,
+            )
+        unifier = solve_equations(equations)
+        if unifier is None:
+            raise TypeError("a function is written under contradictory branches")
+        refined = tuple(substitute_lambda(function, unifier) for function in functions)
+        scope = _lift_scope(owner, refined)
+        return scope, tuple(
+            substitute_lambda(function, scope.renaming) for function in refined
+        )
+
+    def _function(
+        self,
+        owner: NamedComputation,
+        function: Lambda,
+        equations: tuple[IndexEquation, ...],
+    ) -> ConstructorValue:
+        """Lift a function value and build its closure in its place.
+
+        Parameters
+        ----------
+        owner : NamedComputation
+            The computation the function is written in.
+        function : Lambda
+            The function, whose body is already converted.
+        equations : tuple[IndexEquation, ...]
+            The equations of the case branches it is written under.
+
+        Returns
+        -------
+        ConstructorValue
+            The closure over the static variables and locals it captures.
+        """
+        scope, (lifted,) = self._refined(owner, (function,), equations)
+        constructor, _ = self.lift(
+            owner, lifted, _captures((lifted,), frozenset()), scope.telescope
+        )
+        return ConstructorValue(
+            constructor=constructor.id,
+            static_arguments=scope.arguments,
+            fields=tuple(
+                Var(local=local) for local in _captures((function,), frozenset())
+            ),
+            result_type=function.result_type,
+        )
+
+    def _group(
+        self,
+        owner: NamedComputation,
+        group: LetRec,
+        equations: tuple[IndexEquation, ...],
+    ) -> Computation:
         """Lift a group of local recursive definitions.
 
-        The functions share one capture list: every local their bodies
-        read except the group's own names. Each name of the group is then
-        the closure of its function over that list.
+        The functions share one capture list, every local their bodies
+        read except the group's own names, and one telescope of static
+        variables. Each name of the group is then the closure of its
+        function over them: inside the lifted bodies at the lifted
+        computations' own binders, and in the group's body at the
+        variables themselves.
 
         Parameters
         ----------
@@ -1045,6 +1673,8 @@ class _ClosureConverter:
             The computation the group is written in.
         group : LetRec
             The group, whose function bodies are already converted.
+        equations : tuple[IndexEquation, ...]
+            The equations of the case branches it is written under.
 
         Returns
         -------
@@ -1052,58 +1682,36 @@ class _ClosureConverter:
             The body the group scopes, with each name replaced by its
             closure.
         """
-        names = {binding.binder for binding in group.bindings}
-        captures = tuple(
-            sorted(
-                {
-                    local
-                    for binding in group.bindings
-                    for local in free_locals(binding.function)
-                    if local not in names
-                },
-                key=lambda local: local.name,
-            )
-        )
-        closures: dict[Local, ConstructorValue] = {}
+        names = frozenset(binding.binder.name for binding in group.bindings)
+        sources = tuple(binding.function for binding in group.bindings)
+        scope, lifted = self._refined(owner, sources, equations)
+        inner = _captures(lifted, names)
+        outer = _captures(sources, names)
+        own = tuple(_binder_variable(binder) for binder in scope.telescope)
+        inside: dict[Local, Value] = {}
+        outside: dict[Local, Value] = {}
         for binding in group.bindings:
-            function = binding.function
-            constructor = ConstructorDecl(
-                id=ConstructorId.derive(
-                    self.module, "closure", owner.id, function.code
-                ),
-                family=self.family(cast(FunctionType, function.result_type)).family.id,
-                name="",
-                telescope=(),
-                fields=(),
-                result_indices=(),
+            constructor = self._constructor_id(owner, binding.function)
+            inside[binding.binder] = ConstructorValue(
+                constructor=constructor,
+                static_arguments=own,
+                fields=tuple(Var(local=local) for local in inner),
+                result_type=binding.function.result_type,
             )
-            closures[binding.binder] = _closure(
-                constructor, captures, function.result_type
+            outside[binding.binder] = ConstructorValue(
+                constructor=constructor,
+                static_arguments=scope.arguments,
+                fields=tuple(Var(local=local) for local in outer),
+                result_type=binding.function.result_type,
             )
-
-        def substitute(term: Computation) -> Computation:
-            """Replace references to the recursive group with their closures.
-
-            Parameters
-            ----------
-            term : Computation
-                The body of a function or of the group.
-
-            Returns
-            -------
-            Computation
-                The body with reads of the recursive names replaced.
-            """
-            return substitute_locals(term, closures)
-
-        for binding in group.bindings:
-            function = binding.function
+        for function in lifted:
             self.lift(
                 owner,
-                function.with_(body=substitute(function.body)),
-                captures,
+                function.with_(body=substitute_locals(function.body, inside)),
+                inner,
+                scope.telescope,
             )
-        return substitute(group.body)
+        return substitute_locals(group.body, outside)
 
     def dispatch(self, computation: NamedComputation) -> NamedComputation:
         """Write each application of a computation as a case on its function.
@@ -1149,6 +1757,9 @@ class _ClosureConverter:
     ) -> Computation:
         """The ``case`` applying one function value.
 
+        Each branch binds its constructor's existential binders as the
+        branch's skolems and calls the lifted computation at them.
+
         Parameters
         ----------
         apply : Apply
@@ -1162,8 +1773,17 @@ class _ClosureConverter:
         -------
         Computation
             The case, binding the argument first when it is not atomic.
+
+        Raises
+        ------
+        EliminationError
+            If the applied function's type mentions a static variable,
+            which no closure family is keyed by.
         """
         function_type = cast(FunctionType, annotated_type(apply.function))
+        _closed_function_type(
+            function_type, "applies a function", owner.name, apply.origin
+        )
         family = self.family(function_type)
         argument = apply.argument
         prefix: list[tuple[Local, Value]] = []
@@ -1173,27 +1793,31 @@ class _ClosureConverter:
             argument = Var(local=shared)
         branches = []
         for constructor, callee, name in family.constructors:
+            scope = StaticScopeId.derive("apply", owner.id, serial, constructor.id)
+            skolems = constructor_skolems(constructor, scope)
+            at_skolems = instantiate_telescope(constructor.telescope, skolems)
             fields = tuple(
-                Local(name=f"__capture_{serial}_{position}", type=field.type)
+                Local(
+                    name=f"__capture_{serial}_{position}",
+                    type=substitute_type(field.type, at_skolems),
+                )
                 for position, field in enumerate(constructor.fields)
             )
             branches.append(
                 CaseBranch(
                     constructor=constructor.id,
-                    static_arguments=(),
+                    static_arguments=skolems,
                     fields=fields,
                     body=Call(
                         callee=callee,
                         name=name,
-                        static_arguments=(),
+                        static_arguments=skolems,
                         arguments=(*(Var(local=local) for local in fields), argument),
                         result_type=function_type.result,
                         effects=function_type.effects,
                         origin=apply.origin,
                     ),
-                    scope=StaticScopeId.derive(
-                        "apply", owner.id, serial, constructor.id
-                    ),
+                    scope=scope,
                 )
             )
         body: Computation = Case(
@@ -1206,31 +1830,40 @@ class _ClosureConverter:
         return body
 
 
-def _closure(
-    constructor: ConstructorDecl, captures: tuple[Local, ...], function_type: TypeExpr
-) -> ConstructorValue:
-    """The closure of a lifted function over its captured locals.
+def _closed_function_type(
+    function_type: FunctionType,
+    what: str,
+    computation: str,
+    origin: SourceOrigin,
+) -> None:
+    """Refuse a function type that mentions a static variable.
 
     Parameters
     ----------
-    constructor : ConstructorDecl
-        The function's constructor.
-    captures : tuple[Local, ...]
-        The captured locals, in field order.
-    function_type : TypeExpr
-        The function's type, which erasure maps to its family.
+    function_type : FunctionType
+        The type of a function built or applied.
+    what : str
+        What the computation does with the function, for the refusal.
+    computation : str
+        The computation, for the refusal.
+    origin : SourceOrigin
+        Where the function or the application is written.
 
-    Returns
-    -------
-    ConstructorValue
-        The constructor applied to the captured values.
+    Raises
+    ------
+    EliminationError
+        If the type mentions a type, index, or effect variable. After
+        specialization only a variable that a case branch binds, or that
+        a case motive binds, can remain in it.
     """
-    return ConstructorValue(
-        constructor=constructor.id,
-        static_arguments=(),
-        fields=tuple(Var(local=local) for local in captures),
-        result_type=function_type,
-    )
+    if _static_variables(function_type):
+        raise EliminationError(
+            f"{what} of type {render_static(function_type)}, which mentions a "
+            "static variable bound by a pattern; a closure family exists only "
+            "for a closed function type",
+            computation,
+            origin,
+        )
 
 
 def substitute_locals(
@@ -1384,7 +2017,9 @@ class _RowDesugarer:
             if not entails_optional(defaults.row, source.row):
                 raise EliminationError(
                     f"{render_type_row(source.row)} has a defaulted field of "
-                    f"{render_type_row(defaults.row)} at another type"
+                    f"{render_type_row(defaults.row)} at another type",
+                    self.computation.name,
+                    self.computation.origin,
                 )
             return self._rebuilt_record(
                 ((node.record, source), (node.defaults, defaults)),
@@ -1619,6 +2254,7 @@ class _RowDesugarer:
                         "a variant is widened inside the body of a comprehension or "
                         "a pure let; bind the widened variant first",
                         self.computation.name,
+                        self.computation.origin,
                     )
                 embeds.append(item)
                 continue
@@ -2030,8 +2666,24 @@ class _FunctionSpecializer:
                 for item in node.branches
                 if item.constructor == closure.constructor
             )
+            # The branch's skolems stand for the closure's static arguments.
+            revealed = StaticSubstitution(
+                rigid=tuple(
+                    (_skolem_identity(skolem), argument)
+                    for skolem, argument in zip(
+                        branch.static_arguments, closure.static_arguments, strict=True
+                    )
+                )
+            )
             return substitute_locals(
-                branch.body, dict(zip(branch.fields, closure.fields, strict=True))
+                substitute_computation(branch.body, revealed),
+                dict(
+                    zip(
+                        (substitute_local(field, revealed) for field in branch.fields),
+                        closure.fields,
+                        strict=True,
+                    )
+                ),
             )
         if isinstance(node, Call) and node.callee in self.source_ids:
             callee = self.by_id[node.callee]
@@ -2064,7 +2716,8 @@ class _FunctionSpecializer:
         -------
         Call
             The call of the specialization, passing each known closure's
-            captured values in its place.
+            captured values in its place and its static arguments after
+            the call's own.
         """
         callee = self.by_id[call.callee]
         key = (
@@ -2085,7 +2738,17 @@ class _FunctionSpecializer:
             else:
                 arguments.extend(closure.fields)
         return call.with_(
-            callee=specialized.id, name=specialized.name, arguments=tuple(arguments)
+            callee=specialized.id,
+            name=specialized.name,
+            static_arguments=(
+                *call.static_arguments,
+                *(
+                    argument
+                    for _, closure in known
+                    for argument in closure.static_arguments
+                ),
+            ),
+            arguments=tuple(arguments),
         )
 
     def _specialize(
@@ -2109,11 +2772,15 @@ class _FunctionSpecializer:
         -------
         NamedComputation
             The copy: each fixed parameter replaced by one parameter per
-            captured value, and the closure rebuilt from them in the body.
+            captured value, each existential binder of its constructor
+            added to the copy's binders, and the closure rebuilt from them
+            in the body.
         """
         name = _fresh_name(f"{callee.name}__with", self.names)
         self.sources.append((name, callee.name))
         positions = dict(known)
+        taken = {binder.name for binder in callee.telescope}
+        telescope: list[TelescopeBinder] = list(callee.telescope)
         parameters: list[Local] = []
         replacements: dict[Local, Value] = {}
         for position, parameter in enumerate(callee.parameters):
@@ -2122,17 +2789,34 @@ class _FunctionSpecializer:
                 parameters.append(parameter)
                 continue
             constructor = self.constructors[closure.constructor]
+            binders: list[TelescopeBinder] = []
+            for binder in constructor.telescope:
+                fresh = f"{parameter.name}__{binder.name}"
+                serial = 1
+                while fresh in taken:
+                    fresh = f"{parameter.name}__{binder.name}_{serial}"
+                    serial += 1
+                taken.add(fresh)
+                binders.append(binder.with_(name=fresh))
+            telescope.extend(binders)
+            own = tuple(_binder_variable(binder) for binder in binders)
+            at_binders = instantiate_telescope(constructor.telescope, own)
             captured = tuple(
-                Local(name=f"{parameter.name}__{field.name}", type=field.type)
+                Local(
+                    name=f"{parameter.name}__{field.name}",
+                    type=substitute_type(field.type, at_binders),
+                )
                 for field in constructor.fields
             )
             parameters.extend(captured)
             replacements[parameter] = closure.with_(
-                fields=tuple(Var(local=local) for local in captured)
+                static_arguments=own,
+                fields=tuple(Var(local=local) for local in captured),
             )
         return callee.with_(
             id=ComputationId.derive("with-functions", *key),
             name=name,
+            telescope=tuple(telescope),
             parameters=tuple(parameters),
             body=substitute_locals(callee.body, replacements),
         )
@@ -2249,7 +2933,9 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
         _RowDesugarer(computation).run() for computation in computations
     )
     names = {computation.name for computation in computations}
-    converter = _ClosureConverter(module.module, names, sources)
+    converter = _ClosureConverter(
+        module.module, names, sources, declaration_registry(module)
+    )
     computations = tuple(converter.convert(computation) for computation in computations)
     computations = (*computations, *converter.lifted)
     computations = tuple(
@@ -2300,7 +2986,7 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
     validate_module(first_order)
     leftover = next(
         (
-            computation.name
+            computation
             for computation in first_order.computations
             if _higher(computation)
         ),
@@ -2309,7 +2995,8 @@ def eliminate(module: QiecModule, *, strategy: Strategy = "specialize") -> Elimi
     if leftover is not None:
         raise EliminationError(
             "keeps a row, record, variant, or function after the translation",
-            leftover,
+            leftover.name,
+            leftover.origin,
         )
     result = Elimination(
         module=first_order,

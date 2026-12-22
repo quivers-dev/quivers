@@ -4,7 +4,7 @@ The grammar gains one alternative and drops nothing. An argument of an
 applied pattern may be ``N + k``, a variable plus a numeral, which fills a
 slot that holds an ``Int``: a premise matches a number of at least ``k``
 and binds ``N`` to the number less ``k``, and a conclusion builds ``N``'s
-number plus ``k``. At v0.95.0 a numeral after ``+`` was a syntax error,
+number plus ``k``. At v0.96.0 a numeral after ``+`` was a syntax error,
 since the right side of a coproduct is a type, so no released file writes
 the form.
 

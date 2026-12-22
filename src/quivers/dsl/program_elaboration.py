@@ -225,7 +225,7 @@ from quivers.qiec.terms import (
     Var,
     WeightSum,
 )
-from quivers.qiec.index_arithmetic import infer_index_extents, solve_index_equation
+from quivers.qiec.index_arithmetic import infer_index_extents, solve_extent
 from quivers.qiec.types import (
     BOOL,
     INT,
@@ -296,6 +296,7 @@ from quivers.dsl._bijections import (
     lower_bijection_chain,
 )
 from quivers.dsl.program_templates import (
+    INLINED_SEPARATOR,
     TemplateError,
     TemplateBindings,
     draw_argument_expression,
@@ -324,6 +325,7 @@ from quivers.dsl.markov_chains import (
     affine_functions,
     chain_cells,
     chain_messages,
+    chain_row_program,
     gaussian_chain,
     markov_cell,
 )
@@ -333,6 +335,7 @@ from quivers.dsl.sequence_functions import (
 )
 from quivers.dsl.step_resolution import (
     ResolvedDist,
+    SourceLocated,
     StepResolutionError,
     _step_value_names,
     build_let_table,
@@ -342,7 +345,7 @@ from quivers.dsl.step_resolution import (
     resolve_step_dist,
 )
 from quivers.dsl.deduction_interface import deduction_member_name
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, module_qualified, split_module
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -463,14 +466,17 @@ def marginal_helper_name(program: str, latent: str) -> str:
     program : str
         The program holding the step.
     latent : str
-        The marginalized latent's name.
+        The marginalized latent's name, ``x$z`` for the latent ``z`` of a
+        program the binder ``x`` inlines.
 
     Returns
     -------
     str
-        The member ``program.latent_marginal``.
+        The member ``program.latent_marginal``, or ``program.x.z_marginal``
+        for an inlined latent, one member per inlining.
     """
-    return member_name(program, f"{latent}_marginal")
+    *binders, local = latent.split(INLINED_SEPARATOR)
+    return member_name(program, *binders, f"{local}_marginal")
 
 
 class ObjectInfo(QiecModel):
@@ -1323,6 +1329,25 @@ def _is_gap(kinds: Sequence[str]) -> bool:
     return any(kind.startswith(("param-source:", "scan:")) for kind in kinds)
 
 
+def _refusal_site(error: StepResolutionError, node: SourceLocated) -> SourceLocated:
+    """Where a resolution failure is reported.
+
+    Parameters
+    ----------
+    error : StepResolutionError
+        The failure.
+    node : SourceLocated
+        The step whose elaboration ran the resolution.
+
+    Returns
+    -------
+    SourceLocated
+        The construct the failure refuses, when the failure locates it;
+        otherwise the step.
+    """
+    return error if error.line else node
+
+
 def _unknown_call(
     expr: LetExprNode,
     macros: Mapping[str, object],
@@ -1608,7 +1633,8 @@ def _elaborate_nested_program(
     declaration : ProgramDecl
         The program.
     pins : Mapping[str, TypeExpr]
-        Types fixed for free names the program reads.
+        Types fixed for free names the program reads, written in the
+        enclosing program's extents.
 
     Returns
     -------
@@ -1618,8 +1644,35 @@ def _elaborate_nested_program(
     saved_state = elaborator._program_state
     saved_macros = elaborator._lambda_macros
     saved_pins = elaborator._pinned_types
+    # The enclosing program's static binders are its own: the nested
+    # program is a computation of its own telescope, whose binders may
+    # take the same names. A pinned type keeps its element and its
+    # axes, and an axis the enclosing program's extents size is open in
+    # the nested program, under a name none of its binders can take,
+    # so its uses fix it and the caller ties it to the enclosing extent.
+    enclosing = (
+        {
+            name: elaborator._program_objects.pop(name)
+            for name in saved_state.template_objects
+        }
+        if saved_state is not None
+        else {}
+    )
+    foreign = StaticSubstitution(
+        indices=tuple(
+            (
+                name,
+                IndexVariable(name=_helper_name(_ENCLOSING, name), sort=binder.sort),
+            )
+            for name, binder in (
+                saved_state.extents.items() if saved_state is not None else ()
+            )
+        )
+    )
     elaborator._lambda_macros = {}
-    elaborator._pinned_types = dict(pins)
+    elaborator._pinned_types = {
+        name: substitute_type(type_, foreign) for name, type_ in pins.items()
+    }
     elaborator._program_declarations[declaration.name] = declaration
     try:
         return elaborator._elaborate_program(declaration)
@@ -1627,6 +1680,7 @@ def _elaborate_nested_program(
         elaborator._program_state = saved_state
         elaborator._lambda_macros = saved_macros
         elaborator._pinned_types = saved_pins
+        elaborator._program_objects.update(enclosing)
 
 
 def _scan_step_inputs(
@@ -1639,6 +1693,7 @@ def _scan_step_inputs(
     scope: _Scope,
     state: _ProgramState,
     node: LetStep,
+    tied: Mapping[str, IndexTerm],
 ) -> tuple[list[Local], list[bool], tuple[StaticArgument, ...], StaticSubstitution]:
     """The inputs a scan passes its step after the entry and the state.
 
@@ -1664,6 +1719,10 @@ def _scan_step_inputs(
         The scanning program's state.
     node : LetStep
         The scan's step.
+    tied : Mapping[str, IndexTerm]
+        Extents of the step the scan fixes apart from its inputs, as a
+        marginalized chain fixes the number of states by the first
+        state's distribution.
 
     Returns
     -------
@@ -1694,7 +1753,7 @@ def _scan_step_inputs(
     # The step's own open extents (a table it reads as host data) are
     # tied to extents of the scanning program, from the binding the
     # scanning program passes or from a fresh input of its own.
-    extents: dict[str, IndexTerm] = {}
+    extents: dict[str, IndexTerm] = dict(tied)
     passed: list[Local] = []
     positional: list[bool] = []
     declared = {name for name, _ in state.parameters}
@@ -1875,6 +1934,97 @@ def _refuse_unread_scan_bindings(elaborator: _Elaborator, state: _ProgramState) 
             )
 
 
+_CHAIN = "$chain"
+"""The namespace of the names a marginalized chain's elaboration generates."""
+
+_SCAN = "$scan"
+"""The namespace of the names a scan's elaboration generates."""
+
+_ENCLOSING = "$enclosing"
+"""The namespace a nested program reads its enclosing program's extents in."""
+
+
+def _helper_name(helper: str, role: str) -> str:
+    """A name a generated helper binds, apart from every authored name.
+
+    The name is ``helper$role``, and both namespaces start with ``$``.
+    ``$`` is no identifier character, and a program draw renames a local
+    ``z`` under its binder ``x`` to ``x$z``, which starts with the
+    binder's first character, so no authored or draw-renamed name starts
+    with ``$``. Every passed input is named by `_helper_input` under
+    ``helper$input$``; a role holds no ``$``, so the helper's own names
+    stay apart from its inputs whatever the inputs are named.
+
+    Parameters
+    ----------
+    helper : str
+        The helper's namespace, `_CHAIN` or `_SCAN`.
+    role : str
+        What the name holds in the helper, such as ``"t"`` or
+        ``"row_0"``.
+
+    Returns
+    -------
+    str
+        The name ``helper$role``.
+
+    Raises
+    ------
+    ValueError
+        If the role holds ``$``, which would let it share a name with a
+        passed input.
+    """
+    if "$" in role:
+        raise ValueError(f"the helper role {role!r} holds the reserved '$'")
+    return f"{helper}${role}"
+
+
+def _helper_local(helper: str, role: str, type_: TypeExpr) -> Local:
+    """A local of a generated helper that no input it passes can share.
+
+    Parameters
+    ----------
+    helper : str
+        The helper's namespace, `_CHAIN` or `_SCAN`.
+    role : str
+        What the local holds in the helper, such as ``"t"`` or
+        ``"row_0"``.
+    type_ : TypeExpr
+        The local's type.
+
+    Returns
+    -------
+    Local
+        The local named by `_helper_name`.
+
+    Raises
+    ------
+    ValueError
+        If the role holds ``$``.
+    """
+    return Local(name=_helper_name(helper, role), type=type_)
+
+
+def _helper_input(helper: str, item: Local) -> Local:
+    """The local a generated helper binds one passed input to.
+
+    Parameters
+    ----------
+    helper : str
+        The helper's namespace, as given to `_helper_local`.
+    item : Local
+        The scanning program's local the helper is passed.
+
+    Returns
+    -------
+    Local
+        A local of the item's type named ``helper$input$<name>``, distinct
+        from every local `_helper_local` names and, since the scanning
+        program's locals have distinct names, from every other input.
+    """
+    return Local(name=f"{helper}$input${item.name}", type=item.type)
+
+
 def _elaborate_marginal_chain(
     elaborator: _Elaborator,
     scan: ScanCall,
@@ -1920,7 +2070,7 @@ def _elaborate_marginal_chain(
     ------
     QiecDiagnosticError
         If the cell is not a chain step the forward algorithm sums
-        out, its state object has no literal extent, the sequence or
+        out, the sequence or
         the first state's distribution is not bound, or the entries
         are not what the cell reads.
     """
@@ -1943,22 +2093,13 @@ def _elaborate_marginal_chain(
         )
     except StepResolutionError as error:
         elaborator._fail(
-            node,
+            _refusal_site(error, node),
             error.detail,
             code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
         )
     if isinstance(messages, GaussianMessages):
         _elaborate_gaussian_chain(elaborator, scan, scope, state, node, cell, cell_decl)
         return
-    states = elaborator._object_axis(cell.state_object, node)
-    if not isinstance(states.size, IndexLiteral):
-        elaborator._fail(
-            node,
-            f"the marginalized chain over {cell.name!r} sums states of an "
-            "object with no literal extent",
-            code="qiec-program",
-        )
-    count = int(states.size.value)
     if scan.init is None or scope.lookup(scan.init) is None:
         elaborator._fail(
             node,
@@ -1980,7 +2121,7 @@ def _elaborate_marginal_chain(
         if (bound := scan.bound(name)) is not None
         and (local := scope.lookup(bound)) is not None
     }
-    row_name = member_name(state.declaration.name, f"{node.name}_chain_row")
+    row_name = chain_row_program(state.declaration.name, node.name)
     elaborator._markov_rows[row_name] = (cell.latent, cell.entry)
     try:
         state.helpers.extend(
@@ -1990,11 +2131,13 @@ def _elaborate_marginal_chain(
         del elaborator._markov_rows[row_name]
     signature = elaborator.computation_signatures[row_name]
     row_entry = next(item for item in elaborator.entries if item.name == row_name)
-    table_type = tensor_type(LOG_WEIGHT, (states.size,))
+    weighed = tensor_shape(signature.result)
     if (
         len(signature.parameters) < 2
         or signature.parameters[1] != INT
-        or signature.result != table_type
+        or weighed is None
+        or weighed[0] != LOG_WEIGHT
+        or len(weighed[1]) != 1
     ):
         elaborator._fail(
             node,
@@ -2002,7 +2145,6 @@ def _elaborate_marginal_chain(
             "an entry and a state and weigh each next state",
             code="qiec-program",
         )
-    entry_type = signature.parameters[0]
     local = scope.lookup(scan.sequence)
     if local is None:
         elaborator._fail(
@@ -2023,6 +2165,35 @@ def _elaborate_marginal_chain(
     per_position: TypeExpr = (
         shape[0] if len(shape[1]) == 1 else tensor_type(shape[0], shape[1][1:])
     )
+    # The states are those the first state's distribution weighs, so its
+    # probabilities fix the number of states the row weighs.
+    first = scope.lookup(scan.init)
+    assert first is not None
+    first_shape = tensor_shape(first.type)
+    if first_shape is None or len(first_shape[1]) != 1:
+        elaborator._fail(
+            node,
+            f"the marginalized chain over {cell.name!r} starts from "
+            f"{scan.init!r}, which is not a vector of state probabilities",
+            code="qiec-program",
+        )
+    tied: dict[str, IndexTerm] = {}
+    _tie_extents(signature.result, tensor_type(LOG_WEIGHT, first_shape[1]), tied)
+    passed, positional, row_statics, substitution = _scan_step_inputs(
+        elaborator,
+        row_name,
+        row_entry,
+        signature,
+        extent,
+        scan,
+        scope,
+        state,
+        node,
+        tied,
+    )
+    # The row's types are the cell's; the scanning program reads them with
+    # the cell's static binders fixed by what it passes.
+    entry_type = substitute_type(signature.parameters[0], substitution)
     if per_position != entry_type:
         elaborator._fail(
             node,
@@ -2031,9 +2202,11 @@ def _elaborate_marginal_chain(
             f"{render_static(entry_type)} it reads",
             code="qiec-program",
         )
-    passed, positional, row_statics, substitution = _scan_step_inputs(
-        elaborator, row_name, row_entry, signature, extent, scan, scope, state, node
-    )
+    table_type = substitute_type(signature.result, substitution)
+    table_shape = tensor_shape(table_type)
+    assert table_shape is not None
+    # The number of states, a literal or an extent of the scanning program.
+    states = table_shape[1][0]
     name = member_name(state.declaration.name, f"{node.name}_chain")
     if name in elaborator.computation_signatures:
         elaborator._fail(
@@ -2041,20 +2214,21 @@ def _elaborate_marginal_chain(
             f"chain helper {name!r} is declared twice",
             code="qiec-program",
         )
-    mentioned = _index_variables_in((local.type, *(item.type for item in passed)))
+    filter_type = tensor_type(REAL, (states,))
+    weights_type = tensor_type(LOG_WEIGHT, (states, states))
+    mentioned = _index_variables_in(
+        (local.type, filter_type, *(item.type for item in passed))
+    )
     telescope = tuple(
         binder for name_, binder in state.extents.items() if name_ in mentioned
     )
     statics: tuple[StaticArgument, ...] = tuple(
         IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
     )
-    filter_type = tensor_type(REAL, (states.size,))
-    visited = Local(name="__chain_t", type=INT)
-    sequence = Local(name="__chain_xs", type=local.type)
-    carried = Local(name="__chain_log_filter", type=filter_type)
-    passed_locals = tuple(
-        Local(name=f"__chain_{item.name}", type=item.type) for item in passed
-    )
+    visited = _helper_local(_CHAIN, "t", INT)
+    sequence = _helper_local(_CHAIN, "xs", local.type)
+    carried = _helper_local(_CHAIN, "log_filter", filter_type)
+    passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
     identity = ComputationId.derive(elaborator.source.module_name, "computation", name)
     helper = ComputationSignature(
         id=identity,
@@ -2075,7 +2249,7 @@ def _elaborate_marginal_chain(
         elaborator._fail_kernel(node, error, fallback="qiec-program")
     elaborator.computation_signatures[name] = helper
     path = ("programs", state.declaration.name, "chains", node.name)
-    counter = Local(name="__chain_k", type=INT)
+    counter = _helper_local(_CHAIN, "k", INT)
     length: Value = Reduction(
         operator="sum",
         value=Comprehension(
@@ -2086,7 +2260,7 @@ def _elaborate_marginal_chain(
         ),
         result_type=INT,
     )
-    position = Local(name="__chain_p", type=INT)
+    position = _helper_local(_CHAIN, "p", INT)
     position_value: Value = (
         elaborator._primitive(
             "sub_int",
@@ -2105,44 +2279,46 @@ def _elaborate_marginal_chain(
         if scan.reverse
         else Var(local=visited)
     )
-    entry = Local(name="__chain_x", type=entry_type)
-    rows = tuple(
-        Local(name=f"__chain_row_{index}", type=table_type) for index in range(count)
-    )
-    table = Local(name="__chain_table", type=filter_type)
-    evidence = Local(name="__chain_evidence", type=REAL)
-    following = Local(name="__chain_next", type=filter_type)
-    rest = Local(name="__chain_rest", type=REAL)
-    column = Local(name="__chain_j", type=INT)
+    entry = _helper_local(_CHAIN, "x", entry_type)
+    rows = _helper_local(_CHAIN, "rows", weights_type)
+    table = _helper_local(_CHAIN, "table", filter_type)
+    evidence = _helper_local(_CHAIN, "evidence", REAL)
+    following = _helper_local(_CHAIN, "next", filter_type)
+    rest = _helper_local(_CHAIN, "rest", REAL)
+    source = _helper_local(_CHAIN, "i", INT)
+    column = _helper_local(_CHAIN, "j", INT)
     # The weight of moving from state i to state j and scoring j's
-    # observations, after the filtered weight of i.
-    moves = TensorValue(
-        items=tuple(
-            elaborator._primitive(
-                "add_real",
-                (
-                    Gather(
-                        value=Var(local=carried),
-                        index=LiteralValue(value=index, type=INT),
-                        result_type=REAL,
-                    ),
-                    elaborator._primitive(
-                        "weight_value",
-                        (
-                            Gather(
-                                value=Var(local=row),
-                                index=Var(local=column),
-                                result_type=LOG_WEIGHT,
-                            ),
-                        ),
-                        node,
-                        (*path, "rows", index, "weight"),
-                    ),
+    # observations, after the filtered weight of i, for every i.
+    moves = Comprehension(
+        binder=source,
+        extent=states,
+        body=elaborator._primitive(
+            "add_real",
+            (
+                Gather(
+                    value=Var(local=carried),
+                    index=Var(local=source),
+                    result_type=REAL,
                 ),
-                node,
-                (*path, "rows", index, "move"),
-            )
-            for index, row in enumerate(rows)
+                elaborator._primitive(
+                    "weight_value",
+                    (
+                        Gather(
+                            value=Gather(
+                                value=Var(local=rows),
+                                index=Var(local=source),
+                                result_type=table_type,
+                            ),
+                            index=Var(local=column),
+                            result_type=LOG_WEIGHT,
+                        ),
+                    ),
+                    node,
+                    (*path, "rows", "weight"),
+                ),
+            ),
+            node,
+            (*path, "rows", "move"),
         ),
         result_type=filter_type,
     )
@@ -2170,7 +2346,7 @@ def _elaborate_marginal_chain(
         first=Return(
             value=Comprehension(
                 binder=column,
-                extent=states.size,
+                extent=states,
                 body=Reduction(operator="logsumexp", value=moves, result_type=REAL),
                 result_type=filter_type,
             )
@@ -2182,40 +2358,49 @@ def _elaborate_marginal_chain(
                     operator="logsumexp", value=Var(local=table), result_type=REAL
                 )
             ),
-            then=Bind(
-                binder=following,
-                first=Return(
-                    value=Comprehension(
-                        binder=column,
-                        extent=states.size,
-                        body=elaborator._primitive(
-                            "sub_real",
-                            (
-                                Gather(
-                                    value=Var(local=table),
-                                    index=Var(local=column),
-                                    result_type=REAL,
-                                ),
-                                Var(local=evidence),
-                            ),
-                            node,
-                            (*path, "normalize"),
-                        ),
-                        result_type=filter_type,
-                    )
+            # A position no state can produce makes the record impossible:
+            # its evidence is minus infinity and so is the total, whatever
+            # follows, and normalizing by it would make the filter NaN.
+            then=If(
+                condition=elaborator._primitive(
+                    "finite", (Var(local=evidence),), node, (*path, "possible")
                 ),
                 then=Bind(
-                    binder=rest,
-                    first=recur,
-                    then=Return(
-                        value=elaborator._primitive(
-                            "add_real",
-                            (Var(local=evidence), Var(local=rest)),
-                            node,
-                            (*path, "accumulate"),
+                    binder=following,
+                    first=Return(
+                        value=Comprehension(
+                            binder=column,
+                            extent=states,
+                            body=elaborator._primitive(
+                                "sub_real",
+                                (
+                                    Gather(
+                                        value=Var(local=table),
+                                        index=Var(local=column),
+                                        result_type=REAL,
+                                    ),
+                                    Var(local=evidence),
+                                ),
+                                node,
+                                (*path, "normalize"),
+                            ),
+                            result_type=filter_type,
                         )
                     ),
+                    then=Bind(
+                        binder=rest,
+                        first=recur,
+                        then=Return(
+                            value=elaborator._primitive(
+                                "add_real",
+                                (Var(local=evidence), Var(local=rest)),
+                                node,
+                                (*path, "accumulate"),
+                            )
+                        ),
+                    ),
                 ),
+                otherwise=Return(value=Var(local=evidence)),
             ),
         ),
     )
@@ -2231,24 +2416,25 @@ def _elaborate_marginal_chain(
             passed_locals, positional, row_entry.parameters[2:], strict=True
         )
     )
-    for index, row in reversed(tuple(enumerate(rows))):
-        continuation = Bind(
-            binder=row,
-            first=Call(
+    # The row at every previous state, one run of the cell per state.
+    continuation = Bind(
+        binder=rows,
+        first=Traverse(
+            binder=source,
+            extent=states,
+            body=Call(
                 callee=signature.id,
                 name=signature.name,
                 static_arguments=row_statics,
-                arguments=(
-                    Var(local=entry),
-                    LiteralValue(value=index, type=INT),
-                    *passed_arguments,
-                ),
+                arguments=(Var(local=entry), Var(local=source), *passed_arguments),
                 result_type=table_type,
                 effects=signature.effects,
-                origin=_origin_at(elaborator, (*path, "rows", index), "call", node),
+                origin=_origin_at(elaborator, (*path, "rows"), "call", node),
             ),
-            then=continuation,
-        )
+            result_type=weights_type,
+        ),
+        then=continuation,
+    )
     body: Computation = If(
         condition=elaborator._primitive(
             "eq_int", (Var(local=visited), length), node, (*path, "finished")
@@ -2292,7 +2478,7 @@ def _elaborate_marginal_chain(
     )
     initial = Comprehension(
         binder=column,
-        extent=states.size,
+        extent=states,
         body=elaborator._primitive(
             "weight_value",
             (
@@ -2391,7 +2577,7 @@ def _elaborate_gaussian_chain(
         )
     except StepResolutionError as error:
         elaborator._fail(
-            node,
+            _refusal_site(error, node),
             error.detail,
             code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
         )
@@ -2407,24 +2593,35 @@ def _elaborate_gaussian_chain(
     width_axis = IndexLiteral(value=width, sort=NAT)
     vector_type = tensor_type(REAL, (width_axis,))
     matrix_type = tensor_type(REAL, (width_axis, width_axis))
-    state_name = "__chain_state"
+    # The row's state and quantities are named apart from every name the
+    # cell binds or reads.
+    state_name = _helper_name(_CHAIN, "state")
     # The row evaluates every quantity the filter needs at one state,
     # read as the previous state by the transition and as the next state
     # by the observations; the checks ensure each quantity reads one.
     quantities: list[tuple[str, LetExprNode]] = [
-        ("__chain_transition_location", chain.transition.location),
-        ("__chain_transition_spread", chain.transition.spread),
+        (_helper_name(_CHAIN, "transition_location"), chain.transition.location),
+        (_helper_name(_CHAIN, "transition_spread"), chain.transition.spread),
     ]
     for index, observation in enumerate(chain.observations):
         quantities.append(
-            (f"__chain_observation_{index}_location", observation.term.location)
+            (
+                _helper_name(_CHAIN, f"observation_{index}_location"),
+                observation.term.location,
+            )
         )
         quantities.append(
-            (f"__chain_observation_{index}_spread", observation.term.spread)
+            (
+                _helper_name(_CHAIN, f"observation_{index}_spread"),
+                observation.term.spread,
+            )
         )
         if observation.weight is not None:
             quantities.append(
-                (f"__chain_observation_{index}_weight", observation.weight)
+                (
+                    _helper_name(_CHAIN, f"observation_{index}_weight"),
+                    observation.weight,
+                )
             )
     lets = (
         *cell.prefix,
@@ -2451,7 +2648,7 @@ def _elaborate_gaussian_chain(
         LetStep(name=name, value=expression, line=line, col=col)
         for name, expression in quantities
     )
-    row_name = member_name(state.declaration.name, f"{node.name}_chain_row")
+    row_name = chain_row_program(state.declaration.name, node.name)
     row_decl = ProgramDecl(
         name=row_name,
         params=(cell.entry, state_name),
@@ -2528,7 +2725,7 @@ def _elaborate_gaussian_chain(
             code="qiec-program",
         )
     passed, positional, row_statics, substitution = _scan_step_inputs(
-        elaborator, row_name, row_entry, signature, extent, scan, scope, state, node
+        elaborator, row_name, row_entry, signature, extent, scan, scope, state, node, {}
     )
     # Each observation other than of the entry is one value per position,
     # which the scanning program takes as a sequence.
@@ -2545,7 +2742,9 @@ def _elaborate_gaussian_chain(
                 f"{observation.response!r}",
                 code="qiec-program",
             )
-        value_type = component_types[f"__chain_observation_{index}_location"]
+        value_type = component_types[
+            _helper_name(_CHAIN, f"observation_{index}_location")
+        ]
         value_shape = tensor_shape(value_type)
         sequence_type: TypeExpr = (
             tensor_type(value_type, (extent,))
@@ -2582,16 +2781,12 @@ def _elaborate_gaussian_chain(
     statics: tuple[StaticArgument, ...] = tuple(
         IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
     )
-    visited = Local(name="__chain_t", type=INT)
-    sequence = Local(name="__chain_xs", type=local.type)
-    mean = Local(name="__chain_mean", type=vector_type)
-    covariance = Local(name="__chain_covariance", type=matrix_type)
-    observed_params = tuple(
-        Local(name=f"__chain_{item.name}", type=item.type) for item in observed_locals
-    )
-    passed_locals = tuple(
-        Local(name=f"__chain_{item.name}", type=item.type) for item in passed
-    )
+    visited = _helper_local(_CHAIN, "t", INT)
+    sequence = _helper_local(_CHAIN, "xs", local.type)
+    mean = _helper_local(_CHAIN, "mean", vector_type)
+    covariance = _helper_local(_CHAIN, "covariance", matrix_type)
+    observed_params = tuple(_helper_input(_CHAIN, item) for item in observed_locals)
+    passed_locals = tuple(_helper_input(_CHAIN, item) for item in passed)
     identity = ComputationId.derive(elaborator.source.module_name, "computation", name)
     helper = ComputationSignature(
         id=identity,
@@ -2618,7 +2813,7 @@ def _elaborate_gaussian_chain(
     def primitive(operator: str, operands: tuple[Value, ...], *where: str) -> Value:
         return elaborator._primitive(operator, operands, node, (*path, *where))
 
-    counter = Local(name="__chain_k", type=INT)
+    counter = _helper_local(_CHAIN, "k", INT)
     length: Value = Reduction(
         operator="sum",
         value=Comprehension(
@@ -2629,7 +2824,7 @@ def _elaborate_gaussian_chain(
         ),
         result_type=INT,
     )
-    position = Local(name="__chain_p", type=INT)
+    position = _helper_local(_CHAIN, "p", INT)
     position_value: Value = (
         primitive(
             "sub_int",
@@ -2642,7 +2837,7 @@ def _elaborate_gaussian_chain(
         if scan.reverse
         else Var(local=visited)
     )
-    entry = Local(name="__chain_x", type=entry_type)
+    entry = _helper_local(_CHAIN, "x", entry_type)
     passed_arguments = tuple(
         Gather(
             value=Var(local=item),
@@ -2660,12 +2855,13 @@ def _elaborate_gaussian_chain(
         *(_basis_value(index, width, state_type) for index in range(width)),
     ]
     rows = tuple(
-        Local(name=f"__chain_row_{index}", type=signature.result)
+        _helper_local(_CHAIN, f"row_{index}", signature.result)
         for index in range(len(points))
     )
     names = [name_ for name_, _ in quantities]
 
-    def read(row: Local, quantity: str) -> tuple[Value, TypeExpr]:
+    def read(row: Local, role: str) -> tuple[Value, TypeExpr]:
+        quantity = _helper_name(_CHAIN, role)
         type_ = component_types[quantity]
         if len(quantities) == 1:
             return Var(local=row), type_
@@ -2676,12 +2872,12 @@ def _elaborate_gaussian_chain(
             type_,
         )
 
-    def coefficients(quantity: str) -> tuple[Value, Value, IndexTerm]:
+    def coefficients(role: str) -> tuple[Value, Value, IndexTerm]:
         """The matrix and offset of an affine quantity, and its rows."""
-        origin, type_ = read(rows[0], quantity)
+        origin, type_ = read(rows[0], role)
         offset = _as_vector(origin, type_)
         rows_axis = _vector_axis(type_)
-        column = Local(name=f"__chain_{quantity}_row", type=INT)
+        column = _helper_local(_CHAIN, f"{role}_row", INT)
         matrix = Comprehension(
             binder=column,
             extent=rows_axis,
@@ -2691,9 +2887,7 @@ def _elaborate_gaussian_chain(
                         "sub_real",
                         (
                             Gather(
-                                value=_as_vector(
-                                    read(rows[index + 1], quantity)[0], type_
-                                ),
+                                value=_as_vector(read(rows[index + 1], role)[0], type_),
                                 index=Var(local=column),
                                 result_type=REAL,
                             ),
@@ -2701,7 +2895,7 @@ def _elaborate_gaussian_chain(
                                 value=offset, index=Var(local=column), result_type=REAL
                             ),
                         ),
-                        quantity,
+                        role,
                         "column",
                         str(index),
                     )
@@ -2713,13 +2907,13 @@ def _elaborate_gaussian_chain(
         )
         return matrix, offset, rows_axis
 
-    def spread(quantity: str, form: str, axis: IndexTerm) -> Value:
-        value, type_ = read(rows[0], quantity)
+    def spread(role: str, form: str, axis: IndexTerm) -> Value:
+        value, type_ = read(rows[0], role)
         return _kernel_value(
             "gaussian_covariance", ((value, type_),), {"form": form, "width": axis}
         )[0]
 
-    transition, offset, _ = coefficients("__chain_transition_location")
+    transition, offset, _ = coefficients("transition_location")
     predict_value, predicted_type = _kernel_value(
         "kalman_predict",
         (
@@ -2728,13 +2922,13 @@ def _elaborate_gaussian_chain(
             (transition, matrix_type),
             (offset, vector_type),
             (
-                spread("__chain_transition_spread", chain.transition.form, width_axis),
+                spread("transition_spread", chain.transition.form, width_axis),
                 matrix_type,
             ),
         ),
         {},
     )
-    predicted = Local(name="__chain_predicted", type=predicted_type)
+    predicted = _helper_local(_CHAIN, "predicted", predicted_type)
     current_mean: Value = FieldProjection(
         record=Var(local=predicted), label="mean", result_type=vector_type
     )
@@ -2746,9 +2940,11 @@ def _elaborate_gaussian_chain(
     sequences = iter(observed_params)
     for index, observation in enumerate(chain.observations):
         loading, observation_offset, observed_axis = coefficients(
-            f"__chain_observation_{index}_location"
+            f"observation_{index}_location"
         )
-        location_type = component_types[f"__chain_observation_{index}_location"]
+        location_type = component_types[
+            _helper_name(_CHAIN, f"observation_{index}_location")
+        ]
         if observation.response == cell.entry:
             raw: Value = Var(local=entry)
             raw_type = entry_type
@@ -2769,7 +2965,7 @@ def _elaborate_gaussian_chain(
             (observation_offset, observed_axis_type),
             (
                 spread(
-                    f"__chain_observation_{index}_spread",
+                    f"observation_{index}_spread",
                     observation.term.form,
                     observed_axis,
                 ),
@@ -2777,9 +2973,9 @@ def _elaborate_gaussian_chain(
             ),
         ]
         if observation.weight is not None:
-            operands.append(read(rows[0], f"__chain_observation_{index}_weight"))
+            operands.append(read(rows[0], f"observation_{index}_weight"))
         value, result_type = _kernel_value("kalman_update", tuple(operands), {})
-        updated = Local(name=f"__chain_updated_{index}", type=result_type)
+        updated = _helper_local(_CHAIN, f"updated_{index}", result_type)
         updates.append((updated, value))
         current_mean = FieldProjection(
             record=Var(local=updated), label="mean", result_type=vector_type
@@ -2792,7 +2988,7 @@ def _elaborate_gaussian_chain(
                 record=Var(local=updated), label="log_evidence", result_type=REAL
             )
         )
-    rest = Local(name="__chain_rest", type=REAL)
+    rest = _helper_local(_CHAIN, "rest", REAL)
     total: Value = Var(local=rest)
     for index, evidence in reversed(tuple(enumerate(evidences))):
         total = primitive("add_real", (evidence, total), "accumulate", str(index))
@@ -3181,7 +3377,7 @@ def _scan_initial_state(
         and shape[1] == (IndexLiteral(value=1, sort=NAT),)
         and bound.type == shape[0]
     ):
-        counter = Local(name="__scan_init_k", type=INT)
+        counter = _helper_local(_SCAN, "init_k", INT)
         return Comprehension(
             binder=counter,
             extent=IndexLiteral(value=1, sort=NAT),
@@ -3635,6 +3831,41 @@ def _element_of(parameter: FamilyParameter | _ScalarParameter) -> TypeApplicatio
     return REAL
 
 
+def _own_instance_name(
+    instances: Mapping[str, NamedEffectInstance], program: str, name: str
+) -> str:
+    """The instance a program addresses by one of its canonical names.
+
+    A module that declares ``instance random : Random`` (or ``score``)
+    makes that instance its programs' own. In the flat program an
+    imported module's declaration is qualified by its module, so a
+    program of that module reads the name there, as the root's programs
+    read the root's declaration; a module declaring none shares the
+    built-in instance.
+
+    Parameters
+    ----------
+    instances : Mapping[str, NamedEffectInstance]
+        The flat program's declared instances, by flat name.
+    program : str
+        The program's flat name.
+    name : str
+        The canonical instance name, ``random`` or ``score``.
+
+    Returns
+    -------
+    str
+        The flat name of the program's module's declaration of the
+        instance, or the bare canonical name when the program's module
+        is the root or declares no such instance.
+    """
+    module, _ = split_module(program)
+    if module is None:
+        return name
+    qualified = module_qualified(module, name)
+    return qualified if qualified in instances else name
+
+
 class _ProgramElaboration(_SequenceFunctionElaboration):
     """Program elaboration, mixed into the QIEC elaborator.
 
@@ -3674,8 +3905,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         except ModelBindError as error:
             self._fail(error.step, error.explanation, code="qiec-program")
         except StepResolutionError as error:
+            # The expansion runs over the whole module, so only the
+            # failure itself locates what it refuses.
             self._fail(
-                declarations[0],
+                error,
                 error.detail,
                 code=GAP_CODE if _is_gap(error.kinds) else "qiec-program",
             )
@@ -3853,9 +4086,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             If the module declares the name as an instance of another
             interface.
         """
+        definition = self._prelude_effect(interface)
         existing = self.instances.get(name)
         if existing is not None:
-            if existing.entry.effect.name != interface:
+            if existing.entry.effect.id != definition.ref.id:
                 self._fail(
                     self.source.syntax.statements[0],
                     f"instance {name!r} is reserved for the program's {interface} "
@@ -3863,8 +4097,6 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     code="qiec-program",
                 )
             return existing
-        definition = self._effect(interface)
-        assert definition is not None
         entry = instantiate_effect(
             definition.ref,
             module=self.source.module_name,
@@ -3916,9 +4148,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             return {name: self.handlers[name] for name in names}
         weight_binder = TypeBinder(name="w")
         weight = TypeVariable(name="w")
-        random = self._effect("Random")
-        weight_effect = self._effect("Weight")
-        assert random is not None and weight_effect is not None
+        random = self._prelude_effect("Random")
+        weight_effect = self._prelude_effect("Weight")
         sample = next(item for item in random.operations if item.name == "sample")
         add = next(item for item in weight_effect.operations if item.name == "add")
         declared_handlers: dict[str, HandlerDef] = {}
@@ -4006,8 +4237,14 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"program {declaration.name!r} shares its name with a computation",
                 code="qiec-program",
             )
-        random = self._program_instance(RANDOM_INSTANCE, "Random")
-        score = self._program_instance(SCORE_INSTANCE, "Score")
+        random = self._program_instance(
+            _own_instance_name(self.instances, declaration.name, RANDOM_INSTANCE),
+            "Random",
+        )
+        score = self._program_instance(
+            _own_instance_name(self.instances, declaration.name, SCORE_INSTANCE),
+            "Score",
+        )
         state = _ProgramState(declaration=declaration, random=random, score=score)
         for info in self._program_objects.values():
             if isinstance(info.extent, IndexVariable):
@@ -4327,6 +4564,13 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             has no readable shape.
         """
         self._template_objects(declaration, state)
+        # An extent of a pinned type that the program does not bind is
+        # open: its uses fix it, and the program's caller ties it.
+        for name in sorted(
+            _index_variables_in(tuple(self._pinned_types.values()))
+            - state.extents.keys()
+        ):
+            self._open_extent(name, state)
         factors = _factors(declaration.domain)
         scanned = _scanned_names(declaration.draws)
         if declaration.params is not None:
@@ -5447,8 +5691,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         EffectRequest
             The request, instantiated at the sampled type.
         """
-        random = self._effect("Random")
-        assert random is not None
+        random = self._prelude_effect("Random")
         operation = next(item for item in random.operations if item.name == "sample")
         outer = instantiate_telescope(random.telescope, instance.entry.effect.arguments)
         parameter_types, result_type = instantiate_operation(
@@ -5746,8 +5989,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             The source node.
         """
         state.uses_score_cell[0] = True
-        score = self._effect("Score")
-        assert score is not None
+        score = self._prelude_effect("Score")
         operation = next(item for item in score.operations if item.name == "add")
         request = EffectRequest(
             instance=instance.entry.instance,
@@ -5790,8 +6032,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         node : object
             The source node.
         """
-        weight_effect = self._effect("Weight")
-        assert weight_effect is not None
+        weight_effect = self._prelude_effect("Weight")
         operation = next(
             item for item in weight_effect.operations if item.name == "add"
         )
@@ -6902,7 +7143,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             )
         self._check_scan_site_labels(step_name, state, node, written)
         passed, positional, step_statics, substitution = _scan_step_inputs(
-            self, step_name, step_entry, signature, extent, scan, scope, state, node
+            self, step_name, step_entry, signature, extent, scan, scope, state, node, {}
         )
         name = member_name(state.declaration.name, f"{node.name}_scan")
         if name in self.computation_signatures:
@@ -6918,8 +7159,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         statics: tuple[StaticArgument, ...] = tuple(
             IndexVariable(name=binder.name, sort=binder.sort) for binder in telescope
         )
-        sequence = Local(name="__scan_xs", type=local.type)
-        current = Local(name="__scan_h", type=state_type)
+        sequence = _helper_local(_SCAN, "xs", local.type)
+        current = _helper_local(_SCAN, "h", state_type)
         gathers = scan.outputs == "all"
         state_shape = tensor_shape(state_type)
         states_type: TypeExpr = (
@@ -6928,10 +7169,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             else tensor_type(state_shape[0], (extent, *state_shape[1]))
         )
         result_type = states_type if gathers else state_type
-        initial = Local(name="__scan_initial", type=state_type)
-        carried = tuple(
-            Local(name=f"__scan_{item.name}", type=item.type) for item in passed
-        )
+        initial = _helper_local(_SCAN, "initial", state_type)
+        carried = tuple(_helper_input(_SCAN, item) for item in passed)
         identity = ComputationId.derive(self.source.module_name, "computation", name)
         helper = ComputationSignature(
             id=identity,
@@ -6947,12 +7186,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._fail_kernel(node, error, fallback="qiec-program")
         self.computation_signatures[name] = helper
         path = ("programs", state.declaration.name, "scans", node.name)
-        visited = Local(name="__scan_t", type=INT)
-        position = Local(name="__scan_p", type=INT)
+        visited = _helper_local(_SCAN, "t", INT)
+        position = _helper_local(_SCAN, "p", INT)
         position_value: Value = Var(local=visited)
         end_index: Value | None = None
         if scan.reverse:
-            counter = Local(name="__scan_k", type=INT)
+            counter = _helper_local(_SCAN, "k", INT)
             length = Reduction(
                 operator="sum",
                 value=Comprehension(
@@ -7010,8 +7249,8 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         )
         body: Computation = loop
         if gathers and end_index is not None:
-            states = Local(name="__scan_states", type=states_type)
-            index = Local(name="__scan_j", type=INT)
+            states = _helper_local(_SCAN, "states", states_type)
+            index = _helper_local(_SCAN, "j", INT)
             reversed_index = self._primitive(
                 "sub_int", (end_index, Var(local=index)), node, (*path, "reverse")
             )
@@ -7711,7 +7950,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             expr,
             self._lambda_macros,
             self.distribution_families,
-            known=lambda call: self._intrinsic_fan(call, context),
+            known=lambda call: (
+                self._intrinsic_fan(call, context)
+                or bool(self._constructor_candidates(call.func))
+            ),
         )
         if unknown is not None:
             local = scope.lookup(unknown)
@@ -9127,9 +9369,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._add_score(state.score, Var(local=weight_local), scope, state, step)
             return
         assert weight_scope.weight_instance_cell[0] is not None
-        assert outer_group is not None
+        # Under an ungrouped scope the marginal is one log weight; under a
+        # grouped one it is a weight per position of the enclosing group.
         marginal_weight: Value = Var(local=weight_local)
-        if projection is not None:
+        if projection is not None and outer_group is not None:
             # The inner group refines the outer: its per-position
             # marginals sum into the outer positions they project to.
             marginal_weight = SegmentSum(
@@ -9593,8 +9836,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         QiecDiagnosticError
             If the name shadows an instance in scope.
         """
-        definition = self._effect(interface)
-        assert definition is not None
+        definition = self._prelude_effect(interface)
         effect: EffectRef = definition.apply(arguments) if arguments else definition.ref
         if name in self.instances:
             self._fail(
@@ -9666,10 +9908,11 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"marginalization helper {name!r} is declared twice",
                 code="qiec-program",
             )
-        # The helper takes the program's open extents its parameters are
-        # shaped by, so a captured input keeps its type.
+        # The helper takes the program's open extents its parameters and
+        # its result are shaped by, so a captured input keeps its type
+        # and a table over a state set of open extent is one per state.
         mentioned = _index_variables_in(
-            tuple(parameter.type for parameter in parameters)
+            (*(parameter.type for parameter in parameters), result_type)
         )
         telescope = tuple(
             binder for name_, binder in state.extents.items() if name_ in mentioned
@@ -12282,7 +12525,7 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                     _index_variables_in((left, right)) & state.open_extents
                 ):
                     variable = IndexVariable(name=name, sort=NAT)
-                    term = solve_index_equation(left, right, variable)
+                    term = solve_extent(left, right, variable)
                     if term is not None:
                         solved = variable, term
                         break
@@ -15177,7 +15420,7 @@ def _bind_extents(
                 _index_variables_in((dimension,))
                 & (set(fresh.values()) - solved.keys())
             ):
-                solution = solve_index_equation(
+                solution = solve_extent(
                     dimension, extent, IndexVariable(name=name, sort=NAT)
                 )
                 if solution is not None:

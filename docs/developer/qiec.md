@@ -189,6 +189,35 @@ do not read (under a semiring with no learned weights) is still part of the
 deduction's meaning, and its learned parameters are still allocated by the
 runtime built from the declaration.
 
+#### Requirements of generic code
+
+Generic code over `module D : Deduction extends S` is checked against an item
+family for `D` that the module elaborator declares in the checking program. An
+atom `S`'s rules never apply has no slots in `S`, so the family's constructor
+for it takes the slots generic code's uses require: `Int`, `D.Item`, or an
+abstract type per open class. The requirements fix these declared field types,
+and the checker types generic code against them. The checker's typing therefore
+cannot supply the requirements. They are read before checking, from the
+declarations alone, by
+[`infer_requirements`][quivers.dsl.modules.infer_requirements]
+(`quivers.dsl.modules.generic_uses`).
+
+That reading keeps a type environment for the locals of each declaration and
+follows every binding form of the checking program in scope order: parameters
+and annotated binders, `let x <- c` at the result type of `c`, `let x = v`,
+destructuring `let`, `case` patterns (a constructor pattern gives each field
+its declared type at the scrutinee's type arguments), tuple, `as`, and or
+patterns, and the binders of handler clauses. A value passed where a
+declaration expects a type is checked against that type. A variable whose type
+is `D.Item` or `Int` fixes the sort of each slot it fills, and a variable whose
+type the declarations leave open shares the class of each slot it fills. The
+value, pattern, computation, and handler clause kinds each have a rule, and
+[`handled_kinds`][quivers.dsl.modules.handled_kinds] lists them. A kind without a rule raises `TypeError` rather
+than being skipped, and a test checks that every concrete kind of the syntax
+tree has a rule. Declared types are matched against actual types, and
+instantiated, field by field, so every type and index kind is covered by its
+structure.
+
 ## The static checker {#static-kernel}
 
 The checker separates family parameters from refinable indices. A `FamilyDecl` fixes both
@@ -212,11 +241,21 @@ under `S(S(Z)) = S(k)`, and `Nil` is impossible there. An equation the unifier c
 over a sum of index variables) is left open: the branch stays in the obligation and the effect row,
 so coverage never erases effects on the basis of an unproved contradiction.
 
-The same givens decide type equality inside a branch. Where the checker compares a constructor
-field's type, or a branch's result with the motive, it compares them under the most general
-unifier of the givens ([`equal_under`][quivers.qiec.coverage.equal_under]): `Vec[A](n)` and
-`Vec[A](Z)` are the same type in a branch whose givens include `n = Z`. Both uses are sound, since
-equality under the most general unifier is exactly equality in every instance the givens admit.
+The same givens decide type equality inside a branch. The checker has one type equality,
+conversion ([`CheckContext.converts`][quivers.qiec.checking.CheckContext.converts]): two types
+convert when they are equal under the most general unifier of the givens in scope
+([`equal_under`][quivers.qiec.coverage.equal_under]). Every comparison of the type a term has with
+the type its position requires is a conversion: call, request, resume and handler arguments and
+results, `let` and bind annotations, the arms of an `if` or a variant case, constructor fields, a
+branch's result against the motive, loop states, function bodies, and the entries of record and
+effect rows ([`CheckContext.entails_row`][quivers.qiec.checking.CheckContext.entails_row] reads row
+predicates under the same unifier). So `Vec[A](n)` and `Vec[A](Z)` are the same type in a branch
+whose givens include `n = Z`, and a field `k : Ar(b)` bound by matching `Boxed[b]` on a
+`Box(a)` may be passed to `use[a]`, whose parameter is an `Ar(a)`. Outside every branch there are no
+givens, and conversion is syntactic equality. Identities are still compared as identities: a local's
+recorded type, a branch's canonical skolems, equality evidence, binder kinds and sorts, row labels
+and tails. Conversion is sound, since equality under the most general unifier is exactly equality
+in every instance the givens admit.
 The reference machine is unaffected: it dispatches on the constructor a value carries, and every
 branch it can select is one the checker accepted.
 
@@ -386,7 +425,9 @@ implements every family of the [distribution family registry](../api/qiec/famili
 Python. It reads its arguments as host numbers, so it has no derivative, and it refuses an argument
 that carries a gradient rather than detach it. The
 [tensor backend](../api/continuous/tensor_backend.md) builds each family's torch distribution as the
-compiled runtime does and keeps every gradient; a run whose log joint is differentiated uses it. The scalar families sit beside the backend, and the structured and compositional families
+compiled runtime does and keeps every gradient; a run whose log joint is differentiated uses it, and
+`invoke_entry(..., distributions=TensorBackend())` runs an entry under it, so the gradient of a
+density or of a `marginalize` block's log marginal reaches the entry's arguments. The scalar families sit beside the backend, and the structured and compositional families
 are in [`quivers.qiec.reference_families`](../api/qiec/reference_families.md). The small amount of
 linear algebra that the matrix families need is written out rather than taken from a library.
 

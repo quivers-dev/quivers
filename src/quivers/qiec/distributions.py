@@ -28,7 +28,7 @@ from typing import Literal, Protocol, cast, overload
 import didactic.api as dx
 import torch
 
-from quivers._positions import depends_on_position
+from quivers._positions import depends_on_position, evaluating
 from quivers._values import HeldValue, OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec.hosted_laws import HostingBackend
 from quivers.qiec._models import QiecModel
@@ -2750,7 +2750,14 @@ class ReferenceBackend:
         DistributionError
             If the family is not implemented here or an argument carries a
             gradient.
+        PositionDependentControl
+            If the draw is made over many positions at once, where each
+            position draws its own value and one host draw cannot.
         """
+        if evaluating():
+            raise PositionDependentControl(
+                f"a draw of {distribution.family} under the reference backend"
+            )
         drawn = _host_law(distribution).sample(rng)
         element = family_record(distribution.family).element
         return machine_value(element, drawn, distribution.numbers)

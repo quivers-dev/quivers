@@ -301,7 +301,7 @@ def declare_chart(
     system : _System
         The deduction whose item and weight types label entries.
     facts_only : bool
-        Declare the public weighted fact list for a witness query.
+        Declare the public weighted fact list alone.
     """
     layouts = (
         () if facts_only else (("Chart", "chart", (FieldDef(name="count", type=INT),)),)

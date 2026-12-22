@@ -22,6 +22,12 @@ Each input is a ``.qvr`` file or a dotted module path resolved below the
    its goal type and the bindings in scope where it stands. Notes are not
    errors, so a module with holes checks.
 
+5. Every module that matches a signature with laws is checked as a model
+   of them by `quivers.dsl.check_signature_laws`, as loading checks it; a
+   failing or ill-formed law, or one over a carrier whose values cannot be
+   listed or an operation generic over static binders, is a
+   ``signature-mismatch`` error.
+
 Successful files emit no diagnostics; on success the human-readable
 mode prints ``"OK file.qvr"``.
 
@@ -47,6 +53,7 @@ from quivers.dsl import (
     CompileError,
     ParseError,
     check_module_language,
+    check_signature_laws,
     non_qiec_projection,
 )
 from quivers.dsl._hole_elaboration import surface_holes
@@ -59,6 +66,7 @@ from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import (
     analyze_module,
+    compile_error_code,
     qiec_module_name,
     target_diagnostics,
 )
@@ -266,6 +274,42 @@ def _generic_hole_notes(
         for note in hole_notes(checking, flat.checking, str(path))
         if note.message.startswith("goal ") and (note.line, note.col) not in seen
     ]
+
+
+def _law_diagnostics(flat: FlatProgram, checked: QiecModule) -> list[CheckDiagnostic]:
+    """Check the laws of every signature a module matches, as loading does.
+
+    Parameters
+    ----------
+    flat : FlatProgram
+        The interpreted module graph.
+    checked : QiecModule
+        The checked module of its run-time program.
+
+    Returns
+    -------
+    list[CheckDiagnostic]
+        One ``signature-mismatch`` error for a law a matching module fails
+        or a law that is ill-formed, located at the match; empty when every
+        law is checked or assumed.
+    """
+    if not flat.laws:
+        return []
+    try:
+        check_signature_laws(flat, checked)
+    except ModuleError as error:
+        location = error.diagnostic.location
+        return [
+            CheckDiagnostic(
+                file=location.file,
+                line=location.line,
+                col=location.column,
+                severity="error",
+                code=error.code,
+                message=error.diagnostic.message,
+            )
+        ]
+    return []
 
 
 def check_file(
@@ -478,11 +522,12 @@ def check_file(
                 line=getattr(error, "line", 0),
                 col=getattr(error, "col", 0),
                 severity="error",
-                code="compile",
+                code=compile_error_code(error),
                 message=str(error),
             )
         )
 
+    law_diags: list[CheckDiagnostic] = []
     if analysis.qiec_module is not None:
         for experiment in module.experiments:
             if (
@@ -507,6 +552,8 @@ def check_file(
                     )
                 )
         diags.extend(hole_notes(analysis.qiec_module, module, str(path)))
+        # A law's refusal is located at the match in its module's own file.
+        law_diags = _law_diagnostics(flat, analysis.qiec_module)
     diags.extend(_generic_hole_notes(flat, path, diags))
     if analysis.compile_error is None:
         diags.extend(
@@ -541,6 +588,7 @@ def check_file(
 
     return [
         *(_located(flat, diagnostic) for diagnostic in diags),
+        *law_diags,
         *evidence_diagnostics,
     ]
 
@@ -573,9 +621,11 @@ def main(
         Exit code. 0 on full success; 1 on any error diagnostic.
     """
     paths = [Path(f) for f in files]
-    all_diags: list[CheckDiagnostic] = []
-    for p in paths:
-        all_diags.extend(check_file(p, target=target, roots=roots))
+    # Each target's diagnostics stay with it: a diagnostic located in a
+    # module the target imports names that module's file, and the target
+    # still failed.
+    results = [(p, check_file(p, target=target, roots=roots)) for p in paths]
+    all_diags = [d for _, diagnostics in results for d in diagnostics]
 
     has_error = any(d.severity == "error" for d in all_diags)
 
@@ -588,13 +638,11 @@ def main(
         sys.stdout.write(json.dumps(payload, indent=2))
         sys.stdout.write("\n")
     else:
-        files_with_diags: set[str] = set()
         for d in all_diags:
-            files_with_diags.add(d.file)
             loc = f"{d.file}:{d.line}:{d.col}" if d.line else d.file
             sys.stderr.write(f"{loc}: {d.severity}[{d.code}]: {d.message}\n")
-        for p in paths:
-            if str(p) not in files_with_diags:
+        for p, diagnostics in results:
+            if not diagnostics:
                 sys.stdout.write(f"OK {p}\n")
         if has_error:
             sys.stderr.write(

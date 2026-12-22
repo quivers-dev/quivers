@@ -37,10 +37,12 @@ if TYPE_CHECKING:
     from quivers.dsl.modules.generic_uses import (
         DeductionRequirement,
         Locate,
+        handled_kinds,
         infer_requirements,
         render_slots,
     )
     from quivers.dsl.modules.graph import (
+        names_with_constructor_scope,
         LoadedModule,
         ModuleGraph,
         load_graph,
@@ -218,6 +220,7 @@ __all__ = [
     "source_module",
     "symbol_flat_name",
     "visible_constructors",
+    "names_with_constructor_scope",
     "CheckSite",
     "MODULE_SUFFIXES",
     "AppliedModule",
@@ -230,6 +233,7 @@ __all__ = [
     "allocation",
     "DeductionRequirement",
     "Locate",
+    "handled_kinds",
     "infer_requirements",
     "render_slots",
 ]

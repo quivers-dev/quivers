@@ -122,7 +122,7 @@ if TYPE_CHECKING:
         LetFactorBinder,
         LetFactorCase,
     )
-    from quivers.dsl.ast_nodes.module import Module
+    from quivers.dsl.ast_nodes.module import ImportedCode, LineSpan, Module
     from quivers.dsl.ast_nodes.modules import (
         MODULE_STATEMENT_TYPES,
         ImportDecl,
@@ -657,6 +657,8 @@ __all__ = [
     "LexiconEntry",
     "LossDecl",
     "MarginalizeStep",
+    "ImportedCode",
+    "LineSpan",
     "Module",
     "MorphismDecl",
     "MorphismInitFamily",

@@ -3,13 +3,13 @@
 The grammar gains two alternatives and drops nothing. An argument of an
 applied pattern may be a scope ``x y. body``, which fills an argument that
 a constructor of a syntax binds, and the sort of a rule's binder may carry
-a scope bound, ``T : Logic.Term[N]``. At v0.95.0 both were syntax errors,
+a scope bound, ``T : Logic.Term[N]``. At v0.96.0 both were syntax errors,
 so no released file writes either.
 
 A bracketed pattern ``A[t]`` keeps its parse. At a position whose sort is
 a term of a syntax it instantiates the body ``A`` holds at ``t``; at every
 other position it is a featured category, as before. A position of a
-syntax sort is a slot that holds data, which did not parse at v0.95.0, so
+syntax sort is a slot that holds data, which did not parse at v0.96.0, so
 a released bracketed pattern is never at one and keeps its meaning. A
 search of the repository corpus, its fenced documentation blocks and test
 sources, and the package workspaces found no bracketed pattern at a

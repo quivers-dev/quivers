@@ -41,7 +41,7 @@ from quivers.qiec.chain_messages import (
 )
 from quivers.qiec.identifiers import DistributionId
 from quivers.qiec.terms import LiteralData
-from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, TypeExpr
+from quivers.qiec.types import BOOL, COMPLEX, INT, REAL, TypeApplication, TypeExpr
 from quivers.qiec.family_shapes import (
     FamilyShapeSignature,
     legacy_family_shape_signature,
@@ -72,6 +72,32 @@ COMPLEX_CONSTRAINTS: frozenset[ParameterConstraint] = frozenset(
 )
 """The constraints whose values are complex: a parameter under one takes a
 ``Complex`` element, or a ``Real`` one read as complex."""
+
+
+def constraint_element(constraint: ParameterConstraint) -> TypeApplication:
+    """The element type a parameter under a value constraint takes.
+
+    Parameters
+    ----------
+    constraint : ParameterConstraint
+        A constraint on a parameter's values, not one of the structural
+        ``"sampleable"``, ``"bijection"`` or ``"numeric"`` constraints of a
+        compositional family.
+
+    Returns
+    -------
+    TypeApplication
+        ``Bool`` for ``"boolean"``, ``Int`` for an integer constraint
+        (``"integer"``, ``"nonnegative_integer"``, ...), ``Complex`` for a
+        constraint in `COMPLEX_CONSTRAINTS`, and ``Real`` otherwise.
+    """
+    if constraint == "boolean":
+        return BOOL
+    if "integer" in constraint:
+        return INT
+    if constraint in COMPLEX_CONSTRAINTS:
+        return COMPLEX
+    return REAL
 
 
 @lru_cache(maxsize=512)
@@ -2722,6 +2748,7 @@ def family(name: str) -> DistributionFamily:
 
 __all__ = [
     "COMPLEX_CONSTRAINTS",
+    "constraint_element",
     "DistributionFamily",
     "FAMILIES",
     "FamilyParameter",

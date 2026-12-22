@@ -2057,7 +2057,7 @@ class _PatternElaboration:
             BOOL,
         )
         guard_type = self._value_type(guard, context, guard_node)
-        if guard_type != BOOL:
+        if not context.converts(guard_type, BOOL):
             self._fail(
                 guard_node,
                 f"a guard has type {render_static(guard_type)}; it must be Bool",

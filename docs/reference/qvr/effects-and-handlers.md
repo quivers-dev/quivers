@@ -55,7 +55,9 @@ These interfaces need no source declaration:
 | `Param` | `get[A](String) -> A` | look up a learned parameter by name |
 
 Every probabilistic `program` performs through two built-in instances, `random : Random` and
-`score : Score`. A module that declares a
+`score : Score`. A module that declares `instance random : Random` or `instance score : Score`
+makes that instance its programs' own, alone and in every module that imports it; an imported
+module's instance is not in the row of another module's program. A module that declares a
 [deduction](../../guides/deduction.md#the-framework) or a parser built from rule schemata gains two
 interfaces: `Search`, whose `choose[a, n]` picks one entry of a tensor of `n` alternatives, and
 `Settle`, whose `stop` carries the value an iteration stopped at, whether the stop certifies it,
@@ -488,6 +490,48 @@ export define rate(a : Int, b : Int) : Real !{} =
 A downstream module adds a readout by exporting another handler for `D.Readout`; the generic
 module is not edited. A module can install a handler only for an instance it can name, so code
 cannot intercept another module's instance that module does not export.
+
+Instances are named apart from a module's other declarations. Where a `handle`, a row entry, or a
+`perform` names an instance, the name is read only among instances: a module that exports a
+computation called `score` still handles, performs on, and lists in its rows the `score` instance
+its programs score on, and so does every module that imports it.
+
+## Reading a computation's weight
+
+The standard library module [`std.weights`](../stdlib/weights.qvr.md) exports
+[`weigh`](../stdlib/weights.qvr.md#weigh-handler), an authored handler of the
+[prelude interface](#prelude-interfaces) `Score`. Installed on a `score` instance, it runs the
+computation and answers its value paired with the sum of the log weights it added, a `LogWeight`
+that is zero when it added none. A module imports and installs it as it would any exported handler:
+
+<!-- compile: qiec -->
+```qvr
+import std.weights as weights
+
+object Trial : FinSet 1
+
+program mixture : Trial -> Trial
+    let probs = [0.25, 0.75]
+    marginalize k <- Categorical(probs=probs)
+        let center = 2.0 * real(k)
+        observe y <- Normal(loc=center, scale=1.0)
+    return y
+
+define evidence(y : Real) : Real * LogWeight !{} =
+    handle score with weights.weigh in
+        mixture(y)
+```
+
+The [`marginalize`](probabilistic-programs.md#exact-marginalization) block adds the log marginal of
+its observation to the `score` instance, and `weigh` sums what reaches it, so `evidence(0.3)`
+answers `0.3` with $\log(0.25\,\mathcal{N}(0.3; 0, 1) + 0.75\,\mathcal{N}(0.3; 2, 1)) \approx
+-1.7965$, where $\mathcal{N}(y; m, s)$ is the Normal density at $y$ with mean $m$ and standard
+deviation $s$. An `observe` step adds its log density in the same way. The weight has the type that
+`Score.add` takes, so a caller can add it to its own score with `perform score.add(w)`.
+
+A finite draw is summed out exactly by a `marginalize` block, not by an authored handler: a clause
+for `Random.sample` receives its law as a `Sampleable[a]` for an arbitrary type `a`, and no
+operation enumerates the support of such a law, so the clause has no values to resume with.
 
 ## Laws as local theories
 

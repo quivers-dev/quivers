@@ -10,23 +10,27 @@ compared with the reference machine's at the same sites.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import torch
 
 from quivers._values import HeldValue
+from quivers.cli import main as qvr
 from quivers.continuous import MonadicProgram
-from quivers.dsl import Compiler, check_module_language, loads, parse
+from quivers.dsl import Compiler, CompileError, check_module_language, loads, parse
 from quivers.dsl.modules import interpret_source
 from quivers.qiec import run_named
 from quivers.qiec.elimination import (
     EliminationError,
+    Strategy,
     eliminate,
     first_order_module,
     is_first_order,
     nodes,
 )
 from quivers.qiec.module import QiecModule, validate_module
-from quivers.qiec.terms import Case, ConstructorValue
+from quivers.qiec.terms import Call, Case, ConstructorValue
 from quivers.qiec.types import AbstractAxisExtent, VariantType
 from tests.dsl.test_alphabets_in_generic_code import _COMPOSE
 from tests.dsl.test_function_values import (
@@ -107,6 +111,26 @@ def _module(source: str) -> QiecModule:
     return module
 
 
+_STRATEGIES: tuple[Strategy, ...] = ("specialize", "defunctionalize")
+
+
+def _integer(value: HeldValue) -> int:
+    """A returned integer, held as a tensor of rank zero.
+
+    Parameters
+    ----------
+    value : HeldValue
+        The value a run returned.
+
+    Returns
+    -------
+    int
+        Its integer.
+    """
+    assert isinstance(value, torch.Tensor) and value.dim() == 0
+    return int(value.item())
+
+
 def _flat(value: HeldValue) -> list[float]:
     """A returned value as a flat list of floats."""
     if isinstance(value, tuple):
@@ -116,13 +140,13 @@ def _flat(value: HeldValue) -> list[float]:
 
 
 @pytest.mark.parametrize("name", sorted(PROGRAMS))
-@pytest.mark.parametrize("strategy", ["specialize", "defunctionalize"])
+@pytest.mark.parametrize("strategy", _STRATEGIES)
 def test_the_translation_agrees_with_the_reference_machine(
-    name: str, strategy: str
+    name: str, strategy: Strategy
 ) -> None:
     module = _module(PROGRAMS[name])
     expected = _flat(run_named(module, "main").value)
-    translated = eliminate(module, strategy=strategy)  # type: ignore[arg-type]
+    translated = eliminate(module, strategy=strategy)
     assert _flat(run_named(translated.module, "main").value) == expected
 
 
@@ -130,8 +154,8 @@ def test_the_translation_agrees_with_the_reference_machine(
 def test_the_translation_is_first_order_and_checks(name: str) -> None:
     module = _module(PROGRAMS[name])
     assert not is_first_order(module)
-    for strategy in ("specialize", "defunctionalize"):
-        translated = eliminate(module, strategy=strategy).module  # type: ignore[arg-type]
+    for strategy in _STRATEGIES:
+        translated = eliminate(module, strategy=strategy).module
         assert is_first_order(translated)
         validate_module(translated)
 
@@ -338,3 +362,372 @@ def test_equal_modules_never_share_a_translation(name: str, first: int) -> None:
         if is_first_order(module):
             assert result is module
         assert eliminate(module).module is result
+
+
+INDEXED = """
+index Ty = E | T
+
+family Ar(t : Ty) : Type
+    constructor EA : Ar(E)
+    constructor TA : Ar(T)
+
+family Wraps : Type
+    constructor Done : Wraps
+    constructor More[hidden : Ty] : Ar(hidden) * Int * Wraps -> Wraps
+
+family Chain(t : Ty) : Type
+    constructor End : Chain(E)
+    constructor Link[u : Ty, v : Ty] : Ar(v) * Chain(u) -> Chain(v)
+
+family Box(t : Ty) : Type
+    constructor Boxed[index : Ty] : Int * Ar(index) -> Box(index)
+
+define use[b : Ty](k : Ar(b)) : Int !{} =
+    case k
+        EA =>
+            return 1
+        TA =>
+            return 2
+
+define apply_to(op : Int -> Int !{}, n : Int) : Int !{} =
+    let r <- op(n)
+    return r * 10 + n
+"""
+
+PATTERN_BOUND = """
+define coordinated[a : Ty](k : Ar(a), c : Int) : Int !{} =
+    let shifted <- apply_to(x -> x * 100 + c, c)
+    let tagged <- apply_to(x -> use(k), c)
+    return shifted * 100 + tagged
+
+define total(ws : Wraps) : Int !{} =
+    case ws
+        Done =>
+            return 0
+        More[h](k, c, rest) =>
+            let here <- coordinated[h](k, c)
+            let later <- total(rest)
+            return here + later * 1000000
+
+define main() : Int !{} =
+    let r <- total(More(TA, 3, More(EA, 4, Done)))
+    return r
+"""
+
+INDEX_RECURSION = """
+define walk[a : Ty](chain : Chain(a)) : Int !{} =
+    case chain
+        End =>
+            return 0
+        Link[u, v](k, rest) =>
+            let here <- apply_to(x -> use(k), 1)
+            let later <- walk[u](rest)
+            return here + later * 100
+
+define main() : Int !{} =
+    let r <- walk[T](Link(TA, Link(EA, End)))
+    return r
+"""
+
+SKOLEM_CAPTURE = """
+define f[a : Ty](x : Box(a)) : Int !{} =
+    let Boxed(m, k) = x
+    let r <- apply_to(j -> use(k), m)
+    return r
+
+define main() : Int !{} =
+    let left <- f[T](Boxed(4, TA))
+    let right <- f[E](Boxed(5, EA))
+    return left * 1000 + right
+"""
+
+SKOLEM_CAPTURE_IN_TEMPLATE = """
+define g[a : Ty](x : Box(a), h : Ar(a) -> Int !{}) : Int !{} =
+    let Boxed(m, k) = x
+    let r <- apply_to(j -> use(k), m)
+    let s <- h(k)
+    return r * 10 + s
+
+define main() : Int !{} =
+    let left <- g[T](Boxed(4, TA), y -> use(y))
+    let right <- g[E](Boxed(6, EA), y -> use(y))
+    return left * 10000 + right
+"""
+
+BINDER_CAPTURE_IN_GROUP = """
+define repeat_use[a : Ty](k : Ar(a), n : Int) : Int !{} =
+    let r <- count(n)
+    return r
+where
+    define count(m : Int) : Int !{} =
+        if m == 0 then
+            let u <- use(k)
+            return u
+        else
+            let rest <- count(m - 1)
+            return rest + 10
+
+define main() : Int !{} =
+    let first <- repeat_use[T](TA, 3)
+    let second <- repeat_use[E](EA, 2)
+    return first * 100 + second
+"""
+
+
+def _existential_closures(module: QiecModule) -> int:
+    """How many closure constructors bind static variables existentially."""
+    closures = {
+        family.id for family in module.families if family.name.startswith("__Closure")
+    }
+    return sum(
+        1 for item in module.constructors if item.family in closures and item.telescope
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "expected", "templates", "existential"),
+    [
+        pytest.param(PATTERN_BOUND, 404414303323, (), True, id="pattern-bound-statics"),
+        pytest.param(
+            INDEX_RECURSION, 1121, (), True, id="recursion-at-subterm-indices"
+        ),
+        pytest.param(SKOLEM_CAPTURE, 24015, (), True, id="lambda-captures-skolem"),
+        pytest.param(
+            SKOLEM_CAPTURE_IN_TEMPLATE,
+            2420161,
+            ("g",),
+            False,
+            id="template-captures-skolem",
+        ),
+        pytest.param(
+            BINDER_CAPTURE_IN_GROUP, 3221, (), True, id="group-captures-binder"
+        ),
+    ],
+)
+def test_functions_over_indexed_families_agree_with_the_reference_machine(
+    body: str, expected: int, templates: tuple[str, ...], existential: bool
+) -> None:
+    """Statics bound by patterns or kept by a generic computation translate.
+
+    A computation whose function types are closed keeps its static
+    binders, so it is called at a pattern's skolems, and recurses at the
+    indices of its subterms, with no copy per index; a function capturing
+    a value typed at a binder or a skolem closes over it existentially,
+    unless specialization closes the skolem, as ``index = a`` at ``a = T``
+    does in the template ``g``.
+    Each program gives the reference machine's value as written and
+    after either translation, which is first order and checks.
+    """
+    module = _module(INDEXED + body)
+    assert _integer(run_named(module, "main").value) == expected
+    for strategy in _STRATEGIES:
+        translated = eliminate(module, strategy=strategy)
+        assert translated.templates == templates
+        assert is_first_order(translated.module)
+        validate_module(translated.module)
+        assert _integer(run_named(translated.module, "main").value) == expected
+    closures = _existential_closures(
+        eliminate(module, strategy="defunctionalize").module
+    )
+    assert bool(closures) is existential
+
+
+def test_a_generic_computation_is_called_at_a_patterns_skolems() -> None:
+    """The consumer calls the one generic copy at the skolem its arm binds."""
+    translated = eliminate(_module(INDEXED + PATTERN_BOUND)).module
+    by_name = {item.name: item for item in translated.computations}
+    assert [binder.name for binder in by_name["coordinated"].telescope] == ["a"]
+    (call,) = (
+        node
+        for node in nodes(by_name["total"].body)
+        if isinstance(node, Call) and node.name == "coordinated"
+    )
+    assert [type(argument).__name__ for argument in call.static_arguments] == [
+        "IndexVariable"
+    ]
+
+
+GRADIENT = """
+define apply_real(op : Real -> Real !{}, v : Real) : Real !{} =
+    let r <- op(v)
+    return r
+
+define weight_of[b : Ty](k : Ar(b), x : Real) : Real !{} =
+    let n <- use(k)
+    return x * n
+
+define weigh[a : Ty](k : Ar(a), w : Real) : Real !{} =
+    apply_real(x -> weight_of(k, x * w), w)
+
+define weigh_all(ws : Wraps, w : Real) : Real !{} =
+    case ws
+        Done =>
+            return 0.0
+        More[h](k, c, rest) =>
+            let here <- weigh[h](k, w)
+            let later <- weigh_all(rest, w)
+            return here + later * 2.0
+
+define main(w : Real) : Real !{} =
+    weigh_all(More(TA, 3, More(EA, 4, Done)), w)
+"""
+
+
+def test_a_closure_over_a_pattern_bound_index_keeps_the_gradient() -> None:
+    """The translated closure computes the value and gradient of the source.
+
+    ``main(w)`` is ``2 w^2 + 2 w^2 = 4 w^2`` (``use`` gives 2 for ``TA``
+    and 1 for ``EA``), whose derivative at ``w = 1.5`` is ``12``.
+    """
+    module = _module(INDEXED + GRADIENT)
+    for checked in (
+        module,
+        *(eliminate(module, strategy=strategy).module for strategy in _STRATEGIES),
+    ):
+        weight = torch.tensor(1.5, dtype=torch.float64, requires_grad=True)
+        value = run_named(checked, "main", (weight,)).value
+        assert isinstance(value, torch.Tensor)
+        value.backward()
+        assert float(value.detach()) == 9.0
+        assert weight.grad is not None
+        assert float(weight.grad) == 12.0
+
+
+REFUSED = """
+define pick[b : Ty](k : Ar(b), f : Ar(b) -> Int !{}) : Int !{} =
+    let r <- f(k)
+    return r
+
+define total(ws : Wraps) : Int !{} =
+    case ws
+        Done =>
+            return 0
+        More[h](k, c, rest) =>
+            let here <- pick[h](k, use)
+            let later <- total(rest)
+            return here + later * 10
+
+define main() : Int !{} =
+    let r <- total(More(TA, 3, More(EA, 4, Done)))
+    return r
+"""
+
+REFUSED_FUNCTION = """
+define total(ws : Wraps) : Int !{} =
+    case ws
+        Done =>
+            return 0
+        More[h](k, c, rest) =>
+            let f : Ar(h) -> Int !{} = y -> use(y)
+            let here <- f(k)
+            let later <- total(rest)
+            return here + later * 10
+
+define main() : Int !{} =
+    let r <- total(More(TA, 3, More(EA, 4, Done)))
+    return r
+"""
+
+
+def _line_of(source: str, text: str) -> int:
+    """The one-based line of the only line of a source holding a text."""
+    (line,) = (
+        number
+        for number, content in enumerate(source.splitlines(), start=1)
+        if text in content
+    )
+    return line
+
+
+@pytest.mark.parametrize(
+    ("body", "culprit", "message"),
+    [
+        pytest.param(
+            REFUSED,
+            "let here <- pick[h](k, use)",
+            "calls template 'pick' at [hidden] for its binders [b], which are not "
+            "closed",
+            id="template-at-a-skolem",
+        ),
+        pytest.param(
+            REFUSED_FUNCTION,
+            "y -> use(y)",
+            "of type Ar[hidden] -> Int, which mentions a static variable bound by "
+            "a pattern",
+            id="function-typed-at-a-skolem",
+        ),
+    ],
+)
+def test_a_function_type_at_a_skolem_is_refused_where_it_is_written(
+    body: str, culprit: str, message: str
+) -> None:
+    """A closure family exists only for a closed function type.
+
+    Calling a template whose binder a function type mentions at a
+    pattern's skolem, or building a function whose own type mentions
+    one, has no first-order form. The program still runs on the reference
+    machine; the refusal names the computation and is located at the call
+    or the function.
+    """
+    source = INDEXED + body
+    module = _module(source)
+    assert _integer(run_named(module, "main").value) == 12
+    with pytest.raises(EliminationError) as caught:
+        eliminate(module)
+    error = caught.value
+    assert error.computation == "total"
+    assert message in error.reason
+    assert error.origin is not None
+    assert error.origin.line == _line_of(source, culprit)
+    assert f"fo.qvr:{error.origin.line}:" in str(error)
+
+
+PROGRAMS_OF_REFUSED = (
+    INDEXED
+    + REFUSED
+    + """
+object Trial : FinSet 1
+object Result : Real 1
+
+program counted : Trial -> Result
+    let n <- main()
+    return n
+
+program composed : Trial -> Result
+    let m <- program counted()
+    return m
+
+export composed
+"""
+)
+
+
+def test_a_refused_module_is_a_located_compile_error_where_its_programs_compile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal reaches the compiler, `load`, and `qvr check` as a diagnostic.
+
+    Each program records it at the first step of its body; a program that
+    runs on the reference machine still runs, and composing it into
+    another program, which needs its compiled steps, raises it.
+    """
+    line = _line_of(PROGRAMS_OF_REFUSED, "let n <- main()")
+    with pytest.raises(CompileError) as caught:
+        loads(PROGRAMS_OF_REFUSED)
+    assert caught.value.line == line
+    assert "program 'counted' cannot be fit on the compiled runtime" in str(
+        caught.value
+    )
+    assert "computation 'total': calls template 'pick'" in str(caught.value)
+
+    alone = PROGRAMS_OF_REFUSED.replace("export composed", "export counted")
+    alone = alone[: alone.index("program composed")] + "export counted\n"
+    assert _flat(loads(alone).run("counted").value) == [12.0]
+
+    path = tmp_path / "refused.qvr"
+    path.write_text(PROGRAMS_OF_REFUSED)
+    assert qvr(["check", str(path)]) == 1
+    output = capsys.readouterr().err
+    assert f"refused.qvr:{line}:4: error[compile]:" in output
+    assert "computation 'total': calls template 'pick'" in output
+    assert "Traceback" not in output

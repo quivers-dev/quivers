@@ -18,6 +18,7 @@ import quivers.cli.test as cli_test
 from quivers.cli import build_parser
 from quivers.dsl import ParseError, loads, parse
 from quivers.dsl.emit import module_to_source
+from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.ast_nodes.testing import TestDecl
 from quivers.testing import ResultCache, register_source_loader, run_module, run_paths
 from quivers.testing import render, runner
@@ -388,3 +389,61 @@ def test_long_integers_render_exactly_as_powers_of_ten() -> None:
     assert render(Fraction(12345)) == "12345"
     assert render(Fraction(3, 7)) == "3/7"
     assert render(2**80) == str(2**80)
+
+
+def test_a_define_leaving_its_score_row_open_errs_with_its_row(
+    tmp_path: Path,
+) -> None:
+    """A test calling a define that scores is told which row is open."""
+    path = tmp_path / "open_row.qvr"
+    path.write_text(
+        """instance score : Score
+
+define scored(x : Real) : Real !{score} =
+    perform score.add(weight(x))
+    return x
+
+test "a define with an open score row" [numbers=float64, seed=3] =
+    expect scored(2.0) > 0.0
+"""
+    )
+    opened = _results(run_module(path))["a define with an open score row"]
+    assert opened.status == "error"
+    assert opened.message == (
+        "line 8, col 11: run of 'scored' failed: computation 'scored' requests "
+        "Score.add on the instance 'score' of its row !{score : Score}, which it "
+        "leaves to its caller, and a run of it alone has no handler there. Call "
+        "it from a computation that handles the instance (`handle score with "
+        "HANDLER in ...`)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "line", "column", "name"),
+    [
+        ("define f(x : Int) : Int !{} =\n    let x = x + 1\n    return x\n", 2, 4, "x"),
+        (
+            "family Cursor : Type\n"
+            "    constructor At : Int * Int -> Cursor\n\n"
+            "define replay(words : Int, start : Int) : Int !{} =\n"
+            "    let run <- read_word(At(words, start))\n"
+            "    return run\n"
+            "where\n"
+            "    define read_word(cursor : Cursor) : Int !{} =\n"
+            "        let At(words, start) = cursor\n"
+            "        return words + start\n",
+            9,
+            15,
+            "words",
+        ),
+    ],
+)
+def test_a_rebound_name_is_refused_at_its_binding(
+    body: str, line: int, column: int, name: str
+) -> None:
+    """Rebinding a name in scope is a located diagnostic, not a kernel error."""
+    with pytest.raises(QiecDiagnosticError) as caught:
+        loads(body)
+    assert caught.value.code == "qiec-kind"
+    assert (caught.value.line, caught.value.column) == (line, column)
+    assert f"local already bound: {name!r}" in str(caught.value)

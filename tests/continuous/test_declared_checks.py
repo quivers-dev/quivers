@@ -317,3 +317,54 @@ def test_a_vector_family_without_a_sampler_is_refused() -> None:
     unsampled = ISO[: ISO.index("    define sample()")]
     with pytest.raises(ValueError, match="declares no sampler"):
         check_declared_family(_module(unsampled), "Iso", ISO_AT, event_shape=(3,))
+
+
+TWO_SIDED = """instance random : Random
+
+distribution TwoSided(loc : Real, scale : Real) [scale=positive] : Real
+    define log_density(y : Real) : Real !{} =
+        if y < loc then
+            return (y - loc) / scale - log(2.0 * scale)
+        else
+            return (loc - y) / scale - log(2.0 * scale)
+    define sample() : Real !{random} =
+        let u <- perform random.sample[Real](site("u"), Uniform(low=0.0, high=1.0))
+        let e <- perform random.sample[Real](site("e"), Exponential(rate=1.0 / scale))
+        if u < 0.5 then
+            return loc - e
+        else
+            return loc + e
+"""
+
+
+def test_a_family_whose_members_branch_by_position_passes_every_check() -> None:
+    """Members that branch on the point or on a draw run at each position.
+
+    The density branches on the point, and the sampler on its uniform draw,
+    passing the scale to a reference family, so neither runs once over the
+    whole plate of points or draws.
+    """
+    report = check_declared_family(
+        _module(TWO_SIDED), "TwoSided", {"loc": 1.0, "scale": 2.0}, draws=4000, seed=0
+    )
+    assert {check.name for check in report.checks} == {"normalization", "sampler"}
+    assert report.passed
+
+
+def test_a_branching_family_with_a_wrong_branch_fails_its_check() -> None:
+    """The branch at each position is the one its point takes."""
+    original = "return (y - loc) / scale - log(2.0 * scale)"
+    assert TWO_SIDED.count(original) == 1
+    report = check_declared_family(
+        _module(
+            TWO_SIDED.replace(original, "return (y - loc) / scale - log(2.5 * scale)")
+        ),
+        "TwoSided",
+        {"loc": 1.0, "scale": 2.0},
+        draws=4000,
+        seed=0,
+    )
+    # The lower branch holds 0.4 of the mass rather than 0.5, so the total
+    # is 0.9 and the distribution function at the kink is 0.4, a distance of
+    # 0.1 from the draws, half of which lie below it.
+    assert _failed(report) == {"normalization", "sampler"}

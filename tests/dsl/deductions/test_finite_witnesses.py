@@ -517,6 +517,61 @@ def test_unreferenced_witness_surface_leaves_the_checked_core_unchanged(
     assert not any(".Certificate" in family.name for family in module.families)
 
 
+def test_a_fact_builder_can_be_checked_without_a_certificate_query():
+    """A separately checked fact builder uses the same list as the query."""
+    builder = (
+        PLAIN
+        + """
+export define seed(facts : D.WeightedItems) : D.WeightedItems !{} =
+    return D.weighted_cons(D.need(D.a), true, facts)
+"""
+    )
+    standalone = _load(builder)
+    assert not any(
+        isinstance(handler.foreign, DeductionWitness) for handler in standalone.handlers
+    )
+    assert not any(".Certificate" in family.name for family in standalone.families)
+    with_query = _load(
+        builder
+        + """
+define query() : D.WitnessResult !{} =
+    let facts <- seed(D.weighted_nil)
+    D.Certificate.search(facts, D.done(D.a), 100, 1000)
+"""
+    )
+    family = next(
+        item for item in standalone.families if item.name == "D.WeightedItems"
+    )
+    assert family == next(
+        item for item in with_query.families if item.name == "D.WeightedItems"
+    )
+    assert _label(with_query, _run(with_query, "query")) == "D.WitnessResult.Proved"
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "define ordinary() : D.Item !{} =\n    return D.weighted_nil\n",
+        "define seed(facts : D.WeightedItems) : D.WeightedItems !{} =\n"
+        "    return D.weighted_cons(D.need(D.a), true, facts)\n",
+        "",
+    ],
+)
+def test_an_atom_named_as_the_fact_list_is_refused_where_declared(use: str):
+    """An atom ``weighted_nil`` would leave a program reaching only one of the
+    atom and the fact list's constructor, so it is refused where the
+    deduction declares it, whether or not a rule or a program uses it."""
+    source = PLAIN.replace("atoms need,", "atoms weighted_nil, need,") + use
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source)
+    assert raised.value.code == "qiec-program"
+    assert raised.value.message == (
+        "deduction 'D' declares 'weighted_nil', which is the name of the "
+        "empty weighted fact list `weighted_nil` a deduction "
+        "provides; both are values below the deduction, so rename the symbol"
+    )
+
+
 def test_target_scope_removes_unreached_witnesses_and_reports_reached_queries(core):
     diagnostics = outcome_capability_diagnostics(core, "pyro")
     assert any("finite deduction certificates" in item.detail for item in diagnostics)
@@ -581,10 +636,6 @@ def test_generated_names_cannot_coincide_with_source_names():
         (
             ("rule seed : |- need(a)", "rule seed : |- need(f(2))"),
             "embed the numeral or binder level '2'",
-        ),
-        (
-            ("atoms need,", "atoms weighted_nil, need,"),
-            "'D.weighted_nil' would replace a declaration",
         ),
     ),
 )

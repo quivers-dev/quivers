@@ -112,7 +112,10 @@ from quivers.continuous.spaces import (
 from quivers.core.objects import FinSet, ProductSet, SetObject
 from quivers.core.wiring import EinsumWiring
 from quivers.dsl.modules.sites import ShareError, SiteTies, site_ties
-from quivers.dsl.program_templates import instantiate_tied
+from quivers.dsl.program_templates import (
+    instantiate_tied,
+    static_program_parameters,
+)
 from quivers.dsl.ast_nodes.qiec import QiecTypeApplication
 from quivers.dsl.ast_nodes.axes import (
     LetExprReduction,
@@ -257,6 +260,7 @@ from quivers.dsl.markov_chains import (
     chain_cells,
     ChainStart,
     chain_messages,
+    chain_row_program,
     gaussian_chain,
     markov_cell,
 )
@@ -316,10 +320,12 @@ from quivers.dsl.compiler._marginal_blocks import (
     GroupedObservation,
     Reduction,
     _observation_parameter,
+    _variable_event_ranks,
     group_projection,
 )
 from quivers.dsl.compiler._prelude import (
     CompileError,
+    ProgramGapError,
     _CompiledContraction,
     _ALGEBRA_REGISTRY,
     _get_family_registry,
@@ -2586,6 +2592,7 @@ class _ProgramsMixin:
     _program_templates: dict[str, ProgramDecl]
     _instantiated_program_contracts: dict[str, tuple[ProgramEntry, StaticSubstitution]]
     _call_refusals: dict[str, CompileError]
+    _qiec_gaps: dict[str, ProgramGapError]
     _lowered_site_plates: dict[str, dict[str, PlateShape]]
     _lowered_value_extents: dict[str, dict[str, tuple[int, ...]]]
     _parameter_space_stack: list[dict[str, AnySpace]]
@@ -6304,7 +6311,7 @@ class _ProgramsMixin:
         try:
             draws, declared = expand_program_scans(decl, self._module)
         except StepResolutionError as error:
-            raise CompileError(error.detail, decl.line, decl.col) from error
+            raise self._refusal(error, decl.line, decl.col) from error
         if draws is decl.draws:
             return decl, set()
         self._scan_step_declarations.update(declared)
@@ -6512,24 +6519,38 @@ class _ProgramsMixin:
                 affine_functions(self._module),
             )
         except StepResolutionError as error:
-            raise CompileError(error.detail, step.line, step.col) from error
+            raise self._refusal(error, step.line, step.col) from error
         if isinstance(messages, GaussianMessages):
             return self._compile_gaussian_chain(
                 step, scan, decl, bound_vars, cell, steps
             )
+        # The states are those the first state's distribution weighs: a
+        # declared finite set's, or, over a static binder of the cell, as
+        # many as the distribution's probabilities, read when a run starts.
         state_space = (
             self._objects.get(cell.state_object.name)
             if isinstance(cell.state_object, TypeName)
             else None
         )
-        if not isinstance(state_space, FinSet):
+        binders = {
+            parameter.name
+            for parameter in static_program_parameters(cell_decl)
+            if isinstance(parameter, QiecIndexBinder)
+        }
+        if not isinstance(state_space, FinSet) and not (
+            isinstance(cell.state_object, TypeName)
+            and cell.state_object.name in binders
+        ):
             raise CompileError(
                 f"the marginalized chain over {cell.name!r} sums the states of "
-                f"an object that is not a declared finite set",
+                f"an object that is neither a declared finite set nor a static "
+                f"binder of the cell",
                 step.line,
                 step.col,
             )
-        count = int(state_space.cardinality)
+        cardinality = (
+            int(state_space.cardinality) if isinstance(state_space, FinSet) else None
+        )
         entry_space: AnySpace | None = None
         if isinstance(cell.entry_object, TypeName):
             entry_space = self._objects.get(cell.entry_object.name) or self._spaces.get(
@@ -6576,7 +6597,14 @@ class _ProgramsMixin:
         local_bv[cell.previous] = state_space
         local_bv[cell.latent] = None
         globals_ = self._let_globals()
-        extents = self._value_extents_stack[-1] if self._value_extents_stack else {}
+        # The cell's lets and observations are typed by the row program
+        # the checked module elaborates the cell to. There the latent
+        # holds the weights of every next state; here it holds one state.
+        extents = {
+            **self._checked_value_extents(chain_row_program(decl.name, step.name)),
+            cell.latent: (),
+        }
+        self._value_extents_stack.append(extents)
 
         def compile_lets(lets: Sequence[LetStep]) -> tuple[tuple[str, Callable], ...]:
             compiled: list[tuple[str, Callable]] = []
@@ -6648,10 +6676,26 @@ class _ProgramsMixin:
             prefix_reads[name] = declared
             reads |= declared
         body_reads: set[str] = set()
+        # A score binds its value as a let does and adds it to the log
+        # weight of the next state, as an observation's log density does.
+        scored: list[str] = []
         for inner in transition.scope:
-            if isinstance(inner, LetStep):
-                ((name, fn),) = compile_lets((inner,))
+            if isinstance(inner, LetStep | ScoreStep):
+                ((name, fn),) = compile_lets(
+                    (
+                        inner
+                        if isinstance(inner, LetStep)
+                        else LetStep(
+                            name=inner.name,
+                            value=inner.value,
+                            line=inner.line,
+                            col=inner.col,
+                        ),
+                    )
+                )
                 body_lets.append((name, fn))
+                if isinstance(inner, ScoreStep):
+                    scored.append(name)
                 declared = reads_of(fn)
                 assert declared is not None
                 body_reads |= declared
@@ -6684,6 +6728,7 @@ class _ProgramsMixin:
                 body_reads |= set(_arg_names(arguments))
             if response != cell.entry:
                 observed.append(response)
+        self._value_extents_stack.pop()
         reads |= body_reads
         by_previous = {cell.previous}
         for name, _ in prefix:
@@ -6698,17 +6743,53 @@ class _ProgramsMixin:
             scan.init,
             *observed,
         }
-        states = tuple(torch.tensor(index) for index in range(count))
         positions_reversed = scan.reverse
         init_name = scan.init
 
+        def _first_states(
+            env: dict[str, torch.Tensor],
+        ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
+            """The first state's log distribution and the states it weighs.
+
+            Parameters
+            ----------
+            env : dict[str, torch.Tensor]
+                The run's values, the first state's probabilities among
+                them.
+
+            Returns
+            -------
+            tuple[torch.Tensor, tuple[torch.Tensor, ...]]
+                The normalized log probabilities, ``(K,)``, and the index
+                of each state.
+
+            Raises
+            ------
+            ValueError
+                If the chain's states are a declared finite set and the
+                probabilities weigh another number of states.
+            """
+            start = env[init_name].reshape(-1)
+            count = int(start.shape[0])
+            if cardinality is not None and count != cardinality:
+                raise ValueError(
+                    f"the marginalized chain over {cell.name!r} sums {cardinality} "
+                    f"states, but {init_name!r} weighs {count}"
+                )
+            return (
+                torch.log(start) - torch.log(start.sum()),
+                tuple(torch.tensor(index) for index in range(count)),
+            )
+
         def _log_emissions(
-            env: dict[str, torch.Tensor], given: frozenset[str] | None = None
+            env: dict[str, torch.Tensor],
+            states: tuple[torch.Tensor, ...],
+            given: frozenset[str] | None = None,
         ) -> torch.Tensor:
             """The block's log weight at each next state, ``(K,)``.
 
             Only the observations of ``given`` are scored, when it is
-            given; every observation otherwise.
+            given; every observation otherwise. Every score counts.
             """
             scores: list[torch.Tensor] = []
             for following in states:
@@ -6717,10 +6798,14 @@ class _ProgramsMixin:
                 for name, fn in body_lets:
                     atom[name] = fn(atom)
                 score = torch.zeros(())
+                for name in scored:
+                    score = score + atom[name].sum()
                 for family, arguments, response, shared in emissions:
                     if given is not None and response not in given:
                         continue
-                    theta = _observation_parameter(atom, arguments, shared)
+                    theta = _observation_parameter(
+                        atom, arguments, shared, _variable_event_ranks(family)
+                    )
                     score = score + family.log_prob(theta, atom[response]).sum()
                 scores.append(score)
             return torch.stack(scores)
@@ -6751,8 +6836,8 @@ class _ProgramsMixin:
                         f"has shape {tuple(env[name].shape)}"
                     )
                 sequences[name] = values
-            start = env[init_name].reshape(count)
-            log_filter = torch.log(start) - torch.log(start.sum())
+            log_filter, states = _first_states(env)
+            count = len(states)
 
             def log_link(values: tuple[torch.Tensor, ...]) -> torch.Tensor:
                 """Evaluate the finite-state factors at one position.
@@ -6788,7 +6873,7 @@ class _ProgramsMixin:
                     previous_envs if emission_reads_previous else previous_envs[:1]
                 )
                 emissions_at = torch.stack(
-                    [_log_emissions(row) for row in emission_envs]
+                    [_log_emissions(row, states) for row in emission_envs]
                 )
                 return torch.stack(rows) + emissions_at
 
@@ -6825,8 +6910,8 @@ class _ProgramsMixin:
                     values = values.reshape(values.shape[1:])
                 sequences[name] = values
             given = frozenset({cell.entry, *sequences})
-            start = env[init_name].reshape(count)
-            log_filter = torch.log(start) - torch.log(start.sum())
+            log_filter, states = _first_states(env)
+            count = len(states)
             log_filters = [log_filter]
             pairs: list[torch.Tensor] = []
             heres: list[dict[str, torch.Tensor]] = []
@@ -6853,7 +6938,10 @@ class _ProgramsMixin:
                         else torch.log(weights) - torch.log(weights.sum())
                     )
                 weights_at = torch.stack(
-                    [_log_emissions(row_env, given) for row_env in previous_envs]
+                    [
+                        _log_emissions(row_env, states, given)
+                        for row_env in previous_envs
+                    ]
                 )
                 pair = torch.stack(log_rows) + weights_at
                 table = torch.logsumexp(log_filter.unsqueeze(-1) + pair, dim=0)
@@ -6876,7 +6964,11 @@ class _ProgramsMixin:
                 family, arguments, _, shared = next(
                     emission for emission in emissions if emission[2] == response
                 )
-                value = family.rsample(_observation_parameter(atom, arguments, shared))
+                value = family.rsample(
+                    _observation_parameter(
+                        atom, arguments, shared, _variable_event_ranks(family)
+                    )
+                )
                 draws[position] = (
                     value.reshape(value.shape[1:])
                     if value.dim() > 0 and int(value.shape[0]) == 1
@@ -7046,7 +7138,7 @@ class _ProgramsMixin:
         try:
             chain = gaussian_chain(cell, families, affine_functions(self._module))
         except StepResolutionError as error:
-            raise CompileError(error.detail, step.line, step.col) from error
+            raise self._refusal(error, step.line, step.col) from error
         state_space = (
             self._spaces.get(cell.state_object.name)
             if isinstance(cell.state_object, TypeName)
@@ -7357,6 +7449,37 @@ class _ProgramsMixin:
         """Read the checked meaning of a program's overloaded arrow spellings."""
         ...
 
+    def _refusal(self, error: StepResolutionError, line: int, col: int) -> CompileError:
+        """The error a resolution failure raises in compilation.
+
+        The checked lowering resolves every program step first, with the
+        same resolution, and a failure there stops it at a program gap. A
+        failure that is that gap raises the gap itself, located where the
+        lowering located it, so the refusal is reported once.
+
+        Parameters
+        ----------
+        error : StepResolutionError
+            The failure.
+        line : int
+            The line of the step that ran the resolution.
+        col : int
+            Its column.
+
+        Returns
+        -------
+        CompileError
+            The checked module's gap when it is this failure, and otherwise
+            the failure located at the construct it refuses, when it
+            locates one, else at the step.
+        """
+        module = self._qiec_module
+        if module is not None and module.gap == error.detail:
+            return self._qiec_gaps[module.gap]
+        if error.line:
+            return CompileError(error.detail, error.line, error.col)
+        return CompileError(error.detail, line, col)
+
     def _bind_checked_program(
         self,
         decl: ProgramDecl,
@@ -7377,20 +7500,22 @@ class _ProgramsMixin:
         Raises
         ------
         CompileError
-            If the module's checked projection has no entry for the
-            program, because its elaboration fell in a gap.
+            If the source has no checked module, or the module has no
+            entry for the program.
+        ProgramGapError
+            If the module's lowering stopped at a program gap, located at
+            the step the gap names.
         """
         module = self.qiec_module
-        if module is None or module.gap:
-            gap = (
-                module.gap if module is not None else "the source has no checked module"
-            )
+        if module is None:
             raise CompileError(
                 f"program {decl.name!r} calls a named computation and must run "
-                f"as its checked computation, which is unavailable: {gap}",
+                "as its checked computation, but the source has no checked module",
                 decl.line,
                 decl.col,
             )
+        if module.gap:
+            raise self._qiec_gaps[module.gap]
         if all(entry.name != decl.name for entry in module.entries):
             raise CompileError(
                 f"program {decl.name!r} has no entry point in the checked module",

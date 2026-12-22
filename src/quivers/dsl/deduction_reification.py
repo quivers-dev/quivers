@@ -99,6 +99,7 @@ from quivers.dsl.emit import static_argument_to_source
 from quivers.dsl.parser import parse
 from quivers.qiec.names import (
     MODULE_SEPARATOR,
+    local_segment,
     member_name,
     source_spelling,
     split_module,
@@ -458,7 +459,8 @@ def _shown_class(item: DerivingClass) -> str:
         else static_argument_to_source(argument)
         for argument in item.static_arguments
     )
-    return f"{item.name}[{arguments}]" if arguments else item.name
+    name = source_spelling(item.name)
+    return f"{name}[{arguments}]" if arguments else name
 
 
 def _shown_family(owner: str) -> str:
@@ -474,7 +476,7 @@ def _shown_family(owner: str) -> str:
 def _member(item: DerivingClass) -> str:
     """The member a class derives: its name in snake case."""
     out: list[str] = []
-    for index, char in enumerate(item.name):
+    for index, char in enumerate(local_segment(item.name)):
         if char.isupper() and index:
             out.append("_")
         out.append(char.lower())

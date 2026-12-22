@@ -34,6 +34,8 @@ from quivers._family_schemas import (
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
 from quivers.qiec._models import QiecModel
 from quivers.dsl import ast_nodes as surface
+from quivers.dsl._import_scope import ImportScope, ScopedNames, in_own_module
+from quivers.dsl.ast_nodes.module import ImportedCode
 from quivers.dsl._declared_laws import declare_laws, with_declared_members
 from quivers.qiec.declared_families import DeclaredBijector, DeclaredFamily
 from quivers.dsl._bijections import (
@@ -427,6 +429,10 @@ class QvrQiecSource(ValueModel):
         write. A relation or string-graph member is declared and checked
         when its name is written in ``syntax`` or listed here, and not
         otherwise.
+    imported
+        For the flat program of a module graph, the imported modules' code:
+        a builtin it names is read without the root module's declarations,
+        so it is the builtin even when the root declares that name.
     """
 
     syntax: surface.Module
@@ -444,6 +450,7 @@ class QvrQiecSource(ValueModel):
     )
     spellings: tuple[NameSpelling, ...] = ()
     members: tuple[str, ...] = ()
+    imported: ImportedCode | None = None
 
 
 class CheckedQvrQiec(QiecModel):
@@ -1726,6 +1733,7 @@ def _lower_qvr_with_companions(
         module_name = _module_name(file_path)
     _refuse_module_statements(module, file_path)
     spellings = name_spellings(module)
+    imported = module.imported
     module = expand_notation(module, file_path=file_path)
     try:
         module = compose_deductions(module)
@@ -1773,6 +1781,7 @@ def _lower_qvr_with_companions(
         structures=structures.structures,
         spellings=spellings,
         members=tuple(sorted({*members, *written_names(non_qiec_projection(module))})),
+        imported=imported,
     )
     lowerer = _QvrQiecCompanionLowerer()
     try:
@@ -2683,8 +2692,11 @@ class _Elaborator(
         # the ones asked for from outside it
         self.demanded_members = written_names(source.syntax) | frozenset(source.members)
         self.demanded_types = written_type_names(source.syntax)
+        # Which module's code is being lowered: the module-level tables
+        # below hide the root module's declarations from imported code.
+        self.import_scope = ImportScope(source.imported, source.syntax.statements)
         self.index_sorts: dict[str, UserIndexSort] = {}
-        self.families: dict[str, FamilyDecl] = {}
+        self.families: ScopedNames[FamilyDecl] = ScopedNames(self.import_scope)
         self.constructors: dict[str, ConstructorDecl] = {}
         # generated constructors refused where they are applied, with the
         # declared property that refuses them
@@ -2704,7 +2716,7 @@ class _Elaborator(
             ConstructorId, tuple[tuple[ConstructorId, ...], ...]
         ] = {}
         self._synonym_table: dict[str, surface.QiecPatternSynonymDecl] | None = None
-        self.effects: dict[str, EffectDef] = {}
+        self.effects: ScopedNames[EffectDef] = ScopedNames(self.import_scope)
         self.instances: dict[str, NamedEffectInstance] = {}
         self.handlers: dict[str, HandlerDef] = {}
         self.scoped_operations: dict[
@@ -2713,7 +2725,9 @@ class _Elaborator(
         self.higher_order: list[
             tuple[surface.QiecScopedOperationDecl, HigherOrderElaboration]
         ] = []
-        self.computation_signatures: dict[str, ComputationSignature] = {}
+        self.computation_signatures: ScopedNames[ComputationSignature] = ScopedNames(
+            self.import_scope
+        )
         self._deduction_guard_bodies: dict[str, NamedComputation] = {}
         self._prechecked: dict[str, NamedComputation] = (
             {
@@ -2752,10 +2766,11 @@ class _Elaborator(
         # program name: the latent each row binds to its block's weighted
         # shots, and the parameter holding one position's entry.
         self._markov_rows: dict[str, tuple[str, str]] = {}
-        self.distribution_families = {
-            **FAMILIES,
-            **{item.name: item for item in source.distribution_families},
-        }
+        self.distribution_families: ScopedNames[DistributionFamily] = ScopedNames(
+            self.import_scope, prelude=FAMILIES
+        )
+        for item in source.distribution_families:
+            self.distribution_families[item.name] = item
         self.registry = KernelRegistry(
             distribution_families=source.distribution_families
         )
@@ -3337,8 +3352,7 @@ class _Elaborator(
                 )
             telescope = self._lower_telescope(declaration.binders)
             effect = self._lower_effect_ref(declaration.effect, telescope)
-            definition = self._effect(declaration.effect.name)
-            assert definition is not None
+            definition = self.registry.effects[effect.id]
             operations = {
                 operation.name: operation for operation in definition.operations
             }
@@ -4446,6 +4460,7 @@ class _Elaborator(
             return resolved
         self._fail(sort, "unknown index sort", code="qiec-index")
 
+    @in_own_module
     def _lower_type(
         self,
         authored: surface.QiecTypeExpr,
@@ -4621,10 +4636,56 @@ class _Elaborator(
         definition = self.effects.get(name)
         if definition is not None:
             return definition
-        prelude = _PRELUDE_EFFECTS.get(name)
-        if prelude is None:
+        if name not in _PRELUDE_EFFECTS:
             return None
-        self.effects[name] = prelude
+        return self._prelude_effect(name)
+
+    def _prelude_effect(self, name: str) -> EffectDef:
+        """The prelude's interface of a name, joined to the module's effects.
+
+        The compiler names a prelude interface this way where it means the
+        prelude's, such as the ``Random`` and ``Score`` of a program's
+        canonical instances or an interface imported code names, whatever
+        the root module declares.
+
+        Parameters
+        ----------
+        name : str
+            The prelude interface's name.
+
+        Returns
+        -------
+        EffectDef
+            The prelude's interface, registered with the kernel.
+
+        Raises
+        ------
+        KeyError
+            If the prelude has no interface of the name.
+        QiecDiagnosticError
+            If the module declares an interface of the same name: a
+            checked module holds one interface per name, so the two cannot
+            both be used.
+        """
+        prelude = _PRELUDE_EFFECTS[name]
+        declared = self.effects.declared(name)
+        if declared is None:
+            self.effects[name] = prelude
+        elif declared.ref.id != prelude.ref.id:
+            declaration = next(
+                item
+                for item in cast(
+                    tuple[surface.QiecEffectDecl, ...],
+                    self._items(surface.QiecEffectDecl),
+                )
+                if item.name == name
+            )
+            self._fail(
+                declaration,
+                f"effect {name!r} shares its name with the prelude interface, "
+                "which an imported module or a program uses; a module holds "
+                "one interface per name, so rename this one",
+            )
         if prelude.ref.id not in self.registry.effects:
             self.registry.register_effect(prelude)
         return prelude
@@ -4973,6 +5034,7 @@ class _Elaborator(
             )
         self._fail(authored, "unknown index expression", code="qiec-index")
 
+    @in_own_module
     def _lower_effect_ref(
         self,
         authored: surface.QiecEffectRef,
@@ -5023,6 +5085,7 @@ class _Elaborator(
         except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
             self._fail_kernel(authored, error, fallback="qiec-kind")
 
+    @in_own_module
     def _lower_row(
         self,
         authored: surface.QiecEffectRow,
@@ -5310,13 +5373,17 @@ class _Elaborator(
             element, shape = self._broadcast_element(
                 authored, authored.op, (left_type, right_type)
             )
-            if authored.op in ("==", "!=") and left_type == right_type == UNIT:
+            if (
+                authored.op in ("==", "!=")
+                and context.converts(left_type, UNIT)
+                and context.converts(right_type, UNIT)
+            ):
                 # Unit has one value, so its two operands, which are pure,
                 # are always equal.
                 return LiteralValue(value=authored.op == "==", type=BOOL)
             if (
                 authored.op in ("==", "!=")
-                and left_type == right_type
+                and context.converts(left_type, right_type)
                 and isinstance(element, TypeApplication)
                 and shape is None
                 and element not in _BINARY_PRIMITIVES[authored.op]
@@ -6137,7 +6204,7 @@ class _Elaborator(
         current: Value = initial
         peeled = 0
         state, position, body, body_type = step(state_type, None)
-        while body_type != state_type:
+        while not context.converts(body_type, state_type):
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
@@ -6633,7 +6700,7 @@ class _Elaborator(
             self._value_type(item, context, source)
             for item, source in zip(items, authored.items, strict=True)
         )
-        if any(item_type != types[0] for item_type in types[1:]):
+        if any(not context.converts(item_type, types[0]) for item_type in types[1:]):
             self._fail(
                 authored,
                 "list literal entries have types "
@@ -9349,7 +9416,7 @@ class _Elaborator(
                     f"unknown effect instance {request.instance!r}",
                     code="qiec-unhandled-effect",
                 )
-            definition = self.effects[instance.entry.effect.name]
+            definition = self.registry.effects[instance.entry.effect.id]
             operation = next(
                 (
                     item
@@ -9585,7 +9652,7 @@ class _Elaborator(
                 (*path, "condition"),
             )
             condition_type = self._value_type(condition, context, authored.condition)
-            if condition_type != BOOL:
+            if not context.converts(condition_type, BOOL):
                 self._fail(
                     authored.condition,
                     f"if condition has type {self._render(condition_type)}; it "
@@ -9607,7 +9674,7 @@ class _Elaborator(
                 otherwise_type = infer_computation(otherwise, self.registry, context)
             except (KernelError, TypeError, ValueError, dx.ValidationError) as error:
                 self._fail_kernel(authored, error)
-            if then_type.result != otherwise_type.result:
+            if not context.converts(otherwise_type.result, then_type.result):
                 self._fail(
                     authored,
                     "if branches return "
@@ -10511,7 +10578,7 @@ class _Elaborator(
         peeled = 0
         position = self._shared_local(f"{name}_position", INT, base)
         state, body, body_type = step(state_type, position)
-        while body_type != state_type:
+        while not context.converts(body_type, state_type):
             if collect or count is None or peeled == count:
                 self._fail(
                     authored,
@@ -10825,7 +10892,7 @@ class _Elaborator(
                 self._fail_kernel(applied, error)
             if result_type is None:
                 result_type = inferred.result
-            elif inferred.result != result_type:
+            elif not context.converts(inferred.result, result_type):
                 self._fail(
                     applied,
                     "traverse calls return inconsistent types",
