@@ -661,6 +661,8 @@ _ATOMIC_LET_EXPRESSIONS = (
 )
 
 _WEIGHTED_TOTAL_LIMIT = 32
+_SEQUENCE_GROUP = 32
+"""The most calls an expanded traversal binds in one chain (`_sequenced_calls`)."""
 _SIZE_OPERATIONS: Mapping[str, Callable[..., IndexTerm]] = {
     "nat_add": add_indices,
     "nat_mul": multiply_indices,
@@ -10600,6 +10602,100 @@ class _Elaborator(
             result = Bind(binder=local, first=computation, then=result)
         return result
 
+    def _sequenced_calls(
+        self,
+        calls: tuple[tuple[Local, Computation], ...],
+        finish: Callable[[tuple[Value, ...], tuple[Local, ...]], Value],
+        context: CheckContext,
+    ) -> Computation:
+        """Run calls in order and return a value built from their results.
+
+        Up to `_SEQUENCE_GROUP` calls are one chain of binds. More are
+        split into at most that many consecutive groups, each sequenced
+        the same way and returning its results as a tuple, and the groups
+        are one chain of binds. The calls run in the same order either
+        way, and each keeps its own structural path, but the term's depth
+        grows with the logarithm of the number of calls rather than with
+        the number: every pass over a checked term (checking,
+        serialization, hashing, evaluation) recurses through it, so a
+        chain one bind per call would put the size of a literal extent
+        into the depth of that recursion.
+
+        Parameters
+        ----------
+        calls : tuple[tuple[Local, Computation], ...]
+            Each call with the local its result is bound to, in order.
+        finish : Callable[[tuple[Value, ...], tuple[Local, ...]], Value]
+            Builds the returned value from one value per call, in order,
+            given the locals in scope at the return (beyond ``context``).
+        context : CheckContext
+            Value bindings in scope, which no fresh group local repeats.
+
+        Returns
+        -------
+        Computation
+            The sequenced calls, returning ``finish``'s value.
+        """
+        if len(calls) <= _SEQUENCE_GROUP:
+            bound = tuple(local for local, _call in calls)
+            body: Computation = Return(
+                value=finish(tuple(Var(local=local) for local in bound), bound)
+            )
+            for local, call in reversed(calls):
+                body = Bind(binder=local, first=call, then=body)
+            return body
+        size = -(-len(calls) // _SEQUENCE_GROUP)
+        groups: list[tuple[Local, Computation, tuple[TypeExpr, ...]]] = []
+        for start in range(0, len(calls), size):
+            chunk = calls[start : start + size]
+            types = tuple(local.type for local, _call in chunk)
+            group_type = product_type(*types)
+
+            def grouped(
+                items: tuple[Value, ...],
+                _bound: tuple[Local, ...],
+                group_type: TypeExpr = group_type,
+            ) -> Value:
+                """A group's results as one tuple.
+
+                Parameters
+                ----------
+                items : tuple[Value, ...]
+                    The group's results, in order.
+                _bound : tuple[Local, ...]
+                    The locals they read, which a tuple needs no scope for.
+                group_type : TypeExpr
+                    The tuple's type.
+
+                Returns
+                -------
+                Value
+                    The tuple.
+                """
+                return TupleValue(items=items, result_type=group_type)
+
+            groups.append(
+                (
+                    self._shared_local("traverse_group", group_type, context),
+                    self._sequenced_calls(chunk, grouped, context),
+                    types,
+                )
+            )
+        bound = tuple(local for local, _group, _types in groups)
+        body = Return(
+            value=finish(
+                tuple(
+                    Projection(value=Var(local=local), position=position, result_type=t)
+                    for local, _group, types in groups
+                    for position, t in enumerate(types)
+                ),
+                bound,
+            )
+        )
+        for local, group, _types in reversed(groups):
+            body = Bind(binder=local, first=group, then=body)
+        return body
+
     def _lower_traverse(
         self,
         authored: surface.QiecCallComputation,
@@ -10614,7 +10710,8 @@ class _Elaborator(
         pure ``map``.  Its finite leading extent is expanded into ordinary
         QIEC calls and binds, so effect rows, site provenance, interpreters,
         and every transpiler continue to consume the existing checked core.
-        A source other than a variable or literal is bound once ahead of
+        The binds are grouped (`_sequenced_calls`), so the term's depth
+        grows with the logarithm of the extent. A source other than a variable or literal is bound once ahead of
         the calls, and each call reads its item from that binding. In a
         handler clause ``traverse(xs, x -> resume(x))`` resumes the
         clause's continuation once per item.
@@ -10823,28 +10920,34 @@ class _Elaborator(
             if inner is None
             else tensor_type(inner[0], (extent, *inner[1]))
         )
-        body: Computation = Return(
-            value=TensorValue(
-                items=tuple(Var(local=local) for local, _call in calls),
-                result_type=tensor_result,
-            )
-        )
         split = tensor_shape(tensor_result)
-        if split is not None and not is_canonical(tuple(split[1])):
-            items = context
-            for local, _call in calls:
-                items = items.extend(local)
-            body = Return(
-                value=self._canonical(
-                    cast(Return, body).value,
-                    tensor_result,
-                    items,
-                    authored,
-                    (*path, "canonical"),
-                )
+
+        def collected(items: tuple[Value, ...], bound: tuple[Local, ...]) -> Value:
+            """The tensor of the traversal's results.
+
+            Parameters
+            ----------
+            items : tuple[Value, ...]
+                The results, in source order.
+            bound : tuple[Local, ...]
+                The locals the results read, in binding order.
+
+            Returns
+            -------
+            Value
+                The tensor, its axes in canonical order.
+            """
+            value: Value = TensorValue(items=items, result_type=tensor_result)
+            if split is None or is_canonical(tuple(split[1])):
+                return value
+            scope_ = context
+            for local in bound:
+                scope_ = scope_.extend(local)
+            return self._canonical(
+                value, tensor_result, scope_, authored, (*path, "canonical")
             )
-        for local, call in reversed(calls):
-            body = Bind(binder=local, first=call, then=body)
+
+        body = self._sequenced_calls(tuple(calls), collected, context)
         if shared is not None:
             body = Bind(binder=shared, first=Return(value=source), then=body)
         return body
