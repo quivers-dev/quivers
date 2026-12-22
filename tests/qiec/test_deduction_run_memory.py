@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gc
 import sys
+import tracemalloc
 
 import pytest
 import torch
@@ -100,6 +101,9 @@ def _retained_per_step(
         The growth of the number of allocated blocks between an early and a
         late step of one run, over the number of steps between them.
     """
+    # CPython builds without a block counter return zero. Count the
+    # live allocations tracked by CPython itself in that case.
+    use_snapshot = sys.getallocatedblocks() == 0
     early, late = 20_000, 70_000
     blocks: dict[int, int] = {}
     steps = 0
@@ -117,12 +121,23 @@ def _retained_per_step(
         steps += 1
         if steps in (early, late):
             gc.collect()
-            blocks[steps] = sys.getallocatedblocks()
+            blocks[steps] = (
+                len(tracemalloc.take_snapshot().traces)
+                if use_snapshot
+                else sys.getallocatedblocks()
+            )
         tick(self)
 
     with monkeypatch.context() as patch:
         patch.setattr(Evaluator, "_tick", counting)
-        _run(program, "abab", record_trace=record_trace)
+        start_tracing = use_snapshot and not tracemalloc.is_tracing()
+        if start_tracing:
+            tracemalloc.start()
+        try:
+            _run(program, "abab", record_trace=record_trace)
+        finally:
+            if start_tracing:
+                tracemalloc.stop()
     return (blocks[late] - blocks[early]) / (late - early)
 
 
