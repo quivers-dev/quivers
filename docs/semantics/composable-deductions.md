@@ -310,13 +310,25 @@ keeps its rule, so two rules of weights 2 and 3 with one premise and one conclus
 derivations of total weight 5, as does an input fact of weight 2 beside one of weight 3 whose item
 is $\approx_E$-equal to it.
 
-*Chart.* The chart keeps one entry per class under its least member in the order comparing the
-head, then the arguments from left to right. A class is enumerated by its top decompositions,
+*Chart.* The chart keeps one entry per class under a canonical member. When the laws that
+mention a binary operation are exactly its associativity, its commutativity, or both, and mention
+no other operation, the canonical member is the standard normal form modulo those laws
+([Baader and Nipkow 1998](https://doi.org/10.1017/CBO9781139172752)): the nested
+applications of the operation are flattened, their arguments sorted under the order comparing the
+head, then the arguments from left to right (with commutativity), and nested to the right (with
+associativity). This takes $O(n \log n)$ comparisons for $n$ arguments. Commutativity alone sorts
+the two arguments. Terms with bound variables are compared by their de Bruijn spelling, so the
+order respects $\alpha$-equivalence. For any other permutative laws the canonical member is the
+least member of the class in that order, found by enumerating the class's top decompositions:
 the ways of writing a member as a template applied to argument classes, closed under every law
-applied at the root in both directions, and a premise is matched against every top decomposition
-at each template node; matches are compared as labelled classes, so equal results are counted
-once. The number of decompositions explored per class is bounded by a fixed limit, and
-reaching it stops the run with the class and the limit.
+applied at the root in both directions. A premise is matched at each template node against the
+top decompositions it admits. For a recognized operation these are generated directly as the
+splits of the flattened arguments into two parts, and a pattern argument that cannot be an image
+of the operation admits only a single argument, so picking one hypothesis out of a context of $n$
+takes $n$ splits rather than $2^n - 2$. Matches are compared as labelled classes, so equal results
+are counted once. The number of decompositions enumerated per class is bounded by a fixed limit,
+and reaching it stops the run with the class and the limit. Every class member reached, law step
+tried and match attempted spends the fuel of the run that asks for it.
 
 *Cycles.* The laws add no derivation step, so a cycle runs through rules only, but a rule may
 close one by deriving an item $\approx_E$-equal to its premise: `s(fork(plain, a, b)) |-

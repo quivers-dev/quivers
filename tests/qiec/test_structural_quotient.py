@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from math import factorial
+from random import Random
 
 import pytest
 
@@ -211,3 +212,161 @@ def test_the_class_limit_stops_with_the_class_and_the_limit() -> None:
     quotient = StructuralQuotient(OPERATIONS, [ASSOCIATE, EXCHANGE], class_limit=10)
     with pytest.raises(StructuralClassLimit, match="10"):
         quotient.class_size(left_comb(5))
+
+
+# -- recognized associativity and commutativity --------------------------
+#
+# A binary operation whose laws are its associativity and commutativity
+# has its canonical members computed by flattening and sorting, its
+# decompositions generated as splits of the flattened arguments, and its
+# normalizations as rotations and adjacent exchanges. The same laws read
+# as arbitrary permutative equations go through enumeration; the two must
+# agree class for class, and both must agree with the closure.
+
+ASSOCIATE_BACKWARD = ("L.associate", fork(x, fork(y, z)), fork(fork(x, y), z))
+LEFT_EXCHANGE = (
+    "N.left_exchange",
+    fork(x, fork(y, z)),
+    fork(y, fork(x, z)),
+)
+
+
+def _enumerating(quotient: StructuralQuotient) -> StructuralQuotient:
+    """The same quotient with no operation recognized."""
+    quotient._structures = {}  # noqa: SLF001
+    return quotient
+
+
+def _random_term(random: Random, leaves: list[Term]) -> Term:
+    if len(leaves) == 1:
+        return leaves[0]
+    cut = random.randrange(1, len(leaves))
+    return fork(_random_term(random, leaves[:cut]), _random_term(random, leaves[cut:]))
+
+
+def _terms(count: int) -> list[Term]:
+    random = Random(7)
+    found = []
+    for _ in range(count):
+        size = random.randrange(2, 6)
+        leaves = [hyp(random.choice("abcd")) for _ in range(size)]
+        random.shuffle(leaves)
+        found.append(_random_term(random, leaves))
+    return found
+
+
+def oracle_pattern_matches(
+    pattern: Pattern, term: Term, laws: list[tuple[str, Pattern, Pattern]]
+) -> set[tuple[frozenset[Term], ...]]:
+    """The tuples of argument classes over the members a pattern meets."""
+    found = set()
+    for member in closure(term, laws):
+        binding: dict[str, Term] = {}
+        if _match(pattern, member, binding):
+            found.add(tuple(closure(binding[name], laws) for name in sorted(binding)))
+    return found
+
+
+RECOGNIZED = {
+    "NLP": [EXCHANGE],
+    "L": [ASSOCIATE],
+    "L backward": [ASSOCIATE_BACKWARD],
+    "LP": [ASSOCIATE, EXCHANGE],
+    "LP backward": [EXCHANGE, ASSOCIATE_BACKWARD],
+}
+PATTERNS = [
+    fork(X, Y),
+    fork(X, ("hyp", Y)),
+    fork(("hyp", Y), X),
+    fork(X, fork(Y, PatternHole(name="Z"))),
+    fork(X, ("fork", PatternHole(name="M"), Y, PatternHole(name="Z"))),
+    ("fork", PatternHole(name="M"), X, ("hyp", Y)),
+]
+
+
+@pytest.mark.parametrize("calculus", RECOGNIZED)
+def test_recognized_operations_are_recognized(calculus: str) -> None:
+    quotient = StructuralQuotient(OPERATIONS, RECOGNIZED[calculus])
+    assert set(quotient._structures) == {"fork"}  # noqa: SLF001
+    assert not StructuralQuotient(
+        OPERATIONS, [*RECOGNIZED[calculus], LEFT_EXCHANGE]
+    )._structures  # noqa: SLF001
+
+
+@pytest.mark.parametrize("calculus", RECOGNIZED)
+def test_sorted_canonical_members_name_the_closed_classes(calculus: str) -> None:
+    laws = RECOGNIZED[calculus]
+    quotient = StructuralQuotient(OPERATIONS, laws)
+    for term in _terms(12):
+        members = closure(term, laws)
+        canonical = {quotient.canonical(member) for member in members}
+        assert len(canonical) == 1
+        assert canonical.pop() in members
+        for member in members:
+            quotient.normalization(member)
+
+
+@pytest.mark.parametrize("calculus", RECOGNIZED)
+def test_generated_splits_agree_with_enumeration_and_the_closure(calculus: str) -> None:
+    laws = RECOGNIZED[calculus]
+    for term in _terms(12):
+        recognized = StructuralQuotient(OPERATIONS, laws)
+        enumerated = _enumerating(StructuralQuotient(OPERATIONS, laws))
+        assert recognized.class_size(term) == enumerated.class_size(term)
+        assert recognized.class_size(term) == len(closure(term, laws))
+        for pattern in PATTERNS:
+            found = recognized.members(pattern, term)
+            assert len(found) == len(enumerated.members(pattern, term))
+            classes = {
+                tuple(closure(value, laws) for _, value in sorted(match.bindings))
+                for match in found
+            }
+            assert classes == oracle_pattern_matches(pattern, term, laws)
+            for match in found:
+                recognized.conversion(term, pattern, match)
+
+
+def test_a_split_lost_from_generation_is_caught(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutation caught: a generator that drops a split disagrees with the closure."""
+    split = StructuralQuotient._split  # noqa: SLF001
+
+    def fewer(self, structure, term, first, second):  # type: ignore[no-untyped-def]
+        return split(self, structure, term, first, second)[:-1]
+
+    monkeypatch.setattr(StructuralQuotient, "_split", fewer)
+    laws = [ASSOCIATE, EXCHANGE]
+    term = left_comb(4)
+    quotient = StructuralQuotient(OPERATIONS, laws)
+    assert len(quotient.members(fork(X, Y), term)) != oracle_matches(term, laws)
+
+
+def test_an_unsorted_canonical_member_is_caught(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutation caught: flattening without sorting leaves a class two canonical members."""
+    monkeypatch.setattr(
+        StructuralQuotient,
+        "_sorted",
+        lambda self, structure, arguments: self._nested(  # noqa: SLF001
+            structure.operation,
+            self._leaves(structure.operation, arguments),  # noqa: SLF001
+        ),
+    )
+    laws = [ASSOCIATE, EXCHANGE]
+    quotient = StructuralQuotient(OPERATIONS, laws)
+    term = fork(hyp("b"), hyp("a"))
+    assert len({quotient.canonical(member) for member in closure(term, laws)}) == 2
+
+
+@pytest.mark.parametrize("leaves", [8, 12, 16])
+def test_a_leaf_pattern_meets_a_large_class_in_linear_work(leaves: int) -> None:
+    """Picking one argument out of an associative and commutative class
+    generates one split per distinct argument, not every split: the class
+    of 16 arguments has 65534 splits and a limit of 100 does not stop it."""
+    quotient = StructuralQuotient(OPERATIONS, [ASSOCIATE, EXCHANGE], class_limit=100)
+    term = left_comb(leaves)
+    assert len(quotient.members(fork(X, ("hyp", Y)), term)) == leaves
+    with pytest.raises(StructuralClassLimit):
+        quotient.members(fork(X, Y), term)

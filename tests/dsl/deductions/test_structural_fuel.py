@@ -1,11 +1,13 @@
 """Work modulo structural laws spends the fuel of the run that asks for it.
 
-Matching a premise against a class modulo associativity and exchange
-enumerates the class's decompositions, which grow exponentially with the
-leaves of the term. That work happens in the quotient, outside the
-evaluator's own steps, so the quotient charges it to the enclosing run:
-a test's fuel bounds a search through a large class as it bounds any
-other computation, and ends it with the same "did not finish" outcome.
+A premise ``s(fork(plain, X, Y))`` meets a class modulo associativity and
+exchange once per split of its arguments into two nonempty parts, 254 for
+eight arguments, so its matches are exponential in the size of the
+context whatever the algorithm. That work happens in the quotient, outside
+the evaluator's own steps, so the quotient charges it to the enclosing run:
+the search needs 3624 steps metered and 281 unmetered, and a fuel of 2000
+between them ends it with the same "did not finish" outcome as any other
+computation.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ define found(n : Int) : Bool !{} =
         _ =>
             return false
 
-test "small fuel" [fuel=20000] =
+test "small fuel" [fuel=2000] =
     expect found(0)
 
 test "ample fuel" [fuel=100000000] =
@@ -74,7 +76,7 @@ def test_fuel_bounds_the_work_of_matching_modulo_laws():
     results = _results()
     status, message = results["small fuel"]
     assert status == "error"
-    assert "did not finish within 20000 steps" in message
+    assert "did not finish within 2000 steps" in message
     assert results["ample fuel"][0] == "passed"
 
 

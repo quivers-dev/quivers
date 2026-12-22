@@ -20,11 +20,23 @@ the classes without enumerating them.
   closes one decomposition under root applications, matching nested
   operations of a law against the decompositions of the argument
   classes, which are smaller.
-* The *canonical member* of a class is its least member in the order that
-  compares heads, then arguments from left to right. A member is
-  ``tau_f(c1, ..., ck)`` for some decomposition, and the order compares the
-  arguments lexicographically, so the least member is the least
-  ``tau_f(min C1, ..., min Ck)`` over the decompositions.
+* An operation is *recognized* when it is binary and the laws that mention
+  it are exactly its associativity, its commutativity or both, mentioning
+  no other operation. The canonical member of its class is the standard
+  normal form modulo those laws: nested applications are flattened, their
+  canonical arguments sorted (with commutativity) in the order that
+  compares heads, then arguments from left to right, and nested to the
+  right (with associativity), in ``O(n log n)`` comparisons. Its
+  decompositions are generated as the splits of the flattened arguments,
+  and a normalization rotates the application to the right and sorts it
+  by adjacent exchanges. Terms with bound variables are spelled with de
+  Bruijn indices, so the order respects alpha-equivalence.
+* For any other operation the *canonical member* of a class is its least
+  member in that order. A member is ``tau_f(c1, ..., ck)`` for some
+  decomposition, and the order compares the arguments lexicographically,
+  so the least member is the least ``tau_f(min C1, ..., min Ck)`` over the
+  decompositions, enumerated up to the class limit with every step
+  charged to the metering run.
 * An *occurrence* is a subterm in a hole of an operation image that is not
   itself an image. `StructuralQuotient.label` tags each occurrence of a term
   with a distinct `Occurrence`, and laws move tags with their subterms. Two
@@ -65,8 +77,8 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from itertools import count
-from typing import Literal
+from itertools import count, product
+from typing import Literal, cast
 
 import didactic.api as dx
 
@@ -162,6 +174,41 @@ type _Witness = (
 
 type _Binding = dict[str, Term]
 """Values of pattern variables during matching."""
+
+type _Shape = str | tuple[str, tuple[_Shape, ...]]
+"""A law side read through the templates: a variable, or an operation of shapes."""
+
+type _Part = Literal["any", "leaf", "compound"]
+"""What a pattern argument admits of a recognized operation's argument.
+
+``leaf`` admits a term that is not an image of the operation, ``compound``
+one that is, and ``any`` either.
+"""
+
+
+class _Structure(QiecModel):
+    """An operation whose laws are recognized as associativity and commutativity.
+
+    Parameters
+    ----------
+    operation : str
+        The binary operation.
+    associativity : str or None
+        The law ``f(f(x, y), z) = f(x, f(y, z))``, in either orientation.
+    nesting : Direction
+        The direction of the associativity law that nests to the right.
+    commutativity : str or None
+        The law ``f(x, y) = f(y, x)``.
+    first, second : tuple of int
+        The positions of the operation's two inputs in its template.
+    """
+
+    operation: str
+    associativity: str | None = None
+    nesting: Direction = "forward"
+    commutativity: str | None = None
+    first: tuple[int, ...] = ()
+    second: tuple[int, ...] = ()
 
 
 class StructuralClassLimit(ValueError):
@@ -557,6 +604,92 @@ def _hole_paths(
             yield from _hole_paths(item, (*prefix, index))
 
 
+def _heads(pattern: TermPattern) -> set[int | str]:
+    """The heads of the applications in a pattern.
+
+    Parameters
+    ----------
+    pattern : TermPattern
+        The pattern.
+
+    Returns
+    -------
+    set of int or str
+        The constant head of every application in it.
+    """
+    if not isinstance(pattern, tuple) or not pattern:
+        return set()
+    found: set[int | str] = set()
+    head = pattern[0]
+    if isinstance(head, (int, str)):
+        found.add(head)
+    for item in pattern:
+        found |= _heads(item)
+    return found
+
+
+def _template_arguments(
+    template: TermPattern, pattern: TermPattern
+) -> dict[str, TermPattern] | None:
+    """The subpatterns in the holes of a template, when a pattern is its image.
+
+    Parameters
+    ----------
+    template : TermPattern
+        A linear template.
+    pattern : TermPattern
+        A pattern.
+
+    Returns
+    -------
+    dict of str to TermPattern, or None
+        The subpattern at each hole, or ``None`` when the pattern does not
+        have the template's constants at the template's positions.
+    """
+    if isinstance(template, PatternHole):
+        return {template.name: pattern}
+    if isinstance(template, tuple):
+        if not isinstance(pattern, tuple) or len(pattern) != len(template):
+            return None
+        found: dict[str, TermPattern] = {}
+        for item, value in zip(template, pattern, strict=True):
+            inner = _template_arguments(item, value)
+            if inner is None:
+                return None
+            found |= inner
+        return found
+    return {} if template == pattern else None
+
+
+def _unifiable(template: TermPattern, pattern: TermPattern) -> bool:
+    """Whether a template and a pattern have a common instance.
+
+    Parameters
+    ----------
+    template : TermPattern
+        A linear template.
+    pattern : TermPattern
+        A pattern.
+
+    Returns
+    -------
+    bool
+        Whether they agree wherever both are not variables.
+    """
+    if isinstance(template, PatternHole) or isinstance(pattern, PatternHole):
+        return True
+    if isinstance(template, tuple):
+        return (
+            isinstance(pattern, tuple)
+            and len(pattern) == len(template)
+            and all(
+                _unifiable(item, value)
+                for item, value in zip(template, pattern, strict=True)
+            )
+        )
+    return template == pattern
+
+
 def erase(term: Term) -> Term:
     """Remove the occurrence tags of a labelled term.
 
@@ -705,7 +838,533 @@ class StructuralQuotient:
         self._ordered: dict[
             Term, tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]
         ] = {}
+        self._splits: dict[
+            tuple[Term, _Part, _Part],
+            tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...],
+        ] = {}
         self.largest_class = 0
+        self._structures = self._recognize()
+
+    # -- recognized structure ---------------------------------------------
+
+    def _shape(self, pattern: TermPattern) -> _Shape | None:
+        """A law side read as operations over variables.
+
+        Parameters
+        ----------
+        pattern : TermPattern
+            A law side.
+
+        Returns
+        -------
+        _Shape or None
+            The variable, or the operation with the shapes of its inputs;
+            ``None`` when a subterm is neither.
+        """
+        if isinstance(pattern, PatternHole):
+            return pattern.name
+        if not isinstance(pattern, tuple) or not pattern:
+            return None
+        head = pattern[0]
+        if not isinstance(head, (int, str)):
+            return None
+        for name, template, holes in self._operations.get(head, ()):
+            arguments = _template_arguments(template, pattern)
+            if arguments is None:
+                continue
+            shapes = tuple(self._shape(arguments[hole]) for hole in holes)
+            if any(shape is None for shape in shapes):
+                return None
+            return name, cast(tuple[_Shape, ...], shapes)
+        return None
+
+    def _recognize(self) -> dict[str, _Structure]:
+        """The operations whose laws are associativity and commutativity alone.
+
+        An operation is recognized when it is binary, no other template
+        shares its head, and every law that mentions it mentions no other
+        operation and is its associativity, in either orientation, or its
+        commutativity. Its classes are then the bracketings (associative),
+        the two orders (commutative), or the bracketings of every order
+        (both) of its arguments, and they have canonical members computed
+        by flattening and sorting rather than by enumeration.
+
+        Returns
+        -------
+        dict of str to _Structure
+            The structure of each recognized operation.
+        """
+        found: dict[str, _Structure] = {}
+        for head, entries in self._operations.items():
+            if len(entries) != 1:
+                continue
+            ((operation, template, holes),) = entries
+            if len(holes) != 2:
+                continue
+            laws = [
+                (name, lhs, rhs)
+                for name, lhs, rhs in self._laws
+                if head in _heads(lhs) | _heads(rhs)
+            ]
+            if not laws:
+                continue
+            paths = dict(zip(_holes(template), _hole_paths(template, ()), strict=True))
+            structure = _Structure(
+                operation=operation, first=paths[holes[0]], second=paths[holes[1]]
+            )
+            for name, lhs, rhs in laws:
+                if _heads(lhs) | _heads(rhs) != {head}:
+                    break
+                read = self._law_kind(operation, self._shape(lhs), self._shape(rhs))
+                if read is None:
+                    break
+                if read == "commutativity":
+                    structure = structure.with_(commutativity=name)
+                else:
+                    structure = structure.with_(associativity=name, nesting=read)
+            else:
+                found[operation] = structure
+        return found
+
+    @staticmethod
+    def _law_kind(
+        operation: str, lhs: _Shape | None, rhs: _Shape | None
+    ) -> Literal["commutativity"] | Direction | None:
+        """Read a law as an operation's commutativity or associativity.
+
+        Parameters
+        ----------
+        operation : str
+            The operation.
+        lhs, rhs : _Shape or None
+            The shapes of the law's sides.
+
+        Returns
+        -------
+        str or None
+            ``"commutativity"``; for associativity, the direction that
+            nests to the right; ``None`` for any other law.
+        """
+
+        def node(shape: _Shape | None) -> tuple[_Shape, _Shape] | None:
+            if isinstance(shape, tuple) and shape[0] == operation:
+                left, right = shape[1]
+                return left, right
+            return None
+
+        left, right = node(lhs), node(rhs)
+        if left is None or right is None:
+            return None
+        if (
+            isinstance(left[0], str)
+            and isinstance(left[1], str)
+            and left[0] != left[1]
+            and right == (left[1], left[0])
+        ):
+            return "commutativity"
+        for direction, nested, flat in (
+            ("forward", left, right),
+            ("backward", right, left),
+        ):
+            inner = node(nested[0])
+            outer = node(flat[1])
+            if (
+                inner is not None
+                and outer is not None
+                and isinstance(nested[1], str)
+                and isinstance(flat[0], str)
+                and all(isinstance(item, str) for item in (*inner, *outer))
+                and len({inner[0], inner[1], nested[1]}) == 3
+                and (inner[0], inner[1], nested[1]) == (flat[0], *outer)
+            ):
+                return cast(Direction, direction)
+        return None
+
+    def _leaves(self, operation: str, arguments: Sequence[Term]) -> list[Term]:
+        """The arguments of nested applications of an operation, in order.
+
+        Parameters
+        ----------
+        operation : str
+            The operation.
+        arguments : Sequence of Term
+            The arguments of one application.
+
+        Returns
+        -------
+        list of Term
+            The maximal subterms that are not images of the operation.
+        """
+        found: list[Term] = []
+        for argument in arguments:
+            image = self.image(argument)
+            if image is not None and image[0] == operation:
+                found.extend(self._leaves(operation, image[1]))
+            else:
+                found.append(argument)
+        return found
+
+    def _nested(self, operation: str, leaves: Sequence[Term]) -> Term:
+        """The right-nested application of an operation to leaves.
+
+        Parameters
+        ----------
+        operation : str
+            The operation.
+        leaves : Sequence of Term
+            At least one leaf.
+
+        Returns
+        -------
+        Term
+            The leaf alone, or ``f(l1, f(l2, ... f(ln-1, ln)))``.
+        """
+        result = leaves[-1]
+        for leaf in reversed(leaves[:-1]):
+            result = self.build(operation, (leaf, result))
+        return result
+
+    def _sorted(self, structure: _Structure, arguments: Sequence[Term]) -> Term:
+        """The canonical member of a recognized operation's class.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure.
+        arguments : Sequence of Term
+            Its two canonical arguments.
+
+        Returns
+        -------
+        Term
+            For associativity, the arguments flattened and nested to the
+            right, sorted first under commutativity; for commutativity
+            alone, the two arguments in order.
+        """
+        operation = structure.operation
+        if structure.associativity is None:
+            first, second = arguments
+            if self.order_key(second) < self.order_key(first):
+                first, second = second, first
+            return self.build(operation, (first, second))
+        leaves = self._leaves(operation, arguments)
+        if structure.commutativity is not None:
+            leaves.sort(key=self.order_key)
+        return self._nested(operation, leaves)
+
+    def _split(
+        self, structure: _Structure, term: Term, first: _Part, second: _Part
+    ) -> list[tuple[str, tuple[Term, ...]]]:
+        """The top decompositions of a recognized class that a pattern admits.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure.
+        term : Term
+            An image of the operation with canonical arguments.
+        first, second : _Part
+            What the pattern's two arguments admit.
+
+        Returns
+        -------
+        list of tuple of str and tuple of Term
+            Each decomposition whose arguments the parts admit: for
+            commutativity alone the two orders, and otherwise each split of
+            the flattened arguments into two nonempty runs (associativity)
+            or sub-multisets (with commutativity), each nested canonically.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If the class has more decompositions than the limit and the
+            parts admit all of them.
+        """
+        operation = structure.operation
+        image = self.image(term)
+        assert image is not None and image[0] == operation
+
+        def admits(part: _Part, size: int) -> bool:
+            return part == "any" or (part == "leaf") == (size == 1)
+
+        if structure.associativity is None:
+            left, right = image[1]
+            orders = dict.fromkeys(((left, right), (right, left)))
+            return [
+                (operation, pair)
+                for pair in orders
+                if all(
+                    admits(part, 1 if self._leaves(operation, (item,)) == [item] else 2)
+                    for part, item in zip((first, second), pair, strict=True)
+                )
+            ]
+        leaves = self._leaves(operation, image[1])
+        if structure.commutativity is None:
+            splits: list[tuple[list[Term], list[Term]]] = [
+                (leaves[:index], leaves[index:]) for index in range(1, len(leaves))
+            ]
+        else:
+            leaves.sort(key=self.order_key)
+            distinct = list(dict.fromkeys(leaves))
+            counts = [leaves.count(item) for item in distinct]
+            total = 1
+            for number in counts:
+                total *= number + 1
+            if first == second == "any" and total - 2 > self.class_limit:
+                raise StructuralClassLimit(
+                    f"the structural class of {erase(term)!r} has more than "
+                    f"{self.class_limit} decompositions, the structural class "
+                    "limit; the run stops rather than enumerate it"
+                )
+            if "leaf" in (first, second):
+                splits = []
+                for item in distinct:
+                    rest = list(leaves)
+                    rest.remove(item)
+                    if rest:
+                        splits.append(
+                            ([item], rest) if first == "leaf" else (rest, [item])
+                        )
+            else:
+                splits = []
+                for chosen in product(*(range(number + 1) for number in counts)):
+                    part = [
+                        item
+                        for item, number in zip(distinct, chosen, strict=True)
+                        for _ in range(number)
+                    ]
+                    if 0 < len(part) < len(leaves):
+                        rest = list(leaves)
+                        for item in part:
+                            rest.remove(item)
+                        splits.append((part, rest))
+        found: list[tuple[str, tuple[Term, ...]]] = []
+        for left, right in splits:
+            if admits(first, len(left)) and admits(second, len(right)):
+                self._tick()
+                found.append(
+                    (
+                        operation,
+                        (
+                            self._nested(operation, left),
+                            self._nested(operation, right),
+                        ),
+                    )
+                )
+        return found
+
+    def _pattern_parts(
+        self, structure: _Structure, pattern: TermPattern
+    ) -> tuple[_Part, _Part] | None:
+        """What a pattern's two arguments admit of a recognized operation.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure.
+        pattern : TermPattern
+            A pattern.
+
+        Returns
+        -------
+        tuple of _Part, or None
+            For each argument: ``any`` for a variable or a pattern that may
+            meet an image of the operation, ``compound`` for an image of
+            the operation, and ``leaf`` otherwise. ``None`` when the
+            pattern is not itself an image of the operation.
+        """
+        template, holes = self._templates[structure.operation]
+        arguments = _template_arguments(template, pattern)
+        if arguments is None:
+            return None
+
+        def part(argument: TermPattern) -> _Part:
+            if isinstance(argument, PatternHole):
+                return "any"
+            if _template_arguments(template, argument) is not None:
+                return "compound"
+            if _unifiable(template, argument):
+                return "any"
+            return "leaf"
+
+        return part(arguments[holes[0]]), part(arguments[holes[1]])
+
+    def _ordered_splits(
+        self, structure: _Structure, term: Term, first: _Part, second: _Part
+    ) -> tuple[tuple[tuple[str, tuple[Term, ...]], Term], ...]:
+        """The admitted decompositions of a recognized class with their members, ordered.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure.
+        term : Term
+            An image of the operation with canonical arguments.
+        first, second : _Part
+            What a pattern's two arguments admit.
+
+        Returns
+        -------
+        tuple of tuple of decomposition and Term
+            Each admitted decomposition with the member it builds, in the
+            order of the members.
+
+        Raises
+        ------
+        StructuralClassLimit
+            If the parts admit every decomposition and there are more than
+            the limit.
+        """
+        key = (term, first, second)
+        found = self._splits.get(key)
+        if found is None:
+            found = tuple(
+                sorted(
+                    (
+                        (decomposition, self.build(*decomposition))
+                        for decomposition in self._split(
+                            structure, self.canonical(term), first, second
+                        )
+                    ),
+                    key=lambda pair: self.order_key(pair[1]),
+                )
+            )
+            self._splits[key] = found
+        return found
+
+    def _rewrite(
+        self, current: Term, law: str, direction: Direction, position: tuple[int, ...]
+    ) -> tuple[Term, StructuralStep]:
+        """Apply one law at a position, reading its substitution off the term.
+
+        Parameters
+        ----------
+        current : Term
+            The term.
+        law : str
+            The law.
+        direction : Direction
+            The direction to apply it in.
+        position : tuple of int
+            Where.
+
+        Returns
+        -------
+        tuple of Term and StructuralStep
+            The rewritten term and the step.
+
+        Raises
+        ------
+        StructuralStepError
+            If the subterm there is not an instance of the law's side, which
+            would be an internal inconsistency.
+        """
+        self._tick()
+        lhs, rhs = self._by_name[law]
+        source = lhs if direction == "forward" else rhs
+        binding: _Binding = {}
+        if not _syntactic(source, _subterm(current, position), binding):
+            raise StructuralStepError(
+                f"the {direction} {law!r} step does not apply at {list(position)}"
+            )
+        step = StructuralStep(
+            law=law,
+            direction=direction,
+            substitution=tuple((name, binding[name]) for name in self._variables[law]),
+            position=position,
+        )
+        return self.apply_step(current, step), step
+
+    def _sorting_path(
+        self, structure: _Structure, start: tuple[str, tuple[Term, ...]]
+    ) -> list[StructuralStep]:
+        """Steps from a recognized operation's image to its canonical member.
+
+        Parameters
+        ----------
+        structure : _Structure
+            The operation's structure.
+        start : tuple of str and tuple of Term
+            An application with canonical arguments.
+
+        Returns
+        -------
+        list of StructuralStep
+            Associativity steps that nest the application to the right,
+            then, under commutativity, adjacent exchanges that sort its
+            arguments: one commutativity step at the last pair, and
+            associativity, commutativity and associativity elsewhere.
+
+        Raises
+        ------
+        StructuralStepError
+            If the steps do not reach the canonical member, which would be
+            an internal inconsistency.
+        """
+        operation = structure.operation
+        current = self.build(*start)
+        steps: list[StructuralStep] = []
+        if structure.associativity is None:
+            assert structure.commutativity is not None
+            first, second = start[1]
+            if self.order_key(second) < self.order_key(first):
+                current, step = self._rewrite(
+                    current, structure.commutativity, "forward", ()
+                )
+                steps.append(step)
+        else:
+            position: tuple[int, ...] = ()
+            while (image := self.image(_subterm(current, position))) is not None and (
+                image[0] == operation
+            ):
+                while (left := self.image(image[1][0])) is not None and (
+                    left[0] == operation
+                ):
+                    current, step = self._rewrite(
+                        current, structure.associativity, structure.nesting, position
+                    )
+                    steps.append(step)
+                    image = self.image(_subterm(current, position))
+                    assert image is not None
+                position = (*position, *structure.second)
+            if structure.commutativity is not None:
+                image = self.image(current)
+                assert image is not None
+                keys = [
+                    self.order_key(leaf) for leaf in self._leaves(operation, image[1])
+                ]
+                backward: Direction = (
+                    "backward" if structure.nesting == "forward" else "forward"
+                )
+                for end in range(len(keys) - 1, 0, -1):
+                    for index in range(end):
+                        if keys[index] <= keys[index + 1]:
+                            continue
+                        node = structure.second * index
+                        if index + 1 == len(keys) - 1:
+                            exchanges = ((structure.commutativity, "forward", node),)
+                        else:
+                            exchanges = (
+                                (structure.associativity, backward, node),
+                                (
+                                    structure.commutativity,
+                                    "forward",
+                                    (*node, *structure.first),
+                                ),
+                                (structure.associativity, structure.nesting, node),
+                            )
+                        for law, direction, where in exchanges:
+                            current, step = self._rewrite(
+                                current, law, cast(Direction, direction), where
+                            )
+                            steps.append(step)
+                        keys[index], keys[index + 1] = keys[index + 1], keys[index]
+        if current != self.canonical(self.build(*start)):
+            raise StructuralStepError(
+                f"the sorting of {erase(self.build(*start))!r} reaches "
+                f"{erase(current)!r}, not its canonical member"
+            )
+        return steps
 
     @contextmanager
     def metered(self, spend: Callable[[], None]) -> Iterator[None]:
@@ -835,8 +1494,11 @@ class StructuralQuotient:
         else:
             inner = tuple(self.canonical(item) for item in term)
             image = self.image(inner)
+            structure = None if image is None else self._structures.get(image[0])
             if image is None:
                 result = inner
+            elif structure is not None:
+                result = self._sorted(structure, image[1])
             else:
                 result = min(
                     (
@@ -873,6 +1535,14 @@ class StructuralQuotient:
             return found
         start = self.image(term)
         assert start is not None
+        structure = self._structures.get(start[0])
+        if structure is not None:
+            canonical = self.canonical(term)
+            result = frozenset(self._split(structure, canonical, "any", "any"))
+            self.largest_class = max(self.largest_class, len(result))
+            self._decompositions[term] = result
+            self._decompositions[canonical] = result
+            return result
         seen = {start}
         queue = deque([start])
         while queue:
@@ -915,11 +1585,13 @@ class StructuralQuotient:
         tuple of Term
             The images of the class's decompositions with canonical
             arguments, or the canonical member alone when the term is no
-            operation's image. Every member of the class has the head and
-            length of one of these.
+            operation's image or an image of a recognized operation, whose
+            members are all its images. Every member of the class has the
+            head and length of one of these.
         """
         canonical = self.canonical(term)
-        if self.image(canonical) is None:
+        image = self.image(canonical)
+        if image is None or image[0] in self._structures:
             return (canonical,)
         return tuple(
             self.build(*decomposition)
@@ -1107,7 +1779,8 @@ class StructuralQuotient:
             return
         if not isinstance(term, tuple):
             return
-        if self.image(term) is None:
+        image = self.image(term)
+        if image is None:
             if len(term) != len(pattern):
                 return
             for extended, witnesses in self._children(
@@ -1115,7 +1788,14 @@ class StructuralQuotient:
             ):
                 yield extended, ("node", witnesses)
             return
-        for decomposition, member in self._ordered_members(term):
+        structure = self._structures.get(image[0])
+        parts = None if structure is None else self._pattern_parts(structure, pattern)
+        candidates = (
+            self._ordered_members(term)
+            if structure is None or parts is None
+            else self._ordered_splits(structure, term, *parts)
+        )
+        for decomposition, member in candidates:
             assert isinstance(member, tuple)
             if len(member) != len(pattern):
                 continue
@@ -1466,7 +2146,12 @@ class StructuralQuotient:
         start = self.image(node)
         if start is not None:
             start = (start[0], tuple(self.canonical(item) for item in start[1]))
-            steps.extend(self._root_path(start))
+            structure = self._structures.get(start[0])
+            steps.extend(
+                self._root_path(start)
+                if structure is None
+                else self._sorting_path(structure, start)
+            )
         result = tuple(steps)
         self._paths[term] = result
         return result
