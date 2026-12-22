@@ -189,14 +189,14 @@ def test_one_reader_through_the_bound_at_two_semirings():
 
 
 @pytest.mark.parametrize(
-    ("body", "error", "location", "reason"),
+    ("body", "error", "located", "reason"),
     [
         pytest.param(
             "define bad() : Int !{} =\n"
             "    let xs = C.weighted_cons(C.need(C.a), 1, C.weighted_nil)\n"
             '    C.WeightedItems.fold[Int](u -> 0, p -> "one", xs)\n',
             QiecDiagnosticError,
-            "main.qvr:21:38",
+            ("main.qvr", 'p -> "one"'),
             "returns String, not Int",
             id="algebra result at a deduction",
         ),
@@ -204,21 +204,30 @@ def test_one_reader_through_the_bound_at_two_semirings():
             "define bad(module K : Deduction extends Steps, xs : K.WeightedItems) : Int !{} =\n"
             "    K.WeightedItems.fold[Int](u -> 0, p -> p[1] + p[2], xs)\n",
             ModuleError,
-            "<source>:20:43",
+            ("<source>", "p[1] + p[2]"),
             "operands of `+` have types main.bad#K:W and Int",
             id="abstract weight under the bound",
         ),
     ],
 )
 def test_an_algebra_of_the_wrong_type_is_refused_where_it_is_written(
-    body: str, error: type[Exception], location: str, reason: str
+    body: str, error: type[Exception], located: tuple[str, str], reason: str
 ):
     """The algebras are typed by the fold's statement: the cell algebra
     returns the carrier, and under the bound the weight is abstract, so
     generic code cannot add it to an ``Int`` even though the counting
-    deduction's weights are integers."""
+    deduction's weights are integers. Each refusal is located at the
+    offending algebra (``located`` is the file label and the text the
+    diagnostic points at)."""
+    source = STEPS + "\n" + body
+    file, written = located
+    line, text = next(
+        (number, text)
+        for number, text in enumerate(source.splitlines(), start=1)
+        if written in text
+    )
     with pytest.raises(error) as raised:
-        _outcomes(STEPS + "\n" + body)
+        _outcomes(source)
     message = str(raised.value)
-    assert location in message
+    assert message.startswith(f"{file}:{line}:{text.index(written)}:")
     assert reason in message
