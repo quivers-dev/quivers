@@ -424,6 +424,41 @@ def test_a_name_an_import_excludes_is_refused_by_qualified_path() -> None:
     assert "not imported by `import arith.basic`" in str(error)
 
 
+CALCULI = """import std.semiring
+
+object Domain : FinSet 1
+
+export define listed() : Int !{} =
+    return 1
+
+export deduction NL[W = std.semiring.Boolean] : Domain -> Domain
+    atoms a
+    constructor hyp : Item -> Item
+    rule start : |- hyp(a)
+"""
+
+
+@pytest.mark.parametrize("form", ["import", "export import"])
+def test_a_selection_list_restricts_a_deduction_reached_through_the_alias(
+    form: str,
+) -> None:
+    """A selection list names what the import reaches, through the alias as
+    well as unqualified, so a deduction left off it is refused at its
+    qualified use, member access included."""
+    error = _refusal(
+        f"{form} logic.calculi as C (listed)\n\n"
+        "define member(x : C.NL.Item) : C.NL.Item !{} =\n"
+        "    return C.NL.hyp(x)\n",
+        {"logic.calculi": CALCULI},
+    )
+    assert error.code == "name-not-imported"
+    assert (
+        "'NL' of module logic.calculi is not imported by `import logic.calculi`"
+    ) in str(error)
+    location = error.diagnostic.location
+    assert (location.line, location.column) == (3, 20)
+
+
 def test_an_import_cycle_is_refused_with_its_path() -> None:
     loader = MappingLoader(
         {
