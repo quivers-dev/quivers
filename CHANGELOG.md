@@ -32,6 +32,11 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A function value that captures a local typed at a case branch's skolem or at the enclosing computation's static binder translates to first order, with that static variable as an existential argument of its closure constructor.
 - When the first-order translation refuses a program, the refusal names the computation and the source location of the call or function, and a program that needs the compiled runtime reports it as a located `error[compile]`; the program still runs on the reference machine.
 - Instances are named apart from a module's other declarations: a `handle`, a row entry, or a `perform` reads its instance name only among instances, so a module that also declares a computation called `score` handles its programs' `score` instance, in itself and in every module that imports it.
+- A scanning program may pass an input under any name, including one of the locals the helper computations of its marginalized chains and scans bind, and denotes the same model as with the input named apart.
+- A marginalized chain's block may observe a declared distribution, on the compiled runtime and on the reference machine. A declared family's or bijector's parameter without a constraint option takes the carrier of its declared type, so an `Int` parameter takes an integer such as a state's index; an option that constrains values of another type than the parameter's is refused.
+- A marginalized chain whose state space is a static `Nat` binder of its cell runs on both runtimes, with the number of states taken from the first state's probabilities.
+- A `score` step inside a marginalized chain's block weighs each state by its value; a chain with Gaussian messages refuses it with `scan:marginal:score:<cell>`. A chain the checked lowering refuses is reported once, at its step.
+- A program `let` may apply a constructor, whether bare, opened, qualified, or declared by a deduction. A step the checked lowering refuses is one `qiec-program-gap` diagnostic, located at the step and naming its program.
 
 ## [0.95.0] - 2026-12-21
 

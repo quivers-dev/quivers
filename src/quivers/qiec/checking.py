@@ -194,10 +194,10 @@ from quivers.qiec.bijectors import (
     bijector_entry,
 )
 from quivers.qiec.families import (
-    COMPLEX_CONSTRAINTS,
     FAMILIES,
     DistributionFamily,
     FamilyParameter,
+    constraint_element,
 )
 from quivers.qiec.family_shapes import match_family_shapes
 from quivers.qiec.kernel_application import kernel_result_type
@@ -2363,14 +2363,7 @@ def _parameter_expectation(
         if shape is not None and shape[0] in (INT, REAL):
             return None
         return "an Int or a Real"
-    if parameter.constraint == "boolean":
-        element: TypeApplication = BOOL
-    elif "integer" in parameter.constraint:
-        element = INT
-    elif parameter.constraint in COMPLEX_CONSTRAINTS:
-        element = COMPLEX
-    else:
-        element = REAL
+    element = constraint_element(parameter.constraint)
     fields = (COMPLEX, REAL) if element == COMPLEX else (element,)
     native = min(event_rank, len(plate.event))
     event_batch = plate.event[:-native] if native else plate.event

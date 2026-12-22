@@ -64,6 +64,7 @@ from quivers.dsl.modules import FlatProgram, ModuleError
 from quivers.dsl.qiec_diagnostics import QiecDiagnosticError
 from quivers.dsl.qiec_tooling import (
     analyze_module,
+    compile_error_code,
     qiec_module_name,
     target_diagnostics,
 )
@@ -519,7 +520,7 @@ def check_file(
                 line=getattr(error, "line", 0),
                 col=getattr(error, "col", 0),
                 severity="error",
-                code="compile",
+                code=compile_error_code(error),
                 message=str(error),
             )
         )

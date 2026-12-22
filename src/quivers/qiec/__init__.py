@@ -1454,6 +1454,7 @@ if TYPE_CHECKING:
         FamilyMemberRole,
         POINT_MEMBERS,
         REQUIRED_FAMILY_MEMBERS,
+        declared_constraint,
         declared_contract,
         intrinsic_shapes,
         solve_binders,
@@ -1466,7 +1467,7 @@ if TYPE_CHECKING:
         MemberEvaluator,
         declared_family_table,
     )
-    from quivers.qiec.families import COMPLEX_CONSTRAINTS
+    from quivers.qiec.families import COMPLEX_CONSTRAINTS, constraint_element
     from quivers.qiec.host_bijectors import HeldArgument, HostBijector, HostPoint
     from quivers.qiec.hosted_laws import HostedLaw, HostingBackend, TailedLaw
     from quivers.qiec.kernel_application import (
@@ -2862,8 +2863,10 @@ __all__ += [
     "compact",
     "complex_dtype",
     "concat",
+    "constraint_element",
     "declared_bijector_entry",
     "declared_bijector_table",
+    "declared_constraint",
     "declared_contract",
     "declared_family_table",
     "divide_indices",

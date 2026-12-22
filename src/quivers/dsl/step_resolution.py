@@ -10,6 +10,7 @@ absent from the QVR wire representation.
 from __future__ import annotations
 
 import inspect as _inspect
+from typing import Protocol
 
 import didactic.api as dx
 import torch.distributions as _td
@@ -77,6 +78,20 @@ from quivers.dsl.ast_nodes._shared import (
 from quivers.dsl.draw_args import encode_index, list_items
 
 
+class SourceLocated(Protocol):
+    """A source node a diagnostic is located at."""
+
+    @property
+    def line(self) -> int:
+        """The node's source line, or 0 when unknown."""
+        ...
+
+    @property
+    def col(self) -> int:
+        """The node's source column."""
+        ...
+
+
 class StepResolutionError(ValueError):
     """A step's distribution reference could not be resolved.
 
@@ -93,6 +108,11 @@ class StepResolutionError(ValueError):
         The raise site's account of the failure in prose: what the
         program does at that site and what to write instead. Empty when
         the structured kind says everything the site knows.
+    line : int
+        The source line of what is refused, or 0 when the raise site
+        does not locate it.
+    col : int
+        The source column of what is refused.
 
     Attributes
     ----------
@@ -102,6 +122,10 @@ class StepResolutionError(ValueError):
         The structured identifiers.
     explanation : str
         The raise site's prose.
+    line : int
+        The source line of what is refused, or 0.
+    col : int
+        The source column of what is refused.
 
     Raises
     ------
@@ -110,7 +134,15 @@ class StepResolutionError(ValueError):
         than an identifier a caller can match on.
     """
 
-    def __init__(self, target: str, kinds: list[str], *, explanation: str = "") -> None:
+    def __init__(
+        self,
+        target: str,
+        kinds: list[str],
+        *,
+        explanation: str = "",
+        line: int = 0,
+        col: int = 0,
+    ) -> None:
         prose = [kind for kind in kinds if " " in kind]
         if prose:
             raise ValueError(
@@ -120,6 +152,8 @@ class StepResolutionError(ValueError):
         self.target = target
         self.kinds = list(kinds)
         self.explanation = explanation
+        self.line = line
+        self.col = col
         super().__init__(f"{target}: {self.detail}")
 
     @property

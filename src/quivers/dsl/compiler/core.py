@@ -74,6 +74,7 @@ from quivers.dsl.structure_terms import (
 from quivers.dsl.program_elaboration import LEARNED_KERNEL_FAMILIES
 from quivers.dsl.compiler._prelude import (
     CompileError,
+    ProgramGapError,
     _CompiledContraction,
     _build_default_trans_constructors,
     _build_default_trans_singletons,
@@ -242,6 +243,9 @@ class Compiler(
                 error.explanation, error.step.line, error.step.col
             ) from error
         self._qiec_module: QiecModule | None = None
+        # Each program gap a lowering stopped at, by the message the
+        # checked module records, located at its step.
+        self._qiec_gaps: dict[str, ProgramGapError] = {}
         self._closed_interpretations: tuple[ClosedInterpretationBinding, ...] = ()
         self._packed_interpretations: tuple[
             PackedBooleanInterpretationBinding, ...
@@ -1049,6 +1053,13 @@ class Compiler(
         except QiecDiagnosticError as error:
             if error.code != GAP_CODE:
                 raise
+            self._qiec_gaps[error.message] = ProgramGapError(
+                error.message
+                if error.program is None
+                else f"in program {error.program!r}: {error.message}",
+                error.line,
+                error.column,
+            )
             checked = _lower_qvr_with_companions(
                 module,
                 module_name=self._qiec_module_name,
@@ -1141,10 +1152,11 @@ class Compiler(
                     and statement.expr.name in entries
                 ):
                     continue
-                detail = f": {module.gap}" if module is not None and module.gap else ""
+                if module is not None and module.gap:
+                    raise self._qiec_gaps[module.gap]
                 raise CompileError(
                     "declarations over an abstract alphabet require checked "
-                    f"elaboration{detail}",
+                    "elaboration",
                     statement.line,
                     statement.col,
                 )
@@ -1407,8 +1419,28 @@ class Compiler(
         closed_interpretations: tuple[ClosedInterpretationBinding, ...] = (),
         packed_interpretations: tuple[PackedBooleanInterpretationBinding, ...] = (),
     ) -> bool:
-        """Seed the lazy checked cache only when source expansion kept its identity."""
-        if self._qiec_source is not source:
+        """Seed the lazy checked cache only when source expansion kept its identity.
+
+        A module a program gap stopped is lowered again instead, so the
+        compiler holds the gap's location.
+
+        Parameters
+        ----------
+        source : Module
+            The source the checked module was lowered from.
+        checked : QiecModule
+            The checked module.
+        closed_interpretations : tuple[ClosedInterpretationBinding, ...]
+            Its closed interpretation bindings.
+        packed_interpretations : tuple[PackedBooleanInterpretationBinding, ...]
+            Its packed Boolean interpretation bindings.
+
+        Returns
+        -------
+        bool
+            Whether the cache was seeded.
+        """
+        if self._qiec_source is not source or checked.gap:
             return False
         expected = (
             self._source_family_catalog.definitions

@@ -36,7 +36,11 @@ from quivers._values import OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.bijectors import BijectorContract
 from quivers.qiec.canonical import tensor_shape
-from quivers.qiec.families import DistributionFamily, FamilyParameter
+from quivers.qiec.families import (
+    DistributionFamily,
+    FamilyParameter,
+    constraint_element,
+)
 from quivers.qiec.family_shapes import FamilyShapeSignature
 from quivers.qiec.identifiers import ComputationId, SourceOrigin
 from quivers.qiec.kinds import IndexBinder, Telescope
@@ -48,6 +52,7 @@ from quivers.qiec.types import (
     IndexTerm,
     IndexVariable,
     TypeExpr,
+    render_static,
 )
 
 type FamilyMemberRole = Literal[
@@ -396,10 +401,64 @@ def intrinsic_shapes(
     return tuple(shapes)
 
 
+def declared_constraint(
+    owner: str, parameter: str, type_: TypeExpr, given: str | None
+) -> str:
+    """The constraint of a declared parameter, which agrees with its type.
+
+    A parameter without a constraint option takes the whole carrier of its
+    declared element, as a family without a ``support`` option does: the
+    reals for ``Real``, the integers for ``Int``, and the Booleans for
+    ``Bool``. A constraint option must constrain values of that element.
+
+    Parameters
+    ----------
+    owner : str
+        The declared family or bijector, for the diagnostic.
+    parameter : str
+        The parameter's name.
+    type_ : TypeExpr
+        Its declared type, a scalar or tensor of ``Real``, ``Int`` or
+        ``Bool``.
+    given : str | None
+        The constraint its option names, or ``None`` when it has none.
+
+    Returns
+    -------
+    str
+        The given constraint, or the carrier of the declared element.
+
+    Raises
+    ------
+    ValueError
+        If the type is not a scalar or tensor of ``Real``, ``Int`` or
+        ``Bool``, or the given constraint takes values of another element
+        than the declared type's.
+    """
+    shape = tensor_shape(type_)
+    scalar = type_ if shape is None else shape[0]
+    carriers = {REAL: "real", INT: "integer", BOOL: "boolean"}
+    if scalar not in carriers:
+        raise ValueError(
+            f"parameter {parameter!r} of {owner!r} is not a scalar or tensor of "
+            "Real, Int, or Bool"
+        )
+    if given is None:
+        return carriers[scalar]
+    taken = constraint_element(given)
+    if taken != scalar:
+        raise ValueError(
+            f"parameter {parameter!r} of {owner!r} is declared "
+            f"{render_static(scalar)}, but its option {parameter}={given} "
+            f"constrains {render_static(taken)} values"
+        )
+    return given
+
+
 def declared_contract(
     name: str,
     telescope: Telescope,
-    parameters: tuple[tuple[str, TypeExpr, str], ...],
+    parameters: tuple[tuple[str, TypeExpr, str | None], ...],
     value_type: TypeExpr,
     support: str | None,
 ) -> DistributionFamily:
@@ -411,8 +470,10 @@ def declared_contract(
         The family's name.
     telescope : Telescope
         Its static binders, all indices.
-    parameters : tuple[tuple[str, TypeExpr, str], ...]
-        Each parameter's name, type, and constraint, in positional order.
+    parameters : tuple[tuple[str, TypeExpr, str | None], ...]
+        Each parameter's name, type, and constraint option (``None`` when
+        it has none), in positional order; `declared_constraint` reads
+        each parameter's constraint from its type and option.
     value_type : TypeExpr
         The type of one value the family samples.
     support : str | None
@@ -476,7 +537,9 @@ def declared_contract(
         name=name,
         parameters=tuple(
             FamilyParameter(
-                name=parameter, constraint=constraint, rank=len(_extents(type_))
+                name=parameter,
+                constraint=declared_constraint(name, parameter, type_, constraint),
+                rank=len(_extents(type_)),
             )
             for parameter, type_, constraint in parameters
         ),
@@ -508,6 +571,7 @@ __all__ = [
     "FamilyMemberRole",
     "POINT_MEMBERS",
     "REQUIRED_FAMILY_MEMBERS",
+    "declared_constraint",
     "declared_contract",
     "intrinsic_shapes",
     "solve_binders",

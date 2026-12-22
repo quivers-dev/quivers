@@ -564,6 +564,35 @@ class CompileError(Exception):
         super().__init__(f"{loc}{message}")
 
 
+class ProgramGapError(CompileError):
+    """Raised when compilation needs the checked module a program gap stopped.
+
+    The checked lowering stops at the first program step it does not
+    elaborate, so a declaration that runs as its checked computation
+    cannot be compiled. The error is the gap itself, located at the step
+    and naming the program that holds it, wherever the compiler meets it.
+
+    Parameters
+    ----------
+    message : str
+        The gap's diagnostic, naming the program that holds the step.
+    line : int
+        The step's source line.
+    col : int
+        The step's source column.
+    """
+
+    def __str__(self) -> str:
+        """The gap's diagnostic, which its line and column locate.
+
+        Returns
+        -------
+        str
+            The message, without the location a diagnostic carries apart.
+        """
+        return self.message
+
+
 def _decode_vocab_literal(
     sig_name: str,
     sort_name: str,

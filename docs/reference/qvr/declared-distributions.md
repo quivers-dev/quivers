@@ -36,9 +36,11 @@ program fit(y : Real[Fin Row]) : Row -> Row
 `define` members. The binders are static, as a computation's are: `[n : Nat]` gives an extent
 that parameter and value types may use. The parameters are named and typed, and their order is
 the order a positional application supplies them in. The options give each parameter a
-constraint (`scale=positive`) and the family a support (`support=nonnegative_integer`); a
-family without a `support` option takes the whole carrier of its value type, the reals for
-`Real`, the integers for `Int`. `TYPE` is the type of one value.
+constraint (`scale=positive`) and the family a support (`support=nonnegative_integer`). A
+parameter without a constraint option takes the whole carrier of its type, and a family without
+a `support` option the whole carrier of its value type: the reals for `Real`, the integers for
+`Int`, the Booleans for `Bool`. A parameter declared `Int` thus takes an integer argument, such
+as the index of a state. `TYPE` is the type of one value.
 
 Each member is a computation that takes the declaration's binders and parameters before its own
 parameters, and the module holds it as `NAME.member`:
@@ -69,7 +71,10 @@ The checker refuses a declaration, naming the member at fault, when:
 * a member binds static binders of its own;
 * a binder is fixed by no parameter's or value's shape, so a law at given arguments would not
   determine it;
-* an option names no parameter and is not `support`.
+* an option names no parameter and is not `support`;
+* a parameter's constraint takes values of another type than the parameter's, as
+  `[n=positive]` does for `n : Int`, whose constraint is an integer one such as
+  `nonnegative_integer`.
 
 Its contract, a [`DeclaredFamily`][quivers.qiec.declared_families.DeclaredFamily], enters the
 module's family registry, so the arguments of every draw are checked against its parameters and
@@ -205,7 +210,8 @@ simplex does, and the shapes of `A` and `B` may share binders, which the paramet
 point's shapes fix.
 
 The checker refuses a missing or repeated member, a member whose signature differs from its
-role's, a binder no shape fixes, and a declaration that takes the name of a registered bijector.
+role's, a binder no shape fixes, a parameter constraint that takes values of another type than
+the parameter's, and a declaration that takes the name of a registered bijector.
 The reference machine runs the members at each point, and the compiled runtime builds a
 [`DeclaredTorchBijector`][quivers.continuous.declared_bijections.DeclaredTorchBijector], whose
 map, inverse, and log determinant keep their gradients in the parameters and the points. A
