@@ -88,6 +88,7 @@ jobs:
       - name: Exercise offline parallel chains and compiler probes
         run: |
           node tools/torch-wasm/suite.mjs "$RUNNER_TEMP/bundle/runtime" "$RUNNER_TEMP/bundle/suite" --runslow \
+            'tests/test_doc_blocks.py::test_literate_document_examples_pass[docs/reference/qvr/relation-declarations.qvr.md]' \
             tests/kernel/test_protocol.py \
             tests/lsp/test_protocol.py \
             tests/test_rational_algebra.py::test_exact_index_select_accepts_long_indices_without_truncating \

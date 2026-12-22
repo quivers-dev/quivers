@@ -58,6 +58,16 @@ def test_machines_from_equal_content_are_equal_and_hash_alike() -> None:
     assert first != first.with_(final_weights=_floats(1.0, 1.0))
 
 
+def test_trimming_keeps_arcweight_state_ids_at_64_bits() -> None:
+    from quivers.core.relations.engine.constants import _trimmed
+
+    trimmed = _trimmed(_machine(), _floats(0.0), _floats(-np.inf, 0.0))
+    assert trimmed is not None
+    _, sources, targets, *_ = trimmed
+    np.testing.assert_array_equal(sources, _ints(0), strict=True)
+    np.testing.assert_array_equal(targets, _ints(1), strict=True)
+
+
 def test_machine_arrays_are_read_only_in_their_element_types() -> None:
     machine = _machine()
     for name, dtype in (

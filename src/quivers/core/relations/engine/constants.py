@@ -93,7 +93,8 @@ def _trimmed(
     kept = forward & backward
     if not kept[machine.start]:
         return None
-    number = np.cumsum(kept) - 1
+    # These values become ArcWeight state IDs even on 32-bit workers.
+    number = np.cumsum(kept, dtype=np.int64) - 1
     arcs = np.flatnonzero(live)[kept[sources] & kept[targets]]
     return (
         int(number[machine.start]),
