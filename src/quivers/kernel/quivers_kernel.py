@@ -1,4 +1,4 @@
-"""ipykernel Kernel subclass for QVR.
+"""QVR cell execution for Jupyter and Web Workers.
 
 A thin adapter over [`ReplSession`][quivers.cli.ReplSession].
 Cells with a leading ``:`` are routed through the same meta-command
@@ -13,9 +13,8 @@ depends on the notebook frontend; no CodeMirror mode is bundled.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
-
-from ipykernel.kernelbase import Kernel
+import sys
+from typing import TYPE_CHECKING, Any
 
 from quivers import __version__
 from quivers.cli.repl_complete import _completion_prefix, all_completions
@@ -23,13 +22,44 @@ from quivers.cli.repl_session import ReplResponse, ReplSession
 from quivers.dsl import parse, ParseError
 
 
-class QuiversKernel(Kernel):
+if TYPE_CHECKING or sys.platform != "emscripten":
+    from ipykernel.kernelbase import Kernel as _Kernel
+else:
+    from collections.abc import Callable
+    import json
+
+    def _emit(kind: str, content: dict[str, Any]) -> None:
+        print(json.dumps({"msg_type": kind, "content": content}), flush=True)
+
+    class _Kernel:
+        """Send cell events to a worker callback without a ZeroMQ connection."""
+
+        def __init__(
+            self,
+            *,
+            publish: Callable[[str, dict[str, Any]], None] = _emit,
+        ) -> None:
+            self.execution_count = 0
+            self.iopub_socket = publish
+
+        @staticmethod
+        def send_response(
+            publish: Callable[[str, dict[str, Any]], None],
+            kind: str,
+            content: dict[str, Any],
+        ) -> None:
+            publish(kind, content)
+
+
+class QuiversKernel(_Kernel):
     """A Jupyter kernel that evaluates QVR cells in a `ReplSession`.
 
     Each line of a cell is dispatched to the session as the REPL would
     dispatch it, so a leading ``:`` runs a meta-command and other input
     is elaborated against the session's module. Jupyter constructs the
-    kernel; `install_kernelspec` registers it.
+    kernel; `install_kernelspec` registers it. In a browser worker,
+    `publish(kind, content)` receives stream and error messages. The
+    caller manages the execution count and receives each reply directly.
 
     Parameters
     ----------
