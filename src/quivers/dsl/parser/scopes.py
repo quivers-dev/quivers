@@ -301,6 +301,11 @@ LABEL_POSITIONS: frozenset[tuple[str, str]] = frozenset(
         ("deduction_category_set", "name"),
         ("deduction_template", "name"),
         ("object_features", "atom"),
+        # The names a scope binds in a rule's pattern, and the variable that
+        # scopes a schematic binder's sort, are the deduction's private
+        # language, as its pattern variables are.
+        ("object_scope", "names"),
+        ("qiec_user_index_sort", "scope"),
         # A signature's sorts and graph kinds are members of the signature
         # (its sort ``S`` is the family ``Sig.S``), named bare inside the
         # signature and inside an encoder or decoder of it.

@@ -1159,7 +1159,13 @@ def _walk_index_sort(t: _Tree, vid: str) -> QiecIndexSort:
 
 def _walk_user_index_sort(t: _Tree, vid: str) -> QiecUserIndexSort:
     line, col = t.line_col(vid)
-    return QiecUserIndexSort(name=_field_text(t, vid, "name"), line=line, col=col)
+    scope = t.field(vid, "scope")
+    return QiecUserIndexSort(
+        name=_field_text(t, vid, "name"),
+        scope=None if scope is None else t.text(scope),
+        line=line,
+        col=col,
+    )
 
 
 def _walk_index_map_clause(t: _Tree, vid: str) -> QiecIndexMapClause:

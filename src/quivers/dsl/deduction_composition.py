@@ -71,6 +71,8 @@ from quivers.dsl.ast_nodes import (
     ObjectEffectApply,
     ObjectExpr,
     ObjectFeatures,
+    ObjectInstantiation,
+    ObjectScope,
     ObjectProduct,
     ObjectSlash,
     ObjectSpine,
@@ -886,6 +888,10 @@ def _parts(pattern: ObjectExpr) -> tuple[ObjectExpr, ...]:
         return (pattern.head,)
     if isinstance(pattern, ObjectFeatures):
         return pattern.features
+    if isinstance(pattern, ObjectScope):
+        return (pattern.body,)
+    if isinstance(pattern, ObjectInstantiation):
+        return pattern.values
     return ()
 
 
@@ -938,6 +944,15 @@ def _renamed(pattern: ObjectExpr, renaming: Mapping[str, str]) -> ObjectExpr:
         return pattern.with_(head=parts[0])
     if isinstance(pattern, ObjectFeatures):
         return pattern.with_(features=parts)
+    if isinstance(pattern, ObjectScope):
+        return pattern.with_(
+            names=tuple(renaming.get(name, name) for name in pattern.names),
+            body=parts[0],
+        )
+    if isinstance(pattern, ObjectInstantiation):
+        return pattern.with_(
+            variable=renaming.get(pattern.variable, pattern.variable), values=parts
+        )
     return pattern
 
 

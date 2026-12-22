@@ -273,6 +273,12 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
         indices for natural-number fields.
     text_fields
         The same pairs for string fields. Other fields recurse at this sort.
+    binding_fields
+        Triples of a constructor, a recursive argument, and how many
+        variables the argument binds.
+    variable_constructors
+        The constructors whose terms are variables, each with one
+        natural-number field, its de Bruijn index.
     kind
         The discriminator; always ``"user"``.
     """
@@ -282,6 +288,8 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     arities: tuple[int, ...]
     nat_fields: tuple[tuple[int, ...], ...] = ()
     text_fields: tuple[tuple[int, ...], ...] = ()
+    binding_fields: tuple[tuple[int, ...], ...] = ()
+    variable_constructors: tuple[int, ...] = ()
     kind: Literal["user"] = "user"
 
 
@@ -2481,6 +2489,8 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             arities=value.arities,
             nat_fields=value.nat_fields,
             text_fields=value.text_fields,
+            binding_fields=value.binding_fields,
+            variable_constructors=value.variable_constructors,
         )
     if isinstance(value, k.TypeBinder):
         return IRQiecTypeBinder(

@@ -142,7 +142,7 @@ module.exports = grammar({
 
     _sig_args: $ => bracketedList($, '(', field('sig_args', $.identifier), ')'),
 
-    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.integer, $.string)), ')'),
+    _effect_apply_args: $ => bracketedList($, '(', field('args', choice($._object_expr, $.object_sequence, $.object_scope, $.integer, $.string)), ')'),
 
     _method_call_args: $ => parenthesizedList($, field('args', $.identifier)),
 
@@ -1133,7 +1133,12 @@ module.exports = grammar({
       $.qiec_user_index_sort,
     ),
 
-    qiec_user_index_sort: $ => field('name', $.identifier),
+    /* ``S[n]`` restricts a sort of a syntax to the terms whose free
+     * variables all lie below ``n``. */
+    qiec_user_index_sort: $ => seq(
+      field('name', $.identifier),
+      optional(seq('[', field('scope', $.identifier), ']')),
+    ),
 
     _qiec_type_expr: $ => choice(
       $.qiec_type_hole,
@@ -4042,6 +4047,15 @@ module.exports = grammar({
       field('argument', $.identifier),
       '...',
       field('length', choice($.identifier, $.integer)),
+    ),
+
+    /* ``x y. body`` binds ``x`` and ``y`` in ``body``, an argument of a
+     * constructor whose argument binds variables, as in judgment rules:
+     * ``All(x. A[x])`` matches a quantified formula and names its body. */
+    object_scope: $ => seq(
+      repeat1(field('names', $.identifier)),
+      '.',
+      field('body', $._object_expr),
     ),
 
     object_effect_apply: $ => prec(PREC.object_apply, seq(

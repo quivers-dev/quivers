@@ -228,6 +228,10 @@ class QiecUserIndexSort(QiecIndexSort):
     ----------
     name
         The sort's name.
+    scope
+        For a sort of a syntax written ``S[n]``, the variable ``n``: the
+        binder ranges over the terms whose free variables all lie below
+        ``n``. ``None`` when unscoped.
     line
         The 1-based source line, or 0 when unknown.
     col
@@ -237,6 +241,7 @@ class QiecUserIndexSort(QiecIndexSort):
     """
 
     name: str
+    scope: str | None = None
     line: int = 0
     col: int = 0
     kind: Literal["qiec_user_index_sort"] = "qiec_user_index_sort"

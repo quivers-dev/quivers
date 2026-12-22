@@ -232,6 +232,8 @@ from quivers.dsl.ast_nodes.objects import (
     ObjectSequence,
     ObjectSpine,
     ObjectFeatures,
+    ObjectInstantiation,
+    ObjectScope,
     ObjectText,
     TypeName,
 )
@@ -896,6 +898,13 @@ def _emit_object_expr(t: ObjectExpr) -> str:
     if isinstance(t, ObjectFeatures):
         features = ", ".join(_emit_object_expr(f) for f in t.features)
         return f"{t.atom}[{features}]"
+    if isinstance(t, ObjectScope):
+        return f"{' '.join(t.names)}. {_emit_object_expr(t.body)}"
+    if isinstance(t, ObjectInstantiation):
+        if not t.values:
+            return t.variable
+        values = ", ".join(_emit_object_expr(value) for value in t.values)
+        return f"{t.variable}[{values}]"
     if isinstance(t, ObjectText):
         return _emit_string(t.value)
     if isinstance(t, ObjectEffectApply):
@@ -1922,7 +1931,7 @@ def _emit_qiec_index_sort(sort: QiecIndexSort) -> str:
     if isinstance(sort, QiecContextSort):
         return f"Context[{sort.signature}]"
     if isinstance(sort, QiecUserIndexSort):
-        return sort.name
+        return sort.name if sort.scope is None else f"{sort.name}[{sort.scope}]"
     raise EmitError(f"emit: unknown QIEC index sort {type(sort).__name__!r}")
 
 

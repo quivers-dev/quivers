@@ -275,6 +275,7 @@ from quivers.qiec.types import (
     UNIT,
     IndexBinder,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
@@ -283,8 +284,10 @@ from quivers.qiec.types import (
     TypeExpr,
     TypeVariable,
     product_type,
+    render_static,
 )
 from quivers.qiec.axes import constructor_field_types
+from quivers.dsl._signature_operations import SignatureOperations
 from quivers.qiec.names import member_name
 from quivers.dsl.semirings.instances import (
     SemiringError,
@@ -444,6 +447,37 @@ class _Bound(dx.Model):
     index: int
 
 
+class _Inst(ValueModel):
+    """A term of a syntax instantiated at values, in a pattern.
+
+    The variable holds the body of a scope with one variable per value, as
+    a term in the context of the whole item; the pattern denotes the body
+    with its variables replaced by the values, read under the ``depth``
+    variables the item's scopes bind around it
+    (`quivers.qiec.types.IndexInstantiation`).
+
+    Parameters
+    ----------
+    variable
+        The pattern variable holding the body.
+    values
+        One pattern per variable of the body, outermost first.
+    parameters
+        The label of the variable constructor of each value's type.
+    depth
+        The number of variables bound around the occurrence.
+    key
+        The instantiation with its depth, ``A[t]^1`` say, which names its
+        computed value among a rule's bindings and no variable spells.
+    """
+
+    variable: str
+    values: tuple[Pattern, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    parameters: tuple[str, ...] = dx.field(opaque=True, extras=OPAQUE_BY_VALUE)
+    depth: int
+    key: str
+
+
 class _App(ValueModel):
     """An applied constructor symbol in a pattern.
 
@@ -468,13 +502,13 @@ class _App(ValueModel):
             If the arguments are not a tuple of pattern records.
         """
         if not isinstance(self.args, tuple) or not all(
-            isinstance(arg, (_Atom, _Wild, _Lit, _Text, _Bound, _App))
+            isinstance(arg, (_Atom, _Wild, _Lit, _Text, _Bound, _Inst, _App))
             for arg in self.args
         ):
             raise TypeError("pattern arguments must be a tuple of pattern records")
 
 
-type Pattern = _Atom | _Wild | _Lit | _Text | _Bound | _App
+type Pattern = _Atom | _Wild | _Lit | _Text | _Bound | _Inst | _App
 
 
 def ground_pattern(pattern: Pattern) -> LexicalField:
@@ -1285,12 +1319,47 @@ def _pattern_variables(pattern: Pattern) -> list[str]:
         if isinstance(node, _Wild):
             if node.name not in found:
                 found.append(node.name)
+        elif isinstance(node, _Inst):
+            if node.variable not in found:
+                found.append(node.variable)
+            for value in node.values:
+                visit(value)
         elif isinstance(node, _App):
             for argument in node.args:
                 visit(argument)
 
     visit(pattern)
     return found
+
+
+def _miller_indices(pattern: _Inst) -> tuple[int, ...] | None:
+    """The bound variables an instantiation names, when it is a pattern.
+
+    Parameters
+    ----------
+    pattern : _Inst
+        The instantiation.
+
+    Returns
+    -------
+    tuple of int or None
+        The de Bruijn index of each value, outermost first, when every
+        value is a distinct variable bound around the occurrence; else
+        ``None``.
+    """
+    indices: list[int] = []
+    for value, label in zip(pattern.values, pattern.parameters, strict=True):
+        if not (
+            isinstance(value, _App)
+            and value.symbol == label
+            and len(value.args) == 1
+            and isinstance(value.args[0], _Lit)
+            and value.args[0].value < pattern.depth
+            and value.args[0].value not in indices
+        ):
+            return None
+        indices.append(value.args[0].value)
+    return tuple(indices)
 
 
 def _is_span(pattern: Pattern) -> bool:
@@ -1643,6 +1712,10 @@ def _unifiable(left: Pattern, right: Pattern) -> bool:
             return True
         if isinstance(b, _Wild):
             bindings[(side_b, b.name)] = (side_a, a)
+            return True
+        if isinstance(a, _Inst) or isinstance(b, _Inst):
+            # An instantiation stands for the terms substitution computes,
+            # whose head no pattern fixes: it may meet any pattern.
             return True
         if isinstance(a, _App) and isinstance(b, _App):
             return (
@@ -3081,7 +3154,8 @@ class _DeductionElaboration:
         Returns
         -------
         Pattern
-            A variable, a literal, a string, an atom, or an application.
+            A variable, a literal, a string, an atom, an instantiation of
+            a syntax term, or an application.
         """
         presented = system.presentation_cell[0]
         assert presented is not None
@@ -3097,6 +3171,21 @@ class _DeductionElaboration:
             if term.value not in system.data_labels:
                 self._note_atom(system, term.value)
             return _Atom(name=term.value)
+        if isinstance(term, IndexInstantiation):
+            # The presentation reads an instantiation from a pattern
+            # variable, which only substitution replaces.
+            assert isinstance(term.body, IndexVariable)
+            return _Inst(
+                variable=term.body.name,
+                values=tuple(self._term_pattern(item, system) for item in term.values),
+                parameters=term.parameters,
+                depth=term.depth,
+                key=(
+                    f"{render_static(term.body)}"
+                    f"[{', '.join(render_static(value) for value in term.values)}]"
+                    f"^{term.depth}"
+                ),
+            )
         assert isinstance(term, IndexConstructor)
         args = tuple(self._term_pattern(item, system) for item in term.arguments)
         if term.name not in system.data_labels:
@@ -5690,7 +5779,8 @@ class _Context:
         -------
         Value
             The item, or the integer for a literal or an integer
-            variable.
+            variable; an instantiation is the value `computed` bound for
+            it.
         """
         if isinstance(pattern, _Atom):
             return self.constructor(pattern.name, ())
@@ -5702,6 +5792,10 @@ class _Context:
             return _string(pattern.value)
         if isinstance(pattern, _Bound):
             return self.constructor(BOUND, (_int(pattern.index),))
+        if isinstance(pattern, _Inst):
+            # `computed` binds every instantiation of a pattern before it is
+            # built.
+            return Var(local=bindings[pattern.key])
         return self.constructor(
             pattern.symbol,
             tuple(self.instantiate(argument, bindings) for argument in pattern.args),
@@ -5746,6 +5840,10 @@ class _Context:
             The match.
         """
         failure = failed or (lambda: self.fail(result, *path, "match"))
+        if isinstance(pattern, _Inst):
+            return self.match_instantiation(
+                value, pattern, bindings, result, continue_with, failure, *path
+            )
         if isinstance(pattern, _Wild):
             bound = bindings.get(pattern.name)
             if bound is None:
@@ -5855,6 +5953,445 @@ class _Context:
             *path,
             symbol,
             of=value.type,
+        )
+
+    # -- terms of a syntax ----------------------------------------------
+
+    def syntax_sort(self, type_: TypeExpr) -> tuple[SignatureOperations, str]:
+        """The signature and sort of a data type a syntax declares.
+
+        Parameters
+        ----------
+        type_ : TypeExpr
+            A data type of the deduction.
+
+        Returns
+        -------
+        tuple[SignatureOperations, str]
+            The generated operations of the signature and the sort.
+
+        Raises
+        ------
+        KernelError
+            If no signature with binders declares the type.
+        """
+        for structural in self.elaborator._structural_signatures.values():
+            families, operations = structural.families, structural.operations
+            if families is None or operations is None or not operations.binding:
+                continue
+            for sort, family in families.families.items():
+                if (
+                    isinstance(type_, TypeApplication)
+                    and family.type_constructor == type_.constructor
+                ):
+                    return operations, sort
+        raise KernelError(
+            f"deduction {self.system.decl.name!r} instantiates a term of "
+            f"{type_!r}, which no syntax with binders declares"
+        )
+
+    def operation(self, name: str, *arguments: Value) -> Call:
+        """Call a generated operation of a syntax.
+
+        Parameters
+        ----------
+        name : str
+            The operation, ``Sig.S.shift`` say.
+        *arguments : Value
+            Its arguments.
+
+        Returns
+        -------
+        Call
+            The call.
+        """
+        signature = self.elaborator.computation_signatures[name]
+        return Call(
+            callee=signature.id,
+            name=name,
+            static_arguments=(),
+            arguments=arguments,
+            result_type=signature.result,
+            effects=signature.effects,
+            origin=self.elaborator._origin(
+                self.system.decl, (*self.path, "calls", name), "call"
+            ),
+        )
+
+    def parameter_sort(self, label: str) -> tuple[TypeExpr, str]:
+        """The type and sort of the variables a parameter label constructs.
+
+        Parameters
+        ----------
+        label : str
+            The label of a variable constructor.
+
+        Returns
+        -------
+        tuple[TypeExpr, str]
+            The data type of its terms and its sort in the syntax.
+        """
+        type_ = self.system.data[self.system.data_labels[label]].type
+        return type_, self.syntax_sort(type_)[1]
+
+    def instantiation(
+        self, pattern: _Inst, body: Local, bindings: dict[str, Local]
+    ) -> Computation:
+        """Compute an instantiation from its body and its values.
+
+        The body's variables outside its parameters are weakened past the
+        ``depth`` variables around the occurrence, and each parameter,
+        innermost first, is replaced by its value, weakened past the
+        parameters still inside it.
+
+        Parameters
+        ----------
+        pattern : _Inst
+            The instantiation.
+        body : Local
+            The body's value.
+        bindings : dict[str, Local]
+            The bindings, which fix every variable of the values.
+
+        Returns
+        -------
+        Computation
+            The instantiated term.
+        """
+        operations, sort = self.syntax_sort(body.type)
+        count = len(pattern.values)
+        steps: list[Callable[[Value], Computation]] = []
+        if pattern.depth:
+            steps.append(
+                lambda term: self.operation(
+                    operations.op(sort, "shift"),
+                    term,
+                    _int(count),
+                    _int(pattern.depth),
+                )
+            )
+        for position in reversed(range(count)):
+            value = self.instantiate(pattern.values[position], bindings)
+            value_type, value_sort = self.parameter_sort(pattern.parameters[position])
+
+            def substituted(
+                term: Value,
+                value: Value = value,
+                value_type: TypeExpr = value_type,
+                value_sort: str = value_sort,
+                inside: int = position,
+            ) -> Computation:
+                """Replace the innermost parameter by its weakened value.
+
+                Parameters
+                ----------
+                term : Value
+                    The term so far.
+                value : Value
+                    The parameter's value.
+                value_type : TypeExpr
+                    The value's type.
+                value_sort : str
+                    The value's sort.
+                inside : int
+                    The parameters still inside the value's context.
+
+                Returns
+                -------
+                Computation
+                    The substitution.
+                """
+                return self.bind(
+                    "weakened",
+                    value_type,
+                    self.operation(
+                        operations.op(value_sort, "shift"),
+                        value,
+                        _int(0),
+                        _int(inside),
+                    ),
+                    lambda weakened: self.operation(
+                        operations.op(sort, "instantiate", value_sort),
+                        term,
+                        Var(local=weakened),
+                    ),
+                )
+
+            steps.append(substituted)
+
+        def run(position: int, term: Value) -> Computation:
+            """Run the steps from one position on.
+
+            Parameters
+            ----------
+            position : int
+                The next step.
+            term : Value
+                The term so far.
+
+            Returns
+            -------
+            Computation
+                The remaining steps.
+            """
+            if position == len(steps):
+                return Return(value=term)
+            return self.bind(
+                "instantiating",
+                body.type,
+                steps[position](term),
+                lambda next_: run(position + 1, Var(local=next_)),
+            )
+
+        return run(0, Var(local=body))
+
+    def computed(
+        self,
+        pattern: Pattern,
+        bindings: dict[str, Local],
+        then: Callable[[dict[str, Local]], Computation],
+    ) -> Computation:
+        """Bind the value of every instantiation in a pattern, then continue.
+
+        Parameters
+        ----------
+        pattern : Pattern
+            A pattern whose variables the bindings fix.
+        bindings : dict[str, Local]
+            The bindings.
+        then : Callable[[dict[str, Local]], Computation]
+            What to run with the instantiations bound.
+
+        Returns
+        -------
+        Computation
+            The computations, innermost the continuation.
+        """
+        pending: list[_Inst] = []
+
+        def collect(node: Pattern) -> None:
+            """Collect the instantiations of a pattern, innermost first.
+
+            Parameters
+            ----------
+            node : Pattern
+                The pattern.
+            """
+            if isinstance(node, _Inst):
+                for value in node.values:
+                    collect(value)
+                if node.key not in {item.key for item in pending}:
+                    pending.append(node)
+            elif isinstance(node, _App):
+                for argument in node.args:
+                    collect(argument)
+
+        collect(pattern)
+
+        def step(position: int, current: dict[str, Local]) -> Computation:
+            """Bind the instantiations from one position on.
+
+            Parameters
+            ----------
+            position : int
+                The next instantiation.
+            current : dict[str, Local]
+                The bindings so far.
+
+            Returns
+            -------
+            Computation
+                The remaining bindings, innermost the continuation.
+            """
+            if position == len(pending):
+                return then(current)
+            node = pending[position]
+            if node.key in current:
+                return step(position + 1, current)
+            body = current[node.variable]
+            return self.bind(
+                "instantiated",
+                body.type,
+                self.instantiation(node, body, current),
+                lambda local: step(position + 1, {**current, node.key: local}),
+            )
+
+        return step(0, bindings)
+
+    def match_instantiation(
+        self,
+        value: Local,
+        pattern: _Inst,
+        bindings: dict[str, Local],
+        result: TypeExpr,
+        continue_with: _Continuation,
+        failure: Callable[[], Computation],
+        *path: str | int,
+    ) -> Computation:
+        """Match a value against an instantiation.
+
+        A first occurrence of the variable at distinct variables bound
+        around it is a higher-order pattern in the sense of
+        [Miller (1991)](https://doi.org/10.1093/logcom/1.4.497): its body
+        is the value with those variables abstracted, and the value
+        matches only when no other variable bound around it occurs, so
+        the body is the unique solution. Otherwise every input is bound
+        by an earlier premise, as the presentation's validation requires,
+        and the value is compared with the computed instantiation.
+
+        Parameters
+        ----------
+        value : Local
+            The value matched.
+        pattern : _Inst
+            The instantiation.
+        bindings : dict[str, Local]
+            The variables bound so far.
+        result : TypeExpr
+            The type the continuation produces.
+        continue_with : _Continuation
+            What to run once the pattern matches.
+        failure : Callable[[], Computation]
+            What to run when it does not.
+        *path : str | int
+            The match's path.
+
+        Returns
+        -------
+        Computation
+            The match.
+        """
+        del path
+        indices = _miller_indices(pattern)
+        if pattern.variable not in bindings and indices is not None:
+            return self.abstracted(
+                value,
+                pattern,
+                indices,
+                failure,
+                lambda body: continue_with({**bindings, pattern.variable: body}),
+            )
+        return self.computed(
+            pattern,
+            bindings,
+            lambda current: self.bind(
+                "same",
+                BOOL,
+                self.same_term(
+                    Var(local=current[pattern.key]), Var(local=value), value.type
+                ),
+                lambda same: If(
+                    condition=Var(local=same),
+                    then=continue_with(bindings),
+                    otherwise=failure(),
+                ),
+            ),
+        )
+
+    def abstracted(
+        self,
+        value: Local,
+        pattern: _Inst,
+        indices: tuple[int, ...],
+        failure: Callable[[], Computation],
+        then: Callable[[Local], Computation],
+    ) -> Computation:
+        """Abstract a value over the variables a higher-order pattern names.
+
+        The value's variables outside the ``depth`` bound around it are
+        first lifted past the body's parameters; then each bound
+        variable, innermost first, is replaced by the parameter it is,
+        or, when it is none, removed after checking it does not occur.
+
+        Parameters
+        ----------
+        value : Local
+            The value, in the context of the item and the variables bound
+            around the occurrence.
+        pattern : _Inst
+            The instantiation.
+        indices : tuple of int
+            The index of each value's variable, outermost first.
+        failure : Callable[[], Computation]
+            What to run when a variable that is no parameter occurs.
+        then : Callable[[Local], Computation]
+            What to run with the body.
+
+        Returns
+        -------
+        Computation
+            The abstraction.
+        """
+        operations, sort = self.syntax_sort(value.type)
+        count, depth = len(indices), pattern.depth
+
+        def remove(bound: int, term: Local) -> Computation:
+            """Remove the bound variables from one on, innermost first.
+
+            Parameters
+            ----------
+            bound : int
+                The variable at index zero of ``term``.
+            term : Local
+                The term so far.
+
+            Returns
+            -------
+            Computation
+                The remaining removals, innermost the continuation.
+            """
+            if bound == depth:
+                return then(term)
+            if bound in indices:
+                position = indices.index(bound)
+                label = pattern.parameters[position]
+                _type, variable_sort = self.parameter_sort(label)
+                replacement = self.constructor(
+                    label, (_int(depth - 1 - bound + count - 1 - position),)
+                )
+                return self.bind(
+                    "abstracting",
+                    value.type,
+                    self.operation(
+                        operations.op(sort, "instantiate", variable_sort),
+                        Var(local=term),
+                        replacement,
+                    ),
+                    lambda next_: remove(bound + 1, next_),
+                )
+            return self.bind(
+                "occurs",
+                BOOL,
+                self.operation(operations.op(sort, "occurs"), Var(local=term), _int(0)),
+                lambda occurs: If(
+                    condition=Var(local=occurs),
+                    then=failure(),
+                    otherwise=self.bind(
+                        "strengthened",
+                        value.type,
+                        self.operation(
+                            operations.op(sort, "shift"),
+                            Var(local=term),
+                            _int(1),
+                            _int(-1),
+                        ),
+                        lambda next_: remove(bound + 1, next_),
+                    ),
+                ),
+            )
+
+        if not count:
+            return remove(0, value)
+        return self.bind(
+            "lifted",
+            value.type,
+            self.operation(
+                operations.op(sort, "shift"),
+                Var(local=value),
+                _int(depth),
+                _int(count),
+            ),
+            lambda lifted: remove(0, lifted),
         )
 
     def term_path(self, purpose: str, type_: TypeExpr) -> tuple[str | int, ...]:
@@ -6384,6 +6921,37 @@ class _Context:
             The rule.
         bindings : dict[str, Local]
             The complete bindings.
+        then : Callable[[Value], Computation]
+            What to run with the conclusion once its weight is added.
+
+        Returns
+        -------
+        Computation
+            The weighted conclusion.
+        """
+        return self.computed(
+            rule.conclusion,
+            bindings,
+            lambda computed: self.concluded(index, rule, computed, then),
+        )
+
+    def concluded(
+        self,
+        index: int,
+        rule: _Rule,
+        bindings: dict[str, Local],
+        then: Callable[[Value], Computation],
+    ) -> Computation:
+        """Build a rule's conclusion once its instantiations are bound.
+
+        Parameters
+        ----------
+        index : int
+            The rule's index.
+        rule : _Rule
+            The rule.
+        bindings : dict[str, Local]
+            The bindings, with every instantiation of the conclusion.
         then : Callable[[Value], Computation]
             What to run with the conclusion once its weight is added.
 

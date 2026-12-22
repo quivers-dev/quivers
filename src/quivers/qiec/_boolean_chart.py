@@ -41,6 +41,7 @@ from quivers.qiec.types import (
     INT,
     STRING,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexVariable,
     TypeApplication,
@@ -292,6 +293,8 @@ def validate_boolean_chart(
                     f"indexed Boolean chart changes the slots of {term.name!r}"
                 )
             terms.extend(term.arguments)
+        elif isinstance(term, IndexInstantiation):
+            terms.extend((term.body, *term.values))
         elif isinstance(term, IndexLiteral) and isinstance(term.value, str):
             if fields(term.value):
                 raise KernelError(

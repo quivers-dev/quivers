@@ -73,6 +73,7 @@ from quivers._values import OPAQUE_BY_IDENTITY, OPAQUE_BY_VALUE
 from quivers.qiec._models import QiecModel
 from quivers.qiec.types import (
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexProduct,
     IndexSum,
@@ -1564,9 +1565,10 @@ class StructuralQuotient:
 def item_pattern(arguments: Sequence[IndexTerm]) -> TermPattern:
     """The pattern of a judgment's arguments, rooted at `ITEM_ROOT`.
 
-    A sum or a product of naturals is a position, which no law rewrites;
-    it stands for a variable of its own here, and the caller matches it
-    syntactically against the member.
+    A sum or a product of naturals is a position, which no law rewrites,
+    and an instantiation of a term of a syntax is computed by substitution
+    from its variables; each stands for a variable of its own here, and
+    the caller matches it against the member.
 
     Parameters
     ----------
@@ -1578,14 +1580,37 @@ def item_pattern(arguments: Sequence[IndexTerm]) -> TermPattern:
     TermPattern
         ``(ITEM_ROOT, *patterns)``.
     """
+
+    def pattern(term: IndexTerm, path: str) -> TermPattern:
+        """The pattern of one argument at a path of the judgment.
+
+        Parameters
+        ----------
+        term : IndexTerm
+            The argument or a subterm of it.
+        path : str
+            Its position, which names the variable it may stand for.
+
+        Returns
+        -------
+        TermPattern
+            Its pattern.
+        """
+        if isinstance(term, IndexSum | IndexProduct | IndexInstantiation):
+            return Hole(name=f"#{path}")
+        if isinstance(term, IndexConstructor) and term.arguments:
+            return (
+                term.name,
+                *(
+                    pattern(argument, f"{path}.{position}")
+                    for position, argument in enumerate(term.arguments)
+                ),
+            )
+        return ground_pattern(term)
+
     return (
         ITEM_ROOT,
-        *(
-            Hole(name=f"#{index}")
-            if isinstance(term, IndexSum | IndexProduct)
-            else ground_pattern(term)
-            for index, term in enumerate(arguments)
-        ),
+        *(pattern(term, str(index)) for index, term in enumerate(arguments)),
     )
 
 

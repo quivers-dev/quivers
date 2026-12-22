@@ -387,6 +387,8 @@ if TYPE_CHECKING:
         ObjectSlash,
         ObjectSpine,
         ObjectFeatures,
+        ObjectInstantiation,
+        ObjectScope,
         ObjectText,
     )
     from quivers.dsl.ast_nodes.lexical import (
@@ -883,6 +885,8 @@ __all__ += [
     "ObjectSequence",
     "ObjectSpine",
     "ObjectFeatures",
+    "ObjectInstantiation",
+    "ObjectScope",
     "ObjectText",
     "AtomFeature",
     "AtomImage",

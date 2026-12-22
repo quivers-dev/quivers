@@ -11,6 +11,7 @@ import didactic.api as dx
 import torch
 import torch.nn as nn
 
+from quivers._values import HeldValue
 from quivers.core.algebras import BOOLEAN
 from quivers.dsl.ast_nodes import (
     DeductionDecl,
@@ -84,6 +85,7 @@ from quivers.dsl.compiler._prelude import CompileError
 from quivers.dsl.compiler.programs import _ProgramsMixin
 from quivers.stochastic.agenda import (
     Bindings,
+    Computed,
     DeductionSystem,
     InferenceRule,
     Item,
@@ -629,9 +631,79 @@ def _pattern_wildcards(pattern: LexiconPattern | str | int) -> set[str]:
     """
     if isinstance(pattern, Wildcard):
         return {pattern.name}
+    if isinstance(pattern, Computed):
+        return {*pattern.names, *pattern.binds}
     if isinstance(pattern, tuple):
         return {name for part in pattern for name in _pattern_wildcards(part)}
     return set()
+
+
+def _deferred_premises(
+    premises: tuple[Pattern, ...],
+) -> tuple[tuple[Pattern, ...], Callable[[Bindings], bool] | None]:
+    """Premises whose computed positions are bound, and the check they owe.
+
+    The agenda matches each premise on its own and joins the matches, so
+    a premise cannot compute an instantiation from variables another
+    premise binds. Such a position binds a wildcard of its own instead,
+    and the firing checks that the wildcard holds what the complete
+    bindings compute.
+
+    Parameters
+    ----------
+    premises : tuple of Pattern
+        The rule's premise patterns.
+
+    Returns
+    -------
+    tuple of tuple of Pattern and Callable or None
+        The premises, and the side condition of the checks, ``None`` when
+        no premise has an instantiation that is no higher-order pattern.
+    """
+    owed: dict[str, Computed] = {}
+
+    def rewrite(pattern: Pattern | HeldValue) -> Pattern | HeldValue:
+        """Replace the computed positions of one pattern.
+
+        Parameters
+        ----------
+        pattern : Pattern | HeldValue
+            A pattern or a part of one.
+
+        Returns
+        -------
+        Pattern | HeldValue
+            The part with each computed position that cannot solve for
+            its variables a wildcard.
+        """
+        if isinstance(pattern, Computed) and pattern.solve is None:
+            owed[pattern.key] = pattern
+            return Wildcard(name=pattern.key)
+        if isinstance(pattern, tuple):
+            return tuple(rewrite(part) for part in pattern)
+        return pattern
+
+    rewritten = tuple(rewrite(premise) for premise in premises)
+    if not owed:
+        return premises, None
+    checks = tuple(owed.values())
+
+    def holds(bindings: Bindings) -> bool:
+        """Whether every deferred instantiation holds its computed value.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            The firing's bindings.
+
+        Returns
+        -------
+        bool
+            Whether each wildcard equals what its instantiation computes.
+        """
+        return all(bindings[check.key] == check.compute(bindings) for check in checks)
+
+    return cast(tuple[Pattern, ...], rewritten), holds
 
 
 def _make_rule_weight_fn(
@@ -1658,9 +1730,11 @@ class _DeductionsMixin:
                 line=sr.line,
                 col=sr.col,
             )
-            premises = tuple(
-                presented.chart_pattern(premise.judgment)
-                for premise in presented_rule.rule.premises
+            premises, deferred = _deferred_premises(
+                tuple(
+                    presented.chart_pattern(premise.judgment)
+                    for premise in presented_rule.rule.premises
+                )
             )
             conclusion = presented.chart_pattern(presented_rule.rule.conclusion)
             is_learnable = get_option_flag(sr.options, "learnable")
@@ -1812,6 +1886,7 @@ class _DeductionsMixin:
                     conclusion=conclusion,
                     weight_fn=weight_fn,
                     side_condition=_conjunction(
+                        deferred,
                         _term_premises(presented, presented_rule),
                         (
                             generated.exclusion(sr.name, premises)

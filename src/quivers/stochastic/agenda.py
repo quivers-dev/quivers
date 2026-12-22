@@ -103,6 +103,48 @@ def make_wildcard(name: str) -> Wildcard:
     return Wildcard(name=name)
 
 
+class Computed(dx.Model):
+    """A pattern position whose value is computed from bound wildcards.
+
+    In a conclusion the position holds ``compute(bindings)``. In a premise
+    with a ``solve``, matching a value binds the wildcards ``solve`` reads
+    off it, and a value it rejects fails the match: the inverse of
+    ``compute`` where that inverse is unique, as abstraction is for a
+    higher-order pattern in the sense of
+    [Miller (1991)](https://doi.org/10.1093/logcom/1.4.497). In a premise
+    without one, every wildcard it reads must already be bound, and the
+    value must equal what it computes.
+
+    Parameters
+    ----------
+    key : str
+        A name no wildcard has, which stands for the position in a
+        structural quotient's patterns.
+    names : tuple of str
+        The wildcards ``compute`` reads.
+    compute : Callable
+        ``bindings -> value``.
+    binds : tuple of str
+        The wildcards ``solve`` binds.
+    solve : Callable or None
+        ``value -> bindings``, or ``None`` when the value does not
+        determine the wildcards.
+    """
+
+    key: str
+    names: tuple[str, ...]
+    compute: Callable[[dict[str, HeldValue]], HeldValue] = dx.field(
+        opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+    binds: tuple[str, ...] = ()
+    solve: Callable[[HeldValue], dict[str, HeldValue] | None] | None = dx.field(
+        default=None, opaque=True, extras=OPAQUE_BY_IDENTITY
+    )
+
+    def __repr__(self) -> str:
+        return f"_{self.key}"
+
+
 Pattern = tuple[Any, ...] | Wildcard
 """A pattern is an item-shaped tuple with optional `Wildcard` positions,
 or a `Wildcard` matching the whole item. A tuple pattern matches an item
@@ -203,6 +245,8 @@ def _wildcard_names(pattern: HeldValue) -> set[str]:
     """
     if isinstance(pattern, Wildcard):
         return {pattern.name}
+    if isinstance(pattern, Computed):
+        return {*pattern.names, *pattern.binds}
     if isinstance(pattern, tuple):
         return set().union(*map(_wildcard_names, pattern))
     return set()
@@ -241,6 +285,8 @@ def instantiate(pattern: Pattern, bindings: Bindings) -> Item:
     for p in pattern:
         if isinstance(p, Wildcard):
             out.append(bindings[p.name])
+        elif isinstance(p, Computed):
+            out.append(p.compute(bindings))
         elif isinstance(p, tuple):
             out.append(instantiate(p, bindings))
         else:
@@ -295,6 +341,11 @@ def match(
                 out[p.name] = v
             elif out[p.name] != v:
                 return None
+        elif isinstance(p, Computed):
+            computed = _match_computed(p, v, out)
+            if computed is None:
+                return None
+            out = computed
         elif isinstance(p, tuple) and isinstance(v, tuple):
             sub = match(p, v, out)
             if sub is None:
@@ -303,6 +354,51 @@ def match(
         elif p != v:
             return None
     return out
+
+
+def _match_computed(
+    pattern: Computed, value: HeldValue, bindings: Bindings
+) -> Bindings | None:
+    """Match a value against a computed position.
+
+    Parameters
+    ----------
+    pattern : Computed
+        The position.
+    value : HeldValue
+        The value.
+    bindings : Bindings
+        The bindings so far.
+
+    Returns
+    -------
+    Bindings or None
+        The bindings extended by what ``solve`` reads off the value, or
+        unchanged when the value equals what the bound wildcards compute;
+        ``None`` when the value does not match.
+
+    Raises
+    ------
+    ValueError
+        If the position cannot be solved and reads an unbound wildcard,
+        which compiling a premise excludes.
+    """
+    if pattern.solve is not None:
+        solved = pattern.solve(value)
+        if solved is None:
+            return None
+        out = dict(bindings)
+        for name, found in solved.items():
+            if name in out and out[name] != found:
+                return None
+            out[name] = found
+        return out
+    if any(name not in bindings for name in pattern.names):
+        raise ValueError(
+            f"the computed position {pattern.key!r} reads a wildcard no "
+            "earlier position binds"
+        )
+    return bindings if pattern.compute(bindings) == value else None
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +454,8 @@ def _ground(pattern: Pattern | Term, bindings: Bindings) -> bool:
     """
     if isinstance(pattern, Wildcard):
         return pattern.name in bindings
+    if isinstance(pattern, Computed):
+        return all(name in bindings for name in pattern.names)
     if isinstance(pattern, tuple):
         return all(_ground(element, bindings) for element in pattern)
     return True
@@ -2003,6 +2101,8 @@ def _hole_pattern(pattern: Pattern) -> TermPattern:
     """
     if isinstance(pattern, Wildcard):
         return Hole(name=pattern.name)
+    if isinstance(pattern, Computed):
+        return Hole(name=pattern.key)
     if isinstance(pattern, tuple):
         return tuple(_hole_pattern(item) for item in pattern)
     return pattern
@@ -2023,6 +2123,8 @@ def _pattern_variables(pattern: Pattern) -> list[str]:
     """
     if isinstance(pattern, Wildcard):
         return [pattern.name]
+    if isinstance(pattern, Computed):
+        return list(pattern.binds)
     found: list[str] = []
     if isinstance(pattern, tuple):
         for element in pattern:
@@ -3335,6 +3437,7 @@ __all__ = [
     "ReportsWork",
     "Item",
     "Wildcard",
+    "Computed",
     "make_wildcard",
     "Pattern",
     "Bindings",

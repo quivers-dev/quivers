@@ -165,10 +165,19 @@ class DeductionDataConstructor(dx.Model):
     fields
         The key of each field's type in order: ``"Int"``, or the key of
         another data type of the same deduction.
+    binds
+        For a constructor of a syntax, per field, the keys of the types of
+        the variables the field binds, outermost first; empty for a field
+        that binds none, and empty throughout for a declared family.
+    variable
+        Whether its terms are the variables of its type: one ``Int``
+        field, a de Bruijn index.
     """
 
     name: str
     fields: tuple[str, ...] = ()
+    binds: tuple[tuple[str, ...], ...] = ()
+    variable: bool = False
 
 
 class DeductionDataType(dx.Model):
@@ -188,11 +197,28 @@ class DeductionDataType(dx.Model):
     constructors
         The family's constructors in declaration order, with their field
         types after substituting the type's arguments.
+    syntax
+        Whether the type is an object sort of a term syntax, whose terms
+        are de Bruijn terms that a rule may bind in scopes and instantiate.
     """
 
     key: str
     type: QiecTypeExpr
     constructors: tuple[DeductionDataConstructor, ...] = ()
+    syntax: bool = False
+
+    def variable(self) -> DeductionDataConstructor | None:
+        """The type's variable constructor.
+
+        Returns
+        -------
+        DeductionDataConstructor or None
+            The constructor whose terms are variables, if the type has one.
+        """
+        return next(
+            (constructor for constructor in self.constructors if constructor.variable),
+            None,
+        )
 
     def label(self, constructor: str) -> str:
         """Name one of the type's constructors in the deduction's term sort.

@@ -30,7 +30,9 @@ from quivers.dsl.ast_nodes import (
     IntSlot,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectInstantiation,
     ObjectProduct,
+    ObjectScope,
     ObjectSlash,
     SequentRule,
     TypeName,
@@ -187,6 +189,13 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
         expr : ObjectExpr
             The pattern.
         """
+        if isinstance(expr, ObjectScope):
+            register(expr.body)
+            return
+        if isinstance(expr, ObjectInstantiation):
+            for value in expr.values:
+                register(value)
+            return
         symbol = pattern_symbol(expr)
         if symbol is None:
             return
@@ -219,6 +228,13 @@ def position_slots(decl: DeductionDecl) -> PositionSlots:
                 expr : ObjectExpr
                     The pattern.
                 """
+                if isinstance(expr, ObjectScope):
+                    walk(expr.body)
+                    return
+                if isinstance(expr, ObjectInstantiation):
+                    for value in expr.values:
+                        walk(value)
+                    return
                 symbol = pattern_symbol(expr)
                 if symbol is None:
                     return

@@ -140,8 +140,10 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
     Returns
     -------
     str
-        The digest of the sort, the arity, and the positions of any
-        natural-number fields and of any string fields.
+        The digest of the sort, the arity, the positions of any
+        natural-number fields and of any string fields, and, for a sort
+        with binders, how many variables each argument binds and whether
+        the constructor's terms are variables.
 
     Raises
     ------
@@ -155,6 +157,9 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
         layout.append([index for index, field in enumerate(fields) if field == NAT])
     if sort.text_fields:
         layout.append([index for index, field in enumerate(fields) if field == TEXT])
+    if sort.binding_fields or sort.variable_constructors:
+        layout.append(list(sort.binds(name)))
+        layout.append(sort.is_variable(name))
     return tagged_digest("interface-index-constructor-shape", layout)
 
 

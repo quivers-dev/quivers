@@ -484,3 +484,43 @@ deduction signature Sequents
           (qiec_static_argument
             (qiec_type_name
               (identifier))))))))
+
+==================
+Deduction rules matching strings
+==================
+
+deduction signature Named
+    atoms need, done
+    constructor named : String * Item -> Item
+    rule truth : need(named("x", A)) |- done(named("x", A))
+
+---
+
+(source_file
+  (deduction_signature_decl
+    (identifier)
+    (deduction_atoms
+      (identifier)
+      (identifier))
+    (deduction_item_constructor
+      (identifier)
+      (deduction_item_slot
+        (qiec_type_name
+          (identifier)))
+      (deduction_item_slot))
+    (deduction_rule
+      (identifier)
+      (object_effect_apply
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (string)
+          (object_atom
+            (identifier))))
+      (object_effect_apply
+        (identifier)
+        (object_effect_apply
+          (identifier)
+          (string)
+          (object_atom
+            (identifier)))))))

@@ -63,7 +63,7 @@ from quivers.dsl.ast_nodes import (
     ObjectSlash,
 )
 from quivers.dsl.parser._helpers import _required_field, _required_text
-from quivers.dsl.ast_nodes.objects import ObjectFeatures, ObjectText
+from quivers.dsl.ast_nodes.objects import ObjectFeatures, ObjectScope, ObjectText
 from quivers.dsl.parser._registry import ParseError, _Tree
 from quivers.dsl.parser.names import split_member_path
 from quivers.qiec.names import quoted_member_name, unquote_member
@@ -154,6 +154,16 @@ def _walk_type(t: _Tree, vid: str) -> ObjectExpr:
         return ObjectFeatures(
             atom=t.text(atom_vid),
             features=tuple(_walk_type(t, fv) for fv in t.fields(vid, "features")),
+            line=line,
+            col=col,
+        )
+    if k == "object_scope":
+        body_vid = t.field(vid, "body")
+        if body_vid is None:
+            raise ParseError(f"object_scope missing body at {vid}")
+        return ObjectScope(
+            names=tuple(t.text(name) for name in t.fields(vid, "names")),
+            body=_walk_type(t, body_vid),
             line=line,
             col=col,
         )

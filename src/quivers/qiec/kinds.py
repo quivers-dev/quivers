@@ -189,6 +189,17 @@ class UserIndexSort(QiecModel):
         Strictly increasing pairs of zero-based constructor and argument
         indices for string fields, disjoint from `nat_fields`. Other fields
         recurse at this sort.
+    binding_fields : tuple[tuple[int, int, int], ...]
+        Strictly increasing triples of a constructor, one of its recursive
+        arguments, and how many variables that argument binds: the
+        argument is a body in the scope extended by that many variables,
+        the last innermost, with variables numbered from the innermost
+        (de Bruijn indices).
+    variable_constructors : tuple[int, ...]
+        Strictly increasing indices of the constructors whose terms are
+        variables: each takes one natural-number field, the variable's de
+        Bruijn index. Substitution replaces these terms and renumbers
+        them; every other constructor it rebuilds.
     tag : Literal["user"]
         Discriminator for the index-sort union.
     """
@@ -200,6 +211,12 @@ class UserIndexSort(QiecModel):
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     text_fields: tuple[tuple[int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    binding_fields: tuple[tuple[int, int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
+    variable_constructors: tuple[int, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
     tag: Literal["user"] = "user"
@@ -241,6 +258,81 @@ class UserIndexSort(QiecModel):
                     raise ValueError(f"{label} field outside index constructor layout")
         if set(self.nat_fields) & set(self.text_fields):
             raise ValueError("a field cannot be both a Nat and a text field")
+        if tuple(sorted(set(self.binding_fields))) != self.binding_fields:
+            raise ValueError("binding fields must be distinct and in constructor order")
+        data = set(self.nat_fields) | set(self.text_fields)
+        for constructor, argument, count in self.binding_fields:
+            if not (
+                0 <= constructor < len(self.constructors)
+                and 0 <= argument < self.arities[constructor]
+            ):
+                raise ValueError("binding field outside index constructor layout")
+            if (constructor, argument) in data or count < 1:
+                raise ValueError(
+                    "a binding field is a recursive field binding at least one variable"
+                )
+        if len({field[:2] for field in self.binding_fields}) != len(
+            self.binding_fields
+        ):
+            raise ValueError("a field binds variables once")
+        if tuple(sorted(set(self.variable_constructors))) != self.variable_constructors:
+            raise ValueError("variable constructors must be distinct and in order")
+        for constructor in self.variable_constructors:
+            if not (
+                0 <= constructor < len(self.constructors)
+                and self.arities[constructor] == 1
+                and (constructor, 0) in self.nat_fields
+            ):
+                raise ValueError(
+                    "a variable constructor takes one natural-number field, its index"
+                )
+
+    def binds(self, name: str) -> tuple[int, ...]:
+        """How many variables each argument of a constructor binds.
+
+        Parameters
+        ----------
+        name : str
+            The constructor name.
+
+        Returns
+        -------
+        tuple[int, ...]
+            One count per argument, zero for an argument that binds none.
+
+        Raises
+        ------
+        ValueError
+            If the sort has no such constructor.
+        """
+        arity = self.constructor_arity(name)
+        constructor = self.constructors.index(name)
+        counts = [0] * arity
+        for owner, argument, count in self.binding_fields:
+            if owner == constructor:
+                counts[argument] = count
+        return tuple(counts)
+
+    def is_variable(self, name: str) -> bool:
+        """Whether a constructor's terms are variables.
+
+        Parameters
+        ----------
+        name : str
+            The constructor name.
+
+        Returns
+        -------
+        bool
+            Whether it is one of `variable_constructors`.
+
+        Raises
+        ------
+        ValueError
+            If the sort has no such constructor.
+        """
+        self.constructor_arity(name)
+        return self.constructors.index(name) in self.variable_constructors
 
     def constructor_arity(self, name: str) -> int:
         """The number of arguments one constructor takes.

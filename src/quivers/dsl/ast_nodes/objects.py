@@ -135,6 +135,43 @@ class ObjectText(ObjectExpr):
     kind: Literal["object_text"] = "object_text"
 
 
+class ObjectScope(ObjectExpr):
+    """A scope ``x y. body``: an argument of a constructor that binds variables.
+
+    It is written where a constructor of a syntax binds variables in an
+    argument, as in ``All(x. A[x])``, and names those variables in the
+    body, innermost last. Typing records the label of each bound
+    variable's variable constructor in ``variables``.
+    """
+
+    names: tuple[str, ...]
+    body: ObjectExpr
+    variables: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_scope"] = "object_scope"
+
+
+class ObjectInstantiation(ObjectExpr):
+    """A pattern variable instantiated at terms, ``A[t]``, read at a syntax sort.
+
+    The variable holds the body of a scope, a term with one free variable
+    per value; the instantiation replaces them by the values, outermost
+    first, avoiding capture. Typing reads ``A[t]`` this way at a position
+    that holds a term of a syntax, where it is written as features, and
+    a variable a scope encloses as the instantiation at no values, and
+    records in ``parameters`` the label of the variable constructor of each
+    value's type.
+    """
+
+    variable: str
+    values: tuple[ObjectExpr, ...] = ()
+    parameters: tuple[str, ...] = ()
+    line: int = 0
+    col: int = 0
+    kind: Literal["object_instantiation"] = "object_instantiation"
+
+
 class ObjectFeatures(ObjectExpr):
     """An atom at feature values, ``NP[sg]`` or ``NP[n]``, in a refined deduction.
 

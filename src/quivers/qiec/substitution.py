@@ -105,9 +105,11 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexInstantiation,
     IndexProduct,
     IndexSum,
     add_indices,
+    instantiate_indices,
     multiply_indices,
     IndexTerm,
     IndexVariable,
@@ -312,6 +314,14 @@ def substitute_index(term: IndexTerm, substitution: StaticSubstitution) -> Index
                 substitute_index(arg, substitution) for arg in term.arguments
             ),
             sort=term.sort,
+        )
+    if isinstance(term, IndexInstantiation):
+        return instantiate_indices(
+            substitute_index(term.body, substitution),
+            tuple(substitute_index(value, substitution) for value in term.values),
+            term.parameters,
+            term.depth,
+            term.sort,
         )
     if isinstance(term, ShapeIndex):
         return ShapeIndex(

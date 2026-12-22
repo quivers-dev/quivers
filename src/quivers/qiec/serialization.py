@@ -418,6 +418,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexInstantiation,
     IndexProduct,
     IndexSum,
     IndexLiteral,
@@ -627,6 +628,7 @@ _NODE_CLASSES = (
     AxisExtent,
     AbstractAxisExtent,
     IndexConstructor,
+    IndexInstantiation,
     IndexSum,
     IndexProduct,
     ShapeIndex,
@@ -943,7 +945,9 @@ _NODES: dict[str, type[dx.Model]] = {
 
 
 _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
-    UserIndexSort: frozenset({"nat_fields", "text_fields"}),
+    UserIndexSort: frozenset(
+        {"nat_fields", "text_fields", "binding_fields", "variable_constructors"}
+    ),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),
     RulePresentation: frozenset({"laws"}),

@@ -71,6 +71,7 @@ if TYPE_CHECKING:
         Pattern,
         PriorityQueueAgenda,
         Wildcard,
+        Computed,
         astar_agenda,
         cky_agenda,
         depth_first_agenda,
@@ -458,6 +459,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "InsideAlgorithm": "quivers.stochastic.inside",
     "Item": "quivers.stochastic.agenda",
     "Wildcard": "quivers.stochastic.agenda",
+    "Computed": "quivers.stochastic.agenda",
     "make_wildcard": "quivers.stochastic.agenda",
     "Pattern": "quivers.stochastic.agenda",
     "Bindings": "quivers.stochastic.agenda",
@@ -776,6 +778,7 @@ __all__ = [
     # agenda
     "Item",
     "Wildcard",
+    "Computed",
     "make_wildcard",
     "Pattern",
     "Bindings",

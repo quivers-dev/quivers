@@ -1607,6 +1607,21 @@ class _Chart:
             Computation
                 The chart with the conclusion added.
             """
+            return c.computed(rule.conclusion, bindings, concluded)
+
+        def concluded(bindings: dict[str, Local]) -> Computation:
+            """Add the conclusion once its instantiations are computed.
+
+            Parameters
+            ----------
+            bindings : dict[str, Local]
+                The pattern variables and the conclusion's instantiations.
+
+            Returns
+            -------
+            Computation
+                The chart with the conclusion added.
+            """
             conclusion = c.instantiate(rule.conclusion, bindings)
 
             def weighted(weight: Value) -> Computation:

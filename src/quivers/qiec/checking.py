@@ -217,6 +217,7 @@ from quivers.qiec.types import (
     EqualityType,
     FunctionType,
     IndexConstructor,
+    IndexInstantiation,
     IndexProduct,
     IndexSum,
     IndexLiteral,
@@ -670,6 +671,10 @@ class KernelRegistry(QiecModel):
             for argument in term.arguments:
                 self._record_type_constructors(argument)
             return
+        if isinstance(term, IndexInstantiation):
+            for part in (term.body, *term.values):
+                self._record_type_constructors(part)
+            return
         if isinstance(term, ShapeIndex):
             for dimension in term.dimensions:
                 self._record_type_constructors(dimension)
@@ -717,6 +722,10 @@ class KernelRegistry(QiecModel):
         if isinstance(term, TypeApplication | IndexConstructor):
             for argument in term.arguments:
                 self._validate_effect_references(argument, additional)
+            return
+        if isinstance(term, IndexInstantiation):
+            for part in (term.body, *term.values):
+                self._validate_effect_references(part, additional)
             return
         if isinstance(term, FunctionType):
             self._validate_effect_references(term.parameter, additional)
@@ -1712,6 +1721,7 @@ def check_static(
                 IndexLiteral,
                 AbstractAxisExtent,
                 IndexConstructor,
+                IndexInstantiation,
                 IndexSum,
                 IndexProduct,
                 ShapeIndex,
@@ -1751,6 +1761,10 @@ def check_static(
     if isinstance(term, IndexConstructor):
         for argument in term.arguments:
             check_static(argument, scope)
+        return
+    if isinstance(term, IndexInstantiation):
+        for part in (term.body, *term.values):
+            check_static(part, scope)
         return
     if isinstance(term, ShapeIndex):
         index_sort(term)
@@ -1859,6 +1873,7 @@ def _check_binder_argument(
                 IndexLiteral,
                 AbstractAxisExtent,
                 IndexConstructor,
+                IndexInstantiation,
                 IndexSum,
                 IndexProduct,
                 ShapeIndex,
@@ -2072,6 +2087,12 @@ def _static_variable_identities(
             identity
             for argument in term.arguments
             for identity in _static_variable_identities(argument)
+        )
+    if isinstance(term, IndexInstantiation):
+        return tuple(
+            identity
+            for part in (term.body, *term.values)
+            for identity in _static_variable_identities(part)
         )
     if isinstance(term, FunctionType):
         return (

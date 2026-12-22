@@ -6,8 +6,9 @@ constructor into it, and a slot reads that family as it reads a declared
 one. These tests run a calculus over the formulas of a syntax that another
 module exports, as a package would, through certificate search, the
 closure of a chart, and the weighted chart; check that an item renders its
-term; and pin the two refusals, a sort with a binding constructor and a
-syntax that states equations, by their diagnostics.
+term; and pin the refusal of a syntax that states equations by its
+diagnostic. Slots over a syntax with binders are tested in
+``test_binder_slots``.
 """
 
 import pytest
@@ -160,31 +161,16 @@ def test_an_item_renders_its_term():
     )
 
 
-@pytest.mark.parametrize(
-    ("logic", "message"),
-    [
-        (
-            LOGIC.replace(
-                "        Name : data\n",
-                "        Name : data\n        Term : object\n",
-            ).replace(
-                "        Top : -> Formula\n",
-                "        Top : -> Formula\n        Every : (x : Term).Formula -> Formula\n",
-            ),
-            "slot 1 of item constructor 'hyp' has type logic:Propositional.Formula, "
-            "which a slot cannot hold: its constructor 'logic:Every' binds a variable",
-        ),
-        (
-            LOGIC + "    equations\n        swap : Conj(a, b) = Conj(b, a)\n",
-            "slot 1 of item constructor 'hyp' has type logic:Propositional.Formula, "
-            "which a slot cannot hold: syntax 'logic:Propositional' states equations",
-        ),
-    ],
-)
-def test_a_slot_refuses_terms_it_cannot_tell_apart(logic: str, message: str):
+def test_a_slot_refuses_terms_it_cannot_tell_apart():
+    """Equations make two spellings one term, which a slot's equality on
+    spellings cannot tell apart."""
+    logic = LOGIC + "    equations\n        swap : Conj(a, b) = Conj(b, a)\n"
     with pytest.raises(QiecDiagnosticError) as raised:
         _outcomes(SOURCE, logic)
-    assert message in str(raised.value)
+    assert (
+        "slot 1 of item constructor 'hyp' has type logic:Propositional.Formula, "
+        "which a slot cannot hold: syntax 'logic:Propositional' states equations"
+    ) in str(raised.value)
 
 
 def test_a_rule_names_only_what_the_import_exports():

@@ -41,6 +41,7 @@ from quivers.qiec.types import (
     INT,
     STRING,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
@@ -341,6 +342,10 @@ class DeductionTerms:
                     raise KernelError(
                         f"the variable {term.name!r} fills positions of two types"
                     )
+            elif isinstance(term, IndexInstantiation):
+                walk(term.body, expected)
+                for value, parameter in zip(term.values, term.parameters, strict=True):
+                    walk(value, self._parameter_type(parameter))
             elif isinstance(term, IndexConstructor):
                 for argument, field in zip(
                     term.arguments, self._known(term.name), strict=True
@@ -376,22 +381,60 @@ class DeductionTerms:
             raise KernelError(f"the deduction declares no term {label!r}")
         return self.fields(label)
 
+    def _parameter_type(self, label: str) -> TypeExpr:
+        """The type of the terms a variable constructor builds.
+
+        Parameters
+        ----------
+        label : str
+            The label of a variable constructor of a syntax.
+
+        Returns
+        -------
+        TypeExpr
+            Its data type.
+
+        Raises
+        ------
+        KernelError
+            If no data constructor has the label, or it is not a variable
+            constructor.
+        """
+        fields = self._known(label)
+        if label not in self.data or fields != (INT,):
+            raise KernelError(
+                f"the instantiation parameter {label!r} is not a variable of a syntax"
+            )
+        return self.types[label]
+
     def _check_term(self, term: IndexTerm, expected: TypeExpr) -> None:
         """Check one rule term against the type its position declares.
 
         Parameters
         ----------
         term : IndexTerm
-            A variable, a literal, or a constructor application.
+            A variable, a literal, a constructor application, or an
+            instantiation of a term of a syntax.
         expected : TypeExpr
             The position's type.
 
         Raises
         ------
         KernelError
-            If the term builds a value of another type.
+            If the term builds a value of another type, or instantiates a
+            term at a position that holds no term of a syntax.
         """
         if isinstance(term, IndexVariable):
+            return
+        if isinstance(term, IndexInstantiation):
+            if not self.is_term_type(expected) or expected == self.item_type:
+                raise KernelError(
+                    f"the instantiation {term!r} is written where a value of "
+                    "a syntax is not expected"
+                )
+            self._check_term(term.body, expected)
+            for value, parameter in zip(term.values, term.parameters, strict=True):
+                self._check_term(value, self._parameter_type(parameter))
             return
         if isinstance(term, IndexLiteral):
             if isinstance(term.value, int):
@@ -409,7 +452,7 @@ class DeductionTerms:
         elif isinstance(term, IndexConstructor):
             label, arguments = term.name, term.arguments
         else:
-            raise KernelError(f"the rule term {term!r} is not first-order")
+            raise KernelError(f"the rule term {term!r} is not a deduction term")
         fields = self._known(label)
         if self.types[label] != expected or len(fields) != len(arguments):
             raise KernelError(

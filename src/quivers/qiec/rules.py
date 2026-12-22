@@ -99,6 +99,7 @@ from quivers.qiec.types import (
     TypeConstructorRef,
     TypeExpr,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexProduct,
     IndexSum,
@@ -109,6 +110,7 @@ from quivers.qiec.types import (
     render_static,
 )
 from quivers.qiec.names import member_name
+from quivers.qiec import _ground_binding
 
 type Ground = int | str | tuple[Ground, ...]
 """A ground index value: a natural number, a nullary constructor of a
@@ -642,6 +644,13 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
         return _ground_literal(term)
     if isinstance(term, IndexConstructor):
         return (term.name, *(evaluate_index(item, binding) for item in term.arguments))
+    if isinstance(term, IndexInstantiation):
+        return _ground_binding.instantiate(
+            evaluate_index(term.body, binding),
+            tuple(evaluate_index(value, binding) for value in term.values),
+            term.depth,
+            term.sort,
+        )
     if isinstance(term, IndexSum | IndexProduct):
         parts = term.terms if isinstance(term, IndexSum) else term.factors
         values = []
@@ -736,6 +745,161 @@ def judgment_matches(
     return found
 
 
+type Pending = tuple[tuple[IndexTerm, Ground], ...]
+"""Instantiations a match left to check, each with the value it must equal."""
+
+
+def _deferrable(term: IndexTerm, binding: Binding) -> bool:
+    """Whether matching must wait for an instantiation's variables.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        A subterm of a pattern.
+    binding : Binding
+        The variables bound so far.
+
+    Returns
+    -------
+    bool
+        ``True`` for an instantiation that is no higher-order pattern
+        with an unbound variable: substitution computes it from its
+        variables, and only another position binds them.
+    """
+    if not isinstance(term, IndexInstantiation):
+        return False
+    parameters = miller_parameters(term)
+    if (
+        parameters is not None
+        and isinstance(term.body, IndexVariable)
+        and term.body.name not in binding
+    ):
+        return False
+    return any(variable.name not in binding for variable in _variables(term))
+
+
+def _match_deferring(
+    term: IndexTerm,
+    value: Ground,
+    binding: Binding,
+    pending: list[tuple[IndexTerm, Ground]],
+) -> bool:
+    """Match a term, setting aside the instantiations its variables do not fix yet.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The pattern.
+    value : Ground
+        The ground value.
+    binding : Binding
+        The variables bound so far; extended in place.
+    pending : list of tuple of IndexTerm and Ground
+        The instantiations set aside, extended in place.
+
+    Returns
+    -------
+    bool
+        Whether the match may succeed once the pending checks hold.
+    """
+    if _deferrable(term, binding):
+        pending.append((term, value))
+        return True
+    if isinstance(term, IndexConstructor):
+        if not isinstance(value, tuple) or len(value) != len(term.arguments) + 1:
+            return False
+        if value[0] != term.name:
+            return False
+        return all(
+            _match_deferring(item, part, binding, pending)
+            for item, part in zip(term.arguments, value[1:], strict=True)
+        )
+    return match_index(term, value, binding)
+
+
+def settle(pending: Pending, binding: Binding) -> Pending | None:
+    """Check the set-aside instantiations whose variables are now bound.
+
+    Parameters
+    ----------
+    pending : Pending
+        The instantiations set aside, with their values.
+    binding : Binding
+        The variables bound so far.
+
+    Returns
+    -------
+    Pending or None
+        The checks still waiting for variables, or ``None`` when one
+        fails.
+    """
+    waiting: list[tuple[IndexTerm, Ground]] = []
+    for term, value in pending:
+        if any(variable.name not in binding for variable in _variables(term)):
+            waiting.append((term, value))
+        elif evaluate_index(term, binding) != value:
+            return None
+    return tuple(waiting)
+
+
+def deferred_judgment_matches(
+    quotient: StructuralQuotient | None,
+    pattern: Judgment,
+    item: Item,
+    binding: Binding | None = None,
+) -> list[tuple[Binding, StructuralMatch | None, Pending]]:
+    """Every match of a judgment, with the instantiations it cannot check yet.
+
+    A premise matched before the premises that bind the variables of one
+    of its instantiations, as a join triggered by a new item matches it,
+    sets the instantiation aside; the caller checks it with `settle` once
+    the instance is complete.
+
+    Parameters
+    ----------
+    quotient : StructuralQuotient or None
+        The structural laws, if any.
+    pattern : Judgment
+        The pattern.
+    item : Item
+        The item.
+    binding : Binding or None
+        Variables already bound; each match must agree with them.
+
+    Returns
+    -------
+    list of tuple of Binding, StructuralMatch or None, and Pending
+        Each extended binding with its structural match and the checks
+        it left.
+    """
+    if pattern.family != item.family:
+        return []
+    members: list[tuple[tuple[Ground, ...], StructuralMatch | None]]
+    if quotient is None:
+        members = [(item.arguments, None)]
+    else:
+        members = []
+        for match in quotient.members(
+            item_pattern(pattern.arguments), (ITEM_ROOT, *item.arguments)
+        ):
+            member = match.member
+            assert isinstance(member, tuple)
+            members.append((cast(tuple[Ground, ...], member[1:]), match))
+    found: list[tuple[Binding, StructuralMatch | None, Pending]] = []
+    for arguments, match in members:
+        extended = dict(binding or {})
+        pending: list[tuple[IndexTerm, Ground]] = []
+        if not all(
+            _match_deferring(term, value, extended, pending)
+            for term, value in zip(pattern.arguments, arguments, strict=True)
+        ):
+            continue
+        left = settle(tuple(pending), extended)
+        if left is not None:
+            found.append((extended, match, left))
+    return found
+
+
 def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
     """Extend a binding so that an index term equals a ground value.
 
@@ -760,8 +924,10 @@ def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
     Raises
     ------
     MatchError
-        If a sum has more than one unbound variable, which the
-        presentation's validation excludes.
+        If a sum has more than one unbound variable, or an instantiation
+        that is no higher-order pattern has an unbound variable, which the
+        presentation's validation excludes for premises matched in order
+        (`deferred_judgment_matches` matches out of order).
     """
     if isinstance(term, IndexVariable):
         if term.name in binding:
@@ -779,6 +945,24 @@ def match_index(term: IndexTerm, value: Ground, binding: Binding) -> bool:
             match_index(item, part, binding)
             for item, part in zip(term.arguments, value[1:], strict=True)
         )
+    if isinstance(term, IndexInstantiation):
+        parameters = miller_parameters(term)
+        if (
+            parameters is not None
+            and isinstance(term.body, IndexVariable)
+            and term.body.name not in binding
+        ):
+            body = _ground_binding.abstract(value, parameters, term.depth, term.sort)
+            if body is None:
+                return False
+            binding[term.body.name] = body
+            return True
+        if any(variable.name not in binding for variable in _variables(term)):
+            raise MatchError(
+                "an instantiation at terms nothing bound before it is not a "
+                "pattern, so it is matched once its variables are bound"
+            )
+        return evaluate_index(term, binding) == value
     if isinstance(term, IndexProduct):
         if any(item.name not in binding for item in term.factors):
             raise MatchError("a product with an unbound factor is not a pattern")
@@ -835,6 +1019,8 @@ def _index_nodes(term: IndexTerm) -> Iterator[IndexTerm]:
         yield node
         if isinstance(node, IndexConstructor):
             pending.extend(reversed(node.arguments))
+        elif isinstance(node, IndexInstantiation):
+            pending.extend(reversed((node.body, *node.values)))
         elif isinstance(node, IndexSum):
             pending.extend(reversed(node.terms))
         elif isinstance(node, IndexProduct):
@@ -877,6 +1063,39 @@ def _constructors(term: IndexTerm) -> Iterator[IndexConstructor]:
             yield node
 
 
+def miller_parameters(term: IndexInstantiation) -> tuple[int, ...] | None:
+    """The bound variables a pattern instantiates its body at, if it is one.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        An instantiation.
+
+    Returns
+    -------
+    tuple of int or None
+        When the body is a variable and the values are distinct variables
+        bound around the occurrence, their indices, outermost parameter
+        first: matching then binds the body (Miller's pattern fragment).
+        ``None`` otherwise.
+    """
+    if not isinstance(term.body, IndexVariable):
+        return None
+    found: list[int] = []
+    for value in term.values:
+        if not (
+            isinstance(value, IndexConstructor)
+            and term.sort.is_variable(value.name)
+            and isinstance(value.arguments[0], IndexLiteral)
+        ):
+            return None
+        index = value.arguments[0].value
+        if not isinstance(index, int) or index >= term.depth or index in found:
+            return None
+        found.append(index)
+    return tuple(found)
+
+
 def _bindable(term: IndexTerm, bound: set[str]) -> bool:
     """Check deterministic matching and collect bound variables in order.
 
@@ -891,8 +1110,21 @@ def _bindable(term: IndexTerm, bound: set[str]) -> bool:
     Returns
     -------
     bool
-        False when a sum, here or nested, has two summands unbound.
+        False when a sum, here or nested, has two summands unbound, or an
+        instantiation that is not a pattern reads an unbound variable.
     """
+    if isinstance(term, IndexInstantiation):
+        if miller_parameters(term) is not None:
+            assert isinstance(term.body, IndexVariable)
+            bound.add(term.body.name)
+            return True
+        return all(
+            variable.name in bound
+            for part in (term.body, *term.values)
+            for variable in _variables(part)
+        )
+    if isinstance(term, IndexConstructor):
+        return all(_bindable(argument, bound) for argument in term.arguments)
     for node in _index_nodes(term):
         if isinstance(node, IndexProduct):
             # A product's factors are read, never bound, by a match.
@@ -1599,7 +1831,29 @@ def _validate_presentation(presentation: RulePresentation) -> None:
                 )
             check_judgment(premise.judgment, f"premise {position} of {rule.name!r}")
             for argument in premise.judgment.arguments:
+                before = set(bound)
                 if not _bindable(argument, bound):
+                    computed = next(
+                        (
+                            node
+                            for node in _index_nodes(argument)
+                            if isinstance(node, IndexInstantiation)
+                            and miller_parameters(node) is None
+                            and any(
+                                variable.name not in before
+                                for variable in _variables(node)
+                            )
+                        ),
+                        None,
+                    )
+                    if computed is not None:
+                        raise RuleError(
+                            f"premise {position} of {rule.name!r} instantiates "
+                            f"{render_static(computed)} at terms no earlier premise "
+                            "fixes; in a premise an instantiation is a pattern only "
+                            "at distinct variables bound around it, and is "
+                            "otherwise computed from variables bound before it"
+                        )
                     raise RuleError(
                         f"premise {position} of {rule.name!r} has a sum with two "
                         "unbound summands, so it does not match deterministically"
@@ -4502,6 +4756,7 @@ __all__ = [
     "ORDERED",
     "OpenDerivation",
     "Operation",
+    "Pending",
     "PRESENTATION_PROTOCOL",
     "PRESENTATION_WORK",
     "Premise",
@@ -4522,14 +4777,17 @@ __all__ = [
     "check_equation",
     "check_structure",
     "compose_derivations",
+    "deferred_judgment_matches",
     "evaluate_index",
     "extend_context",
     "identity_derivation",
     "match_index",
+    "miller_parameters",
     "named_conditions",
     "presentation_of",
     "rename_hypotheses",
     "required_structure",
+    "settle",
     "substitute_hypotheses",
     "term_derivation",
 ]

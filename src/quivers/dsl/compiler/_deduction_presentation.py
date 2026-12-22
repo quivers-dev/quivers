@@ -63,7 +63,9 @@ from quivers.dsl.ast_nodes import (
     ObjectEffectApply,
     OptionName,
     ObjectExpr,
+    ObjectInstantiation,
     ObjectProduct,
+    ObjectScope,
     ObjectSlash,
     ObjectText,
     SequentRule,
@@ -82,7 +84,12 @@ from quivers.dsl.compiler._deduction_positions import (
     position_slots,
 )
 from quivers.dsl.compiler._deduction_productions import render_pattern
-from quivers.dsl.compiler._deduction_terms import atom_term, variable_term
+from quivers.dsl.compiler._deduction_terms import (
+    atom_term,
+    chart_of_ground,
+    ground_of_chart,
+    variable_term,
+)
 from quivers.dsl.compiler._lexicon_files import load_lexicon_tsv
 from quivers.dsl.compiler._options import find_option, get_option_flag
 from quivers.dsl.deduction_structure import merge_structures
@@ -98,6 +105,7 @@ from quivers.qiec._deduction_guards import (
     _matched_arguments,
     _term_guard_in_scope,
 )
+from quivers._values import HeldValue
 from quivers.qiec._models import QiecModel
 from quivers.qiec.contracts import ParameterId, PresentationId
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
@@ -121,7 +129,10 @@ from quivers.qiec.rules import (
     Rule,
     RuleError,
     RulePresentation,
+    Ground,
     SideCondition,
+    evaluate_index,
+    miller_parameters,
     text_ground,
 )
 from quivers.qiec.types import (
@@ -129,11 +140,16 @@ from quivers.qiec.types import (
     STRING,
     TypeApplication,
     IndexConstructor,
+    IndexInstantiation,
     IndexLiteral,
     IndexTerm,
     IndexVariable,
+    instantiate_indices,
+    render_static,
 )
-from quivers.stochastic.agenda import Pattern, Wildcard
+from quivers.qiec._ground_binding import abstract
+from quivers.stochastic.agenda import Bindings, Computed, Pattern, Wildcard
+from quivers.stochastic.indexed import index_variables
 from quivers.structural.binding import level_name
 from quivers.qiec.names import MEMBER_SEPARATOR
 
@@ -306,7 +322,7 @@ class DeductionPresentation(QiecModel):
         if head == TERM_ITEM:
             (term,) = judgment.arguments
             spelled = self.chart_term(term)
-            assert not isinstance(spelled, int)
+            assert isinstance(spelled, tuple | Wildcard)
             return spelled
         return self._spelled(
             head, tuple(self.chart_term(term) for term in judgment.arguments)
@@ -345,7 +361,9 @@ class DeductionPresentation(QiecModel):
             laws.class_limit,
         )
 
-    def chart_term(self, term: IndexTerm, depth: int = 0) -> Pattern | int:
+    def chart_term(
+        self, term: IndexTerm, depth: int = 0
+    ) -> Pattern | Computed | Ground:
         """The chart representation of an index term.
 
         The chart names a bound variable by its level
@@ -363,8 +381,9 @@ class DeductionPresentation(QiecModel):
 
         Returns
         -------
-        Pattern or int
-            A position, a `Wildcard`, or a spelled term.
+        Pattern or Computed or Ground
+            A position, a `Wildcard`, a string, a spelled term, or the
+            computed position of an instantiation.
 
         Raises
         ------
@@ -397,16 +416,20 @@ class DeductionPresentation(QiecModel):
                 term.name,
                 tuple(self.chart_term(item, depth) for item in term.arguments),
             )
+        if isinstance(term, IndexInstantiation):
+            return _computed(term)
         raise TypeError(f"a deduction writes no index term {term!r}")
 
-    def _spelled(self, head: str, arguments: tuple[Pattern | int, ...]) -> Pattern:
+    def _spelled(
+        self, head: str, arguments: tuple[Pattern | Computed | Ground, ...]
+    ) -> Pattern:
         """Spell a head symbol applied to arguments as it was written.
 
         Parameters
         ----------
         head : str
             The head symbol.
-        arguments : tuple of Pattern or int
+        arguments : tuple of Pattern, Computed or Ground
             Its spelled arguments.
 
         Returns
@@ -426,21 +449,91 @@ class DeductionPresentation(QiecModel):
         return (form.text, *arguments)
 
 
-def _hole_pattern(pattern: Pattern | int) -> TermPattern:
+def _computed(term: IndexInstantiation) -> Computed:
+    """The chart position of an instantiation of a term of a syntax.
+
+    Parameters
+    ----------
+    term : IndexInstantiation
+        The instantiation.
+
+    Returns
+    -------
+    Computed
+        The position: substitution computes it from the body and the
+        values, and a higher-order pattern solves for its body by
+        abstraction.
+    """
+    names = tuple(sorted(index_variables(term)))
+    key = (
+        f"#{render_static(term.body)}"
+        f"[{', '.join(render_static(value) for value in term.values)}]"
+        f"^{term.depth}"
+    )
+
+    def compute(bindings: Bindings) -> HeldValue:
+        """The instantiation's value under bindings.
+
+        Parameters
+        ----------
+        bindings : Bindings
+            Values of its variables, as the chart holds them.
+
+        Returns
+        -------
+        HeldValue
+            The instantiated term, as the chart holds it.
+        """
+        return chart_of_ground(
+            evaluate_index(
+                term, {name: ground_of_chart(bindings[name]) for name in names}
+            )
+        )
+
+    parameters = miller_parameters(term)
+    if parameters is None:
+        return Computed(key=key, names=names, compute=compute)
+    assert isinstance(term.body, IndexVariable)
+    body = term.body.name
+
+    def solve(value: HeldValue) -> dict[str, HeldValue] | None:
+        """The body a value instantiates, when the pattern's variables allow one.
+
+        Parameters
+        ----------
+        value : HeldValue
+            The matched value, as the chart holds it.
+
+        Returns
+        -------
+        dict of str to HeldValue or None
+            The body bound to its variable, or ``None`` when another
+            variable bound around the occurrence occurs in the value.
+        """
+        found = abstract(ground_of_chart(value), parameters, term.depth, term.sort)
+        return None if found is None else {body: chart_of_ground(found)}
+
+    return Computed(key=key, names=names, compute=compute, binds=(body,), solve=solve)
+
+
+def _hole_pattern(pattern: Pattern | Computed | Ground) -> TermPattern:
     """A chart pattern with its wildcards as the quotient's variables.
 
     Parameters
     ----------
-    pattern : Pattern or int
-        A chart pattern.
+    pattern : Pattern or Computed or Ground
+        A chart pattern or a part of one.
 
     Returns
     -------
     TermPattern
-        The same pattern with each `Wildcard` a `Hole`.
+        The same pattern with each `Wildcard` a `Hole`, and each computed
+        position a `Hole` of its own.
     """
     if isinstance(pattern, Wildcard):
         return Hole(name=pattern.name)
+    if isinstance(pattern, Computed):
+        return Hole(name=pattern.key)
     if isinstance(pattern, tuple):
         return tuple(_hole_pattern(item) for item in pattern)
     return pattern
@@ -536,12 +629,31 @@ class _Reader:
         self.bound_names: set[str] = set()
         self.depths: dict[str, list[tuple[bool, int]]] = {}
         self.concluding = False
+        # The variables the scopes of a syntax bind around the argument being
+        # read, each with the label of its variable constructor, innermost
+        # last.
+        self.scoped: list[tuple[str, str]] = []
+        self.variable_labels = frozenset(
+            data.label(constructor.name)
+            for data in decl.data
+            for constructor in data.constructors
+            if constructor.variable
+        )
+        self.binding_labels = {
+            data.label(constructor.name): tuple(
+                len(scope) for scope in constructor.binds
+            )
+            for data in decl.data
+            for constructor in data.constructors
+            if constructor.binds
+        }
 
     def start_rule(self) -> None:
         """Forget the bound names and binder depths of the previous rule."""
         self.bound_names = set()
         self.depths = {}
         self.concluding = False
+        self.scoped = []
 
     def bound(self, index: int, node: SequentRule | DeductionDecl) -> _Read:
         """The occurrence of a bound name, by de Bruijn index.
@@ -746,6 +858,44 @@ class _Reader:
         """
         if text:
             return self.text(expr, variables, node, scope)
+        if isinstance(expr, ObjectScope):
+            self.scoped.extend(zip(expr.names, expr.variables, strict=True))
+            try:
+                return self.term(expr.body, False, variables, node, scope)
+            finally:
+                del self.scoped[len(self.scoped) - len(expr.names) :]
+        if isinstance(expr, TypeName):
+            for distance, (name, label) in enumerate(reversed(self.scoped)):
+                if name == expr.name:
+                    if position:
+                        self.fail(
+                            f"rule {node.name!r} uses the bound variable "
+                            f"{expr.name!r} as a chart position",
+                            node,
+                        )
+                    return _Read(
+                        kind="bound",
+                        name=label,
+                        arguments=(_Read(kind="numeral", name=str(distance)),),
+                    )
+        if isinstance(expr, ObjectInstantiation):
+            known = variables.setdefault(expr.variable, False)
+            if known:
+                self.fail(
+                    f"rule {node.name!r} uses {expr.variable!r} both as a position "
+                    "and as a term",
+                    node,
+                )
+            return _Read(
+                kind="instantiation",
+                name=expr.variable,
+                depth=len(self.scoped),
+                arguments=tuple(
+                    self.term(value, False, variables, node, scope)
+                    for value in expr.values
+                ),
+                parameters=expr.parameters,
+            )
         if isinstance(expr, ObjectText):
             self.fail(
                 f"{self.owner(node)} puts the string {render_pattern(expr)} in a "
@@ -1023,25 +1173,43 @@ class _Read(QiecModel):
     ----------
     kind : str
         ``"variable"``, ``"numeral"`` (a position), ``"constant"``,
-        ``"text"`` (a string) or ``"application"``.
+        ``"text"`` (a string), ``"application"``, ``"bound"`` (a variable a
+        scope of a syntax binds) or ``"instantiation"``.
     name : str
-        The variable, the digits, the constant, the string or the applied
-        symbol.
+        The variable, the digits, the constant, the string, the applied
+        symbol, a bound variable's constructor label, or the instantiated
+        variable.
     position : bool
         Whether a variable is a position.
     text : bool
         Whether a variable ranges over strings.
     arguments : tuple of _Read
-        An application's arguments.
+        An application's arguments, a bound variable's index as a numeral,
+        or an instantiation's values.
+    depth : int
+        The number of variables bound around an instantiation.
+    parameters : tuple of str
+        The label of the variable constructor of each of an
+        instantiation's values' types.
     """
 
-    kind: Literal["variable", "numeral", "constant", "text", "application"]
+    kind: Literal[
+        "variable",
+        "numeral",
+        "constant",
+        "text",
+        "application",
+        "bound",
+        "instantiation",
+    ]
     name: str
     position: bool = False
     text: bool = False
     arguments: tuple[_Read, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    depth: int = 0
+    parameters: tuple[str, ...] = ()
 
 
 def _form_of(expr: ObjectExpr) -> TermForm:
@@ -1090,6 +1258,20 @@ def _index_term(read: _Read, sort: UserIndexSort | None) -> IndexTerm:
     if read.kind == "variable" and read.text:
         return IndexVariable(name=read.name, sort=TEXT)
     assert sort is not None
+    if read.kind == "bound":
+        return IndexConstructor(
+            name=read.name,
+            arguments=(IndexLiteral(value=int(read.arguments[0].name), sort=NAT),),
+            sort=sort,
+        )
+    if read.kind == "instantiation":
+        return instantiate_indices(
+            IndexVariable(name=read.name, sort=sort),
+            tuple(_index_term(item, sort) for item in read.arguments),
+            read.parameters,
+            read.depth,
+            sort,
+        )
     if read.kind == "variable":
         return IndexVariable(name=read.name, sort=sort)
     if read.kind == "constant":
@@ -1397,6 +1579,17 @@ def deduction_presentation(
                 for constructor, name in enumerate(constructors)
                 for index in range(reader.term_arities[name])
                 if (name, index) in reader.text_slots
+            ),
+            binding_fields=tuple(
+                (constructor, index, count)
+                for constructor, name in enumerate(constructors)
+                for index, count in enumerate(reader.binding_labels.get(name, ()))
+                if count
+            ),
+            variable_constructors=tuple(
+                constructor
+                for constructor, name in enumerate(constructors)
+                if name in reader.variable_labels
             ),
         )
         if constructors
@@ -1841,7 +2034,7 @@ def chart_category(presentation: DeductionPresentation, expr: ObjectExpr) -> Pat
         position.
     """
     spelled = presentation.chart_term(category_term(presentation, expr))
-    assert not isinstance(spelled, int)
+    assert isinstance(spelled, tuple | Wildcard)
     return spelled
 
 

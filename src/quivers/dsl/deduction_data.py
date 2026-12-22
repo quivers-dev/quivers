@@ -45,7 +45,10 @@ from quivers.dsl.ast_nodes import (
     LexiconCategoryFixed,
     ObjectEffectApply,
     ObjectExpr,
+    ObjectFeatures,
+    ObjectInstantiation,
     ObjectProduct,
+    ObjectScope,
     ObjectSlash,
     ObjectText,
     QiecFamilyConstructor,
@@ -69,7 +72,7 @@ from quivers.dsl.compiler._deduction_positions import (
 )
 from quivers.qiec.names import member_name
 from quivers.qiec.types import INT, REAL, STRING
-from quivers.structural.families import data_value_type
+from quivers.structural.families import data_value_type, variable_name
 
 
 class DataTypeError(ValueError):
@@ -164,6 +167,45 @@ class DataRefusal(dx.Model):
     reason: str
 
 
+class ConstructorScope(dx.Model):
+    """The variables each argument of a syntax constructor binds.
+
+    Attributes
+    ----------
+    constructor : str
+        The constructor's name.
+    binds : tuple[tuple[str, ...], ...]
+        Per argument, the families of the variables it binds, outermost
+        first; empty for an argument that binds none.
+    """
+
+    constructor: str
+    binds: tuple[tuple[str, ...], ...] = ()
+
+
+class SyntaxSort(dx.Model):
+    """A family presented from an object sort of a term syntax.
+
+    Its terms are de Bruijn terms: a slot that holds one tells items apart
+    up to renaming of bound variables, and a rule may bind a constructor's
+    scope and instantiate it.
+
+    Attributes
+    ----------
+    family : str
+        The family's name, ``Sig.S``.
+    variable : str or None
+        The name of its variable constructor ``Sig.S.var``, when some
+        argument of the syntax binds a variable of the sort.
+    scopes : tuple[ConstructorScope, ...]
+        The constructors into the sort that bind variables.
+    """
+
+    family: str
+    variable: str | None = None
+    scopes: tuple[ConstructorScope, ...] = ()
+
+
 class DataFamilies(dx.Model):
     """The families a deduction's data slots may name, in one flat program.
 
@@ -175,10 +217,13 @@ class DataFamilies(dx.Model):
         (`syntax_families`).
     refusals : tuple[DataRefusal, ...]
         Each presented family a slot cannot hold, with the reason.
+    syntax_sorts : tuple[SyntaxSort, ...]
+        The presented families, with their variables and binders.
     """
 
     families: tuple[QiecFamilyDecl, ...] = ()
     refusals: tuple[DataRefusal, ...] = ()
+    syntax_sorts: tuple[SyntaxSort, ...] = ()
 
 
 def data_families(statements: Iterable[Statement]) -> DataFamilies:
@@ -202,6 +247,7 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
     """
     families: list[QiecFamilyDecl] = []
     refusals: list[DataRefusal] = []
+    sorts: list[SyntaxSort] = []
     for statement in statements:
         if isinstance(statement, QiecFamilyDecl):
             families.append(statement)
@@ -210,15 +256,16 @@ def data_families(statements: Iterable[Statement]) -> DataFamilies:
             and not statement.vertex_kinds
             and not statement.edge_kinds
         ):
-            presented, refused = syntax_families(statement)
-            families.extend(presented)
-            refusals.extend(refused)
-    return DataFamilies(families=tuple(families), refusals=tuple(refusals))
+            presented = syntax_families(statement)
+            families.extend(presented.families)
+            refusals.extend(presented.refusals)
+            sorts.extend(presented.syntax_sorts)
+    return DataFamilies(
+        families=tuple(families), refusals=tuple(refusals), syntax_sorts=tuple(sorts)
+    )
 
 
-def syntax_families(
-    syntax: SyntaxDecl,
-) -> tuple[tuple[QiecFamilyDecl, ...], tuple[DataRefusal, ...]]:
+def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
     """Present a term syntax's object sorts as the families they elaborate to.
 
     Elaboration declares each object sort ``S`` of a syntax ``Sig`` as the
@@ -226,9 +273,11 @@ def syntax_families(
     constructor per syntax constructor into ``S`` and one field per
     argument: an object argument is a field of its sort's family, a data
     argument a field of the data sort's value type, and an index argument
-    an ``Int``. A slot reads that family as it reads a declared one, so
-    an item holds a syntax term and two items are one exactly when their
-    terms are built alike.
+    an ``Int``. An argument that binds variables is the body in the
+    extended scope, and every sort some argument binds has the variable
+    constructor ``Sig.S.var(index : Int)``, a de Bruijn index. A slot reads
+    that family as it reads a declared one, so an item holds a syntax term
+    and two items are one exactly when their terms are alpha-equivalent.
 
     Parameters
     ----------
@@ -237,12 +286,10 @@ def syntax_families(
 
     Returns
     -------
-    tuple[QiecFamilyDecl, ...]
-        One family per object sort.
-    tuple[DataRefusal, ...]
-        The families a slot cannot hold, each with the reason: every sort
-        of a syntax that states equations, and a sort with a constructor
-        that binds variables.
+    DataFamilies
+        One family per object sort, with its variable constructor and
+        binders; and, for a syntax that states equations, a refusal of
+        each, since terms built differently may then be equal.
 
     Raises
     ------
@@ -267,8 +314,15 @@ def syntax_families(
             return QiecTypeName(name="Real")
         return QiecTypeName(name=member_name(syntax.name, sort))
 
+    variables = {
+        variable.sort
+        for constructor in syntax.constructors
+        for argument in constructor.arguments
+        for variable in argument.binds
+    }
     families: list[QiecFamilyDecl] = []
     refusals: list[DataRefusal] = []
+    sorts: list[SyntaxSort] = []
     for sort in syntax.sorts:
         if sort.kind != "object":
             continue
@@ -277,14 +331,6 @@ def syntax_families(
             constructor
             for constructor in syntax.constructors
             if constructor.codomain == sort.name
-        )
-        binding = next(
-            (
-                constructor
-                for constructor in constructors
-                if any(argument.binds for argument in constructor.arguments)
-            ),
-            None,
         )
         if syntax.equations:
             refusals.append(
@@ -295,36 +341,64 @@ def syntax_families(
                     "their terms are built",
                 )
             )
-        elif binding is not None:
-            refusals.append(
-                DataRefusal(
-                    family=name,
-                    reason=f"its constructor {binding.name!r} binds a variable, and "
-                    "a slot holds a syntax term only when no constructor of its "
-                    "sort binds",
-                )
+        variable = (
+            variable_name(syntax.name, sort.name) if sort.name in variables else None
+        )
+        presented = tuple(
+            QiecFamilyConstructor(
+                name=constructor.name,
+                arguments=tuple(
+                    field(argument.sort) for argument in constructor.arguments
+                ),
+                result=QiecTypeName(name=name),
+                line=constructor.line,
+                col=constructor.col,
+            )
+            for constructor in constructors
+        )
+        if variable is not None:
+            presented = (
+                *presented,
+                QiecFamilyConstructor(
+                    name=variable,
+                    arguments=(QiecTypeName(name=INT_FIELD),),
+                    result=QiecTypeName(name=name),
+                    line=sort.line,
+                    col=sort.col,
+                ),
             )
         families.append(
             QiecFamilyDecl(
                 name=name,
                 result_kind=QiecTypeKind(),
-                constructors=tuple(
-                    QiecFamilyConstructor(
-                        name=constructor.name,
-                        arguments=tuple(
-                            field(argument.sort) for argument in constructor.arguments
-                        ),
-                        result=QiecTypeName(name=name),
-                        line=constructor.line,
-                        col=constructor.col,
-                    )
-                    for constructor in constructors
-                ),
+                constructors=presented,
                 line=sort.line,
                 col=sort.col,
             )
         )
-    return tuple(families), tuple(refusals)
+        sorts.append(
+            SyntaxSort(
+                family=name,
+                variable=variable,
+                scopes=tuple(
+                    ConstructorScope(
+                        constructor=constructor.name,
+                        binds=tuple(
+                            tuple(
+                                member_name(syntax.name, bound.sort)
+                                for bound in argument.binds
+                            )
+                            for argument in constructor.arguments
+                        ),
+                    )
+                    for constructor in constructors
+                    if any(argument.binds for argument in constructor.arguments)
+                ),
+            )
+        )
+    return DataFamilies(
+        families=tuple(families), refusals=tuple(refusals), syntax_sorts=tuple(sorts)
+    )
 
 
 class _Describer:
@@ -341,6 +415,7 @@ class _Describer:
         self.refusals = {
             refusal.family: refusal.reason for refusal in families.refusals
         }
+        self.syntax = {sort.family: sort for sort in families.syntax_sorts}
         self.described: dict[str, DeductionDataType] = {}
 
     def field_key(self, type_expr: QiecTypeExpr, culprit: str, where: _Where) -> str:
@@ -451,7 +526,13 @@ class _Describer:
             if isinstance(binder, QiecTypeBinder) and isinstance(argument, QiecTypeExpr)
         }
         # Recorded before the fields are read, so a recursive field finds it.
-        self.described[key] = DeductionDataType(key=key, type=type_expr)
+        syntax = self.syntax.get(name)
+        self.described[key] = DeductionDataType(
+            key=key, type=type_expr, syntax=syntax is not None
+        )
+        scopes = (
+            {} if syntax is None else {s.constructor: s.binds for s in syntax.scopes}
+        )
         constructors: list[DeductionDataConstructor] = []
         for constructor in family.constructors:
             owner = f"constructor {constructor.name!r} of {key}"
@@ -471,6 +552,17 @@ class _Describer:
                     constructor.line,
                     constructor.col,
                 )
+            binds = tuple(
+                tuple(
+                    self.field_key(
+                        QiecTypeName(name=bound),
+                        f"a variable bound by {owner}",
+                        (constructor.line, constructor.col),
+                    )
+                    for bound in variables
+                )
+                for variables in scopes.get(constructor.name, ())
+            )
             constructors.append(
                 DeductionDataConstructor(
                     name=constructor.name,
@@ -482,10 +574,15 @@ class _Describer:
                         )
                         for position, field in enumerate(constructor.arguments, 1)
                     ),
+                    binds=binds if any(binds) else (),
+                    variable=syntax is not None and constructor.name == syntax.variable,
                 )
             )
         self.described[key] = DeductionDataType(
-            key=key, type=type_expr, constructors=tuple(constructors)
+            key=key,
+            type=type_expr,
+            constructors=tuple(constructors),
+            syntax=syntax is not None,
         )
 
 
@@ -716,6 +813,28 @@ def _data_kind(key: str) -> _Kind:
     return ("data", key)
 
 
+type _NodeKey = tuple[str, str]
+"""A rule or the declaration, by kind and name: patterns read in different
+passes are different objects, so the inference keys what it learns of a
+rule's variables by name."""
+
+
+def _node_key(node: SequentRule | DeductionDecl) -> _NodeKey:
+    """The key of the rule or declaration that writes a pattern.
+
+    Parameters
+    ----------
+    node : SequentRule | DeductionDecl
+        The rule, or the declaration for a lexicon category.
+
+    Returns
+    -------
+    tuple[str, str]
+        ``("rule", NAME)`` or ``("deduction", NAME)``.
+    """
+    return ("rule" if isinstance(node, SequentRule) else "deduction", node.name)
+
+
 class _Typing:
     """Infer which slots of a deduction's patterns hold data, and of which type.
 
@@ -751,6 +870,13 @@ class _Typing:
         for data in deduction.data:
             for constructor in data.constructors:
                 self.owners.setdefault(constructor.name, []).append(data.key)
+        # Per rule, the kinds of the values each variable is instantiated
+        # at: a variable holding the body of a scope with ``n`` variables
+        # is written ``A[t_1, ..., t_n]`` at a term of a syntax, and a bare
+        # one there holds a term with no parameters.
+        self.parameters: dict[_NodeKey, dict[str, list[_Kind | None]]] = {}
+        # Per rule, the names its scopes bind.
+        self.scoped: dict[_NodeKey, set[str]] = {}
         self.changed = True
 
     def fail(self, message: str, node: SequentRule | DeductionDecl) -> NoReturn:
@@ -848,6 +974,7 @@ class _Typing:
         expected: _Kind | None,
         variables: dict[str, _Kind | None],
         node: SequentRule | DeductionDecl,
+        bound: tuple[tuple[str, _Kind], ...] = (),
     ) -> _Kind | None:
         """Constrain the slots of one pattern written where a kind is expected.
 
@@ -861,12 +988,66 @@ class _Typing:
             The rule's variables' kinds, updated in place.
         node : SequentRule | DeductionDecl
             The rule, for diagnostics.
+        bound : tuple[tuple[str, tuple[str, ...]], ...]
+            The names the scopes around the pattern bind, with the kind of
+            each, innermost last.
 
         Returns
         -------
         tuple[str, ...] | None
             The pattern's own kind, when it determines one.
         """
+        if isinstance(expr, ObjectScope):
+            self.fail(
+                f"the scope '{' '.join(expr.names)}. ...' is written where no "
+                "constructor binds a variable",
+                node,
+            )
+        if isinstance(expr, TypeName):
+            found = next(
+                (kind for name, kind in reversed(bound) if name == expr.name), None
+            )
+            if found is not None:
+                if expected is not None and expected != found:
+                    self.fail(
+                        f"the bound variable {expr.name!r} is {_spell(found)}, "
+                        f"written where {_spell(expected)} is expected",
+                        node,
+                    )
+                return found
+        syntax = (
+            expected is not None
+            and expected[0] == "data"
+            and self.types[expected[1]].syntax
+        )
+        if isinstance(expr, ObjectFeatures):
+            if expected == _TEXT:
+                self.fail(
+                    f"{expr.atom}[...] is written where a string is expected; "
+                    "brackets instantiate only a term of a syntax",
+                    node,
+                )
+            if expected is not None and expected[0] == "data":
+                if not syntax:
+                    self.fail(
+                        f"{expr.atom}[...] is written where a value of {expected[1]} "
+                        "is expected; brackets instantiate only a term of a syntax, "
+                        f"and {expected[1]} is a declared family",
+                        node,
+                    )
+                return self.instantiation(expr, expected, variables, node, bound)
+            return _PLAIN
+        if (
+            syntax
+            and is_pattern_variable(expr, self.atoms)
+            and isinstance(expr, TypeName)
+            and expected is not None
+            and not any(
+                constructor.name == expr.name
+                for constructor in self.types[expected[1]].constructors
+            )
+        ):
+            self.instantiated(expr.name, 0, expected, node)
         if isinstance(expr, ObjectText):
             if expected is not None and expected != _TEXT:
                 self.fail(
@@ -919,7 +1100,7 @@ class _Typing:
                     node,
                 )
             constructor = self.constructor(expected[1], symbol, node)
-            self.arguments(constructor, arguments, variables, node)
+            self.arguments(constructor, arguments, variables, node, bound)
             return expected
         if (
             isinstance(expr, ObjectEffectApply)
@@ -935,13 +1116,13 @@ class _Typing:
                     node,
                 )
             constructor = self.constructor(owners[0], symbol, node)
-            self.arguments(constructor, arguments, variables, node)
+            self.arguments(constructor, arguments, variables, node, bound)
             return _data_kind(owners[0])
         kinds = self.items.setdefault(symbol, [None] * len(arguments))
         if len(kinds) < len(arguments):
             kinds.extend([None] * (len(arguments) - len(kinds)))
         for index, argument in enumerate(arguments):
-            found = self.walk(argument, kinds[index], variables, node)
+            found = self.walk(argument, kinds[index], variables, node, bound)
             if found is not None:
                 kinds[index] = self.unify(
                     kinds[index], found, f"slot {index + 1} of {symbol!r}", node
@@ -954,8 +1135,13 @@ class _Typing:
         arguments: tuple[ObjectExpr, ...],
         variables: dict[str, _Kind | None],
         node: SequentRule | DeductionDecl,
+        bound: tuple[tuple[str, _Kind], ...] = (),
     ) -> None:
         """Constrain the arguments of a data constructor by its field types.
+
+        An argument that binds variables is written as a scope
+        ``x y. body``, one name per variable, and its body is read with the
+        names bound at the kinds of the variables.
 
         Parameters
         ----------
@@ -967,12 +1153,16 @@ class _Typing:
             The rule's variables' kinds.
         node : SequentRule | DeductionDecl
             The rule.
+        bound : tuple[tuple[str, tuple[str, ...]], ...]
+            The names bound around the application, innermost last.
 
         Raises
         ------
         DataTypeError
-            If the constructor is applied at the wrong arity, or an argument
-            has another kind than its field.
+            If the constructor is applied at the wrong arity, an argument
+            has another kind than its field, an argument that binds is not
+            a scope with one name per variable, or a scope fills an
+            argument that binds nothing.
         """
         if len(arguments) != len(constructor.fields):
             self.fail(
@@ -980,11 +1170,45 @@ class _Typing:
                 f"and is applied to {len(arguments)}",
                 node,
             )
-        for index, (argument, field) in enumerate(
-            zip(arguments, constructor.fields, strict=True), 1
+        binds = constructor.binds or ((),) * len(constructor.fields)
+        for index, (argument, field, scope) in enumerate(
+            zip(arguments, constructor.fields, binds, strict=True), 1
         ):
             kind = _field_kind(field)
-            found = self.walk(argument, kind, variables, node)
+            inner = bound
+            if scope:
+                if not isinstance(argument, ObjectScope) or len(argument.names) != len(
+                    scope
+                ):
+                    self.fail(
+                        f"argument {index} of {constructor.name!r} binds "
+                        f"{len(scope)} variable{'s' if len(scope) > 1 else ''}; "
+                        f"write it as a scope with {len(scope)} name"
+                        f"{'s' if len(scope) > 1 else ''}, as in "
+                        f"'{' '.join(f'x{i}' for i in range(len(scope)))}. ...'",
+                        node,
+                    )
+                assert isinstance(argument, ObjectScope)
+                for name in argument.names:
+                    if name in self.atoms:
+                        self.fail(
+                            f"the scope of argument {index} of {constructor.name!r} "
+                            f"binds {name!r}, which is an atom",
+                            node,
+                        )
+                self.scoped.setdefault(_node_key(node), set()).update(argument.names)
+                inner = (
+                    *bound,
+                    *zip(argument.names, (_data_kind(key) for key in scope)),
+                )
+                argument = argument.body
+            elif isinstance(argument, ObjectScope):
+                self.fail(
+                    f"argument {index} of {constructor.name!r} binds no variable, "
+                    "and a scope is written there",
+                    node,
+                )
+            found = self.walk(argument, kind, variables, node, inner)
             if found is not None:
                 self.unify(
                     kind,
@@ -992,6 +1216,121 @@ class _Typing:
                     f"argument {index} of {constructor.name!r}",
                     node,
                 )
+
+    def instantiated(
+        self, name: str, count: int, kind: _Kind, node: SequentRule | DeductionDecl
+    ) -> list[_Kind | None]:
+        """Record that a variable is used at a term of a syntax with ``count`` values.
+
+        Parameters
+        ----------
+        name : str
+            The variable.
+        count : int
+            The number of values it is instantiated at; zero for a bare use.
+        kind : tuple[str, ...]
+            The kind of the position.
+        node : SequentRule | DeductionDecl
+            The rule.
+
+        Returns
+        -------
+        list[tuple[str, ...] | None]
+            The kinds of its parameters so far, updated in place by the
+            caller.
+
+        Raises
+        ------
+        DataTypeError
+            If the variable is used with another number of values elsewhere.
+        """
+        parameters = self.parameters.setdefault(_node_key(node), {})
+        known = parameters.setdefault(name, [None] * count)
+        if len(known) != count:
+            held, used = len(known), count
+            if not used:
+                self.fail(
+                    f"variable {name!r} holds the body of a scope with {held} "
+                    f"variable{'s' if held > 1 else ''}, and is used without "
+                    f"values; write {name}[...] with {held}",
+                    node,
+                )
+            self.fail(
+                f"variable {name!r} is instantiated at {used} "
+                f"value{'s' if used > 1 else ''} here and at {held} elsewhere",
+                node,
+            )
+        return known
+
+    def instantiation(
+        self,
+        expr: ObjectFeatures,
+        expected: _Kind,
+        variables: dict[str, _Kind | None],
+        node: SequentRule | DeductionDecl,
+        bound: tuple[tuple[str, _Kind], ...],
+    ) -> _Kind:
+        """Constrain an instantiation ``A[t, ...]`` at a term of a syntax.
+
+        Parameters
+        ----------
+        expr : ObjectFeatures
+            The instantiation, as parsed.
+        expected : tuple[str, ...]
+            The kind of the position, a data type of a syntax.
+        variables : dict[str, tuple[str, ...] | None]
+            The rule's variables' kinds.
+        node : SequentRule | DeductionDecl
+            The rule.
+        bound : tuple[tuple[str, tuple[str, ...]], ...]
+            The names bound around it.
+
+        Returns
+        -------
+        tuple[str, ...]
+            The position's kind.
+
+        Raises
+        ------
+        DataTypeError
+            If the instantiated name is no pattern variable, a value is not
+            a variable's type of the syntax, or the variable has another
+            kind or number of values elsewhere.
+        """
+        name = expr.atom
+        head = TypeName(name=name, line=expr.line, col=expr.col)
+        if (
+            not is_pattern_variable(head, self.atoms)
+            or any(name == other for other, _ in bound)
+            or name in self.owners
+        ):
+            self.fail(
+                f"{name}[...] is written at a term of {expected[1]}, a syntax, where "
+                "brackets instantiate the body a pattern variable holds, and "
+                f"{name!r} is not a pattern variable",
+                node,
+            )
+        variables[name] = self.unify(
+            variables.get(name), expected, f"variable {name!r}", node
+        )
+        parameters = self.instantiated(name, len(expr.features), expected, node)
+        for index, value in enumerate(expr.features):
+            found = self.walk(value, parameters[index], variables, node, bound)
+            if found is not None:
+                parameters[index] = self.unify(
+                    parameters[index], found, f"value {index + 1} of {name!r}", node
+                )
+            kind = parameters[index]
+            if kind is not None and (
+                kind[0] != "data" or self.types[kind[1]].variable() is None
+            ):
+                self.fail(
+                    f"value {index + 1} of {name}[...] is {_spell(kind)}, and a "
+                    "body is instantiated only at terms of a sort whose variables "
+                    "a syntax binds",
+                    node,
+                )
+        return expected
 
     def patterns(self) -> tuple[tuple[SequentRule | DeductionDecl, ObjectExpr], ...]:
         """Every item pattern of the deduction, with the node that writes it.
@@ -1011,21 +1350,31 @@ class _Typing:
                 found.append((self.deduction, entry.category.category))
         return tuple(found)
 
-    def solve(self) -> dict[int, dict[str, _Kind | None]]:
+    def solve(self) -> dict[_NodeKey, dict[str, _Kind | None]]:
         """Run the inference to its fixed point.
 
         Returns
         -------
-        dict[int, dict[str, tuple[str, ...] | None]]
-            The kinds of each pattern group's variables, keyed by the
-            identity of the rule or declaration that writes the patterns.
+        dict[tuple[str, str], dict[str, tuple[str, ...] | None]]
+            The kinds of each pattern group's variables, keyed by the rule
+            or declaration that writes the patterns (`_node_key`).
         """
-        scopes: dict[int, dict[str, _Kind | None]] = {}
+        scopes: dict[_NodeKey, dict[str, _Kind | None]] = {}
         while self.changed:
             self.changed = False
             for node, pattern in self.patterns():
-                variables = scopes.setdefault(id(node), {})
+                variables = scopes.setdefault(_node_key(node), {})
                 self.walk(pattern, _PLAIN, variables, node)
+        for node, _ in self.patterns():
+            both = sorted(
+                self.scoped.get(_node_key(node), set()) & set(scopes[_node_key(node)])
+            )
+            if both:
+                self.fail(
+                    f"{both[0]!r} is bound by a scope and also used as a pattern "
+                    "variable outside it",
+                    node,
+                )
         return scopes
 
 
@@ -1096,7 +1445,13 @@ class _Labeler:
     def __init__(self, typing: _Typing) -> None:
         self.typing = typing
 
-    def rewrite(self, expr: ObjectExpr, expected: _Kind | None) -> ObjectExpr:
+    def rewrite(
+        self,
+        expr: ObjectExpr,
+        expected: _Kind | None,
+        node: SequentRule | DeductionDecl,
+        bound: tuple[str, ...] = (),
+    ) -> ObjectExpr:
         """Rewrite one pattern filling a slot of a known kind.
 
         Parameters
@@ -1105,14 +1460,59 @@ class _Labeler:
             The pattern.
         expected : tuple[str, ...] | None
             The kind of the slot it fills.
+        node : SequentRule | DeductionDecl
+            The rule or declaration that writes it.
+        bound : tuple[str, ...]
+            The names the scopes around it bind, innermost last.
 
         Returns
         -------
         ObjectExpr
-            The pattern with every data constructor spelled by its label;
-            a nullary one stays an identifier, which names a constant.
+            The pattern with every data constructor spelled by its label (a
+            nullary one stays an identifier, which names a constant), each
+            scope recording the labels of its variables' constructors, and
+            each term of a syntax that a pattern variable fills written as
+            an instantiation: ``A[t]`` at its values, and a bare variable
+            under a scope at none.
         """
         typing = self.typing
+        syntax = (
+            expected is not None
+            and expected[0] == "data"
+            and typing.types[expected[1]].syntax
+        )
+        if isinstance(expr, ObjectFeatures) and syntax:
+            assert expected is not None
+            parameters = typing.parameters[_node_key(node)][expr.atom]
+            labels: list[str] = []
+            for kind in parameters:
+                assert kind is not None and kind[0] == "data"
+                variable = typing.types[kind[1]].variable()
+                assert variable is not None
+                labels.append(typing.types[kind[1]].label(variable.name))
+            return ObjectInstantiation(
+                variable=expr.atom,
+                values=tuple(
+                    self.rewrite(value, kind, node, bound)
+                    for value, kind in zip(expr.features, parameters, strict=True)
+                ),
+                parameters=tuple(labels),
+                line=expr.line,
+                col=expr.col,
+            )
+        if (
+            isinstance(expr, TypeName)
+            and syntax
+            and bound
+            and expr.name not in bound
+            and is_pattern_variable(expr, typing.atoms)
+            and expected is not None
+            and not any(
+                constructor.name == expr.name
+                for constructor in typing.types[expected[1]].constructors
+            )
+        ):
+            return ObjectInstantiation(variable=expr.name, line=expr.line, col=expr.col)
         if isinstance(expr, TypeName):
             if (
                 expected is not None
@@ -1145,12 +1545,13 @@ class _Labeler:
             constructor = next(
                 item for item in typing.types[key].constructors if item.name == symbol
             )
+            binds = constructor.binds or ((),) * len(constructor.fields)
             return ObjectEffectApply(
                 effect=typing.types[key].label(symbol),
                 args=tuple(
-                    self.rewrite(argument, _field_kind(field))
-                    for argument, field in zip(
-                        arguments, constructor.fields, strict=True
+                    self.scope(argument, _field_kind(field), scope, node, bound)
+                    for argument, field, scope in zip(
+                        arguments, constructor.fields, binds, strict=True
                     )
                 ),
                 line=expr.line,
@@ -1158,7 +1559,7 @@ class _Labeler:
             )
         kinds = typing.items.get(symbol, [])
         rewritten = tuple(
-            self.rewrite(argument, kinds[index] if index < len(kinds) else None)
+            self.rewrite(argument, kinds[index] if index < len(kinds) else None, node)
             for index, argument in enumerate(arguments)
         )
         if isinstance(expr, ObjectEffectApply):
@@ -1168,6 +1569,49 @@ class _Labeler:
         if isinstance(expr, ObjectProduct):
             return expr.with_(components=rewritten)
         return expr
+
+    def scope(
+        self,
+        argument: ObjectExpr,
+        kind: _Kind,
+        binds: tuple[str, ...],
+        node: SequentRule | DeductionDecl,
+        bound: tuple[str, ...],
+    ) -> ObjectExpr:
+        """Rewrite one argument of a data constructor.
+
+        Parameters
+        ----------
+        argument : ObjectExpr
+            The argument; a scope when the field binds variables.
+        kind : tuple[str, ...]
+            The field's kind.
+        binds : tuple[str, ...]
+            The keys of the types of the variables the field binds.
+        node : SequentRule | DeductionDecl
+            The rule that writes it.
+        bound : tuple[str, ...]
+            The names bound around the application.
+
+        Returns
+        -------
+        ObjectExpr
+            The argument rewritten; a scope records the label of each of
+            its variables' constructors.
+        """
+        if not binds:
+            return self.rewrite(argument, kind, node, bound)
+        assert isinstance(argument, ObjectScope)
+        types = self.typing.types
+        labels: list[str] = []
+        for key in binds:
+            variable = types[key].variable()
+            assert variable is not None
+            labels.append(types[key].label(variable.name))
+        return argument.with_(
+            body=self.rewrite(argument.body, kind, node, (*bound, *argument.names)),
+            variables=tuple(labels),
+        )
 
 
 def _resolved_slots(typing: _Typing) -> tuple[DeductionDataSlot, ...]:
@@ -1223,16 +1667,16 @@ def type_patterns(deduction: DeductionDecl) -> DeductionDecl:
     rules = tuple(
         rule.with_(
             premises=tuple(
-                labeler.rewrite(premise, _PLAIN) for premise in rule.premises
+                labeler.rewrite(premise, _PLAIN, rule) for premise in rule.premises
             ),
-            conclusion=labeler.rewrite(rule.conclusion, _PLAIN),
+            conclusion=labeler.rewrite(rule.conclusion, _PLAIN, rule),
         )
         for rule in deduction.rules
     )
     lexicon = tuple(
         entry.with_(
             category=entry.category.with_(
-                category=labeler.rewrite(entry.category.category, _PLAIN)
+                category=labeler.rewrite(entry.category.category, _PLAIN, deduction)
             )
         )
         if isinstance(entry.category, LexiconCategoryFixed)
