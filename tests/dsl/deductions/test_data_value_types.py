@@ -262,6 +262,32 @@ def test_a_rule_literal_outside_the_vocabulary_is_refused(value: str, message: s
     assert raised.value.line == _line(deduction, "rule r")
 
 
+@pytest.mark.parametrize(
+    ("branch", "message"),
+    [
+        ("Hyp(7)", "7 is outside the vocabulary of data sort 'Index'"),
+        ('Named("z")', "'z' is outside the vocabulary of data sort 'Name'"),
+    ],
+    ids=["Int", "String"],
+)
+def test_a_case_branch_on_a_value_outside_the_vocabulary_is_refused(
+    branch: str, message: str
+):
+    """A branch no value can reach is refused where its literal is written."""
+    source = (
+        _CLOSED
+        + "\ndefine pick(p : S.Proof) : Int !{} =\n    case p\n"
+        + f"        {branch} =>\n            return 1\n"
+        + "        _ =>\n            return 0\n"
+    )
+    loads(source.replace(branch, "Hyp(1)"))
+    with pytest.raises(QiecDiagnosticError) as raised:
+        loads(source)
+    assert message in raised.value.message
+    assert "the branch never matches" in raised.value.message
+    assert raised.value.line == _line(source, branch)
+
+
 def test_a_host_value_outside_the_vocabulary_is_refused():
     signature = Signature(
         name="S",

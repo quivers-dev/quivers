@@ -70,7 +70,7 @@ from quivers.qiec.contracts import (
 from quivers.qiec.declarations import ConstructorDecl, FamilyDecl, FieldDef
 from quivers.qiec.effects import EMPTY_ROW
 from quivers.qiec.evaluator import Evaluator
-from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId, TypeId
+from quivers.qiec.identifiers import ComputationId, ConstructorId, FamilyId
 from quivers.qiec.kinds import (
     IndexBinder,
     IndexSort,
@@ -91,14 +91,12 @@ from quivers.qiec.structural_laws import (
     quotient_of,
 )
 from quivers.qiec.terms import ConstructorValue, LiteralValue, Local, Value, Var
+from quivers.structural.families import data_value_type
 from quivers.structural.signature import Signature, Term
 from quivers.qiec.types import (
     BOOL,
     INT,
-    REAL,
     STRING,
-    TypeConstructorRef,
-    TypeExpr,
     IndexConstructor,
     IndexInstantiation,
     IndexLiteral,
@@ -3039,39 +3037,6 @@ def _sort_family(signature: Signature, sort: str) -> FamilyId:
     return FamilyId.derive("signature", signature.name, "sort", sort)
 
 
-def _value_type(signature: Signature, sort: str) -> TypeExpr:
-    """The value type of a data or index position.
-
-    Parameters
-    ----------
-    signature : Signature
-        The signature.
-    sort : str
-        A data or index sort.
-
-    Returns
-    -------
-    TypeExpr
-        ``Int`` for an index sort; for a data sort, the type it states,
-        else ``String``, ``Int`` or ``Real`` when its vocabulary is of one
-        kind, and otherwise a type named after the sort.
-    """
-    declared = signature.sorts[sort]
-    if declared.kind == "index":
-        return INT
-    if declared.stated_type is not None:
-        return {"String": STRING, "Int": INT, "Real": REAL}[declared.stated_type]
-    kinds = {entry.kind for entry in declared.vocab}
-    by_kind: dict[str, TypeExpr] = {"string": STRING, "integer": INT, "float": REAL}
-    if len(kinds) == 1:
-        return by_kind[next(iter(kinds))]
-    return TypeApplication(
-        constructor=TypeConstructorRef(
-            id=TypeId.derive("signature", signature.name, "data", sort), name=sort
-        )
-    )
-
-
 def presentation_of(signature: Signature) -> RulePresentation:
     """The rule presentation of a structural signature.
 
@@ -3143,7 +3108,9 @@ def presentation_of(signature: Signature) -> RulePresentation:
                 premises.append(Premise(judgment=judgment(sort)))
             else:
                 values.append(
-                    FieldDef(name=f"value{position}", type=_value_type(signature, sort))
+                    FieldDef(
+                        name=f"value{position}", type=data_value_type(signature, sort)
+                    )
                 )
         return premises, values
 

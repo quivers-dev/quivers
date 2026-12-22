@@ -153,13 +153,11 @@ class SignatureOperations:
         self._bodies: list[Callable[[], NamedComputation]] = []
         self.binding = bool(self.signature.variable_sorts)
         self.comparable = all(
-            sort.kind != "data" or len({entry.kind for entry in sort.vocab}) <= 1
+            sort.kind != "data" or sort.value_type is not None
             for sort in self.signature.sorts_t
         )
         self.printable = all(
-            sort.kind != "data"
-            or not sort.vocab
-            or {entry.kind for entry in sort.vocab} in ({"string"}, {"integer"})
+            sort.kind != "data" or sort.value_type in ("String", "Int")
             for sort in self.signature.sorts_t
         )
 
