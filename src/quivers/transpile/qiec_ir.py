@@ -279,6 +279,9 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     variable_constructors
         The constructors whose terms are variables, each with one
         natural-number field, its de Bruijn index.
+    reference_fields
+        Pairs of a constructor and a natural-number field whose value
+        names a variable by its de Bruijn index.
     kind
         The discriminator; always ``"user"``.
     """
@@ -290,6 +293,7 @@ class IRQiecUserIndexSort(IRQiecIndexSort):
     text_fields: tuple[tuple[int, ...], ...] = ()
     binding_fields: tuple[tuple[int, ...], ...] = ()
     variable_constructors: tuple[int, ...] = ()
+    reference_fields: tuple[tuple[int, ...], ...] = ()
     kind: Literal["user"] = "user"
 
 
@@ -2491,6 +2495,7 @@ def _convert(value: object) -> object:  # noqa: C901, PLR0911, PLR0912
             text_fields=value.text_fields,
             binding_fields=value.binding_fields,
             variable_constructors=value.variable_constructors,
+            reference_fields=value.reference_fields,
         )
     if isinstance(value, k.TypeBinder):
         return IRQiecTypeBinder(

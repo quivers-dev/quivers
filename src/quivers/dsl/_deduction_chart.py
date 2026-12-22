@@ -1599,7 +1599,12 @@ class _Chart:
             Computation
                 The chart with the conclusion added.
             """
-            return c.computed(rule.conclusion, bindings, concluded)
+            return c.computed(
+                rule.conclusion,
+                bindings,
+                lambda: Return(value=accumulated),
+                concluded,
+            )
 
         def concluded(bindings: dict[str, Local]) -> Computation:
             """Add the conclusion once its instantiations are computed.

@@ -948,7 +948,13 @@ _NODES: dict[str, type[dx.Model]] = {
 
 _OMIT_EMPTY_FIELDS: dict[type[dx.Model], frozenset[str]] = {
     UserIndexSort: frozenset(
-        {"nat_fields", "text_fields", "binding_fields", "variable_constructors"}
+        {
+            "nat_fields",
+            "text_fields",
+            "binding_fields",
+            "variable_constructors",
+            "reference_fields",
+        }
     ),
     RationalRelationSpec: frozenset({"constants"}),
     QiecModule: frozenset({"declared_families", "declared_bijectors"}),

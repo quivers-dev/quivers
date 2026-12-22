@@ -6233,6 +6233,59 @@ class _Context:
         type_ = self.system.data[self.system.data_labels[label]].type
         return type_, self.syntax_sort(type_)[1]
 
+    def instance_defined(
+        self,
+        pattern: _Inst,
+        body: Local,
+        failure: Callable[[], Computation],
+        then: Computation,
+    ) -> Computation:
+        """Continue when an instantiation's body has an instance.
+
+        A body that names a parameter other than as a variable of its sort
+        (`Sig.S.clashes.V`), as a variable of another sort or at an
+        argument of an index sort, is ill-sorted there and has no instance,
+        as the engines over ground items find
+        (`quivers.qiec.rules.UndefinedInstance`). The values hold no
+        parameter, so each parameter is checked in the body as given.
+
+        Parameters
+        ----------
+        pattern : _Inst
+            The instantiation.
+        body : Local
+            The body's value.
+        failure : Callable[[], Computation]
+            What to run when the body has no instance.
+        then : Computation
+            What to run when it has one.
+
+        Returns
+        -------
+        Computation
+            The checks, innermost the continuation.
+        """
+        operations, sort = self.syntax_sort(body.type)
+        count = len(pattern.values)
+        checked = then
+        for position in reversed(range(count)):
+            _type, value_sort = self.parameter_sort(pattern.parameters[position])
+            if not operations.clashing(sort, value_sort):
+                continue
+            checked = self.bind(
+                "clash",
+                BOOL,
+                self.operation(
+                    operations.op(sort, "clashes", value_sort),
+                    Var(local=body),
+                    _int(count - 1 - position),
+                ),
+                lambda clash, rest=checked: If(
+                    condition=Var(local=clash), then=failure(), otherwise=rest
+                ),
+            )
+        return checked
+
     def instantiation(
         self, pattern: _Inst, body: Local, bindings: dict[str, Local]
     ) -> Computation:
@@ -6241,7 +6294,8 @@ class _Context:
         The body's variables outside its parameters are weakened past the
         ``depth`` variables around the occurrence, and each parameter,
         innermost first, is replaced by its value, weakened past the
-        parameters still inside it.
+        parameters still inside it. The body has an instance
+        (`instance_defined`).
 
         Parameters
         ----------
@@ -6348,6 +6402,7 @@ class _Context:
         self,
         pattern: Pattern,
         bindings: dict[str, Local],
+        failure: Callable[[], Computation],
         then: Callable[[dict[str, Local]], Computation],
     ) -> Computation:
         """Bind the value of every instantiation in a pattern, then continue.
@@ -6358,6 +6413,8 @@ class _Context:
             A pattern whose variables the bindings fix.
         bindings : dict[str, Local]
             The bindings.
+        failure : Callable[[], Computation]
+            What to run when an instantiation has no instance.
         then : Callable[[dict[str, Local]], Computation]
             What to run with the instantiations bound.
 
@@ -6408,11 +6465,16 @@ class _Context:
             if node.key in current:
                 return step(position + 1, current)
             body = current[node.variable]
-            return self.bind(
-                "instantiated",
-                body.type,
-                self.instantiation(node, body, current),
-                lambda local: step(position + 1, {**current, node.key: local}),
+            return self.instance_defined(
+                node,
+                body,
+                failure,
+                self.bind(
+                    "instantiated",
+                    body.type,
+                    self.instantiation(node, body, current),
+                    lambda local: step(position + 1, {**current, node.key: local}),
+                ),
             )
 
         return step(0, bindings)
@@ -6507,6 +6569,7 @@ class _Context:
         return self.computed(
             pattern,
             bindings,
+            failure,
             lambda current: self.bind(
                 "same",
                 BOOL,
@@ -6535,7 +6598,10 @@ class _Context:
         variable is replaced by its parameter, keeping every other index;
         each variable bound around the occurrence must then be absent,
         and the indices above them are lowered past them. A negative index
-        or two equal indices name no unique body, and fail the match.
+        or two equal indices name no unique body, and fail the match, as
+        does a value that names a variable other than as one of its
+        parameter's sort (`Sig.S.clashes.V`), since no body's instance is
+        then the value.
 
         Parameters
         ----------
@@ -6622,7 +6688,7 @@ class _Context:
             _type, variable_sort = self.parameter_sort(label)
             index = self.primitive("add_int", indices[position], _int(count))
             parameter = self.constructor(label, (_int(count - 1 - position),))
-            return self.bind(
+            abstracting = self.bind(
                 "abstracting",
                 value.type,
                 self.operation(
@@ -6636,6 +6702,22 @@ class _Context:
                     value.type,
                     self.operation(shift, Var(local=substituted), index, _int(1)),
                     lambda next_: replace(position + 1, next_),
+                ),
+            )
+            if not operations.clashing(sort, variable_sort):
+                return abstracting
+            return self.bind(
+                "clash",
+                BOOL,
+                self.operation(
+                    operations.op(sort, "clashes", variable_sort),
+                    Var(local=term),
+                    index,
+                ),
+                lambda clash: If(
+                    condition=Var(local=clash),
+                    then=failure(),
+                    otherwise=abstracting,
                 ),
             )
 
@@ -7213,6 +7295,7 @@ class _Context:
         return self.computed(
             rule.conclusion,
             bindings,
+            lambda: self.fail(self.system.item, "derive", "rule", index, "instance"),
             lambda computed: self.concluded(index, rule, computed, then),
         )
 

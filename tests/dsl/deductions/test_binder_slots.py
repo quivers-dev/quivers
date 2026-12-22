@@ -500,7 +500,7 @@ def test_index_and_ground_substitution_agree(
     instantiation of a variable, and the engines' ground instantiation
     give one term."""
     parameters = ("var",) * len(values)
-    ground = _ground_binding.instantiate(body, tuple(values), depth, SORT)
+    ground = _ground_binding.instantiate(body, tuple(values), parameters, depth, SORT)
     closed = instantiate_indices(
         _index(body), tuple(map(_index, values)), parameters, depth, SORT
     )
@@ -525,8 +525,10 @@ def test_matching_a_pattern_recovers_its_body(body: Ground, data: st.DataObject)
     count = data.draw(st.integers(0, depth))
     indices = tuple(data.draw(st.permutations(range(depth)))[:count])
     values = tuple(("var", index) for index in indices)
-    instance = _ground_binding.instantiate(body, values, depth, SORT)
-    assert _ground_binding.abstract(instance, indices, depth, SORT) == body
+    labels = ("var",) * count
+    instance = _ground_binding.instantiate(body, values, labels, depth, SORT)
+    assert instance is not None
+    assert _ground_binding.abstract(instance, indices, labels, depth, SORT) == body
     pattern = instantiate_indices(
         IndexVariable(name="A", sort=SORT),
         tuple(map(_index, values)),
@@ -579,8 +581,10 @@ def test_abstracting_free_variables_finds_the_eigenvariable_body(
     named = {count + index for index in free}
     assume(not named & _ground_binding.free_variables(body, SORT))
     values = tuple(("var", index) for index in indices)
-    instance = _ground_binding.instantiate(body, values, depth, SORT)
-    assert _ground_binding.abstract(instance, indices, depth, SORT) == body
+    labels = ("var",) * count
+    instance = _ground_binding.instantiate(body, values, labels, depth, SORT)
+    assert instance is not None
+    assert _ground_binding.abstract(instance, indices, labels, depth, SORT) == body
     binding: dict[str, Ground] = {}
     assert match_index(
         _variables_pattern(indices, depth), instance, binding, premise=True

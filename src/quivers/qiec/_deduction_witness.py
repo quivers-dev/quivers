@@ -59,6 +59,7 @@ from quivers.qiec.rules import (
     canonical_arguments,
     check_derivation,
     evaluate_index,
+    instances_defined,
     is_schematic,
     judgment_matches,
     match_index,
@@ -999,6 +1000,11 @@ def _rule_step(
             raise _Malformed(f"{rule.name!r} rejects premise {position}")
     if any(name not in binding for name in schematic_variables(rule)):
         binding = _schematic_binding(presentation, rule, goal, binding, normal)
+    if not instances_defined(rule, binding):
+        raise _Malformed(
+            f"{rule.name!r} instantiates a body that names a parameter other "
+            "than as a variable of its sort, so it has no instance at its binding"
+        )
     actual = Item(
         family=rule.conclusion.family,
         arguments=tuple(

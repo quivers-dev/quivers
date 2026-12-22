@@ -574,6 +574,19 @@ class MatchError(RuleError):
     """A pattern cannot be matched or evaluated with the variables bound."""
 
 
+class UndefinedInstance(MatchError):
+    """An instantiation's body names a parameter other than as its variable.
+
+    A parameter of an instantiation is a variable of the sort its variable
+    constructor builds. A body that names it as a variable of another sort,
+    or at a reference field
+    (`quivers.qiec.kinds.UserIndexSort.reference_fields`), is ill-sorted
+    there: no term of the parameter's sort can stand at that occurrence.
+    The rule then has no instance at that binding: matching fails, and
+    `instances_defined` refuses the binding before a conclusion is built.
+    """
+
+
 def ground_literal(term: IndexLiteral) -> Ground:
     """The ground value of a literal.
 
@@ -757,6 +770,62 @@ def scopes_hold(rule: Rule, binding: Mapping[str, Ground]) -> bool:
     return True
 
 
+def _instantiations(term: IndexTerm) -> Iterator[IndexInstantiation]:
+    """The instantiations in an index term, outermost first.
+
+    Parameters
+    ----------
+    term : IndexTerm
+        The term.
+
+    Yields
+    ------
+    IndexInstantiation
+        Each instantiation, then those in its body and values.
+    """
+    pending = [term]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, IndexInstantiation):
+            yield node
+            pending.extend((node.body, *node.values))
+        elif isinstance(node, IndexConstructor):
+            pending.extend(node.arguments)
+        elif isinstance(node, IndexSum):
+            pending.extend(node.terms)
+
+
+def instances_defined(rule: Rule, binding: Mapping[str, Ground]) -> bool:
+    """Whether every instantiation a rule's conclusion computes is defined.
+
+    Parameters
+    ----------
+    rule : Rule
+        The rule.
+    binding : Mapping of str to Ground
+        Ground values of its variables; an engine that checks a guard on
+        the variables the guard reads alone leaves the instantiations over
+        others to the engine's own computation of the conclusion.
+
+    Returns
+    -------
+    bool
+        False when an instantiation of the conclusion over bound variables
+        has a body that names a parameter other than as a variable of its
+        sort (`UndefinedInstance`), so the rule has no instance at the
+        binding.
+    """
+    for argument in rule.conclusion.arguments:
+        for term in _instantiations(argument):
+            if any(variable.name not in binding for variable in _variables(term)):
+                continue
+            try:
+                evaluate_index(term, binding)
+            except UndefinedInstance:
+                return False
+    return True
+
+
 def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
     """The ground value of an index term whose variables are bound.
 
@@ -774,6 +843,9 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
 
     Raises
     ------
+    UndefinedInstance
+        If an instantiation's body names a parameter other than as a
+        variable of its sort.
     MatchError
         If a variable is unbound, a sum has a summand that is not a
         number, or the term is a shape.
@@ -787,12 +859,19 @@ def evaluate_index(term: IndexTerm, binding: Mapping[str, Ground]) -> Ground:
     if isinstance(term, IndexConstructor):
         return (term.name, *(evaluate_index(item, binding) for item in term.arguments))
     if isinstance(term, IndexInstantiation):
-        return _ground_binding.instantiate(
+        instance = _ground_binding.instantiate(
             evaluate_index(term.body, binding),
             tuple(evaluate_index(value, binding) for value in term.values),
+            term.parameters,
             term.depth,
             term.sort,
         )
+        if instance is None:
+            raise UndefinedInstance(
+                f"{render_static(term)} instantiates a body that names a parameter "
+                "other than as a variable of its sort"
+            )
+        return instance
     if isinstance(term, IndexSum | IndexProduct):
         parts = term.terms if isinstance(term, IndexSum) else term.factors
         values = []
@@ -1180,7 +1259,10 @@ def match_index(
                 "an instantiation at terms nothing bound before it is not a "
                 "pattern, so it is matched once its variables are bound"
             )
-        return evaluate_index(term, binding) == value
+        try:
+            return evaluate_index(term, binding) == value
+        except UndefinedInstance:
+            return False
     if isinstance(term, IndexProduct):
         if any(item.name not in binding for item in term.factors):
             raise MatchError("a product with an unbound factor is not a pattern")
@@ -1406,8 +1488,9 @@ def abstraction_body(
     -------
     Ground or None
         The body, or ``None`` when an index is no natural number, two are
-        one number, or the value mentions a variable bound around the
-        occurrence that is not named.
+        one number, the value mentions a variable bound around the
+        occurrence that is not named, or it names one of the variables
+        other than as a variable of its parameter's sort.
     """
     numbers: list[int] = []
     for number in parameters:
@@ -1419,7 +1502,9 @@ def abstraction_body(
         ):
             return None
         numbers.append(number)
-    return _ground_binding.abstract(value, numbers, term.depth, term.sort)
+    return _ground_binding.abstract(
+        value, numbers, term.parameters, term.depth, term.sort
+    )
 
 
 def _unmatchable_instantiation(term: IndexInstantiation, bound: set[str]) -> str:
@@ -5224,6 +5309,8 @@ __all__ = [
     "JudgmentDecl",
     "LINEAR",
     "MatchError",
+    "UndefinedInstance",
+    "instances_defined",
     "ORDERED",
     "OpenDerivation",
     "Operation",

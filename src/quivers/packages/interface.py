@@ -143,7 +143,8 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
         The digest of the sort, the arity, the positions of any
         natural-number fields and of any string fields, and, for a sort
         with binders, how many variables each argument binds and whether
-        the constructor's terms are variables.
+        the constructor's terms are variables, and, for a sort with
+        reference fields, the positions of the constructor's.
 
     Raises
     ------
@@ -160,6 +161,11 @@ def index_constructor_shape(sort: UserIndexSort, sort_hash: str, name: str) -> s
     if sort.binding_fields or sort.variable_constructors:
         layout.append(list(sort.binds(name)))
         layout.append(sort.is_variable(name))
+    if sort.reference_fields:
+        constructor = sort.constructors.index(name)
+        layout.append(
+            [index for owner, index in sort.reference_fields if owner == constructor]
+        )
     return tagged_digest("interface-index-constructor-shape", layout)
 
 

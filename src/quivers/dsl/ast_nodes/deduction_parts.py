@@ -173,12 +173,17 @@ class DeductionDataConstructor(dx.Model):
     variable
         Whether its terms are the variables of its type: one ``Int``
         field, a de Bruijn index.
+    references
+        For a constructor of a syntax, the zero-based positions of its
+        ``Int`` fields of an index sort, ascending: each names a variable
+        by its de Bruijn index, so shifting and substitution renumber it.
     """
 
     name: str
     fields: tuple[str, ...] = ()
     binds: tuple[tuple[str, ...], ...] = ()
     variable: bool = False
+    references: tuple[int, ...] = ()
 
 
 class DeductionDataType(dx.Model):

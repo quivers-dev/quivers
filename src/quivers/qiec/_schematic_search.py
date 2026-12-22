@@ -50,6 +50,7 @@ from quivers.qiec.rules import (
     Item,
     Rule,
     RulePresentation,
+    UndefinedInstance,
     evaluate_index,
     ground_literal,
     abstraction_indices,
@@ -1356,6 +1357,46 @@ class SchematicSearch:
         -------
         tuple of Unifier and Item, or None
             The unifier and the conclusion, or ``None`` when a pattern, an
+            arithmetic constraint, a scope or the guard fails, or an
+            instantiation's body names a parameter other than as a variable
+            of its sort (`quivers.qiec.rules.UndefinedInstance`).
+
+        Raises
+        ------
+        ValueError
+            If the guard reads a variable that is not ground, or a scope's
+            bound is not a number, which the static analysis excludes.
+        """
+        try:
+            return self._complete(rule, variables, unifier, arithmetic)
+        except UndefinedInstance:
+            return None
+
+    def _complete(
+        self,
+        rule: Rule,
+        variables: Mapping[str, int],
+        unifier: Unifier,
+        arithmetic: Sequence[tuple[int, IndexTerm]],
+    ) -> tuple[Unifier, Item] | None:
+        """Solve a rule's arithmetic, check its guard and build its conclusion.
+
+        Parameters
+        ----------
+        rule : Rule
+            The rule.
+        variables : Mapping of str to int
+            The metavariable of each rule variable.
+        unifier : Unifier
+            The unifier of its premises.
+        arithmetic : Sequence of tuple of int and IndexTerm
+            Each sum, product or instantiation of the premises with the
+            metavariable that stood for it.
+
+        Returns
+        -------
+        tuple of Unifier and Item, or None
+            The unifier and the conclusion, or ``None`` when a pattern, an
             arithmetic constraint, a scope or the guard fails.
 
         Raises
@@ -1533,7 +1574,9 @@ class SchematicSearch:
         parameters = miller_parameters(term)
         assert parameters is not None and isinstance(term.body, IndexVariable)
         value = unifier.resolve(metavariable(number), term.depth)
-        body = _ground_binding.abstract(value, parameters, term.depth, term.sort)
+        body = _ground_binding.abstract(
+            value, parameters, term.parameters, term.depth, term.sort
+        )
         if body is None:
             return False
         return unifier.unify(
@@ -1626,7 +1669,7 @@ class SchematicSearch:
         assert self.binders.sort is not None
         value = unifier.resolve(metavariable(number), term.depth)
         abstracted = _ground_binding.abstract(
-            value, numbers, term.depth, self.binders.sort
+            value, numbers, term.parameters, term.depth, self.binders.sort
         )
         if abstracted is None:
             return False
@@ -1691,6 +1734,12 @@ class SchematicSearch:
         Ground
             The term with each variable replaced by its value, a sum
             evaluated.
+
+        Raises
+        ------
+        UndefinedInstance
+            If an instantiation's body names a parameter other than as a
+            variable of its sort.
         """
         if isinstance(term, IndexVariable):
             return unifier.resolve(metavariable(variables[term.name]), depth)
@@ -1702,15 +1751,19 @@ class SchematicSearch:
             body = unifier.resolve(
                 metavariable(variables[term.body.name]), len(term.values)
             )
-            return _ground_binding.instantiate(
-                body,
-                tuple(
-                    self.instantiate(value, variables, unifier, depth)
-                    for value in term.values
-                ),
-                term.depth,
-                term.sort,
+            values = tuple(
+                self.instantiate(value, variables, unifier, depth)
+                for value in term.values
             )
+            instance = _ground_binding.instantiate(
+                body, values, term.parameters, term.depth, term.sort
+            )
+            if instance is None:
+                raise UndefinedInstance(
+                    f"{render_static(term)} instantiates a body that names a "
+                    "parameter other than as a variable of its sort"
+                )
+            return instance
         if isinstance(term, IndexConstructor):
             counts = self.binders.counts.get(term.name)
             return (

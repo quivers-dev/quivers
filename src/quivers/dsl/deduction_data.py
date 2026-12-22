@@ -193,6 +193,25 @@ class ConstructorScope(dx.Model):
     binds: tuple[tuple[str, ...], ...] = ()
 
 
+class ConstructorReferences(dx.Model):
+    """The arguments of a syntax constructor that name a variable.
+
+    An argument of an index sort holds a de Bruijn index naming a variable
+    in scope (`quivers.structural.binding`), so shifting renumbers it and
+    substitution renames it, as for a variable term.
+
+    Attributes
+    ----------
+    constructor : str
+        The constructor's name.
+    positions : tuple[int, ...]
+        The zero-based positions of its index-sort arguments, ascending.
+    """
+
+    constructor: str
+    positions: tuple[int, ...]
+
+
 class SyntaxSort(dx.Model):
     """A family presented from an object sort of a term syntax.
 
@@ -209,11 +228,15 @@ class SyntaxSort(dx.Model):
         argument of the syntax binds a variable of the sort.
     scopes : tuple[ConstructorScope, ...]
         The constructors into the sort that bind variables.
+    references : tuple[ConstructorReferences, ...]
+        The constructors into the sort with an argument of an index sort,
+        which names a variable.
     """
 
     family: str
     variable: str | None = None
     scopes: tuple[ConstructorScope, ...] = ()
+    references: tuple[ConstructorReferences, ...] = ()
 
 
 class DataFamilies(dx.Model):
@@ -472,6 +495,21 @@ def syntax_families(syntax: SyntaxDecl) -> DataFamilies:
                     for constructor in constructors
                     if any(argument.binds for argument in constructor.arguments)
                 ),
+                references=tuple(
+                    ConstructorReferences(
+                        constructor=constructor.name,
+                        positions=tuple(
+                            position
+                            for position, argument in enumerate(constructor.arguments)
+                            if kinds[argument.sort] == "index"
+                        ),
+                    )
+                    for constructor in constructors
+                    if any(
+                        kinds[argument.sort] == "index"
+                        for argument in constructor.arguments
+                    )
+                ),
             )
         )
     return DataFamilies(
@@ -611,6 +649,11 @@ class _Describer:
         scopes = (
             {} if syntax is None else {s.constructor: s.binds for s in syntax.scopes}
         )
+        references = (
+            {}
+            if syntax is None
+            else {r.constructor: r.positions for r in syntax.references}
+        )
         constructors: list[DeductionDataConstructor] = []
         for constructor in family.constructors:
             owner = f"constructor {constructor.name!r} of {key}"
@@ -654,6 +697,7 @@ class _Describer:
                     ),
                     binds=binds if any(binds) else (),
                     variable=syntax is not None and constructor.name == syntax.variable,
+                    references=references.get(constructor.name, ()),
                 )
             )
         self.described[key] = DeductionDataType(

@@ -200,6 +200,14 @@ class UserIndexSort(QiecModel):
         variables: each takes one natural-number field, the variable's de
         Bruijn index. Substitution replaces these terms and renumbers
         them; every other constructor it rebuilds.
+    reference_fields : tuple[tuple[int, int], ...]
+        Strictly increasing pairs of a constructor that is no variable
+        constructor and one of its natural-number fields whose value names
+        a variable by its de Bruijn index rather than counting: a field of
+        an index sort of a term syntax. Shifting renumbers it as it does a
+        variable, and substitution gives it the index of the variable that
+        replaces the one it names; a term that is no variable cannot stand
+        there.
     tag : Literal["user"]
         Discriminator for the index-sort union.
     """
@@ -219,6 +227,9 @@ class UserIndexSort(QiecModel):
     variable_constructors: tuple[int, ...] = dx.field(
         default=(), opaque=True, extras=OPAQUE_BY_VALUE
     )
+    reference_fields: tuple[tuple[int, int], ...] = dx.field(
+        default=(), opaque=True, extras=OPAQUE_BY_VALUE
+    )
     tag: Literal["user"] = "user"
 
     @dx.model_validator()
@@ -231,7 +242,9 @@ class UserIndexSort(QiecModel):
             If the name is empty, there are no constructors, a
             constructor name repeats, the arities do not align with the
             constructors, an arity is negative, Nat or text fields are out
-            of order, repeated or outside a constructor, or a field is both.
+            of order, repeated or outside a constructor, a field is both, or
+            a reference field is no natural-number field of a constructor
+            that is no variable constructor.
         """
         if not self.name:
             raise ValueError("user index sort name cannot be empty")
@@ -286,6 +299,14 @@ class UserIndexSort(QiecModel):
                 raise ValueError(
                     "a variable constructor takes one natural-number field, its index"
                 )
+        if tuple(sorted(set(self.reference_fields))) != self.reference_fields:
+            raise ValueError("reference fields must be distinct and in order")
+        for field in self.reference_fields:
+            if field not in self.nat_fields or field[0] in self.variable_constructors:
+                raise ValueError(
+                    "a reference field is a natural-number field of a constructor "
+                    "that is no variable constructor"
+                )
 
     def binds(self, name: str) -> tuple[int, ...]:
         """How many variables each argument of a constructor binds.
@@ -312,6 +333,31 @@ class UserIndexSort(QiecModel):
             if owner == constructor:
                 counts[argument] = count
         return tuple(counts)
+
+    def references(self, name: str) -> tuple[bool, ...]:
+        """Which arguments of a constructor name a variable by its index.
+
+        Parameters
+        ----------
+        name : str
+            The constructor name.
+
+        Returns
+        -------
+        tuple[bool, ...]
+            One flag per argument, true for a reference field.
+
+        Raises
+        ------
+        ValueError
+            If the sort has no such constructor.
+        """
+        arity = self.constructor_arity(name)
+        constructor = self.constructors.index(name)
+        return tuple(
+            (constructor, argument) in self.reference_fields
+            for argument in range(arity)
+        )
 
     def is_variable(self, name: str) -> bool:
         """Whether a constructor's terms are variables.

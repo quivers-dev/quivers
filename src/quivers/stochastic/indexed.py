@@ -38,6 +38,7 @@ from quivers.qiec.rules import (
     Rule,
     RulePresentation,
     evaluate_index,
+    instances_defined,
     match_index,
     miller_parameters,
     scopes_hold,
@@ -433,14 +434,20 @@ def side_condition_holds(
     -------
     bool
         Whether every scope (`quivers.qiec.rules.scopes_hold`) and the
-        condition hold; true when the rule has neither.
+        condition hold and every instantiation of the conclusion is
+        defined (`quivers.qiec.rules.instances_defined`); true when the
+        rule has neither scopes, condition, nor instantiations.
 
     Raises
     ------
     MatchError
         If the condition or a scope reads a variable the binding lacks.
     """
-    return scopes_hold(rule, binding) and guard_holds(presentation, rule, binding)
+    return (
+        scopes_hold(rule, binding)
+        and instances_defined(rule, binding)
+        and guard_holds(presentation, rule, binding)
+    )
 
 
 class ChartWork(ValueModel):

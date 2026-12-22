@@ -739,6 +739,14 @@ class _Reader:
             for constructor in data.constructors
             if constructor.binds
         }
+        # The fields of a syntax constructor that name a variable by its
+        # index, which shifting and substitution renumber.
+        self.reference_positions = {
+            data.label(constructor.name): constructor.references
+            for data in decl.data
+            for constructor in data.constructors
+            if constructor.references
+        }
 
     def start_rule(self) -> None:
         """Forget the bound names and binder depths of the previous rule."""
@@ -1709,6 +1717,11 @@ def deduction_presentation(
                 constructor
                 for constructor, name in enumerate(constructors)
                 if name in reader.variable_labels
+            ),
+            reference_fields=tuple(
+                (constructor, index)
+                for constructor, name in enumerate(constructors)
+                for index in reader.reference_positions.get(name, ())
             ),
         )
         if constructors

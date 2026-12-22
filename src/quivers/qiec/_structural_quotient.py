@@ -32,11 +32,11 @@ from quivers.qiec.foreign import DeductionQuotient
 from quivers.qiec.identifiers import OperationId
 from quivers.qiec.numbers import host_index
 from quivers.qiec.rules import (
+    Ground,
     Item,
     RulePresentation,
     canonical_arguments,
-    evaluate_index,
-    judgment_matches,
+    deferred_judgment_matches,
 )
 from quivers.qiec.types import INT, TypeApplication
 
@@ -269,15 +269,21 @@ def quotient_handler(
         if not 0 <= premise_index < rule.arity:
             raise KernelError("deduction quotient premise out of range")
         judgment = rule.premises[premise_index].judgment
-        members = [
-            Item(
-                family=judgment.family,
-                arguments=tuple(
-                    evaluate_index(term, binding) for term in judgment.arguments
-                ),
+        # The premise is matched alone, before the premises that bind the
+        # variables of an instantiation it computes, so such an
+        # instantiation is set aside; the chart checks it when it matches
+        # the member against the premise with the rule's full binding.
+        members: list[Item] = []
+        for _, match, _ in deferred_judgment_matches(
+            quotient, judgment, item, premise=True
+        ):
+            assert match is not None and isinstance(match.member, tuple)
+            members.append(
+                Item(
+                    family=judgment.family,
+                    arguments=cast(tuple[Ground, ...], match.member[1:]),
+                )
             )
-            for binding, _ in judgment_matches(quotient, judgment, item, premise=True)
-        ]
         value = RuntimeConstructor(
             constructor=adapter.empty,
             static_arguments=(),

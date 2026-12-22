@@ -21,9 +21,11 @@ from quivers.qiec.structural_laws import (
     StructuralQuotient,
     StructuralStep,
     StructuralStepError,
+    Term,
+    _Part,
+    _Structure,
 )
 
-type Term = str | tuple["Term", ...]
 type Pattern = str | PatternHole | tuple["Pattern", ...]
 
 x, y, z = PatternHole(name="x"), PatternHole(name="y"), PatternHole(name="z")
@@ -36,6 +38,10 @@ def fork(left: Pattern, right: Pattern) -> tuple[Pattern, ...]:
 
 def hyp(label: str) -> tuple[str, str]:
     return ("hyp", label)
+
+
+def node(left: Term, right: Term) -> Term:
+    return ("fork", "plain", left, right)
 
 
 OPERATIONS = [("fork", fork(x, y), ("x", "y"))]
@@ -55,7 +61,7 @@ def _match(pattern: Pattern, term: Term, binding: dict[str, Term]) -> bool:
             return binding[pattern.name] == term
         binding[pattern.name] = term
         return True
-    if isinstance(pattern, str) or isinstance(term, str):
+    if not isinstance(pattern, tuple) or not isinstance(term, tuple):
         return pattern == term
     return len(pattern) == len(term) and all(
         _match(p, t, binding) for p, t in zip(pattern, term, strict=True)
@@ -107,11 +113,11 @@ def oracle_matches(term: Term, laws: list[tuple[str, Pattern, Pattern]]) -> int:
 def left_comb(leaves: int) -> Term:
     term: Term = hyp("0")
     for index in range(1, leaves):
-        term = fork(term, hyp(str(index)))  # type: ignore[assignment]
+        term = node(term, hyp(str(index)))
     return term
 
 
-THREE = fork(fork(hyp("a"), hyp("b")), hyp("c"))
+THREE = node(node(hyp("a"), hyp("b")), hyp("c"))
 
 
 @pytest.mark.parametrize("calculus", CALCULI)
@@ -149,7 +155,7 @@ def test_lp_classes_and_splits_follow_the_closed_forms(leaves: int) -> None:
 
 
 def test_equal_labels_keep_both_occurrences() -> None:
-    term = fork(hyp("np"), hyp("np"))
+    term = node(hyp("np"), hyp("np"))
     commutative = StructuralQuotient(OPERATIONS, [EXCHANGE])
     matches = commutative.members(fork(X, Y), term)
     assert len(matches) == 2
@@ -161,7 +167,7 @@ def test_equal_labels_keep_both_occurrences() -> None:
 
 def test_a_swap_and_its_inverse_give_no_new_match() -> None:
     quotient = StructuralQuotient(OPERATIONS, [EXCHANGE])
-    term = fork(hyp("a"), hyp("b"))
+    term = node(hyp("a"), hyp("b"))
     step = StructuralStep(
         law="NLP.exchange", direction="forward", substitution=(), position=()
     )
@@ -179,7 +185,7 @@ def test_a_swap_and_its_inverse_give_no_new_match() -> None:
 
 def test_a_step_its_law_does_not_license_is_refused() -> None:
     quotient = StructuralQuotient(OPERATIONS, [EXCHANGE])
-    term = fork(hyp("a"), hyp("b"))
+    term = node(hyp("a"), hyp("b"))
     with pytest.raises(StructuralStepError):
         quotient.apply_step(
             term,
@@ -242,10 +248,7 @@ def _random_term(random: Random, leaves: list[Term]) -> Term:
     if len(leaves) == 1:
         return leaves[0]
     cut = random.randrange(1, len(leaves))
-    return cast(
-        Term,
-        fork(_random_term(random, leaves[:cut]), _random_term(random, leaves[cut:])),
-    )
+    return node(_random_term(random, leaves[:cut]), _random_term(random, leaves[cut:]))
 
 
 def _terms(count: int) -> list[Term]:
@@ -339,7 +342,13 @@ def test_a_split_lost_from_generation_is_caught(
     """Mutation caught: a generator that drops a split disagrees with the closure."""
     split = StructuralQuotient._split  # noqa: SLF001
 
-    def fewer(self, structure, term, first, second):  # type: ignore[no-untyped-def]
+    def fewer(
+        self: StructuralQuotient,
+        structure: _Structure,
+        term: Term,
+        first: _Part,
+        second: _Part,
+    ) -> list[tuple[str, tuple[Term, ...]]]:
         return split(self, structure, term, first, second)[:-1]
 
     monkeypatch.setattr(StructuralQuotient, "_split", fewer)
@@ -363,7 +372,7 @@ def test_an_unsorted_canonical_member_is_caught(
     )
     laws = [ASSOCIATE, EXCHANGE]
     quotient = StructuralQuotient(OPERATIONS, laws)
-    term = cast(Term, fork(hyp("b"), hyp("a")))
+    term = node(hyp("b"), hyp("a"))
     assert len({quotient.canonical(member) for member in closure(term, laws)}) == 2
 
 

@@ -526,10 +526,15 @@ def _is_closed(term: IndexTerm) -> bool:
 def substitute_bound(
     term: IndexTerm,
     sort: UserIndexSort,
-    replace: Callable[[IndexConstructor, int, int], IndexTerm],
+    replace: Callable[[str | None, int, int], int | IndexTerm | None],
     crossed: int = 0,
-) -> IndexTerm:
+) -> IndexTerm | None:
     """Rebuild a closed term, replacing each free variable.
+
+    A free variable occurs as a variable term or as the value of a
+    reference field (`quivers.qiec.kinds.UserIndexSort.reference_fields`).
+    A reference field takes the index of its replacement, which must then
+    be a variable.
 
     Parameters
     ----------
@@ -537,34 +542,59 @@ def substitute_bound(
         A closed term of ``sort`` (`_is_closed`).
     sort : UserIndexSort
         Its sort with binders.
-    replace : Callable[[IndexConstructor, int, int], IndexTerm]
-        Given a free variable occurrence, its index counted outside the
-        term, and the number of variables bound between the term's root
-        and the occurrence, the term to put there.
+    replace : Callable[[str | None, int, int], int | IndexTerm | None]
+        Given the occurrence's variable constructor, or ``None`` at a
+        reference field, a free variable's index counted outside the term,
+        and the number of variables bound between the term's root and the
+        occurrence, the index of the variable to put there, the term to
+        put there, or ``None`` to fail.
     crossed : int
         The number of variables bound around ``term`` so far.
 
     Returns
     -------
-    IndexTerm
-        The term with every free variable replaced; a bound variable is
-        kept.
+    IndexTerm | None
+        The term with every free variable replaced, a bound variable
+        kept; ``None`` when a replacement failed or a reference field
+        would receive a term that is no variable.
     """
     index = _variable_index(term, sort)
     if index is not None:
         assert isinstance(term, IndexConstructor)
         if index < crossed:
             return term
-        return replace(term, index - crossed, crossed)
+        image = replace(term.name, index - crossed, crossed)
+        return _variable_at(term, image) if isinstance(image, int) else image
     if not isinstance(term, IndexConstructor) or term.sort != sort:
         return term
     counts = sort.binds(term.name)
-    return term.with_(
-        arguments=tuple(
-            substitute_bound(argument, sort, replace, crossed + count)
-            for argument, count in zip(term.arguments, counts, strict=True)
+    flags = sort.references(term.name)
+    arguments: list[IndexTerm] = []
+    for argument, count, reference in zip(term.arguments, counts, flags, strict=True):
+        inner = crossed + count
+        if (
+            reference
+            and isinstance(argument, IndexLiteral)
+            and isinstance(argument.value, int)
+            and argument.value >= inner
+        ):
+            image = replace(None, argument.value - inner, inner)
+            named = (
+                image
+                if isinstance(image, int) or image is None
+                else _variable_index(image, sort)
+            )
+            if named is None:
+                return None
+            arguments.append(argument.with_(value=named))
+            continue
+        rebuilt = (
+            argument if reference else substitute_bound(argument, sort, replace, inner)
         )
-    )
+        if rebuilt is None:
+            return None
+        arguments.append(rebuilt)
+    return term.with_(arguments=tuple(arguments))
 
 
 def _variable_at(variable: IndexConstructor, index: int) -> IndexConstructor:
@@ -598,7 +628,10 @@ def instantiate_indices(
     no binders is the body; a body instantiated at the variables of the
     scope it was matched in, in order, under that scope alone, is the body
     (the identity renaming, so ``All(x. A[x])`` is ``All(A)``); and a
-    closed body at closed values is the substituted term.
+    closed body at closed values is the substituted term, unless the body
+    names a parameter other than as a variable of its sort, at a reference
+    field or as a variable of another sort, when no term is its instance
+    and the instantiation stays as written.
 
     Parameters
     ----------
@@ -627,13 +660,16 @@ def instantiate_indices(
         return body
     if _is_closed(body) and all(_is_closed(value) for value in values):
 
-        def replace(variable: IndexConstructor, index: int, crossed: int) -> IndexTerm:
+        def replace(
+            label: str | None, index: int, crossed: int
+        ) -> int | IndexTerm | None:
             """The value of one free variable of the body.
 
             Parameters
             ----------
-            variable : IndexConstructor
-                The variable.
+            label : str or None
+                The occurrence's variable constructor, ``None`` at a
+                reference field.
             index : int
                 Its index counted outside the body.
             crossed : int
@@ -641,15 +677,21 @@ def instantiate_indices(
 
             Returns
             -------
-            IndexTerm
-                A parameter's value moved under those binders, or a
-                further variable moved under the occurrence's binders.
+            int | IndexTerm | None
+                A parameter's value moved under those binders, ``None`` for
+                a parameter named other than as a variable of its sort, or
+                the index of a further variable moved under the
+                occurrence's binders.
             """
             if index < count:
+                if label != parameters[count - 1 - index]:
+                    return None
                 return shift_bound(values[count - 1 - index], crossed, sort)
-            return _variable_at(variable, index - count + depth + crossed)
+            return index - count + depth + crossed
 
-        return substitute_bound(body, sort, replace)
+        substituted = substitute_bound(body, sort, replace)
+        if substituted is not None:
+            return substituted
     return IndexInstantiation(
         body=body, values=values, parameters=parameters, depth=depth, sort=sort
     )
@@ -674,13 +716,11 @@ def shift_bound(term: IndexTerm, amount: int, sort: UserIndexSort) -> IndexTerm:
     """
     if not amount:
         return term
-    return substitute_bound(
-        term,
-        sort,
-        lambda variable, index, crossed: _variable_at(
-            variable, index + amount + crossed
-        ),
+    shifted = substitute_bound(
+        term, sort, lambda _label, index, crossed: index + amount + crossed
     )
+    assert shifted is not None
+    return shifted
 
 
 def add_indices(*terms: IndexTerm) -> IndexTerm:

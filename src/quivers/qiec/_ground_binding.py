@@ -4,8 +4,10 @@ A sort whose `UserIndexSort.binding_fields` say that an argument of a
 constructor binds variables holds terms with de Bruijn indices: a variable
 is a term of one of the sort's `UserIndexSort.variable_constructors`,
 ``(label, i)`` as a ground value, naming the ``i``-th variable bound
-around it counted from the innermost, and an argument that binds ``k``
-variables is a body in the scope extended by ``k``. Equal values are
+around it counted from the innermost, a field among the sort's
+`UserIndexSort.reference_fields` names a variable by its index ``i``
+alone, and an argument that binds ``k`` variables is a body in the scope
+extended by ``k``. Equal values are
 alpha-equivalent terms, so a chart that keys items by their values keys
 them up to renaming of bound variables.
 
@@ -31,8 +33,10 @@ head, or a constructor applied to its arguments."""
 
 
 @lru_cache(maxsize=256)
-def _layout(sort: UserIndexSort) -> tuple[dict[str, tuple[int, ...]], frozenset[str]]:
-    """The binding counts of a sort's constructors and its variable labels.
+def _layout(
+    sort: UserIndexSort,
+) -> tuple[dict[str, tuple[int, ...]], frozenset[str], dict[str, tuple[bool, ...]]]:
+    """The binding counts, variable labels, and reference fields of a sort.
 
     Parameters
     ----------
@@ -41,9 +45,10 @@ def _layout(sort: UserIndexSort) -> tuple[dict[str, tuple[int, ...]], frozenset[
 
     Returns
     -------
-    tuple[dict[str, tuple[int, ...]], frozenset[str]]
+    tuple[dict[str, tuple[int, ...]], frozenset[str], dict[str, tuple[bool, ...]]]
         For each constructor that binds, how many variables each argument
-        binds; and the labels of the variable constructors.
+        binds; the labels of the variable constructors; and for each
+        constructor with a reference field, which arguments are ones.
     """
     binders: dict[str, tuple[int, ...]] = {}
     for constructor, _, _ in sort.binding_fields:
@@ -52,7 +57,11 @@ def _layout(sort: UserIndexSort) -> tuple[dict[str, tuple[int, ...]], frozenset[
     variables = frozenset(
         sort.constructors[index] for index in sort.variable_constructors
     )
-    return binders, variables
+    references: dict[str, tuple[bool, ...]] = {}
+    for constructor, _ in sort.reference_fields:
+        name = sort.constructors[constructor]
+        references[name] = sort.references(name)
+    return binders, variables, references
 
 
 def _variable(term: Ground, variables: frozenset[str]) -> tuple[str, int] | None:
@@ -85,9 +94,14 @@ def _variable(term: Ground, variables: frozenset[str]) -> tuple[str, int] | None
 def _map_free(
     term: Ground,
     sort: UserIndexSort,
-    replace: Callable[[str, int, int], Ground | None],
+    replace: Callable[[str | None, int, int], Ground | None],
 ) -> Ground | None:
     """Rebuild a value, replacing each free variable.
+
+    A free variable occurs as a variable term or as the value of a
+    reference field (`quivers.qiec.kinds.UserIndexSort.reference_fields`).
+    Its replacement is a number, the index of the variable that stands
+    there instead, or, at a variable term, a term.
 
     Parameters
     ----------
@@ -95,17 +109,41 @@ def _map_free(
         The value.
     sort : UserIndexSort
         Its sort.
-    replace : Callable[[str, int, int], Ground | None]
-        Given a free variable's label, its index counted outside the value,
-        and the number of variables bound between the root and the
-        occurrence, the value to put there, or ``None`` to fail.
+    replace : Callable[[str | None, int, int], Ground | None]
+        Given the label of a free variable's constructor, or ``None`` at a
+        reference field, its index counted outside the value, and the
+        number of variables bound between the root and the occurrence,
+        the index of the variable to put there, the term to put there, or
+        ``None`` to fail.
 
     Returns
     -------
     Ground | None
         The rebuilt value, or ``None`` when a replacement failed.
     """
-    binders, variables = _layout(sort)
+    binders, variables, references = _layout(sort)
+
+    def reference(index: int, crossed: int) -> Ground | None:
+        """The rebuilt value of a reference field.
+
+        Parameters
+        ----------
+        index : int
+            The field's value.
+        crossed : int
+            The variables bound between the root and the field.
+
+        Returns
+        -------
+        Ground | None
+            The index it names after the replacement, or ``None`` when the
+            replacement failed.
+        """
+        if index < crossed:
+            return index
+        image = replace(None, index - crossed, crossed)
+        assert image is None or isinstance(image, int)
+        return image
 
     def walk(node: Ground, crossed: int) -> Ground | None:
         """Rebuild one subterm, replacing its free variables.
@@ -127,14 +165,21 @@ def _map_free(
             label, index = found
             if index < crossed:
                 return node
-            return replace(label, index - crossed, crossed)
+            image = replace(label, index - crossed, crossed)
+            return (label, image) if isinstance(image, int) else image
         if not isinstance(node, tuple) or not node:
             return node
         head = node[0]
         counts = binders.get(head) if isinstance(head, str) else None
+        flags = references.get(head) if isinstance(head, str) else None
         parts: list[Ground] = [head]
         for position, argument in enumerate(node[1:]):
-            rebuilt = walk(argument, crossed + (counts[position] if counts else 0))
+            inner = crossed + (counts[position] if counts else 0)
+            rebuilt = (
+                reference(argument, inner)
+                if flags is not None and flags[position] and isinstance(argument, int)
+                else walk(argument, inner)
+            )
             if rebuilt is None:
                 return None
             parts.append(rebuilt)
@@ -163,16 +208,25 @@ def shift(term: Ground, amount: int, sort: UserIndexSort) -> Ground:
     if not amount:
         return term
     shifted = _map_free(
-        term, sort, lambda label, index, crossed: (label, index + amount + crossed)
+        term, sort, lambda _label, index, crossed: index + amount + crossed
     )
     assert shifted is not None
     return shifted
 
 
 def instantiate(
-    body: Ground, values: Sequence[Ground], depth: int, sort: UserIndexSort
-) -> Ground:
+    body: Ground,
+    values: Sequence[Ground],
+    labels: Sequence[str],
+    depth: int,
+    sort: UserIndexSort,
+) -> Ground | None:
     """Instantiate a body at values, under ``depth`` binders.
+
+    Each parameter is a variable of the sort its label constructs. The
+    body is ill-sorted at a parameter it names otherwise, as a variable of
+    another sort or at a reference field, and then has no instance: no
+    term of the parameter's sort can stand there.
 
     Parameters
     ----------
@@ -183,6 +237,8 @@ def instantiate(
     values : Sequence[Ground]
         One value per parameter, outermost first, each a term under the
         ``depth`` binders of the occurrence.
+    labels : Sequence[str]
+        The variable constructor of each parameter, outermost first.
     depth : int
         The number of variables bound around the occurrence.
     sort : UserIndexSort
@@ -190,19 +246,22 @@ def instantiate(
 
     Returns
     -------
-    Ground
+    Ground | None
         The body with each parameter replaced by its value and each
-        further free variable moved under the ``depth`` binders.
+        further free variable moved under the ``depth`` binders, or
+        ``None`` when the body names a parameter other than as a variable
+        of its sort.
     """
     count = len(values)
 
-    def replace(label: str, index: int, crossed: int) -> Ground:
+    def replace(label: str | None, index: int, crossed: int) -> Ground | None:
         """The value of one free variable of the body.
 
         Parameters
         ----------
-        label : str
-            The variable's constructor.
+        label : str or None
+            The occurrence's variable constructor, ``None`` at a reference
+            field.
         index : int
             Its index counted outside the body.
         crossed : int
@@ -210,23 +269,33 @@ def instantiate(
 
         Returns
         -------
-        Ground
-            A parameter's value moved under those binders, or a further
-            variable moved under the occurrence's binders.
+        Ground | None
+            A parameter's value moved under those binders, ``None`` for a
+            parameter named other than as a variable of its sort, or the
+            index of a further variable moved under the occurrence's
+            binders.
         """
         if index < count:
+            if label != labels[count - 1 - index]:
+                return None
             return shift(values[count - 1 - index], crossed, sort)
-        return (label, index - count + depth + crossed)
+        return index - count + depth + crossed
 
-    found = _map_free(body, sort, replace)
-    assert found is not None
-    return found
+    return _map_free(body, sort, replace)
 
 
 def abstract(
-    value: Ground, parameters: Sequence[int], depth: int, sort: UserIndexSort
+    value: Ground,
+    parameters: Sequence[int],
+    labels: Sequence[str],
+    depth: int,
+    sort: UserIndexSort,
 ) -> Ground | None:
     """The body a pattern ``A[x_1, ..., x_n]`` binds when it matches a value.
+
+    The body's instance at the variables is the value only when the value
+    names each of them as a variable of its parameter's sort
+    (`instantiate`), so a value that names one otherwise has no body.
 
     Parameters
     ----------
@@ -239,6 +308,8 @@ def abstract(
         index below ``depth`` names a variable bound around the occurrence,
         and any other a free variable of the item, which the body then
         does not mention free.
+    labels : Sequence[str]
+        The variable constructor of each parameter, outermost first.
     depth : int
         The number of variables bound around the occurrence.
     sort : UserIndexSort
@@ -249,19 +320,21 @@ def abstract(
     Ground | None
         The body whose instantiation at those variables is ``value`` and
         which has no free occurrence of them, or ``None`` when ``value``
-        mentions another variable bound around the occurrence, so that no
-        body has it as an instance.
+        mentions another variable bound around the occurrence or names one
+        of the variables other than as a variable of its parameter's sort,
+        so that no body has it as an instance.
     """
     count = len(parameters)
     position = {index: offset for offset, index in enumerate(parameters)}
 
-    def replace(label: str, index: int, crossed: int) -> Ground | None:
+    def replace(label: str | None, index: int, crossed: int) -> Ground | None:
         """The body's variable for one free variable of the value.
 
         Parameters
         ----------
-        label : str
-            The variable's constructor.
+        label : str or None
+            The occurrence's variable constructor, ``None`` at a reference
+            field.
         index : int
             Its index counted outside the value.
         crossed : int
@@ -272,14 +345,17 @@ def abstract(
         Ground | None
             The parameter it is, a further variable moved out from under
             the occurrence's binders, or ``None`` for a bound variable that
-            is no parameter.
+            is no parameter or a parameter named other than as a variable
+            of its sort.
         """
         offset = position.get(index)
         if offset is not None:
-            return (label, count - 1 - offset + crossed)
+            if label != labels[offset]:
+                return None
+            return count - 1 - offset + crossed
         if index < depth:
             return None
-        return (label, index - depth + count + crossed)
+        return index - depth + count + crossed
 
     return _map_free(value, sort, replace)
 
@@ -301,13 +377,13 @@ def free_variables(term: Ground, sort: UserIndexSort) -> frozenset[int]:
     """
     found: set[int] = set()
 
-    def note(label: str, index: int, crossed: int) -> Ground:
+    def note(_label: str | None, index: int, crossed: int) -> Ground:
         """Record one free variable and keep it.
 
         Parameters
         ----------
-        label : str
-            The variable's constructor.
+        _label : str or None
+            The occurrence's variable constructor, unused.
         index : int
             Its index counted outside the value.
         crossed : int
@@ -319,7 +395,7 @@ def free_variables(term: Ground, sort: UserIndexSort) -> frozenset[int]:
             The variable unchanged.
         """
         found.add(index)
-        return (label, index + crossed)
+        return index + crossed
 
     _map_free(term, sort, note)
     return frozenset(found)
