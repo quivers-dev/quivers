@@ -1266,6 +1266,7 @@ cycle check compares conclusions with premises up to the laws, so such a deducti
 | Requirement | Refused otherwise |
 | --- | --- |
 | the codomain is a deduction signature the deduction also extends | `extends plain_nlp` without `Sequents` |
+| the `extends` line naming the view is a deduction's, since a deduction signature extends deduction signatures only | `deduction signature Swapped` with `extends Sequents, plain_nlp` |
 | the theory is closed, with no parameters | a view from `Monoid[C]` |
 | every template is linear and applies an item constructor | `fork(x, y) => fork(x, x)` |
 | every operation takes an input, so that its image is an application | a constant `e : -> Structure` sent to `np` |

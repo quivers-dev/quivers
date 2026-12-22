@@ -375,6 +375,41 @@ def test_a_view_whose_codomain_is_not_extended_is_refused() -> None:
     assert "extends Base" in message
 
 
+SIGNATURE_OVER_A_VIEW = """theory Pairs
+    sorts Structure
+    operations
+        fork : Structure, Structure -> Structure
+    equations
+        exchange : fork(x, y) = fork(y, x)
+
+deduction signature S
+    atoms a, b
+    constructor fork : Item * Item -> Item
+    rule start : |- fork(a, b)
+
+view swapped : Pairs -> S
+    Structure => Item
+    fork(x, y) => fork(x, y)
+
+deduction signature Swapped
+    extends S, swapped
+"""
+
+
+def test_a_view_on_a_signature_extends_line_is_refused_where_it_is_named() -> None:
+    """A deduction signature extends signatures only; the refusal is located
+    at the view's name and says where a view goes instead."""
+    with pytest.raises(CompositionError) as caught:
+        compose_deductions(parse(SIGNATURE_OVER_A_VIEW))
+    error = caught.value
+    assert (
+        "deduction signature Swapped: `extends swapped` names a view, and a "
+        "deduction signature extends deduction signatures only"
+    ) in str(error)
+    assert "name the view on the `extends` line of the deduction" in str(error)
+    assert (error.line, error.col) == (18, 15)
+
+
 def test_a_guard_reading_an_item_is_refused() -> None:
     rules = "    rule split : s(fork(plain, X, Y)) |- pair(X, Y) when X != Y\n"
     with pytest.raises(QiecDiagnosticError, match="written shape"):

@@ -329,6 +329,15 @@ class _Composition:
         name = extension.name
         view = self.views.get(name)
         if view is not None:
+            if path:
+                raise CompositionError(
+                    f"deduction signature {path[-1]}: `extends {name}` names a "
+                    "view, and a deduction signature extends deduction signatures "
+                    "only; name the view on the `extends` line of the deduction "
+                    "that takes its laws",
+                    extension.line,
+                    extension.col,
+                )
             self.extend_view(view, extension)
             return
         if name in path:
