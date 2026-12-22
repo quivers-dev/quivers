@@ -269,7 +269,7 @@ class Region:
                 value = f"(i32.const {int(x.number)})"
             else:
                 value = f"(f64.const {float(x.number).hex()})"
-        elif op in ("copy", "column", "structure:row", "expand_bank"):
+        elif op in ("copy", "column", "structure:row", "expand_bank", "reshape"):
             value = at(a)
         elif op == "structure:mask":
             value = at(args[1])

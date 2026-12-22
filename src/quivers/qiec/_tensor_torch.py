@@ -438,6 +438,8 @@ def emit(
         elif reference and (x.op.startswith("mapped_") or x.op == "expand_bank"):
             # Batching independent contractions can change rounding.
             raise TensorCompileError("mapped operation needs prepared execution")
+        elif x.op == "reshape":
+            node = graph.call_method("reshape", (args[0], x.shape))
         elif x.op == "expand_bank":
             node = graph.call_method("unsqueeze", (args[0], 1))
         elif x.op == "mapped_matmul":

@@ -1,6 +1,8 @@
 """Compile vector-Jacobian products into the same verified numerical language."""
 
 from __future__ import annotations
+
+from math import prod
 from dataclasses import replace
 from quivers.qiec._tensor_plan import TensorCompileError, _Expr, build_plan, TensorPlan
 from quivers.qiec._tensor_verify import _broadcast
@@ -50,6 +52,48 @@ def soft(g, p):
     return _mul(p, _op("sub_real", g, row(_mul(g, p))))
 
 
+def _reshape(x, shape):
+    return x if shape == x.shape else _Expr("reshape", shape, (x,))
+
+
+def _unbroadcast(g, target):
+    """Collapse expanded dimensions, retaining singleton axes in their original positions."""
+    if _broadcast(g.shape, target) != g.shape:
+        raise TensorCompileError("incompatible adjoint dimensions")
+    while len(g.shape) > len(target):
+        g = _Expr("sum_first", g.shape[1:], (g,))
+    for axis, n in enumerate(target):
+        if g.shape[axis] == n:
+            continue
+        before, after = g.shape[:axis], g.shape[axis + 1 :]
+        outer, width, inner = prod(before), g.shape[axis], prod(after)
+        # Use the existing reduction over axis one for interior axes too.
+        block = _reshape(g, (outer, width, inner))
+        g = _reshape(
+            _Expr("mapped_sum", (outer, inner), (block,)), (*before, 1, *after)
+        )
+    return g
+
+
+def _swap_leading(x):
+    """Move a mapped selection's index axis to the front for scatter_rows."""
+    m, n, *rest = x.shape
+    stride = prod(rest)
+    blocks = tr(_reshape(x, (m, n, stride)))
+    return _reshape(tr(_reshape(blocks, (m * stride, n))), (n, m, *rest))
+
+
+def _pad_first(g, target, start):
+    def zeros(n):
+        return _Expr("structure:fill", (n, *target[1:]), (g,), 0.0)
+
+    if start:
+        g = _Expr("concat_first", (start + g.shape[0], *target[1:]), (zeros(start), g))
+    if g.shape[0] < target[0]:
+        g = _Expr("concat_first", target, (g, zeros(target[0] - g.shape[0])))
+    return g
+
+
 def _gradient(
     loss: _Expr, sites: dict[str, _Expr], seed: _Expr | None = None
 ) -> dict[str, _Expr]:
@@ -70,10 +114,8 @@ def _gradient(
     def give(x, g):
         if not any(x.uses(v) for v in sites.values()):
             return
-        while len(g.shape) > len(x.shape):
-            g = _Expr("sum_first", g.shape[1:], (g,))
         if g.shape != x.shape:
-            raise TensorCompileError("unsupported singleton gradient broadcast")
+            g = _unbroadcast(g, x.shape)
         adj[x] = _add(adj[x], g) if x in adj else g
 
     def neg(x):
@@ -89,8 +131,60 @@ def _gradient(
                 give(b, mm(tr(a), g))
             case "transpose", (a,):
                 give(a, tr(g))
-            case "copy", (a,):
-                give(a, g)
+            case (
+                ("copy" | "column" | "structure:row" | "expand_bank" | "reshape"),
+                (a,),
+            ):
+                give(a, _reshape(g, a.shape))
+            case "mapped_select", (a, i):
+                bank = _swap_leading(a)
+                give(
+                    a,
+                    _swap_leading(
+                        _Expr("scatter_rows", bank.shape, (bank, i, _swap_leading(g)))
+                    ),
+                )
+            case "mapped_sum", (a,):
+                col = _reshape(g, (g.shape[0], 1, *g.shape[1:]))
+                give(a, _mul(col, _Expr("structure:fill", a.shape, (a,), 1.0)))
+            case "fixed_column", (a,):
+                give(
+                    a,
+                    tr(
+                        _pad_first(
+                            _reshape(g, (1, *g.shape)), tr(a).shape, int(x.number)
+                        )
+                    ),
+                )
+            case "slice_first", (a,):
+                give(a, _pad_first(g, a.shape, int(x.number)))
+            case "concat_first", (a, b):
+                give(a, _Expr("slice_first", a.shape, (g,), 0))
+                give(b, _Expr("slice_first", b.shape, (g,), a.shape[0]))
+            case "structure:write", (a, slot, item) if x.number == 1:
+                zeros = _Expr("structure:fill", item.shape, (item,), 0.0)
+                give(a, _Expr("structure:write", a.shape, (g, slot, zeros), 1))
+                # A write outside the cache is a no-op. Its item receives zero.
+                indicator = _Expr(
+                    "structure:write",
+                    a.shape,
+                    (
+                        _Expr("structure:fill", a.shape, (a,), 0.0),
+                        slot,
+                        _Expr("structure:fill", item.shape, (item,), 1.0),
+                    ),
+                    1,
+                )
+                selected = _Expr(
+                    "mapped_sum", (a.shape[0], a.shape[2]), (_mul(indicator, g),)
+                )
+                give(item, _reshape(selected, item.shape))
+            case "softmax_axis", (a,):
+                give(a, soft(g, x))
+            case "log_softmax_axis", (a,):
+                give(a, _op("sub_real", g, _mul(_Expr("exp", x.shape, (x,)), row(g))))
+            case "masked_softmax", (scores, _, _, _):
+                give(scores, soft(g, x))
             case "select_columns", (a, i):
                 give(a, _Expr("scatter_columns", a.shape, (a, i, g)))
             case (("select_rows" | "gather"), (a, i)):
@@ -191,7 +285,21 @@ def _gradient(
                     ),
                 )
                 give(a, _mul(g, slope))
-            case "sum_axis", (a,):
+            case (("sum_axis" | "mean" | "amin" | "amax"), (a,)):
+                if x.op == "mean":
+                    g = _op("div_real", g, _literal(float(a.shape[-1])))
+                if x.op in ("amin", "amax"):
+                    # PyTorch shares a reduction's derivative among all ties.
+                    bound = _reshape(x, (*x.shape, 1))
+                    lhs, rhs = (a, bound) if x.op == "amin" else (bound, a)
+                    selected = choose(
+                        _op("gt_real", lhs, rhs),
+                        _literal(0.0),
+                        _Expr("structure:fill", a.shape, (a,), 1.0),
+                    )
+                    g = _op("div_real", g, _Expr("sum_axis", x.shape, (selected,)))
+                    give(a, _mul(selected, _reshape(g, (*g.shape, 1))))
+                    continue
                 col = _Expr("column", (*g.shape, 1), (g,)) if g.shape else g
                 give(a, _mul(col, _Expr("structure:fill", a.shape, (a,), 1.0)))
             case _:

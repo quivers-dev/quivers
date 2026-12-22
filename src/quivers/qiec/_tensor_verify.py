@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import prod
+
 from quivers.qiec._tensor_plan import (
     BINARY_REAL,
     UNARY_REAL,
@@ -256,6 +258,8 @@ def _shape(x: Instruction, args: tuple[Instruction, ...]) -> Shape:
             len(a.shape) >= 2 and i.kind == "integer" and len(i.shape) == 1
         ):
             return (a.shape[0], *i.shape, *a.shape[2:])
+        case "reshape", (a,) if real and not a.host and prod(x.shape) == prod(a.shape):
+            return x.shape
         case "copy", (a,):
             return a.shape
         case "transpose", (a,) if len(a.shape) >= 2:
