@@ -23,13 +23,20 @@ import didactic.api as dx
 import torch
 
 from quivers._values import OPAQUE_BY_VALUE, HeldValue, ValueModel
-from quivers.qiec.evaluator import RuntimeConstructor
+from quivers.qiec.evaluator import RuntimeConstructor, RuntimeRecord
 from quivers.core.exact import RationalTensor
 from quivers.qiec.identifiers import ConstructorId
 from quivers.qiec.numbers import host_value
 
 type TestValue = (
-    Fraction | int | float | bool | str | RuntimeConstructor | tuple["TestValue", ...]
+    Fraction
+    | int
+    | float
+    | bool
+    | str
+    | RuntimeConstructor
+    | RuntimeRecord
+    | tuple["TestValue", ...]
 )
 """A host value a test term evaluates to."""
 
@@ -41,6 +48,7 @@ type MachineValue = (
     | bool
     | str
     | RuntimeConstructor
+    | RuntimeRecord
     | tuple["MachineValue", ...]
 )
 """A value as the machine holds it: a tensor for a number or tensor of
@@ -48,7 +56,14 @@ numbers, a tuple of machine values, and the host form of every other
 value."""
 
 type Canonical = (
-    Fraction | int | float | bool | str | Constructed | tuple["Canonical", ...]
+    Fraction
+    | int
+    | float
+    | bool
+    | str
+    | Constructed
+    | Recorded
+    | tuple["Canonical", ...]
 )
 """A test value in the form that compares structurally."""
 
@@ -65,6 +80,23 @@ class Constructed(ValueModel):
     """
 
     constructor: str
+    fields: tuple[Canonical, ...] = dx.field(
+        opaque=True, default=(), extras=OPAQUE_BY_VALUE
+    )
+
+
+class Recorded(ValueModel):
+    """A record value read structurally: its labels and their fields.
+
+    Parameters
+    ----------
+    labels
+        The field labels, in the record's canonical order.
+    fields
+        The fields, canonical, aligned with ``labels``.
+    """
+
+    labels: tuple[str, ...] = ()
     fields: tuple[Canonical, ...] = dx.field(
         opaque=True, default=(), extras=OPAQUE_BY_VALUE
     )
@@ -91,11 +123,19 @@ def _machine_held(value: HeldValue) -> MachineValue:
     Raises
     ------
     UnreadableValue
-        If it is none of a tensor, a number, a string, a tuple, or a data
-        value.
+        If it is none of a tensor, a number, a string, a tuple, a data
+        value, or a record.
     """
     if isinstance(
-        value, torch.Tensor | RuntimeConstructor | bool | int | float | str | Fraction
+        value,
+        torch.Tensor
+        | RuntimeConstructor
+        | RuntimeRecord
+        | bool
+        | int
+        | float
+        | str
+        | Fraction,
     ):
         return value
     if isinstance(value, tuple):
@@ -116,15 +156,18 @@ def read_value(value: MachineValue) -> TestValue:
     TestValue
         The value at the host boundary: an exact rational tensor as
         fractions, a floating tensor as floats, an integer or truth tensor
-        as ``int`` or ``bool``, nested tuples for a tensor of higher rank.
+        as ``int`` or ``bool``, nested tuples for a tensor of higher rank;
+        a data value or a record keeps its fields as the machine holds them.
 
     Raises
     ------
     UnreadableValue
-        If the value is neither a number, a tensor, a string, a tuple, nor
-        a data value.
+        If the value is neither a number, a tensor, a string, a tuple, a
+        data value, nor a record.
     """
-    if isinstance(value, RuntimeConstructor | bool | int | float | str | Fraction):
+    if isinstance(
+        value, RuntimeConstructor | RuntimeRecord | bool | int | float | str | Fraction
+    ):
         return value
     if isinstance(value, torch.Tensor):
         return _host(host_value(value))
@@ -169,13 +212,21 @@ def canonical(value: TestValue, constructors: Mapping[ConstructorId, str]) -> Ca
     Returns
     -------
     Canonical
-        Data values as `Constructed`, fields read through `read_value`.
+        Data values as `Constructed` and records as `Recorded`, fields read
+        through `read_value`.
     """
+    if isinstance(value, RuntimeRecord):
+        return Recorded(
+            labels=value.labels,
+            fields=tuple(
+                canonical(field_value(item), constructors) for item in value.values
+            ),
+        )
     if isinstance(value, RuntimeConstructor):
         return Constructed(
             constructor=constructors.get(value.constructor, str(value.constructor)),
             fields=tuple(
-                canonical(_field_value(item), constructors) for item in value.fields
+                canonical(field_value(item), constructors) for item in value.fields
             ),
         )
     if isinstance(value, tuple):
@@ -183,8 +234,8 @@ def canonical(value: TestValue, constructors: Mapping[ConstructorId, str]) -> Ca
     return value
 
 
-def _field_value(value: HeldValue) -> TestValue:
-    """A constructor field read as a test value.
+def field_value(value: HeldValue) -> TestValue:
+    """A field of a data value or a record read as a test value.
 
     Parameters
     ----------
@@ -214,7 +265,8 @@ def render(value: Canonical) -> str:
     str
         ``true``/``false`` for truth values, ``p/q`` for a rational that is
         not an integer, the float's ``repr``, a quoted string, ``(a, b)``
-        for a tuple, and ``C(a, b)`` for a data value.
+        for a tuple, ``C(a, b)`` for a data value, and ``{a = x, b = y}``
+        for a record.
     """
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -228,6 +280,15 @@ def render(value: Canonical) -> str:
         return repr(value)
     if isinstance(value, str):
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    if isinstance(value, Recorded):
+        return (
+            "{"
+            + ", ".join(
+                f"{label} = {render(item)}"
+                for label, item in zip(value.labels, value.fields, strict=True)
+            )
+            + "}"
+        )
     if isinstance(value, Constructed):
         if not value.fields:
             return value.constructor
@@ -267,7 +328,7 @@ def _render_integer(value: int) -> str:
 
 def to_json(
     value: Canonical,
-) -> str | int | float | bool | list | dict[str, str | list]:
+) -> str | int | float | bool | list | dict[str, str | list | dict]:
     """A canonical value as JSON data for a machine-readable report.
 
     Parameters
@@ -280,12 +341,20 @@ def to_json(
     str | int | float | bool | list | dict
         A rational as its ``p/q`` string (exact, so it is never rounded), an
         integer, float, truth value or string as itself, a tuple as a list,
-        and a data value as ``{"constructor": ..., "fields": [...]}``.
+        a data value as ``{"constructor": ..., "fields": [...]}``, and a
+        record as ``{"record": {label: value, ...}}``.
     """
     if isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Fraction):
         return str(value)
+    if isinstance(value, Recorded):
+        return {
+            "record": {
+                label: to_json(item)
+                for label, item in zip(value.labels, value.fields, strict=True)
+            }
+        }
     if isinstance(value, Constructed):
         return {
             "constructor": value.constructor,
@@ -298,9 +367,11 @@ __all__ = [
     "MachineValue",
     "Canonical",
     "Constructed",
+    "Recorded",
     "TestValue",
     "UnreadableValue",
     "canonical",
+    "field_value",
     "render",
     "read_value",
     "to_json",

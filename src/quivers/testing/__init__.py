@@ -11,76 +11,107 @@ deduction rules, lexical entries, and constants and reports every mutant
 the tests fail to reject.
 """
 
-from quivers.testing.cache import (
-    CACHE_REVISION,
-    RUNNER_PREFIX,
-    ResultCache,
-    code_digest,
-    declaration_digest,
-)
-from quivers.testing.generators import (
-    BoolGenerator,
-    FamilyGenerator,
-    GenerationError,
-    Generator,
-    IntGenerator,
-    ListedGenerator,
-    ProductGenerator,
-    RealGenerator,
-    StringGenerator,
-    UnitGenerator,
-    generator_for,
-)
-from quivers.testing.mutation import (
-    Mutant,
-    MutantStatus,
-    MutationReport,
-    OPERATORS,
-    Operator,
-    mutants_of,
-    mutate_module,
-)
-from quivers.dsl.literate.tangle import LITERATE_SUFFIX
-from quivers.literate.examples import literate_source
-from quivers.testing.runner import (
-    CheckedModule,
-    ExpectationResult,
-    ModuleReport,
-    SourceLoader,
-    TestDeclarationError,
-    TestReport,
-    TestResult,
-    TestSettings,
-    check_module,
-    discover,
-    register_source_loader,
-    run_module,
-    run_paths,
-    run_test,
-    settings_of,
-    load_module,
-    load_program,
-)
-from quivers.testing.terms import (
-    RunSettings,
-    TermError,
-    TermEvaluator,
-    values_equal,
-)
-from quivers.testing.values import (
-    Canonical,
-    Constructed,
-    MachineValue,
-    TestValue,
-    UnreadableValue,
-    canonical,
-    read_value,
-    render,
-    to_json,
-)
+from typing import TYPE_CHECKING
+
+from quivers._lazy import lazy_package
+
+if TYPE_CHECKING:
+    from quivers.testing.cache import (
+        CACHE_REVISION,
+        RUNNER_PREFIX,
+        ResultCache,
+        code_digest,
+        declaration_digest,
+    )
+    from quivers.testing.generators import (
+        BoolGenerator,
+        FamilyGenerator,
+        GenerationError,
+        Generator,
+        IntGenerator,
+        ListedGenerator,
+        ProductGenerator,
+        RealGenerator,
+        RecordGenerator,
+        StringGenerator,
+        UnitGenerator,
+        generator_for,
+    )
+    from quivers.testing.laws import (
+        LAW_CASES,
+        LAW_LIMIT,
+        LAW_SEED,
+        LAW_SIZE,
+        LAW_SIZES,
+        Json,
+        LawFailure,
+        LawTest,
+        LawUntestable,
+        law_at_instance,
+    )
+    from quivers.testing.mutation import (
+        Mutant,
+        MutantStatus,
+        MutationReport,
+        OPERATORS,
+        Operator,
+        mutants_of,
+        mutate_module,
+    )
+    from quivers.testing.runner import (
+        CheckedModule,
+        ExpectationResult,
+        ModuleReport,
+        SourceLoader,
+        TestDeclarationError,
+        TestReport,
+        TestResult,
+        TestSettings,
+        check_module,
+        discover,
+        register_source_loader,
+        run_module,
+        run_paths,
+        run_test,
+        settings_of,
+        load_module,
+        load_program,
+    )
+    from quivers.testing.terms import (
+        RunSettings,
+        TermError,
+        TermEvaluator,
+        values_equal,
+    )
+    from quivers.testing.values import (
+        Canonical,
+        Constructed,
+        MachineValue,
+        Recorded,
+        TestValue,
+        UnreadableValue,
+        canonical,
+        field_value,
+        read_value,
+        render,
+        to_json,
+    )
 
 __all__ = [
     "BoolGenerator",
+    "Json",
+    "LAW_CASES",
+    "LAW_LIMIT",
+    "LAW_SEED",
+    "LAW_SIZE",
+    "LAW_SIZES",
+    "LawFailure",
+    "LawTest",
+    "LawUntestable",
+    "RecordGenerator",
+    "Recorded",
+    "field_value",
+    "law_at_instance",
     "CACHE_REVISION",
     "Canonical",
     "CheckedModule",
@@ -135,6 +166,4 @@ __all__ = [
     "load_program",
 ]
 
-# A literate ``.qvr.md`` module is tested as the module it tangles to, with
-# the examples its ``qvr example`` fences declare.
-register_source_loader(LITERATE_SUFFIX, literate_source)
+__getattr__, __dir__ = lazy_package(__name__)

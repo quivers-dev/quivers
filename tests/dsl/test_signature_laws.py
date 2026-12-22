@@ -4,11 +4,15 @@ A signature's ``equations`` are a theory over its families, the other types
 its computations take and return, and its computations, those of its
 nested modules included. Each law whose carriers are closed finite types
 is checked at every assignment, and a failing law is refused with the law,
-the assignment, and both sides' values. A law the check cannot establish,
-over a carrier that is not finite, a sort that stands for more than one
-type, or a computation generic in static binders, is refused with the
-reason and the remedy, a `property` test. ``qvr check``, ``qvr test`` and
-`check_signature_laws` reach the same decision as loading.
+the assignment, and both sides' values. Any other law, over an infinite
+carrier, a sort that stands for more than one type, or a computation
+generic in static binders, is tested at the module: typed there, its free
+``Nat`` binders instantiated at small sizes, and both sides evaluated in
+exact numbers at generated values. A failing tested law is refused with the
+instantiation, the shrunk assignment and both sides; a law that can be
+neither checked nor tested is refused with the reason and the remedy, a
+`property` test. ``qvr check``, ``qvr test`` and `check_signature_laws`
+reach the same decision as loading.
 """
 
 from __future__ import annotations
@@ -251,76 +255,198 @@ FALSE_NESTED = NESTED.replace(
     "let zero = for k : Fin Input, i : Fin State, j : Fin State. 1.0",
 )
 
-_STATIC_BINDERS = (
-    "it applies 'restrict', which is generic over the static binders State, "
-    "Input, so its carriers are families of types over them rather than closed "
-    "types"
+SUM_ONE = SUM.replace(
+    "export define unit() : Int !{} =\n        return 0",
+    "export define unit() : Int !{} =\n        return 1",
 )
 
-UNVERIFIABLE = [
+TWO_TYPES = """\
+signature Mix
+    define f(x : Real, v : Real) : Real !{}
+    define g(x : Real, v : Real[Fin 2]) : Real !{}
+    equations
+        same : f(x, v) = g(x, v)
+
+module Keep : Mix
+    export define f(x : Real, v : Real) : Real !{} =
+        return x
+    export define g(x : Real, v : Real[Fin 2]) : Real !{} =
+        return x
+"""
+
+TYPE_BINDER = """\
+signature Ident
+    define ident[A : Type](x : A) : A !{}
+    equations
+        fixed : ident(x) = x
+
+module Same : Ident
+    export define ident[A : Type](x : A) : A !{} =
+        return x
+"""
+
+ILL_TYPED = """\
+signature Grow
+    define grow(x : Real[Fin 2]) : Real[Fin 3] !{}
+    equations
+        fixed : grow(x) = x
+
+module Pad : Grow
+    export define grow(x : Real[Fin 2]) : Real[Fin 3] !{} =
+        return [x[0], x[1], 0.0]
+"""
+
+FUNCTION_ARGUMENT = """\
+signature Apply
+    define apply(f : Real -> Real !{}, x : Real) : Real !{}
+    equations
+        fixed : apply(f, x) = apply(f, x)
+
+module Run : Apply
+    export define apply(f : Real -> Real !{}, x : Real) : Real !{} =
+        f(x)
+"""
+
+INEXACT = """\
+signature Grow
+    define grow(x : Real) : Real !{}
+    equations
+        fixed : grow(x) = grow(x)
+
+module Exp : Grow
+    export define grow(x : Real) : Real !{} =
+        return exp(x)
+"""
+
+EFFECTFUL = """\
+instance random : Random
+
+signature Noisy
+    define bump(x : Real) : Real !{random}
+    equations
+        fixed : bump(x) = bump(x)
+
+module Bump : Noisy
+    export define bump(x : Real) : Real !{random} =
+        let y <- perform random.sample[Real](site("y"), Normal(loc=x, scale=1.0))
+        return y
+"""
+
+PARTIAL = """\
+signature Inv
+    define inv(x : Real) : Real !{}
+    equations
+        involutive : inv(inv(x)) = x
+
+module Div : Inv
+    export define inv(x : Real) : Real !{} =
+        return 1.0 / x
+"""
+
+_SIZES = tuple(
+    f"State={state}, Input={input_}" for state in (1, 2, 3) for input_ in (1, 2, 3)
+)
+
+TESTED = [
+    pytest.param(SUM, ["left_unit", "right_unit"], 100, (), id="integer-carrier"),
+    pytest.param(MIX, ["swap"], 100, (), id="sort-standing-for-two-types"),
+    pytest.param(FIXED_SIZE, ["restricted_rate"], 100, (), id="fixed-size-tensors"),
+    pytest.param(INDEXED, ["restricted_rate"], 99, _SIZES, id="static-binders"),
+    pytest.param(NESTED, ["restricted_rate"], 99, _SIZES, id="true-nesting-law"),
+]
+"""True laws the check cannot decide, tested at the module: the source, its
+laws, the assignments each is evaluated at, and the instantiations."""
+
+FALSE = [
     pytest.param(
-        SUM,
-        "left_unit",
-        "main.Monoid",
-        "main.Sum",
-        "its sort 'T' is carried by Int, whose values cannot be listed ('Int' is "
-        "not Bool, Unit, or a data family of the module)",
+        SUM_ONE,
+        "module main.Sum does not satisfy the laws of signature main.Monoid: law "
+        "'left_unit' fails at x = 0 (seed 0): the left side is 1 and the right side "
+        "is 0",
         id="integer-carrier",
     ),
     pytest.param(
         SHIFT,
-        "fixed",
-        "main.Shift",
-        "main.Off",
-        "its sort 'Real' is carried by Real, whose values cannot be listed (the "
-        "type Real does not have finitely many values)",
+        "module main.Off does not satisfy the laws of signature main.Shift: law "
+        "'fixed' fails at x = 0 (seed 0): the left side is 1 and the right side is 0",
         id="false-law-over-reals",
     ),
     pytest.param(
-        MIX,
-        "swap",
-        "main.Mix",
-        "main.Keep",
-        "its sort 'Real' is carried by both Real and Real[Fin 2], so it has no "
-        "one closed type whose values can be listed",
-        id="sort-standing-for-two-types",
-    ),
-    pytest.param(
-        FIXED_SIZE,
-        "restricted_rate",
-        "main.Nesting",
-        "main.LinearInBilinear",
-        "its sort 'Base' is carried by Linear, whose values cannot be listed "
-        "('Linear' is not Bool, Unit, or a data family of the module)",
-        id="fixed-size-tensors",
-    ),
-    pytest.param(
-        INDEXED,
-        "restricted_rate",
-        "main.Nesting",
-        "main.LinearInBilinear",
-        "it applies 'base_rate', which is generic over the static binders State, "
-        "Input, so its carriers are families of types over them rather than "
-        "closed types",
-        id="static-binders",
-    ),
-    pytest.param(
-        NESTED,
-        "restricted_rate",
-        "main.Nesting",
-        "main.LinearInBilinear",
-        _STATIC_BINDERS,
-        id="true-nesting-law",
-    ),
-    pytest.param(
         FALSE_NESTED,
-        "restricted_rate",
-        "main.Nesting",
-        "main.LinearInBilinear",
-        _STATIC_BINDERS,
+        "module main.LinearInBilinear does not satisfy the laws of signature "
+        "main.Nesting: law 'restricted_rate' fails at State=1, Input=1; p = {drive "
+        "= ((0)), dynamics = ((0))}, x = (1), u = (1) (seed 0): the left side is (1) "
+        "and the right side is (0)",
         id="false-nesting-law",
     ),
+    pytest.param(
+        PARTIAL,
+        "module main.Div does not satisfy the laws of signature main.Inv: law "
+        "'involutive' fails at x = 0 (seed 0): the left side fails: computation "
+        "'main.Div:inv' failed: primitive 'div_real' failed: div_real divides by zero",
+        id="side-undefined-at-a-value",
+    ),
 ]
+"""False laws the check cannot decide, refused with a shrunk counterexample."""
+
+UNVERIFIABLE = [
+    pytest.param(
+        TWO_TYPES,
+        "same",
+        "main.Mix",
+        "main.Keep",
+        "it is not well typed at the instance: its variable 'v' stands for both "
+        "Real and Real[Fin 2]",
+        id="variable-of-two-types",
+    ),
+    pytest.param(
+        TYPE_BINDER,
+        "fixed",
+        "main.Ident",
+        "main.Same",
+        "it applies 'ident', whose static binder A the law's types leave open, and "
+        "which is not a natural number, so no size instantiates it",
+        id="open-type-binder",
+    ),
+    pytest.param(
+        ILL_TYPED,
+        "fixed",
+        "main.Grow",
+        "main.Pad",
+        "it is not well typed at the instance: its left side has type Real[Fin 3] "
+        "and its right side Real[Fin 2]",
+        id="sides-of-two-types",
+    ),
+    pytest.param(
+        FUNCTION_ARGUMENT,
+        "fixed",
+        "main.Apply",
+        "main.Run",
+        "its variable 'f' has type Real -> Real, whose values are not generated (no "
+        "values are generated for the type Real -> Real)",
+        id="function-variable",
+    ),
+    pytest.param(
+        INEXACT,
+        "fixed",
+        "main.Grow",
+        "main.Exp",
+        "its left side has no exact value: computation 'main.Exp:grow' failed: "
+        "primitive 'exp' failed: exact rational arithmetic refuses 'exp': the "
+        "rational numbers are not closed under it",
+        id="no-exact-value",
+    ),
+    pytest.param(
+        EFFECTFUL,
+        "fixed",
+        "main.Noisy",
+        "main.Bump",
+        "it applies 'bump', which performs effects, and a law relates pure "
+        "computations",
+        id="effectful-operation",
+    ),
+]
+"""Laws that can be neither checked nor tested, with the reason."""
 
 
 def _unverifiable(law: str, signature: str, instance: str, reason: str) -> str:
@@ -335,7 +461,7 @@ def _unverifiable(law: str, signature: str, instance: str, reason: str) -> str:
     instance : str
         The matching module.
     reason : str
-        Why its carriers cannot be checked.
+        Why it can be neither checked nor tested.
 
     Returns
     -------
@@ -345,8 +471,9 @@ def _unverifiable(law: str, signature: str, instance: str, reason: str) -> str:
     return (
         f"law {law!r} of signature {signature} cannot be checked in module "
         f"{instance}: {reason}. A law is checked at every assignment of carriers "
-        "whose values can be listed; state this one as a `property` over the "
-        "module's computations, which `qvr test` runs on generated values"
+        "whose values can be listed, and tested at generated values otherwise; "
+        "state this one as a `property` over the module's computations, which "
+        "`qvr test` runs at the values and numbers it declares"
     )
 
 
@@ -534,20 +661,30 @@ property "the bilinear model restricts to the linear one" [numbers=float64, case
 """
 
 
-@pytest.mark.parametrize("source", [NESTED, FALSE_NESTED], ids=["true", "false"])
-def test_qvr_test_refuses_a_nesting_law_it_cannot_check(
-    source: str, tmp_path: Path
+def test_qvr_test_reports_a_tested_nesting_law_and_runs_the_tests(
+    tmp_path: Path,
 ) -> None:
     path = tmp_path / "main.qvr"
-    path.write_text(source + _NESTING_PROPERTY)
+    path.write_text(NESTED + _NESTING_PROPERTY)
+    report = run_module(path, roots=(tmp_path,))
+    assert not report.error
+    assert [(law.law, law.status, law.cases, law.seed) for law in report.laws] == [
+        ("restricted_rate", "tested", 99, 0)
+    ]
+    assert report.laws[0].instantiations == _SIZES
+    assert [(result.name, result.status) for result in report.results] == [
+        ("the bilinear model restricts to the linear one", "passed")
+    ]
+
+
+def test_qvr_test_refuses_a_false_nesting_law_with_its_counterexample(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "main.qvr"
+    path.write_text(FALSE_NESTED + _NESTING_PROPERTY)
     report = run_module(path, roots=(tmp_path,))
     assert report.results == ()
-    assert (
-        _unverifiable(
-            "restricted_rate", "main.Nesting", "main.LinearInBilinear", _STATIC_BINDERS
-        )
-        in report.error
-    )
+    assert "law 'restricted_rate' fails at State=1, Input=1; p = " in report.error
 
 
 def test_the_nesting_law_stated_as_a_property_runs(tmp_path: Path) -> None:
@@ -573,3 +710,64 @@ def test_the_property_fails_a_restriction_that_breaks_the_nesting(
     assert [(result.name, result.status) for result in report.results] == [
         ("the bilinear model restricts to the linear one", "failed")
     ]
+
+
+@pytest.mark.parametrize(("source", "laws", "cases", "instantiations"), TESTED)
+def test_a_true_law_the_check_cannot_decide_is_tested_at_the_module(
+    source: str, laws: list[str], cases: int, instantiations: tuple[str, ...]
+) -> None:
+    program = loads(source)
+    assert program.qiec is not None
+    reports = check_signature_laws(interpret_source(source), program.qiec)
+    assert [report.law for report in reports] == laws
+    for report in reports:
+        assert report.status == "tested"
+        assert report.cases == cases
+        assert not report.exhaustive
+        assert report.seed == 0
+        assert report.instantiations == instantiations
+
+
+def test_a_finite_law_is_reported_as_checked() -> None:
+    program = loads(TOGGLE)
+    assert program.qiec is not None
+    (report,) = check_signature_laws(interpret_source(TOGGLE), program.qiec)
+    assert (report.status, report.exhaustive, report.seed) == ("checked", True, None)
+
+
+@pytest.mark.parametrize(("source", "message"), FALSE)
+def test_a_false_law_the_check_cannot_decide_is_refused_with_a_counterexample(
+    source: str, message: str
+) -> None:
+    with pytest.raises(ModuleError) as caught:
+        loads(source)
+    assert caught.value.code == "signature-mismatch"
+    assert caught.value.diagnostic.message == message
+    assert caught.value.diagnostic.location.line > 0
+
+
+@pytest.mark.parametrize(("source", "message"), FALSE)
+def test_check_and_qvr_test_refuse_the_false_law_loading_refuses(
+    source: str, message: str, tmp_path: Path
+) -> None:
+    assert _check_errors(source, tmp_path) == [("signature-mismatch", message)]
+    path = tmp_path / "main.qvr"
+    path.write_text(source + _TESTED_FALSE)
+    report = run_module(path, roots=(tmp_path,))
+    assert report.results == ()
+    assert message in report.error
+
+
+_TESTED_FALSE = """
+test "runs" =
+    expect true
+"""
+
+
+def test_a_tested_law_reports_the_same_cases_at_every_load() -> None:
+    reports = []
+    for _ in range(2):
+        program = loads(SUM)
+        assert program.qiec is not None
+        reports.append(check_signature_laws(interpret_source(SUM), program.qiec))
+    assert reports[0] == reports[1]

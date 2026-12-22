@@ -133,9 +133,11 @@ row: `observe time : n <- BernsteinHazard(..., log_rate=log_rate) [iid_over=n]` 
 Real[Fin n]` scores each row at its own rate.
 
 An annotation names a vector or matrix family's event axis when the step writes no `over` and
-no argument written as a tensor fixes the event, and it is the plate otherwise, whatever the size
-of the event the arguments fix: `let s : Dim <- sample Wishart(df=4.0, covariance_matrix=m)`
-with `m : Real[Fin 2, Fin 2]` draws one `2 x 2` matrix per element of `Dim`, even when `Dim` has
+neither an argument written as a tensor nor the family's declaration fixes the event, and it is the
+plate otherwise, whatever the size of the event: a declared family whose value type is
+`Real[Fin 2]` observed as `observe rows : Participant <- Evidence(model=code)` scores one row per
+participant, reading `code` one entry per participant. Likewise
+`let s : Dim <- sample Wishart(df=4.0, covariance_matrix=m)` with `m : Real[Fin 2, Fin 2]` draws one `2 x 2` matrix per element of `Dim`, even when `Dim` has
 two elements. A single number spread over the annotated axis, such as `concentration=1.0`, and a
 data input the draw itself types fix no event. A draw that means one variate over the annotated
 axis states it, `[over=[Dim, Dim]]` for a matrix family or `[over=K]` for a vector family, and an
@@ -855,6 +857,11 @@ The reductions are:
 | `logsumexp` | the log marginal likelihood, the default |
 | `sum` | the arithmetic sum of the block's weights |
 | `mean` | the arithmetic mean of the block's weights |
+
+Under `logsumexp` a value of zero prior probability adds nothing to the marginal, and the block's
+body is not run at it, so a body may be undefined off the support, as when it divides by a quantity
+that is zero exactly where the prior is. `sum` and `mean` weight every value alike and run the body
+at each.
 
 A response of the block has a log likelihood per row when each row's latent belongs to that row
 alone, and the joint log likelihood of the rows of one latent exists in every case
