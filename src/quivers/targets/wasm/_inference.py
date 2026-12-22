@@ -69,10 +69,32 @@ def element(ptr: str) -> str:
     return f"(i32.add {ptr} (i32.mul (local.get $j) (i32.const 8)))"
 
 
+def leapfrog(each, param, momentum, grad, rate, evaluate, metric=None):
+    """Emit a shared symmetric step and twice its kinetic energy."""
+
+    def velocity(k):
+        p = real(momentum(k))
+        return p if metric is None else f"(f64.mul {metric(k)} {p})"
+
+    energy = each(
+        lambda k: (
+            f"(local.set $kinetic (f64.add (local.get $kinetic) (f64.mul {real(momentum(k))} {velocity(k)})))"
+        )
+    )
+    kick = each(
+        lambda k: add_to(
+            momentum(k), f"(f64.mul (f64.mul (f64.const 0.5) {rate}) {grad(k)})"
+        )
+    )
+    drift = each(lambda k: add_to(param(k), f"(f64.mul {rate} {velocity(k)})"))
+    return energy, kick + drift + evaluate + kick
+
+
 class Driver:
     """Link a checked program with one explicit inference entry point."""
 
     def __init__(self, module, spec, symbol, imports):
+        self.locals = LOCALS
         self.spec = spec
         self.symbol = symbol
         self.imports = imports
@@ -119,7 +141,7 @@ class Driver:
             data.extend(position)
             output.extend(position)
             output.append((("log_joint",), scalar))
-        if mode in ("chain", "sample", "hmc", "search", "svi"):
+        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi"):
             if mode != "sample":
                 self.imports.update(("log", "cos"))
             settings.append((("seed",), seed))
@@ -130,7 +152,7 @@ class Driver:
                 (x.path, _Expr("parameter", x.shape, kind=x.kind))
                 for x in result.leaves
             )
-        if mode in ("fit", "hmc", "svi"):
+        if mode in ("fit", "hmc", "nuts", "svi"):
             settings.append((("rate",), scalar))
         if mode == "svi":
             self.imports.add("exp")
@@ -139,15 +161,21 @@ class Driver:
             output.extend(params)
         if mode in ("chain", "search"):
             settings.append((("scale",), scalar))
-        if mode in ("chain", "hmc"):
+        if mode in ("chain", "hmc", "nuts"):
             output.extend(
                 (("draws", *k[1:]), _Expr("parameter", (steps, *v.shape)))
                 for k, v in position
             )
+        if mode == "nuts":
+            from . import _nuts
+
+            self.locals += _nuts.LOCALS
+            self.imports.update(("exp", "log1p"))
+            output.extend(_nuts.outputs(position, steps))
         if mode == "transition":
             settings.extend((("proposal", *k[1:]), v) for k, v in position)
             settings.append((("uniform",), scalar))
-        if mode in ("transition", "chain", "hmc"):
+        if mode in ("transition", "chain", "hmc", "nuts"):
             self.imports.add("log")
             output.append(
                 (
@@ -170,7 +198,7 @@ class Driver:
         ret = {x.path: addr("tmp", base + frame.size + x.offset) for x in result.leaves}
         scratch = aligned(base + frame.size + result.size + space)
         aux = {}
-        if mode in ("hmc", "svi"):
+        if mode in ("hmc", "nuts", "svi"):
             for key, v in position:
                 aux[key] = addr("tmp", scratch)
                 scratch = aligned(scratch + 8 * prod(v.shape))
@@ -185,7 +213,7 @@ class Driver:
           (local.set $score {real(ret["log_joint",])})
           (if (f64.ne (local.get $score) (local.get $score)) (then (return (i32.const 12))))
         """
-        if mode in ("chain", "sample", "hmc", "search", "svi"):
+        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi"):
             code += f"""
              (local.set $seed (i64.load {src["seed",]}))
              (if (i64.ge_u (i64.sub (local.get $seed) (i64.const 1)) (i64.const 2147483646))
@@ -224,14 +252,30 @@ class Driver:
                 )
 
             rate = scale = ""
-            if mode in ("fit", "svi", "hmc"):
+            if mode in ("fit", "svi", "hmc", "nuts"):
                 rate = real(src["rate",])
                 code += positive(rate)
             if mode in ("chain", "search"):
                 scale = real(src["scale",])
                 code += positive(scale)
 
-            if mode == "fit":
+            if mode == "nuts":
+                from . import _nuts
+
+                body, scratch = _nuts.sampler(
+                    self.spec,
+                    position,
+                    staged,
+                    args,
+                    aux,
+                    grad,
+                    each,
+                    evaluate,
+                    rate,
+                    scratch,
+                )
+                code += body
+            elif mode == "fit":
                 step = each(lambda k: add_to(param(k), f"(f64.mul {rate} {grad(k)})"))
                 code += loop("i", steps, step + evaluate) + save()
                 code += "(local.set $previous (local.get $score))"
@@ -277,21 +321,8 @@ class Driver:
                     def momentum(k):
                         return element(aux[k])
 
-                    energy = each(
-                        lambda k: (
-                            f"(local.set $kinetic (f64.add (local.get $kinetic) (f64.mul {real(momentum(k))} {real(momentum(k))})))"
-                        )
-                    )
-                    kick = each(
-                        lambda k: add_to(
-                            momentum(k),
-                            f"(f64.mul (f64.mul (f64.const 0.5) {rate}) {grad(k)})",
-                        )
-                    )
-                    drift = each(
-                        lambda k: add_to(
-                            param(k), f"(f64.mul {rate} {real(momentum(k))})"
-                        )
+                    energy, integrator = leapfrog(
+                        each, param, momentum, grad, rate, evaluate
                     )
                     step += (
                         "".join(
@@ -306,9 +337,7 @@ class Driver:
                         + energy
                         + "(local.set $delta (local.get $kinetic))"
                     )
-                    step += loop(
-                        "k", self.spec.leapfrog_steps, kick + drift + evaluate + kick
-                    )
+                    step += loop("k", self.spec.leapfrog_steps, integrator)
                     step += "(local.set $kinetic (f64.const 0))" + energy
                     step += "(local.set $delta (f64.mul (f64.const 0.5) (f64.sub (local.get $delta) (local.get $kinetic))))"
                     u = uniform()
@@ -337,7 +366,7 @@ class Driver:
                          (f64.add (local.get $delta) (f64.sub (local.get $score) (local.get $previous)))))
                       (i32.store8 (i32.add {staged["accepted",]} (local.get $i)) (local.get $accepted))"""
                 step += f"(if (local.get $accepted) (then (local.set $previous (local.get $score)) {save()}))"
-                if mode in ("chain", "hmc"):
+                if mode in ("chain", "hmc", "nuts"):
                     for k, v in position:
                         size = 8 * prod(v.shape)
                         step += copy(
@@ -347,7 +376,7 @@ class Driver:
                         )
                 code += loop("i", steps, step)
             code += f"(f64.store {staged['log_joint',]} (local.get $previous))"
-        if mode in ("chain", "sample", "hmc", "search", "svi"):
+        if mode in ("chain", "sample", "hmc", "nuts", "search", "svi"):
             code += f"(i64.store {staged['seed',]} (local.get $seed))"
         code += copy(addr("out"), addr("tmp"), answers.size)
         return inputs, answers, scratch, code

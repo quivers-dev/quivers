@@ -508,6 +508,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export [alias=]name[n=64,...][:mode[=steps]]. Repeat for multiple entries.",
     )
     compile_sub.add_argument(
+        "--warmup",
+        action="append",
+        default=[],
+        metavar="NAME=COUNT",
+        help="Adapt a NUTS export for COUNT iterations before retaining draws.",
+    )
+    compile_sub.add_argument(
         "--unconstrained",
         metavar="NAME",
         action="append",

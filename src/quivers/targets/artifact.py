@@ -8,7 +8,7 @@ from pathlib import Path
 from quivers._atomic import atomic_output
 
 
-ITERATIVE = ("chain", "fit", "hmc", "svi", "search", "importance")
+ITERATIVE = ("chain", "fit", "hmc", "nuts", "svi", "search", "importance")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +35,9 @@ class Export:
         Number of leapfrog steps per Hamiltonian proposal.
     unconstrained
         Interpret program positions in unconstrained coordinates. SVI always does so.
+    warmup, max_tree_depth, target_accept
+        Discarded adaptation iterations, doubling limit and target acceptance
+        probability for NUTS. Set warmup to zero to fix the step size.
     tape_bytes
         Storage limit for the reverse sweep through residual control.
     fuel, stack_bytes
@@ -53,6 +56,9 @@ class Export:
     trace_capacity: int = 256
     tape_bytes: int = 1024 * 1024
     unconstrained: bool = False
+    warmup: int = 0
+    max_tree_depth: int = 10
+    target_accept: float = 0.8
 
 
 @dataclass(frozen=True, slots=True)

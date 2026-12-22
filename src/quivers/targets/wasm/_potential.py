@@ -39,7 +39,7 @@ def compile_potential(driver):
 
     if spec.mode in ("pathwise", "sample"):
         raise TensorCompileError("expected a program declaration")
-    derivative = spec.mode in ("gradient", "fit", "hmc", "svi")
+    derivative = spec.mode in ("gradient", "fit", "hmc", "nuts", "svi")
     (kernel,) = prepare(module, [replace(spec, mode="auto")])
     if isinstance(kernel, Prepared):
         frame = input_frame(dict(kernel.roots), kernel.inputs)

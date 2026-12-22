@@ -114,6 +114,7 @@ def program_body(module: QiecModule, spec: Export):
         "chain": {"seed", "scale"},
         "search": {"seed", "scale"},
         "hmc": {"seed", "rate"},
+        "nuts": {"seed", "rate"},
         "svi": {"seed", "rate", "log_scale"},
     }
     if {p.name for p in ps} & ({"position"} | reserved.get(spec.mode, set())):
@@ -158,7 +159,10 @@ def draw_value(spec, site, distribution, parameters, param):
 
 def score_site(lower, spec, site, d, params, x):
     """Use the registry's change of variables for real, positive and interval sites."""
-    if not (spec.unconstrained or spec.mode == "svi") or d.family in lower.declared:
+    if (
+        not (spec.unconstrained or spec.mode in ("svi", "nuts"))
+        or d.family in lower.declared
+    ):
         value = draw_value(spec, site, d, params, x)
         return value, lower.density(d, params, value, x.shape)
     family = FAMILIES[d.name]
@@ -258,7 +262,7 @@ def _lower_program(module: QiecModule, spec: Export) -> Posterior:
         if not params:
             raise TensorCompileError("no real argument to differentiate")
         fields["gradient"] = _record(_gradient(result, params))
-    if spec.mode in ("gradient", "fit", "hmc", "svi"):
+    if spec.mode in ("gradient", "fit", "hmc", "nuts", "svi"):
         fields["gradient"] = _record(_gradient(score, sites))
     return Posterior(
         roots,

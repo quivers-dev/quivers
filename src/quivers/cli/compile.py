@@ -74,8 +74,20 @@ def _compile(args: Namespace) -> None:
     missing = free.difference(req.alias or req.name for req in requests)
     if missing:
         raise ValueError(f"unknown export for --unconstrained: {sorted(missing)}")
+    nuts = {req.alias or req.name for req in requests if req.mode == "nuts"}
+    warmup = {}
+    for option in args.warmup:
+        name, _, count = option.partition("=")
+        if name not in nuts or not count.isdecimal() or name in warmup:
+            raise ValueError("--warmup requires NAME=COUNT once per NUTS export")
+        warmup[name] = int(count)
     requests = tuple(
-        replace(req, unconstrained=(req.alias or req.name) in free) for req in requests
+        replace(
+            req,
+            unconstrained=(req.alias or req.name) in free,
+            warmup=warmup.get(req.alias or req.name, 0),
+        )
+        for req in requests
     )
     for req in requests:
         if req.name not in public:

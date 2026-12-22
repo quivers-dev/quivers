@@ -157,6 +157,16 @@ and five leapfrog steps per proposal. Use `leapfrog_steps` on `Export` to change
 the trajectory length. The product of the two step counts must fit within `fuel`.
 The caller sets the step size and decides how many initial draws to discard.
 
+The No-U-Turn Sampler (NUTS) chooses the trajectory length on each transition.
+For instance, `Export("p", mode="nuts", warmup=500, steps=2000)` adapts the
+step size by dual averaging and estimates a diagonal inverse mass from the first
+500 positions. The sampler fixes both quantities before retaining 2,000 draws.
+This implements the native single warmup schedule. With the default of zero
+warmup iterations, the sampler uses unit mass and keeps the given step size.
+Use `max_tree_depth` to limit doubling (default 10) and `target_accept` to set
+the adaptation target (default 0.8). Every leapfrog step, including those
+during warmup, counts against the call's `fuel` budget.
+
 SVI fits a diagonal Normal by drawing one standard Normal vector per update,
 transforming it by the current means and standard deviations, and differentiating
 the log joint at the resulting point. Each log standard deviation also receives
@@ -171,7 +181,7 @@ would assign positive probability to negative values. We can instead put the
 Normal guide on $u = \log b$. The log density at $u$ is $-\exp u + u$.
 The last term accounts for the change of variables.
 
-For a QVR program, `svi` uses unconstrained coordinates. To use the same coordinates
+For a QVR program, `svi` and `nuts` use unconstrained coordinates. To use the same coordinates
 for a second export, set `unconstrained=True` on its `Export` or pass
 `--export 'score=p:gradient' --unconstrained score`. The compiler consults the
 native inference registry. It leaves real sites unchanged, exponentiates the
@@ -199,6 +209,7 @@ export above. The step count defaults to one and cannot exceed `fuel`.
 | `transition` | `position`, symmetric `proposal`, `uniform` strictly between 0 and 1 | Metropolis decision `accepted`, resulting position and log joint |
 | `chain` | `position`, positive proposal `scale`, `seed` | Gaussian random-walk Metropolis draws, decisions, final position, log joint and seed |
 | `hmc` | `position`, positive `rate`, `seed` | Hamiltonian proposals with the same return fields as `chain` |
+| `nuts` | `position`, positive initial `rate`, `seed` | As for `chain`, plus `step_size`, `inverse_mass` and per-draw `accept_prob`, `tree_depth`, `leapfrogs` and `diverged` |
 | `svi` | `position`, `log_scale`, positive `rate`, `seed` | Fitted mean in `position`, `log_scale`, log joint and seed |
 | `search` | `position`, positive `scale`, `seed` | Best position, log joint and seed after greedy Gaussian proposals |
 | `trace` | `seed` | One program value, log weight, event count, site indices, event values and final seed |
@@ -341,7 +352,7 @@ scalar real or positive parameters and no static binders can provide its own
 `sample` and `log_density` members if their bodies compile.
 
 The browser needs a precompiled module. Arbitrary Python providers, full native
-trace addresses and adaptive NUTS are outside this interface. Compilation fails
+trace addresses, dense mass matrices and windowed adaptation are outside this interface. Compilation fails
 if any requested entry cannot be implemented. There is no Python fallback in the browser.
 
 Use finite inputs and intermediate scores. Wasm reductions add terms in index order.

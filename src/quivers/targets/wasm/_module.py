@@ -226,6 +226,24 @@ def compile_wasm(
             or (spec.mode != "hmc" and spec.leapfrog_steps != 5)
         ):
             raise TensorCompileError("leapfrog_steps must fit the HMC budget")
+        if (
+            type(spec.warmup) is not int
+            or spec.warmup < 0
+            or type(spec.max_tree_depth) is not int
+            or not 1 <= spec.max_tree_depth <= 30
+            or type(spec.target_accept) not in (int, float)
+            or not 0 < spec.target_accept < 1
+            or (
+                spec.mode != "nuts"
+                and (
+                    spec.warmup
+                    or spec.max_tree_depth != 10
+                    or spec.target_accept != 0.8
+                )
+            )
+            or (spec.mode == "nuts" and spec.steps + spec.warmup > spec.fuel)
+        ):
+            raise TensorCompileError("invalid NUTS adaptation or tree budget")
         if type(spec.unconstrained) is not bool or (
             spec.unconstrained
             and (
@@ -237,6 +255,7 @@ def compile_wasm(
                     "chain",
                     "transition",
                     "hmc",
+                    "nuts",
                     "search",
                     "svi",
                 )
@@ -275,6 +294,9 @@ def compile_wasm(
                 spec.trace_capacity,
                 spec.tape_bytes,
                 spec.unconstrained,
+                spec.warmup,
+                spec.max_tree_depth,
+                spec.target_accept,
                 spec.fuel,
                 spec.stack_bytes,
                 tuple(spec.condition),
@@ -351,7 +373,7 @@ def link(
                     locals_ = (
                         machine.locals
                         if isinstance(machine, Machine)
-                        else _inference.LOCALS
+                        else machine.locals
                     )
                     mode = kernel.mode if driver or kernel.mode == "vjp" else "runtime"
                 else:
@@ -395,7 +417,7 @@ def link(
                         and (
                             kernel.unconstrained
                             or (
-                                mode == "svi"
+                                mode in ("svi", "nuts")
                                 and any(e.name == kernel.name for e in module.entries)
                             )
                         )
@@ -428,6 +450,16 @@ def link(
                     **(
                         dict(
                             steps=kernel.steps,
+                            **(
+                                dict(
+                                    warmup=kernel.warmup,
+                                    max_tree_depth=kernel.max_tree_depth,
+                                    target_accept=kernel.target_accept,
+                                    fuel=kernel.fuel,
+                                )
+                                if mode == "nuts"
+                                else {}
+                            ),
                             **(
                                 {"leapfrog_steps": kernel.leapfrog_steps}
                                 if mode == "hmc"

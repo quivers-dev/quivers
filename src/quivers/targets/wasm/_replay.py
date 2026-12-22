@@ -91,7 +91,7 @@ class Replay(Machine):
                 size = aligned(size + layout.size)
         result = Frame(tuple(fields), size)
         self.mail = result.size
-        if spec.mode in ("gradient", "fit", "hmc", "svi", "pathwise"):
+        if spec.mode in ("gradient", "fit", "hmc", "nuts", "svi", "pathwise"):
             self.differentiate(
                 frame, result, True, objective="value" if pathwise else "log_joint"
             )
