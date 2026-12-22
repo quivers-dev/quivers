@@ -168,7 +168,8 @@ the signature's theory. A computation's parameter or result whose type applies o
 signature's families has that family's sort, and any other type, such as `Bool` or
 `Real[Fin 2]`, is a sort of its own, named by its head; a computation's static binders are not
 written in a law's terms. Every module that matches the signature is checked as a model of the
-theory once the program is compiled, by `load`, `loads`, and `qvr check` alike: each law at every
+theory once the program is compiled, by `load`, `loads`, `qvr check`, and `qvr test` alike, so a
+module whose instances break a law runs none of its tests: each law at every
 assignment when the carriers it quantifies over are finite, with a refused law named together with
 the assignment and both sides' values (`signature-mismatch`). A law whose carriers are not all
 finite, such as real numbers, records of reals, or the families of types a computation with static

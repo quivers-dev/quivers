@@ -6,7 +6,7 @@ nested modules included. Each law whose carriers are finite is checked at
 every assignment, and a failing law is refused with the law, the
 assignment, and both sides' values; a law over a carrier that is not
 finite, or over a computation generic in static binders, is owed as
-assumed. ``qvr check`` runs the same check as loading.
+assumed. ``qvr check`` and ``qvr test`` run the same check as loading.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from quivers.cli.check import check_file
 from quivers.dsl import check_signature_laws, loads
 from quivers.dsl.modules import interpret_source
 from quivers.dsl.modules import ModuleError
+from quivers.testing import run_module
 
 MONOID = """\
 signature Monoid
@@ -391,3 +392,36 @@ def test_check_refuses_the_failing_law_loading_refuses(tmp_path: Path) -> None:
             "b = true, x = Zero: the left side is One and the right side is Zero",
         )
     ]
+
+
+_TESTED = """
+define go() : Two !{} =
+    Xor.plus(Zero, One)
+
+test "runs" =
+    expect go() == One
+"""
+
+
+def test_qvr_test_runs_the_tests_of_a_lawful_module(tmp_path: Path) -> None:
+    path = tmp_path / "main.qvr"
+    path.write_text(MONOID + XOR + _TESTED)
+    report = run_module(path, roots=(tmp_path,))
+    assert not report.error
+    assert [(result.name, result.status) for result in report.results] == [
+        ("runs", "passed")
+    ]
+
+
+def test_qvr_test_refuses_the_failing_law_loading_refuses(tmp_path: Path) -> None:
+    broken = XOR.replace(
+        "export define unit() : Two !{} =\n        return Zero",
+        "export define unit() : Two !{} =\n        return One",
+    )
+    path = tmp_path / "main.qvr"
+    path.write_text(MONOID + broken + _TESTED)
+    report = run_module(path, roots=(tmp_path,))
+    assert report.results == ()
+    assert report.error
+    assert "signature-mismatch" in report.error
+    assert "violates the law 'left_unit' at x = Zero" in report.error
