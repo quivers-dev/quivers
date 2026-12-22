@@ -55,7 +55,10 @@ or named by the parameter (`prior=1/4`); a named argument whose name is a static
 computation instantiates it (`length(A=Int, xs=...)`). Static arguments may instead be given in brackets, in the order of the binders, as in the module's code (`length[Int](xs)`). A constructor's static binders, its family's parameters and then its own, are solved as the checker solves them: from the type the value is passed at, and from any given in brackets, so `Just[Int](5)` needs no type from its context and `Read(t)` of a constructor `Read[a : Ty] : Term -> Reading(a)` is built at the index its parameter fixes. Each argument is checked against the type of
 the parameter it is passed to, which is how an integer literal becomes a `Real` and how a
 constructor of a family with parameters gets its type. A constructor applied to fields builds a
-value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. A
+value of its family, so `Push(true, Empty)` is a value a test can pass to a computation. A run's result is read as a
+number, a tensor, a string, a tuple, a data value, or a record, and a record compares field by
+field. A run that returns a function makes the test an error, because a test has no way to compare
+two functions. A
 computation over [any deduction extending a signature](composable-deductions.md) takes its
 deduction first, as it does in a declaration: `is_sentence(Grammar, Grammar.span(0, 2, Grammar.S))`
 runs the instance of `is_sentence` at the deduction `Grammar`, and a deduction that does not extend

@@ -308,14 +308,33 @@ def test_a_doc_example_refuses_a_name_its_module_does_not_import(
 def test_a_value_a_test_cannot_read_is_an_error_of_the_test(tmp_path: Path) -> None:
     result = _single(
         tmp_path,
+        "define successor() : Int -> Int !{} =\n"
+        "    return y -> y + 1\n\n"
+        'test "a function" =\n'
+        "    expect successor() == successor()\n",
+    )
+    assert result.status == "error"
+    assert "'successor' returns a value a test cannot read" in result.message
+
+
+@pytest.mark.parametrize(
+    ("right", "status"),
+    [("{x = 0, y = 0}", "passed"), ("{x = 0, y = 1}", "failed")],
+)
+def test_a_record_result_compares_field_by_field(
+    tmp_path: Path, right: str, status: str
+) -> None:
+    result = _single(
+        tmp_path,
         "record Point {x : Int, y : Int}\n\n"
         "define origin() : Point !{} =\n"
         "    return {x = 0, y = 0}\n\n"
+        "define other() : Point !{} =\n"
+        f"    return {right}\n\n"
         'test "a record" =\n'
-        "    expect origin() == origin()\n",
+        "    expect origin() == other()\n",
     )
-    assert result.status == "error"
-    assert "'origin' returns a value a test cannot read" in result.message
+    assert result.status == status, result.message
 
 
 RULES = """export define threshold() : Int !{} =
