@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 
 import pytest
 import torch
@@ -13,6 +11,7 @@ from quivers.dsl import parse
 from quivers.dsl.qiec_lowering import lower_qvr_to_qiec
 from quivers.qiec import run_program
 from quivers.transpile import UnsupportedConstruct, transpile
+from tests.transpile._tools import find_tool, run_tool
 
 _DOMAIN = "object Row : FinSet 3\n"
 
@@ -23,9 +22,9 @@ def _stan(steps: str, *, parameters: str = "location : Real") -> str:
 
 
 def _stanc(rendered: str) -> None:
-    binary = shutil.which("stanc")
+    binary = find_tool("stanc")
     assert binary is not None
-    result = subprocess.run(
+    result = run_tool(
         [binary, "--info", "-"],
         input=rendered,
         text=True,
@@ -208,3 +207,18 @@ def test_logsumexp_uses_native_last_axis_log_sum_exp(
     if "Fin 3, Fin 3" in parameters:
         assert "log_sum_exp(location[m_" in rendered
     _stanc(rendered)
+
+
+@pytest.mark.requires_tool("stanc")
+def test_compiler_rejects_an_undeclared_model_variable():
+    binary = find_tool("stanc")
+    assert binary is not None
+    result = run_tool(
+        [binary, "--info", "-"],
+        input="parameters {real x;} model {missing_value ~ std_normal();}",
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "missing_value" in result.stderr

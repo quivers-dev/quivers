@@ -52,7 +52,13 @@ def dependencies(*, test=False) -> dict[str, tuple[str, str]]:
     if test:
         for name, digest in json.loads((HERE / "test-lock.json").read_bytes()).items():
             host = PYODIDE if name.endswith(".whl") else FORGE
-            if name.startswith("jspm-core-"):
+            if name == "stanc.js":
+                host = "https://github.com/stan-dev/stanc3/releases/download/v2.39.0/"
+                name_on_registry = name
+            elif name == "stanc.LICENSE.txt":
+                host = "https://raw.githubusercontent.com/stan-dev/stanc3/v2.39.0/"
+                name_on_registry = "LICENSE.txt"
+            elif name.startswith("jspm-core-"):
                 host = "https://registry.npmjs.org/@jspm/core/-/"
                 name_on_registry = name.removeprefix("jspm-")
             else:

@@ -19,7 +19,7 @@ from quivers.transpile.qiec_ir import (
     IRQiecLetValue,
     IRQiecReturn,
 )
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -170,7 +170,7 @@ def test_stan_keeps_branch_locals_inside_conditional_blocks_and_typechecks(tmp_p
     assert "qiec_conditional_0" in text
     program = tmp_path / "lazy.stan"
     program.write_bytes(source)
-    subprocess.run(
+    run_tool(
         [require_tool("stanc"), str(program), "--o", str(tmp_path / "lazy.hpp")],
         capture_output=True,
         text=True,

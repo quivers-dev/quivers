@@ -20,7 +20,7 @@ import pytest
 
 from quivers.dsl import parse
 from quivers.transpile import UnsupportedConstruct, transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 
 TARGETS = (
     "stan",
@@ -135,7 +135,7 @@ def test_stan_states_the_specialization_on_a_scalar() -> None:
         r"real qiec_get_prior\w*at_1\(real qv_x\) \{ return qv_x; \}", text
     )
     assert "real a = base; real b = 2.0; real w = a+b;" in text
-    completed = subprocess.run(
+    completed = run_tool(
         [require_tool("stanc"), "--info", "-"],
         input=emitted,
         capture_output=True,

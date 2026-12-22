@@ -9,6 +9,8 @@ and a local checkout is expected to match it.
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 
 #: How to install each tool, by the first name it is looked up under.
 _INSTALL: dict[str, str] = {
@@ -20,6 +22,25 @@ _INSTALL: dict[str, str] = {
     "stanc": "stanc (the stanc3 release binary on PATH)",
     "node": "Node.js (`brew install node` or the actions/setup-node action)",
 }
+
+
+def find_tool(name: str) -> str | None:
+    """Find an installed command or its browser compiler entry point."""
+    if sys.platform == "emscripten" and name == "stanc":
+        import js
+
+        if hasattr(js, "stanc"):
+            return name
+    return shutil.which(name)
+
+
+def run_tool(argv, **kwargs):
+    """Run the actual target compiler using the API available on this host."""
+    if sys.platform == "emscripten" and argv[0] == "stanc":
+        from tests.transpile._stanc import compile_stan
+
+        return compile_stan(argv, **kwargs)
+    return subprocess.run(argv, **kwargs)
 
 
 def require_tool(*names: str) -> str:
@@ -41,7 +62,7 @@ def require_tool(*names: str) -> str:
         If none of the names is on ``PATH``, naming what to install.
     """
     for name in names:
-        executable = shutil.which(name)
+        executable = find_tool(name)
         if executable is not None:
             return executable
     hint = _INSTALL.get(names[0], names[0])
@@ -66,4 +87,4 @@ def require_scheme() -> str:
     return require_tool("scheme", "chez", "petite", "chezscheme")
 
 
-__all__ = ["require_scheme", "require_tool"]
+__all__ = ["find_tool", "require_scheme", "require_tool", "run_tool"]

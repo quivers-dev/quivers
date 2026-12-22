@@ -21,7 +21,7 @@ from quivers.dsl.parser import parse
 from quivers.formulas import families, formula_to_qvr
 from quivers.inference import trace
 from quivers.transpile import available_targets, transpile
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 from tests.transpile.probes._protocol import Point
 from tests.transpile.probes.church import ChurchProbe
@@ -138,7 +138,7 @@ def test_formula_link_renders_and_reparses_on_every_external_target(link, target
 def test_formula_link_stan_passes_real_typechecking(link, tmp_path):
     path = tmp_path / f"{link}.stan"
     path.write_bytes(_rendered(link, "stan"))
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,

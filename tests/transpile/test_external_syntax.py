@@ -30,13 +30,12 @@ The check is syntax-only (no execution). Per backend:
 from __future__ import annotations
 
 import pathlib
-import subprocess
 import tempfile
 
 import pytest
 
 from quivers.dsl.parser import parse
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from quivers.transpile import transpile
 
 
@@ -89,7 +88,7 @@ def _run_syntax_check(
     here, only later.
     """
     require_tool(binary)
-    completed = subprocess.run(
+    completed = run_tool(
         argv,
         input=input_bytes,
         capture_output=True,

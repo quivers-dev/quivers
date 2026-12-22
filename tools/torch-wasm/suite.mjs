@@ -13,6 +13,10 @@ const files = JSON.parse(await readFile(resolve(suite, "suite.json")));
 const worker = `
 import * as workerRuntime from "./runtime.js";
 import assert from "./jspm/package/nodelibs/browser/assert/strict.js";
+import "./stanc.js";
+
+self.compileStan = (name, source, options) =>
+  JSON.stringify(self.stanc(name, source, JSON.parse(options)));
 
 // Loader tests import the generated ES module after going offline. Both
 // files come from the test's private directory in the worker filesystem.
@@ -94,7 +98,7 @@ try {
       return route.fulfill({body: await readFile(new URL(name, import.meta.url), "utf8")});
     if (name === "packages.json")
       return route.fulfill({json: [...JSON.parse(await readFile(resolve(build, name))), ...files]});
-    const isTestAsset = files.includes(name) || name === "suite.tar.gz" || name.startsWith("jspm/");
+    const isTestAsset = files.includes(name) || name === "stanc.js" || name === "suite.tar.gz" || name.startsWith("jspm/");
     const dir = resolve(isTestAsset ? suite : build);
     const path = resolve(dir, name);
     if (!path.startsWith(dir + sep)) return route.abort();

@@ -19,8 +19,6 @@ every emitted program must pass `stanc`:
 from __future__ import annotations
 
 import pathlib
-import shutil
-import subprocess
 
 import pytest
 
@@ -38,6 +36,7 @@ from quivers.dsl.parser import parse
 from quivers.transpile import transpile
 from quivers.transpile.renderers._one_based import counter_value, one_based_subscript
 from quivers.transpile.renderers._rows import take_row
+from tests.transpile._tools import find_tool, run_tool
 
 _FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
@@ -93,9 +92,9 @@ _FIXTURE_NAMES: tuple[str, ...] = (
 @pytest.mark.requires_tool("stanc")
 @pytest.mark.parametrize("fixture", _FIXTURE_NAMES)
 def test_stanc_accepts_the_program(fixture: str) -> None:
-    binary = shutil.which("stanc")
+    binary = find_tool("stanc")
     assert binary is not None
-    done = subprocess.run(
+    done = run_tool(
         [binary, "--info", "-"],
         input=_stan(fixture).encode(),
         capture_output=True,

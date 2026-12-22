@@ -27,7 +27,7 @@ from tests._handler_programs import HANDLERS, random_body
 from tests._target_runtimes import pymc_log_density, pyro_log_density
 from tests.dsl.test_handler_fitting import DISCOURSE, STORE
 from tests.dsl.test_handler_parameters import COUNTED, NESTED, SHOTS
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 _Y4 = [0.4, -0.3, 0.9, 0.2]
@@ -69,7 +69,7 @@ def test_stan_states_the_answers() -> None:
         "real <lower = 0> base_value = base; }"
     )
     require_tool("stanc")
-    completed = subprocess.run(
+    completed = run_tool(
         ["stanc", "--info", "-"], input=emitted, capture_output=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stderr.decode()
@@ -103,7 +103,7 @@ def test_stan_states_a_conditional_of_the_branches() -> None:
     block = text[text.index("transformed parameters") : text.index("model {")]
     assert block.count("?") == 2
     assert "w*" in block.replace(" ", "")
-    completed = subprocess.run(
+    completed = run_tool(
         ["stanc", "--info", "-"], input=emitted, capture_output=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stderr.decode()

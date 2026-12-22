@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 
 import pytest
 import torch
@@ -26,7 +25,7 @@ from quivers.transpile.ir import (
 from quivers.transpile.plan import Lower
 from quivers.transpile._pipeline import EmitPretty
 from quivers.transpile.renderers.stan import StanRenderer
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 
 SCALAR = """object Out:Real 1
 program p(x:Real,y:Real):Out->Out
@@ -94,7 +93,7 @@ export p
 )
 def test_actual_stanc_accepts_typed_intermediates_and_return_closures(source):
     emitted = transpile(parse(source), target="stan")
-    done = subprocess.run(
+    done = run_tool(
         [require_tool("stanc"), "--info", "-"], input=emitted, capture_output=True
     )
     assert done.returncode == 0, done.stderr.decode() + "\n" + emitted.decode()
@@ -251,7 +250,7 @@ def test_continuous_marginal_scope_uses_same_checked_carrier_placement():
     emitted = EmitPretty("stan").forward(
         StanRenderer().render(plan.with_(body=(marginal, *body)))
     )
-    done = subprocess.run(
+    done = run_tool(
         [require_tool("stanc"), "--info", "-"], input=emitted, capture_output=True
     )
     assert done.returncode == 0, done.stderr.decode()
@@ -269,7 +268,7 @@ def test_model_local_dimensions_are_legal_locally_but_not_as_output_sizes():
     emitted = EmitPretty("stan").forward(
         StanRenderer().render(plan.with_(body=(flag, mu)))
     )
-    done = subprocess.run(
+    done = run_tool(
         [require_tool("stanc"), "--info", "-"], input=emitted, capture_output=True
     )
     assert done.returncode == 0, done.stderr.decode() + emitted.decode()

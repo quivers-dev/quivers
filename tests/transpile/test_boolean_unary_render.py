@@ -12,7 +12,7 @@ import torch
 from quivers.dsl import parse
 from quivers.transpile import transpile
 from quivers.transpile._pipeline import parser_registry
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -143,7 +143,7 @@ def test_actual_webppl_scalar_and_lifted_not_match_piecewise_law(source, tmp_pat
 def test_actual_stanc_accepts_not_in_the_checked_computation_and_model(tmp_path):
     source = tmp_path / "not.stan"
     source.write_bytes(_rendered("stan"))
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--name=boolean_negation", str(source)],
         capture_output=True,
         text=True,

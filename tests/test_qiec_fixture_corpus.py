@@ -47,7 +47,7 @@ from quivers.qiec.program_runtime import run_deduction, run_program, sample_prog
 from quivers.transpile import UnsupportedConstruct, available_targets, transpile
 from quivers.transpile.qiec_ir import IRQiecCheckedModule, lower_qiec_ir
 from tests._target_runtimes import pymc_log_density, pyro_log_density
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 from tests.transpile.test_gallery_compiles import _SOURCE_PATH, _SYNTAX_CHECKS
 
 _FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "qiec"
@@ -596,7 +596,7 @@ def test_d_stan_lowers_the_marginal_statically() -> None:
     emitted = transpile(_program("D"), target="stan")
     text = emitted.decode("utf-8")
     assert "log_sum_exp" in text
-    completed = subprocess.run(
+    completed = run_tool(
         ["stanc", "--info", "-"], input=emitted, capture_output=True, timeout=120.0
     )
     assert completed.returncode == 0, completed.stderr.decode("utf-8", errors="replace")

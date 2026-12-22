@@ -46,11 +46,11 @@ This build uses a prerelease Emscripten port of PyTorch. It does not include GPU
 
 ## Run the suite on GitHub Actions
 
-The [WASM parity workflow](../../.github/workflows/wasm-parity.yml) builds the runtime once and runs the tests on hosted Linux runners. It starts on pull requests that change the workflow, browser tools, WASM target or its QIEC tests. Once the workflow is on the default branch, select **Run workflow** to test another revision. The runner fetches the gallery packages before collecting tests. Each test keeps the job that [the native planner](../verification.py) assigns it.
+The [WASM parity workflow](../../.github/workflows/wasm-parity.yml) builds the runtime once and runs the tests on hosted Linux runners. It starts on pull requests that change the workflow, browser tools, WASM target or its QIEC tests. Once the workflow is on the default branch, select **Run workflow** to test another revision. The runner fetches the gallery packages before collecting tests. The [native planner](../verification.py) assigns tests to the same groups on both platforms. Each browser runner executes tests serially, so the planner divides long groups into smaller jobs using the recorded native durations. It budgets 30 minutes of native test time per job on average.
 
-A separate step in the build compares the complete sets of pytest IDs. Each subsequent job runs its assigned IDs in offline Chromium and records each test's outcome in a `wasm-results-*` artifact. The summary counts a test as passed only when its call succeeded and neither setup nor teardown failed or skipped. An interrupted job leaves its outstanding tests unresolved. The same [skip policy](../../.config/verification.toml) applies on both platforms. A missing external executable remains a failure.
+A separate step in the build compares the complete sets of pytest IDs. Each subsequent job runs its assigned IDs in offline Chromium and records each test's outcome in a `wasm-results-*` artifact. The summary counts a test as passed only when its call succeeded and neither setup nor teardown failed or skipped. An interrupted job leaves its outstanding tests unresolved. The same [skip policy](../../.config/verification.toml) applies on both platforms. The Stan syntax tests use the JavaScript build of the stanc3 release pinned in native CI. Both compilers must reject an undeclared model variable. A missing external tool remains a failure.
 
-The build artifact expires after one day and the reports after three days. To inspect a failure, open the corresponding job and its report. The JSON files include pytest diagnostics and the logs retain the order of execution.
+The build and reports expire after three days. To inspect a failure, open the corresponding job and its report. The JSON files include pytest diagnostics and the logs retain the order of execution.
 
 ## Reproduce a browser test locally
 

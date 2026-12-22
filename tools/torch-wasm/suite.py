@@ -85,7 +85,9 @@ def prepare(out: Path, cache: Path, offline: bool, gallery: Path | None) -> None
         for path in build.fetch(cache, offline, test=True):
             if path.name in normal:
                 continue
-            if path.name.startswith("jspm-core-"):
+            if path.name in {"stanc.js", "stanc.LICENSE.txt"}:
+                shutil.copyfile(path, out / path.name)
+            elif path.name.startswith("jspm-core-"):
                 with tarfile.open(path) as package:
                     for entry in package:
                         if (

@@ -23,7 +23,7 @@ from quivers.qiec.execution import run_named
 from quivers.transpile import Lower, transpile
 from quivers.transpile.ir import IRDeterministic
 from quivers.transpile.qiec_ir import analyze_qiec_capabilities, capabilities_for_target
-from tests.transpile._tools import require_scheme, require_tool
+from tests.transpile._tools import require_scheme, require_tool, run_tool
 from tests.transpile._webppl import run_webppl
 
 
@@ -192,7 +192,7 @@ def test_stan_declares_each_shared_binding_as_a_typed_local(
     assert function.count("real qv___argument_") == 2
     program = tmp_path / "lifted.stan"
     program.write_text(source)
-    subprocess.run(
+    run_tool(
         [require_tool("stanc"), str(program), "--o", str(tmp_path / "lifted.hpp")],
         check=True,
         capture_output=True,

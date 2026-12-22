@@ -43,7 +43,7 @@ from quivers.qiec.types import (
     TypeRow,
     product_type,
 )
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 
 _PROGRAM = """
 object Resp : FinSet 3
@@ -526,7 +526,7 @@ def test_stan_typechecks_a_program_calling_every_kernel_it_spells(tmp_path):
         assert f"qvr_{name}(" in rendered
     path = tmp_path / "model.stan"
     path.write_text(rendered)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,
@@ -882,7 +882,7 @@ def test_stan_binds_each_kernel_call_to_a_name_and_typechecks(tmp_path):
         assert binding.replace(" ", "") in rendered.replace(" ", ""), binding
     path = tmp_path / "model.stan"
     path.write_text(rendered)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,
@@ -926,7 +926,7 @@ def test_stan_loops_over_a_square_table_with_a_counter_per_axis(tmp_path):
     assert "covariance[m_Resp,m_Resp_2]=(scale*scale)*left[m_Resp,m_Resp_2]" in compact
     path = tmp_path / "model.stan"
     path.write_text(rendered)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,
@@ -1097,7 +1097,7 @@ def test_stan_spells_the_spectral_kernels_on_complex_tables(body, tmp_path):
     )
     path = tmp_path / "model.stan"
     path.write_text(rendered)
-    result = subprocess.run(
+    result = run_tool(
         [require_tool("stanc"), "--info", str(path)],
         capture_output=True,
         text=True,

@@ -29,13 +29,12 @@ The four-tier verification hierarchy:
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from tests._gallery import gallery_module, gallery_stems
-from tests.transpile._tools import require_tool
+from tests.transpile._tools import require_tool, run_tool
 from quivers.transpile import UnsupportedConstruct, transpile
 
 
@@ -344,7 +343,7 @@ def test_gallery_example_compiles(example: str, backend: str, tmp_path: Path) ->
         script.write_bytes(emitted)
         run_argv = [str(script) if a == _SOURCE_PATH else a for a in argv]
         stdin_bytes = b""
-    completed = subprocess.run(
+    completed = run_tool(
         run_argv,
         input=stdin_bytes,
         capture_output=True,
