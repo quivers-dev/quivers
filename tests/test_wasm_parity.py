@@ -133,3 +133,21 @@ def test_crash_continues_only_unstarted_cases_and_still_fails(
     assert attempts == [nodes, nodes[2:]]
     assert json.loads((results / "1-0.json").read_text())["interrupted"] == [nodes[1]]
     assert not runner["summarize"](plan, results, 1)
+
+
+def test_comparison_uses_only_the_assigned_host(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from tests.transpile import _docker
+    from tests.transpile._container import probe_command
+
+    monkeypatch.setattr(sys, "platform", "emscripten")
+    monkeypatch.setitem(sys.modules, "js", SimpleNamespace(comparisonImages="stan"))
+    monkeypatch.setattr(_docker, "docker_available", lambda: pytest.fail("local probe"))
+    _docker.require_probe("panproto-test-stan")
+    with pytest.raises(RuntimeError, match="no comparison tool"):
+        _docker.require_probe("panproto-test-julia")
+
+    argv = probe_command("panproto-test-stan", tmp_path, "probe.py", isolated=True)
+    assert "PYTHONDONTWRITEBYTECODE=1" in argv
+    assert "--network=none" in argv

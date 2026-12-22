@@ -163,6 +163,22 @@ def probe_available(tag: str) -> bool:
     return image_available(tag)
 
 
+def require_probe(image: str) -> None:
+    """Require the selected reference tool on the host that runs it."""
+    if sys.platform != "emscripten" and not docker_available():
+        raise RuntimeError(
+            "docker daemon not reachable; the session-scope "
+            "`_ensure_docker_environment` autouse fixture should have "
+            "started it"
+        )
+    if not probe_available(image):
+        raise RuntimeError(
+            f"docker image {image!r} not available; the session-scope "
+            f"`_ensure_docker_environment` autouse fixture should have "
+            f"built it"
+        )
+
+
 def _browser_result(scratch: pathlib.Path, entry: str, timeout: float) -> dict | list:
     """Mount the probe inputs under /io in an isolated CPython interpreter."""
     from tests._fresh_python import fresh_python
@@ -638,6 +654,7 @@ __all__ = [
     "image_available",
     "browser_probe",
     "probe_available",
+    "require_probe",
     "image_id",
     "image_present",
     "named_image_tags",

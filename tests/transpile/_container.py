@@ -26,7 +26,11 @@ def probe_command(image, scratch, entry, extension=None, *, isolated=False):
     """Use the same image entrypoint, mount and extension on both test paths."""
     argv = ["docker", "run", "--rm"]
     if isolated:
-        argv.extend(["--network=none", "--pull=never"])
+        # Do not leave a root-owned __pycache__ under the runner's
+        # temporary bind mount when the probe imports _reshape.
+        argv.extend(
+            ["--network=none", "--pull=never", "-e", "PYTHONDONTWRITEBYTECODE=1"]
+        )
     argv.extend(["-v", f"{scratch.resolve()}:/io", "-w", "/io"])
     if extension is not None:
         argv.extend(["-e", f"FIXTURE_EXT={extension}"])
