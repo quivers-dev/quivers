@@ -814,8 +814,8 @@ MUTATIONS: tuple[Mutation, ...] = (
         target=f"{AGENDA}:_fire",
         rewrites=(
             Rewrite(
-                old="key = (rule_index, tuple(antecedents))",
-                new="key = (rule_index, (conclusion_item,))",
+                old="key = (rule_index, tuple(antecedents), matched)",
+                new="key = (rule_index, (conclusion_item,), matched)",
             ),
         ),
         rejected_by=("deduction/forest/fifo/ambiguous", "deduction/forest/fifo/reach"),
