@@ -344,7 +344,7 @@ from quivers.dsl.step_resolution import (
     prior_draw_refusal,
     resolve_step_dist,
 )
-from quivers.qiec.names import member_name
+from quivers.qiec.names import member_name, module_qualified, split_module
 
 if TYPE_CHECKING:
     from quivers.dsl.qiec_lowering import _Elaborator
@@ -4018,6 +4018,36 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
         self._program_instance(RANDOM_INSTANCE, "Random")
         self._program_instance(SCORE_INSTANCE, "Score")
 
+    def _own_instance_name(self: _Elaborator, program: str, name: str) -> str:
+        """The instance a program addresses by one of its canonical names.
+
+        A module that declares ``instance random : Random`` (or ``score``)
+        makes that instance its programs' own. In the flat program an
+        imported module's declaration is qualified by its module, so a
+        program of that module reads the name there, as the root's programs
+        read the root's declaration; a module declaring none shares the
+        built-in instance.
+
+        Parameters
+        ----------
+        program : str
+            The program's flat name.
+        name : str
+            The canonical instance name, ``random`` or ``score``.
+
+        Returns
+        -------
+        str
+            The flat name of the program's module's declaration of the
+            instance, or the bare canonical name when the program's module
+            is the root or declares no such instance.
+        """
+        module, _ = split_module(program)
+        if module is None:
+            return name
+        qualified = module_qualified(module, name)
+        return qualified if qualified in self.instances else name
+
     def _program_instance(
         self: _Elaborator, name: str, interface: str
     ) -> NamedEffectInstance:
@@ -4192,8 +4222,12 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
                 f"program {declaration.name!r} shares its name with a computation",
                 code="qiec-program",
             )
-        random = self._program_instance(RANDOM_INSTANCE, "Random")
-        score = self._program_instance(SCORE_INSTANCE, "Score")
+        random = self._program_instance(
+            self._own_instance_name(declaration.name, RANDOM_INSTANCE), "Random"
+        )
+        score = self._program_instance(
+            self._own_instance_name(declaration.name, SCORE_INSTANCE), "Score"
+        )
         state = _ProgramState(declaration=declaration, random=random, score=score)
         for info in self._program_objects.values():
             if isinstance(info.extent, IndexVariable):

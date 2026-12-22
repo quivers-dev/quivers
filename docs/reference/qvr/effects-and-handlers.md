@@ -55,7 +55,9 @@ These interfaces need no source declaration:
 | `Param` | `get[A](String) -> A` | look up a learned parameter by name |
 
 Every probabilistic `program` performs through two built-in instances, `random : Random` and
-`score : Score`. A module that declares a
+`score : Score`. A module that declares `instance random : Random` or `instance score : Score`
+makes that instance its programs' own, alone and in every module that imports it; an imported
+module's instance is not in the row of another module's program. A module that declares a
 [deduction](../../guides/deduction.md#the-framework) or a parser built from rule schemata gains two
 interfaces: `Search`, whose `choose[a, n]` picks one entry of a tensor of `n` alternatives, and
 `Settle`, whose `stop` carries the value an iteration stopped at, whether the stop certifies it,

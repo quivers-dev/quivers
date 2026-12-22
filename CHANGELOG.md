@@ -46,6 +46,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A builtin that an imported module's code names, such as `weight` or `exp`, denotes the builtin even when the root module declares that name, so a root `define weight` no longer captures the `weight(0.0)` inside `std.weights.weigh`; the root's own code still reads its declaration. A root `effect` named like a prelude interface that an imported module or a `program` uses is refused at its declaration.
 - Generic code over `Deduction extends S` reads each local's type from its declarations through every binding form, so items reached through call results, `Option` and `List` patterns, tuple patterns, annotations, and aliases fix the open atoms' slots as items instead of being refused as an abstract class.
 - A program that inlines another program with a `marginalize` block more than once elaborates: each inlined latent's marginal helper is named by its binder path, such as `frequencies.first.a_marginal`, instead of failing on a generated name that is not an identifier.
+- A module that declares `instance random : Random` (or `score`) and has a `program` calling a computation over it stays importable: its programs draw through the module's own instance in every importer, as they do when it is checked alone, instead of the importer refusing the call.
 
 ## [0.95.0] - 2026-12-21
 
