@@ -573,9 +573,11 @@ def main(
         Exit code. 0 on full success; 1 on any error diagnostic.
     """
     paths = [Path(f) for f in files]
-    all_diags: list[CheckDiagnostic] = []
-    for p in paths:
-        all_diags.extend(check_file(p, target=target, roots=roots))
+    # Each target's diagnostics stay with it: a diagnostic located in a
+    # module the target imports names that module's file, and the target
+    # still failed.
+    results = [(p, check_file(p, target=target, roots=roots)) for p in paths]
+    all_diags = [d for _, diagnostics in results for d in diagnostics]
 
     has_error = any(d.severity == "error" for d in all_diags)
 
@@ -588,13 +590,11 @@ def main(
         sys.stdout.write(json.dumps(payload, indent=2))
         sys.stdout.write("\n")
     else:
-        files_with_diags: set[str] = set()
         for d in all_diags:
-            files_with_diags.add(d.file)
             loc = f"{d.file}:{d.line}:{d.col}" if d.line else d.file
             sys.stderr.write(f"{loc}: {d.severity}[{d.code}]: {d.message}\n")
-        for p in paths:
-            if str(p) not in files_with_diags:
+        for p, diagnostics in results:
+            if not diagnostics:
                 sys.stdout.write(f"OK {p}\n")
         if has_error:
             sys.stderr.write(

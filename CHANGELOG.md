@@ -8,6 +8,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 
 - A custom deriving handler resolves in the module that requests it, also when that module is imported by another, including a handler from a meta-imported module. A bare built-in class such as `Eq` keeps its meta prelude meaning when the module also declares a run-time computation of that name.
 - A module reached only through `meta import` contributes its `meta` declarations to the meta phase as well as its computations, families and index sorts, so a `meta define` handler in such a module serves deriving requests, splices and static assertions.
+- `qvr check` reports a target as `OK` only when checking it, including the modules it imports, gives no diagnostics.
 
 ## [0.95.0] - 2026-12-21
 
