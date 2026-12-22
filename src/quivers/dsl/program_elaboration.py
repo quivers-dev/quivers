@@ -9314,9 +9314,10 @@ class _ProgramElaboration(_SequenceFunctionElaboration):
             self._add_score(state.score, Var(local=weight_local), scope, state, step)
             return
         assert weight_scope.weight_instance_cell[0] is not None
-        assert outer_group is not None
+        # Under an ungrouped scope the marginal is one log weight; under a
+        # grouped one it is a weight per position of the enclosing group.
         marginal_weight: Value = Var(local=weight_local)
-        if projection is not None:
+        if projection is not None and outer_group is not None:
             # The inner group refines the outer: its per-position
             # marginals sum into the outer positions they project to.
             marginal_weight = SegmentSum(

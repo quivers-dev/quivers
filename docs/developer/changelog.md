@@ -40,6 +40,7 @@ Release entries follow [Keep a Changelog](https://keepachangelog.com/). Versions
 - A program `let` may apply a constructor, whether bare, opened, qualified, or declared by a deduction. A step the checked lowering refuses is one `qiec-program-gap` diagnostic, located at the step and naming its program.
 - A binder that rebinds a name already in scope, which QVR refuses rather than shadows, is reported as a located `qiec-kind` diagnostic at its step.
 - `Program.run` runs a computation under its own default runtime, the one `qvr run` and `qvr test` use, so a `define` that handles a program's score serves the program's marginalization handlers from Python too. `structural_runtime_configuration` takes the entry's name and builds on that runtime.
+- A `marginalize` block nested in a block without `over` elaborates: its marginal, whether it is ungrouped or grouped over a plate, adds one log weight to the enclosing block's weight, so two nested ungrouped blocks sum over both latents.
 
 ## [0.95.0] - 2026-12-21
 
